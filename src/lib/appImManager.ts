@@ -1895,17 +1895,25 @@ export class AppImManager extends EventListenerBase<{
   private onHashChangeUnsafe = (saveState?: boolean) => {
     const hash = location.hash;
     if(hash.startsWith('#~')) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${window.location.pathname}${window.location.search}`
-      );
-      appNavigationController.overrideHash('');
+      const isInvite = isPrivateUsernameV1InviteFragment(hash);
+      const clearFragment = () => {
+        window.history.replaceState(
+          window.history.state,
+          '',
+          `${window.location.pathname}${window.location.search}`
+        );
+        appNavigationController.overrideHash('');
+      };
+      if(isInvite) clearFragment();
+
       // The decoder is a separate chunk: it stays off the startup path until a fragment link arrives.
       void import('@lib/fragmentLinkOpen')
       .then(({openFragmentLink}) => openFragmentLink(hash, getRuntimeServerId() === 'default'))
+      .then(() => {
+        if(location.hash === hash) clearFragment();
+      })
       .catch(async() => {
-        if(isPrivateUsernameV1InviteFragment(hash)) {
+        if(isInvite) {
           try {
             const {resolvePrivateUsernameV1InviteSecret} = await import('@/pages/privateUsernameInviteV1');
             toastNew({langPackKey: resolvePrivateUsernameV1InviteSecret(hash) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
@@ -1915,7 +1923,6 @@ export class AppImManager extends EventListenerBase<{
           return;
         }
 
-        appNavigationController.overrideHash(hash);
         toastNew({langPackKey: 'Error.AnError'});
       });
       return;
