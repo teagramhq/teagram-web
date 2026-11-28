@@ -92,14 +92,14 @@ describe('v1 fragment link codec', () => {
       .toBe('https://web.teagram.io/#~QwQHW80VKg');
   });
 
-  it('does not dispatch invalid or hosted links to a network-capable handler', () => {
+  it('does not dispatch invalid or hosted links to a network-capable handler', async() => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
     const dispatch = vi.fn(() => { void fetch('/should-not-run'); });
 
     try {
-      expect(dispatchDefaultServerFragmentLink('#~*', dispatch, true)).toBe(true);
-      expect(dispatchDefaultServerFragmentLink('#~YQsL89lf9Nd0cL6ssQHDpNc', dispatch, true)).toBe(true);
+      await expect(dispatchDefaultServerFragmentLink('#~*', dispatch, true)).resolves.toBe(true);
+      await expect(dispatchDefaultServerFragmentLink('#~YQsL89lf9Nd0cL6ssQHDpNc', dispatch, true)).resolves.toBe(true);
       expect(dispatch).not.toHaveBeenCalled();
       expect(request).not.toHaveBeenCalled();
     } finally {
@@ -107,10 +107,10 @@ describe('v1 fragment link codec', () => {
     }
   });
 
-  it('does not dispatch default-host links from a custom server runtime', () => {
+  it('does not dispatch default-host links from a custom server runtime', async() => {
     const dispatch = vi.fn();
 
-    expect(dispatchDefaultServerFragmentLink('#~QQHDpNc', dispatch, false)).toBe(true);
+    await expect(dispatchDefaultServerFragmentLink('#~QQHDpNc', dispatch, false)).resolves.toBe(true);
     expect(dispatch).not.toHaveBeenCalled();
   });
 
@@ -123,7 +123,7 @@ describe('v1 fragment link codec', () => {
     try {
       const url = await buildFragmentLinkURL({type: 1, username: 'alice'});
       expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
-      expect(dispatchDefaultServerFragmentLink(new URL(url).hash, dispatch, false)).toBe(true);
+      await expect(dispatchDefaultServerFragmentLink(new URL(url).hash, dispatch, false)).resolves.toBe(true);
       expect(dispatch).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();

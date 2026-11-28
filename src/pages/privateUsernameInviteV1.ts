@@ -6,8 +6,12 @@ let v1InviteSecretFromFragment: string | undefined;
 
 export function resolvePrivateUsernameV1InviteSecret(fragment: string) {
   try {
-    v1InviteSecretFromFragment = decodeV1InviteSecret(fragment);
+    const secret = decodeV1InviteSecret(fragment);
+    if(!secret) return false;
+    v1InviteSecretFromFragment = secret;
+    return true;
   } catch{}
+  return false;
 }
 
 export function takePrivateUsernameV1InviteSecretFromFragment() {

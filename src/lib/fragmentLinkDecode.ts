@@ -100,7 +100,7 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
-export function dispatchDefaultServerFragmentLink(fragment: string, dispatch: (link: FragmentLink) => void, isDefaultServer: boolean) {
+export async function dispatchDefaultServerFragmentLink(fragment: string, dispatch: (link: FragmentLink) => unknown, isDefaultServer: boolean) {
   if(!fragment.startsWith('#~')) return false;
 
   let link: FragmentLink;
@@ -112,7 +112,7 @@ export function dispatchDefaultServerFragmentLink(fragment: string, dispatch: (l
   }
 
   if(link.host || !isDefaultServer) return true;
-  dispatch(link);
+  await dispatch(link);
   return true;
 }
 

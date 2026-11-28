@@ -61,6 +61,7 @@ import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
 import {handleStickerSetShareLinkClick, initialStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
+import {shouldOpenChatInvitePayment} from '@lib/shouldOpenChatInvitePayment';
 
 /**
  * A link whose section we know but whose path we do not — the one thing worse
@@ -1087,7 +1088,7 @@ export class InternalLinkProcessor {
     } as any as InternalLinkTypeMap[T];
   }
 
-  public processMessageLink = (link: InternalLink.InternalLinkMessage) => {
+  public processMessageLink = (link: InternalLink.InternalLinkMessage, options: {propagateErrors?: boolean} = {}) => {
     if(link.startgroup !== undefined || link.startchannel !== undefined) {
       const requestedRights = parseBotAdminRights(link.admin);
       const scope = getBotAddToChatScope(link, requestedRights);
@@ -1102,7 +1103,10 @@ export class InternalLinkProcessor {
           return;
         }
 
-        await appImManager.openUsername({userName: link.domain});
+        await appImManager.openUsername({
+          userName: link.domain,
+          ...(options.propagateErrors ? {propagateErrors: true} : {})
+        });
       }, (err: ApiError) => {
         this.showUsernameResolveError(err);
       });
@@ -1121,7 +1125,8 @@ export class InternalLinkProcessor {
       stack: link.stack,
       threadId,
       mediaTimestamp: link.t && +link.t,
-      text: link.text
+      text: link.text,
+      ...(options.propagateErrors ? {propagateErrors: true} : {})
     });
   };
 
@@ -1161,7 +1166,10 @@ export class InternalLinkProcessor {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);
   };
 
-  public processJoinChatLink = (link: InternalLink.InternalLinkJoinChat) => {
+  public processJoinChatLink = (link: InternalLink.InternalLinkJoinChat, options: {
+    allowSubscriptionPayment?: boolean,
+    propagateErrors?: boolean
+  } = {}) => {
     return this.managers.appChatInvitesManager.checkChatInvite(link.invite).then(async(chatInvite) => {
       if(chatInvite._ === 'chatInviteAlready' ||
         chatInvite._ === 'chatInvitePeek'/*  && chatInvite.expires > tsNow(true) */) {
@@ -1174,7 +1182,7 @@ export class InternalLinkProcessor {
         return;
       }
 
-      if(chatInvite.subscription_pricing && !chatInvite.pFlags.can_refulfill_subscription) {
+      if(shouldOpenChatInvitePayment(chatInvite, options.allowSubscriptionPayment)) {
         const inputInvoice: InputInvoice = {
           _: 'inputInvoiceChatInviteSubscription',
           hash: link.invite
@@ -1199,6 +1207,8 @@ export class InternalLinkProcessor {
     }, (err: ApiError) => {
       if(err.type === 'INVITE_HASH_EXPIRED') {
         toastNew({langPackKey: 'InviteExpired'});
+      } else if(options.propagateErrors) {
+        throw err;
       }
     });
   };

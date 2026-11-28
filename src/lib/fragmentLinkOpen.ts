@@ -11,13 +11,13 @@ function processFragmentLink(link: FragmentLink) {
       return internalLinkProcessor.processMessageLink({
         _: INTERNAL_LINK_TYPE.MESSAGE,
         domain: link.username
-      });
+      }, {propagateErrors: true});
     case 2:
       return internalLinkProcessor.processMessageLink({
         _: INTERNAL_LINK_TYPE.MESSAGE,
         domain: link.username,
         post: link.messageId.toString()
-      });
+      }, {propagateErrors: true});
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
@@ -28,7 +28,7 @@ function processFragmentLink(link: FragmentLink) {
       return internalLinkProcessor.processJoinChatLink({
         _: INTERNAL_LINK_TYPE.JOIN_CHAT,
         invite: encodeBase64Url(link.hash)
-      });
+      }, {allowSubscriptionPayment: false, propagateErrors: true});
     case 5: {
       const secret = toHex(link.secret);
       return import('@/pages/privateUsernameInviteFlow')
@@ -46,6 +46,6 @@ function processFragmentLink(link: FragmentLink) {
   }
 }
 
-export function openFragmentLink(fragment: string, isDefaultServer: boolean) {
+export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
   return dispatchDefaultServerFragmentLink(fragment, processFragmentLink, isDefaultServer);
 }

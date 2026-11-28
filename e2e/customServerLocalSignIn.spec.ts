@@ -2177,7 +2177,7 @@ test('unlocks server selection when the pinned-key popup import fails', async({p
   await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeEnabled();
 });
 
-test('creates a guest on the real custom server without Turnstile and restores it after reload', async({page}, testInfo) => {
+test('creates a guest on the default server and opens a v1 profile link', async({page}, testInfo) => {
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
   const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
   const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
@@ -2210,9 +2210,9 @@ test('creates a guest on the real custom server without Turnstile and restores i
     appProxyHosts: [APP_HOST],
     cspForAppResponse: (url) => url.pathname === '/',
     directoryPrefix: 'teagram-custom-guest-signup-',
-    hostnames: [APP_HOST, SERVER_HOST],
+    hostnames: [APP_HOST, DEFAULT_DISCOVERY_HOST, SERVER_HOST],
     onDiscovery: (host, url, response) => {
-      if(host !== SERVER_HOST) return false;
+      if(host !== DEFAULT_DISCOVERY_HOST) return false;
       void fetch(`${serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
         const body = await upstreamResponse.text();
         response.writeHead(upstreamResponse.status, Object.fromEntries(upstreamResponse.headers.entries()));
@@ -2255,18 +2255,19 @@ test('creates a guest on the real custom server without Turnstile and restores i
   try {
     await page.context().route('**/*', async(route) => {
       const url = new URL(route.request().url());
-      if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) || url.hostname === SERVER_HOST) await route.continue();
+      if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
+        url.hostname === DEFAULT_DISCOVERY_HOST || url.hostname === SERVER_HOST) await route.continue();
       else await route.abort();
     });
     await page.goto(`${appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
     await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
     const hostInput = page.getByRole('textbox', {name: 'Server address'});
     await expect(hostInput).toHaveValue('');
-    await hostInput.fill(SERVER_HOST);
+    await hostInput.fill(APP_HOST);
     await page.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
     await page.getByRole('button', {name: 'Next', exact: true}).click();
     const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
-    await expect(confirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible();
+    await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
     await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
     const auth = page.locator('#auth-pages');
@@ -2282,6 +2283,7 @@ test('creates a guest on the real custom server without Turnstile and restores i
     expect(turnstileRequests).toEqual([]);
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
     const readStoredGuestUserId = () => page.evaluate(() => {
       const accountKey = Object.keys(localStorage).find((key) => key.endsWith(':account1'));
       if(!accountKey) return '0';
@@ -2292,10 +2294,83 @@ test('creates a guest on the real custom server without Turnstile and restores i
       }
     });
     await expect.poll(readStoredGuestUserId).toBe(guestUserId);
-    await page.reload({waitUntil: 'domcontentloaded'});
+
+    const targetPage = await page.context().newPage();
+    await targetPage.goto(`${appOrigin.origin}/?account=2&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    await expect(targetPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    const targetHostInput = targetPage.getByRole('textbox', {name: 'Server address'});
+    await expect(targetHostInput).toHaveValue('');
+    await targetHostInput.fill(APP_HOST);
+    await targetPage.getByRole('textbox', {name: 'Username'}).fill('Guest_Target_456');
+    await targetPage.getByRole('button', {name: 'Next', exact: true}).click();
+    const targetConfirmation = targetPage.getByRole('dialog', {name: 'Confirm this server'});
+    await expect(targetConfirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
+    await targetConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+    const targetAuth = targetPage.locator('#auth-pages');
+    const targetGuestButton = targetAuth.getByRole('button', {name: 'Try it as a guest'});
+    await expect(targetGuestButton).toBeVisible({timeout: 30_000});
+    await targetGuestButton.click();
+    const targetTerms = targetPage.getByRole('dialog', {name: 'Terms of service'});
+    await expect(targetTerms).toBeVisible();
+    await targetTerms.getByRole('button', {name: 'Accept'}).click();
+    await expect(targetPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    const targetUser = await targetPage.evaluate(() => {
+      const user = (window as any).apiManagerProxy.getUser((window as any).rootScope.myId);
+      return {id: Number((window as any).rootScope.myId), username: user?.username as string | undefined};
+    });
+    expect(targetUser.id).toBeGreaterThan(0);
+    if(!targetUser.username) throw new Error('The target guest has no username');
+    expect(targetUser.username).toMatch(/^guest_[a-z2-7]{16}$/);
+    await targetPage.close();
+
+    const profileFragment = await page.evaluate(async(username) => {
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      return encodeFragmentLink({type: 1, username});
+    }, targetUser.username);
+    const profileUrl = await page.evaluate((fragment) => {
+      const url = new URL(location.href);
+      url.hash = fragment;
+      return url.href;
+    }, profileFragment);
+    await page.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
     await expect(page.locator('#auth-pages')).toHaveCount(0);
-    await expect.poll(readStoredGuestUserId).toBe(guestUserId);
+    const targetPeerId = targetUser.id;
+    await page.waitForFunction((expectedPeerId) => {
+      const manager = (window as any).appImManager;
+      return manager?.chats?.length > 0 && manager.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
+    }, targetPeerId, {timeout: 60_000});
+    const profileChat = page.locator('#column-center .chat.active');
+    await expect(profileChat).toBeVisible({timeout: 60_000});
+    await expect(profileChat.locator('.topbar .user-title')).toContainText('Guest', {timeout: 60_000});
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(profileFragment).toMatch(/^#~/);
+
+    const failedFragment = await page.evaluate(async(username) => {
+      const manager = (window as any).appImManager;
+      const openUsername = manager.openUsername.bind(manager);
+      let attempts = 0;
+      manager.openUsername = (options: any) => {
+        attempts++;
+        if(attempts === 1) return Promise.reject(new Error('profile open failed'));
+        return openUsername(options);
+      };
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      const fragment = encodeFragmentLink({type: 1, username});
+      location.hash = fragment;
+      return fragment;
+    }, targetUser.username);
+    await expect.poll(() => page.evaluate(() => location.hash)).toBe(failedFragment);
+    await expect.poll(() => page.locator('body').textContent()).toContain('An error occurred. Please try again later.');
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await page.waitForFunction((expectedPeerId) => {
+      const manager = (window as any).appImManager;
+      return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
+    }, targetPeerId, {timeout: 60_000});
+    expect(await page.evaluate(() => location.hash)).toBe('');
     const authorizationState = await page.evaluate(async() => {
       try {
         const result = await (window as any).rootScope.managers.appAccountManager.getAuthorizations();

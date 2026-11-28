@@ -44,6 +44,10 @@ export function takePrivateUsernameV1InviteFragment() {
   return fragment;
 }
 
+export function isPrivateUsernameV1InviteFragment(fragment: string) {
+  return V1_INVITE_PREFIX.test(fragment);
+}
+
 export function takePrivateUsernameInviteSecretFromFragment() {
   let secret = inviteSecretFromFragment;
   inviteSecretFromFragment = undefined;

@@ -109,6 +109,7 @@ import LottiePlayer from '@lib/lottie/lottiePlayer';
 import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
+import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -1901,7 +1902,22 @@ export class AppImManager extends EventListenerBase<{
       );
       appNavigationController.overrideHash('');
       // The decoder is a separate chunk: it stays off the startup path until a fragment link arrives.
-      void import('@lib/fragmentLinkOpen').then(({openFragmentLink}) => openFragmentLink(hash, getRuntimeServerId() === 'default')).catch(() => {});
+      void import('@lib/fragmentLinkOpen')
+      .then(({openFragmentLink}) => openFragmentLink(hash, getRuntimeServerId() === 'default'))
+      .catch(async() => {
+        if(isPrivateUsernameV1InviteFragment(hash)) {
+          try {
+            const {resolvePrivateUsernameV1InviteSecret} = await import('@/pages/privateUsernameInviteV1');
+            toastNew({langPackKey: resolvePrivateUsernameV1InviteSecret(hash) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+          } catch{
+            toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
+          }
+          return;
+        }
+
+        appNavigationController.overrideHash(hash);
+        toastNew({langPackKey: 'Error.AnError'});
+      });
       return;
     }
 
@@ -2141,19 +2157,22 @@ export class AppImManager extends EventListenerBase<{
   }
 
   public openUsername(options: {
-    userName: string
+    userName: string,
+    propagateErrors?: boolean
   } & Omit<ChatSetPeerOptions, 'peerId'>) {
-    const {userName} = options;
+    const {userName, propagateErrors, ...chatOptions} = options;
     return this.managers.appUsersManager.resolveUsername(userName).then((peer) => {
       return this.op({
         peer,
-        ...options
+        ...chatOptions
       });
     }, (err: ApiError) => {
       if(err.type === 'USERNAME_NOT_OCCUPIED') {
         toastNew({langPackKey: 'NoUsernameFound'});
       } else if(err.type === 'USERNAME_INVALID') {
         toastNew({langPackKey: 'Alert.UserDoesntExists'});
+      } else if(propagateErrors) {
+        throw err;
       }
     });
   }
