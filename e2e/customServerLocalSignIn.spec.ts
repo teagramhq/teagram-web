@@ -2313,10 +2313,17 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       await routeContext(targetContext);
       const targetPage = await targetContext.newPage();
       await signUpGuest(targetPage);
-      targetUser = await targetPage.evaluate(() => {
-        const user = (window as any).apiManagerProxy.getUser((window as any).rootScope.myId);
-        return {id: Number((window as any).rootScope.myId), username: user?.username as string | undefined};
+      // The guest username reaches the client a moment after the chat list shows, so wait for it.
+      const readTargetUsername = () => targetPage.evaluate(async() => {
+        const rootScope = (window as any).rootScope;
+        const user = await rootScope.managers.appUsersManager.getUser(rootScope.myId.toUserId());
+        return String(user?.username || '');
       });
+      await expect.poll(readTargetUsername, {timeout: 30_000}).toMatch(/^guest_[a-z2-7]{16}$/);
+      targetUser = {
+        id: await targetPage.evaluate(() => Number((window as any).rootScope.myId)),
+        username: await readTargetUsername()
+      };
     } finally {
       await targetContext.close();
     }
