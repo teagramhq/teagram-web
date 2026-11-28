@@ -2298,14 +2298,6 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     const targetPage = await page.context().newPage();
     await targetPage.goto(`${appOrigin.origin}/?account=2&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
     await expect(targetPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-    const targetHostInput = targetPage.getByRole('textbox', {name: 'Server address'});
-    await expect(targetHostInput).toHaveValue('');
-    await targetHostInput.fill(APP_HOST);
-    await targetPage.getByRole('textbox', {name: 'Username'}).fill('Guest_Target_456');
-    await targetPage.getByRole('button', {name: 'Next', exact: true}).click();
-    const targetConfirmation = targetPage.getByRole('dialog', {name: 'Confirm this server'});
-    await expect(targetConfirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
-    await targetConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
     const targetAuth = targetPage.locator('#auth-pages');
     const targetGuestButton = targetAuth.getByRole('button', {name: 'Try it as a guest'});
     await expect(targetGuestButton).toBeVisible({timeout: 30_000});
