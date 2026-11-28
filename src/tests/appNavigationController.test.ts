@@ -34,13 +34,14 @@ describe('AppNavigationController v1 fragment navigation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('routes same-document v1 fragment pushes to the hash handler', () => {
+  it('routes same-document v1 fragment pushes after navigation commits', () => {
     const controller: any = appNavigationController;
     const originalOnHashChange = controller.onHashChange;
     const onHashChange = vi.fn();
     controller.onHashChange = onHashChange;
     const overrideHash = vi.spyOn(controller, 'overrideHash').mockImplementation(() => {});
     vi.stubGlobal('navigation', {currentEntry: {index: 1}});
+    let handler: (() => void) | undefined;
 
     const event = {
       destination: {
@@ -50,15 +51,20 @@ describe('AppNavigationController v1 fragment navigation', () => {
         getState: () => controller.id
       },
       navigationType: 'push',
-      intercept: vi.fn()
+      intercept: vi.fn((options: {handler: () => void}) => {
+        handler = options.handler;
+      })
     } as unknown as NavigationEvent;
 
     try {
       controller.onNavigate(event);
 
+      expect(event.intercept).toHaveBeenCalledOnce();
+      expect(overrideHash).not.toHaveBeenCalled();
+      expect(onHashChange).not.toHaveBeenCalled();
+      handler?.();
       expect(overrideHash).toHaveBeenCalledWith('#~QQHDpNc');
       expect(onHashChange).toHaveBeenCalledOnce();
-      expect(event.intercept).not.toHaveBeenCalled();
     } finally {
       controller.onHashChange = originalOnHashChange;
     }

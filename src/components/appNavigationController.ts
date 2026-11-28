@@ -96,8 +96,14 @@ export class AppNavigationController {
       event.destination.sameDocument &&
       destinationUrl.hash.startsWith('#~')
     ) {
-      this.overrideHash(destinationUrl.hash);
-      this.onHashChange?.();
+      event.intercept({
+        handler: () => {
+          this.overrideHash(destinationUrl.hash);
+          this.onHashChange?.();
+        },
+        focusReset: 'manual',
+        scroll: 'manual'
+      });
       return;
     }
 
