@@ -90,6 +90,17 @@ export class AppNavigationController {
     // debugger;
     log(event, navigation.currentEntry);
 
+    const destinationUrl = new URL(event.destination.url);
+    if(
+      event.navigationType === 'push' &&
+      event.destination.sameDocument &&
+      destinationUrl.hash.startsWith('#~')
+    ) {
+      this.overrideHash(destinationUrl.hash);
+      this.onHashChange?.();
+      return;
+    }
+
     const fixHashIfNeeded = () => {
       const destinationHash = new URL(event.destination.url).hash;
       if(

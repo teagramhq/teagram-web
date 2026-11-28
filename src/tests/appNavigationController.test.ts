@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {AppNavigationController, NavigationItem} from '@components/appNavigationController';
+import appNavigationController, {AppNavigationController, NavigationItem} from '@components/appNavigationController';
 
 describe('AppNavigationController backByItem', () => {
   afterEach(() => {
@@ -25,5 +25,42 @@ describe('AppNavigationController backByItem', () => {
     expect(item.onPop).toHaveBeenCalledOnce();
     expect(controller.getNextIndex()).toBe(1);
     expect(pushState).not.toHaveBeenCalled();
+  });
+});
+
+describe('AppNavigationController v1 fragment navigation', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('routes same-document v1 fragment pushes to the hash handler', () => {
+    const controller: any = appNavigationController;
+    const originalOnHashChange = controller.onHashChange;
+    const onHashChange = vi.fn();
+    controller.onHashChange = onHashChange;
+    const overrideHash = vi.spyOn(controller, 'overrideHash').mockImplementation(() => {});
+    vi.stubGlobal('navigation', {currentEntry: {index: 1}});
+
+    const event = {
+      destination: {
+        index: 2,
+        url: 'https://web.teagram.io/#~QQHDpNc',
+        sameDocument: true,
+        getState: () => controller.id
+      },
+      navigationType: 'push',
+      intercept: vi.fn()
+    } as unknown as NavigationEvent;
+
+    try {
+      controller.onNavigate(event);
+
+      expect(overrideHash).toHaveBeenCalledWith('#~QQHDpNc');
+      expect(onHashChange).toHaveBeenCalledOnce();
+      expect(event.intercept).not.toHaveBeenCalled();
+    } finally {
+      controller.onHashChange = originalOnHashChange;
+    }
   });
 });
