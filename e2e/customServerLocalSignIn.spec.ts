@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {request as httpRequest, type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {createServer, request as httpsRequest} from 'node:https';
-import {expect, test, type Page, type TestInfo} from '@playwright/test';
+import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
 
@@ -2177,7 +2177,9 @@ test('unlocks server selection when the pinned-key popup import fails', async({p
   await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeEnabled();
 });
 
-test('creates a guest on the default server and opens a v1 profile link', async({page}, testInfo) => {
+test('creates a guest on the default server and opens a v1 profile link', async({browser, page}, testInfo) => {
+  // Two real guest sign-ups, a profile open and a reload share one test; the default 60 s is too tight.
+  test.setTimeout(180_000);
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
   const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
   const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
@@ -2199,11 +2201,17 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   appOrigin.protocol = 'https:';
   appOrigin.hostname = APP_HOST;
   appOrigin.port = '';
-  await page.context().grantPermissions(['local-network-access'], {origin: appOrigin.origin});
   const turnstileRequests: string[] = [];
-  page.on('request', (browserRequest) => {
-    if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
+  const prepareContext = async(context: BrowserContext) => {
+    await context.grantPermissions(['local-network-access'], {origin: appOrigin.origin});
+  };
+  const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
+    const url = new URL(route.request().url());
+    if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
+      url.hostname === DEFAULT_DISCOVERY_HOST || url.hostname === SERVER_HOST) await route.continue();
+    else await route.abort();
   });
+  await prepareContext(page.context());
   const edgeProxy = await startTeagramEdgeProxy({
     appPort,
     appProxyHost: '::1',
@@ -2253,34 +2261,35 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   });
 
   try {
-    await page.context().route('**/*', async(route) => {
-      const url = new URL(route.request().url());
-      if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
-        url.hostname === DEFAULT_DISCOVERY_HOST || url.hostname === SERVER_HOST) await route.continue();
-      else await route.abort();
-    });
-    await page.goto(`${appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
-    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-    const hostInput = page.getByRole('textbox', {name: 'Server address'});
-    await expect(hostInput).toHaveValue('');
-    await hostInput.fill(APP_HOST);
-    await page.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
-    await page.getByRole('button', {name: 'Next', exact: true}).click();
-    const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
-    await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
-    await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+    await routeContext(page.context());
+    const signUpGuest = async(guestPage: Page) => {
+      guestPage.on('request', (browserRequest) => {
+        if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
+      });
+      await guestPage.goto(`${appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+      await expect(guestPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      const hostInput = guestPage.getByRole('textbox', {name: 'Server address'});
+      await expect(hostInput).toHaveValue('');
+      await hostInput.fill(APP_HOST);
+      await guestPage.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
+      await guestPage.getByRole('button', {name: 'Next', exact: true}).click();
+      const confirmation = guestPage.getByRole('dialog', {name: 'Confirm this server'});
+      await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
+      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-    const auth = page.locator('#auth-pages');
-    const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
-    await expect(guestButton).toBeVisible({timeout: 30_000});
-    await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
-    await guestButton.click();
-    const terms = page.getByRole('dialog', {name: 'Terms of service'});
-    await expect(terms).toBeVisible();
-    await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
-    await terms.getByRole('button', {name: 'Accept'}).click();
-    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
-    expect(turnstileRequests).toEqual([]);
+      const auth = guestPage.locator('#auth-pages');
+      const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
+      await expect(guestButton).toBeVisible({timeout: 30_000});
+      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
+      await guestButton.click();
+      const terms = guestPage.getByRole('dialog', {name: 'Terms of service'});
+      await expect(terms).toBeVisible();
+      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
+      await terms.getByRole('button', {name: 'Accept'}).click();
+      await expect(guestPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
+      expect(turnstileRequests).toEqual([]);
+    };
+    await signUpGuest(page);
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
@@ -2295,25 +2304,25 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     });
     await expect.poll(readStoredGuestUserId).toBe(guestUserId);
 
-    const targetPage = await page.context().newPage();
-    await targetPage.goto(`${appOrigin.origin}/?account=2&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
-    await expect(targetPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-    const targetAuth = targetPage.locator('#auth-pages');
-    const targetGuestButton = targetAuth.getByRole('button', {name: 'Try it as a guest'});
-    await expect(targetGuestButton).toBeVisible({timeout: 30_000});
-    await targetGuestButton.click();
-    const targetTerms = targetPage.getByRole('dialog', {name: 'Terms of service'});
-    await expect(targetTerms).toBeVisible();
-    await targetTerms.getByRole('button', {name: 'Accept'}).click();
-    await expect(targetPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
-    const targetUser = await targetPage.evaluate(() => {
-      const user = (window as any).apiManagerProxy.getUser((window as any).rootScope.myId);
-      return {id: Number((window as any).rootScope.myId), username: user?.username as string | undefined};
-    });
+    // The target guest signs up in its own browser context: the flow is the one the main page just completed,
+    // with no storage, worker or account slot shared with it.
+    const targetContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
+    let targetUser: {id: number, username?: string};
+    try {
+      await prepareContext(targetContext);
+      await routeContext(targetContext);
+      const targetPage = await targetContext.newPage();
+      await signUpGuest(targetPage);
+      targetUser = await targetPage.evaluate(() => {
+        const user = (window as any).apiManagerProxy.getUser((window as any).rootScope.myId);
+        return {id: Number((window as any).rootScope.myId), username: user?.username as string | undefined};
+      });
+    } finally {
+      await targetContext.close();
+    }
     expect(targetUser.id).toBeGreaterThan(0);
     if(!targetUser.username) throw new Error('The target guest has no username');
     expect(targetUser.username).toMatch(/^guest_[a-z2-7]{16}$/);
-    await targetPage.close();
 
     const profileFragment = await page.evaluate(async(username) => {
       const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
