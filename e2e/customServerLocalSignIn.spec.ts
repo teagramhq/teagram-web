@@ -2341,6 +2341,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       url.hash = fragment;
       return url.href;
     }, profileFragment);
+    // Leave the app first: a fragment-only goto from the app URL is a same-document navigation, not a startup.
+    await page.goto('about:blank');
     await page.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
     await expect(page.locator('#auth-pages')).toHaveCount(0);
