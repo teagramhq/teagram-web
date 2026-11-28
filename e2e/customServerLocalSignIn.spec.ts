@@ -2285,10 +2285,10 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(Number(guestUserId)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
     const readStoredGuestUserId = () => page.evaluate(() => {
-      const accountKey = Object.keys(localStorage).find((key) => key.endsWith(':account1'));
-      if(!accountKey) return '0';
+      const account = localStorage.getItem('account1');
+      if(!account) return '0';
       try {
-        return String(JSON.parse(localStorage.getItem(accountKey) || '{}').userId || '0');
+        return String(JSON.parse(account).userId || '0');
       } catch{
         return '0';
       }
