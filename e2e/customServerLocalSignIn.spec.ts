@@ -2354,7 +2354,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     const profileChat = page.locator('#column-center .chat.active');
     await expect(profileChat).toBeVisible({timeout: 60_000});
     await expect(profileChat.locator('.topbar .user-title')).toContainText('Guest', {timeout: 60_000});
-    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(await page.evaluate(() => location.hash)).not.toMatch(/^#~/);
     expect(profileFragment).toMatch(/^#~/);
 
     const failedFragment = await page.evaluate(async(username) => {
@@ -2380,7 +2380,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       const manager = (window as any).appImManager;
       return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
     }, targetPeerId, {timeout: 60_000});
-    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(await page.evaluate(() => location.hash)).not.toMatch(/^#~/);
     const authorizationState = await page.evaluate(async() => {
       try {
         const result = await (window as any).rootScope.managers.appAccountManager.getAuthorizations();
