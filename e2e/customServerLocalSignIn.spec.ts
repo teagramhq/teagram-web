@@ -2202,6 +2202,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   appOrigin.hostname = APP_HOST;
   appOrigin.port = '';
   const turnstileRequests: string[] = [];
+  let targetContext: BrowserContext | undefined;
   const prepareContext = async(context: BrowserContext) => {
     await context.grantPermissions(['local-network-access'], {origin: appOrigin.origin});
   };
@@ -2306,27 +2307,22 @@ test('creates a guest on the default server and opens a v1 profile link', async(
 
     // The target guest signs up in its own browser context: the flow is the one the main page just completed,
     // with no storage, worker or account slot shared with it.
-    const targetContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
-    let targetUser: {id: number, username?: string};
-    try {
-      await prepareContext(targetContext);
-      await routeContext(targetContext);
-      const targetPage = await targetContext.newPage();
-      await signUpGuest(targetPage);
-      // The guest username reaches the client a moment after the chat list shows, so wait for it.
-      const readTargetUsername = () => targetPage.evaluate(async() => {
-        const rootScope = (window as any).rootScope;
-        const user = await rootScope.managers.appUsersManager.getUser(rootScope.myId.toUserId());
-        return String(user?.username || '');
-      });
-      await expect.poll(readTargetUsername, {timeout: 30_000}).toMatch(/^guest_[a-z2-7]{16}$/);
-      targetUser = {
-        id: await targetPage.evaluate(() => Number((window as any).rootScope.myId)),
-        username: await readTargetUsername()
-      };
-    } finally {
-      await targetContext.close();
-    }
+    targetContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
+    await prepareContext(targetContext);
+    await routeContext(targetContext);
+    const targetPage = await targetContext.newPage();
+    await signUpGuest(targetPage);
+    // The guest username reaches the client a moment after the chat list shows, so wait for it.
+    const readTargetUsername = () => targetPage.evaluate(async() => {
+      const rootScope = (window as any).rootScope;
+      const user = await rootScope.managers.appUsersManager.getUser(rootScope.myId.toUserId());
+      return String(user?.username || '');
+    });
+    await expect.poll(readTargetUsername, {timeout: 30_000}).toMatch(/^guest_[a-z2-7]{16}$/);
+    const targetUser = {
+      id: await targetPage.evaluate(() => Number((window as any).rootScope.myId)),
+      username: await readTargetUsername()
+    };
     expect(targetUser.id).toBeGreaterThan(0);
     if(!targetUser.username) throw new Error('The target guest has no username');
     expect(targetUser.username).toMatch(/^guest_[a-z2-7]{16}$/);
@@ -2389,7 +2385,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
           activePeerIsTarget: manager?.chat?.peerId === expectedPeerId,
           activePeerSet: manager?.chat?.peerId !== undefined,
           chatConnected: !!manager?.chat?.container?.isConnected,
-          errorToast: !!document.body.textContent?.includes('An error occurred')
+          errorToast: !!document.body.textContent?.includes('An error occurred'),
+          noUsernameToast: !!document.body.textContent?.includes('There is no Telegram account with this username.')
         };
       }, targetPeerId).catch(() => 'page state unavailable');
       throw new Error(`the target chat did not open after reload: ${JSON.stringify(state)}`);
@@ -2411,8 +2408,12 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(turnstileRequests).toEqual([]);
   } finally {
     try {
-      await page.close();
-      await page.context().unrouteAll({behavior: 'wait'});
+      try {
+        await targetContext?.close();
+      } finally {
+        await page.close();
+        await page.context().unrouteAll({behavior: 'wait'});
+      }
     } finally {
       await edgeProxy.close();
     }
