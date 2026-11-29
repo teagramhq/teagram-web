@@ -58,7 +58,7 @@ export class ChatInviteLink extends InviteLink {
     const buildId = ++this.usernameBuildId;
     const isUsername = typeof(chatInvite) === 'string';
     if(typeof(chatInvite) === 'string') {
-      this.setUrlReady(false);
+      this.clearUrl();
       const url = await buildFragmentLinkURL({type: 1, username: chatInvite}).catch(() => {
         toastNew({langPackKey: 'Error.AnError'});
       });

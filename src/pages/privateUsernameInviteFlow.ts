@@ -3,7 +3,7 @@ import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
-import {encodeFragmentLink, fromHex, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
+import {encodeFragmentLink, fromHex, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
 
 import {
   restorePrivateUsernameInviteSecretForRetry,
@@ -68,7 +68,8 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   }
 }
 
-export async function handleSignedInInviteLinks(legacySecret?: string) {
+export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragment?: string) {
+  if(v1Fragment) resolvePrivateUsernameV1InviteSecret(v1Fragment);
   const v1Secret = takePrivateUsernameV1InviteSecretFromFragment();
   if(v1Secret) {
     if(getRuntimeServerId() !== 'default') return;

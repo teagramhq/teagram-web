@@ -1,3 +1,4 @@
+import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {normalizeServerHost} from '@config/serverHost';
 
 const VERSION = 1;
@@ -169,8 +170,11 @@ export function encodeBase64Url(value: Uint8Array) {
   return encodeBase64URL(value);
 }
 
-// `host` is the active custom server's host; the default server has none.
-export function createFragmentLinkURL(link: FragmentLink, host?: string, commentId?: bigint) {
+// A link built on a custom server carries that server's host; the default server has none.
+export function createFragmentLinkURL(link: FragmentLink, commentId?: bigint) {
+  const isDefaultServer = getRuntimeServerId() === 'default';
+  const host = isDefaultServer ? undefined : getActiveServerHost();
+  if(!isDefaultServer && !host) throw new Error('No server host');
   if(commentId !== undefined && (commentId < BigInt(1) || commentId > MAX_ID)) fail('invalid_id', 'comment_id');
   const target = {...link, host} as FragmentLink;
   const comment = commentId ? `?comment=${commentId}` : '';

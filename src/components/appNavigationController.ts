@@ -88,11 +88,10 @@ export class AppNavigationController {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
     // debugger;
-    if(!event.destination.url.includes('#~')) {
-      log(event, navigation.currentEntry);
-    }
+    const isV1Fragment = event.destination.url.includes('#~');
+    if(!isV1Fragment) log(event, navigation.currentEntry);
 
-    if(event.navigationType === 'push' && event.destination.sameDocument && event.destination.url.includes('#~')) {
+    if(isV1Fragment && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
           this.overrideHash(new URL(event.destination.url).hash);

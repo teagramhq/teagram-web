@@ -1,9 +1,12 @@
 import {deflateSync, zipSync} from 'fflate';
 import {describe, expect, it, vi} from 'vitest';
+
+vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: () => import('@lib/fragmentLink')}));
 import {readStickerPackZip, validateStickerPackFiles} from '@helpers/stickerPackImport';
 import {BoundedZipInflate, readStickerPackZipBytes} from '@helpers/stickerPackImportZip';
 import {getStickerFileMimeType, isStickerPackImportEnabled} from '@helpers/stickerPackCommon';
-import {captureInitialStickerSetShareLink, createStickerSetShareLink, parseStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
+import {createStickerSetShareLink} from '@helpers/stickerSetShareLink';
+import {captureInitialStickerSetShareLink, parseStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
 import {decodeFragmentLink} from '@/lib/fragmentLink';
 
 const makeFile = (name: string, size: number) => new File([new Uint8Array(size)], name);

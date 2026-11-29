@@ -794,19 +794,12 @@ const onDocumentReady = async() => {
     const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
     if(v1InviteFragment || inviteSecret) {
       void loadFragmentLinks()
-      .then(({resolvePrivateUsernameV1InviteSecret, handleSignedInInviteLinks}) => {
-        if(v1InviteFragment) resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
-        return handleSignedInInviteLinks(inviteSecret);
-      })
+      .then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret, v1InviteFragment))
       .catch(() => {
-        if(v1InviteFragment) {
-          restorePrivateUsernameV1InviteFragment(v1InviteFragment);
-          toastNew({langPackKey: 'Teagram.Invite.Retry'});
-        } else if(inviteSecret) {
-          toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(inviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
-        } else {
-          toastNew({langPackKey: 'Error.AnError'});
-        }
+        // The chunk did not load: keep the invite so a retry can use it.
+        if(v1InviteFragment) restorePrivateUsernameV1InviteFragment(v1InviteFragment);
+        else if(inviteSecret) restorePrivateUsernameInviteSecretForRetry(inviteSecret);
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
       });
     }
   }

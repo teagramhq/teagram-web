@@ -128,8 +128,10 @@ vi.mock('@helpers/telegramStickerPackTokenStorage', () => ({
   saveTelegramBotToken: mocks.saveTelegramBotToken
 }));
 vi.mock('@helpers/stickerSetLink', () => ({
-  createStickerSetShareLink: vi.fn(),
   setStickerSetLinkPrefix: vi.fn(() => true)
+}));
+vi.mock('@helpers/stickerSetShareLink', () => ({
+  createStickerSetShareLink: vi.fn()
 }));
 vi.mock('@lib/appManagers/utils/stickers/getStickerSetInput', () => ({
   getStickerSetInputByShortName: (shortName: string) => ({_: 'inputStickerSetShortName', short_name: shortName})

@@ -10,7 +10,6 @@ import {
   FragmentLinkError,
   type FragmentLink
 } from '@/lib/fragmentLink';
-import {buildFragmentLinkURL} from '@/helpers/fragmentLinkURL';
 
 type VectorInput = {
   type: number,
@@ -94,7 +93,7 @@ describe('v1 fragment link codec', () => {
   });
 
   it('preserves discussion comment targeting beside a v1 message fragment', () => {
-    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(42)}, undefined, BigInt('9007199254740993')))
+    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(42)}, BigInt('9007199254740993')))
       .toBe('https://web.teagram.io/?comment=9007199254740993#~QgQBw6TXKg');
   });
 
@@ -127,7 +126,7 @@ describe('v1 fragment link codec', () => {
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'chat.example.org');
 
     try {
-      const url = await buildFragmentLinkURL({type: 1, username: 'alice'});
+      const url = createFragmentLinkURL({type: 1, username: 'alice'});
       expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
       await expect(dispatchDefaultServerFragmentLink(new URL(url).hash, dispatch, false)).resolves.toBe(true);
       expect(dispatch).not.toHaveBeenCalled();

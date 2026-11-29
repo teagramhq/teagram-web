@@ -95,7 +95,7 @@ export class InviteLink {
     }
 
     if(url) this.setUrl(url);
-    else this.setUrlReady(false);
+    else this.clearUrl();
     ripple(link);
     link.append(...[
       text,
@@ -120,18 +120,14 @@ export class InviteLink {
 
     this.textElement.replaceChildren(element);
     this.url = url;
-    this.setUrlReady(true);
+    if(this.button) this.button.disabled = false;
   }
 
-  public setUrlReady(ready: boolean) {
-    if(!ready) {
-      this.url = undefined;
-      this.textElement?.replaceChildren();
-    }
-
-    // The loading class blocks pointer input; copy and share ignore a missing URL.
-    this.container?.classList.toggle('invite-link-loading', !ready);
-    if(this.button) this.button.disabled = !ready;
+  // Until a URL is set the share button is off, and copy and share ignore a missing URL.
+  public clearUrl() {
+    this.url = undefined;
+    this.textElement?.replaceChildren();
+    if(this.button) this.button.disabled = true;
   }
 
   public copyLink = (url: string | undefined = this.url) => {

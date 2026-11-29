@@ -1,3 +1,5 @@
+vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: () => import('@lib/fragmentLink')}));
+
 import {buildTelegramUserQrUrl, paintQrCode} from '@helpers/qrCode/paintQrCode';
 
 describe('paintQrCode', () => {

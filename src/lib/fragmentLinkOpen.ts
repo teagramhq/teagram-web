@@ -3,7 +3,7 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import {dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, toHex, type FragmentLink} from '@lib/fragmentLink';
-import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
@@ -60,6 +60,8 @@ function readCommentId() {
 
 // Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.
 export async function openFragmentHash(fragment: string, isDefaultServer: boolean) {
+  // The chunk is loaded, so the held copy of an invite code is no longer needed.
+  if(isPrivateUsernameV1InviteFragment(fragment)) takePrivateUsernameV1InviteFragment();
   try {
     const commentId = readCommentId();
     await openFragmentLink(fragment, isDefaultServer, commentId);
