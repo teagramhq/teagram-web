@@ -61,6 +61,7 @@ import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
 import {handleStickerSetShareLinkClick, initialStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
 import {openChatInvitePopup} from '@lib/openChatInvitePopup';
+import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
 
 /**
  * A link whose section we know but whose path we do not — the one thing worse
@@ -1126,8 +1127,13 @@ export class InternalLinkProcessor {
   };
 
   public processPrivatePostLink = async(link: InternalLink.InternalLinkPrivatePost) => {
-    const chatId = link.channel.toChatId();
-    const userId = link.channel.toUserId();
+    const channelId = BigInt(link.channel);
+    const numericChannelId = Number(channelId);
+    if(!Number.isSafeInteger(numericChannelId) || BigInt(numericChannelId) !== channelId) {
+      throw new Error('The channel ID cannot be represented by this client');
+    }
+    const chatId = numericChannelId.toChatId();
+    const userId = numericChannelId.toUserId();
 
     const {chat, isBotforum, user} = await namedPromises({
       chat: this.managers.appChatsManager.getChat(chatId),
@@ -1144,13 +1150,13 @@ export class InternalLinkProcessor {
       }
     }
 
-    const postId = +link.post;
-    const threadId = link.thread ? +link.thread : undefined;
+    const {postId, commentId, threadId} = parsePrivatePostLinkIds(link);
 
     return appImManager.op({
       peer: chat || user,
-      lastMsgId: postId,
-      threadId,
+      lastMsgId: toAppMessageId(postId) as number,
+      commentId: commentId === undefined ? undefined : toAppMessageId(commentId) as number,
+      threadId: threadId === undefined ? undefined : toAppMessageId(threadId) as number,
       pollOption: link.option,
       stack: link.stack,
       mediaTimestamp: link.t && +link.t

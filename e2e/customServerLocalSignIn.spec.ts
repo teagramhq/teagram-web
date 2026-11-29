@@ -2178,8 +2178,8 @@ test('unlocks server selection when the pinned-key popup import fails', async({p
 });
 
 test('creates a guest on the default server and opens a v1 profile link', async({browser, page}, testInfo) => {
-  // Two real guest sign-ups, a profile open and a reload share one test; the default 60 s is too tight.
-  test.setTimeout(180_000);
+  // Three real account flows, profile opens and a reload share one test; the default 60 s is too tight.
+  test.setTimeout(240_000);
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
   const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
   const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
@@ -2203,6 +2203,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   appOrigin.port = '';
   const turnstileRequests: string[] = [];
   let targetContext: BrowserContext | undefined;
+  let signedOutContext: BrowserContext | undefined;
   const prepareContext = async(context: BrowserContext) => {
     await context.grantPermissions(['local-network-access'], {origin: appOrigin.origin});
   };
@@ -2337,6 +2338,48 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       url.hash = fragment;
       return url.href;
     }, profileFragment);
+
+    // The profile fragment must survive the signed-out auth flow and open after the user signs in.
+    signedOutContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
+    await prepareContext(signedOutContext);
+    await routeContext(signedOutContext);
+    const signedOutPage = await signedOutContext.newPage();
+    await signedOutPage.goto(profileUrl, {waitUntil: 'domcontentloaded'});
+    const auth = signedOutPage.locator('#auth-pages');
+    await expect(auth.getByRole('textbox', {name: 'Server address'})).toBeVisible({timeout: 30_000});
+    await auth.getByRole('textbox', {name: 'Server address'}).fill(APP_HOST);
+    await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    const confirmation = auth.getByRole('dialog', {name: 'Confirm this server'});
+    await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
+    await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+
+    const warmup = await signedOutPage.evaluate(async(username) => {
+      const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
+      const {authenticatePrivateUsername} = await import(moduleUrl);
+      const apiManager = (window as any).rootScope.managers.apiManager;
+      return authenticatePrivateUsername(username, (method: any, params: any, options?: any) => {
+        return options ? apiManager.invokeApi(method, params, options) : apiManager.invokeApi(method, params);
+      });
+    }, SERVER_USER);
+    expect(warmup).toMatchObject({kind: 'password'});
+    expect(deleteUnboundCustomServerAuthKeys()).toBeGreaterThan(0);
+
+    const signInUsername = auth.getByRole('textbox', {name: 'Username'});
+    await expect(signInUsername).toBeVisible({timeout: 30_000});
+    await signInUsername.fill(SERVER_USER);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    const password = auth.locator('input[name="notsearch_password"]');
+    await expect(password).toBeVisible({timeout: 30_000});
+    await password.fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    await expect(signedOutPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await signedOutPage.waitForFunction((expectedPeerId) => {
+      const manager = (window as any).appImManager;
+      return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
+    }, targetUser.id, {timeout: 60_000});
+    expect(await signedOutPage.evaluate(() => location.hash)).not.toMatch(/^#~/);
+
     // Leave the app first: a fragment-only goto from the app URL is a same-document navigation, not a startup.
     await page.goto('about:blank');
     await page.goto(profileUrl, {waitUntil: 'domcontentloaded'});
@@ -2408,14 +2451,18 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(turnstileRequests).toEqual([]);
   } finally {
     try {
+      await signedOutContext?.close();
+    } finally {
       try {
         await targetContext?.close();
       } finally {
-        await page.close();
-        await page.context().unrouteAll({behavior: 'wait'});
+        try {
+          await page.close();
+          await page.context().unrouteAll({behavior: 'wait'});
+        } finally {
+          await edgeProxy.close();
+        }
       }
-    } finally {
-      await edgeProxy.close();
     }
   }
 });

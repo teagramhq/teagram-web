@@ -1911,7 +1911,8 @@ export default class ChatContextMenu {
       const messageId = isDiscussionFromChannel ?
         getServerMessageId(threadMessage.fwd_from.channel_post) :
         getServerMessageId(mid);
-      url = await buildFragmentLinkURL({type: 2, username, messageId: BigInt(messageId)});
+      const commentId = isDiscussionFromChannel ? BigInt(getServerMessageId(mid)) : undefined;
+      url = await buildFragmentLinkURL({type: 2, username, messageId: BigInt(messageId)}, commentId);
     } else {
       url = await buildFragmentLinkURL({
         type: 3,

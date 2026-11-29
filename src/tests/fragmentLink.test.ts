@@ -93,6 +93,11 @@ describe('v1 fragment link codec', () => {
       .toBe('https://web.teagram.io/#~QwQHW80VKg');
   });
 
+  it('preserves discussion comment targeting beside a v1 message fragment', () => {
+    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(42)}, undefined, BigInt('9007199254740993')))
+      .toBe('https://web.teagram.io/?comment=9007199254740993#~QgQBw6TXKg');
+  });
+
   it('does not dispatch invalid or hosted links to a network-capable handler', async() => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);

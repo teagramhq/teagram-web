@@ -21,6 +21,11 @@
   &-container {
     padding: 0 .5rem;
     position: relative;
+
+    &.invite-link-loading .invite-link {
+      cursor: progress;
+      opacity: .6;
+    }
   }
 
   &-dots {

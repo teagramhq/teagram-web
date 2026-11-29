@@ -110,6 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {resolvePrivateUsernameV1InviteSecret} from '@/pages/privateUsernameInviteV1';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -1895,8 +1896,9 @@ export class AppImManager extends EventListenerBase<{
   private onHashChangeUnsafe = (saveState?: boolean) => {
     const hash = location.hash;
     if(hash.startsWith('#~')) {
+      const isInvite = isPrivateUsernameV1InviteFragment(hash);
       // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
-      if(isPrivateUsernameV1InviteFragment(hash)) {
+      if(isInvite) {
         window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
         appNavigationController.overrideHash('');
       }
@@ -1904,7 +1906,17 @@ export class AppImManager extends EventListenerBase<{
       // The decoder and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       void import('@lib/fragmentLinkOpen')
       .then(({openFragmentHash}) => openFragmentHash(hash, getRuntimeServerId() === 'default'))
-      .catch(() => toastNew({langPackKey: 'Error.AnError'}));
+      .catch(() => {
+        const inviteAvailable = isInvite && resolvePrivateUsernameV1InviteSecret(hash);
+        if(inviteAvailable) {
+          void import('@/pages/privateUsernameInviteFlow').then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks()).catch(() => {
+            toastNew({langPackKey: 'Teagram.Invite.Retry'});
+          });
+          return;
+        }
+
+        toastNew({langPackKey: isInvite ? 'Teagram.Invite.RetryUnavailable' : 'Error.AnError'});
+      });
       return;
     }
 

@@ -6,18 +6,25 @@ import {dispatchDefaultServerFragmentLink, encodeBase64Url, toHex, type Fragment
 import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import appNavigationController from '@components/appNavigationController';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry} from '@/pages/privateUsernameInviteV1';
+import {toAppMessageId} from '@lib/privatePostLinkIds';
 
-function processFragmentLink(link: FragmentLink) {
+function processFragmentLink(link: FragmentLink, commentId?: bigint) {
   switch(link.type) {
     case 1:
       return appImManager.openUsername({userName: link.username, propagateErrors: true});
     case 2:
-      return appImManager.openUsername({userName: link.username, lastMsgId: Number(link.messageId), propagateErrors: true});
+      return appImManager.openUsername({
+        userName: link.username,
+        lastMsgId: toAppMessageId(link.messageId) as number,
+        commentId: commentId === undefined ? undefined : toAppMessageId(commentId) as number,
+        propagateErrors: true
+      });
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
         channel: link.channelId.toString(),
-        post: link.messageId.toString()
+        post: link.messageId.toString(),
+        comment: commentId?.toString()
       });
     case 4:
       return internalLinkProcessor.processJoinChatLink({
@@ -41,14 +48,22 @@ function processFragmentLink(link: FragmentLink) {
   }
 }
 
-export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
-  return dispatchDefaultServerFragmentLink(fragment, processFragmentLink, isDefaultServer);
+export async function openFragmentLink(fragment: string, isDefaultServer: boolean, commentId?: bigint) {
+  return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, commentId), isDefaultServer);
+}
+
+function readCommentId() {
+  const value = new URLSearchParams(location.search).get('comment');
+  if(!value || value.length > 19 || !/^[1-9]\d*$/.test(value)) return;
+  const commentId = BigInt(value);
+  return commentId <= (BigInt(1) << BigInt(63)) - BigInt(1) ? commentId : undefined;
 }
 
 // Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.
 export async function openFragmentHash(fragment: string, isDefaultServer: boolean) {
   try {
-    await openFragmentLink(fragment, isDefaultServer);
+    const commentId = readCommentId();
+    await openFragmentLink(fragment, isDefaultServer, commentId);
     if(location.hash === fragment) {
       window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
       appNavigationController.overrideHash('');

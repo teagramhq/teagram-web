@@ -170,9 +170,11 @@ export function encodeBase64Url(value: Uint8Array) {
 }
 
 // `host` is the active custom server's host; the default server has none.
-export function createFragmentLinkURL(link: FragmentLink, host?: string) {
+export function createFragmentLinkURL(link: FragmentLink, host?: string, commentId?: bigint) {
+  if(commentId !== undefined && (commentId < BigInt(1) || commentId > MAX_ID)) fail('invalid_id', 'comment_id');
   const target = {...link, host} as FragmentLink;
-  return `https://web.teagram.io/${encodeFragmentLink(target)}`;
+  const comment = commentId ? `?comment=${commentId}` : '';
+  return `https://web.teagram.io/${comment}${encodeFragmentLink(target)}`;
 }
 
 export function toHex(value: Uint8Array) {

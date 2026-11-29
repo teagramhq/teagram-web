@@ -22,7 +22,7 @@ vi.mock('@/pages/privateUsernameInviteV1', () => ({restorePrivateUsernameV1Invit
 
 import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openFragmentLink} from '@/lib/fragmentLinkOpen';
+import {openFragmentHash, openFragmentLink} from '@/lib/fragmentLinkOpen';
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -53,5 +53,48 @@ describe('open v1 fragment links', () => {
 
     await expect(openFragmentLink('#~QQHDpNc', true)).rejects.toBe(failure);
     expect(mocks.openUsername).toHaveBeenCalledWith({userName: 'alice', propagateErrors: true});
+  });
+
+  it('preserves a 63-bit public message ID when opening its target', async() => {
+    const messageId = BigInt('9007199254740993');
+    const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
+
+    await openFragmentLink(fragment, true);
+
+    expect(mocks.openUsername).toHaveBeenCalledWith({
+      userName: 'alice',
+      lastMsgId: messageId,
+      propagateErrors: true
+    });
+  });
+
+  it('preserves a 63-bit private post ID when opening its target', async() => {
+    const channelId = BigInt('9007199254740995');
+    const messageId = BigInt('9007199254740997');
+    const fragment = encodeFragmentLink({type: 3, channelId, messageId});
+
+    await openFragmentLink(fragment, true);
+
+    expect(mocks.processPrivatePostLink).toHaveBeenCalledWith({
+      _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+      channel: channelId.toString(),
+      post: messageId.toString()
+    });
+  });
+
+  it('uses a discussion comment query with the decoded message link', async() => {
+    const messageId = BigInt(42);
+    const commentId = BigInt('9007199254740993');
+    const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
+    window.history.replaceState({}, '', `/?comment=${commentId}#${fragment.slice(1)}`);
+
+    await openFragmentHash(fragment, true);
+
+    expect(mocks.openUsername).toHaveBeenCalledWith({
+      userName: 'alice',
+      lastMsgId: Number(messageId),
+      commentId,
+      propagateErrors: true
+    });
   });
 });

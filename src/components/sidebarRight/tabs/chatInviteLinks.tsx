@@ -73,7 +73,7 @@ const ChatInviteLinks: Component = () => {
       icon: 'copy',
       text: 'CopyLink',
       onClick: () => inviteLink.copyLink(menuInvite?.link),
-      verify: () => !menuInvite?.pFlags?.revoked
+      verify: () => !menuInvite?.pFlags?.revoked && (!!menuInvite?.link || !!inviteLink?.url)
     }, {
       icon: 'forward',
       text: 'ShareLink',
@@ -81,7 +81,7 @@ const ChatInviteLinks: Component = () => {
         const url = menuInvite?.link || inviteLink.url;
         inviteLink.shareLink(url);
       },
-      verify: () => !menuInvite ? true : isActiveInvite(menuInvite)
+      verify: () => !menuInvite ? !!inviteLink?.url : isActiveInvite(menuInvite)
     }, {
       icon: 'edit',
       text: 'InviteLinks.Edit',

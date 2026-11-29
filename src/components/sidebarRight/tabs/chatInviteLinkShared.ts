@@ -9,6 +9,7 @@ import apiManagerProxy from '@lib/apiManagerProxy';
 import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
 import AppSelectPeers from '@components/appSelectPeers';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
+import {toastNew} from '@components/toast';
 
 export type ChatInvite = ExportedChatInvite.chatInviteExported;
 
@@ -36,6 +37,7 @@ export function isActiveInvite(invite: ChatInvite) {
 
 export class ChatInviteLink extends InviteLink {
   public subtitle: HTMLElement;
+  private usernameBuildId = 0;
 
   constructor(public options: ConstructorParameters<typeof InviteLink>[0] & {
     actions: ChatInviteActions,
@@ -52,11 +54,21 @@ export class ChatInviteLink extends InviteLink {
     }
   }
 
-  public setChatInvite(chatInvite: ChatInvite | string) {
+  public async setChatInvite(chatInvite: ChatInvite | string) {
+    const buildId = ++this.usernameBuildId;
     const isUsername = typeof(chatInvite) === 'string';
     if(typeof(chatInvite) === 'string') {
-      const username = chatInvite;
-      void buildFragmentLinkURL({type: 1, username}).then((url) => this.setUrl(url));
+      this.setUrlReady(false);
+      try {
+        const url = await buildFragmentLinkURL({type: 1, username: chatInvite});
+        if(buildId === this.usernameBuildId) this.setUrl(url);
+      } catch{
+        if(buildId === this.usernameBuildId) {
+          this.setUrlReady(false);
+          toastNew({langPackKey: 'Error.AnError'});
+        }
+      }
+      if(buildId !== this.usernameBuildId) return;
     } else {
       this.setUrl(chatInvite.link);
     }

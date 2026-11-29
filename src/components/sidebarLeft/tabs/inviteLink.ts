@@ -17,7 +17,9 @@ export class InviteLink {
   public buttonText: HTMLSpanElement;
   public onButtonClick: () => void;
 
-  public url: string;
+  public url: string | undefined;
+  private linkElement: HTMLDivElement;
+  private actionElements: HTMLElement[] = [];
 
   constructor({
     buttons,
@@ -51,6 +53,7 @@ export class InviteLink {
 
     const link = document.createElement('div');
     link.classList.add('invite-link', 'rp-overflow');
+    this.linkElement = link;
 
     const text = this.textElement = document.createElement('div');
     text.classList.add('invite-link-text');
@@ -80,6 +83,7 @@ export class InviteLink {
     }
 
     const buttonElements = button ? (Array.isArray(button) ? button : [button]) : [];
+    this.actionElements = [rightButton, ...buttonElements].filter(Boolean);
     buttonElements.forEach((element) => {
       element.className = 'btn-primary btn-color-primary invite-link-button';
     });
@@ -95,6 +99,7 @@ export class InviteLink {
     }
 
     if(url) this.setUrl(url);
+    else this.setUrlReady(false);
     ripple(link);
     link.append(...[
       text,
@@ -119,14 +124,32 @@ export class InviteLink {
 
     this.textElement.replaceChildren(element);
     this.url = url;
+    this.setUrlReady(true);
   }
 
-  public copyLink = (url: string = this.url) => {
+  public setUrlReady(ready: boolean) {
+    if(!ready) {
+      this.url = undefined;
+      this.textElement?.replaceChildren();
+    }
+
+    this.container?.classList.toggle('invite-link-loading', !ready);
+    this.linkElement?.setAttribute('aria-disabled', String(!ready));
+    this.linkElement?.setAttribute('tabindex', ready ? '0' : '-1');
+    this.actionElements.forEach((element) => {
+      if('disabled' in element) (element as HTMLButtonElement).disabled = !ready;
+      element.setAttribute('aria-disabled', String(!ready));
+    });
+  }
+
+  public copyLink = (url: string | undefined = this.url) => {
+    if(!url) return;
     copyTextToClipboard(url);
     toastNew({langPackKey: 'LinkCopied'});
   };
 
-  public shareLink = (url: string = this.url) => {
+  public shareLink = (url: string | undefined = this.url) => {
+    if(!url) return;
     shareUrlToPeers({url, openAfter: true});
   };
 }
