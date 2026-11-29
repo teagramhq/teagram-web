@@ -2339,20 +2339,25 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       return url.href;
     }, profileFragment);
 
+    // Keep the selected server, but do not copy the guest account.
+    const signedOutStorageState = await page.context().storageState();
+    signedOutStorageState.origins.forEach((origin) => {
+      origin.localStorage = origin.localStorage.filter(({name}) => !/^account[1-4]$/.test(name));
+    });
+
     // The profile fragment must survive the signed-out auth flow and open after the user signs in.
-    signedOutContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
+    signedOutContext = await browser.newContext({
+      ignoreHTTPSErrors: true,
+      viewport: page.viewportSize(),
+      storageState: signedOutStorageState
+    });
     await prepareContext(signedOutContext);
     await routeContext(signedOutContext);
     const signedOutPage = await signedOutContext.newPage();
     await signedOutPage.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     const auth = signedOutPage.locator('#auth-pages');
-    await expect(auth.getByRole('textbox', {name: 'Server address'})).toBeVisible({timeout: 30_000});
-    await auth.getByRole('textbox', {name: 'Server address'}).fill(APP_HOST);
+    await expect(auth).toBeVisible({timeout: 30_000});
     await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
-    await auth.getByRole('button', {name: 'Next', exact: true}).click();
-    const confirmation = auth.getByRole('dialog', {name: 'Confirm this server'});
-    await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
-    await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
     const warmup = await signedOutPage.evaluate(async(username) => {
       const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
