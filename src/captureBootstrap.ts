@@ -1,3 +1,2 @@
 import '@helpers/capturePrivateUsernameInvite';
-
-void import('./bootstrap');
+import './bootstrap';

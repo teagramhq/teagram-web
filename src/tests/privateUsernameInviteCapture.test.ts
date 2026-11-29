@@ -11,7 +11,7 @@ test('captures a v1 invite before loading the app bootstrap', async() => {
   });
 
   await import('@/captureBootstrap');
-  await vi.waitFor(() => expect(bootstrapSawClearedHash).toHaveBeenCalledOnce());
+  expect(bootstrapSawClearedHash).toHaveBeenCalledOnce();
   const capture = await import('@/helpers/capturePrivateUsernameInvite');
   expect(window.location.search).toBe('?keep=1');
   expect(window.location.hash).toBe('');
