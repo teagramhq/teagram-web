@@ -42,6 +42,7 @@ jobs:
       artifact_name: ${{ steps.target.outputs.artifact_name }}
       image_digest: ${{ steps.target.outputs.image_digest }}
       origin: ${{ steps.target.outputs.origin }}
+      attempt: ${{ steps.target.outputs.attempt }}
 
     steps:
       - name: Resolve the published web image pin
@@ -197,6 +198,7 @@ jobs:
             printf 'artifact_name=%s\n' "$artifact_name"
             printf 'image_digest=%s\n' "$image_digest"
             printf 'origin=%s\n' "$origin"
+            printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
           } > "$GITHUB_OUTPUT"
 
   deploy-web:
@@ -214,6 +216,7 @@ jobs:
       run_id: ${{ steps.refresh.outputs.run_id }}
       artifact_name: ${{ steps.refresh.outputs.artifact_name }}
       image_digest: ${{ steps.refresh.outputs.image_digest }}
+      attempt: ${{ steps.deploy.outputs.attempt }}
 
     steps:
       - name: Refresh the published web image after acquiring deployment slot
@@ -497,6 +500,7 @@ jobs:
           fi
 
       - name: Deploy, verify the selected route, and roll back on failure
+        id: deploy
         env:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
           ARTIFACT_DIGEST: ${{ steps.pin.outputs.artifact_digest }}
@@ -519,6 +523,7 @@ jobs:
           bash .github/scripts/deploy-k8s-web.sh \
             "$RUNNER_TEMP/teagram-web-prod.yaml" \
             "$DEPLOY_SHA" "$ARTIFACT_DIGEST" "$DEPLOY_IMAGE" "$smoke_url"
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: Remove the deploy kubeconfig
         if: ${{ always() }}
@@ -542,6 +547,21 @@ jobs:
       id-token: write
 
     steps:
+      - name: Require a current-attempt pin and fallback verification
+        env:
+          PIN_ATTEMPT: ${{ needs.check-published-image-pin.outputs.attempt }}
+          FALLBACK_ATTEMPT: ${{ needs.deploy-web.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the image pin is from an earlier attempt; partial retries cannot publish Pages, dispatch a fresh Deploy run on master'
+            exit 1
+          }
+          [[ "$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the fallback verification is from an earlier attempt; partial retries cannot publish Pages, dispatch a fresh Deploy run on master'
+            exit 1
+          }
+
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -685,6 +705,7 @@ jobs:
       - name: Upload the Pages site
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
         with:
+          name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pages-site
 
       - name: Verify hidden resources in the Pages archive
@@ -721,6 +742,8 @@ jobs:
       - name: Deploy the Pages site
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        with:
+          artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Verify the selected public origin
         env:

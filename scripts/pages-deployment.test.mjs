@@ -247,14 +247,14 @@ describe('verifyPagesOrigin', () => {
 
     expect(result).toEqual({transport: 'https', ip: PAGES_IPS[0]});
     expect(requests).toEqual([
-      {protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 8000},
+      {protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
       ...RETIRED_VERSION_URLS.map((path) => ({
-        protocol: 'https:', host: PAGES_HOST, path: `${path}?deploy=${sourceCommit}`, timeoutMs: 8000,
+        protocol: 'https:', host: PAGES_HOST, path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
         maxResponseBytes: 65536
       })),
-      {protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 8000},
+      {protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
       ...RETIRED_VERSION_URLS.map((path) => ({
-        protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${path}?deploy=${sourceCommit}`, timeoutMs: 8000,
+        protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
         maxResponseBytes: 65536
       }))
     ]);
@@ -263,6 +263,7 @@ describe('verifyPagesOrigin', () => {
   it('does not accept a matching public fallback when the pinned Pages origin is stale', async() => {
     const requests = [];
     const staleCommit = 'b'.repeat(40);
+    let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
@@ -273,12 +274,14 @@ describe('verifyPagesOrigin', () => {
         }
         return {status: 404, body: ''};
       },
-      now: () => 0,
-      timeoutMs: 0
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 10
     })).rejects.toThrow(/direct Pages IP check failed: HTTP 200 at/);
 
     expect(requests[0]).toMatchObject({
-      protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`
+      protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 10
     });
     const pinnedRequests = requests.filter(({ip}) => ip);
     expect(pinnedRequests.map(({ip}) => ip)).toEqual(PAGES_IPS);
@@ -288,6 +291,7 @@ describe('verifyPagesOrigin', () => {
 
   it('fails unless both retired version paths return 404', async() => {
     const requests = [];
+    let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
@@ -297,8 +301,10 @@ describe('verifyPagesOrigin', () => {
           ? {status: 200, body: `${sourceCommit}\n`}
           : {status: 200, body: '<!doctype html><main>web</main>'};
       },
-      now: () => 0,
-      timeoutMs: 0
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 10
     })).rejects.toThrow(`${RETIRED_VERSION_URLS[0]} returned HTTP 200`);
 
     expect(requests.map(({path}) => path)).toEqual([
@@ -332,7 +338,31 @@ describe('verifyPagesOrigin', () => {
       sourceCommit,
       request: async() => { throw new Error('unexpected verifier bug'); },
       now: () => 0,
-      timeoutMs: 0
+      timeoutMs: 1000
     })).rejects.toThrow('unexpected verifier bug');
+  });
+
+  it('rejects a matching response that arrives after the verification deadline', async() => {
+    const requests = [];
+    let time = 0;
+    await expect(verifyPagesOrigin({
+      origin: 'pages',
+      sourceCommit,
+      request: async(options) => {
+        requests.push(options);
+        if(requests.length === 1) return {status: 404, body: 'not ready'};
+        time = 11;
+        return {status: 200, body: `${sourceCommit}\n`};
+      },
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 9,
+      requestTimeoutMs: 100
+    })).rejects.toThrow(/version check timed out/);
+
+    expect(requests).toHaveLength(2);
+    expect(requests[0].timeoutMs).toBe(10);
+    expect(requests[1].timeoutMs).toBe(1);
   });
 });

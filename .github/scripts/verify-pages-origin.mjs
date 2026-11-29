@@ -24,6 +24,10 @@ function fail(message) {
 }
 
 export function requestText({protocol, host, ip, port, path, timeoutMs, maxResponseBytes = 4096}) {
+  if(!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.reject(Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'}));
+  }
+
   const client = protocol === 'https:' ? https : http;
   const options = {
     protocol,
@@ -44,6 +48,14 @@ export function requestText({protocol, host, ip, port, path, timeoutMs, maxRespo
   }
 
   return new Promise((resolveResponse, rejectResponse) => {
+    let deadlineTimer;
+    let settled = false;
+    const finish = (handler, value) => {
+      if(settled) return;
+      settled = true;
+      clearTimeout(deadlineTimer);
+      handler(value);
+    };
     const request = client.get(options, (response) => {
       const chunks = [];
       let size = 0;
@@ -55,19 +67,23 @@ export function requestText({protocol, host, ip, port, path, timeoutMs, maxRespo
         }
         chunks.push(chunk);
       });
-      response.on('end', () => resolveResponse({
+      response.on('end', () => finish(resolveResponse, {
         status: response.statusCode,
         body: Buffer.concat(chunks).toString('utf8')
       }));
-      response.on('aborted', () => rejectResponse(Object.assign(
+      response.on('aborted', () => finish(rejectResponse, Object.assign(
         new Error('response ended before the message completed'), {code: 'ECONNRESET'}
       )));
-      response.on('error', rejectResponse);
+      response.on('error', (error) => finish(rejectResponse, error));
     });
+    const timeoutError = Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'});
+    deadlineTimer = setTimeout(() => {
+      request.destroy(timeoutError);
+    }, timeoutMs);
     request.setTimeout(timeoutMs, () => {
-      request.destroy(Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'}));
+      request.destroy(timeoutError);
     });
-    request.on('error', rejectResponse);
+    request.on('error', (error) => finish(rejectResponse, error));
   });
 }
 
@@ -166,37 +182,57 @@ export async function verifyPagesOrigin({
   const deadline = now() + timeoutMs;
   const path = requestPath(sourceCommit);
   let lastResult = 'no response';
+  const deadlineError = () => Object.assign(
+    new Error('Pages verification deadline exceeded'), {code: 'ERR_PAGES_VERIFICATION_DEADLINE'}
+  );
+  const requestWithinDeadline = async(options) => {
+    const remainingMs = deadline - now();
+    if(remainingMs <= 0) throw deadlineError();
+    const response = await request({
+      ...options,
+      timeoutMs: Math.min(options.timeoutMs ?? requestTimeoutMs, remainingMs)
+    });
+    if(now() >= deadline) throw deadlineError();
+    return response;
+  };
 
   do {
     if(origin === 'pages') {
       try {
-        const response = await request({
+        const response = await requestWithinDeadline({
           protocol: 'https:', host: PAGES_HOST, path, timeoutMs: requestTimeoutMs
         });
         if(responseMatches(response, sourceCommit)) {
           const routeFailure = await retiredVersionPathFailure({
-            protocol: 'https:', host: PAGES_HOST, sourceCommit, request, timeoutMs: requestTimeoutMs
+            protocol: 'https:', host: PAGES_HOST, sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs
           });
           if(routeFailure) {
             lastResult = routeFailure;
           } else {
             const pinned = await verifyPinnedPagesIps({
-              sourceCommit, request, timeoutMs: requestTimeoutMs, allowHttpFallback: false
+              sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs, allowHttpFallback: false
             });
-            if(pinned.result) return pinned.result;
+            if(pinned.result) {
+              if(now() >= deadline) throw deadlineError();
+              return pinned.result;
+            }
             lastResult = `direct Pages IP check failed: ${pinned.failure}`;
           }
         } else {
           lastResult = `HTTP ${response.status ?? 'unknown'}`;
         }
       } catch(error) {
+        if(typeof error?.code !== 'string') throw error;
         lastResult = errorLabel(error);
       }
     } else {
       const pinned = await verifyPinnedPagesIps({
-        sourceCommit, request, timeoutMs: requestTimeoutMs, allowHttpFallback: true
+        sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs, allowHttpFallback: true
       });
-      if(pinned.result) return pinned.result;
+      if(pinned.result) {
+        if(now() >= deadline) throw deadlineError();
+        return pinned.result;
+      }
       lastResult = pinned.failure;
     }
 

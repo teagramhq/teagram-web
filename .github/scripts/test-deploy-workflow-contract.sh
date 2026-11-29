@@ -192,7 +192,7 @@ SH
   export TEST_LATEST_RUN_ID=200 TEST_LATEST_SHA="$TEST_OTHER_SHA" TEST_LATEST_PUBLICATION=true
   export TEST_PUBLISHED_RUN_ID=300 TEST_PUBLISHED_SHA="$TEST_EVENT_SHA" TEST_PUBLISHED_PUBLICATION=false
   export TEST_UNPUBLISHED_RUN_ID=999 TEST_COMPARISON GITHUB_EVENT_NAME
-  export GITHUB_OUTPUT="$tmp/output" GH_TOKEN=test TEST_RUNS
+  export GITHUB_OUTPUT="$tmp/output" GITHUB_RUN_ATTEMPT=1 GH_TOKEN=test TEST_RUNS
 
   local expected expected_run_id expected_digest expected_name status
   unset WEB_ORIGIN
@@ -867,6 +867,8 @@ check_contract() {
     fail 'image-pin resolution must expose its image digest'
   [[ "$(query '.jobs.check-published-image-pin.outputs.origin')" == '${{ steps.target.outputs.origin }}' ]] ||
     fail 'image-pin resolution must expose the selected origin'
+  [[ "$(query '.jobs.check-published-image-pin.outputs.attempt')" == '${{ steps.target.outputs.attempt }}' ]] ||
+    fail 'image-pin resolution must expose the workflow attempt that selected the pin'
   [[ "$(query '.concurrency.group')" == "$expected_concurrency_group" &&
     "$(query '.concurrency."cancel-in-progress"')" == false ]] ||
     fail 'only eligible deployments may share the origin serialization group'
@@ -899,8 +901,9 @@ check_contract() {
   [[ "$(query '.jobs.deploy-web.outputs.sha')" == '${{ steps.refresh.outputs.sha }}' &&
     "$(query '.jobs.deploy-web.outputs.run_id')" == '${{ steps.refresh.outputs.run_id }}' &&
     "$(query '.jobs.deploy-web.outputs.artifact_name')" == '${{ steps.refresh.outputs.artifact_name }}' &&
-    "$(query '.jobs.deploy-web.outputs.image_digest')" == '${{ steps.refresh.outputs.image_digest }}' ]] ||
-    fail 'the fallback deployment must expose its refreshed image pin to Pages'
+    "$(query '.jobs.deploy-web.outputs.image_digest')" == '${{ steps.refresh.outputs.image_digest }}' &&
+    "$(query '.jobs.deploy-web.outputs.attempt')" == '${{ steps.deploy.outputs.attempt }}' ]] ||
+    fail 'the fallback deployment must expose its refreshed image pin and verification attempt to Pages'
   [[ "$(query '.jobs.deploy-pages.environment.name')" == github-pages ]] ||
     fail 'Pages publication must use the github-pages environment'
   [[ "$(query '.jobs.deploy-pages.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")')" == 'actions=read,contents=read,id-token=write,pages=write' ]] ||
@@ -994,13 +997,25 @@ check_contract() {
   grep -Fq '"${smoke_url%/}/healthz?deploy=$deploy_sha"' .github/scripts/deploy-k8s-web.sh ||
     fail 'Pages mode must probe the fallback service health route through the API proxy'
 
-  local pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
+  local pages_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
+  pages_attempt_guard_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin and fallback verification") | .run][0]')"
   pages_settings_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run][0]')"
   pages_pull_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Pull and extract the pinned image web root") | .run][0]')"
   pages_audit_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the pinned web root against the audited artifact") | .run][0]')"
   pages_prepare_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
   pages_archive_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
   pages_verify_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run][0]')"
+  [[ "$pages_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
+    fail 'Pages must reject partial retries unless the pin and fallback were verified in the current attempt'
+  if PIN_ATTEMPT=1 FALLBACK_ATTEMPT=1 GITHUB_RUN_ATTEMPT=2 \
+    bash -c "$pages_attempt_guard_run" >/dev/null 2>&1; then
+    fail 'Pages attempt guard accepted pin and fallback outputs from a prior attempt'
+  fi
+  PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 GITHUB_RUN_ATTEMPT=2 \
+    bash -c "$pages_attempt_guard_run" >/dev/null ||
+    fail 'Pages attempt guard rejected current-attempt pin and fallback outputs'
   [[ "$pages_settings_run" == *'refs/heads/master'* &&
     "$pages_settings_run" == *'.build_type == "workflow" and .cname == "web.teagram.io"'* &&
     "$pages_settings_run" == *'.deployment_branch_policy.custom_branch_policies == true'* &&
@@ -1036,19 +1051,32 @@ check_contract() {
     "$pages_verify_run" == *'--origin "$WEB_ORIGIN"'* &&
     "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* ]] ||
     fail 'Pages must upload and verify the selected public origin after deployment'
-  local pages_settings_index pages_upload_index pages_deploy_index pages_verify_index
+  local pages_settings_index pages_attempt_index pages_upload_index pages_deploy_index pages_verify_index
   pages_settings_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify Pages settings and deployment policy") | .key')"
+  pages_attempt_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin and fallback verification") | .key')"
   pages_upload_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.uses | test("^actions/upload-pages-artifact@")) | .key')"
   pages_deploy_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Deploy the Pages site") | .key')"
   pages_verify_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify the selected public origin") | .key')"
-  [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
+  [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_attempt_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
     "$pages_deploy_index" =~ ^[0-9]+$ && "$pages_verify_index" =~ ^[0-9]+$ ]] ||
     fail 'Pages settings, upload, deployment, and origin verification steps must be present'
-  (( pages_settings_index < pages_upload_index && pages_upload_index < pages_deploy_index && pages_deploy_index < pages_verify_index )) ||
-    fail 'Pages settings must be verified before upload and the public origin after deployment'
+  (( pages_attempt_index < pages_upload_index && pages_settings_index < pages_upload_index &&
+    pages_upload_index < pages_deploy_index && pages_deploy_index < pages_verify_index )) ||
+    fail 'current-attempt and Pages settings gates must run before upload and the public origin after deployment'
+  local pages_upload_name pages_deploy_artifact_name expected_pages_artifact_name
+  expected_pages_artifact_name='github-pages-${{ github.run_id }}-${{ github.run_attempt }}'
+  pages_upload_name="$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .with.name][0]')"
+  pages_deploy_artifact_name="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Deploy the Pages site") | .with.artifact_name][0]')"
+  [[ "$pages_upload_name" == "$expected_pages_artifact_name" &&
+    "$pages_deploy_artifact_name" == "$expected_pages_artifact_name" ]] ||
+    fail 'Pages upload and deploy must use the same attempt-specific artifact name'
   publisher_prefix="$(publisher_pin_prefix)"
   target_run="$(query '.jobs.check-published-image-pin.steps[] | select(.id == "target") | .run')"
   refresh_run="$(query '.jobs.deploy-web.steps[] | select(.id == "refresh") | .run')"
+  deploy_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .run][0]')"
+  [[ "$target_run" == *"printf 'attempt=%s\\n' \"\$GITHUB_RUN_ATTEMPT\""* &&
+    "$deploy_run" == *"printf 'attempt=%s\\n' \"\$GITHUB_RUN_ATTEMPT\""* ]] ||
+    fail 'Pages pin and fallback outputs must record the attempt that completed each verification'
   for resolver in "$target_run" "$refresh_run"; do
     [[ "$resolver" == *"pin_prefix='$publisher_prefix'"* &&
       "$resolver" == *'test("^" + $prefix'* &&
