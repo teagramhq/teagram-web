@@ -1,13 +1,23 @@
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
+const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 
 let capturedInviteFragment: string | undefined;
 
 if(typeof window !== 'undefined') {
   const fragment = window.location.hash;
-  if(INVITE_SECRET_PATTERN.test(fragment.slice(1)) || V1_INVITE_PREFIX.test(fragment)) {
+  const hasInviteFragment = INVITE_SECRET_PATTERN.test(fragment.slice(1)) || V1_INVITE_PREFIX.test(fragment);
+  let hasStoredInviteSecret = false;
+  try {
+    hasStoredInviteSecret = INVITE_SECRET_PATTERN.test(window.sessionStorage.getItem(INVITE_SECRET_SESSION_KEY) || '');
+  } catch(err) {}
+
+  if(hasInviteFragment) {
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
     capturedInviteFragment = fragment;
+  }
+
+  if(hasInviteFragment || hasStoredInviteSecret) {
     (window as any).__teagramPrivateUsernameInvitePending = true;
   }
 }

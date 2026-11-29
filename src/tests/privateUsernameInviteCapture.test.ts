@@ -25,3 +25,20 @@ test('captures a v1 invite before loading the app bootstrap', async() => {
   vi.doUnmock('@/bootstrap');
   vi.resetModules();
 });
+
+test('flags a stored invite retry for signed-in startup', async() => {
+  const secret = 'c'.repeat(64);
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.sessionStorage.setItem('teagram-invite-secret', secret);
+  vi.resetModules();
+
+  await import('@/helpers/capturePrivateUsernameInvite');
+  expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);
+
+  const {takePrivateUsernameInviteSecretFromFragment} = await import('@/pages/privateUsernameInvite');
+  expect(takePrivateUsernameInviteSecretFromFragment()).toBe(secret);
+  expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
+
+  vi.resetModules();
+});

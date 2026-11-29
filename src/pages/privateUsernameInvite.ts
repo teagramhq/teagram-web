@@ -72,6 +72,7 @@ export function takePrivateUsernameInviteSecretFromFragment() {
       window.sessionStorage.removeItem(INVITE_SECRET_SESSION_KEY);
     } catch(err) {}
   }
+  if(secret) consumeCapturedPrivateUsernameInvite();
 
   if(secret && !INVITE_SECRET_PATTERN.test(secret)) return;
   return secret;
