@@ -2339,11 +2339,25 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       return url.href;
     }, profileFragment);
 
-    // Keep the selected server, but do not copy the guest account.
+    // Keep server selection only: account sign-in also mirrors legacy auth keys outside account1-4.
     const signedOutStorageState = await page.context().storageState();
-    signedOutStorageState.origins.forEach((origin) => {
-      origin.localStorage = origin.localStorage.filter(({name}) => !/^account[1-4]$/.test(name));
-    });
+    const signedOutServerStorageKeys = new Set([
+      'teagram.server-choice.v1',
+      'teagram.server-target.v1',
+      'teagram.server-pins.v1',
+      'teagram.active-server-id.v1'
+    ]);
+    signedOutStorageState.cookies = [];
+    signedOutStorageState.origins = signedOutStorageState.origins
+    .filter(({origin}) => origin === appOrigin.origin)
+    .map(({origin, localStorage}) => ({
+      origin,
+      localStorage: localStorage.filter(({name}) => signedOutServerStorageKeys.has(name))
+    }));
+    expect(signedOutStorageState.cookies).toEqual([]);
+    expect(signedOutStorageState.origins.every(({localStorage}) =>
+      localStorage.every(({name}) => signedOutServerStorageKeys.has(name))
+    )).toBe(true);
 
     // The profile fragment must survive the signed-out auth flow and open after the user signs in.
     signedOutContext = await browser.newContext({
