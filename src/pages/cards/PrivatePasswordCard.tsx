@@ -20,6 +20,7 @@ import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import showPasswordRecoveryUnavailable from '@/pages/showPasswordRecoveryUnavailable';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
+import {restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
 import {
   clearPrivateUsernameLogin,
   isPrivateUsernameCredentialError,
@@ -40,6 +41,7 @@ const TEST = false;
  */
 export default function PasswordCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
+  const v1InviteSecret = takePrivateUsernameV1InviteSecretFromFragment();
   const turnstile = useTurnstileChallenge();
 
   let monkey: PasswordMonkey | undefined;
@@ -142,6 +144,14 @@ export default function PasswordCard(_props: {spec: Spec}) {
           await managers.apiManager.setUser(response.user);
           await toIm();
           monkey?.remove();
+          if(v1InviteSecret) {
+            try {
+              const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
+              await handleSignedInInviteLink(v1InviteSecret, 'v1');
+            } catch{
+              toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+            }
+          }
           break;
         default:
           setSubmitting(false);

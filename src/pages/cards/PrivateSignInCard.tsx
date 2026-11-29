@@ -43,11 +43,13 @@ import {
 import type {PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
+  takePrivateUsernameV1InviteFragment,
   storePrivateUsernameInviteSecretForAccountSwitch,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
 import {
   restorePrivateUsernameV1InviteSecretForRetry,
+  resolvePrivateUsernameV1InviteSecret,
   takePrivateUsernameV1InviteSecretFromFragment
 } from '@lib/fragmentLink';
 import styles from '@/pages/authFlow.module.scss';
@@ -81,6 +83,8 @@ type PrivateUsernameUiError =
 
 export default function PrivateSignInCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
+  const v1InviteFragment = takePrivateUsernameV1InviteFragment();
+  if(v1InviteFragment) resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
   const v1InviteSecret = takePrivateUsernameV1InviteSecretFromFragment();
   const v1InviteSecretFromLink = getRuntimeServerId() === 'default' ? v1InviteSecret : undefined;
   const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
@@ -646,6 +650,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           showError('passwordSetupNetwork');
           break;
         case 'password':
+          if(v1InviteSecretFromLink) restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecretFromLink);
           markPrivateUsernameLogin();
           navigate({name: 'password'});
           break;

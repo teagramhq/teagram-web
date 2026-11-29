@@ -7,8 +7,10 @@
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import {
+  restorePrivateUsernameInviteSecretForRetry,
   takePrivateUsernameInviteSecretFromFragment,
-  takePrivateUsernameV1InviteFragment
+  takePrivateUsernameV1InviteFragment,
+  restorePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
 import '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
@@ -437,12 +439,6 @@ if(import.meta.env.DEV) {
 
 const onDocumentReady = async() => {
   const perf = performance.now();
-  const v1InviteFragment = takePrivateUsernameV1InviteFragment();
-  if(v1InviteFragment) {
-    // The sign-in card reads the secret synchronously, so the codec chunk decodes it before any page mounts.
-    const {resolvePrivateUsernameV1InviteSecret} = await loadFragmentLinks();
-    resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
-  }
   randomlyChooseVersionFromSearch();
   setSidebarLeftWidth();
   toggleAttributePolyfill();
@@ -794,9 +790,24 @@ const onDocumentReady = async() => {
   }
 
   if(authState._ === 'authStateSignedIn') {
+    const v1InviteFragment = takePrivateUsernameV1InviteFragment();
     const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
     if(v1InviteFragment || inviteSecret) {
-      void loadFragmentLinks().then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret));
+      void loadFragmentLinks()
+      .then(({resolvePrivateUsernameV1InviteSecret, handleSignedInInviteLinks}) => {
+        if(v1InviteFragment) resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
+        return handleSignedInInviteLinks(inviteSecret);
+      })
+      .catch(() => {
+        if(v1InviteFragment) {
+          restorePrivateUsernameV1InviteFragment(v1InviteFragment);
+          toastNew({langPackKey: 'Teagram.Invite.Retry'});
+        } else if(inviteSecret) {
+          toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(inviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+        } else {
+          toastNew({langPackKey: 'Error.AnError'});
+        }
+      });
     }
   }
 };

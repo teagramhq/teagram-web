@@ -15,8 +15,8 @@ describe('private post link IDs', () => {
     });
   });
 
-  it('uses numbers only when the message ID is exactly representable', () => {
+  it('rejects message IDs that the app navigation APIs cannot represent exactly', () => {
     expect(toAppMessageId(BigInt(42))).toBe(42);
-    expect(toAppMessageId(BigInt('9007199254740993'))).toBe(BigInt('9007199254740993'));
+    expect(() => toAppMessageId(BigInt('9007199254740993'))).toThrow(/cannot be represented/);
   });
 });

@@ -12,6 +12,10 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
   if(!Number.isSafeInteger(numericChannelId) || BigInt(numericChannelId) !== channelId) {
     throw new Error('The channel ID cannot be represented by this client');
   }
+  const {postId, commentId, threadId} = parsePrivatePostLinkIds(link);
+  const appPostId = toAppMessageId(postId);
+  const appCommentId = commentId === undefined ? undefined : toAppMessageId(commentId);
+  const appThreadId = threadId === undefined ? undefined : toAppMessageId(threadId);
   const chatId = numericChannelId.toChatId();
   const userId = numericChannelId.toUserId();
 
@@ -30,13 +34,11 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
     }
   }
 
-  const {postId, commentId, threadId} = parsePrivatePostLinkIds(link);
-
   return appImManager.op({
     peer: chat || user,
-    lastMsgId: toAppMessageId(postId) as number,
-    commentId: commentId === undefined ? undefined : toAppMessageId(commentId) as number,
-    threadId: threadId === undefined ? undefined : toAppMessageId(threadId) as number,
+    lastMsgId: appPostId,
+    commentId: appCommentId,
+    threadId: appThreadId,
     pollOption: link.option,
     stack: link.stack,
     mediaTimestamp: link.t && +link.t

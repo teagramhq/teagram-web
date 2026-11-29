@@ -59,22 +59,18 @@ describe('open v1 fragment links', () => {
     expect(mocks.openUsername).toHaveBeenCalledWith({userName: 'alice', propagateErrors: true});
   });
 
-  it('preserves a 63-bit public message ID when opening its target', async() => {
+  it('rejects a public message ID that app navigation cannot represent exactly', async() => {
     const messageId = BigInt('9007199254740993');
     const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
 
-    await openFragmentLink(fragment, true);
+    await expect(openFragmentLink(fragment, true)).rejects.toThrow(/cannot be represented/);
 
-    expect(mocks.openUsername).toHaveBeenCalledWith({
-      userName: 'alice',
-      lastMsgId: messageId,
-      propagateErrors: true
-    });
+    expect(mocks.openUsername).not.toHaveBeenCalled();
   });
 
-  it('preserves a 63-bit private post ID when opening its target', async() => {
-    const channelId = BigInt('9007199254740995');
-    const messageId = BigInt('9007199254740997');
+  it('routes private post fragments through the shared private post opener', async() => {
+    const channelId = BigInt(42);
+    const messageId = BigInt(43);
     const fragment = encodeFragmentLink({type: 3, channelId, messageId});
 
     await openFragmentLink(fragment, true);
@@ -88,7 +84,7 @@ describe('open v1 fragment links', () => {
 
   it('uses a discussion comment query with the decoded message link', async() => {
     const messageId = BigInt(42);
-    const commentId = BigInt('9007199254740993');
+    const commentId = BigInt(43);
     const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
     window.history.replaceState({}, '', `/?comment=${commentId}#${fragment.slice(1)}`);
 
@@ -97,8 +93,18 @@ describe('open v1 fragment links', () => {
     expect(mocks.openUsername).toHaveBeenCalledWith({
       userName: 'alice',
       lastMsgId: Number(messageId),
-      commentId,
+      commentId: Number(commentId),
       propagateErrors: true
     });
+  });
+
+  it('rejects an unsafe discussion comment ID before opening the target', async() => {
+    const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId: BigInt(42)});
+    window.history.replaceState({}, '', `/?comment=9007199254740993#${fragment.slice(1)}`);
+
+    await openFragmentHash(fragment, true);
+
+    expect(mocks.openUsername).not.toHaveBeenCalled();
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   });
 });

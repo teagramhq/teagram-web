@@ -44,6 +44,12 @@ export function takePrivateUsernameV1InviteFragment() {
   return fragment;
 }
 
+export function restorePrivateUsernameV1InviteFragment(fragment: string) {
+  if(!V1_INVITE_PREFIX.test(fragment)) return false;
+  v1InviteFragment = fragment;
+  return true;
+}
+
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
   return V1_INVITE_PREFIX.test(fragment);
 }

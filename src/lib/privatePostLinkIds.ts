@@ -8,5 +8,8 @@ export function parsePrivatePostLinkIds(link: {post: string, comment?: string, t
 
 export function toAppMessageId(messageId: bigint) {
   const number = Number(messageId);
-  return Number.isSafeInteger(number) && BigInt(number) === messageId ? number : messageId;
+  if(!Number.isSafeInteger(number) || BigInt(number) !== messageId) {
+    throw new Error('The message ID cannot be represented by this client');
+  }
+  return number;
 }

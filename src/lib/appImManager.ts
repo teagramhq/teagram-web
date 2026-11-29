@@ -110,7 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -1897,12 +1897,18 @@ export class AppImManager extends EventListenerBase<{
     const hash = location.hash;
     if(hash.startsWith('#~')) {
       // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
-      if(isPrivateUsernameV1InviteFragment(hash)) appNavigationController.overrideHash('');
+      const isInviteFragment = isPrivateUsernameV1InviteFragment(hash);
+      if(isInviteFragment) {
+        restorePrivateUsernameV1InviteFragment(hash);
+        appNavigationController.overrideHash('');
+      }
 
       // The decoder and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
-      void loadFragmentLinks()
-      .then(({openFragmentHash}) => openFragmentHash(hash, getRuntimeServerId() === 'default'))
-      .catch(() => toastNew({langPackKey: 'Error.AnError'}));
+      void (async() => {
+        const fragmentLinks = await loadFragmentLinks();
+        if(isInviteFragment) takePrivateUsernameV1InviteFragment();
+        await fragmentLinks.openFragmentHash(hash, getRuntimeServerId() === 'default');
+      })().catch(() => toastNew({langPackKey: isInviteFragment ? 'Teagram.Invite.Retry' : 'Error.AnError'}));
       return;
     }
 

@@ -69,4 +69,32 @@ describe('AppNavigationController v1 fragment navigation', () => {
       controller.onHashChange = originalOnHashChange;
     }
   });
+
+  it('does not log a v1 invite destination URL', () => {
+    const logged: unknown[][] = [];
+    const log = Object.assign(vi.fn((...args: unknown[]) => logged.push(args)), {
+      bindPrefix: vi.fn(() => (...args: unknown[]) => logged.push(args))
+    });
+    const controller = appNavigationController as any;
+    const originalLog = controller.log;
+    controller.log = log;
+    vi.stubGlobal('navigation', {currentEntry: {index: 1}});
+    const event = {
+      destination: {
+        index: 2,
+        url: 'https://web.teagram.io/?debug=1#~RQsecret-invite-code',
+        sameDocument: true,
+        getState: () => 1
+      },
+      navigationType: 'push',
+      intercept: vi.fn()
+    } as unknown as NavigationEvent;
+
+    try {
+      controller.onNavigate(event);
+      expect(logged).toEqual([]);
+    } finally {
+      controller.log = originalLog;
+    }
+  });
 });

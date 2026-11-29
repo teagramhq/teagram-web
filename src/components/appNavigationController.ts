@@ -88,7 +88,9 @@ export class AppNavigationController {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
     // debugger;
-    log(event, navigation.currentEntry);
+    if(!event.destination.url.includes('#~')) {
+      log(event, navigation.currentEntry);
+    }
 
     if(event.navigationType === 'push' && event.destination.sameDocument && event.destination.url.includes('#~')) {
       event.intercept({

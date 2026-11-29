@@ -162,7 +162,7 @@ import {
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
-import {resolvePrivateUsernameV1InviteSecret} from '@/lib/fragmentLink';
+import {resolvePrivateUsernameV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
 
 // Mirrors the page start: the fragment is stashed on load, then decoded before the card mounts.
 const captureV1InviteSecret = () => {
@@ -267,6 +267,7 @@ describe('private username sign-in card', () => {
     sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
     sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
     sessionStorage.removeItem('teagram-invite-secret');
+    takePrivateUsernameV1InviteFragment();
     dispose?.();
     dispose = undefined;
     clearPrivateUsernameLogin();
@@ -943,6 +944,47 @@ describe('private username sign-in card', () => {
     expect(mocks.setUser).toHaveBeenCalledWith({_ : 'user', id: 42, first_name: 'Alice'}, false);
     expect(mocks.toIm).toHaveBeenCalledOnce();
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('preserves a v1 invite when private sign-in requires a password', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    })}`);
+    captureV1InviteSecret();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
+
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'}));
+    expect(takePrivateUsernameV1InviteSecretFromFragment()).toBe(secret);
+  });
+
+  it('resolves a captured v1 invite when the sign-in card mounts', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    history.replaceState(history.state, '', '/?keep=1#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f');
+    capturePrivateUsernameInviteSecretFromFragment();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorization', user: {_ : 'user', id: 42, first_name: 'Alice'}});
+
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
+    expect(location.hash).toBe('');
   });
 
   it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {
