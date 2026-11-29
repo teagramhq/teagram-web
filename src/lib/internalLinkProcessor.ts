@@ -1,7 +1,6 @@
 import type AppMediaViewerBase from '@components/mediaViewer/base';
 import PopupElement from '@components/popups';
 import PopupSharedFolderInvite from '@components/popups/sharedFolderInvite';
-import PopupJoinChatInvite from '@components/popups/joinChatInvite';
 import PopupPayment from '@components/popups/payment';
 import PopupPeer from '@components/popups/peer';
 import {showPickUser3Popup, showSharingPicker2Popup} from '@components/popups/pickUser';
@@ -14,7 +13,7 @@ import addAnchorListener from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
 import findUpAttribute from '@helpers/dom/findUpAttribute';
 import findUpClassName from '@helpers/dom/findUpClassName';
-import {User, AttachMenuPeerType, MessagesBotApp, BotApp, ChatlistsChatlistInvite, Chat, InputInvoice} from '@layer';
+import {User, AttachMenuPeerType, MessagesBotApp, BotApp, ChatlistsChatlistInvite, Chat} from '@layer';
 import {i18n, LangPackKey, _i18n} from '@lib/langPack';
 import {PHONE_NUMBER_REG_EXP} from '@lib/richTextProcessor';
 import {isWebAppNameValid} from '@lib/richTextProcessor/webAppNameValidator';
@@ -61,6 +60,7 @@ import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
 import {handleStickerSetShareLinkClick, initialStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
+import {openChatInvitePopup} from '@lib/openChatInvitePopup';
 
 /**
  * A link whose section we know but whose path we do not — the one thing worse
@@ -1162,7 +1162,7 @@ export class InternalLinkProcessor {
   };
 
   // `confirmOnly` is for v1 links: no subscription payment, and failures reach the caller.
-  public processJoinChatLink = (link: InternalLink.InternalLinkJoinChat, confirmOnly?: boolean) => {
+  public processJoinChatLink = (link: InternalLink.InternalLinkJoinChat, confirmOnly?: boolean): Promise<unknown> => {
     return this.managers.appChatInvitesManager.checkChatInvite(link.invite).then(async(chatInvite) => {
       if(chatInvite._ === 'chatInviteAlready' ||
         chatInvite._ === 'chatInvitePeek'/*  && chatInvite.expires > tsNow(true) */) {
@@ -1175,28 +1175,7 @@ export class InternalLinkProcessor {
         return;
       }
 
-      if(chatInvite.subscription_pricing && !chatInvite.pFlags.can_refulfill_subscription && !confirmOnly) {
-        const inputInvoice: InputInvoice = {
-          _: 'inputInvoiceChatInviteSubscription',
-          hash: link.invite
-        };
-
-        const popup = await PopupPayment.create({
-          inputInvoice,
-          chatInvite,
-          noPaymentForm: true
-        });
-
-        popup.addEventListener('finish', (result) => {
-          if(result === 'paid') {
-            this.processJoinChatLink(link);
-          }
-        });
-
-        return popup;
-      }
-
-      return PopupElement.createPopup(PopupJoinChatInvite, link.invite, chatInvite);
+      return openChatInvitePopup(link, chatInvite, confirmOnly, () => this.processJoinChatLink(link));
     }, (err: ApiError) => {
       if(err.type === 'INVITE_HASH_EXPIRED') {
         toastNew({langPackKey: 'InviteExpired'});
