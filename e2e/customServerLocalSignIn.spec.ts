@@ -2397,7 +2397,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       const manager = (window as any).appImManager;
       return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
     }, targetUser.id, {timeout: 60_000});
-    expect(await signedOutPage.evaluate(() => location.hash)).not.toMatch(/^#~/);
+    // The target chat can mount before its async open handler finishes consuming the fragment.
+    await expect.poll(() => signedOutPage.evaluate(() => location.hash), {timeout: 60_000}).not.toMatch(/^#~/);
 
     // Leave the app first: a fragment-only goto from the app URL is a same-document navigation, not a startup.
     await page.goto('about:blank');
