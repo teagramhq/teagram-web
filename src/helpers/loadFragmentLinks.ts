@@ -1,6 +1,5 @@
-// Startup code reaches everything v1 fragment links need beyond the encoder through this one lazy chunk, so
-// the chat list pays for a single dynamic import instead of one per feature. Worker code must not import it.
-const load = () => import('@lib/fragmentLinks');
+// Keep startup callers away from the v1 dependency map until a link needs it.
+const load = () => import('@helpers/loadFragmentLinksImpl');
 
 // A failed chunk load is retried once.
-export const loadFragmentLinks = () => load().catch(load);
+export const loadFragmentLinks = () => load().catch(load).then(({loadFragmentLinksImpl}) => loadFragmentLinksImpl());

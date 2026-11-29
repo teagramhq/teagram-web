@@ -1,3 +1,8 @@
+import {
+  consumeCapturedPrivateUsernameInvite,
+  peekCapturedPrivateUsernameInvite
+} from '@helpers/capturePrivateUsernameInvite';
+
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Version 1, type 5 (invite), with or without a host: the first two code characters.
@@ -23,24 +28,25 @@ export function parsePrivateUsernameInviteSecret(value: string): string | undefi
 }
 
 export function capturePrivateUsernameInviteSecretFromFragment() {
-  const fragment = window.location.hash;
+  const pendingFragment = peekCapturedPrivateUsernameInvite();
+  const fromBootstrap = pendingFragment !== undefined;
+  const fragment = pendingFragment || window.location.hash;
   const secret = fragment.slice(1);
   if(INVITE_SECRET_PATTERN.test(secret)) {
     inviteSecretFromFragment = secret.toLowerCase();
-    clearFragment();
+    if(!fromBootstrap) clearFragment();
     return;
   }
 
   if(!V1_INVITE_PREFIX.test(fragment)) return;
-  // The address bar is cleared and the raw code is held here before any other code runs;
-  // the strict decoder is a separate chunk, so it only loads when an invite link arrives.
-  clearFragment();
+  if(!fromBootstrap) clearFragment();
   v1InviteFragment = fragment;
 }
 
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
   v1InviteFragment = undefined;
+  if(fragment) consumeCapturedPrivateUsernameInvite();
   return fragment;
 }
 
@@ -55,8 +61,10 @@ export function isPrivateUsernameV1InviteFragment(fragment: string) {
 }
 
 export function takePrivateUsernameInviteSecretFromFragment() {
+  const capturedFromFragment = inviteSecretFromFragment !== undefined;
   let secret = inviteSecretFromFragment;
   inviteSecretFromFragment = undefined;
+  if(capturedFromFragment) consumeCapturedPrivateUsernameInvite();
 
   if(typeof window !== 'undefined') {
     try {
@@ -90,6 +98,5 @@ export function restorePrivateUsernameInviteSecretForRetry(
   return storePrivateUsernameInviteSecretForAccountSwitch(normalizedSecret);
 }
 
-// `src/index.ts` imports this dependency before the rest of the app graph so
-// valid invite secrets leave the address bar before any app module runs.
+// The capture bootstrap evaluates this module before loading the app graph.
 if(typeof window !== 'undefined') capturePrivateUsernameInviteSecretFromFragment();

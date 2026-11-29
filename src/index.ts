@@ -6,12 +6,6 @@
 // a non-painting tab still boots
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
-import {
-  restorePrivateUsernameInviteSecretForRetry,
-  takePrivateUsernameInviteSecretFromFragment,
-  takePrivateUsernameV1InviteFragment,
-  restorePrivateUsernameV1InviteFragment
-} from '@/pages/privateUsernameInvite';
 import '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 
@@ -789,19 +783,12 @@ const onDocumentReady = async() => {
     }
   }
 
-  if(authState._ === 'authStateSignedIn') {
-    const v1InviteFragment = takePrivateUsernameV1InviteFragment();
-    const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
-    if(v1InviteFragment || inviteSecret) {
-      void loadFragmentLinks()
-      .then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret, v1InviteFragment))
-      .catch(() => {
-        // The chunk did not load: keep the invite so a retry can use it.
-        if(v1InviteFragment) restorePrivateUsernameV1InviteFragment(v1InviteFragment);
-        else if(inviteSecret) restorePrivateUsernameInviteSecretForRetry(inviteSecret);
-        toastNew({langPackKey: 'Teagram.Invite.Retry'});
-      });
-    }
+  if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {
+    void loadFragmentLinks()
+    .then(({handleCapturedSignedInInviteLinks}) => handleCapturedSignedInInviteLinks())
+    .catch(() => {
+      toastNew({langPackKey: 'Teagram.Invite.Retry'});
+    });
   }
 };
 

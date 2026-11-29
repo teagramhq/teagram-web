@@ -7,6 +7,9 @@ import {encodeFragmentLink, fromHex, resolvePrivateUsernameV1InviteSecret, resto
 
 import {
   restorePrivateUsernameInviteSecretForRetry,
+  restorePrivateUsernameV1InviteFragment,
+  takePrivateUsernameInviteSecretFromFragment,
+  takePrivateUsernameV1InviteFragment,
   storePrivateUsernameInviteSecretForAccountSwitch
 } from '@/pages/privateUsernameInvite';
 
@@ -80,5 +83,23 @@ export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragmen
     await handleSignedInInviteLink(legacySecret).catch(() => {
       toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(legacySecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
     });
+  }
+}
+
+export async function handleCapturedSignedInInviteLinks() {
+  const v1InviteFragment = takePrivateUsernameV1InviteFragment();
+  const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
+
+  try {
+    await handleSignedInInviteLinks(inviteSecret, v1InviteFragment);
+  } catch{
+    if(v1InviteFragment) {
+      restorePrivateUsernameV1InviteFragment(v1InviteFragment);
+      toastNew({langPackKey: 'Teagram.Invite.Retry'});
+    } else if(inviteSecret) {
+      toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(inviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+    } else {
+      toastNew({langPackKey: 'Error.AnError'});
+    }
   }
 }

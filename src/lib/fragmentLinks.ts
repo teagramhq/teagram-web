@@ -2,6 +2,6 @@
 // `loadFragmentLinks` (helpers/loadFragmentLinks.ts).
 export * from '@lib/fragmentLink';
 export {openFragmentHash, openFragmentLink} from '@lib/fragmentLinkOpen';
-export {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
+export {handleCapturedSignedInInviteLinks, handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 export {openChatInvitePopup} from '@lib/openChatInvitePopup';
 export {openPrivatePostLink} from '@lib/openPrivatePostLink';
