@@ -904,6 +904,20 @@ check_contract() {
     "$(query '.jobs.deploy-web.outputs.image_digest')" == '${{ steps.refresh.outputs.image_digest }}' &&
     "$(query '.jobs.deploy-web.outputs.attempt')" == '${{ steps.deploy.outputs.attempt }}' ]] ||
     fail 'the fallback deployment must expose its refreshed image pin and verification attempt to Pages'
+  local deploy_attempt_guard_run deploy_attempt_guard_index
+  deploy_attempt_guard_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Require a current-attempt image pin before production deploy") | .run][0]')"
+  deploy_attempt_guard_index="$(query '.jobs.deploy-web.steps | to_entries | .[] | select(.value.name == "Require a current-attempt image pin before production deploy") | .key')"
+  [[ "$deploy_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$deploy_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* &&
+    "$deploy_attempt_guard_index" == 0 ]] ||
+    fail 'the production deploy must reject a stale pin selection as its first step'
+  if PIN_ATTEMPT=1 GITHUB_RUN_ATTEMPT=2 WEB_ORIGIN=pages \
+    bash -c "$deploy_attempt_guard_run" >/dev/null 2>&1; then
+    fail 'production deploy accepted the previous attempt pin and origin setting'
+  fi
+  PIN_ATTEMPT=2 GITHUB_RUN_ATTEMPT=2 WEB_ORIGIN=k3s \
+    bash -c "$deploy_attempt_guard_run" >/dev/null ||
+    fail 'production deploy rejected a current-attempt pin and origin setting'
   [[ "$(query '.jobs.deploy-pages.environment.name')" == github-pages ]] ||
     fail 'Pages publication must use the github-pages environment'
   [[ "$(query '.jobs.deploy-pages.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")')" == 'actions=read,contents=read,id-token=write,pages=write' ]] ||
@@ -927,8 +941,8 @@ check_contract() {
   [[ "$checkout_count" == 1 ]] || fail 'deployment must check out only the published source commit'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with.ref][0]')" == '${{ steps.refresh.outputs.sha }}' ]] ||
     fail 'deployment checkout must use the refreshed published SHA'
-  [[ "$(query '[.jobs.deploy-web.steps[0].id][0]')" == refresh ]] ||
-    fail 'deployment must refresh its target after acquiring the concurrency slot'
+  [[ "$(query '[.jobs.deploy-web.steps[1].id][0]')" == refresh ]] ||
+    fail 'deployment must refresh its target after the current-attempt guard and concurrency slot'
   download_count="$(query '[.jobs.deploy-web.steps[] | select((.uses // "" | test("^actions/download-artifact@")) and .with.name == "${{ steps.refresh.outputs.artifact_name }}" and .with."run-id" == "${{ steps.refresh.outputs.run_id }}" and .with."github-token" == "${{ github.token }}")] | length')"
   [[ "$download_count" == 1 ]] || fail 'image pin download must use the refreshed artifact name, run, and token'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify the source commit and image pin") | .env.DEPLOY_SHA][0]')" == '${{ steps.refresh.outputs.sha }}' ]] ||

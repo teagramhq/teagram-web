@@ -219,6 +219,16 @@ jobs:
       attempt: ${{ steps.deploy.outputs.attempt }}
 
     steps:
+      - name: Require a current-attempt image pin before production deploy
+        env:
+          PIN_ATTEMPT: ${{ needs.check-published-image-pin.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the image pin and origin setting are from an earlier attempt; partial retries cannot deploy production, dispatch a fresh Deploy run on master'
+            exit 1
+          }
+
       - name: Refresh the published web image after acquiring deployment slot
         id: refresh
         env:
