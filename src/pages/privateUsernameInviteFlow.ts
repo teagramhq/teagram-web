@@ -9,6 +9,7 @@ import {
   restorePrivateUsernameInviteSecretForRetry,
   storePrivateUsernameInviteSecretForAccountSwitch
 } from '@/pages/privateUsernameInvite';
+export {resolvePrivateUsernameV1InviteSecret} from '@/pages/privateUsernameInviteV1';
 import {restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@/pages/privateUsernameInviteV1';
 
 type InviteSource = 'legacy' | 'v1';

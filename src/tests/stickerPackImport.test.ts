@@ -4,7 +4,7 @@ import {readStickerPackZip, validateStickerPackFiles} from '@helpers/stickerPack
 import {BoundedZipInflate, readStickerPackZipBytes} from '@helpers/stickerPackImportZip';
 import {getStickerFileMimeType, isStickerPackImportEnabled} from '@helpers/stickerPackCommon';
 import {captureInitialStickerSetShareLink, createStickerSetShareLink, parseStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
-import {decodeFragmentLink} from '@/lib/fragmentLinkDecode';
+import {decodeFragmentLink} from '@/lib/fragmentLink';
 
 const makeFile = (name: string, size: number) => new File([new Uint8Array(size)], name);
 

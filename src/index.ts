@@ -434,12 +434,14 @@ if(import.meta.env.DEV) {
   };
 }
 
+const loadInviteFlow = () => import('@/pages/privateUsernameInviteFlow');
+
 const onDocumentReady = async() => {
   const perf = performance.now();
   const v1InviteFragment = takePrivateUsernameV1InviteFragment();
   if(v1InviteFragment) {
     // The sign-in card reads the secret synchronously, so it is decoded before any page mounts.
-    const {resolvePrivateUsernameV1InviteSecret} = await import('@/pages/privateUsernameInviteV1');
+    const {resolvePrivateUsernameV1InviteSecret} = await loadInviteFlow();
     resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
   }
   randomlyChooseVersionFromSearch();
@@ -794,7 +796,7 @@ const onDocumentReady = async() => {
 
   if(authState._ === 'authStateSignedIn') {
     const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
-    if(v1InviteFragment || inviteSecret) void import('@/pages/privateUsernameInviteFlow').then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret));
+    if(v1InviteFragment || inviteSecret) void loadInviteFlow().then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret));
   }
 };
 

@@ -2379,7 +2379,21 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await page.waitForFunction((expectedPeerId) => {
       const manager = (window as any).appImManager;
       return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
-    }, targetPeerId, {timeout: 60_000});
+    }, targetPeerId, {timeout: 60_000}).catch(async() => {
+      // Name the page state in the failure: the CI trace keeps no snapshots or page content.
+      const state = await page.evaluate((expectedPeerId) => {
+        const manager = (window as any).appImManager;
+        return {
+          hashKind: location.hash.slice(0, 2),
+          chats: manager?.chats?.length,
+          activePeerIsTarget: manager?.chat?.peerId === expectedPeerId,
+          activePeerSet: manager?.chat?.peerId !== undefined,
+          chatConnected: !!manager?.chat?.container?.isConnected,
+          errorToast: !!document.body.textContent?.includes('An error occurred')
+        };
+      }, targetPeerId).catch(() => 'page state unavailable');
+      throw new Error(`the target chat did not open after reload: ${JSON.stringify(state)}`);
+    });
     expect(await page.evaluate(() => location.hash)).not.toMatch(/^#~/);
     const authorizationState = await page.evaluate(async() => {
       try {

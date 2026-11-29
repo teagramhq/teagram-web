@@ -1,4 +1,4 @@
-import {decodeV1InviteSecret} from '@lib/fragmentLinkDecode';
+import {decodeV1InviteSecret} from '@lib/fragmentLink';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 

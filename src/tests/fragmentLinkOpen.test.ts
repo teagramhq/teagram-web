@@ -1,7 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  processMessageLink: vi.fn(),
+  openUsername: vi.fn(),
   processPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
@@ -9,9 +9,9 @@ const mocks = vi.hoisted(() => ({
   restoreInvite: vi.fn()
 }));
 
+vi.mock('@lib/appImManager', () => ({default: {openUsername: mocks.openUsername}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {
-    processMessageLink: mocks.processMessageLink,
     processPrivatePostLink: mocks.processPrivatePostLink,
     processJoinChatLink: mocks.processJoinChatLink,
     processStickerSetLink: mocks.processStickerSetLink
@@ -26,7 +26,7 @@ import {openFragmentLink} from '@/lib/fragmentLinkOpen';
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
-    mocks.processMessageLink.mockReset().mockResolvedValue(undefined);
+    mocks.openUsername.mockReset().mockResolvedValue(undefined);
     mocks.processPrivatePostLink.mockReset().mockResolvedValue(undefined);
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
@@ -42,15 +42,16 @@ describe('open v1 fragment links', () => {
     expect(mocks.processJoinChatLink).toHaveBeenCalledWith({
       _: INTERNAL_LINK_TYPE.JOIN_CHAT,
       invite: 'AQID'
-    }, {allowSubscriptionPayment: false, propagateErrors: true});
+    }, true);
   });
 
   it('waits for profile opening and propagates target failures', async() => {
     const failure = new Error('profile open failed');
     const rejected = Promise.reject(failure);
     rejected.catch(() => {});
-    mocks.processMessageLink.mockReturnValue(rejected);
+    mocks.openUsername.mockReturnValue(rejected);
 
     await expect(openFragmentLink('#~QQHDpNc', true)).rejects.toBe(failure);
+    expect(mocks.openUsername).toHaveBeenCalledWith({userName: 'alice', propagateErrors: true});
   });
 });

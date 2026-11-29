@@ -1,23 +1,18 @@
 import {toastNew} from '@components/toast';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
-import {encodeBase64Url, toHex, type FragmentLink} from '@lib/fragmentLink';
-import {dispatchDefaultServerFragmentLink} from '@lib/fragmentLinkDecode';
-import {restorePrivateUsernameV1InviteSecretForRetry} from '@/pages/privateUsernameInviteV1';
+import appImManager from '@lib/appImManager';
+import {dispatchDefaultServerFragmentLink, encodeBase64Url, toHex, type FragmentLink} from '@lib/fragmentLink';
+import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import appNavigationController from '@components/appNavigationController';
+import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry} from '@/pages/privateUsernameInviteV1';
 
 function processFragmentLink(link: FragmentLink) {
   switch(link.type) {
     case 1:
-      return internalLinkProcessor.processMessageLink({
-        _: INTERNAL_LINK_TYPE.MESSAGE,
-        domain: link.username
-      }, {propagateErrors: true});
+      return appImManager.openUsername({userName: link.username, propagateErrors: true});
     case 2:
-      return internalLinkProcessor.processMessageLink({
-        _: INTERNAL_LINK_TYPE.MESSAGE,
-        domain: link.username,
-        post: link.messageId.toString()
-      }, {propagateErrors: true});
+      return appImManager.openUsername({userName: link.username, lastMsgId: Number(link.messageId), propagateErrors: true});
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
@@ -28,7 +23,7 @@ function processFragmentLink(link: FragmentLink) {
       return internalLinkProcessor.processJoinChatLink({
         _: INTERNAL_LINK_TYPE.JOIN_CHAT,
         invite: encodeBase64Url(link.hash)
-      }, {allowSubscriptionPayment: false, propagateErrors: true});
+      }, true);
     case 5: {
       const secret = toHex(link.secret);
       return import('@/pages/privateUsernameInviteFlow')
@@ -48,4 +43,21 @@ function processFragmentLink(link: FragmentLink) {
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
   return dispatchDefaultServerFragmentLink(fragment, processFragmentLink, isDefaultServer);
+}
+
+// Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.
+export async function openFragmentHash(fragment: string, isDefaultServer: boolean) {
+  try {
+    await openFragmentLink(fragment, isDefaultServer);
+    if(location.hash === fragment) {
+      window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
+      appNavigationController.overrideHash('');
+    }
+  } catch{
+    if(isPrivateUsernameV1InviteFragment(fragment)) {
+      toastNew({langPackKey: resolvePrivateUsernameV1InviteSecret(fragment) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+    } else {
+      toastNew({langPackKey: 'Error.AnError'});
+    }
+  }
 }
