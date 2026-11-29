@@ -258,13 +258,9 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
         if(peerId.isUser()) return undefined;
 
         const username = await rootScope.managers.appPeersManager.getPeerUsername(peerId);
-        return username ?
-          await buildFragmentLinkURL({type: 2, username, messageId: BigInt(serverMsgId)}) :
-          await buildFragmentLinkURL({
-            type: 3,
-            channelId: BigInt(peerId.toChatId()),
-            messageId: BigInt(serverMsgId)
-          });
+        return buildFragmentLinkURL(username ?
+          {type: 2, username, messageId: BigInt(serverMsgId)} :
+          {type: 3, channelId: BigInt(peerId.toChatId()), messageId: BigInt(serverMsgId)});
       })()
     ]);
 

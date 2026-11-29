@@ -3,14 +3,12 @@ import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
-import {encodeFragmentLink, fromHex} from '@lib/fragmentLink';
+import {encodeFragmentLink, fromHex, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
 
 import {
   restorePrivateUsernameInviteSecretForRetry,
   storePrivateUsernameInviteSecretForAccountSwitch
 } from '@/pages/privateUsernameInvite';
-export {resolvePrivateUsernameV1InviteSecret} from '@/pages/privateUsernameInviteV1';
-import {restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@/pages/privateUsernameInviteV1';
 
 type InviteSource = 'legacy' | 'v1';
 

@@ -18,8 +18,6 @@ export class InviteLink {
   public onButtonClick: () => void;
 
   public url: string | undefined;
-  private linkElement: HTMLDivElement;
-  private actionElements: HTMLElement[] = [];
 
   constructor({
     buttons,
@@ -53,7 +51,6 @@ export class InviteLink {
 
     const link = document.createElement('div');
     link.classList.add('invite-link', 'rp-overflow');
-    this.linkElement = link;
 
     const text = this.textElement = document.createElement('div');
     text.classList.add('invite-link-text');
@@ -83,7 +80,6 @@ export class InviteLink {
     }
 
     const buttonElements = button ? (Array.isArray(button) ? button : [button]) : [];
-    this.actionElements = [rightButton, ...buttonElements].filter(Boolean);
     buttonElements.forEach((element) => {
       element.className = 'btn-primary btn-color-primary invite-link-button';
     });
@@ -133,13 +129,9 @@ export class InviteLink {
       this.textElement?.replaceChildren();
     }
 
+    // The loading class blocks pointer input; copy and share ignore a missing URL.
     this.container?.classList.toggle('invite-link-loading', !ready);
-    this.linkElement?.setAttribute('aria-disabled', String(!ready));
-    this.linkElement?.setAttribute('tabindex', ready ? '0' : '-1');
-    this.actionElements.forEach((element) => {
-      if('disabled' in element) (element as HTMLButtonElement).disabled = !ready;
-      element.setAttribute('aria-disabled', String(!ready));
-    });
+    if(this.button) this.button.disabled = !ready;
   }
 
   public copyLink = (url: string | undefined = this.url) => {

@@ -7,16 +7,11 @@
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import {
-  restorePrivateUsernameInviteSecretForRetry,
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
-import {
-  resolvePrivateUsernameV1InviteSecret,
-  restorePrivateUsernameV1InviteSecretForRetry,
-  takePrivateUsernameV1InviteSecretFromFragment
-} from '@/pages/privateUsernameInviteV1';
 import '@helpers/stickerSetLink';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 
 import App from '@config/app';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
@@ -440,13 +435,12 @@ if(import.meta.env.DEV) {
   };
 }
 
-const loadInviteFlow = () => import('@/pages/privateUsernameInviteFlow');
-
 const onDocumentReady = async() => {
   const perf = performance.now();
   const v1InviteFragment = takePrivateUsernameV1InviteFragment();
   if(v1InviteFragment) {
-    // Resolve synchronously from the lightweight invite module; the flow chunk must not gate startup.
+    // The sign-in card reads the secret synchronously, so the codec chunk decodes it before any page mounts.
+    const {resolvePrivateUsernameV1InviteSecret} = await loadFragmentLinks();
     resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
   }
   randomlyChooseVersionFromSearch();
@@ -802,14 +796,7 @@ const onDocumentReady = async() => {
   if(authState._ === 'authStateSignedIn') {
     const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
     if(v1InviteFragment || inviteSecret) {
-      void loadInviteFlow().then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret)).catch(() => {
-        const v1Secret = takePrivateUsernameV1InviteSecretFromFragment();
-        if(v1Secret) {
-          toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1Secret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
-        } else if(inviteSecret) {
-          toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(inviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
-        }
-      });
+      void loadFragmentLinks().then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks(inviteSecret));
     }
   }
 };

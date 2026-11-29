@@ -59,9 +59,8 @@ import parseBotAdminRights from '@appManagers/utils/bots/parseBotAdminRights';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {handleStickerSetShareLinkClick, initialStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
-import {openChatInvitePopup} from '@lib/openChatInvitePopup';
-import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
 
 /**
  * A link whose section we know but whose path we do not — the one thing worse
@@ -1126,42 +1125,9 @@ export class InternalLinkProcessor {
     });
   };
 
-  public processPrivatePostLink = async(link: InternalLink.InternalLinkPrivatePost) => {
-    const channelId = BigInt(link.channel);
-    const numericChannelId = Number(channelId);
-    if(!Number.isSafeInteger(numericChannelId) || BigInt(numericChannelId) !== channelId) {
-      throw new Error('The channel ID cannot be represented by this client');
-    }
-    const chatId = numericChannelId.toChatId();
-    const userId = numericChannelId.toUserId();
-
-    const {chat, isBotforum, user} = await namedPromises({
-      chat: this.managers.appChatsManager.getChat(chatId),
-      isBotforum: this.managers.appUsersManager.isBotforum(userId),
-      user: this.managers.appUsersManager.getUser(userId)
-    });
-
-    if(!chat && !isBotforum) {
-      try {
-        await this.managers.appChatsManager.resolveChannel(chatId);
-      } catch(err) {
-        toastNew({langPackKey: 'LinkNotFound'});
-        throw err;
-      }
-    }
-
-    const {postId, commentId, threadId} = parsePrivatePostLinkIds(link);
-
-    return appImManager.op({
-      peer: chat || user,
-      lastMsgId: toAppMessageId(postId) as number,
-      commentId: commentId === undefined ? undefined : toAppMessageId(commentId) as number,
-      threadId: threadId === undefined ? undefined : toAppMessageId(threadId) as number,
-      pollOption: link.option,
-      stack: link.stack,
-      mediaTimestamp: link.t && +link.t
-    });
-  };
+  // The ID handling is a separate chunk: private post links are rare and need exact 63-bit IDs.
+  public processPrivatePostLink = (link: InternalLink.InternalLinkPrivatePost) =>
+    loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link));
 
   public processStickerSetLink = (link: InternalLink.InternalLinkStickerSet | InternalLink.InternalLinkEmojiSet) => {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);
@@ -1181,7 +1147,8 @@ export class InternalLinkProcessor {
         return;
       }
 
-      return openChatInvitePopup(link, chatInvite, confirmOnly, () => this.processJoinChatLink(link));
+      return loadFragmentLinks()
+      .then(({openChatInvitePopup}) => openChatInvitePopup(link, chatInvite, confirmOnly, () => this.processJoinChatLink(link)));
     }, (err: ApiError) => {
       if(err.type === 'INVITE_HASH_EXPIRED') {
         toastNew({langPackKey: 'InviteExpired'});

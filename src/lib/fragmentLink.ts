@@ -354,3 +354,30 @@ export function decodeV1InviteSecret(fragment: string) {
   const link = decodeFragmentLink(fragment);
   if(link.type === 5 && !link.host) return toHex(link.secret);
 }
+
+const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
+
+// The decoded v1 invite secret, held in memory only until the sign-up or account flow takes it.
+let v1InviteSecretFromFragment: string | undefined;
+
+export function takePrivateUsernameV1InviteSecretFromFragment() {
+  const inviteValue = v1InviteSecretFromFragment;
+  v1InviteSecretFromFragment = undefined;
+  return inviteValue;
+}
+
+export function restorePrivateUsernameV1InviteSecretForRetry(secret: string) {
+  if(!INVITE_SECRET_PATTERN.test(secret)) return false;
+  v1InviteSecretFromFragment = secret.toLowerCase();
+  return true;
+}
+
+// Decodes a stashed v1 invite code into the in-memory secret the sign-up flow reads.
+export function resolvePrivateUsernameV1InviteSecret(fragment: string) {
+  try {
+    const secret = decodeV1InviteSecret(fragment);
+    return !!secret && restorePrivateUsernameV1InviteSecretForRetry(secret);
+  } catch{
+    return false;
+  }
+}

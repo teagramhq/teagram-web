@@ -49,7 +49,7 @@ import {
 import {
   restorePrivateUsernameV1InviteSecretForRetry,
   takePrivateUsernameV1InviteSecretFromFragment
-} from '@/pages/privateUsernameInviteV1';
+} from '@lib/fragmentLink';
 import styles from '@/pages/authFlow.module.scss';
 
 if(import.meta.hot) import.meta.hot.accept();

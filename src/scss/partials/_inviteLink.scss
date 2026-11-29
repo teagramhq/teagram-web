@@ -22,9 +22,10 @@
     padding: 0 .5rem;
     position: relative;
 
-    &.invite-link-loading .invite-link {
+    &.invite-link-loading {
       cursor: progress;
       opacity: .6;
+      pointer-events: none;
     }
   }
 

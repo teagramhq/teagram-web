@@ -2,10 +2,10 @@ import {toastNew} from '@components/toast';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
-import {dispatchDefaultServerFragmentLink, encodeBase64Url, toHex, type FragmentLink} from '@lib/fragmentLink';
+import {dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, toHex, type FragmentLink} from '@lib/fragmentLink';
 import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import appNavigationController from '@components/appNavigationController';
-import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry} from '@/pages/privateUsernameInviteV1';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
 function processFragmentLink(link: FragmentLink, commentId?: bigint) {
@@ -33,8 +33,7 @@ function processFragmentLink(link: FragmentLink, commentId?: bigint) {
       }, true);
     case 5: {
       const secret = toHex(link.secret);
-      return import('@/pages/privateUsernameInviteFlow')
-      .then(({handleSignedInInviteLink}) => handleSignedInInviteLink(secret, 'v1'))
+      return handleSignedInInviteLink(secret, 'v1')
       .catch(() => {
         toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(secret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
       });
@@ -70,7 +69,13 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
     }
   } catch{
     if(isPrivateUsernameV1InviteFragment(fragment)) {
-      toastNew({langPackKey: resolvePrivateUsernameV1InviteSecret(fragment) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      if(!resolvePrivateUsernameV1InviteSecret(fragment)) {
+        toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
+        return;
+      }
+
+      handleSignedInInviteLinks()
+      .catch(() => toastNew({langPackKey: 'Teagram.Invite.Retry'}));
     } else {
       toastNew({langPackKey: 'Error.AnError'});
     }

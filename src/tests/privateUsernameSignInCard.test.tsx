@@ -162,7 +162,7 @@ import {
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
-import {resolvePrivateUsernameV1InviteSecret} from '@/pages/privateUsernameInviteV1';
+import {resolvePrivateUsernameV1InviteSecret} from '@/lib/fragmentLink';
 
 // Mirrors the page start: the fragment is stashed on load, then decoded before the card mounts.
 const captureV1InviteSecret = () => {

@@ -14,7 +14,7 @@ import {
   resolvePrivateUsernameV1InviteSecret,
   restorePrivateUsernameV1InviteSecretForRetry,
   takePrivateUsernameV1InviteSecretFromFragment
-} from '@/pages/privateUsernameInviteV1';
+} from '@/lib/fragmentLink';
 
 const takeV1InviteSecret = () => {
   const fragment = takePrivateUsernameV1InviteFragment();

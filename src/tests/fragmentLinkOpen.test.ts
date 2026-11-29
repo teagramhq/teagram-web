@@ -18,7 +18,11 @@ vi.mock('@lib/internalLinkProcessor', () => ({
   }
 }));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
-vi.mock('@/pages/privateUsernameInviteV1', () => ({restorePrivateUsernameV1InviteSecretForRetry: mocks.restoreInvite}));
+vi.mock('@/pages/privateUsernameInviteFlow', () => ({handleSignedInInviteLink: vi.fn(), handleSignedInInviteLinks: vi.fn()}));
+vi.mock('@/pages/privateUsernameInvite', () => ({
+  isPrivateUsernameV1InviteFragment: (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment),
+  restorePrivateUsernameV1InviteSecretForRetry: mocks.restoreInvite
+}));
 
 import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';

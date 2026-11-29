@@ -172,9 +172,9 @@ export default async function showForwardPopup(
     const mid = peerIdMids[fromPeerIdStr as any as number][0];
     const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
     const msgId = getServerMessageId(mid);
-    const url = username ?
-      await buildFragmentLinkURL({type: 2, username, messageId: BigInt(msgId)}) :
-      await buildFragmentLinkURL({type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)});
+    const url = await buildFragmentLinkURL(username ?
+      {type: 2, username, messageId: BigInt(msgId)} :
+      {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)});
 
     copyTextToClipboard(url);
     toastNew({langPackKey: 'LinkCopied'});
