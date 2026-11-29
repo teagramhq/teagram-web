@@ -2454,7 +2454,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       }, targetPeerId).catch(() => 'page state unavailable');
       throw new Error(`the target chat did not open after reload: ${JSON.stringify(state)}`);
     });
-    expect(await page.evaluate(() => location.hash)).not.toMatch(/^#~/);
+    // The target peer can already be active from before reload; wait for this hash handler to finish.
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 60_000}).not.toMatch(/^#~/);
     const authorizationState = await page.evaluate(async() => {
       try {
         const result = await (window as any).rootScope.managers.appAccountManager.getAuthorizations();
