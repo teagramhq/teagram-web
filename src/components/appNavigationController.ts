@@ -6,6 +6,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
+import {capturePrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |
@@ -94,7 +95,16 @@ export class AppNavigationController {
     if(isV1Fragment && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
-          this.overrideHash(new URL(event.destination.url).hash);
+          const destination = new URL(event.destination.url);
+          const hash = destination.hash;
+          const isInviteFragment = capturePrivateUsernameInviteFragment(hash);
+          if(isInviteFragment) {
+            destination.hash = '';
+            history.replaceState(this.id, '', destination);
+            this.currentHash = this.overriddenHash = '';
+          } else {
+            this.overrideHash(hash);
+          }
           this.onHashChange?.();
         },
         focusReset: 'manual',

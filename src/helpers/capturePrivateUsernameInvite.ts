@@ -4,6 +4,13 @@ const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 
 let capturedInviteFragment: string | undefined;
 
+export function capturePrivateUsernameInviteFragment(fragment: string) {
+  if(!INVITE_SECRET_PATTERN.test(fragment.slice(1)) && !V1_INVITE_PREFIX.test(fragment)) return false;
+  capturedInviteFragment = fragment;
+  if(typeof window !== 'undefined') (window as any).__teagramPrivateUsernameInvitePending = true;
+  return true;
+}
+
 if(typeof window !== 'undefined') {
   const fragment = window.location.hash;
   const hasInviteFragment = INVITE_SECRET_PATTERN.test(fragment.slice(1)) || V1_INVITE_PREFIX.test(fragment);
@@ -14,10 +21,8 @@ if(typeof window !== 'undefined') {
 
   if(hasInviteFragment) {
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}`);
-    capturedInviteFragment = fragment;
-  }
-
-  if(hasInviteFragment || hasStoredInviteSecret) {
+    capturePrivateUsernameInviteFragment(fragment);
+  } else if(hasStoredInviteSecret) {
     (window as any).__teagramPrivateUsernameInvitePending = true;
   }
 }

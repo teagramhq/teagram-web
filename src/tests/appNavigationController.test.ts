@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import appNavigationController, {AppNavigationController, NavigationItem} from '@components/appNavigationController';
+import {consumeCapturedPrivateUsernameInvite, peekCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 
 describe('AppNavigationController backByItem', () => {
   afterEach(() => {
@@ -66,6 +67,57 @@ describe('AppNavigationController v1 fragment navigation', () => {
       expect(overrideHash).toHaveBeenCalledWith('#~QQHDpNc');
       expect(onHashChange).toHaveBeenCalledOnce();
     } finally {
+      controller.onHashChange = originalOnHashChange;
+    }
+  });
+
+  it('captures and clears same-document invite fragments before the optional hash handler', () => {
+    const controller: any = appNavigationController;
+    const originalOnHashChange = controller.onHashChange;
+    const originalCurrentHash = controller.currentHash;
+    const originalOverriddenHash = controller.overriddenHash;
+    const originalUrl = `${location.pathname}${location.search}${location.hash}`;
+    const invite = '#~RQsecret-invite-code';
+    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    controller.currentHash = '';
+    controller.overriddenHash = '';
+    consumeCapturedPrivateUsernameInvite();
+    const onHashChange = vi.fn(() => {
+      expect(peekCapturedPrivateUsernameInvite()).toBe(invite);
+      expect(location.hash).toBe('');
+    });
+    controller.onHashChange = onHashChange;
+    const overrideHash = vi.spyOn(controller, 'overrideHash').mockImplementation(() => {});
+    vi.stubGlobal('navigation', {currentEntry: {index: 1}});
+    let handler: (() => void) | undefined;
+
+    const event = {
+      destination: {
+        index: 2,
+        url: `${location.origin}/?debug=1${invite}`,
+        sameDocument: true,
+        getState: () => controller.id
+      },
+      navigationType: 'push',
+      intercept: vi.fn((options: {handler: () => void}) => {
+        handler = options.handler;
+      })
+    } as unknown as NavigationEvent;
+
+    try {
+      controller.onNavigate(event);
+      history.replaceState(history.state, '', `/?debug=1${invite}`);
+      handler?.();
+
+      expect(peekCapturedPrivateUsernameInvite()).toBe(invite);
+      expect(location.hash).toBe('');
+      expect(overrideHash).not.toHaveBeenCalled();
+      expect(onHashChange).toHaveBeenCalledOnce();
+    } finally {
+      consumeCapturedPrivateUsernameInvite();
+      history.replaceState(history.state, '', originalUrl);
+      controller.currentHash = originalCurrentHash;
+      controller.overriddenHash = originalOverriddenHash;
       controller.onHashChange = originalOnHashChange;
     }
   });
