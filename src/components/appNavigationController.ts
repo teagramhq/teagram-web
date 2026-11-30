@@ -6,7 +6,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
-import {capturePrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
+import {restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |
@@ -97,7 +97,7 @@ export class AppNavigationController {
         handler: () => {
           const destination = new URL(event.destination.url);
           const hash = destination.hash;
-          const isInviteFragment = capturePrivateUsernameInviteFragment(hash);
+          const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash);
           if(isInviteFragment) {
             destination.hash = '';
             history.replaceState(this.id, '', destination);

@@ -110,8 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
-import {peekCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -1895,8 +1894,7 @@ export class AppImManager extends EventListenerBase<{
   };
 
   private onHashChangeUnsafe = (saveState?: boolean) => {
-    const capturedFragment = peekCapturedPrivateUsernameInvite();
-    const hash = location.hash || (capturedFragment?.startsWith('#~') ? capturedFragment : '') || '';
+    const hash = location.hash || takePrivateUsernameV1InviteFragment() || '';
     if(hash.startsWith('#~')) {
       // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
       const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash);

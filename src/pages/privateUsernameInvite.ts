@@ -53,6 +53,7 @@ export function takePrivateUsernameV1InviteFragment() {
 export function restorePrivateUsernameV1InviteFragment(fragment: string) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
   v1InviteFragment = fragment;
+  (window as any).__teagramPrivateUsernameInvitePending = true;
   return true;
 }
 
