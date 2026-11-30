@@ -5411,11 +5411,18 @@ async function openBobGroupMembers(page, groupHeader, groupName, selectedBobPeer
       }
     }
     groupMemberTrace.membersTab.paired = tabExists && membersPanelIndex < mediaPanelCount && mediaPanelCount === membersTabCount;
-    const membersTabVisible = groupMemberTrace.membersTab.paired && await membersTab.isVisible();
-    if(!groupMemberTrace.membersTab.paired || !membersTabVisible) {
-      if(groupMemberTrace.membersTab.paired) groupMemberTrace.membersTab.actionabilityReason = 'not_visible';
+    if(!groupMemberTrace.membersTab.paired) {
       groupMemberTrace.membersTab.panelActiveAfter = await readMembersPanelActive(membersPanel).catch(() => null);
       failGroupMemberStep('bob_group_member_tab');
+    }
+
+    // The profile is visible before first-load counters reveal nonempty media tabs.
+    try {
+      await membersTab.waitFor({state: 'visible', timeout: timeoutMs});
+    } catch(error) {
+      groupMemberTrace.membersTab.actionabilityReason = 'not_visible';
+      groupMemberTrace.membersTab.panelActiveAfter = await readMembersPanelActive(membersPanel).catch(() => null);
+      failGroupMemberStep('bob_group_member_tab', error);
     }
 
     try {
