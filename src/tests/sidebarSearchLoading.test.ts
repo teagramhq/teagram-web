@@ -1,7 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
+import {SliderSuperTab} from '@components/slider';
 import {
   openStoryAlbumTab,
-  openThenPrepareSharedMediaTab
+  openThenPrepareSharedMediaTab,
+  prepareSharedMediaTabForSearch
 } from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
 import {
   bindSearchInputFocus,
@@ -10,9 +13,36 @@ import {
   replaySearchQuery
 } from '@components/sidebarLeft/searchLoading';
 import type {SearchActions} from '@components/sidebarLeft/searchLoading';
-import type AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
+
+vi.mock('@components/slider', () => {
+  class SliderSuperTab {
+    public init(..._args: any[]): any {}
+    public slider: any;
+
+    public async open(...args: any[]) {
+      if(this.init) {
+        const result = this.init(...args);
+        this.init = null as any;
+        if(result instanceof Promise) await result;
+      }
+
+      this.slider?.selectTab(this);
+    }
+
+    public onOpenAfterTimeout() {}
+    public onCloseAfterTimeout() {}
+  }
+
+  return {default: class SidebarSlider {}, SliderSuperTab};
+});
+vi.mock('@lib/rootScope', () => ({default: {myId: 1}}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: vi.fn()}));
+vi.mock('@components/solidJsTabs/promiseCollector', () => ({PromiseCollector: {createHelper: vi.fn()}}));
+vi.mock('@components/solidJsTabs/superTabProvider', () => ({SuperTabProvider: vi.fn()}));
+vi.mock('solid-js/web', () => ({render: vi.fn()}));
 
 afterEach(() => {
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -66,32 +96,93 @@ describe('sidebar search loading', () => {
     }
   );
 
-  it('initializes a hidden shared-media tab before applying a story album link', async() => {
-    let sidebarHidden = true;
+  it('retries loading search when input changes after a failed import', async() => {
+    const input = document.createElement('input');
+    document.body.append(input);
+
+    const error = new Error('chunk unavailable');
+    const showError = vi.fn();
+    const open = vi.fn();
+    const actions: SearchActions = {
+      open,
+      openWithPeerId: vi.fn(),
+      close: vi.fn()
+    };
+    const loadSearch = vi.fn()
+    .mockRejectedValueOnce(error)
+    .mockResolvedValueOnce(actions);
+    const search = createSearchInitResult(loadSearch, createSearchLoadErrorHandler(vi.fn(), showError));
+
+    bindSearchInputFocus(input, () => search);
+    input.focus();
+
+    await vi.waitFor(() => expect(showError).toHaveBeenCalledOnce());
+    input.value = 'retry query';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(false));
+    expect(loadSearch).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses the shared-media render for repeat story and gift links after tab init is consumed', async() => {
     const storiesSetAlbum = vi.fn();
-    let searchSuper: {storiesSetAlbum: typeof storiesSetAlbum};
-    const tab = {
-      init: vi.fn(async() => {
-        expect(sidebarHidden).toBe(false);
-        searchSuper = {storiesSetAlbum};
-      }),
-      setSearchTab: vi.fn(),
-      get searchSuper() {
-        return searchSuper;
-      }
-    } as unknown as Pick<AppSharedMediaTab, 'init' | 'setSearchTab' | 'searchSuper'>;
+    const setFilters = vi.fn();
+    const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+      slider: {selectTab: vi.fn()},
+      _renderPromise: Promise.resolve(),
+      searchSuper: {storiesSetAlbum, stargiftsActions: {setFilters}},
+      setSearchTab: vi.fn()
+    }) as AppSharedMediaTab;
+    const ensureRendered = vi.spyOn(tab, 'ensureRendered');
+
+    await SliderSuperTab.prototype.open.call(tab);
+    expect(tab.init).toBeNull();
 
     await openStoryAlbumTab(
-      async() => {
-        sidebarHidden = false;
-      },
+      async() => {},
       tab,
       42
     );
+    await openStoryAlbumTab(async() => {}, tab, 43);
+    await prepareSharedMediaTabForSearch(async() => {}, tab, 'gifts', (searchSuper) => {
+      searchSuper.stargiftsActions?.setFilters({chosenCollection: 101});
+    });
+    await prepareSharedMediaTabForSearch(async() => {}, tab, 'gifts', (searchSuper) => {
+      searchSuper.stargiftsActions?.setFilters({chosenCollection: 102});
+    });
 
-    expect(tab.init).toHaveBeenCalledOnce();
-    expect(tab.setSearchTab).toHaveBeenCalledWith('stories');
-    expect(storiesSetAlbum).toHaveBeenCalledWith(42);
+    expect(ensureRendered).toHaveBeenCalledTimes(5);
+    expect(tab.setSearchTab).toHaveBeenNthCalledWith(1, 'stories');
+    expect(tab.setSearchTab).toHaveBeenNthCalledWith(2, 'stories');
+    expect(tab.setSearchTab).toHaveBeenNthCalledWith(3, 'gifts');
+    expect(tab.setSearchTab).toHaveBeenNthCalledWith(4, 'gifts');
+    expect(storiesSetAlbum).toHaveBeenNthCalledWith(1, 42);
+    expect(storiesSetAlbum).toHaveBeenNthCalledWith(2, 43);
+    expect(setFilters).toHaveBeenNthCalledWith(1, {chosenCollection: 101});
+    expect(setFilters).toHaveBeenNthCalledWith(2, {chosenCollection: 102});
+  });
+
+  it('retries shared-media initial loading after a failed profile request', async() => {
+    vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async function(this: SliderSuperTab) {
+      this.init = null;
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const fillProfileElements = vi.fn()
+    .mockRejectedValueOnce(new Error('profile request failed'))
+    .mockResolvedValueOnce(() => {});
+    const loadSidebarMedia = vi.fn().mockResolvedValue(undefined);
+    const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+      peerChanged: false,
+      fillProfileElements,
+      loadSidebarMedia
+    }) as AppSharedMediaTab;
+
+    await tab.open();
+    await tab.open();
+
+    expect(fillProfileElements).toHaveBeenCalledTimes(2);
+    expect(loadSidebarMedia).toHaveBeenCalledOnce();
   });
 
   it('selects the shared-media tab before loading its profile and media', async() => {

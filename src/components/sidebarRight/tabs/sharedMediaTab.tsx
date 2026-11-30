@@ -65,6 +65,10 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public async init() {
+    await this.ensureRendered();
+  }
+
+  public async ensureRendered() {
     await this._render();
   }
 
@@ -83,6 +87,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
               applyProfile?.();
               await this.loadSidebarMedia(true);
             } catch(error) {
+              this._initialLoadPromise = undefined;
               console.error('open tab error', error);
             }
           })();

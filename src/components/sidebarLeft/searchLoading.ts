@@ -4,7 +4,11 @@ export type SearchActions = {
   close: () => void;
 }
 
-export type SearchInitResult = SearchActions;
+export type SearchInitResult = {
+  open: (focus?: boolean) => Promise<boolean>;
+  openWithPeerId: (peerId: PeerId) => Promise<boolean>;
+  close: () => Promise<boolean>;
+}
 
 export function createSearchLoadErrorHandler(
   logError: (error: unknown) => void,
@@ -21,7 +25,15 @@ export function createSearchInitResult(
   onLoadError: (error: unknown) => void
 ): SearchInitResult {
   const run = (action: (search: SearchActions) => void) => {
-    void loadSearch().then(action).catch(onLoadError);
+    return loadSearch()
+    .then((search) => {
+      action(search);
+      return true;
+    })
+    .catch((error) => {
+      onLoadError(error);
+      return false;
+    });
   };
 
   return {
@@ -32,7 +44,25 @@ export function createSearchInitResult(
 }
 
 export function bindSearchInputFocus(input: HTMLInputElement, initSearch: () => SearchInitResult) {
-  input.addEventListener('focus', () => initSearch().open(false), {once: true});
+  let isLoading = false;
+  let isLoaded = false;
+
+  const loadSearch = () => {
+    if(isLoading || isLoaded) return;
+
+    isLoading = true;
+    void initSearch().open(false).then((success) => {
+      isLoading = false;
+      if(!success) return;
+
+      isLoaded = true;
+      input.removeEventListener('focus', loadSearch);
+      input.removeEventListener('input', loadSearch);
+    });
+  };
+
+  input.addEventListener('focus', loadSearch);
+  input.addEventListener('input', loadSearch);
 }
 
 export function replaySearchQuery(query: string, replay: (query: string) => void) {

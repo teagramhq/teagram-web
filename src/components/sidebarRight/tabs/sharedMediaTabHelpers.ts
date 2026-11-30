@@ -12,19 +12,19 @@ export async function openThenPrepareSharedMediaTab(
 
 export async function prepareSharedMediaTabForSearch(
   toggleSidebar: () => Promise<unknown>,
-  tab: Pick<AppSharedMediaTab, 'init' | 'setSearchTab' | 'searchSuper'>,
+  tab: Pick<AppSharedMediaTab, 'ensureRendered' | 'setSearchTab' | 'searchSuper'>,
   type: SearchSuperMediaType,
   applySearch: (searchSuper: AppSearchSuper) => void
 ) {
   await toggleSidebar();
-  await tab.init();
+  await tab.ensureRendered();
   tab.setSearchTab(type);
   applySearch(tab.searchSuper);
 }
 
 export async function openStoryAlbumTab(
   toggleSidebar: () => Promise<unknown>,
-  tab: Pick<AppSharedMediaTab, 'init' | 'setSearchTab' | 'searchSuper'>,
+  tab: Pick<AppSharedMediaTab, 'ensureRendered' | 'setSearchTab' | 'searchSuper'>,
   albumId: number
 ) {
   await prepareSharedMediaTabForSearch(

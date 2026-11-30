@@ -113,7 +113,7 @@ import {useCollapsedCommunityDialogsKey} from '@stores/communities';
 import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
-import type {SearchInitResult} from './searchLoading';
+import type {SearchActions, SearchInitResult} from './searchLoading';
 
 export const LEFT_COLUMN_ACTIVE_CLASSNAME = 'is-left-column-shown';
 
@@ -133,7 +133,7 @@ export class AppSidebarLeft extends SidebarSlider {
   private searchGroups: {[k in 'contacts' | 'globalContacts' | 'messages' | 'people' | 'recent']: SearchGroup} = {} as any;
   public searchSuper: AppSearchSuper;
   private searchInitResult: SearchInitResult;
-  private searchInitPromise: Promise<SearchInitResult>;
+  private searchInitPromise: Promise<SearchActions>;
   private get isSearchActive() {
     return useIsLeftSearchActive()[0]();
   }
@@ -1166,7 +1166,7 @@ export class AppSidebarLeft extends SidebarSlider {
     () => toastNew({langPackKey: 'Error.AnError'})
   );
 
-  private createSearch(SearchSuper: typeof AppSearchSuper): SearchInitResult {
+  private createSearch(SearchSuper: typeof AppSearchSuper): SearchActions {
     const searchContainer = this.sidebarEl.querySelector('#search-container') as HTMLDivElement;
 
     const scrollable = new Scrollable(searchContainer);
