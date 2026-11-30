@@ -125,18 +125,21 @@ describe('sidebar search loading', () => {
   });
 
   it('reuses the shared-media render for repeat story and gift links after tab init is consumed', async() => {
-    const storiesSetAlbum = vi.fn();
-    const setFilters = vi.fn();
+    const events: string[] = [];
+    const setQuery = vi.fn(() => events.push('peer-query'));
+    const storiesSetAlbum = vi.fn((albumId) => events.push(`album-${albumId}`));
+    const setFilters = vi.fn(({chosenCollection}) => events.push(`collection-${chosenCollection}`));
     const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
       slider: {selectTab: vi.fn()},
+      init: null,
+      peerId: 1 as PeerId,
+      peerChanged: true,
+      _impl: {setQuery},
       _renderPromise: Promise.resolve(),
       searchSuper: {storiesSetAlbum, stargiftsActions: {setFilters}},
-      setSearchTab: vi.fn()
+      setSearchTab: vi.fn((type: string) => events.push(`tab-${type}`))
     }) as AppSharedMediaTab;
     const ensureRendered = vi.spyOn(tab, 'ensureRendered');
-
-    await SliderSuperTab.prototype.open.call(tab);
-    expect(tab.init).toBeNull();
 
     await openStoryAlbumTab(
       async() => {},
@@ -151,7 +154,7 @@ describe('sidebar search loading', () => {
       searchSuper.stargiftsActions?.setFilters({chosenCollection: 102});
     });
 
-    expect(ensureRendered).toHaveBeenCalledTimes(5);
+    expect(ensureRendered).toHaveBeenCalledTimes(4);
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(1, 'stories');
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(2, 'stories');
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(3, 'gifts');
@@ -160,6 +163,12 @@ describe('sidebar search loading', () => {
     expect(storiesSetAlbum).toHaveBeenNthCalledWith(2, 43);
     expect(setFilters).toHaveBeenNthCalledWith(1, {chosenCollection: 101});
     expect(setFilters).toHaveBeenNthCalledWith(2, {chosenCollection: 102});
+    expect(events).toEqual([
+      'peer-query', 'tab-stories', 'album-42',
+      'tab-stories', 'album-43',
+      'tab-gifts', 'collection-101',
+      'tab-gifts', 'collection-102'
+    ]);
   });
 
   it('retries shared-media initial loading after a failed profile request', async() => {
@@ -168,20 +177,27 @@ describe('sidebar search loading', () => {
     });
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const fillProfileElements = vi.fn()
-    .mockRejectedValueOnce(new Error('profile request failed'))
-    .mockResolvedValueOnce(() => {});
     const loadSidebarMedia = vi.fn().mockResolvedValue(undefined);
     const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
-      peerChanged: false,
-      fillProfileElements,
+      peerId: 1 as PeerId,
+      peerChanged: true,
       loadSidebarMedia
     }) as AppSharedMediaTab;
+    let profileWorkAttempts = 0;
+    const fillProfileElements = vi.fn(async() => {
+      if(!tab.peerChanged) return;
+      tab.peerChanged = false;
+      profileWorkAttempts++;
+      if(profileWorkAttempts === 1) throw new Error('profile request failed');
+      return () => {};
+    });
+    tab.fillProfileElements = fillProfileElements;
 
     await tab.open();
     await tab.open();
 
     expect(fillProfileElements).toHaveBeenCalledTimes(2);
+    expect(profileWorkAttempts).toBe(2);
     expect(loadSidebarMedia).toHaveBeenCalledOnce();
   });
 

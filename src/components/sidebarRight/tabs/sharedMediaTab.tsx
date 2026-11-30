@@ -37,6 +37,18 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   private _renderPromise: Promise<void>;
   private _initialLoadPromise: Promise<void>;
   private _dispose: () => void;
+  private _peerQueryContext?: {peerId: PeerId, threadId: number};
+
+  private applyPeerQuery() {
+    if(!this._impl || this.peerId === undefined) return;
+
+    if(this._peerQueryContext?.peerId === this.peerId && this._peerQueryContext.threadId === this.threadId) {
+      return;
+    }
+
+    this._impl.setQuery();
+    this._peerQueryContext = {peerId: this.peerId, threadId: this.threadId};
+  }
 
   private _render() {
     if(this._renderPromise) return this._renderPromise;
@@ -70,23 +82,23 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
   public async ensureRendered() {
     await this._render();
+    this.applyPeerQuery();
   }
 
   public async open(...args: Parameters<typeof this['init']>) {
     await openThenPrepareSharedMediaTab(
       () => super.open(...args),
       async() => {
-        // setPeer skips the render while the sidebar is hidden, so apply its query
-        // after the first render has completed.
-        if(this.peerChanged && this.peerId !== undefined) this._impl?.setQuery();
-
         if(!this._initialLoadPromise) {
           this._initialLoadPromise = (async() => {
+            let profileApplied = false;
             try {
               const applyProfile = await this.fillProfileElements();
               applyProfile?.();
+              profileApplied = true;
               await this.loadSidebarMedia(true);
             } catch(error) {
+              if(!profileApplied) this.peerChanged = true;
               this._initialLoadPromise = undefined;
               console.error('open tab error', error);
             }
@@ -107,9 +119,9 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     this.peerChanged = true;
 
     if(this._impl) {
-      this._impl.setQuery();
+      this.applyPeerQuery();
     } else if(!this.slider.sidebarEl.inert) {
-      this._render().then(() => this._impl.setQuery());
+      this._render().then(() => this.applyPeerQuery());
     }
 
     return true;
