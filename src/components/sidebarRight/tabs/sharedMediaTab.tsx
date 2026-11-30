@@ -69,6 +69,9 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   public async open(...args: Parameters<typeof this['init']>) {
     if(!this._impl) {
       try {
+        await this._render();
+        // setPeer skips the render while the sidebar is hidden, so the query is applied here
+        if(this.peerId !== undefined) this._impl.setQuery();
         const applyProfile = await this.fillProfileElements();
         applyProfile?.();
         await this.loadSidebarMedia(true);

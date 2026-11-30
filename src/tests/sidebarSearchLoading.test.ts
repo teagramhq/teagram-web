@@ -46,6 +46,9 @@ describe('sidebar search loading', () => {
     const open = sharedMediaTabSource.match(/public async open\([\s\S]*?\) \{([\s\S]*?)\n  \}\n\n  public setPeer/);
 
     expect(open).not.toBeNull();
+    expect(open?.[1]).toContain('await this._render()');
+    expect(open?.[1]).toContain('this._impl.setQuery()');
+    expect(open?.[1].indexOf('this._impl.setQuery()')).toBeLessThan(open?.[1].indexOf('await this.fillProfileElements()'));
     expect(open?.[1]).toContain('await this.fillProfileElements()');
     expect(open?.[1]).toContain('await this.loadSidebarMedia(true)');
   });
