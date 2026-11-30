@@ -118,7 +118,10 @@ export class AppSidebarRight extends SidebarSlider {
 
     if(!willChange) return Promise.resolve();
 
-    if(!active && !this.historyTabIds.length) {
+    if(!active && (
+      !this.historyTabIds.length ||
+      (this.historyTabIds[this.historyTabIds.length - 1] === this.sharedMediaTab && !this.sharedMediaTab.isInitialized)
+    )) {
       this.sharedMediaTab.open();
     }
 

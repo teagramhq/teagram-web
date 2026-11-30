@@ -23,7 +23,9 @@ const moduleMocks = vi.hoisted(() => {
     downloadMedia: vi.fn(),
     sidebarLeft: new Proxy({}, {get: () => noop}),
     leftColumnActiveClassname: 'is-left-column-shown',
-    sidebarRight: new Proxy({}, {get: () => noop}),
+    sidebarRight: new Proxy({sidebarEl: {inert: false}}, {
+      get: (target, key: string | symbol) => key in target ? target[key as keyof typeof target] : noop
+    }),
     toastNew: vi.fn(),
     getPeerTitle: vi.fn(async() => 'Alice'),
     rootScope: {
@@ -143,6 +145,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.stubGlobal('ResizeObserver', originalResizeObserver);
   document.body.replaceChildren();
+  moduleMocks.sidebarRight.sidebarEl.inert = false;
   moduleMocks.toastNew.mockClear();
   moduleMocks.getPeerTitle.mockClear();
 });
@@ -1048,6 +1051,22 @@ test('logs the peer id when shared media loading fails during deferred apply', a
   expect(events).toEqual(['topbar', 'bubbles', 'input', 'sharedMedia', 'backgrounds']);
   expect(chat.log.error).toHaveBeenCalledWith('peer change apply part failed:', peerId, 'sharedMedia', failure);
   expect(dispatchEvent).toHaveBeenCalledWith('peer_changed', chat);
+});
+
+test('defers uninitialized shared media work while the right sidebar is hidden', async() => {
+  moduleMocks.sidebarRight.sidebarEl.inert = true;
+  const {chat, sharedMediaTab} = makePeerChangeChat();
+
+  const prepared = await Chat.prototype.finishPeerChange.call(chat, {
+    peerId,
+    middleware: () => true,
+    deferUiCallbacks: true
+  }) as {ready: Promise<unknown>, apply: () => Promise<void>};
+  await prepared.ready;
+  await prepared.apply();
+
+  expect(sharedMediaTab.fillProfileElements).not.toHaveBeenCalled();
+  expect(sharedMediaTab.loadSidebarMedia).not.toHaveBeenCalled();
 });
 
 test('does not fail the active peer when stale input preparation rejects', async() => {

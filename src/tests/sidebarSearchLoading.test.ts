@@ -6,6 +6,14 @@ const sidebarSource = readFileSync(
   resolve(process.cwd(), 'src/components/sidebarLeft/index.ts'),
   'utf8'
 );
+const sharedMediaTabSource = readFileSync(
+  resolve(process.cwd(), 'src/components/sidebarRight/tabs/sharedMediaTab.tsx'),
+  'utf8'
+);
+const sidebarRightSource = readFileSync(
+  resolve(process.cwd(), 'src/components/sidebarRight/index.ts'),
+  'utf8'
+);
 
 describe('sidebar search loading', () => {
   it('loads the global search implementation when search is initialized', () => {
@@ -20,5 +28,29 @@ describe('sidebar search loading', () => {
     expect(initSearch?.[1]).not.toContain('void this.loadSearch().catch');
     expect(sidebarSource).toContain('this.inputSearch.input.addEventListener(\'input\', () => {');
     expect(sidebarSource).toContain('void this.loadSearch().catch((error) => log.error(\'Failed to load global search\', error));');
+  });
+
+  it('keeps the shared media tab wrapper from importing the global search implementation', () => {
+    expect(sharedMediaTabSource).not.toMatch(/^import\s+(?!type\b).+from ['"]@components\/appSearchSuper['"]/m);
+    expect(sharedMediaTabSource).toContain('import type AppSearchSuper');
+  });
+
+  it('does not render shared media for an uninitialized tab while its sidebar is hidden', () => {
+    const setPeer = sharedMediaTabSource.match(/public setPeer\(peerId: PeerId, threadId\?: number\) \{([\s\S]*?)\n  \}\n\n  public fillProfileElements/);
+
+    expect(setPeer).not.toBeNull();
+    expect(setPeer?.[1]).toContain('else if(!this.slider.sidebarEl.inert) {');
+  });
+
+  it('loads shared media when the tab is first opened', () => {
+    const open = sharedMediaTabSource.match(/public async open\([\s\S]*?\) \{([\s\S]*?)\n  \}\n\n  public setPeer/);
+
+    expect(open).not.toBeNull();
+    expect(open?.[1]).toContain('await this.fillProfileElements()');
+    expect(open?.[1]).toContain('await this.loadSidebarMedia(true)');
+  });
+
+  it('initializes the active shared media tab when reopening the right sidebar', () => {
+    expect(sidebarRightSource).toContain('this.historyTabIds[this.historyTabIds.length - 1] === this.sharedMediaTab && !this.sharedMediaTab.isInitialized');
   });
 });

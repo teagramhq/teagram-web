@@ -1,7 +1,8 @@
 import {render} from 'solid-js/web';
 import SidebarSlider, {SliderSuperTab} from '@components/slider';
 import rootScope from '@lib/rootScope';
-import AppSearchSuper, {SearchSuperMediaType} from '@components/appSearchSuper';
+import type AppSearchSuper from '@components/appSearchSuper';
+import type {SearchSuperMediaType} from '@components/appSearchSuper';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {PromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
@@ -61,8 +62,22 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     })();
   }
 
-  public init() {
-    return this._render();
+  public async init() {
+    await this._render();
+  }
+
+  public async open(...args: Parameters<typeof this['init']>) {
+    if(!this._impl) {
+      try {
+        const applyProfile = await this.fillProfileElements();
+        applyProfile?.();
+        await this.loadSidebarMedia(true);
+      } catch(error) {
+        console.error('open tab error', error);
+      }
+    }
+
+    return super.open(...args);
   }
 
   public setPeer(peerId: PeerId, threadId?: number) {
@@ -75,7 +90,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
     if(this._impl) {
       this._impl.setQuery();
-    } else {
+    } else if(!this.slider.sidebarEl.inert) {
       this._render().then(() => this._impl.setQuery());
     }
 
@@ -100,6 +115,10 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   public setLoadMutex(promise: Promise<any>) {
     if(this._impl) return this._impl.setLoadMutex(promise);
     this._render().then(() => this._impl.setLoadMutex(promise));
+  }
+
+  public get isInitialized() {
+    return !!this._impl;
   }
 
   onOpenAfterTimeout() {
@@ -128,8 +147,6 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     tab.noProfile = noProfile;
     tab.isFirst = true;
     tab.setPeer(peerId);
-    (await tab.fillProfileElements())();
-    await tab.loadSidebarMedia(true);
     return tab.open();
   }
 }
