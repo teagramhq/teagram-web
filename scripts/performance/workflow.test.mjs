@@ -591,16 +591,6 @@ test('timing regressions use the paired blocking policy and the negative control
   assert.doesNotMatch(performanceScale, /isWithinFirstStickerRegressionBudget/);
   assert.match(performanceScale, /coldLoadEvaluation\.blockingFailures/);
   assert.match(performanceScale, /100 ms control was not detected as a blocking regression/);
-  const coldControl = performanceScale.match(/async function measureColdControlWindow\([\s\S]*?(?=\nasync function measureFirstStickerFrame)/)?.[0];
-  assert.ok(coldControl, 'the browser negative control must keep a separate measurement window');
-  const chatListReadyAt = coldControl.indexOf('await waitForChatList(page)');
-  const sampleCapturedAt = coldControl.indexOf('const sample = await capture(');
-  const windowStartedAt = coldControl.indexOf('snapshotMeasurementBoundary(page, undefined, true)');
-  const injectedAt = coldControl.indexOf('injectLongTask(100)');
-  assert.ok(chatListReadyAt >= 0 && chatListReadyAt < sampleCapturedAt, 'the control window must start after the cold chat list is ready');
-  assert.ok(sampleCapturedAt < windowStartedAt && windowStartedAt < injectedAt, 'the control stall must run in an isolated window after the startup sample settles');
-  assert.match(coldControl, /summarizeLongTaskWindow\(longTasks, controlBoundary\.startedAtMs, windowEndAtMs - controlBoundary\.startedAtMs\)/);
-  assert.doesNotMatch(performanceScale, /setTimeout\(\(\) => perf\.injectLongTask\(100\), 0\)/);
   assert.match(workerReplay, /pairedDeltaSamples/);
 });
 

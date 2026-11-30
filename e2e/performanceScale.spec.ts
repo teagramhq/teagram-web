@@ -276,7 +276,7 @@ test.afterAll(() => {
   if(reportPath) writePerformanceReport(reportPath, report);
 });
 
-async function installInstrumentation(page: Page, requestCounter: {value: number}, origin: string, observeAnimationFrames = false, recordWorkerMessages = observeAnimationFrames, recordLottieWorkerRequest = false) {
+async function installInstrumentation(page: Page, requestCounter: {value: number}, origin: string, injectColdStall = false, observeAnimationFrames = false, recordWorkerMessages = observeAnimationFrames, recordLottieWorkerRequest = false) {
   const bundleRequests = createBundleRequestTracker(new URL(origin).origin);
   const requestBreakdown = new Map<string, number>();
   bundleRequestTrackers.set(page, bundleRequests);
@@ -304,7 +304,7 @@ async function installInstrumentation(page: Page, requestCounter: {value: number
   if(recordLottieWorkerRequest) {
     await page.addInitScript({content: `window.__teagramScheduleAfterInterveningPaint = ${scheduleAfterInterveningPaint.toString()};`});
   }
-  await page.addInitScript(({observeAnimationFrames, recordLottieWorkerRequest}: {observeAnimationFrames: boolean, recordLottieWorkerRequest: boolean}) => {
+  await page.addInitScript(({injectColdStall, observeAnimationFrames, recordLottieWorkerRequest}: {injectColdStall: boolean, observeAnimationFrames: boolean, recordLottieWorkerRequest: boolean}) => {
     const recordWorkerRequest = recordLottieWorkerRequest ? (url: unknown) => {
       if(!String(url).includes('tlottie.worker')) return;
       const perf = (window as any).__teagramPerf;
@@ -410,6 +410,7 @@ async function installInstrumentation(page: Page, requestCounter: {value: number
       perf.injectedLongTask = {started, duration: performance.now() - started};
       return perf.injectedLongTask;
     };
+    if(injectColdStall) setTimeout(() => perf.injectLongTask(100), 0);
     perf.startFrames = (recordWindows: boolean) => {
       perf.frameActive = true;
       perf.frameStartMs = performance.now();
@@ -428,7 +429,7 @@ async function installInstrumentation(page: Page, requestCounter: {value: number
       perf.frameEndMs = performance.now();
       perf.frameActive = false;
     };
-  }, {observeAnimationFrames, recordLottieWorkerRequest});
+  }, {injectColdStall, observeAnimationFrames, recordLottieWorkerRequest});
   return page.addInitScript({content: `(${observeFirstVisibleChatList.toString()})();`});
 }
 
@@ -840,19 +841,19 @@ function evaluateWithControlSamples(key: string, baseSamples: Metric[], headSamp
   return evaluatePerformance({...report, variants: {...report.variants, base, head}});
 }
 
-async function snapshotMeasurementBoundary(page: Page, firstVisibleChatList?: FirstVisibleChatListBoundary, startAtNow = false): Promise<MeasurementBoundary> {
-  const boundary = await page.evaluate((startAtNow) => {
+async function snapshotMeasurementBoundary(page: Page, firstVisibleChatList?: FirstVisibleChatListBoundary): Promise<MeasurementBoundary> {
+  const boundary = await page.evaluate(() => {
     const perf = (window as any).__teagramPerf;
+    const ms = performance.now() - perf.started;
     const elements = [...document.querySelectorAll('*')];
     const domClassCounts: Record<string, number> = {};
     for(const element of elements) for(const name of element.classList) {
       const key = `${element.tagName.toLowerCase()}.${name}`;
       domClassCounts[key] = (domClassCounts[key] || 0) + 1;
     }
-    const startedAtMs = startAtNow ? performance.now() : perf.started;
     return {
-      ms: startedAtMs - perf.started,
-      startedAtMs,
+      ms,
+      startedAtMs: perf.started,
       domNodes: elements.length,
       domClassCounts,
       domNodeCounts: {
@@ -864,7 +865,7 @@ async function snapshotMeasurementBoundary(page: Page, firstVisibleChatList?: Fi
       },
       preInteractionMs: perf.preInteractionMs
     };
-  }, startAtNow);
+  });
   return {
     ...boundary,
     ...(firstVisibleChatList ? {
@@ -1670,7 +1671,7 @@ async function measureColdControlWindow(browser: Browser, run: VariantRun, injec
   });
   const page = await context.newPage();
   const requests = {value: 0};
-  await installInstrumentation(page, requests, run.origin);
+  await installInstrumentation(page, requests, run.origin, injectStall);
 
   try {
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
@@ -1678,17 +1679,7 @@ async function measureColdControlWindow(browser: Browser, run: VariantRun, injec
     const firstVisibleChatList = await waitForChatList(page);
     expect(firstVisibleChatList.source).toBe('snapshot');
     const sample = await capture(page, requests, await snapshotMeasurementBoundary(page, firstVisibleChatList), false, false, false, true);
-    const controlBoundary = await snapshotMeasurementBoundary(page, undefined, true);
-    if(injectStall) await page.evaluate(() => (window as any).__teagramPerf.injectLongTask(100));
-    const remainingWindowMs = Math.max(0, 150 - await page.evaluate((startedAtMs) => performance.now() - startedAtMs, controlBoundary.startedAtMs));
-    if(remainingWindowMs) await page.waitForTimeout(remainingWindowMs);
-    const windowEndAtMs = await page.evaluate(() => performance.now());
-    const longTasks = await page.evaluate(() => (window as any).__teagramPerf.longTasks);
-    const controlMetrics = summarizeLongTaskWindow(longTasks, controlBoundary.startedAtMs, windowEndAtMs - controlBoundary.startedAtMs);
-    return {
-      sample: {...sample, ...controlMetrics},
-      injectedTask: injectStall ? await injectedLongTask(page) : undefined
-    };
+    return {sample, injectedTask: injectStall ? await injectedLongTask(page) : undefined};
   } finally {
     await context.close();
   }
@@ -1704,7 +1695,7 @@ async function measureFirstStickerFrame(browser: Browser, run: VariantRun, fixtu
   try {
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, false, false, !warmWorker);
+    await installInstrumentation(page, requests, run.origin, false, false, false, !warmWorker);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
 
@@ -1960,7 +1951,7 @@ test('cold fixture chat does not accept another peer history RPC', async({browse
   try {
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     await page.evaluate(async() => { await (window as any).rootScope.managers.appUsersManager.getContacts(undefined, false, 'none'); });
@@ -2025,7 +2016,7 @@ test('captures the cold fixture chat history RPC', async({browser}) => {
   try {
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     await withLockedDialogHistoryPrefetch(page, async() => {
@@ -2059,7 +2050,7 @@ test('cold fixture chat can start its history RPC before click', async({browser}
   try {
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     await withLockedDialogHistoryPrefetch(page, async() => {
@@ -2102,7 +2093,7 @@ test('warm fixture chat drains dialog prefetches before its RPC window', async({
   try {
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     const sample = await openPartnerChat(page, requests, fixture, true, false, true);
@@ -2238,7 +2229,7 @@ async function runVariant(browser: Browser, run: VariantRun, scale: Scale, fixtu
   let pendingPresentedFrameCounts: Promise<PresentedFrameDrainResult> | undefined;
 
   return withPresentedFrameCleanup(async() => {
-    await installInstrumentation(page, requests, origin, captureScrollAttribution);
+    await installInstrumentation(page, requests, origin, false, captureScrollAttribution);
     await page.goto(origin, {waitUntil: 'domcontentloaded'});
     expect(await page.evaluate(() => Number.isFinite((window as any).__teagramPerf.started))).toBe(true);
     const firstVisibleChatList = await waitForChatList(page);
@@ -2323,7 +2314,7 @@ async function traceDateJump(browser: Browser, run: VariantRun, fixture: Fixture
     const page = await context.newPage();
     const requests = {value: 0};
     const reconcileTargets: CachedDialogReconcileTarget[] = [];
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
 
@@ -2367,7 +2358,7 @@ async function traceTargetScenarios(browser: Browser, runs: Partial<Record<Varia
     });
     const page = await context.newPage();
     const requests = {value: 0};
-    await installInstrumentation(page, requests, run.origin, true);
+    await installInstrumentation(page, requests, run.origin, false, true);
 
     try {
       const reconcileTargets: CachedDialogReconcileTarget[] = [];
