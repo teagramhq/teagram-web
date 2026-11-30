@@ -2,13 +2,15 @@ import {createEffect, createRoot, createSignal, on} from 'solid-js';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {logger} from '@lib/logger';
-import {createSearchGroup, SearchGroup} from '@components/searchGroup';
+import {createSearchGroup} from '@components/searchGroup';
+import type {SearchGroup} from '@components/searchGroup';
 import DialogsContextMenu from '@components/dialogsContextMenu';
 import Scrollable, {ScrollableX} from '@components/scrollable';
 import InputSearch from '@components/inputSearch';
 import SidebarSlider, {SliderSuperTab} from '@components/slider';
 import TransitionSlider from '@components/transition';
-import AppSearchSuper, {SearchSuperMediaType} from '@components/appSearchSuper';
+import type AppSearchSuper from '@components/appSearchSuper';
+import type {SearchSuperMediaType} from '@components/appSearchSuper';
 import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {AppSettingsTab} from '@components/solidJsTabs';
@@ -135,6 +137,7 @@ export class AppSidebarLeft extends SidebarSlider {
   private searchGroups: {[k in 'contacts' | 'globalContacts' | 'messages' | 'people' | 'recent']: SearchGroup} = {} as any;
   public searchSuper: AppSearchSuper;
   private searchInitResult: SearchInitResult;
+  private searchInitPromise: Promise<SearchInitResult>;
   private get isSearchActive() {
     return useIsLeftSearchActive()[0]();
   }
@@ -1137,9 +1140,47 @@ export class AppSidebarLeft extends SidebarSlider {
     });
   }
 
-  public initSearch() {
-    if(this.searchInitResult) return this.searchInitResult;
+  private loadSearch() {
+    if(!this.searchInitPromise) {
+      this.searchInitPromise = import('@components/appSearchSuper')
+      .then(({default: SearchSuper}) => this.createSearch(SearchSuper))
+      .catch((error) => {
+        this.searchInitResult = undefined;
+        this.searchInitPromise = undefined;
+        throw error;
+      });
+    }
 
+    return this.searchInitPromise;
+  }
+
+  public initSearch() {
+    if(!this.searchInitResult) {
+      this.searchInitResult = {
+        open: (focus = true) => {
+          void this.loadSearch()
+          .then(({open}) => open(focus))
+          .catch((error) => log.error('Failed to load global search', error));
+        },
+        openWithPeerId: (peerId) => {
+          void this.loadSearch()
+          .then(({openWithPeerId}) => openWithPeerId(peerId))
+          .catch((error) => log.error('Failed to load global search', error));
+        },
+        close: () => {
+          void this.loadSearch()
+          .then(({close}) => close())
+          .catch((error) => log.error('Failed to load global search', error));
+        }
+      };
+
+      void this.loadSearch().catch((error) => log.error('Failed to load global search', error));
+    }
+
+    return this.searchInitResult;
+  }
+
+  private createSearch(SearchSuper: typeof AppSearchSuper): SearchInitResult {
     const searchContainer = this.sidebarEl.querySelector('#search-container') as HTMLDivElement;
 
     const scrollable = new Scrollable(searchContainer);
@@ -1190,7 +1231,7 @@ export class AppSidebarLeft extends SidebarSlider {
       children: chatTypeMenu
     });
 
-    const searchSuper = this.searchSuper = new AppSearchSuper({
+    const searchSuper = this.searchSuper = new SearchSuper({
       mediaTabs: [{
         inputFilter: 'inputMessagesFilterEmpty',
         name: 'FilterChats',
@@ -1494,6 +1535,10 @@ export class AppSidebarLeft extends SidebarSlider {
       .catch((error) => log.error('Failed to update search helper results', error));
     };
 
+    if(this.inputSearch.value) {
+      updateSearchQuery({search: this.inputSearch.value, chatType: chatTypeMenu.props.selected});
+    }
+
     searchSuper.tabs.inputMessagesFilterEmpty.addEventListener('mousedown', (e) => {
       if(e.button !== 0) return;
 
@@ -1534,6 +1579,7 @@ export class AppSidebarLeft extends SidebarSlider {
       searchListenerSetter.removeAll();
 
       this.searchInitResult = undefined;
+      this.searchInitPromise = undefined;
       this.searchSuper = undefined;
 
       this.inputSearch.input.addEventListener('focus', () => this.initSearch(), {once: true});
@@ -1639,7 +1685,7 @@ export class AppSidebarLeft extends SidebarSlider {
       this.inputSearch.input.focus({preventScroll: true});
     };
 
-    return this.searchInitResult = {
+    return {
       open: (focus = true) => {
         onFocus();
         if(focus) focusInput();
