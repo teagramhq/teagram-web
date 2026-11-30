@@ -1,59 +1,110 @@
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {
+  openStoryAlbumTab,
+  openThenPrepareSharedMediaTab
+} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
+import {
+  bindSearchInputFocus,
+  createSearchInitResult,
+  createSearchLoadErrorHandler,
+  replaySearchQuery
+} from '@components/sidebarLeft/searchLoading';
+import type {SearchActions} from '@components/sidebarLeft/searchLoading';
+import type AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
 
-const sidebarSource = readFileSync(
-  resolve(process.cwd(), 'src/components/sidebarLeft/index.ts'),
-  'utf8'
-);
-const sharedMediaTabSource = readFileSync(
-  resolve(process.cwd(), 'src/components/sidebarRight/tabs/sharedMediaTab.tsx'),
-  'utf8'
-);
-const sidebarRightSource = readFileSync(
-  resolve(process.cwd(), 'src/components/sidebarRight/index.ts'),
-  'utf8'
-);
+afterEach(() => {
+  document.body.replaceChildren();
+});
 
 describe('sidebar search loading', () => {
-  it('loads the global search implementation when search is initialized', () => {
-    expect(sidebarSource).not.toMatch(/^import\s+(?!type\b).+from ['"]@components\/appSearchSuper['"]/m);
-    expect(sidebarSource).toContain('import(\'@components/appSearchSuper\')');
+  it('opens on focus and replays input typed while the search chunk loads', async() => {
+    const input = document.createElement('input');
+    document.body.append(input);
+
+    const replayedQuery = vi.fn();
+    const open = vi.fn();
+    let finishImport!: () => void;
+    const importPending = new Promise<void>((resolve) => finishImport = resolve);
+    const actions: SearchActions = {
+      open,
+      openWithPeerId: vi.fn(),
+      close: vi.fn()
+    };
+    const loadSearch = vi.fn(() => importPending.then(() => {
+      replaySearchQuery(input.value, replayedQuery);
+      return actions;
+    }));
+    const search = createSearchInitResult(loadSearch, vi.fn());
+
+    bindSearchInputFocus(input, () => search);
+    input.focus();
+
+    expect(loadSearch).toHaveBeenCalledOnce();
+
+    input.value = 'album query';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    finishImport();
+
+    await vi.waitFor(() => expect(open).toHaveBeenCalledWith(false));
+    expect(replayedQuery).toHaveBeenCalledWith('album query');
   });
 
-  it('does not load global search on focus, but starts loading when the user types', () => {
-    const initSearch = sidebarSource.match(/public initSearch\(\) \{([\s\S]*?)\n  \}\n\n  private createSearch/);
+  it.each(['open', 'openWithPeerId', 'close'] as const)(
+    'reports a failed search import from %s', async(action) => {
+      const error = new Error('chunk unavailable');
+      const logError = vi.fn();
+      const showError = vi.fn();
+      const onLoadError = createSearchLoadErrorHandler(logError, showError);
+      const search = createSearchInitResult(() => Promise.reject(error), onLoadError);
 
-    expect(initSearch).not.toBeNull();
-    expect(initSearch?.[1]).not.toContain('void this.loadSearch().catch');
-    expect(sidebarSource).toContain('this.inputSearch.input.addEventListener(\'input\', () => {');
-    expect(sidebarSource).toContain('void this.loadSearch().catch((error) => log.error(\'Failed to load global search\', error));');
+      if(action === 'open') search.open(false);
+      else if(action === 'openWithPeerId') search.openWithPeerId(1 as PeerId);
+      else search.close();
+
+      await vi.waitFor(() => expect(logError).toHaveBeenCalledWith(error));
+      expect(showError).toHaveBeenCalledOnce();
+    }
+  );
+
+  it('initializes a hidden shared-media tab before applying a story album link', async() => {
+    let sidebarHidden = true;
+    const storiesSetAlbum = vi.fn();
+    let searchSuper: {storiesSetAlbum: typeof storiesSetAlbum};
+    const tab = {
+      init: vi.fn(async() => {
+        expect(sidebarHidden).toBe(false);
+        searchSuper = {storiesSetAlbum};
+      }),
+      setSearchTab: vi.fn(),
+      get searchSuper() {
+        return searchSuper;
+      }
+    } as unknown as Pick<AppSharedMediaTab, 'init' | 'setSearchTab' | 'searchSuper'>;
+
+    await openStoryAlbumTab(
+      async() => {
+        sidebarHidden = false;
+      },
+      tab,
+      42
+    );
+
+    expect(tab.init).toHaveBeenCalledOnce();
+    expect(tab.setSearchTab).toHaveBeenCalledWith('stories');
+    expect(storiesSetAlbum).toHaveBeenCalledWith(42);
   });
 
-  it('keeps the shared media tab wrapper from importing the global search implementation', () => {
-    expect(sharedMediaTabSource).not.toMatch(/^import\s+(?!type\b).+from ['"]@components\/appSearchSuper['"]/m);
-    expect(sharedMediaTabSource).toContain('import type AppSearchSuper');
-  });
+  it('selects the shared-media tab before loading its profile and media', async() => {
+    const events: string[] = [];
+    await openThenPrepareSharedMediaTab(
+      async() => { events.push('select'); },
+      async() => {
+        events.push('profile');
+        events.push('apply-profile');
+        events.push('media');
+      }
+    );
 
-  it('does not render shared media for an uninitialized tab while its sidebar is hidden', () => {
-    const setPeer = sharedMediaTabSource.match(/public setPeer\(peerId: PeerId, threadId\?: number\) \{([\s\S]*?)\n  \}\n\n  public fillProfileElements/);
-
-    expect(setPeer).not.toBeNull();
-    expect(setPeer?.[1]).toContain('else if(!this.slider.sidebarEl.inert) {');
-  });
-
-  it('loads shared media when the tab is first opened', () => {
-    const open = sharedMediaTabSource.match(/public async open\([\s\S]*?\) \{([\s\S]*?)\n  \}\n\n  public setPeer/);
-
-    expect(open).not.toBeNull();
-    expect(open?.[1]).toContain('await this._render()');
-    expect(open?.[1]).toContain('this._impl.setQuery()');
-    expect(open?.[1].indexOf('this._impl.setQuery()')).toBeLessThan(open?.[1].indexOf('await this.fillProfileElements()'));
-    expect(open?.[1]).toContain('await this.fillProfileElements()');
-    expect(open?.[1]).toContain('await this.loadSidebarMedia(true)');
-  });
-
-  it('initializes the active shared media tab when reopening the right sidebar', () => {
-    expect(sidebarRightSource).toContain('this.historyTabIds[this.historyTabIds.length - 1] === this.sharedMediaTab && !this.sharedMediaTab.isInitialized');
+    expect(events).toEqual(['select', 'profile', 'apply-profile', 'media']);
   });
 });

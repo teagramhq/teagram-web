@@ -6,6 +6,7 @@ import type {SearchSuperMediaType} from '@components/appSearchSuper';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {PromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
+import {openThenPrepareSharedMediaTab} from './sharedMediaTabHelpers';
 
 export type SharedMediaImpl = {
   setQuery: () => void;
@@ -34,6 +35,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
   private _impl: SharedMediaImpl;
   private _renderPromise: Promise<void>;
+  private _initialLoadPromise: Promise<void>;
   private _dispose: () => void;
 
   private _render() {
@@ -67,20 +69,28 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public async open(...args: Parameters<typeof this['init']>) {
-    if(!this._impl) {
-      try {
-        await this._render();
-        // setPeer skips the render while the sidebar is hidden, so the query is applied here
-        if(this.peerId !== undefined) this._impl.setQuery();
-        const applyProfile = await this.fillProfileElements();
-        applyProfile?.();
-        await this.loadSidebarMedia(true);
-      } catch(error) {
-        console.error('open tab error', error);
-      }
-    }
+    await openThenPrepareSharedMediaTab(
+      () => super.open(...args),
+      async() => {
+        // setPeer skips the render while the sidebar is hidden, so apply its query
+        // after the first render has completed.
+        if(this.peerChanged && this.peerId !== undefined) this._impl?.setQuery();
 
-    return super.open(...args);
+        if(!this._initialLoadPromise) {
+          this._initialLoadPromise = (async() => {
+            try {
+              const applyProfile = await this.fillProfileElements();
+              applyProfile?.();
+              await this.loadSidebarMedia(true);
+            } catch(error) {
+              console.error('open tab error', error);
+            }
+          })();
+        }
+
+        await this._initialLoadPromise;
+      }
+    );
   }
 
   public setPeer(peerId: PeerId, threadId?: number) {

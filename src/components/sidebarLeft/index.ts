@@ -112,14 +112,10 @@ import {useAppSettings} from '@stores/appSettings';
 import {useCollapsedCommunityDialogsKey} from '@stores/communities';
 import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
+import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
+import type {SearchInitResult} from './searchLoading';
 
 export const LEFT_COLUMN_ACTIVE_CLASSNAME = 'is-left-column-shown';
-
-type SearchInitResult = {
-  open: (focus?: boolean) => void;
-  openWithPeerId: (peerId: PeerId) => void;
-  close: () => void;
-}
 
 export class AppSidebarLeft extends SidebarSlider {
   private chatListContainer: HTMLElement;
@@ -231,10 +227,7 @@ export class AppSidebarLeft extends SidebarSlider {
 
     sidebarHeader.nextElementSibling.append(this.updateBtn);
 
-    this.inputSearch.input.addEventListener('focus', () => this.initSearch(), {once: true});
-    this.inputSearch.input.addEventListener('input', () => {
-      void this.loadSearch().catch((error) => log.error('Failed to load global search', error));
-    });
+    bindSearchInputFocus(this.inputSearch.input, () => this.initSearch());
 
     this.archivedCount = createBadge('span', 24, 'gray');
     this.archivedCount.classList.add('archived-count');
@@ -1159,27 +1152,19 @@ export class AppSidebarLeft extends SidebarSlider {
 
   public initSearch() {
     if(!this.searchInitResult) {
-      this.searchInitResult = {
-        open: (focus = true) => {
-          void this.loadSearch()
-          .then(({open}) => open(focus))
-          .catch((error) => log.error('Failed to load global search', error));
-        },
-        openWithPeerId: (peerId) => {
-          void this.loadSearch()
-          .then(({openWithPeerId}) => openWithPeerId(peerId))
-          .catch((error) => log.error('Failed to load global search', error));
-        },
-        close: () => {
-          void this.loadSearch()
-          .then(({close}) => close())
-          .catch((error) => log.error('Failed to load global search', error));
-        }
-      };
+      this.searchInitResult = createSearchInitResult(
+        () => this.loadSearch(),
+        this.onSearchLoadError
+      );
     }
 
     return this.searchInitResult;
   }
+
+  private onSearchLoadError = createSearchLoadErrorHandler(
+    (error) => log.error('Failed to load global search', error),
+    () => toastNew({langPackKey: 'Error.AnError'})
+  );
 
   private createSearch(SearchSuper: typeof AppSearchSuper): SearchInitResult {
     const searchContainer = this.sidebarEl.querySelector('#search-container') as HTMLDivElement;
@@ -1536,9 +1521,9 @@ export class AppSidebarLeft extends SidebarSlider {
       .catch((error) => log.error('Failed to update search helper results', error));
     };
 
-    if(this.inputSearch.value) {
-      updateSearchQuery({search: this.inputSearch.value, chatType: chatTypeMenu.props.selected});
-    }
+    replaySearchQuery(this.inputSearch.value, (search) => {
+      updateSearchQuery({search, chatType: chatTypeMenu.props.selected});
+    });
 
     searchSuper.tabs.inputMessagesFilterEmpty.addEventListener('mousedown', (e) => {
       if(e.button !== 0) return;
@@ -1583,7 +1568,7 @@ export class AppSidebarLeft extends SidebarSlider {
       this.searchInitPromise = undefined;
       this.searchSuper = undefined;
 
-      this.inputSearch.input.addEventListener('focus', () => this.initSearch(), {once: true});
+      bindSearchInputFocus(this.inputSearch.input, () => this.initSearch());
     };
 
     const transition = TransitionSlider({
