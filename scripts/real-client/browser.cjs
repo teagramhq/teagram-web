@@ -5425,14 +5425,19 @@ async function openBobGroupMembers(page, groupHeader, groupName, selectedBobPeer
       failGroupMemberStep('bob_group_member_tab', error);
     }
 
-    try {
-      await membersTab.click({timeout: timeoutMs});
-    } catch(error) {
-      const actionability = readMembersTabActionability(error);
-      groupMemberTrace.membersTab.actionabilityReason = actionability.reason;
-      groupMemberTrace.membersTab.interceptedBy = actionability.interceptedBy;
-      groupMemberTrace.membersTab.panelActiveAfter = await readMembersPanelActive(membersPanel).catch(() => null);
-      failGroupMemberStep('bob_group_member_tab', error);
+    if(!await readMembersPanelActive(membersPanel).catch(() => false)) {
+      try {
+        await membersTab.click({timeout: timeoutMs});
+      } catch(error) {
+        const panelActiveAfterClick = await readMembersPanelActive(membersPanel).catch(() => false);
+        groupMemberTrace.membersTab.panelActiveAfter = panelActiveAfterClick;
+        if(!panelActiveAfterClick) {
+          const actionability = readMembersTabActionability(error);
+          groupMemberTrace.membersTab.actionabilityReason = actionability.reason;
+          groupMemberTrace.membersTab.interceptedBy = actionability.interceptedBy;
+          failGroupMemberStep('bob_group_member_tab', error);
+        }
+      }
     }
 
     const activeMembersPanel = activeRightPanel.locator('.search-super-tabs-container > .search-super-container-members.active');
