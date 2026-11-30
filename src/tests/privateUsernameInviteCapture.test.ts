@@ -1,18 +1,15 @@
 import {expect, test, vi} from 'vitest';
 
-test('captures a v1 invite before loading the app bootstrap', async() => {
+test('captures a v1 invite before starting the app bootstrap', async() => {
   const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', `/?keep=1${fragment}`);
   vi.resetModules();
-  const bootstrapSawClearedHash = vi.fn(() => expect(window.location.hash).toBe(''));
-  vi.doMock('@/bootstrap', () => {
-    bootstrapSawClearedHash();
-    return {};
-  });
+  const startBootstrap = vi.fn(() => Promise.resolve());
+  vi.doMock('@/bootstrap', () => ({startBootstrap}));
 
   const captureBootstrap = await import('@/captureBootstrap');
   await captureBootstrap.bootstrapReady;
-  expect(bootstrapSawClearedHash).toHaveBeenCalledOnce();
+  expect(startBootstrap).toHaveBeenCalledOnce();
   const capture = await import('@/helpers/capturePrivateUsernameInvite');
   expect(window.location.search).toBe('?keep=1');
   expect(window.location.hash).toBe('');
@@ -24,6 +21,40 @@ test('captures a v1 invite before loading the app bootstrap', async() => {
   expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
 
   vi.doUnmock('@/bootstrap');
+  vi.resetModules();
+});
+
+test('holds app startup until the new-account invite handoff is captured', async() => {
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  vi.resetModules();
+
+  let receiveSecret: ((secret: string) => void) | undefined;
+  let finishHandoff: ((received: boolean) => void) | undefined;
+  const handoff = new Promise<boolean>((resolve) => {
+    finishHandoff = resolve;
+  });
+  vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
+    capturePrivateUsernameInviteAccountHandoff: (receive: (secret: string) => void) => {
+      receiveSecret = receive;
+      return handoff;
+    },
+    isPrivateUsernameInviteAccountHandoffPending: () => true
+  }));
+  const startBootstrap = vi.fn(() => Promise.resolve());
+  vi.doMock('@/bootstrap', () => ({startBootstrap}));
+
+  const captureBootstrap = await import('@/captureBootstrap');
+  expect(startBootstrap).not.toHaveBeenCalled();
+
+  receiveSecret!('c'.repeat(64));
+  finishHandoff!(true);
+  await captureBootstrap.bootstrapReady;
+
+  expect(startBootstrap).toHaveBeenCalledOnce();
+  expect(window.location.hash).toBe('');
+
+  vi.doUnmock('@/bootstrap');
+  vi.doUnmock('@helpers/privateUsernameInviteHandoff');
   vi.resetModules();
 });
 

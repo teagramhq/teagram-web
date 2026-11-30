@@ -949,9 +949,13 @@ async function boot() {
   await import('./index');
 }
 
-void boot().catch((error) => {
-  console.error('Could not start Teagram Web', error);
-  setServerSelectionAction(undefined);
-  const {card} = showPanel('Could not start Teagram Web');
-  addError(card, error instanceof Error ? error.message : String(error));
-});
+export async function startBootstrap() {
+  try {
+    await boot();
+  } catch(error) {
+    console.error('Could not start Teagram Web', error);
+    setServerSelectionAction(undefined);
+    const {card} = showPanel('Could not start Teagram Web');
+    addError(card, error instanceof Error ? error.message : String(error));
+  }
+}
