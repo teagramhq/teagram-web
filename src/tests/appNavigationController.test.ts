@@ -82,7 +82,10 @@ describe('AppNavigationController v1 fragment navigation', () => {
     controller.currentHash = '';
     controller.overriddenHash = '';
     takePrivateUsernameV1InviteFragment();
-    const onInvite = vi.fn();
+    const onInvite = vi.fn((fragment: string) => {
+      expect(fragment).toBe(invite);
+      expect(location.hash).toBe('');
+    });
     const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
     const onHashChange = vi.fn(() => {
       expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);

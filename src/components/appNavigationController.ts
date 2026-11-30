@@ -97,14 +97,12 @@ export class AppNavigationController {
         handler: () => {
           const destination = new URL(event.destination.url);
           const hash = destination.hash;
-          const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash);
-          if(isInviteFragment) {
+          const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
             destination.hash = '';
             history.replaceState(this.id, '', destination);
             this.currentHash = this.overriddenHash = '';
-          } else {
-            this.overrideHash(hash);
-          }
+          });
+          if(!isInviteFragment) this.overrideHash(hash);
           this.onHashChange?.();
         },
         focusReset: 'manual',
