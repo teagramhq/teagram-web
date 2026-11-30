@@ -39,6 +39,7 @@ import type {MyStarGift} from '@appManagers/appGiftsManager';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import attachClickEventRef from '@helpers/solid/attachClickEventRef';
 import ListenerSetter from '@helpers/listenerSetter';
+import {resolveFirst} from '@solid-primitives/refs';
 import differenceInYears from '@helpers/date/differenceInYears';
 import prepareTextWithEntitiesForCopying from '@helpers/prepareTextWithEntitiesForCopying';
 import generateVerifiedIcon from '@components/generateVerifiedIcon';
@@ -64,7 +65,6 @@ import {showPeerReport} from '@components/popups/reportAd';
 import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
-import {renderPeerProfileElement} from './peerProfileRenderer';
 
 keepMe(ripple);
 
@@ -1680,7 +1680,14 @@ PeerProfile.MainSection = () => {
 };
 
 export const renderPeerProfile = (props: Parameters<typeof PeerProfile>[0], HotReloadGuardProvider: typeof SolidJSHotReloadGuardProvider) => {
-  return renderPeerProfileElement(PeerProfile, props, HotReloadGuardProvider);
+  const ret = (
+    <HotReloadGuardProvider>
+      <PeerProfile {...props} />
+    </HotReloadGuardProvider>
+  );
+
+  const resolved = resolveFirst(() => ret);
+  return resolved() as HTMLElement;
 };
 
 export default PeerProfile;
