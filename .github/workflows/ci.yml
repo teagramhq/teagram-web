@@ -230,7 +230,8 @@ jobs:
               "$RUNNER_TEMP/teagramd" admin create-user --username "$TEAGRAM_CUSTOM_SERVER_TEST_USER"
           printf 'stage=seed_disposable_user result=success\n'
           printf 'stage=start_server result=started\n'
-          nohup "$RUNNER_TEMP/teagramd" > "$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
+          # The serial auth smoke shares one local client IP, so give the disposable fixture room for the full run.
+          TG_RATE_LIMIT_SEND_CODE_IP=20 nohup "$RUNNER_TEMP/teagramd" > "$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
           echo "$!" > "$TEAGRAMD_PID_FILE"
           printf 'stage=start_server result=success\n'
           printf 'stage=wait_for_readiness result=started\n'
@@ -281,7 +282,7 @@ jobs:
             echo "local Teagram server did not stop"
             exit 1
           fi
-          env -u TG_TURNSTILE_TEST_MODE -u TG_ADVERTISE_DEMO_GUEST_SIGN_UP TG_REGISTRATION=closed nohup "$RUNNER_TEMP/teagramd" >>"$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
+          env -u TG_TURNSTILE_TEST_MODE -u TG_ADVERTISE_DEMO_GUEST_SIGN_UP TG_RATE_LIMIT_SEND_CODE_IP=20 TG_REGISTRATION=closed nohup "$RUNNER_TEMP/teagramd" >>"$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
           echo "$!" > "$TEAGRAMD_PID_FILE"
           ready=0
           for _ in $(seq 1 60); do
