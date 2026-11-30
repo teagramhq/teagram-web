@@ -236,6 +236,56 @@ test('an existing user can retry an invite after a failure and blocked session s
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
+test('a signed-in v1 invite opens a new account tab and transfers its secret in memory', async({page}, testInfo) => {
+  test.setTimeout(120_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+    signInAsExistingUser: true
+  });
+  await page.goto('/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+
+  const signIn = page.locator('#auth-pages');
+  await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
+  await signIn.getByRole('button', {name: 'Next'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  const signedInUserId = await page.evaluate(() => (window as any).rootScope.myId);
+
+  const fragment = await page.evaluate(async(secret) => {
+    // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+    const {encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
+    const bytes = Uint8Array.from(secret.match(/.{2}/g)!, (byte) => parseInt(byte, 16));
+    return encodeFragmentLink({type: 5, secret: bytes});
+  }, inviteSecret);
+  await page.evaluate((inviteFragment) => {
+    location.hash = inviteFragment;
+  }, fragment);
+  const addAccountButton = page.getByRole('button', {name: 'Add account'});
+  await expect(addAccountButton).toBeVisible({timeout: 30_000});
+
+  const accountTabPromise = page.context().waitForEvent('page');
+  await addAccountButton.click();
+  const accountTab = await accountTabPromise;
+  await expect(accountTab).toHaveURL(/account=2/, {timeout: 30_000});
+  const accountSignIn = accountTab.locator('#auth-pages');
+  await expect(accountSignIn.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
+  await expect(accountSignIn.locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
+  await expect(accountTab).not.toHaveURL(/#~|invite=/);
+
+  await expect(page.locator('#page-chats')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).rootScope.myId)).toBe(signedInUserId);
+  expect(await page.evaluate(() => location.hash)).toBe('');
+  const sourceStorage = await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
+    Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
+  ).join('\n'));
+  const targetStorage = await accountTab.evaluate(() => [localStorage, sessionStorage].map((storage) =>
+    Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
+  ).join('\n'));
+  expect(sourceStorage).not.toContain(inviteSecret);
+  expect(targetStorage).not.toContain(inviteSecret);
+
+  await accountTab.close();
+});
+
 test('a refused invite keeps the registration details and shows the shared error', async({page}, testInfo) => {
   const baseURL = new URL(testInfo.project.use.baseURL as string);
   const inviteSecret = 'd'.repeat(64);

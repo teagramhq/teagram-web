@@ -10,7 +10,8 @@ test('captures a v1 invite before loading the app bootstrap', async() => {
     return {};
   });
 
-  await import('@/captureBootstrap');
+  const captureBootstrap = await import('@/captureBootstrap');
+  await captureBootstrap.bootstrapReady;
   expect(bootstrapSawClearedHash).toHaveBeenCalledOnce();
   const capture = await import('@/helpers/capturePrivateUsernameInvite');
   expect(window.location.search).toBe('?keep=1');

@@ -92,9 +92,9 @@ describe('v1 fragment link codec', () => {
       .toBe('https://web.teagram.io/#~QwQHW80VKg');
   });
 
-  it('preserves discussion comment targeting beside a v1 message fragment', () => {
-    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(42)}, BigInt('9007199254740993')))
-      .toBe('https://web.teagram.io/?comment=9007199254740993#~QgQBw6TXKg');
+  it('keeps discussion reply targets in the v1 fragment with no query data', () => {
+    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(43)}))
+      .toBe('https://web.teagram.io/#~QgQBw6TXKw');
   });
 
   it('does not dispatch invalid or hosted links to a network-capable handler', async() => {

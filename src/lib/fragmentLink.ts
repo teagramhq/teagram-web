@@ -171,14 +171,12 @@ export function encodeBase64Url(value: Uint8Array) {
 }
 
 // A link built on a custom server carries that server's host; the default server has none.
-export function createFragmentLinkURL(link: FragmentLink, commentId?: bigint) {
+export function createFragmentLinkURL(link: FragmentLink) {
   const isDefaultServer = getRuntimeServerId() === 'default';
   const host = isDefaultServer ? undefined : getActiveServerHost();
   if(!isDefaultServer && !host) throw new Error('No server host');
-  if(commentId !== undefined && (commentId < BigInt(1) || commentId > MAX_ID)) fail('invalid_id', 'comment_id');
   const target = {...link, host} as FragmentLink;
-  const comment = commentId ? `?comment=${commentId}` : '';
-  return `https://web.teagram.io/${comment}${encodeFragmentLink(target)}`;
+  return `https://web.teagram.io/${encodeFragmentLink(target)}`;
 }
 
 export function toHex(value: Uint8Array) {

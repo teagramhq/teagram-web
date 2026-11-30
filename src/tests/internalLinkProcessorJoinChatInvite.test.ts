@@ -44,7 +44,7 @@ describe('openChatInvitePopup', () => {
     await openChatInvitePopup(link, paidInvite, true, vi.fn());
 
     expect(mocks.createPayment).not.toHaveBeenCalled();
-    expect(mocks.createPopup).toHaveBeenCalledWith(expect.any(Function), 'AQID', paidInvite);
+    expect(mocks.createPopup).toHaveBeenCalledWith(expect.any(Function), 'AQID', paidInvite, true);
   });
 
   it('opens payment for generic subscription invites', async() => {

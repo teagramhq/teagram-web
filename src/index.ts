@@ -8,6 +8,7 @@ import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 import App from '@config/app';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
@@ -784,11 +785,22 @@ const onDocumentReady = async() => {
   }
 
   if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {
-    void loadFragmentLinks()
-    .then(({handleCapturedSignedInInviteLinks}) => handleCapturedSignedInInviteLinks())
-    .catch(() => {
-      toastNew({langPackKey: 'Teagram.Invite.Retry'});
-    });
+    const v1InviteFragment = takePrivateUsernameV1InviteFragment();
+    if(v1InviteFragment) {
+      const isDefaultServer = getRuntimeServerId() === 'default';
+      void loadFragmentLinks(v1InviteFragment, isDefaultServer)
+      .then((fragmentLinks) => fragmentLinks?.handleCapturedSignedInInviteLinks(v1InviteFragment))
+      .catch(() => {
+        restorePrivateUsernameV1InviteFragment(v1InviteFragment);
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
+      });
+    } else {
+      void loadFragmentLinks()
+      .then(({handleCapturedSignedInInviteLinks}) => handleCapturedSignedInInviteLinks())
+      .catch(() => {
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
+      });
+    }
   }
 };
 

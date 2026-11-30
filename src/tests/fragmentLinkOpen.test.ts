@@ -82,29 +82,17 @@ describe('open v1 fragment links', () => {
     });
   });
 
-  it('uses a discussion comment query with the decoded message link', async() => {
+  it('opens the discussion reply message encoded in the fragment, ignoring query data', async() => {
     const messageId = BigInt(42);
-    const commentId = BigInt(43);
     const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
-    window.history.replaceState({}, '', `/?comment=${commentId}#${fragment.slice(1)}`);
+    window.history.replaceState({}, '', `/?comment=9007199254740993#${fragment.slice(1)}`);
 
     await openFragmentHash(fragment, true);
 
     expect(mocks.openUsername).toHaveBeenCalledWith({
       userName: 'alice',
       lastMsgId: Number(messageId),
-      commentId: Number(commentId),
       propagateErrors: true
     });
-  });
-
-  it('rejects an unsafe discussion comment ID before opening the target', async() => {
-    const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId: BigInt(42)});
-    window.history.replaceState({}, '', `/?comment=9007199254740993#${fragment.slice(1)}`);
-
-    await openFragmentHash(fragment, true);
-
-    expect(mocks.openUsername).not.toHaveBeenCalled();
-    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   });
 });

@@ -197,6 +197,11 @@ export class AppNavigationController {
   };
 
   private _onPopState(hash: string, id: number) {
+    const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
+      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    });
+    if(isInviteFragment) hash = '';
+
     this.debug && this.log('popstate', this.isPossibleSwipe, hash, id);
     if(hash !== this.currentHash) {
       this.debug && this.log.warn(`hash changed, new=${hash}, current=${this.currentHash}, overridden=${this.overriddenHash}`);

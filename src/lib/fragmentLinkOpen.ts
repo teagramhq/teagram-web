@@ -8,7 +8,7 @@ import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/priva
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
-function processFragmentLink(link: FragmentLink, commentId?: bigint) {
+function processFragmentLink(link: FragmentLink) {
   switch(link.type) {
     case 1:
       return appImManager.openUsername({userName: link.username, propagateErrors: true});
@@ -16,15 +16,13 @@ function processFragmentLink(link: FragmentLink, commentId?: bigint) {
       return appImManager.openUsername({
         userName: link.username,
         lastMsgId: toAppMessageId(link.messageId) as number,
-        commentId: commentId === undefined ? undefined : toAppMessageId(commentId) as number,
         propagateErrors: true
       });
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
         channel: link.channelId.toString(),
-        post: link.messageId.toString(),
-        comment: commentId?.toString()
+        post: link.messageId.toString()
       });
     case 4:
       return internalLinkProcessor.processJoinChatLink({
@@ -47,15 +45,8 @@ function processFragmentLink(link: FragmentLink, commentId?: bigint) {
   }
 }
 
-export async function openFragmentLink(fragment: string, isDefaultServer: boolean, commentId?: bigint) {
-  return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, commentId), isDefaultServer);
-}
-
-function readCommentId() {
-  const value = new URLSearchParams(location.search).get('comment');
-  if(!value || value.length > 19 || !/^[1-9]\d*$/.test(value)) return;
-  const commentId = BigInt(value);
-  return commentId <= (BigInt(1) << BigInt(63)) - BigInt(1) ? commentId : undefined;
+export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
+  return dispatchDefaultServerFragmentLink(fragment, processFragmentLink, isDefaultServer);
 }
 
 // Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.
@@ -63,8 +54,7 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
   // The chunk is loaded, so the held copy of an invite code is no longer needed.
   if(isPrivateUsernameV1InviteFragment(fragment)) takePrivateUsernameV1InviteFragment();
   try {
-    const commentId = readCommentId();
-    await openFragmentLink(fragment, isDefaultServer, commentId);
+    await openFragmentLink(fragment, isDefaultServer);
     if(location.hash === fragment) {
       window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
       appNavigationController.overrideHash('');

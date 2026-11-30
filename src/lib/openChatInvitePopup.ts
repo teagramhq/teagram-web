@@ -31,5 +31,5 @@ export async function openChatInvitePopup(
     return popup;
   }
 
-  return PopupElement.createPopup(PopupJoinChatInvite, link.invite, chatInvite);
+  return PopupElement.createPopup(PopupJoinChatInvite, link.invite, chatInvite, confirmOnly);
 }

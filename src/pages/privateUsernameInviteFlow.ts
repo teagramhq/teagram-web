@@ -3,7 +3,8 @@ import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
-import {encodeFragmentLink, fromHex, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
+import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
+import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 import {
   restorePrivateUsernameInviteSecretForRetry,
@@ -39,30 +40,45 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   }
 
   const {default: confirmationPopup} = await import('@components/confirmationPopup');
+  let inviteHandoff: PrivateUsernameInviteAccountHandoff | undefined;
   try {
     await confirmationPopup({
       titleLangKey: 'Teagram.Invite.AddTitle',
       descriptionLangKey: 'Teagram.Invite.AddText',
       descriptionLangArgs: [getActiveServerHost()],
-      button: {langKey: 'Teagram.Invite.AddAccount'}
+      button: {langKey: 'Teagram.Invite.AddAccount'},
+      onConfirmClick: source === 'v1' ? () => {
+        inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret);
+      } : undefined
     });
   } catch(error) {
+    inviteHandoff?.cancel();
     if(!restoreInviteForRetry()) toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
     return;
   }
 
-  let accountSwitchHash: string | undefined;
-  if(source === 'v1') {
-    accountSwitchHash = encodeFragmentLink({type: 5, secret: fromHex(inviteSecret)});
-  } else if(!storePrivateUsernameInviteSecretForAccountSwitch(inviteSecret)) {
+  if(source === 'v1' && !inviteHandoff) {
+    showInviteRetryMessage();
+    return;
+  }
+  if(source === 'legacy' && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecret)) {
     showInviteRetryMessage();
     return;
   }
 
-  const {default: appSidebarLeft} = await import('@components/sidebarLeft');
-  const result = await appSidebarLeft.addAccount(undefined, true, accountSwitchHash);
+  let result: 'added' | 'limit' | 'max' | 'handoff-failed';
+  try {
+    const {default: appSidebarLeft} = await import('@components/sidebarLeft');
+    result = await appSidebarLeft.addAccount(undefined, source === 'legacy', undefined, inviteHandoff);
+  } catch(error) {
+    inviteHandoff?.cancel();
+    throw error;
+  }
   if(result !== 'added') {
-    if(result === 'max') {
+    if(source === 'v1') {
+      const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret);
+      toastNew({langPackKey: retryStored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+    } else if(result === 'max') {
       const retryStored = restoreInviteForRetry();
       toastNew({langPackKey: retryStored ? 'Error.AnError' : 'Teagram.Invite.RetryUnavailable'});
     } else {
@@ -86,8 +102,8 @@ export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragmen
   }
 }
 
-export async function handleCapturedSignedInInviteLinks() {
-  const v1InviteFragment = takePrivateUsernameV1InviteFragment();
+export async function handleCapturedSignedInInviteLinks(capturedV1InviteFragment?: string) {
+  const v1InviteFragment = capturedV1InviteFragment || takePrivateUsernameV1InviteFragment();
   const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
 
   try {

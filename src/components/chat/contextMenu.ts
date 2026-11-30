@@ -1897,22 +1897,11 @@ export default class ChatContextMenu {
       return;
     }
 
-    let threadMessage: Message.message;
     const {peerId, mid} = this.message;
-    const threadId = this.chat.threadId;
-    if(this.chat.type === ChatType.Discussion) {
-      threadMessage = (await this.managers.appMessagesManager.getMessageByPeer(peerId, threadId)) as Message.message;
-    }
-
-    const isDiscussionFromChannel = !!(threadMessage?.fwd_from?.channel_post && threadMessage.fwd_from.saved_from_msg_id);
-    const username = await this.managers.appPeersManager.getPeerUsername(isDiscussionFromChannel ? threadMessage.fromId : peerId);
+    const username = await this.managers.appPeersManager.getPeerUsername(peerId);
     let url: string;
     if(username) {
-      const messageId = isDiscussionFromChannel ?
-        getServerMessageId(threadMessage.fwd_from.channel_post) :
-        getServerMessageId(mid);
-      const commentId = isDiscussionFromChannel ? BigInt(getServerMessageId(mid)) : undefined;
-      url = await buildFragmentLinkURL({type: 2, username, messageId: BigInt(messageId)}, commentId);
+      url = await buildFragmentLinkURL({type: 2, username, messageId: BigInt(getServerMessageId(mid))});
     } else {
       url = await buildFragmentLinkURL({
         type: 3,

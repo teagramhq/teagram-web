@@ -1,2 +1,4 @@
 import '@helpers/capturePrivateUsernameInvite';
-import './bootstrap';
+import {waitForPrivateUsernameInviteAccountHandoff} from '@helpers/capturePrivateUsernameInvite';
+
+export const bootstrapReady = waitForPrivateUsernameInviteAccountHandoff().then(() => import('./bootstrap'));

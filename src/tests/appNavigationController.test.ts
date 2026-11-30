@@ -157,4 +157,45 @@ describe('AppNavigationController v1 fragment navigation', () => {
       controller.log = originalLog;
     }
   });
+
+  it('captures and clears a v1 invite before logging a legacy popstate with debug enabled', () => {
+    const invite = '#~RQsecret-invite-code';
+    const originalUrl = `${location.pathname}${location.search}${location.hash}`;
+    history.replaceState(history.state, '', `/?debug=1${invite}`);
+    takePrivateUsernameV1InviteFragment();
+
+    const logged: unknown[][] = [];
+    const log = Object.assign(vi.fn((...args: unknown[]) => logged.push(args)), {
+      warn: vi.fn((...args: unknown[]) => logged.push(args))
+    });
+    const controller: any = Object.assign(Object.create(AppNavigationController.prototype), {
+      navigations: [],
+      id: 0,
+      debug: true,
+      log,
+      currentHash: '#previous',
+      overriddenHash: '',
+      isPossibleSwipe: false,
+      onHashChange: vi.fn(() => expect(location.hash).toBe('')),
+      pushState: vi.fn()
+    });
+    const onInvite = vi.fn((fragment: string) => {
+      expect(fragment).toBe(invite);
+      expect(location.hash).toBe('');
+    });
+    const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
+
+    try {
+      controller._onPopState(invite, 0);
+
+      expect(location.search).toBe('?debug=1');
+      expect(location.hash).toBe('');
+      expect(onInvite).toHaveBeenCalledExactlyOnceWith(invite);
+      expect(logged.flat().join(' ')).not.toContain('secret-invite-code');
+    } finally {
+      takePrivateUsernameV1InviteFragment();
+      unsubscribe();
+      history.replaceState(history.state, '', originalUrl);
+    }
+  });
 });

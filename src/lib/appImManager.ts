@@ -1901,8 +1901,15 @@ export class AppImManager extends EventListenerBase<{
       if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
 
       // The decoder and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
-      void loadFragmentLinks()
-      .then(({openFragmentHash}) => openFragmentHash(hash, getRuntimeServerId() === 'default'))
+      const isDefaultServer = getRuntimeServerId() === 'default';
+      void loadFragmentLinks(hash, isDefaultServer)
+      .then((fragmentLinks) => {
+        if(fragmentLinks) return fragmentLinks.openFragmentHash(hash, isDefaultServer);
+        if(location.hash === hash) {
+          history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+          appNavigationController.overrideHash('');
+        }
+      })
       .catch(() => toastNew({langPackKey: isInviteFragment ? 'Teagram.Invite.Retry' : 'Error.AnError'}));
       return;
     }
