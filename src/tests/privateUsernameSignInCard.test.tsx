@@ -156,6 +156,7 @@ vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
 }));
 
 import PrivateSignInCard from '@/pages/cards/PrivateSignInCard';
+import appNavigationController from '@components/appNavigationController';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   capturePrivateUsernameInviteSecretFromFragment,
@@ -985,6 +986,58 @@ describe('private username sign-in card', () => {
 
     await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
     expect(location.hash).toBe('');
+  });
+
+  it('hands an in-page v1 invite to a mounted signed-out sign-in card', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+
+    const controller: any = appNavigationController;
+    const originalCurrentHash = controller.currentHash;
+    const originalOverriddenHash = controller.overriddenHash;
+    const originalOnHashChange = controller.onHashChange;
+    const originalUrl = `${location.pathname}${location.search}${location.hash}`;
+    controller.currentHash = '';
+    controller.overriddenHash = '';
+    let handler: (() => void) | undefined;
+    const event = {
+      destination: {
+        index: 2,
+        url: `${location.origin}/?debug=1${fragment}`,
+        sameDocument: true,
+        getState: () => 1
+      },
+      navigationType: 'push',
+      intercept: vi.fn((options: {handler: () => void}) => {
+        handler = options.handler;
+      })
+    } as unknown as NavigationEvent;
+
+    try {
+      controller.onNavigate(event);
+      history.replaceState(history.state, '', `/?debug=1${fragment}`);
+      handler?.();
+
+      const inviteInput = await vi.waitFor(() => {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+        expect(input?.value).toBe(secret);
+        return input;
+      });
+      expect(inviteInput.value).toBe(secret);
+      expect(location.hash).toBe('');
+    } finally {
+      takePrivateUsernameV1InviteFragment();
+      history.replaceState(history.state, '', originalUrl);
+      controller.currentHash = originalCurrentHash;
+      controller.overriddenHash = originalOverriddenHash;
+      controller.onHashChange = originalOnHashChange;
+    }
   });
 
   it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {

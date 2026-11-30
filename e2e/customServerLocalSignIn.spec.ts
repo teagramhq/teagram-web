@@ -293,6 +293,125 @@ async function startTeagramEdgeProxy(options: {
   return fixture;
 }
 
+function getGuestSignupApp(testInfo: TestInfo) {
+  const appBaseUrl = new URL(testInfo.project.use.baseURL as string);
+  const appOrigin = new URL(appBaseUrl);
+  appOrigin.protocol = 'https:';
+  appOrigin.hostname = APP_HOST;
+  appOrigin.port = '';
+  return {appPort: Number(appBaseUrl.port), appOrigin};
+}
+
+async function expectGuestSignupFixture(serverHttpUrl: string) {
+  const response = await fetch(`${serverHttpUrl}/.well-known/teagramd/client`);
+  expect(response.ok).toBe(true);
+  const discovery = await response.json() as {
+    demo?: {guest_sign_up?: boolean},
+    websocket?: {endpoint?: string}
+  };
+  expect(discovery.demo?.guest_sign_up).toBe(true);
+  expect(discovery.websocket?.endpoint).toBe(SERVER_WSS_ENDPOINT);
+}
+
+async function setupGuestSignupFlow(options: {
+  appPort: number,
+  appOrigin: URL,
+  serverHttpUrl: string,
+  serverWebSocketUrl: string,
+  discoveryHost: string,
+  directoryPrefix: string
+}) {
+  const turnstileRequests: string[] = [];
+  const prepareContext = (context: BrowserContext) => context.grantPermissions(['local-network-access'], {origin: options.appOrigin.origin});
+  const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
+    const url = new URL(route.request().url());
+    if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
+      url.hostname === options.discoveryHost || url.hostname === SERVER_HOST) await route.continue();
+    else await route.abort();
+  });
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort: options.appPort,
+    appProxyHost: '::1',
+    appProxyHosts: [APP_HOST],
+    cspForAppResponse: (url) => url.pathname === '/',
+    directoryPrefix: options.directoryPrefix,
+    hostnames: [...new Set([APP_HOST, options.discoveryHost, SERVER_HOST])],
+    onDiscovery: (host, url, response) => {
+      if(host !== options.discoveryHost) return false;
+      void fetch(`${options.serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
+        const body = await upstreamResponse.text();
+        response.writeHead(upstreamResponse.status, Object.fromEntries(upstreamResponse.headers.entries()));
+        response.end(body);
+      }).catch(() => {
+        response.writeHead(502);
+        response.end();
+      });
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      if(request.url !== '/apiws') {
+        socket.destroy();
+        return;
+      }
+      webSocketServer.handleUpgrade(request, socket, head, (client) => {
+        const upstream = new WebSocket(options.serverWebSocketUrl, {
+          headers: {origin: request.headers.origin || ''}
+        });
+        const pending: Array<{data: Buffer | ArrayBuffer | Buffer[], binary: boolean}> = [];
+        client.on('message', (data, binary) => {
+          if(upstream.readyState === WebSocket.OPEN) upstream.send(data, {binary});
+          else pending.push({data, binary});
+        });
+        upstream.on('open', () => {
+          for(const message of pending) upstream.send(message.data, {binary: message.binary});
+          pending.length = 0;
+        });
+        upstream.on('message', (data, binary) => {
+          if(client.readyState === WebSocket.OPEN) client.send(data, {binary});
+        });
+        client.on('close', () => upstream.close());
+        upstream.on('close', () => client.close());
+        client.on('error', () => upstream.close());
+        upstream.on('error', () => client.close(1011, 'local Teagram server unavailable'));
+      });
+    }
+  });
+
+  return {
+    edgeProxy,
+    turnstileRequests,
+    prepareContext,
+    routeContext,
+    async signUpGuest(page: Page, serverHost: string) {
+      page.on('request', (browserRequest) => {
+        if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
+      });
+      await page.goto(`${options.appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+      await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      const hostInput = page.getByRole('textbox', {name: 'Server address'});
+      await expect(hostInput).toHaveValue('');
+      await hostInput.fill(serverHost);
+      await page.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
+      await page.getByRole('button', {name: 'Next', exact: true}).click();
+      const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+      await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
+      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+
+      const auth = page.locator('#auth-pages');
+      const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
+      await expect(guestButton).toBeVisible({timeout: 30_000});
+      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
+      await guestButton.click();
+      const terms = page.getByRole('dialog', {name: 'Terms of service'});
+      await expect(terms).toBeVisible();
+      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
+      await terms.getByRole('button', {name: 'Accept'}).click();
+      await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+      expect(turnstileRequests).toEqual([]);
+    }
+  };
+}
+
 async function withPrivateArtifactWebSocketFixture<T>(
   endpoint: URL,
   action: (fixture: {unrelatedRequests: string[], unrelatedUrl: string}) => Promise<T>
@@ -2177,6 +2296,63 @@ test('unlocks server selection when the pinned-key popup import fails', async({p
   await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeEnabled();
 });
 
+test('creates a guest on the real custom server without Turnstile and restores it after reload', async({page}, testInfo) => {
+  test.setTimeout(120_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  await expectGuestSignupFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-real-custom-guest-signup-'
+  });
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signUpGuest(page, SERVER_HOST);
+    const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
+    expect(Number(guestUserId)).toBeGreaterThan(0);
+    const readStoredGuestUserId = () => page.evaluate(() => {
+      const account = Object.entries(localStorage).find(([key]) => key === 'account1' || key.endsWith(':account1'))?.[1];
+      if(!account) return '0';
+      try {
+        return String(JSON.parse(account).userId || '0');
+      } catch{
+        return '0';
+      }
+    });
+    await expect.poll(readStoredGuestUserId).toBe(guestUserId);
+
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await expect(page.locator('#auth-pages')).toHaveCount(0);
+    await expect.poll(readStoredGuestUserId).toBe(guestUserId);
+    const authorizationState = await page.evaluate(async() => {
+      const result = await (window as any).rootScope.managers.appAccountManager.getAuthorizations();
+      return {type: result._, count: result.authorizations.length};
+    });
+    expect(authorizationState.type).toBe('account.authorizations');
+    expect(authorizationState.count).toBeGreaterThan(0);
+    expect(guestFlow.turnstileRequests).toEqual([]);
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
 test('creates a guest on the default server and opens a v1 profile link', async({browser, page}, testInfo) => {
   // Three real account flows, profile opens and a reload share one test; the default 60 s is too tight.
   test.setTimeout(240_000);
@@ -2186,112 +2362,23 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
   if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
 
-  const discoveryResponse = await fetch(`${serverHttpUrl}/.well-known/teagramd/client`);
-  expect(discoveryResponse.ok).toBe(true);
-  const discovery = await discoveryResponse.json() as {
-    demo?: {guest_sign_up?: boolean},
-    websocket?: {endpoint?: string}
-  };
-  expect(discovery.demo?.guest_sign_up).toBe(true);
-  expect(discovery.websocket?.endpoint).toBe(`wss://${SERVER_HOST}/apiws`);
-
-  const appBaseUrl = new URL(testInfo.project.use.baseURL as string);
-  const appPort = Number(appBaseUrl.port);
-  const appOrigin = new URL(appBaseUrl);
-  appOrigin.protocol = 'https:';
-  appOrigin.hostname = APP_HOST;
-  appOrigin.port = '';
-  const turnstileRequests: string[] = [];
+  await expectGuestSignupFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: DEFAULT_DISCOVERY_HOST,
+    directoryPrefix: 'teagram-custom-guest-signup-'
+  });
   let targetContext: BrowserContext | undefined;
   let signedOutContext: BrowserContext | undefined;
-  const prepareContext = async(context: BrowserContext) => {
-    await context.grantPermissions(['local-network-access'], {origin: appOrigin.origin});
-  };
-  const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
-    const url = new URL(route.request().url());
-    if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
-      url.hostname === DEFAULT_DISCOVERY_HOST || url.hostname === SERVER_HOST) await route.continue();
-    else await route.abort();
-  });
-  await prepareContext(page.context());
-  const edgeProxy = await startTeagramEdgeProxy({
-    appPort,
-    appProxyHost: '::1',
-    appProxyHosts: [APP_HOST],
-    cspForAppResponse: (url) => url.pathname === '/',
-    directoryPrefix: 'teagram-custom-guest-signup-',
-    hostnames: [APP_HOST, DEFAULT_DISCOVERY_HOST, SERVER_HOST],
-    onDiscovery: (host, url, response) => {
-      if(host !== DEFAULT_DISCOVERY_HOST) return false;
-      void fetch(`${serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
-        const body = await upstreamResponse.text();
-        response.writeHead(upstreamResponse.status, Object.fromEntries(upstreamResponse.headers.entries()));
-        response.end(body);
-      }).catch(() => {
-        response.writeHead(502);
-        response.end();
-      });
-      return true;
-    },
-    onUpgrade: (request, socket, head, webSocketServer) => {
-      if(request.url !== '/apiws') {
-        socket.destroy();
-        return;
-      }
-      webSocketServer.handleUpgrade(request, socket, head, (client) => {
-        const upstream = new WebSocket(serverWebSocketUrl, {
-          headers: {origin: request.headers.origin || ''}
-        });
-        const pending: Array<{data: Buffer | ArrayBuffer | Buffer[], binary: boolean}> = [];
-        client.on('message', (data, binary) => {
-          if(upstream.readyState === WebSocket.OPEN) upstream.send(data, {binary});
-          else pending.push({data, binary});
-        });
-        upstream.on('open', () => {
-          for(const message of pending) upstream.send(message.data, {binary: message.binary});
-          pending.length = 0;
-        });
-        upstream.on('message', (data, binary) => {
-          if(client.readyState === WebSocket.OPEN) client.send(data, {binary});
-        });
-        client.on('close', () => upstream.close());
-        upstream.on('close', () => client.close());
-        client.on('error', () => upstream.close());
-        upstream.on('error', () => client.close(1011, 'local Teagram server unavailable'));
-      });
-    }
-  });
 
   try {
-    await routeContext(page.context());
-    const signUpGuest = async(guestPage: Page) => {
-      guestPage.on('request', (browserRequest) => {
-        if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
-      });
-      await guestPage.goto(`${appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
-      await expect(guestPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-      const hostInput = guestPage.getByRole('textbox', {name: 'Server address'});
-      await expect(hostInput).toHaveValue('');
-      await hostInput.fill(APP_HOST);
-      await guestPage.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
-      await guestPage.getByRole('button', {name: 'Next', exact: true}).click();
-      const confirmation = guestPage.getByRole('dialog', {name: 'Confirm this server'});
-      await expect(confirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
-      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
-
-      const auth = guestPage.locator('#auth-pages');
-      const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
-      await expect(guestButton).toBeVisible({timeout: 30_000});
-      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
-      await guestButton.click();
-      const terms = guestPage.getByRole('dialog', {name: 'Terms of service'});
-      await expect(terms).toBeVisible();
-      await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
-      await terms.getByRole('button', {name: 'Accept'}).click();
-      await expect(guestPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
-      expect(turnstileRequests).toEqual([]);
-    };
-    await signUpGuest(page);
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signUpGuest(page, APP_HOST);
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
@@ -2309,10 +2396,10 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     // The target guest signs up in its own browser context: the flow is the one the main page just completed,
     // with no storage, worker or account slot shared with it.
     targetContext = await browser.newContext({ignoreHTTPSErrors: true, viewport: page.viewportSize()});
-    await prepareContext(targetContext);
-    await routeContext(targetContext);
+    await guestFlow.prepareContext(targetContext);
+    await guestFlow.routeContext(targetContext);
     const targetPage = await targetContext.newPage();
-    await signUpGuest(targetPage);
+    await guestFlow.signUpGuest(targetPage, APP_HOST);
     // The guest username reaches the client a moment after the chat list shows, so wait for it.
     const readTargetUsername = () => targetPage.evaluate(async() => {
       const rootScope = (window as any).rootScope;
@@ -2365,8 +2452,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       viewport: page.viewportSize(),
       storageState: signedOutStorageState
     });
-    await prepareContext(signedOutContext);
-    await routeContext(signedOutContext);
+    await guestFlow.prepareContext(signedOutContext);
+    await guestFlow.routeContext(signedOutContext);
     const signedOutPage = await signedOutContext.newPage();
     await signedOutPage.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     const auth = signedOutPage.locator('#auth-pages');
@@ -2469,7 +2556,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     });
     expect(authorizationState).toMatchObject({type: 'account.authorizations'});
     expect((authorizationState as {count?: number}).count).toBeGreaterThan(0);
-    expect(turnstileRequests).toEqual([]);
+    expect(guestFlow.turnstileRequests).toEqual([]);
   } finally {
     try {
       await signedOutContext?.close();
@@ -2481,7 +2568,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
           await page.close();
           await page.context().unrouteAll({behavior: 'wait'});
         } finally {
-          await edgeProxy.close();
+          await guestFlow.edgeProxy.close();
         }
       }
     }

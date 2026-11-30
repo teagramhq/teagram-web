@@ -10,6 +10,7 @@ const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
+const v1InviteFragmentListeners = new Set<(fragment: string) => void>();
 
 function clearFragment() {
   window.history.replaceState(
@@ -55,6 +56,16 @@ export function restorePrivateUsernameV1InviteFragment(fragment: string) {
   v1InviteFragment = fragment;
   (window as any).__teagramPrivateUsernameInvitePending = true;
   return true;
+}
+
+export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: string) => void) {
+  v1InviteFragmentListeners.add(listener);
+  return () => v1InviteFragmentListeners.delete(listener);
+}
+
+export function notifyPrivateUsernameV1InviteFragment(fragment: string) {
+  if(!V1_INVITE_PREFIX.test(fragment)) return;
+  v1InviteFragmentListeners.forEach((listener) => listener(fragment));
 }
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
