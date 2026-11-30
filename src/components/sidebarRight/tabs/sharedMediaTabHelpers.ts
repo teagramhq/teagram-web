@@ -10,6 +10,12 @@ export async function openThenPrepareSharedMediaTab(
   await prepare();
 }
 
+export async function applyAfterProfilePreparation<T>(preparation: Promise<T>, applyProfile: () => void) {
+  const result = await preparation;
+  applyProfile();
+  return result;
+}
+
 export async function prepareSharedMediaTabForSearch(
   toggleSidebar: () => Promise<unknown>,
   tab: Pick<AppSharedMediaTab, 'open' | 'isPrepared' | 'loadSidebarMedia' | 'setSearchTab' | 'searchSuper'>,
