@@ -2,8 +2,11 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {describe, expect, it, vi} from 'vitest';
 
+vi.mock('@config/serverContext', () => {
+  throw new Error('The fragment link codec must not import server context');
+});
+
 import {
-  createFragmentLinkURL,
   decodeFragmentLink,
   dispatchDefaultServerFragmentLink,
   encodeFragmentLink,
@@ -84,19 +87,6 @@ describe('v1 fragment link codec', () => {
     expect(() => decodeFragmentLink('#~')).toThrowError(expect.objectContaining({kind: 'missing_field'}));
   });
 
-  it('builds public share URLs with the canonical web fragment', () => {
-    expect(createFragmentLinkURL({type: 1, username: 'alice'})).toBe('https://web.teagram.io/#~QQHDpNc');
-    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(1)}))
-      .toBe('https://web.teagram.io/#~QgQBw6TXAQ');
-    expect(createFragmentLinkURL({type: 3, channelId: BigInt(123456789), messageId: BigInt(42)}))
-      .toBe('https://web.teagram.io/#~QwQHW80VKg');
-  });
-
-  it('keeps discussion reply targets in the v1 fragment with no query data', () => {
-    expect(createFragmentLinkURL({type: 2, username: 'alice', messageId: BigInt(43)}))
-      .toBe('https://web.teagram.io/#~QgQBw6TXKw');
-  });
-
   it('does not dispatch invalid or hosted links to a network-capable handler', async() => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
@@ -117,21 +107,5 @@ describe('v1 fragment link codec', () => {
 
     await expect(dispatchDefaultServerFragmentLink('#~QQHDpNc', dispatch, false)).resolves.toBe(true);
     expect(dispatch).not.toHaveBeenCalled();
-  });
-
-  it('builds hosted links for a custom server without making them dispatchable here', async() => {
-    const customServerId = `custom-${'a'.repeat(64)}`;
-    const dispatch = vi.fn();
-    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', customServerId);
-    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'chat.example.org');
-
-    try {
-      const url = createFragmentLinkURL({type: 1, username: 'alice'});
-      expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
-      await expect(dispatchDefaultServerFragmentLink(new URL(url).hash, dispatch, false)).resolves.toBe(true);
-      expect(dispatch).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 });

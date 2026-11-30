@@ -1,4 +1,3 @@
-import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {normalizeServerHost} from '@config/serverHost';
 
 const VERSION = 1;
@@ -168,15 +167,6 @@ export function encodeFragmentLink(link: FragmentLink) {
 
 export function encodeBase64Url(value: Uint8Array) {
   return encodeBase64URL(value);
-}
-
-// A link built on a custom server carries that server's host; the default server has none.
-export function createFragmentLinkURL(link: FragmentLink) {
-  const isDefaultServer = getRuntimeServerId() === 'default';
-  const host = isDefaultServer ? undefined : getActiveServerHost();
-  if(!isDefaultServer && !host) throw new Error('No server host');
-  const target = {...link, host} as FragmentLink;
-  return `https://web.teagram.io/${encodeFragmentLink(target)}`;
 }
 
 export function toHex(value: Uint8Array) {
