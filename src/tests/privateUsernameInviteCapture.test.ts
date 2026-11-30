@@ -15,12 +15,12 @@ test('captures a v1 invite before loading the app bootstrap', async() => {
   const capture = await import('@/helpers/capturePrivateUsernameInvite');
   expect(window.location.search).toBe('?keep=1');
   expect(window.location.hash).toBe('');
-  expect(capture.peekCapturedPrivateUsernameInvite()).toBe(fragment);
+  expect(capture.getCapturedPrivateUsernameInvite()).toBe(fragment);
 
   const {takePrivateUsernameV1InviteFragment} = await import('@/pages/privateUsernameInvite');
 
   expect(takePrivateUsernameV1InviteFragment()).toBe(fragment);
-  expect(capture.peekCapturedPrivateUsernameInvite()).toBeUndefined();
+  expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
 
   vi.doUnmock('@/bootstrap');
   vi.resetModules();

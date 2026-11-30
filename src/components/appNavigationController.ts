@@ -6,10 +6,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
-import {
-  notifyPrivateUsernameV1InviteFragment,
-  restorePrivateUsernameV1InviteFragment
-} from '@/pages/privateUsernameInvite';
+import {restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |
@@ -105,7 +102,6 @@ export class AppNavigationController {
             destination.hash = '';
             history.replaceState(this.id, '', destination);
             this.currentHash = this.overriddenHash = '';
-            notifyPrivateUsernameV1InviteFragment(hash);
           } else {
             this.overrideHash(hash);
           }

@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import appNavigationController, {AppNavigationController, NavigationItem} from '@components/appNavigationController';
-import {takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {subscribeToPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 describe('AppNavigationController backByItem', () => {
   afterEach(() => {
@@ -82,6 +82,8 @@ describe('AppNavigationController v1 fragment navigation', () => {
     controller.currentHash = '';
     controller.overriddenHash = '';
     takePrivateUsernameV1InviteFragment();
+    const onInvite = vi.fn();
+    const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
     const onHashChange = vi.fn(() => {
       expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);
       expect(location.hash).toBe('');
@@ -110,12 +112,14 @@ describe('AppNavigationController v1 fragment navigation', () => {
       handler?.();
 
       expect(takePrivateUsernameV1InviteFragment()).toBe(invite);
+      expect(onInvite).toHaveBeenCalledExactlyOnceWith(invite);
       expect(location.hash).toBe('');
       expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
       expect(overrideHash).not.toHaveBeenCalled();
       expect(onHashChange).toHaveBeenCalledOnce();
     } finally {
       takePrivateUsernameV1InviteFragment();
+      unsubscribe();
       history.replaceState(history.state, '', originalUrl);
       controller.currentHash = originalCurrentHash;
       controller.overriddenHash = originalOverriddenHash;

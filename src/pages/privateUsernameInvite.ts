@@ -1,6 +1,5 @@
 import {
-  consumeCapturedPrivateUsernameInvite,
-  peekCapturedPrivateUsernameInvite
+  getCapturedPrivateUsernameInvite
 } from '@helpers/capturePrivateUsernameInvite';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
@@ -29,7 +28,7 @@ export function parsePrivateUsernameInviteSecret(value: string): string | undefi
 }
 
 export function capturePrivateUsernameInviteSecretFromFragment() {
-  const pendingFragment = peekCapturedPrivateUsernameInvite();
+  const pendingFragment = getCapturedPrivateUsernameInvite();
   const fromBootstrap = pendingFragment !== undefined;
   const fragment = pendingFragment || window.location.hash;
   const secret = fragment.slice(1);
@@ -47,7 +46,7 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
   v1InviteFragment = undefined;
-  if(fragment) consumeCapturedPrivateUsernameInvite();
+  if(fragment) getCapturedPrivateUsernameInvite(true);
   return fragment;
 }
 
@@ -55,17 +54,13 @@ export function restorePrivateUsernameV1InviteFragment(fragment: string) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
   v1InviteFragment = fragment;
   (window as any).__teagramPrivateUsernameInvitePending = true;
+  v1InviteFragmentListeners.forEach((listener) => listener(fragment));
   return true;
 }
 
 export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: string) => void) {
   v1InviteFragmentListeners.add(listener);
   return () => v1InviteFragmentListeners.delete(listener);
-}
-
-export function notifyPrivateUsernameV1InviteFragment(fragment: string) {
-  if(!V1_INVITE_PREFIX.test(fragment)) return;
-  v1InviteFragmentListeners.forEach((listener) => listener(fragment));
 }
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
@@ -76,7 +71,7 @@ export function takePrivateUsernameInviteSecretFromFragment() {
   const capturedFromFragment = inviteSecretFromFragment !== undefined;
   let secret = inviteSecretFromFragment;
   inviteSecretFromFragment = undefined;
-  if(capturedFromFragment) consumeCapturedPrivateUsernameInvite();
+  if(capturedFromFragment) getCapturedPrivateUsernameInvite(true);
 
   if(typeof window !== 'undefined') {
     try {
@@ -84,7 +79,7 @@ export function takePrivateUsernameInviteSecretFromFragment() {
       window.sessionStorage.removeItem(INVITE_SECRET_SESSION_KEY);
     } catch(err) {}
   }
-  if(secret) consumeCapturedPrivateUsernameInvite();
+  if(secret) getCapturedPrivateUsernameInvite(true);
 
   if(secret && !INVITE_SECRET_PATTERN.test(secret)) return;
   return secret;
