@@ -37,6 +37,7 @@ import copy from '@helpers/object/copy';
 import safeAssign from '@helpers/object/safeAssign';
 import findAndSplice from '@helpers/array/findAndSplice';
 import {ScrollStartCallbackDimensions} from '@helpers/fastSmoothScroll';
+import awaitRetryablePromise from '@helpers/awaitRetryablePromise';
 import setInnerHTML from '@helpers/dom/setInnerHTML';
 import {AppManagers} from '@lib/managers';
 import {FilterType} from '@lib/storages/dialogs';
@@ -2884,7 +2885,11 @@ export default class AppSearchSuper {
     const middleware = this.middleware.get();
 
     if(this.firstLoad) {
-      await (this.loadFirstTimePromise ??= this.loadFirstTime());
+      await awaitRetryablePromise(
+        () => this.loadFirstTimePromise,
+        (promise) => { this.loadFirstTimePromise = promise; },
+        () => this.loadFirstTime()
+      );
       if(!middleware()) {
         return;
       }

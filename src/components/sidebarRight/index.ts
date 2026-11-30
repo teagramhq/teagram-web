@@ -2,7 +2,7 @@ import appImManager, {APP_TABS} from '@lib/appImManager';
 import SidebarSlider from '@components/slider';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
-import {openSharedMediaTabIfNeeded} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
+import {openSharedMediaTabIfNeeded, replaceHistoryTab} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {AppManagers} from '@lib/managers';
 import appNavigationController from '@components/appNavigationController';
@@ -51,17 +51,13 @@ export class AppSidebarRight extends SidebarSlider {
   public replaceSharedMediaTab(tab?: AppSharedMediaTab) {
     const previousTab = this.sharedMediaTab;
     if(previousTab) {
-      const idx = this.historyTabIds.indexOf(previousTab);
+      replaceHistoryTab(this.historyTabIds, previousTab, tab);
 
       if(this._selectTab.getFrom() === previousTab.container) {
         this._selectTab.setFrom(tab?.container);
       }
 
       if(tab) {
-        if(idx !== -1) {
-          this.historyTabIds[idx] = tab;
-        }
-
         const wasActive = previousTab.container.classList.contains('active');
         if(wasActive) {
           tab.container.classList.add('active');
@@ -69,10 +65,6 @@ export class AppSidebarRight extends SidebarSlider {
 
         previousTab.container.replaceWith(tab.container);
       } else {
-        if(idx !== -1) {
-          this.historyTabIds.splice(idx, 1);
-        }
-
         previousTab.container.remove();
       }
     } else if(tab) {

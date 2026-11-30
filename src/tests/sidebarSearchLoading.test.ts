@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {toastNew} from '@components/toast';
+import {replaceHistoryTab} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
 import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
 import {SliderSuperTab} from '@components/slider';
 import {
@@ -346,6 +347,46 @@ describe('sidebar search loading', () => {
     expect(tab.open).toHaveBeenCalledTimes(2);
     expect(tab.isPrepared).toBe(true);
   });
+
+  it.each(['stories', 'gifts'] as const)(
+    'reuses the existing shared-media history entry for a %s link before a chat switch', async(type) => {
+      const history: unknown[] = [];
+      const editTab = {};
+      const nextSharedMediaTab = {};
+      const tab = {
+        isPrepared: true,
+        slider: {
+          getHistory: () => history,
+          closeTabsUntilTab: vi.fn(async(target: unknown) => {
+            while(history.length && history[history.length - 1] !== target) history.pop();
+            return history.includes(target);
+          })
+        },
+        open: vi.fn(async() => {
+          if(history[history.length - 1] !== tab) history.push(tab);
+        }),
+        setSearchTab: vi.fn(),
+        loadSidebarMedia: vi.fn().mockResolvedValue(undefined),
+        searchSuper: {
+          storiesSetAlbum: vi.fn(),
+          stargiftsActions: {setFilters: vi.fn()}
+        }
+      } as unknown as AppSharedMediaTab;
+      history.push(tab, editTab);
+
+      if(type === 'stories') {
+        await openStoryAlbumTab(async() => {}, tab, 42);
+      } else {
+        await prepareSharedMediaTabForSearch(async() => {}, tab, 'gifts', (search) => {
+          search.stargiftsActions?.setFilters({chosenCollection: 42});
+        });
+      }
+      expect(tab.slider.closeTabsUntilTab).toHaveBeenCalledWith(tab);
+      expect(tab.open).toHaveBeenCalledOnce();
+      replaceHistoryTab(history, tab, nextSharedMediaTab);
+      expect(history).toEqual([nextSharedMediaTab]);
+    }
+  );
 
   it('retries shared-media initial loading after a failed profile request', async() => {
     vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async function(this: SliderSuperTab) {
