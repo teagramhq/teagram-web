@@ -232,6 +232,9 @@ export class AppSidebarLeft extends SidebarSlider {
     sidebarHeader.nextElementSibling.append(this.updateBtn);
 
     this.inputSearch.input.addEventListener('focus', () => this.initSearch(), {once: true});
+    this.inputSearch.input.addEventListener('input', () => {
+      void this.loadSearch().catch((error) => log.error('Failed to load global search', error));
+    });
 
     this.archivedCount = createBadge('span', 24, 'gray');
     this.archivedCount.classList.add('archived-count');
@@ -1173,8 +1176,6 @@ export class AppSidebarLeft extends SidebarSlider {
           .catch((error) => log.error('Failed to load global search', error));
         }
       };
-
-      void this.loadSearch().catch((error) => log.error('Failed to load global search', error));
     }
 
     return this.searchInitResult;
