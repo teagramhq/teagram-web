@@ -18,7 +18,12 @@ export async function prepareSharedMediaTabForSearch(
 ) {
   await toggleSidebar();
   await tab.open();
-  if(!tab.isPrepared) return;
+  if(!tab.isPrepared) await tab.open();
+  if(!tab.isPrepared) {
+    const {toastNew} = await import('@components/toast');
+    toastNew({langPackKey: 'Error.AnError'});
+    return;
+  }
 
   tab.setSearchTab(type);
   await tab.loadSidebarMedia(true);

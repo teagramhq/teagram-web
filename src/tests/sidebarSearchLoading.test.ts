@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {toastNew} from '@components/toast';
 import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
 import {SliderSuperTab} from '@components/slider';
 import {
@@ -40,10 +41,12 @@ vi.mock('@lib/rootScope', () => ({default: {myId: 1}}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: vi.fn()}));
 vi.mock('@components/solidJsTabs/promiseCollector', () => ({PromiseCollector: {createHelper: vi.fn()}}));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({SuperTabProvider: vi.fn()}));
+vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
 vi.mock('solid-js/web', () => ({render: vi.fn()}));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.clearAllMocks();
   document.body.replaceChildren();
 });
 
@@ -247,6 +250,78 @@ describe('sidebar search loading', () => {
       ]);
     }
   );
+
+  it.each(['profile', 'media'] as const)(
+    'retries failed %s preparation before applying the gift filter', async(failureStage) => {
+      vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async function(this: SliderSuperTab) {
+        this.init = null;
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+
+      const setFilters = vi.fn();
+      let profileFailurePending = failureStage === 'profile';
+      let mediaFailurePending = failureStage === 'media';
+      const tabRef: {current?: AppSharedMediaTab} = {};
+      const fillProfileElements = vi.fn(async() => {
+        const tab = tabRef.current;
+        if(!tab) return;
+        if(!tab.peerChanged) return;
+        tab.peerChanged = false;
+        if(profileFailurePending) {
+          profileFailurePending = false;
+          throw new Error('profile request failed');
+        }
+        return () => {};
+      });
+      const loadSidebarMedia = vi.fn(async() => {
+        if(mediaFailurePending) {
+          mediaFailurePending = false;
+          throw new Error('media request failed');
+        }
+      });
+      const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+        peerId: 1 as PeerId,
+        threadId: 1,
+        peerChanged: true,
+        fillProfileElements,
+        loadSidebarMedia,
+        setSearchTab: vi.fn(),
+        searchSuper: {stargiftsActions: {setFilters}}
+      }) as AppSharedMediaTab;
+      tabRef.current = tab;
+      const open = vi.spyOn(tab, 'open');
+
+      await prepareSharedMediaTabForSearch(async() => {}, tab, 'gifts', (search) => {
+        search.stargiftsActions?.setFilters({chosenCollection: 101});
+      });
+
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(fillProfileElements).toHaveBeenCalledTimes(2);
+      expect(tab.isPrepared).toBe(true);
+      expect(tab.setSearchTab).toHaveBeenCalledWith('gifts');
+      expect(loadSidebarMedia).toHaveBeenCalledTimes(failureStage === 'profile' ? 2 : 3);
+      expect(setFilters).toHaveBeenCalledWith({chosenCollection: 101});
+      expect(toastNew).not.toHaveBeenCalled();
+    }
+  );
+
+  it('shows an error when link preparation still fails after retry', async() => {
+    const storiesSetAlbum = vi.fn();
+    const tab = {
+      isPrepared: false,
+      open: vi.fn().mockResolvedValue(undefined),
+      setSearchTab: vi.fn(),
+      loadSidebarMedia: vi.fn().mockResolvedValue(undefined),
+      searchSuper: {storiesSetAlbum}
+    } as unknown as AppSharedMediaTab;
+
+    await openStoryAlbumTab(async() => {}, tab, 42);
+
+    expect(tab.open).toHaveBeenCalledTimes(2);
+    expect(tab.setSearchTab).not.toHaveBeenCalled();
+    expect(storiesSetAlbum).not.toHaveBeenCalled();
+    expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  });
 
   it('reopens a shared-media tab after hiding while profile preparation is incomplete', async() => {
     let attempts = 0;
