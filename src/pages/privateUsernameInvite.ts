@@ -1,11 +1,9 @@
 import {
-  getCapturedPrivateUsernameInvite
+  getCapturedPrivateUsernameInvite,
+  INVITE_SECRET_PATTERN,
+  INVITE_SECRET_SESSION_KEY,
+  V1_INVITE_PREFIX
 } from '@helpers/capturePrivateUsernameInvite';
-
-const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
-const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
-// Version 1, type 5 (invite), with or without a host: the first two code characters.
-const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;

@@ -26,6 +26,7 @@ test('captures a v1 invite before starting the app bootstrap', async() => {
 
 test('holds app startup until the new-account invite handoff is captured', async() => {
   window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
   vi.resetModules();
 
   let receiveSecret: ((secret: string) => void) | undefined;
@@ -37,8 +38,7 @@ test('holds app startup until the new-account invite handoff is captured', async
     capturePrivateUsernameInviteAccountHandoff: (receive: (secret: string) => void) => {
       receiveSecret = receive;
       return handoff;
-    },
-    isPrivateUsernameInviteAccountHandoffPending: () => true
+    }
   }));
   const startBootstrap = vi.fn(() => Promise.resolve());
   vi.doMock('@/bootstrap', () => ({startBootstrap}));
@@ -46,6 +46,7 @@ test('holds app startup until the new-account invite handoff is captured', async
   const captureBootstrap = await import('@/captureBootstrap');
   expect(startBootstrap).not.toHaveBeenCalled();
 
+  await vi.waitFor(() => expect(receiveSecret).toBeDefined());
   receiveSecret!('c'.repeat(64));
   finishHandoff!(true);
   await captureBootstrap.bootstrapReady;
@@ -53,6 +54,7 @@ test('holds app startup until the new-account invite handoff is captured', async
   expect(startBootstrap).toHaveBeenCalledOnce();
   expect(window.location.hash).toBe('');
 
+  window.name = '';
   vi.doUnmock('@/bootstrap');
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
   vi.resetModules();

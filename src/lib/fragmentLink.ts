@@ -263,6 +263,16 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
+// True for a valid code that names no host, opened on the default server.
+export function isDispatchableFragment(fragment: string, isDefaultServer: boolean) {
+  try {
+    return !decodeFragmentLink(fragment).host && isDefaultServer;
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
+  }
+}
+
 export async function dispatchDefaultServerFragmentLink(fragment: string, dispatch: (link: FragmentLink) => unknown, isDefaultServer: boolean) {
   if(!fragment.startsWith('#~')) return false;
 
