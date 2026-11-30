@@ -2,6 +2,7 @@ import appImManager, {APP_TABS} from '@lib/appImManager';
 import SidebarSlider from '@components/slider';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
+import {openSharedMediaTabIfNeeded} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {AppManagers} from '@lib/managers';
 import appNavigationController from '@components/appNavigationController';
@@ -118,12 +119,7 @@ export class AppSidebarRight extends SidebarSlider {
 
     if(!willChange) return Promise.resolve();
 
-    if(!active && (
-      !this.historyTabIds.length ||
-      (this.historyTabIds[this.historyTabIds.length - 1] === this.sharedMediaTab && !this.sharedMediaTab.isInitialized)
-    )) {
-      this.sharedMediaTab.open();
-    }
+    openSharedMediaTabIfNeeded(!active, this.historyTabIds, this.sharedMediaTab);
 
     const animationPromise = appImManager.selectTab(active ? APP_TABS.CHAT : APP_TABS.PROFILE, animate);
     if(!enable) this.hide();

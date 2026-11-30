@@ -36,6 +36,9 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   private _impl: SharedMediaImpl;
   private _renderPromise: Promise<void>;
   private _initialLoadPromise: Promise<void>;
+  private _initialLoadContext?: {peerId: PeerId, threadId: number};
+  private _preparedContext?: {peerId: PeerId, threadId: number};
+  private _openPromise?: Promise<void>;
   private _dispose: () => void;
   private _peerQueryContext?: {peerId: PeerId, threadId: number};
 
@@ -85,29 +88,53 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     this.applyPeerQuery();
   }
 
-  public async open(...args: Parameters<typeof this['init']>) {
-    await openThenPrepareSharedMediaTab(
+  public open(...args: Parameters<typeof this['init']>) {
+    if(this._openPromise) return this._openPromise;
+
+    const openPromise = openThenPrepareSharedMediaTab(
       () => super.open(...args),
       async() => {
-        if(!this._initialLoadPromise) {
-          this._initialLoadPromise = (async() => {
+        const peerId = this.peerId;
+        const threadId = this.threadId;
+        if(
+          !this._initialLoadPromise ||
+          this._initialLoadContext?.peerId !== peerId ||
+          this._initialLoadContext.threadId !== threadId
+        ) {
+          const initialLoadPromise = (async() => {
             let profileApplied = false;
             try {
               const applyProfile = await this.fillProfileElements();
               applyProfile?.();
               profileApplied = true;
               await this.loadSidebarMedia(true);
+              if(this.peerId === peerId && this.threadId === threadId) {
+                this._preparedContext = {peerId, threadId};
+              }
             } catch(error) {
-              if(!profileApplied) this.peerChanged = true;
-              this._initialLoadPromise = undefined;
+              if(!profileApplied && this.peerId === peerId && this.threadId === threadId) {
+                this.peerChanged = true;
+              }
+              if(this._initialLoadPromise === initialLoadPromise) {
+                this._initialLoadPromise = undefined;
+                this._initialLoadContext = undefined;
+              }
               console.error('open tab error', error);
             }
           })();
+          this._initialLoadPromise = initialLoadPromise;
+          this._initialLoadContext = {peerId, threadId};
         }
 
         await this._initialLoadPromise;
       }
     );
+
+    const cachedOpenPromise = openPromise.finally(() => {
+      if(this._openPromise === cachedOpenPromise) this._openPromise = undefined;
+    });
+    this._openPromise = cachedOpenPromise;
+    return cachedOpenPromise;
   }
 
   public setPeer(peerId: PeerId, threadId?: number) {
@@ -128,8 +155,18 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public fillProfileElements() {
-    if(this._impl) return this._impl.fillProfileElements();
-    return this._render().then(() => this._impl.fillProfileElements());
+    const promise = this._impl ? this._impl.fillProfileElements() : this._render().then(() => this._impl.fillProfileElements());
+    return promise.catch((error) => {
+      this.peerChanged = true;
+      if(this._initialLoadContext?.peerId === this.peerId && this._initialLoadContext.threadId === this.threadId) {
+        this._initialLoadPromise = undefined;
+        this._initialLoadContext = undefined;
+      }
+      if(this._preparedContext?.peerId === this.peerId && this._preparedContext.threadId === this.threadId) {
+        this._preparedContext = undefined;
+      }
+      throw error;
+    });
   }
 
   public loadSidebarMedia(single: boolean, justLoad?: boolean) {
@@ -149,6 +186,12 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
   public get isInitialized() {
     return !!this._impl;
+  }
+
+  public get isPrepared() {
+    return !this.peerChanged &&
+      this._preparedContext?.peerId === this.peerId &&
+      this._preparedContext?.threadId === this.threadId;
   }
 
   onOpenAfterTimeout() {

@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import AppSharedMediaTab from '@components/sidebarRight/tabs/sharedMediaTab';
 import {SliderSuperTab} from '@components/slider';
 import {
+  openSharedMediaTabIfNeeded,
   openStoryAlbumTab,
   openThenPrepareSharedMediaTab,
   prepareSharedMediaTabForSearch
@@ -124,7 +125,7 @@ describe('sidebar search loading', () => {
     expect(loadSearch).toHaveBeenCalledTimes(2);
   });
 
-  it('reuses the shared-media render for repeat story and gift links after tab init is consumed', async() => {
+  it('prepares repeat story and gift links after tab init is consumed', async() => {
     const events: string[] = [];
     const setQuery = vi.fn(() => events.push('peer-query'));
     const storiesSetAlbum = vi.fn((albumId) => events.push(`album-${albumId}`));
@@ -133,14 +134,19 @@ describe('sidebar search loading', () => {
       slider: {selectTab: vi.fn()},
       init: null,
       peerId: 1 as PeerId,
-      peerChanged: true,
+      _preparedContext: {peerId: 1 as PeerId, threadId: undefined},
+      peerChanged: false,
       _impl: {setQuery},
       _renderPromise: Promise.resolve(),
       searchSuper: {storiesSetAlbum, stargiftsActions: {setFilters}},
+      open: vi.fn(),
+      loadSidebarMedia: vi.fn(async() => { events.push('load'); }),
       setSearchTab: vi.fn((type: string) => events.push(`tab-${type}`))
     }) as AppSharedMediaTab;
-    const ensureRendered = vi.spyOn(tab, 'ensureRendered');
-
+    tab.open = vi.fn(async() => {
+      await tab.ensureRendered();
+      events.push('open');
+    });
     await openStoryAlbumTab(
       async() => {},
       tab,
@@ -154,7 +160,7 @@ describe('sidebar search loading', () => {
       searchSuper.stargiftsActions?.setFilters({chosenCollection: 102});
     });
 
-    expect(ensureRendered).toHaveBeenCalledTimes(4);
+    expect(tab.open).toHaveBeenCalledTimes(4);
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(1, 'stories');
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(2, 'stories');
     expect(tab.setSearchTab).toHaveBeenNthCalledWith(3, 'gifts');
@@ -164,11 +170,106 @@ describe('sidebar search loading', () => {
     expect(setFilters).toHaveBeenNthCalledWith(1, {chosenCollection: 101});
     expect(setFilters).toHaveBeenNthCalledWith(2, {chosenCollection: 102});
     expect(events).toEqual([
-      'peer-query', 'tab-stories', 'album-42',
-      'tab-stories', 'album-43',
-      'tab-gifts', 'collection-101',
-      'tab-gifts', 'collection-102'
+      'peer-query', 'open', 'tab-stories', 'load', 'album-42',
+      'open', 'tab-stories', 'load', 'album-43',
+      'open', 'tab-gifts', 'load', 'collection-101',
+      'open', 'tab-gifts', 'load', 'collection-102'
     ]);
+  });
+
+  it.each(['stories', 'gifts'] as const)(
+    'waits for profile and %s actions before applying a cold link', async(type) => {
+      const events: string[] = [];
+      let finishProfile!: () => void;
+      let finishActions!: () => void;
+      const profilePending = new Promise<void>((resolve) => finishProfile = resolve);
+      const actionsPending = new Promise<void>((resolve) => finishActions = resolve);
+      let storyAction: ((albumId: number) => void) | undefined;
+      let giftActions: {setFilters: (filters: {chosenCollection: number}) => void} | undefined;
+      let selectedType: string | undefined;
+      let isPrepared = false;
+      const searchSuper = {
+        get storiesSetAlbum() {
+          return storyAction;
+        },
+        get stargiftsActions() {
+          return giftActions;
+        }
+      };
+      const tab = {
+        get isPrepared() {
+          return isPrepared;
+        },
+        ensureRendered: vi.fn(async() => { events.push('render'); }),
+        open: vi.fn(async() => {
+          events.push('open-start');
+          await profilePending;
+          isPrepared = true;
+          events.push('profile-ready');
+        }),
+        setSearchTab: vi.fn((nextType: string) => {
+          selectedType = nextType;
+          events.push(`select-${nextType}`);
+        }),
+        loadSidebarMedia: vi.fn(async() => {
+          events.push(`load-${selectedType}`);
+          await actionsPending;
+          storyAction = vi.fn(() => { events.push('story-link'); });
+          giftActions = {setFilters: vi.fn(() => { events.push('gift-link'); })};
+          events.push('actions-ready');
+        }),
+        searchSuper
+      } as unknown as AppSharedMediaTab;
+      const toggleSidebar = vi.fn(async() => { events.push('toggle'); });
+      const operation = type === 'stories'
+        ? openStoryAlbumTab(toggleSidebar, tab, 42)
+        : prepareSharedMediaTabForSearch(toggleSidebar, tab, 'gifts', (search) => {
+          search.stargiftsActions?.setFilters({chosenCollection: 101});
+        });
+      const result: Promise<unknown> = operation.then((): undefined => undefined, (error: unknown): unknown => error);
+
+      await vi.waitFor(() => expect(toggleSidebar).toHaveBeenCalledOnce());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(tab.open).toHaveBeenCalledOnce();
+      expect(tab.setSearchTab).not.toHaveBeenCalled();
+
+      finishProfile();
+      await vi.waitFor(() => expect(tab.loadSidebarMedia).toHaveBeenCalledOnce());
+      expect(events).not.toContain('story-link');
+      expect(events).not.toContain('gift-link');
+
+      finishActions();
+      await expect(result).resolves.toBeUndefined();
+      expect(events).toEqual([
+        'toggle', 'open-start', 'profile-ready', `select-${type}`, `load-${type}`,
+        'actions-ready', type === 'stories' ? 'story-link' : 'gift-link'
+      ]);
+    }
+  );
+
+  it('reopens a shared-media tab after hiding while profile preparation is incomplete', async() => {
+    let attempts = 0;
+    let isPrepared = false;
+    const tab = {
+      get isPrepared() {
+        return isPrepared;
+      },
+      open: vi.fn(async(): Promise<void> => {
+        attempts++;
+        if(attempts > 1) isPrepared = true;
+      })
+    };
+    const historyTabIds = [tab];
+
+    await openSharedMediaTabIfNeeded(true, historyTabIds, tab);
+    await openSharedMediaTabIfNeeded(false, historyTabIds, tab);
+    expect(tab.open).toHaveBeenCalledOnce();
+    expect(tab.isPrepared).toBe(false);
+
+    await openSharedMediaTabIfNeeded(true, historyTabIds, tab);
+    expect(tab.open).toHaveBeenCalledTimes(2);
+    expect(tab.isPrepared).toBe(true);
   });
 
   it('retries shared-media initial loading after a failed profile request', async() => {
@@ -194,11 +295,52 @@ describe('sidebar search loading', () => {
     tab.fillProfileElements = fillProfileElements;
 
     await tab.open();
+    expect(tab.isPrepared).toBe(false);
     await tab.open();
 
     expect(fillProfileElements).toHaveBeenCalledTimes(2);
     expect(profileWorkAttempts).toBe(2);
+    expect(tab.isPrepared).toBe(true);
     expect(loadSidebarMedia).toHaveBeenCalledOnce();
+  });
+
+  it('restores pending peer profile state when a direct profile fill fails', async() => {
+    const error = new Error('profile request failed');
+    const tab = Object.create(AppSharedMediaTab.prototype) as AppSharedMediaTab;
+    tab.peerId = 1 as PeerId;
+    tab.threadId = 1;
+    tab.peerChanged = false;
+    const fillProfileElements = vi.fn()
+    .mockImplementationOnce(async() => {
+      tab.peerChanged = false;
+      throw error;
+    })
+    .mockImplementationOnce(async() => {
+      tab.peerChanged = false;
+      return () => {};
+    });
+    const loadSidebarMedia = vi.fn().mockResolvedValue(undefined);
+    Object.assign(tab, {
+      _impl: {fillProfileElements},
+      _initialLoadPromise: Promise.resolve(),
+      _initialLoadContext: {peerId: tab.peerId, threadId: tab.threadId},
+      _preparedContext: {peerId: tab.peerId, threadId: tab.threadId},
+      loadSidebarMedia
+    });
+
+    expect(tab.isPrepared).toBe(true);
+    await expect(tab.fillProfileElements()).rejects.toBe(error);
+    expect(tab.peerChanged).toBe(true);
+    expect(tab.isPrepared).toBe(false);
+    expect((tab as any)._initialLoadPromise).toBeUndefined();
+
+    vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async function(this: SliderSuperTab) {
+      this.init = null;
+    });
+    await tab.open();
+    expect(fillProfileElements).toHaveBeenCalledTimes(2);
+    expect(loadSidebarMedia).toHaveBeenCalledOnce();
+    expect(tab.isPrepared).toBe(true);
   });
 
   it('selects the shared-media tab before loading its profile and media', async() => {
@@ -213,5 +355,33 @@ describe('sidebar search loading', () => {
     );
 
     expect(events).toEqual(['select', 'profile', 'apply-profile', 'media']);
+  });
+
+  it('shares an in-flight tab open between sidebar reveal and a link', async() => {
+    let finishOpen!: () => void;
+    const openPending = new Promise<void>((resolve) => finishOpen = resolve);
+    const baseOpen = vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async() => {
+      await openPending;
+    });
+    const fillProfileElements = vi.fn(async() => () => {});
+    const loadSidebarMedia = vi.fn().mockResolvedValue(undefined);
+    const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+      peerId: 1 as PeerId,
+      threadId: 1,
+      peerChanged: false,
+      fillProfileElements,
+      loadSidebarMedia
+    }) as AppSharedMediaTab;
+
+    const sidebarOpen = tab.open();
+    const linkOpen = tab.open();
+    expect(linkOpen).toBe(sidebarOpen);
+    expect(baseOpen).toHaveBeenCalledOnce();
+
+    finishOpen();
+    await Promise.all([sidebarOpen, linkOpen]);
+    expect(fillProfileElements).toHaveBeenCalledOnce();
+    expect(loadSidebarMedia).toHaveBeenCalledOnce();
+    expect(tab.isPrepared).toBe(true);
   });
 });

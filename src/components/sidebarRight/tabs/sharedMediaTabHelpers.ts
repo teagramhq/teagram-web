@@ -12,19 +12,22 @@ export async function openThenPrepareSharedMediaTab(
 
 export async function prepareSharedMediaTabForSearch(
   toggleSidebar: () => Promise<unknown>,
-  tab: Pick<AppSharedMediaTab, 'ensureRendered' | 'setSearchTab' | 'searchSuper'>,
+  tab: Pick<AppSharedMediaTab, 'open' | 'isPrepared' | 'loadSidebarMedia' | 'setSearchTab' | 'searchSuper'>,
   type: SearchSuperMediaType,
   applySearch: (searchSuper: AppSearchSuper) => void
 ) {
   await toggleSidebar();
-  await tab.ensureRendered();
+  await tab.open();
+  if(!tab.isPrepared) return;
+
   tab.setSearchTab(type);
+  await tab.loadSidebarMedia(true);
   applySearch(tab.searchSuper);
 }
 
 export async function openStoryAlbumTab(
   toggleSidebar: () => Promise<unknown>,
-  tab: Pick<AppSharedMediaTab, 'ensureRendered' | 'setSearchTab' | 'searchSuper'>,
+  tab: Pick<AppSharedMediaTab, 'open' | 'isPrepared' | 'loadSidebarMedia' | 'setSearchTab' | 'searchSuper'>,
   albumId: number
 ) {
   await prepareSharedMediaTabForSearch(
@@ -33,4 +36,16 @@ export async function openStoryAlbumTab(
     'stories',
     (searchSuper) => searchSuper.storiesSetAlbum(albumId)
   );
+}
+
+export function openSharedMediaTabIfNeeded(
+  sidebarWasHidden: boolean,
+  historyTabIds: readonly unknown[],
+  tab: Pick<AppSharedMediaTab, 'open' | 'isPrepared'>
+) {
+  if(!sidebarWasHidden) return;
+
+  if(!historyTabIds.length || (historyTabIds[historyTabIds.length - 1] === tab && !tab.isPrepared)) {
+    return tab.open();
+  }
 }
