@@ -308,7 +308,7 @@ export default class MTPNetworker {
       return false;
     }
 
-    log('updating', sentMessage);
+    log('updating', this.redactMessageForLog(sentMessage));
 
     delete this.sentMessages[sentMessageId];
 
@@ -325,7 +325,7 @@ export default class MTPNetworker {
       });
 
       if(deleted && !sentMessage.inner.length) {
-        log('deleted container', sentMessage);
+        log('deleted container', this.redactMessageForLog(sentMessage));
         return;
       }
     }
@@ -386,7 +386,7 @@ export default class MTPNetworker {
     };
 
     if(Modes.debug) {
-      this.log('MT message', object, messageId, seqNo);
+      this.log('MT message', this.redactMessageForLog(object), messageId, seqNo);
     }
 
     return this.pushMessage(message, options);
@@ -918,7 +918,7 @@ export default class MTPNetworker {
 
       return true;
     }, (error) => {
-      this.log.error('encrypted request failed', error, message);
+      this.log.error('encrypted request failed', error, this.redactMessageForLog(message));
 
       this.pushResend(message.msg_id);
       this.toggleOffline(true);
@@ -972,7 +972,7 @@ export default class MTPNetworker {
         return;
       }
 
-      this.log.error('timeout', message);
+      this.log.error('timeout', this.redactMessageForLog(message));
       if(this.isOnline) {
         this.setConnectionStatus(ConnectionStatus.TimedOut);
       }
@@ -1077,10 +1077,10 @@ export default class MTPNetworker {
     }
 
     if(sentMessage.acked) {
-      log.error('acked message?', sentMessage);
+      log.error('acked message?', this.redactMessageForLog(sentMessage));
     }
 
-    log('push', sentMessage, delay);
+    log('push', this.redactMessageForLog(sentMessage), delay);
 
     this.scheduleRequest(delay);
   }
@@ -1183,7 +1183,7 @@ export default class MTPNetworker {
         const messageByteLength = message.body.length + 32;
 
         if((messagesByteLen + messageByteLength) > 655360) { // 640 Kb
-          log.warn('length overflow', message, messages);
+          log.warn('length overflow', this.redactMessageForLog(message), messages.map((message) => this.redactMessageForLog(message)));
           lengthOverflow = true;
 
           if(outMessage) { // if it's not a first message
@@ -1205,7 +1205,7 @@ export default class MTPNetworker {
 
         outMessage = message;
       } else {
-        log.error('no body', message, messageId);
+        log.error('no body', this.redactMessageForLog(message), messageId);
       }
 
       delete this.pendingMessages[messageId];
@@ -1386,16 +1386,23 @@ export default class MTPNetworker {
     return requestData;
   }
 
+  private redactMessageForLog<T extends {body?: unknown}>(message: T | null | undefined) {
+    if(!message || message.body === undefined) return message;
+    return {...message, body: '[REDACTED]'};
+  }
+
   private async sendEncryptedRequest(message: MTMessage) {
     const log = this.log.bindPrefix('sendEncryptedRequest');
     const requestData = await this.getEncryptedOutput(message);
 
     if(!this.transport) {
-      log.error('trying to send something when offline', this.transport, this);
+      log.error('trying to send something when offline', {
+        dcId: this.dcId,
+        pendingMessageCount: Object.keys(this.sentMessages).length
+      });
     }
 
-    const loggedMessage = message.body === undefined ? message : {...message, body: '[REDACTED]'};
-    log.debug('sending', loggedMessage, [message.msg_id].concat(message.inner || []), requestData.length);
+    log.debug('sending', this.redactMessageForLog(message), [message.msg_id].concat(message.inner || []), requestData.length);
     const promise: Promise<Uint8Array> = this.transport ? this.transport.send(requestData) as any : Promise.reject({});
 
     if(!import.meta.env.VITE_MTPROTO_HAS_HTTP) {
@@ -1807,7 +1814,7 @@ export default class MTPNetworker {
   public processMessage(message: any, messageId: MTLong, sessionId: Uint8Array | number[], packetTime?: number) {
     const log = this.log.bindPrefix('processMessage');
     if(message._ === 'messageEmpty') {
-      log.warn('messageEmpty', message, messageId);
+      log.warn('messageEmpty', this.redactMessageForLog(message), messageId);
       return;
     }
 
@@ -1815,11 +1822,11 @@ export default class MTPNetworker {
 
     const msgidInt = parseInt(messageId.substr(0, -10), 10);
     if(msgidInt % 2) {
-      log.warn('server even message id', messageId, message);
+      log.warn('server even message id', messageId, this.redactMessageForLog(message));
       return;
     }
 
-    log.debug('process message', message, messageId, packetTime ? Date.now() - packetTime : undefined);
+    log.debug('process message', this.redactMessageForLog(message), messageId, packetTime ? Date.now() - packetTime : undefined);
 
     this.pingDelayDisconnectDeferred?.resolve('any message');
 
@@ -1839,7 +1846,7 @@ export default class MTPNetworker {
       }
 
       case 'bad_server_salt': {
-        log('bad server salt', message);
+        log('bad server salt', this.redactMessageForLog(message));
 
         this.applyServerSalt(message.new_server_salt);
 
@@ -1862,7 +1869,7 @@ export default class MTPNetworker {
       }
 
       case 'bad_msg_notification': {
-        log.error('bad msg notification', message);
+        log.error('bad msg notification', this.redactMessageForLog(message));
 
         switch(message.error_code) {
           case 16:    // * msg_id too low
@@ -1904,7 +1911,7 @@ export default class MTPNetworker {
 
       case 'message': {
         if(this.lastServerMessages.has(messageId)) {
-          log.warn('server same messageId', messageId, message);
+          log.warn('server same messageId', messageId, this.redactMessageForLog(message));
           this.ackMessage(messageId);
           return;
         }
@@ -1922,7 +1929,7 @@ export default class MTPNetworker {
       case 'new_session_created': {
         this.ackMessage(messageId);
 
-        log.debug('new_session_created', message);
+        log.debug('new_session_created', this.redactMessageForLog(message));
         // this.updateSession();
 
         this.processMessageAck(message.first_msg_id);
@@ -1969,7 +1976,7 @@ export default class MTPNetworker {
       case 'msgs_state_info': { // https://core.telegram.org/mtproto/service_messages_about_messages#informational-message-regarding-status-of-messages
         const sentMessageId = message.req_msg_id;
         const sentMessage = this.sentMessages[sentMessageId]; // should be msg_resend_req or msgs_state_req
-        log('got msgs_state_info', sentMessage, message);
+        log('got msgs_state_info', this.redactMessageForLog(sentMessage), this.redactMessageForLog(message));
         if(sentMessage) {
           delete this.sentMessages[sentMessageId];
         }
@@ -2010,10 +2017,10 @@ export default class MTPNetworker {
           const {result} = message;
           if(result._ === 'rpc_error') {
             const error = this.processError(result);
-            log('rpc error', result, sentMessage, error);
+            log('rpc error', result, this.redactMessageForLog(sentMessage), error);
             deferred?.reject(error);
           } else {
-            log('rpc result', result, sentMessage/* , Date.now() - sentMessage.sentTime, sentMessage.sentTime */);
+            log('rpc result', result, this.redactMessageForLog(sentMessage)/* , Date.now() - sentMessage.sentTime, sentMessage.sentTime */);
             deferred?.resolve(result);
 
             if(sentMessage.isAPI && !this.connectionInited) {
@@ -2025,7 +2032,7 @@ export default class MTPNetworker {
 
           delete this.sentMessages[sentMessageId];
         } else {
-          log('rpc result for unknown message:', sentMessageId, message);
+          log('rpc result for unknown message:', sentMessageId, this.redactMessageForLog(message));
         }
 
         break;

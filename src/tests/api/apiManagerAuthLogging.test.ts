@@ -187,6 +187,60 @@ describe('standard auth logging', () => {
     }
   });
 
+  it('redacts message bodies from retry, timeout, and HTTP failure diagnostics', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-TRANSPORT-FAILURE-TEST', LogTypes.Log | LogTypes.Error | LogTypes.Debug, true);
+    const requestNetworker = networker as any;
+    const originalBufferState = isLogBufferEnabled();
+    const inviteSecret = 'cd'.repeat(32);
+    const message = {
+      msg_id: 'auth-sign-in-retry-id',
+      seq_no: 1,
+      humanReadable: 'auth.signIn',
+      body: Uint8Array.from(inviteSecret, (character) => character.charCodeAt(0))
+    };
+
+    Object.assign(networker, {
+      sentMessages: {[message.msg_id]: message},
+      pendingMessages: {},
+      scheduleRequest: vi.fn(),
+      delays: {connectionTimeout: 5},
+      lastResponseTime: 0,
+      isOnline: false,
+      setConnectionStatus: vi.fn(),
+      setDrainTimeout: vi.fn(),
+      activeRequests: 0,
+      toggleOffline: vi.fn()
+    });
+
+    setLogBufferEnabled(true);
+    vi.useFakeTimers();
+    try {
+      requestNetworker.pushResend(message.msg_id, 0);
+      const retryEntry = getLogEntries().find((entry) => entry.args[0] === 'push');
+      expect(retryEntry?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+
+      requestNetworker.attachPromise(new Promise(() => {}), message);
+      await vi.advanceTimersByTimeAsync(5);
+      const timeoutEntry = getLogEntries().find((entry) => entry.args[0] === 'timeout');
+      expect(timeoutEntry?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+
+      vi.stubEnv('VITE_MTPROTO_HAS_HTTP', 'true');
+      requestNetworker.pushResend = vi.fn();
+      requestNetworker.handleSentEncryptedRequestHTTP(Promise.reject(new Error('transport failed')), message, []);
+      await Promise.resolve();
+      await Promise.resolve();
+      const httpErrorEntry = getLogEntries().find((entry) => entry.args[0] === 'encrypted request failed');
+      expect(httpErrorEntry?.args[2]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(JSON.stringify(getLogEntries())).not.toContain(inviteSecret);
+      expect(message.body).toEqual(Uint8Array.from(inviteSecret, (character) => character.charCodeAt(0)));
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
   it('redacts wrapped signin tokens and SRP parameters from manager and networker logs', async() => {
     const networker = createNetworkerForCall();
     const wrapApiCall = vi.fn().mockRejectedValue({code: 400, type: 'RECAPTCHA_CHECK_signin__standard-site-key'});
