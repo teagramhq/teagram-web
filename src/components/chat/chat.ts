@@ -1279,6 +1279,9 @@ export default class Chat extends EventListenerBase<{
     this.cleanup(false);
 
     const sharedMediaTab = this.sharedMediaTab;
+    const shouldPrepareSharedMedia = sharedMediaTab && (
+      !appSidebarRight.sidebarEl.inert || sharedMediaTab.isInitialized
+    );
     let didReportPeerChangeFailure = false;
     const failPeerChange = () => {
       if(!middleware()) {
@@ -1314,7 +1317,7 @@ export default class Chat extends EventListenerBase<{
       topbar: this.topbar?.finishPeerChange(options),
       bubbles: this.bubbles?.finishPeerChange(),
       input: this.input?.finishPeerChange(options),
-      sharedMedia: sharedMediaTab?.fillProfileElements(),
+      sharedMedia: shouldPrepareSharedMedia ? sharedMediaTab.fillProfileElements() : undefined,
       backgrounds: this.handleBackgrounds()
     };
     const pendingPeerChangeParts = new Set(Object.keys(peerChangePromises));
@@ -1430,7 +1433,7 @@ export default class Chat extends EventListenerBase<{
             }
           }
 
-          if(middleware()) {
+          if(middleware() && shouldPrepareSharedMedia) {
             try {
               sharedMediaTab?.loadSidebarMedia(true);
             } catch(error) {
@@ -1462,7 +1465,7 @@ export default class Chat extends EventListenerBase<{
       throw error;
     }
     const callbacks = Object.entries(callbacksObj) as Array<[string, (() => void) | undefined]>;
-    sharedMediaTab?.loadSidebarMedia(true);
+    if(shouldPrepareSharedMedia) sharedMediaTab?.loadSidebarMedia(true);
 
     if(!middleware()) {
       return;

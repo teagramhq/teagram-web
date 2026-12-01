@@ -5411,21 +5411,33 @@ async function openBobGroupMembers(page, groupHeader, groupName, selectedBobPeer
       }
     }
     groupMemberTrace.membersTab.paired = tabExists && membersPanelIndex < mediaPanelCount && mediaPanelCount === membersTabCount;
-    const membersTabVisible = groupMemberTrace.membersTab.paired && await membersTab.isVisible();
-    if(!groupMemberTrace.membersTab.paired || !membersTabVisible) {
-      if(groupMemberTrace.membersTab.paired) groupMemberTrace.membersTab.actionabilityReason = 'not_visible';
+    if(!groupMemberTrace.membersTab.paired) {
       groupMemberTrace.membersTab.panelActiveAfter = await readMembersPanelActive(membersPanel).catch(() => null);
       failGroupMemberStep('bob_group_member_tab');
     }
 
+    // The profile is visible before first-load counters reveal nonempty media tabs.
     try {
-      await membersTab.click({timeout: timeoutMs});
+      await membersTab.waitFor({state: 'visible', timeout: timeoutMs});
     } catch(error) {
-      const actionability = readMembersTabActionability(error);
-      groupMemberTrace.membersTab.actionabilityReason = actionability.reason;
-      groupMemberTrace.membersTab.interceptedBy = actionability.interceptedBy;
+      groupMemberTrace.membersTab.actionabilityReason = 'not_visible';
       groupMemberTrace.membersTab.panelActiveAfter = await readMembersPanelActive(membersPanel).catch(() => null);
       failGroupMemberStep('bob_group_member_tab', error);
+    }
+
+    if(!await readMembersPanelActive(membersPanel).catch(() => false)) {
+      try {
+        await membersTab.click({timeout: timeoutMs});
+      } catch(error) {
+        const panelActiveAfterClick = await readMembersPanelActive(membersPanel).catch(() => false);
+        groupMemberTrace.membersTab.panelActiveAfter = panelActiveAfterClick;
+        if(!panelActiveAfterClick) {
+          const actionability = readMembersTabActionability(error);
+          groupMemberTrace.membersTab.actionabilityReason = actionability.reason;
+          groupMemberTrace.membersTab.interceptedBy = actionability.interceptedBy;
+          failGroupMemberStep('bob_group_member_tab', error);
+        }
+      }
     }
 
     const activeMembersPanel = activeRightPanel.locator('.search-super-tabs-container > .search-super-container-members.active');
