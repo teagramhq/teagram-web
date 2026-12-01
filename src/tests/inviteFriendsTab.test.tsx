@@ -8,20 +8,16 @@ const mocks = vi.hoisted(() => ({
   tab: undefined as any,
   appConfig: undefined as any,
   setAppConfig: undefined as any,
+  now: 1_000,
   listUserInvites: vi.fn(),
   createUserInvite: vi.fn(),
   createPopup: vi.fn()
 }));
 
-vi.mock('@helpers/color', () => ({
-  hexToRgb: vi.fn(),
-  hslaToString: vi.fn(),
-  mixColors: vi.fn(),
-  rgbaToHsla: vi.fn()
-}));
-
 vi.mock('@helpers/date', () => ({formatDate: vi.fn(() => ({textContent: ''}))}));
-vi.mock('@helpers/dom/customProperties', () => ({default: {getProperty: vi.fn()}}));
+vi.mock('@helpers/dom/customProperties', () => ({
+  default: {getProperty: vi.fn((name: string) => name === 'green-color' ? '#55a76a' : '#e05b53')}
+}));
 vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: vi.fn()}));
 vi.mock('@helpers/solid/createListenerSetter', () => ({default: vi.fn()}));
 vi.mock('@components/wrappers/wrapDuration', () => ({wrapLeftDuration: vi.fn()}));
@@ -54,9 +50,9 @@ vi.mock('@components/mediaHeader', () => {
   return {default: MediaHeader};
 });
 vi.mock('@components/buttonTsx', () => ({
-  default: (props: {text: string, disabled?: boolean, onClick?: () => void, ref?: (element: HTMLElement) => void}) => {
+  default: (props: {text: string, disabled?: boolean, class?: string, onClick?: () => void, ref?: (element: HTMLElement) => void}) => {
     const element = (
-      <button disabled={props.disabled} onClick={props.onClick}>{props.text}</button>
+      <button class={props.class} disabled={props.disabled} onClick={props.onClick}>{props.text}</button>
     ) as HTMLButtonElement;
     props.ref?.(element);
     return element;
@@ -67,7 +63,11 @@ vi.mock('@components/section', () => ({
 }));
 vi.mock('@components/putPreloader', () => ({PreloaderTsx: () => <span />}));
 vi.mock('@components/usernameRow', () => ({
-  default: (props: {title?: JSX.Element, subtitle?: JSX.Element | JSX.Element[]}) => <div>{props.title}{props.subtitle}</div>
+  default: (props: {
+    title?: JSX.Element,
+    subtitle?: JSX.Element | JSX.Element[],
+    mediaRef?: (element: HTMLDivElement) => void
+  }) => <div ref={props.mediaRef}>{props.title}{props.subtitle}</div>
 }));
 vi.mock('@lib/langPack', () => ({i18n: vi.fn((key: string) => document.createTextNode(key))}));
 vi.mock('@lib/rootScope', () => ({
@@ -80,7 +80,7 @@ vi.mock('@lib/rootScope', () => ({
     }
   }
 }));
-vi.mock('@helpers/tsNow', () => ({default: () => 1_000}));
+vi.mock('@helpers/tsNow', () => ({default: () => mocks.now}));
 vi.mock('@stores/appState', () => ({useAppConfig: () => mocks.appConfig}));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
 vi.mock('@config/serverContext', () => ({getActiveServerHost: () => 'web.teagram.io'}));
@@ -102,6 +102,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  mocks.now = 1_000;
   [mocks.appConfig, mocks.setAppConfig] = createStore({user_invites_enabled: true, registration_mode: 'invite'});
   mocks.listUserInvites.mockResolvedValue({invites: [], quota: 1, weekly_count: 0});
   mocks.createUserInvite.mockReset();
@@ -130,16 +131,40 @@ describe('Invite friends tab', () => {
 
     expect(container.textContent).toContain('Teagram.Invite.Off');
     expect(container.querySelector('button').disabled).toBe(true);
+    expect(container.textContent).not.toContain('Teagram.Invite.Left');
+    const ring = container.querySelector('.usernames-username-icon-circle') as SVGCircleElement;
+    expect(ring.style.strokeDasharray).not.toBe('');
+    expect(ring.style.getPropertyValue('--color')).not.toBe('');
     expect(mocks.tab.close).not.toHaveBeenCalled();
   });
 
   it('keeps the screen open when invites are disabled while it is active', async() => {
+    mocks.listUserInvites.mockResolvedValue({
+      invites: [{_: 'teagram.userInvite', id: 7, state: 'pending', created_at: 900, expires_at: 2_000}],
+      quota: 1,
+      weekly_count: 0
+    });
+    let updateClock: (() => void) | undefined;
+    vi.spyOn(window, 'setInterval').mockImplementation((handler: (...args: any[]) => void) => {
+      updateClock = handler;
+      return 0 as unknown as ReturnType<typeof window.setInterval>;
+    });
     const container = mount();
-    await vi.waitFor(() => expect(container.querySelector('button').disabled).toBe(false));
+    await vi.waitFor(() => expect(container.textContent).toContain('Teagram.Invite.Pending'));
+    const ring = container.querySelector('.usernames-username-icon-circle') as SVGCircleElement;
+    const initialRing = ring.style.strokeDasharray;
+    const initialColor = ring.style.getPropertyValue('--color');
+    expect(initialRing).not.toBe('');
+    expect(initialColor).not.toBe('');
 
+    mocks.now = 1_500;
     mocks.setAppConfig('user_invites_enabled', false);
+    updateClock?.();
 
     await vi.waitFor(() => expect(container.textContent).toContain('Teagram.Invite.Off'));
+    expect(container.textContent).not.toContain('Teagram.Invite.Left');
+    expect(ring.style.strokeDasharray).not.toBe(initialRing);
+    expect(ring.style.getPropertyValue('--color')).not.toBe(initialColor);
     expect(mocks.tab.close).not.toHaveBeenCalled();
   });
 

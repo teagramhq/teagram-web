@@ -204,7 +204,8 @@ function InviteRow(props: {
   const [now, setNow] = createSignal(tsNow(true));
   const isPending = () => props.invite.state === 'pending';
   const timeLeft = () => Math.max(0, props.invite.expires_at - now());
-  const isStillActive = () => props.canBeRedeemed && isPending() && timeLeft() > 0;
+  const hasTimeRemaining = () => isPending() && timeLeft() > 0;
+  const isStillActive = () => props.canBeRedeemed && hasTimeRemaining();
   const stateKey = () => {
     switch(props.invite.state) {
       case 'pending': return 'Teagram.Invite.Pending';
@@ -245,12 +246,17 @@ function InviteRow(props: {
 
   createEffect(() => {
     const time = now();
-    if(!ring || !isStillActive()) return;
+    if(!ring) return;
+    if(!hasTimeRemaining()) {
+      ring.style.removeProperty('--color');
+      ring.style.removeProperty('stroke-dasharray');
+      return;
+    }
     const duration = Math.max(1, props.invite.expires_at - props.invite.created_at);
     const progress = Math.min(1, Math.max(0, (time - props.invite.created_at) / duration));
     const green = hexToRgb(customProperties.getProperty('green-color'));
     const danger = hexToRgb(customProperties.getProperty('danger-color'));
-    const hsla = rgbaToHsla(...mixColors(green, danger, progress));
+    const hsla = rgbaToHsla(...mixColors(danger, green, progress));
     hsla.s = Math.max(55, hsla.s);
     ring.style.setProperty('--color', hslaToString(hsla));
     ring.style.strokeDasharray = `${147.65 * (1 - progress)}, 147.65`;
@@ -470,7 +476,7 @@ const InviteFriends = () => {
           text={creating() ? 'Teagram.Invite.Creating' : 'Teagram.Invite.Create'}
           primaryTransparent
           icon={creating() ? undefined : 'add'}
-          class={styles.createButton}
+          class={`${styles.createButton} ${serverStatus() === 'off' ? styles.createButtonOff : ''}`}
           disabled={!canCreate()}
           onClick={createInvite}
         />
