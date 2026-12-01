@@ -88,20 +88,19 @@ export class AppNavigationController {
   private onNavigate = (event: NavigationEvent) => {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
-    const destinationURL = new URL(event.destination.url);
-    log({type: event.navigationType, sameDocument: event.destination.sameDocument, hasFragment: !!destinationURL.hash});
+    const destination = new URL(event.destination.url);
+    const fragment = destination.hash;
+    log(event.navigationType, event.destination.sameDocument);
 
-    if(destinationURL.hash.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
+    if(fragment.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
-          const destination = new URL(event.destination.url);
-          const hash = destination.hash;
-          const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
+          const isInviteFragment = restorePrivateUsernameV1InviteFragment(fragment, () => {
             destination.hash = '';
             history.replaceState(this.id, '', destination);
             this.currentHash = this.overriddenHash = '';
           });
-          if(!isInviteFragment) this.overrideHash(hash);
+          if(!isInviteFragment) this.overrideHash(fragment);
           this.onHashChange?.();
         },
         focusReset: 'manual',
@@ -117,7 +116,7 @@ export class AppNavigationController {
         destinationHash !== this.currentHash
       ) {
         this.modifyHistoryFromEvent(() => { // * fix hash
-          log('will fix hash', {destinationHasFragment: !!destinationHash, currentHashHasFragment: !!this.currentHash});
+          log('will fix hash');
           this.replaceState();
         });
       }

@@ -1,4 +1,4 @@
-import {waitForPrivateUsernameInviteAccountHandoff} from '@helpers/capturePrivateUsernameInvite';
+import {privateInviteHandoff} from '@helpers/capturePrivateUsernameInvite';
 import {startBootstrap} from './bootstrap';
 
-export const bootstrapReady = waitForPrivateUsernameInviteAccountHandoff().then(startBootstrap);
+export const bootstrapReady = privateInviteHandoff.then(startBootstrap);
