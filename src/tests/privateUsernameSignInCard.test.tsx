@@ -1234,6 +1234,34 @@ describe('private username sign-in card', () => {
     }), {authKeyRecovery: true});
   });
 
+  it('rejects a pasted v1 invite on a custom server before making an auth request', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+
+    mount();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    fill('Invite link or code', `https://web.teagram.io/${fragment}`);
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('This invite can\'t be used.'));
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
   it('prefers a fresh v1 invite over a stale legacy invite in session storage', async() => {
     const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
     sessionStorage.setItem('teagram-invite-secret', 'f'.repeat(64));

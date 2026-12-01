@@ -39,9 +39,10 @@ import {
   authenticatePrivateUsername,
   getPrivateUsernameRegistrationError,
   isPrivateUsername,
+  isV1PrivateUsernameInvite,
   parsePrivateUsernameInviteSecret
 } from '@/pages/privateUsernameAuth';
-import type {PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
+import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   takePrivateUsernameV1InviteFragment,
@@ -553,6 +554,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     const appConfig = usernameAppConfig();
     if(!isPrivateUsername(username, appConfig)) return;
 
+    let registrationInviteSecret: Awaited<ReturnType<typeof parsePrivateUsernameInviteSecret>>;
+    let registrationInviteSource: 'legacy' | 'v1' = 'legacy';
     if(isCreatingAccount) {
       if(!displayNameField.value.trim() || displayNameInput.classList.contains('error')) {
         showError('invalidDisplayName');
@@ -565,9 +568,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
       if(registrationMode() === 'invite') {
         if(!inviteSecretField.value.trim()) return;
-        if(!await parsePrivateUsernameInviteSecret(inviteSecretField.value)) {
+        registrationInviteSecret = await parsePrivateUsernameInviteSecret(inviteSecretField.value);
+        if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
+        }
+        if(isV1PrivateUsernameInvite(inviteSecretField.value) || registrationInviteSecret === v1InviteSecretFromLink()) {
+          registrationInviteSource = 'v1';
         }
       }
     }
@@ -586,14 +593,22 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         return;
       }
 
-      const registration = isCreatingAccount ? {
-        mode: registrationMode(),
+      const mode = registrationMode();
+      const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
+        mode,
+        inviteSource: registrationInviteSource,
         displayName: displayNameField.value,
         password: passwordInput.value,
-        inviteSecret: await parsePrivateUsernameInviteSecret(inviteSecretField.value),
+        inviteSecret: registrationInviteSecret,
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      } : undefined;
+      } : {
+        mode,
+        displayName: displayNameField.value,
+        password: passwordInput.value,
+        requestTermsAcceptance,
+        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+      };
       const result = await authenticatePrivateUsername(
         activeIdentifier,
         (method, params, options) => options ?

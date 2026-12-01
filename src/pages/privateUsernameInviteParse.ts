@@ -4,11 +4,15 @@ import type {InviteSecret} from '@lib/fragmentLink';
 
 // Sign-up screens only. Startup code must not import this module: it would pull the fragment loader into the
 // shared startup chunk, so parsing lives apart from the capture and restore helpers startup uses.
+export function isV1PrivateUsernameInvite(value: string): boolean {
+  return value.trim().lastIndexOf('#~') !== -1;
+}
+
 export async function parsePrivateUsernameInviteSecret(value: string): Promise<InviteSecret | undefined> {
   const trimmed = value.trim();
-  const v1FragmentIndex = trimmed.lastIndexOf('#~');
-  if(v1FragmentIndex !== -1) {
+  if(isV1PrivateUsernameInvite(trimmed)) {
     try {
+      const v1FragmentIndex = trimmed.lastIndexOf('#~');
       const fragment = trimmed.slice(v1FragmentIndex);
       if(!mayLoadFragmentDecoder(fragment)) return;
       const load = () => import('@helpers/loadFragmentLinksImpl');

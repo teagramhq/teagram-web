@@ -203,6 +203,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
+      inviteSource: 'legacy',
       inviteSecret: await parsePrivateUsernameInviteSecret('not-an-invite'),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
@@ -455,6 +456,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
+      inviteSource: 'legacy',
       inviteSecret,
       displayName: 'Alice Example',
       password: 'StrongPassword123',
@@ -871,6 +873,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
+      inviteSource: 'legacy',
       inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
@@ -887,6 +890,29 @@ describe('private username sign-in', () => {
       'auth.signIn',
       'auth.signUp'
     ]);
+  });
+
+  it('rejects a v1 invite before invoking auth APIs for a custom server', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    const invokeApi = vi.fn().mockResolvedValue(SENT_CODE);
+
+    try {
+      await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
+        mode: 'invite',
+        inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
+        inviteSource: 'v1',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        updatePasswordSettings: vi.fn()
+      })).resolves.toEqual({kind: 'invalidInvite'});
+
+      expect(invokeApi).not.toHaveBeenCalled();
+    } finally {
+      if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+    }
   });
 
   it('does not authorize an account when the server rejects the password verifier', async() => {
