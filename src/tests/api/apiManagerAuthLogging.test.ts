@@ -148,6 +148,45 @@ describe('standard auth logging', () => {
     }
   });
 
+  it('redacts auth message bodies from transport debug logs', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-TRANSPORT-DEBUG-TEST', LogTypes.Error | LogTypes.Debug, true);
+    const requestNetworker = networker as any;
+    const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+    const inviteSecret = 'ab'.repeat(32);
+    const message = {
+      msg_id: 'auth-sign-in-message-id',
+      seq_no: 1,
+      humanReadable: 'auth.signIn',
+      body: inviteSecret
+    };
+    const getEncryptedOutput = vi.spyOn(requestNetworker, 'getEncryptedOutput').mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const transportSend = vi.fn().mockResolvedValue(new Uint8Array([1]));
+
+    Object.assign(networker, {transport: {send: transportSend}});
+    history.replaceState(history.state, '', '/?debug=1');
+    setLogBufferEnabled(true);
+    try {
+      await requestNetworker.sendEncryptedRequest(message);
+
+      const debugCall = consoleDebug.mock.calls.find((args) => args.includes('sending'));
+      const bufferedCall = getLogEntries().find((entry) => entry.prefix.includes('sendEncryptedRequest'));
+      const loggedOutput = JSON.stringify({console: consoleDebug.mock.calls, buffer: getLogEntries()});
+
+      expect(debugCall?.[4]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(bufferedCall?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(loggedOutput).not.toContain(inviteSecret);
+      expect(getEncryptedOutput).toHaveBeenCalledWith(message);
+      expect(transportSend).toHaveBeenCalledOnce();
+      expect(message.body).toBe(inviteSecret);
+    } finally {
+      history.replaceState(history.state, '', currentUrl);
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
   it('redacts wrapped signin tokens and SRP parameters from manager and networker logs', async() => {
     const networker = createNetworkerForCall();
     const wrapApiCall = vi.fn().mockRejectedValue({code: 400, type: 'RECAPTCHA_CHECK_signin__standard-site-key'});

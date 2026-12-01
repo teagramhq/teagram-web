@@ -1394,7 +1394,8 @@ export default class MTPNetworker {
       log.error('trying to send something when offline', this.transport, this);
     }
 
-    log.debug('sending', message, [message.msg_id].concat(message.inner || []), requestData.length);
+    const loggedMessage = message.body === undefined ? message : {...message, body: '[REDACTED]'};
+    log.debug('sending', loggedMessage, [message.msg_id].concat(message.inner || []), requestData.length);
     const promise: Promise<Uint8Array> = this.transport ? this.transport.send(requestData) as any : Promise.reject({});
 
     if(!import.meta.env.VITE_MTPROTO_HAS_HTTP) {
