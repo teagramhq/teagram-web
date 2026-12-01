@@ -465,7 +465,11 @@ export default class MTPNetworker {
       humanReadable: method
     };
 
-    log('call', method, message, params, options);
+    const hasSignInCode = method === 'auth.signIn' && params && typeof params === 'object' &&
+      Object.prototype.hasOwnProperty.call(params, 'phone_code');
+    const loggedMessage = hasSignInCode ? {...message, body: '[REDACTED]'} : message;
+    const loggedParams = hasSignInCode ? {...params, phone_code: '[REDACTED]'} : params;
+    log('call', method, loggedMessage, loggedParams, options);
 
     return this.pushMessage(message, options);
   }

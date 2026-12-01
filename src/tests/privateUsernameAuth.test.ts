@@ -11,6 +11,7 @@ import {
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
 import {
+  decodeV1InviteSecret,
   resolvePrivateUsernameV1InviteSecret,
   restorePrivateUsernameV1InviteSecretForRetry,
   takePrivateUsernameV1InviteSecretFromFragment
@@ -78,7 +79,7 @@ describe('private username sign-in', () => {
   });
 
   it('keeps a v1 retry secret in memory without reading browser storage', () => {
-    const secret = '1'.repeat(64);
+    const secret = decodeV1InviteSecret('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')!;
     const sessionStorage = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
     Object.defineProperty(window, 'sessionStorage', {
       configurable: true,
@@ -202,7 +203,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSecret: 'not-an-invite',
+      inviteSecret: parsePrivateUsernameInviteSecret('not-an-invite'),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings: vi.fn()
@@ -444,7 +445,7 @@ describe('private username sign-in', () => {
   });
 
   it('uses one signup challenge for invite-mode auth.sendCode and signUp', async() => {
-    const inviteSecret = 'a'.repeat(64);
+    const inviteSecret = parsePrivateUsernameInviteSecret('a'.repeat(64))!;
     const user = {_: 'user', id: 42};
     const invokeApi = vi.fn()
     .mockResolvedValueOnce(SENT_CODE)
@@ -870,7 +871,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSecret: 'a'.repeat(64),
+      inviteSecret: parsePrivateUsernameInviteSecret('a'.repeat(64)),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings

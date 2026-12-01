@@ -1,4 +1,4 @@
-import {decodeFragmentLink, encodeFragmentLink, fromHex} from '@/lib/fragmentLink';
+import {decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
@@ -17,7 +17,7 @@ export type PrivateUsernameInviteAccountHandoff = {
 };
 
 export function preparePrivateUsernameInviteAccountHandoff(
-  inviteSecret: string,
+  inviteSecret: InviteSecret,
   sourceWindow: Window = window
 ): PrivateUsernameInviteAccountHandoff | undefined {
   if(!INVITE_SECRET_PATTERN.test(inviteSecret)) return;

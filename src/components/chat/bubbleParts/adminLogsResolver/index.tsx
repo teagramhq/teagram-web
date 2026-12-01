@@ -22,7 +22,7 @@ import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {isMessage, linkColor} from '@components/chat/utils';
 import {MinimalBubbleMessageContent} from '@components/chat/bubbleParts/minimalBubbleMessageContent';
 import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
-import {CopyTextResult, createMessageCopyText, createMessageWithPreviousCopyText, createMultiLineCopyText, createPreviousValueCopyText, createSimpleServiceCopyText, createTwoPeerCopyText, extractAdminChanges, extractBanChanges, extractDefaultRightsChanges, formatDurationAsText, getDateTextForCopy, getMessageTextForCopy} from '@components/chat/bubbleParts/adminLogsResolver/copyTextHelpers';
+import {CopyTextResult, createMessageCopyText, createMessageWithPreviousCopyText, createPreviousValueCopyText, createSimpleServiceCopyText, createTwoPeerCopyText, createUsernameChangeCopyText, extractAdminChanges, extractBanChanges, extractDefaultRightsChanges, formatDurationAsText, getDateTextForCopy, getMessageTextForCopy} from '@components/chat/bubbleParts/adminLogsResolver/copyTextHelpers';
 
 
 type RenderArgs = {
@@ -331,20 +331,13 @@ const adminLogsMap: {[Key in ChannelAdminLogEventAction['_']]: MapCallback<Key>}
           </>
         );
       },
-      getCopyText: () => createMultiLineCopyText(
+      getCopyText: () => createUsernameChangeCopyText(
         event.date,
         peerId,
-        (peerTitle, dateText) => {
-          const previousLabel = I18n.format('AdminRecentActions.PreviousLink', true);
-          const lines = [`${I18n.format(key, true, [peerTitle])} [${dateText}]`];
-          if(action.new_value) {
-            lines.push(`https://t.me/${action.new_value}`);
-          }
-          if(action.prev_value) {
-            lines.push(`${previousLabel}: https://t.me/${action.prev_value}`);
-          }
-          return lines;
-        }
+        (peerTitle) => I18n.format(key, true, [peerTitle]),
+        action.new_value,
+        action.prev_value,
+        () => I18n.format('AdminRecentActions.PreviousLink', true)
       )
     };
   },

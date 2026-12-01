@@ -4,6 +4,7 @@ import {
   INVITE_SECRET_SESSION_KEY,
   V1_INVITE_PREFIX
 } from '@helpers/capturePrivateUsernameInvite';
+import type {InviteSecret} from '@lib/fragmentLink';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -17,12 +18,12 @@ function clearFragment() {
   );
 }
 
-export function parsePrivateUsernameInviteSecret(value: string): string | undefined {
+export function parsePrivateUsernameInviteSecret(value: string): InviteSecret | undefined {
   const trimmed = value.trim();
   const fragmentIndex = trimmed.lastIndexOf('#');
   const candidate = fragmentIndex === -1 ? trimmed : trimmed.slice(fragmentIndex + 1);
   if(!INVITE_SECRET_PATTERN.test(candidate)) return;
-  return candidate.toLowerCase();
+  return candidate.toLowerCase() as InviteSecret;
 }
 
 export function capturePrivateUsernameInviteSecretFromFragment() {

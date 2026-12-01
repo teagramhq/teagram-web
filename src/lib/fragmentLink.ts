@@ -17,6 +17,9 @@ export type FragmentLink =
   | {type: 6, host?: string, shortName: string}
   | {type: 7, host?: string, shortName: string};
 
+declare const inviteSecretBrand: unique symbol;
+export type InviteSecret = string & {readonly [inviteSecretBrand]: true};
+
 export type FragmentLinkErrorKind =
   | 'invalid_code'
   | 'unsupported_version'
@@ -352,25 +355,25 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
   return link;
 }
 
-export function decodeV1InviteSecret(fragment: string) {
+export function decodeV1InviteSecret(fragment: string): InviteSecret | undefined {
   const link = decodeFragmentLink(fragment);
-  if(link.type === 5 && !link.host) return toHex(link.secret);
+  if(link.type === 5 && !link.host) return toHex(link.secret) as InviteSecret;
 }
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 
 // The decoded v1 invite secret, held in memory only until the sign-up or account flow takes it.
-let v1InviteSecretFromFragment: string | undefined;
+let v1InviteSecretFromFragment: InviteSecret | undefined;
 
-export function takePrivateUsernameV1InviteSecretFromFragment() {
+export function takePrivateUsernameV1InviteSecretFromFragment(): InviteSecret | undefined {
   const inviteValue = v1InviteSecretFromFragment;
   v1InviteSecretFromFragment = undefined;
   return inviteValue;
 }
 
-export function restorePrivateUsernameV1InviteSecretForRetry(secret: string) {
+export function restorePrivateUsernameV1InviteSecretForRetry(secret: InviteSecret) {
   if(!INVITE_SECRET_PATTERN.test(secret)) return false;
-  v1InviteSecretFromFragment = secret.toLowerCase();
+  v1InviteSecretFromFragment = secret.toLowerCase() as InviteSecret;
   return true;
 }
 

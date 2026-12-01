@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   }),
   addAccount: vi.fn(async(_event: undefined, _forceSameTab: boolean, _hash?: string, _handoff?: unknown) => 'added'),
   toastNew: vi.fn(),
+  logError: vi.fn(),
   prepareInviteHandoff: vi.fn(() => ({transferTo: vi.fn(async() => true), cancel: vi.fn()}))
 }));
 
@@ -16,6 +17,7 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {hasSomeonePremium: mocks.hasSo
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/sidebarLeft', () => ({default: {addAccount: mocks.addAccount}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/privateUsernameInviteHandoff')>(),
   preparePrivateUsernameInviteAccountHandoff: mocks.prepareInviteHandoff
@@ -31,7 +33,10 @@ import {
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
-import {takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
+import {decodeV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
+
+const V1_INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+const V1_INVITE_SECRET = decodeV1InviteSecret(V1_INVITE_FRAGMENT)!;
 
 describe('v1 signup invite flow', () => {
   beforeEach(() => {
@@ -48,10 +53,11 @@ describe('v1 signup invite flow', () => {
     mocks.addAccount.mockClear();
     mocks.addAccount.mockResolvedValue('added');
     mocks.toastNew.mockReset();
+    mocks.logError.mockReset();
   });
 
   it('opens a new account slot with the v1 invite handed off without putting it in the URL', async() => {
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const secret = V1_INVITE_SECRET;
 
     await handleSignedInInviteLink(secret, 'v1');
 
@@ -72,8 +78,8 @@ describe('v1 signup invite flow', () => {
   });
 
   it('handles a v1 invite captured before the signed-in startup loader runs', async() => {
-    const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = V1_INVITE_FRAGMENT;
+    const secret = V1_INVITE_SECRET;
 
     await handleCapturedSignedInInviteLinks(fragment);
 
@@ -86,10 +92,20 @@ describe('v1 signup invite flow', () => {
     const cancel = vi.fn();
     mocks.prepareInviteHandoff.mockReturnValue({transferTo: vi.fn(async() => true), cancel});
     mocks.addAccount.mockRejectedValueOnce(new Error('account creation failed'));
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const secret = V1_INVITE_SECRET;
 
     await expect(handleSignedInInviteLink(secret, 'v1')).rejects.toThrow('account creation failed');
 
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('logs invite handoff failures before showing the retry toast', async() => {
+    const error = new Error('invite handoff failed');
+    mocks.addAccount.mockRejectedValueOnce(error);
+
+    await handleCapturedSignedInInviteLinks('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f');
+
+    expect(mocks.logError).toHaveBeenCalledWith('handling signed-in invite link failed', error);
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.Retry'});
   });
 });

@@ -1,8 +1,16 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  bundleLoaded: vi.fn()
+  bundleLoaded: vi.fn(),
+  decoderLoaded: vi.fn(),
+  decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
+    fragment === '#~QQHDpNc' && isDefaultServer)
 }));
+
+vi.mock('@lib/fragmentLink', () => {
+  mocks.decoderLoaded();
+  return {isDispatchableFragment: mocks.decoderChecked};
+});
 
 vi.mock('@lib/fragmentLinks', () => {
   mocks.bundleLoaded();
@@ -14,12 +22,31 @@ import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 describe('fragment opener loading', () => {
   beforeEach(() => {
     mocks.bundleLoaded.mockClear();
+    mocks.decoderLoaded.mockClear();
+    mocks.decoderChecked.mockClear();
     vi.resetModules();
   });
 
-  it('does not load the opener for a malformed v1 fragment', async() => {
-    await expect(loadFragmentLinks('#~invalid!', true)).resolves.toBeUndefined();
+  it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+    const request = vi.fn();
+    vi.stubGlobal('fetch', request);
 
+    try {
+      await expect(loadFragmentLinks(fragment, true)).resolves.toBeUndefined();
+
+      expect(mocks.decoderLoaded).not.toHaveBeenCalled();
+      expect(mocks.decoderChecked).not.toHaveBeenCalled();
+      expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('loads the decoder for a malformed code with a supported v1 header', async() => {
+    await expect(loadFragmentLinks('#~Q!', true)).resolves.toBeUndefined();
+
+    expect(mocks.decoderChecked).toHaveBeenCalledOnce();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
   });
 

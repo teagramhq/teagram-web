@@ -120,6 +120,34 @@ afterEach(() => {
 });
 
 describe('standard auth logging', () => {
+  it('redacts invite phone_code values from the networker call log', async() => {
+    const networker = createNetworkerForCall();
+    const loggedArgs = vi.fn();
+    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {
+      bindPrefix: () => rawLogger
+    });
+    Object.assign(networker, {log: rawLogger});
+    const phoneCode = 'ab'.repeat(32);
+    const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+
+    history.replaceState(history.state, '', '/?debug=1');
+    try {
+      await networker.wrapApiCall('auth.signIn', {
+        phone_number: 'alice',
+        phone_code_hash: 'hash',
+        phone_code: phoneCode
+      });
+
+      const callArgs = loggedArgs.mock.calls.find((args) => args[0] === 'call');
+      expect(JSON.stringify(callArgs)).not.toContain(phoneCode);
+      expect(callArgs?.[2].body).toBe('[REDACTED]');
+      expect(callArgs?.[3]).toMatchObject({phone_code: '[REDACTED]'});
+      expect((networker as any).pushMessage.mock.calls[0][0].body).not.toBe('[REDACTED]');
+    } finally {
+      history.replaceState(history.state, '', currentUrl);
+    }
+  });
+
   it('redacts wrapped signin tokens and SRP parameters from manager and networker logs', async() => {
     const networker = createNetworkerForCall();
     const wrapApiCall = vi.fn().mockRejectedValue({code: 400, type: 'RECAPTCHA_CHECK_signin__standard-site-key'});
@@ -389,10 +417,11 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
     const {manager} = createPrivateManager(networker);
     const originalBufferState = isLogBufferEnabled();
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const phoneCode = 'cd'.repeat(32);
     const params = {
       phone_number: 'Alice_123',
       phone_code_hash: 'private-code-hash',
-      phone_code: ''
+      phone_code: phoneCode
     };
 
     setLogBufferEnabled(true);
@@ -407,6 +436,7 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
       });
       expect(loggedOutput).not.toContain('Alice_123');
       expect(loggedOutput).not.toContain('private-code-hash');
+      expect(loggedOutput).not.toContain(phoneCode);
       expect(loggedOutput).toContain('[REDACTED]');
       expect(loggedOutput).toContain('stock-log-value');
     } finally {

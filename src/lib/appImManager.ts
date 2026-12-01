@@ -1910,7 +1910,10 @@ export class AppImManager extends EventListenerBase<{
           appNavigationController.overrideHash('');
         }
       })
-      .catch(() => toastNew({langPackKey: isInviteFragment ? 'Teagram.Invite.Retry' : 'Error.AnError'}));
+      .catch((error) => {
+        this.log.error('loading fragment link handler failed', error);
+        toastNew({langPackKey: isInviteFragment ? 'Teagram.Invite.Retry' : 'Error.AnError'});
+      });
       return;
     }
 

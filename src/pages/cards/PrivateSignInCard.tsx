@@ -27,6 +27,7 @@ import type {MTAppConfig} from '@/appConfig';
 import {createCurrentGuestAccountLifecycle} from '@lib/guestAccountLifecycle';
 import type {GuestAccountLifecycleResult, GuestAccountManagers} from '@lib/guestAccountLifecycle';
 import {i18n} from '@lib/langPack';
+import {logger} from '@lib/logger';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {clearAutoGuestResetNotice, hasAutoGuestAttempted, hasAutoGuestResetNotice, markAutoGuestAttempted, markAutoGuestResetDetected} from '@lib/autoGuest';
 
@@ -58,6 +59,7 @@ import styles from '@/pages/authFlow.module.scss';
 if(import.meta.hot) import.meta.hot.accept();
 
 type Spec = Extract<CardSpec, {name: 'signIn'}>;
+const log = logger('PrivateSignInCard');
 type PrivateUsernameUiError =
   | 'credentials'
   | 'network'
@@ -498,8 +500,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
     const serverInput = document.querySelector<HTMLInputElement>('#server-address');
     if(!serverInput?.value.trim()) return;
-    if(v1InviteSecretFromLink()) {
-      restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecretFromLink());
+    const v1InviteSecret = v1InviteSecretFromLink();
+    if(v1InviteSecret) {
+      restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
       toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
       return;
     }
@@ -587,7 +590,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         mode: registrationMode(),
         displayName: displayNameField.value,
         password: passwordInput.value,
-        inviteSecret: inviteSecretField.value,
+        inviteSecret: parsePrivateUsernameInviteSecret(inviteSecretField.value),
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
       } : undefined;
@@ -651,19 +654,22 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           showError('passwordSetupNetwork');
           break;
         case 'password':
-          if(v1InviteSecretFromLink()) restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecretFromLink());
+          const v1InviteSecret = v1InviteSecretFromLink();
+          if(v1InviteSecret) restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
           markPrivateUsernameLogin();
           navigate({name: 'password'});
           break;
         case 'authorized':
           await managers.apiManager.setUser(result.user, isCreatingAccount);
           await toIm();
-          if(!isCreatingAccount && v1InviteSecretFromLink()) {
+          const authorizedInviteSecret = v1InviteSecretFromLink();
+          if(!isCreatingAccount && authorizedInviteSecret) {
             try {
               const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
-              await handleSignedInInviteLink(v1InviteSecretFromLink(), 'v1');
-            } catch{
-              toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecretFromLink()) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+              await handleSignedInInviteLink(authorizedInviteSecret, 'v1');
+            } catch(error) {
+              log.error('resuming v1 invite after private sign-in failed', error);
+              toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
             }
           }
           break;

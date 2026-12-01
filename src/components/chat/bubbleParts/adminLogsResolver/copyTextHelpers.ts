@@ -13,6 +13,7 @@ import {resolveAdminRightFlagI18n} from '@components/sidebarRight/tabs/adminRece
 import {participantRightsMap} from '@components/sidebarRight/tabs/adminRecentActions/participantRightsMap';
 import {diffFlags} from '@components/sidebarRight/tabs/adminRecentActions/utils';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
+import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
 
 
 type ApiManagerProxyType = typeof apiManagerProxy;
@@ -163,6 +164,27 @@ export async function createMultiLineCopyText(
   const dateText = getDateTextForCopy(timestamp);
   const peerTitle = await getPeerTitle({peerId, plainText: true});
   const lines = buildLines(peerTitle, dateText);
+  return {text: lines.join('\n')};
+}
+
+export async function createUsernameChangeCopyText(
+  timestamp: number,
+  peerId: PeerId,
+  formatText: (peerTitle: string) => string,
+  newUsername: string | undefined,
+  previousUsername: string | undefined,
+  formatPreviousLabel: () => string
+): Promise<CopyTextResult> {
+  const {getPeerTitle} = useHotReloadGuard();
+  const dateText = getDateTextForCopy(timestamp);
+  const peerTitle = await getPeerTitle({peerId, plainText: true});
+  const [newLink, previousLink] = await Promise.all([
+    newUsername ? buildFragmentLinkURL({type: 1, username: newUsername}) : undefined,
+    previousUsername ? buildFragmentLinkURL({type: 1, username: previousUsername}) : undefined
+  ]);
+  const lines = [`${formatText(peerTitle)} [${dateText}]`];
+  if(newLink) lines.push(newLink);
+  if(previousLink) lines.push(`${formatPreviousLabel()}: ${previousLink}`);
   return {text: lines.join('\n')};
 }
 

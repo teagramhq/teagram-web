@@ -3,10 +3,11 @@ import {
   capturePrivateUsernameInviteAccountHandoff,
   preparePrivateUsernameInviteAccountHandoff
 } from '@helpers/privateUsernameInviteHandoff';
-import {decodeFragmentLink, toHex} from '@/lib/fragmentLink';
+import {decodeFragmentLink, decodeV1InviteSecret, toHex} from '@/lib/fragmentLink';
 
 const SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 const INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+const INVITE_SECRET = decodeV1InviteSecret(INVITE_FRAGMENT)!;
 const ORIGIN = window.location.origin;
 
 function message(data: unknown, origin: string, source: object) {
@@ -41,7 +42,7 @@ describe('v1 invite account handoff', () => {
       return child;
     }));
 
-    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET);
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET);
     expect(handoff).toBeDefined();
     const accountUrl = new URL('/?account=2', ORIGIN);
     const transfer = handoff!.transferTo(accountUrl);
@@ -107,7 +108,7 @@ describe('v1 invite account handoff', () => {
       throw new Error('popup blocked');
     }));
 
-    expect(preparePrivateUsernameInviteAccountHandoff(SECRET)).toBeUndefined();
+    expect(preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET)).toBeUndefined();
   });
 
   it('cancels the handoff when opening the account URL throws', async() => {
@@ -116,7 +117,7 @@ describe('v1 invite account handoff', () => {
     child.close = vi.fn();
     vi.stubGlobal('open', vi.fn(() => child));
 
-    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET);
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET);
     expect(handoff).toBeDefined();
     await expect(handoff!.transferTo(new URL('/?account=2', ORIGIN))).resolves.toBe(false);
     expect(child.close).toHaveBeenCalledOnce();

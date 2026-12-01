@@ -6,6 +6,7 @@ import {getTurnstileSiteKey, invokeSignUpWithTurnstile, invokeTurnstileProtected
 import type {RequestTurnstileChallenge, TurnstileAction} from '@/pages/turnstileSignup';
 import {isUsernameValid} from '@lib/richTextProcessor/validators';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
+import type {InviteSecret} from '@lib/fragmentLink';
 
 export {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginState';
 export {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
@@ -32,7 +33,7 @@ export type PrivateUsernameRegistration = {
   mode: PrivateUsernameRegistrationMode,
   displayName: string,
   password: string,
-  inviteSecret?: string,
+  inviteSecret?: InviteSecret,
   updatePasswordSettings: (password: string) => Promise<unknown>,
   requestTermsAcceptance?: (terms: HelpTermsOfService) => Promise<boolean>,
   onAuthorization?: (user: User, isNewAccount: boolean) => Promise<void>,
@@ -41,9 +42,11 @@ export type PrivateUsernameRegistration = {
 
 export type PrivateUsernameRegistrationError = 'usernameTaken' | 'invalidUsername' | 'invalidDisplayName' | 'invalidInvite' | 'registrationClosed' | 'error';
 
+type PrivateAuthSignIn = Omit<AuthSignIn, 'phone_code'> & {phone_code: InviteSecret | ''};
+
 type InvokeAuthApi = (
   method: 'auth.sendCode' | 'auth.signIn' | 'auth.checkPassword' | 'auth.signUp' | 'invokeWithReCaptcha',
-  params: AuthSendCode | AuthSignIn | AuthCheckPassword | AuthSignUp | InvokeWithReCaptcha,
+  params: AuthSendCode | PrivateAuthSignIn | AuthCheckPassword | AuthSignUp | InvokeWithReCaptcha,
   options?: {ignoreErrors?: true, authKeyRecovery?: true}
 ) => Promise<unknown>;
 

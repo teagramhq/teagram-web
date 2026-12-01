@@ -13,6 +13,7 @@ import replaceContent from '@helpers/dom/replaceContent';
 import mediaSizes from '@helpers/mediaSizes';
 import {AccountPassword} from '@layer';
 import {LangPackKey, i18n} from '@lib/langPack';
+import {logger} from '@lib/logger';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 
 import AuthCard from '@/pages/AuthCard';
@@ -33,6 +34,7 @@ if(import.meta.hot) import.meta.hot.accept();
 type Spec = Extract<CardSpec, {name: 'password'}>;
 
 const TEST = false;
+const log = logger('PrivatePasswordCard');
 
 /**
  * Card variant of `pagePassword`. Single password input over a `PasswordMonkey`
@@ -148,7 +150,8 @@ export default function PasswordCard(_props: {spec: Spec}) {
             try {
               const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
               await handleSignedInInviteLink(v1InviteSecret, 'v1');
-            } catch{
+            } catch(error) {
+              log.error('resuming v1 invite after password authorization failed', error);
               toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
             }
           }
