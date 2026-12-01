@@ -528,6 +528,15 @@ test('only pull requests build and require a base comparison', () => {
   assert.match(workflow, /PERF_REQUIRE_BASE: \$\{\{ github\.event_name == 'pull_request' \}\}/);
 });
 
+test('the startup bytes allowance is read from the head file and the base commit only', () => {
+  const summary = readFileSync(new URL('./write-summary.mjs', import.meta.url), 'utf8');
+  assert.match(workflow, /id: summary[\s\S]*?PERF_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}[\s\S]*?run: node scripts\/performance\/write-summary\.mjs/);
+  assert.match(summary, /git['"], \['show', `\$\{process\.env\.PERF_BASE_SHA\}:\$\{startupAllowancePath\}`\]/);
+  assert.match(summary, /grantedStartupBytesAllowance\(headEntries, baseEntries\)/);
+  assert.match(summary, /startupBytesAllowance: readStartupBytesAllowance\(\)/);
+  assert.match(summary, /if\(!report\.requireBase \|\| !process\.env\.PERF_BASE_SHA\) return 0/);
+});
+
 test('same-head retries re-upload each attempt evidence as downloadable artifacts', () => {
   assert.match(workflow, /name: Restore same-head A\/A evidence[\s\S]*?path: \.performance-aa-evidence[\s\S]*?restore-keys:[\s\S]*?teagram-web-performance-aa-\$\{\{ github\.sha \}\}-/);
   assert.match(workflow, /name: Preserve same-head A\/A evidence[\s\S]*?copy_evidence report\.json[\s\S]*?copy_evidence server-rpc-1x\.jsonl[\s\S]*?copy_evidence server-rpc-100x\.jsonl[\s\S]*?manifest\.json/);

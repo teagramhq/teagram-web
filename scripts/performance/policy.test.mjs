@@ -10,7 +10,9 @@ import {
   PERFORMANCE_MEASUREMENT_VERSION,
   PERFORMANCE_REPEATS,
   SCENARIOS,
-  scenarioBundleBytes
+  grantedStartupBytesAllowance,
+  scenarioBundleBytes,
+  STARTUP_BYTES_ALLOWANCE_MAX
 } from './policy.mjs';
 
 const SCALES = ['1x', '100x'];
@@ -461,6 +463,46 @@ test('startup deterministic request, RPC, and bundle checks remain blocking', ()
   for(const field of ['requests', 'rpcCallCount', 'bundle']) {
     assert.ok(result.blockingFailures.some((failure) => failure.includes(`1x coldChatList:`) && failure.includes(field)));
   }
+});
+
+const ALLOWANCE = {bytes: 1_200, reason: 'startup cost of a feature', issue: 'MAIN-4542'};
+
+test('a granted startup allowance covers chat-list bundle bytes only', () => {
+  const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
+  const grown = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 101_200}}});
+  const overAllowance = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 101_201}}});
+  const moreRequests = scaleVariants({'1x': {coldChatList: {requests: 13, rpcCallCount: 0, bundleBytes: 101_200}}});
+  const moreRpc = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 1, bundleBytes: 101_200}}});
+  const withAllowance = (head) => evaluatePerformance({...report({base, head}), startupBytesAllowance: ALLOWANCE.bytes});
+  const startupFailures = (result, field) => result.blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes(field));
+
+  assert.equal(startupFailures(evaluatePerformance(report({base, head: grown})), 'bundleBytes').length, 1);
+  assert.equal(startupFailures(withAllowance(grown), 'bundleBytes').length, 0);
+  assert.ok(withAllowance(grown).reportOnlyFailures.some((finding) => finding.includes('within the 1200 B startup allowance')));
+  assert.equal(startupFailures(withAllowance(overAllowance), 'bundleBytes').length, 1);
+  assert.equal(startupFailures(withAllowance(moreRequests), 'requests').length, 1);
+  assert.equal(startupFailures(withAllowance(moreRpc), 'rpcCallCount').length, 1);
+});
+
+test('the startup allowance is capped and only counts entries the base commit lacks', () => {
+  assert.equal(grantedStartupBytesAllowance([ALLOWANCE], undefined), 1_200);
+  assert.equal(grantedStartupBytesAllowance([ALLOWANCE], []), 1_200);
+  assert.equal(grantedStartupBytesAllowance([ALLOWANCE], [ALLOWANCE]), 0, 'a merged entry grants nothing to later PRs');
+  assert.equal(grantedStartupBytesAllowance([ALLOWANCE, {...ALLOWANCE, bytes: 300, reason: 'second'}], [ALLOWANCE]), 300);
+  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: STARTUP_BYTES_ALLOWANCE_MAX + 1}], []), 0, 'an entry above the cap grants nothing');
+  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: 1_000}, {...ALLOWANCE, bytes: 600, reason: 'other'}], []), 0, 'the cap applies to the sum');
+  for(const invalid of [{bytes: 0, reason: 'x', issue: 'MAIN-1'}, {bytes: 1.5, reason: 'x', issue: 'MAIN-1'}, {bytes: 5, reason: ' ', issue: 'MAIN-1'}, {bytes: 5, reason: 'x', issue: 'bug'}, null]) {
+    assert.equal(grantedStartupBytesAllowance([invalid], []), 0);
+  }
+  assert.equal(grantedStartupBytesAllowance('not a list', []), 0);
+});
+
+test('the evaluation ignores an allowance above the cap', () => {
+  const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
+  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 102_000}}});
+  const result = evaluatePerformance({...report({base, head}), startupBytesAllowance: 5_000});
+
+  assert.ok(result.blockingFailures.some((failure) => failure.startsWith('1x coldChatList:') && failure.includes('bundleBytes increased')));
 });
 
 test('contacts bundle counts are stable and keep the existing greater-than-two-percent rule', () => {
