@@ -165,7 +165,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   const failedInviteURL = new URL(createdLink);
   failedInviteURL.searchParams.set('fail-invite-lookup', '1');
   await page.goto(failedInviteURL.toString(), {waitUntil: 'domcontentloaded'});
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-registration-add-failed');
 
@@ -187,7 +187,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   await expect(page.getByText('This invite link creates a new account on', {exact: false})).toBeVisible({timeout: 30_000});
   await page.evaluate(() => (window as any).__failAccountSwitchForTest = true);
   await page.getByRole('button', {name: 'Add account'}).click();
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('teagram-invite-secret'))).toBe(inviteSecret);
