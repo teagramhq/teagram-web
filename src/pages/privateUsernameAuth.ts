@@ -5,11 +5,11 @@ import {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginStat
 import {getTurnstileSiteKey, invokeSignUpWithTurnstile, invokeTurnstileProtected} from '@/pages/turnstileSignup';
 import type {RequestTurnstileChallenge, TurnstileAction} from '@/pages/turnstileSignup';
 import {isUsernameValid} from '@lib/richTextProcessor/validators';
-import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
+import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 import type {InviteSecret} from '@lib/fragmentLink';
 
 export {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginState';
-export {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
+export {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 export type PrivateUsernameAuthResult =
   | {kind: 'invalidInput'}

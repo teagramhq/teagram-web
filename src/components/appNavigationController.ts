@@ -89,16 +89,7 @@ export class AppNavigationController {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
     const destinationURL = new URL(event.destination.url);
-    const currentEntry = typeof navigation === 'undefined' ? undefined : navigation.currentEntry;
-    const currentEntryURL = currentEntry?.url ? new URL(currentEntry.url) : undefined;
-    log({
-      type: event.navigationType,
-      sameDocument: event.destination.sameDocument,
-      destinationIndex: event.destination.index,
-      currentEntryIndex: currentEntry?.index,
-      destinationHasFragment: !!destinationURL.hash,
-      currentEntryHasFragment: !!currentEntryURL?.hash
-    });
+    log({type: event.navigationType, sameDocument: event.destination.sameDocument, hasFragment: !!destinationURL.hash});
 
     if(destinationURL.hash.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({

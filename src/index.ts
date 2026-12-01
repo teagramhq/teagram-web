@@ -24,7 +24,6 @@ import toggleAttributePolyfill from '@helpers/dom/toggleAttributePolyfill';
 import rootScope from '@lib/rootScope';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import I18n, {checkLangPackForUpdates, i18n, LangPackKey} from '@lib/langPack';
-import {logger} from '@lib/logger';
 import '@helpers/peerIdPolyfill';
 import '@lib/polyfill';
 import '@lib/debug/mountLogExport'; // main-thread-only: wires window.downloadLogs / collectLogs
@@ -406,7 +405,6 @@ function onInstanceDeactivated(reason: InstanceDeactivateReason) {
 };
 
 const TIME_LABEL = 'Elapsed time since unlocked';
-const log = logger('index');
 
 function setDocumentLangPackProperties(langPack: LangPackDifference.langPackDifference) {
   if(langPack.lang_code === 'ar' || langPack.lang_code === 'fa' && IS_BETA && false) {
@@ -792,16 +790,14 @@ const onDocumentReady = async() => {
       const isDefaultServer = getRuntimeServerId() === 'default';
       void loadFragmentLinks(v1InviteFragment, isDefaultServer)
       .then((fragmentLinks) => fragmentLinks?.handleCapturedSignedInInviteLinks(v1InviteFragment))
-      .catch((error) => {
-        log.error('handling captured private username invite failed', error);
+      .catch(() => {
         restorePrivateUsernameV1InviteFragment(v1InviteFragment);
         toastNew({langPackKey: 'Teagram.Invite.Retry'});
       });
     } else {
       void loadFragmentLinks()
       .then(({handleCapturedSignedInInviteLinks}) => handleCapturedSignedInInviteLinks())
-      .catch((error) => {
-        log.error('loading private username invite flow failed', error);
+      .catch(() => {
         toastNew({langPackKey: 'Teagram.Invite.Retry'});
       });
     }

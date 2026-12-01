@@ -27,7 +27,8 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {loadFragmentLinks, loadV1InviteSecret} from '@helpers/loadFragmentLinks';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 describe('fragment opener loading', () => {
   beforeEach(() => {
@@ -45,7 +46,7 @@ describe('fragment opener loading', () => {
 
     try {
       await expect(loadFragmentLinks(fragment, true)).resolves.toBeUndefined();
-      await expect(loadV1InviteSecret(fragment)).resolves.toBeUndefined();
+      await expect(parsePrivateUsernameInviteSecret(fragment)).resolves.toBeUndefined();
 
       expect(mocks.decoderLoaded).not.toHaveBeenCalled();
       expect(mocks.decodedSecret).not.toHaveBeenCalled();
@@ -85,7 +86,7 @@ describe('fragment opener loading', () => {
   });
 
   it('decodes an invite secret without loading the chat opener', async() => {
-    await expect(loadV1InviteSecret('#~QQHDpNc')).resolves.toBe('a'.repeat(64));
+    await expect(parsePrivateUsernameInviteSecret('#~QQHDpNc')).resolves.toBe('a'.repeat(64));
 
     expect(mocks.decodedSecret).toHaveBeenCalledOnce();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();

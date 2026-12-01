@@ -160,11 +160,11 @@ import appNavigationController from '@components/appNavigationController';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   capturePrivateUsernameInviteSecretFromFragment,
-  parsePrivateUsernameInviteSecret,
   restorePrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
+import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 import {decodeV1InviteSecret, resolvePrivateUsernameV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
 
 // Mirrors the page start: the fragment is stashed on load, then decoded before the card mounts.

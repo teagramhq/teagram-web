@@ -1,7 +1,7 @@
 [
   {
-    "bytes": 1400,
-    "reason": "v1 fragment links: capture before any module, same-document navigation handling and the sign-in invite listener stay on the chat-list path; the rest of the link code loads on demand",
+    "bytes": 1500,
+    "reason": "v1 fragment links: invite capture before any module, same-document navigation handling, the sign-in invite listener and log redaction of the invite code stay on the chat-list path; the rest of the link code loads on demand",
     "issue": "MAIN-4542"
   }
 ]
