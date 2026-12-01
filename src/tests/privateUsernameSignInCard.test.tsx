@@ -160,6 +160,7 @@ import appNavigationController from '@components/appNavigationController';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   capturePrivateUsernameInviteSecretFromFragment,
+  restorePrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
@@ -945,6 +946,24 @@ describe('private username sign-in card', () => {
     expect(mocks.setUser).toHaveBeenCalledWith({_ : 'user', id: 42, first_name: 'Alice'}, false);
     expect(mocks.toIm).toHaveBeenCalledOnce();
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('keeps a handed-off v1 invite out of session storage during server selection', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    expect(restorePrivateUsernameV1InviteFragment(fragment)).toBe(true);
+    const selectServer = vi.fn(async() => {});
+    setServerSelectionAction(createSelectionAction(selectServer, {phase: 'selecting', host: 'second-server.example'}));
+
+    mount();
+
+    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
+    createAccount.click();
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.RetryUnavailable'}));
+
+    expect(selectServer).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    expect(takePrivateUsernameV1InviteSecretFromFragment()).toBe(secret);
   });
 
   it('preserves a v1 invite when private sign-in requires a password', async() => {

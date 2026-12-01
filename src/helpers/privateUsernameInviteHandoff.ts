@@ -1,3 +1,5 @@
+import {decodeFragmentLink, encodeFragmentLink, fromHex} from '@/lib/fragmentLink';
+
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
 const TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -6,7 +8,7 @@ const TRANSFER_TIMEOUT_MS = 15_000;
 type InviteHandoffMessage = {
   type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received',
   transferId: string,
-  secret?: string
+  fragment?: string
 };
 
 export type PrivateUsernameInviteAccountHandoff = {
@@ -24,7 +26,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
   const transferName = `${TRANSFER_NAME_PREFIX}${transferId}`;
   const targetOrigin = sourceWindow.location.origin;
   let targetWindow: WindowProxy | null = null;
-  let secret: string | undefined = inviteSecret.toLowerCase();
+  let fragment: string | undefined = encodeFragmentLink({type: 5, secret: fromHex(inviteSecret.toLowerCase())});
   let secretSent = false;
   let completed = false;
   let timeoutId: number | undefined;
@@ -38,17 +40,17 @@ export function preparePrivateUsernameInviteAccountHandoff(
     completed = true;
     sourceWindow.removeEventListener('message', onMessage);
     if(timeoutId !== undefined) sourceWindow.clearTimeout(timeoutId);
-    secret = undefined;
+    fragment = undefined;
     resolveTransfer(transferred);
   };
 
   const onMessage = (event: MessageEvent<InviteHandoffMessage>) => {
     if(event.origin !== targetOrigin || event.source !== targetWindow || event.data?.transferId !== transferId) return;
 
-    if(event.data.type === 'invite-secret-ready' && !secretSent && secret) {
+    if(event.data.type === 'invite-secret-ready' && !secretSent && fragment) {
       try {
-        targetWindow.postMessage({type: 'invite-secret', transferId, secret} satisfies InviteHandoffMessage, targetOrigin);
-        secret = undefined;
+        targetWindow.postMessage({type: 'invite-secret', transferId, fragment} satisfies InviteHandoffMessage, targetOrigin);
+        fragment = undefined;
         secretSent = true;
       } catch{
         finish(false);
@@ -99,7 +101,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
 }
 
 export function capturePrivateUsernameInviteAccountHandoff(
-  receiveSecret: (secret: string) => void,
+  receiveFragment: (fragment: string) => void,
   targetWindow: Window = window
 ) {
   const transferName = targetWindow.name;
@@ -123,19 +125,26 @@ export function capturePrivateUsernameInviteAccountHandoff(
   };
 
   const onMessage = (event: MessageEvent<InviteHandoffMessage>) => {
-    const secret = event.data?.secret;
+    const fragment = event.data?.fragment;
     if(
       event.origin !== targetOrigin ||
       event.source !== opener ||
       event.data?.type !== 'invite-secret' ||
       event.data.transferId !== transferId ||
-      !secret ||
-      !INVITE_SECRET_PATTERN.test(secret)
+      !fragment
     ) return;
+
+    let invite;
+    try {
+      invite = decodeFragmentLink(fragment);
+    } catch{
+      return;
+    }
+    if(invite.type !== 5) return;
 
     targetWindow.removeEventListener('message', onMessage);
     targetWindow.clearTimeout(timeoutId);
-    receiveSecret(secret.toLowerCase());
+    receiveFragment(fragment);
     try {
       opener.postMessage({type: 'invite-secret-received', transferId} satisfies InviteHandoffMessage, targetOrigin);
     } finally {

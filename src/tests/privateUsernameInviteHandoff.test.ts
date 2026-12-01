@@ -3,8 +3,10 @@ import {
   capturePrivateUsernameInviteAccountHandoff,
   preparePrivateUsernameInviteAccountHandoff
 } from '@helpers/privateUsernameInviteHandoff';
+import {decodeFragmentLink, toHex} from '@/lib/fragmentLink';
 
 const SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+const INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const ORIGIN = window.location.origin;
 
 function message(data: unknown, origin: string, source: object) {
@@ -44,14 +46,20 @@ describe('v1 invite account handoff', () => {
     const accountUrl = new URL('/?account=2', ORIGIN);
     const transfer = handoff!.transferTo(accountUrl);
     const captured: string[] = [];
-    const receive = capturePrivateUsernameInviteAccountHandoff((secret) => captured.push(secret), child as any);
+    const receive = capturePrivateUsernameInviteAccountHandoff((fragment) => captured.push(fragment), child as any);
 
     expect(child.location.replace).toHaveBeenCalledWith(accountUrl.href);
     await expect(transfer).resolves.toBe(true);
     await expect(receive).resolves.toBe(true);
     expect(child.postMessage).toHaveBeenCalledTimes(1);
-    expect(child.postMessage).toHaveBeenCalledWith(expect.objectContaining({secret: SECRET}), ORIGIN);
-    expect(captured).toEqual([SECRET]);
+    const transferMessage = child.postMessage.mock.calls[0][0];
+    expect(transferMessage).toEqual(expect.objectContaining({fragment: INVITE_FRAGMENT}));
+    expect(transferMessage).not.toHaveProperty('secret');
+    const invite = decodeFragmentLink(captured[0]);
+    expect(invite.type).toBe(5);
+    if(invite.type !== 5) throw new Error('Expected a v1 sign-up invite');
+    expect(toHex(invite.secret)).toBe(SECRET);
+    expect(captured).toEqual([INVITE_FRAGMENT]);
     expect(accountUrl.hash).toBe('');
     expect(accountUrl.searchParams.has('invite')).toBe(false);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
@@ -69,14 +77,14 @@ describe('v1 invite account handoff', () => {
     const received = vi.fn();
     const capture = capturePrivateUsernameInviteAccountHandoff(received, child);
 
-    child.dispatchEvent(message({type: 'invite-secret', transferId, secret: SECRET}, 'https://evil.example', opener));
-    child.dispatchEvent(message({type: 'invite-secret', transferId, secret: SECRET}, ORIGIN, {}));
+    child.dispatchEvent(message({type: 'invite-secret', transferId, fragment: INVITE_FRAGMENT}, 'https://evil.example', opener));
+    child.dispatchEvent(message({type: 'invite-secret', transferId, fragment: INVITE_FRAGMENT}, ORIGIN, {}));
     expect(received).not.toHaveBeenCalled();
 
-    child.dispatchEvent(message({type: 'invite-secret', transferId, secret: SECRET}, ORIGIN, opener));
+    child.dispatchEvent(message({type: 'invite-secret', transferId, fragment: INVITE_FRAGMENT}, ORIGIN, opener));
 
     await expect(capture).resolves.toBe(true);
-    expect(received).toHaveBeenCalledExactlyOnceWith(SECRET);
+    expect(received).toHaveBeenCalledExactlyOnceWith(INVITE_FRAGMENT);
     expect(opener.postMessage).toHaveBeenCalledWith(expect.objectContaining({type: 'invite-secret-received'}), ORIGIN);
     expect(child.name).toBe('');
   });

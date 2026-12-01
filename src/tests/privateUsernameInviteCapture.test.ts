@@ -1,5 +1,8 @@
 import {expect, test, vi} from 'vitest';
 
+const HANDOFF_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+const HANDOFF_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+
 test('captures a v1 invite before starting the app bootstrap', async() => {
   const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', `/?keep=1${fragment}`);
@@ -29,14 +32,14 @@ test('holds app startup until the new-account invite handoff is captured', async
   window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
   vi.resetModules();
 
-  let receiveSecret: ((secret: string) => void) | undefined;
+  let receiveFragment: ((fragment: string) => void) | undefined;
   let finishHandoff: ((received: boolean) => void) | undefined;
   const handoff = new Promise<boolean>((resolve) => {
     finishHandoff = resolve;
   });
   vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
-    capturePrivateUsernameInviteAccountHandoff: (receive: (secret: string) => void) => {
-      receiveSecret = receive;
+    capturePrivateUsernameInviteAccountHandoff: (receive: (fragment: string) => void) => {
+      receiveFragment = receive;
       return handoff;
     }
   }));
@@ -46,13 +49,23 @@ test('holds app startup until the new-account invite handoff is captured', async
   const captureBootstrap = await import('@/captureBootstrap');
   expect(startBootstrap).not.toHaveBeenCalled();
 
-  await vi.waitFor(() => expect(receiveSecret).toBeDefined());
-  receiveSecret!('c'.repeat(64));
+  await vi.waitFor(() => expect(receiveFragment).toBeDefined());
+  receiveFragment!(HANDOFF_FRAGMENT);
   finishHandoff!(true);
   await captureBootstrap.bootstrapReady;
 
   expect(startBootstrap).toHaveBeenCalledOnce();
   expect(window.location.hash).toBe('');
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  expect(capture.getCapturedPrivateUsernameInvite()).toBe(HANDOFF_FRAGMENT);
+
+  const invite = await import('@/pages/privateUsernameInvite');
+  expect(invite.takePrivateUsernameV1InviteFragment()).toBe(HANDOFF_FRAGMENT);
+  expect(invite.takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+  const fragmentLink = await import('@/lib/fragmentLink');
+  fragmentLink.resolvePrivateUsernameV1InviteSecret(HANDOFF_FRAGMENT);
+  expect(fragmentLink.takePrivateUsernameV1InviteSecretFromFragment()).toBe(HANDOFF_SECRET);
+  expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
 
   window.name = '';
   vi.doUnmock('@/bootstrap');

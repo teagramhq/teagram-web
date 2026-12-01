@@ -22,8 +22,8 @@ if(hasInviteFragment) {
 const privateInviteHandoffPending = window.name.startsWith(HANDOFF_NAME_PREFIX);
 const privateInviteHandoff = privateInviteHandoffPending ?
   import('@helpers/privateUsernameInviteHandoff')
-  .then(({capturePrivateUsernameInviteAccountHandoff}) => capturePrivateUsernameInviteAccountHandoff((secret) => {
-    capturedInviteFragment = `#${secret}`;
+  .then(({capturePrivateUsernameInviteAccountHandoff}) => capturePrivateUsernameInviteAccountHandoff((fragment) => {
+    capturedInviteFragment = fragment;
     (window as any).__teagramPrivateUsernameInvitePending = true;
   }))
   .catch(() => false) :

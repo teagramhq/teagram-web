@@ -1,7 +1,7 @@
-import {execFileSync} from 'node:child_process';
 import {mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
-import {evaluatePairedDifferences, evaluatePerformance, grantedStartupBytesAllowance, formatPerformanceTable, formatPerformanceTraceTable, PAIRED_CONFIDENCE_LEVEL, PERFORMANCE_REPEATS, TIMING_MINIMUM_EFFECTS} from './policy.mjs';
+import {evaluatePairedDifferences, evaluatePerformance, formatPerformanceTable, formatPerformanceTraceTable, PAIRED_CONFIDENCE_LEVEL, PERFORMANCE_REPEATS, TIMING_MINIMUM_EFFECTS} from './policy.mjs';
+import {readStartupBytesAllowance as readVerifiedStartupBytesAllowance} from './startup-bytes-allowance.mjs';
 import {clientRpcIntervalUnionMs, hasFixtureHistoryCall, SERVER_RPC_TRACE_CLOCK_TOLERANCE_MS, serverRpcIntervalUnionMs, serverRpcRecordMatchesClientCall, serverRpcRecordMatchesClientCalls, serverRpcRecordsCoverClientCalls, serverRpcTraceExpectation} from './server-rpc-trace.mjs';
 import {hasValidGlobalSearchStages} from './global-search-measurement.mjs';
 
@@ -512,23 +512,12 @@ if(process.env.PERF_RECORDER_REPLAY_OUTCOME && process.env.PERF_RECORDER_REPLAY_
 validateGlobalSearchSamples(report, failures);
 const startupAllowancePath = '.github/perf-startup-allowances.json';
 function readStartupBytesAllowance() {
-  if(!report.requireBase || !process.env.PERF_BASE_SHA) return 0;
-  const parse = (text) => {
-    try {
-      return JSON.parse(text);
-    } catch{
-      return [];
-    }
-  };
-  let headEntries = [];
-  try {
-    headEntries = parse(readFileSync(resolve(startupAllowancePath), 'utf8'));
-  } catch{}
-  let baseEntries = [];
-  try {
-    baseEntries = parse(execFileSync('git', ['show', `${process.env.PERF_BASE_SHA}:${startupAllowancePath}`], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}));
-  } catch{}
-  return grantedStartupBytesAllowance(headEntries, baseEntries);
+  return readVerifiedStartupBytesAllowance({
+    reportRequiresBase: report.requireBase,
+    baseSha: process.env.PERF_BASE_SHA,
+    filePath: resolve(startupAllowancePath),
+    gitPath: startupAllowancePath
+  }, failures);
 }
 const evaluation = evaluatePerformance({...policyReportWithMasterRepeatCount(report), startupBytesAllowance: readStartupBytesAllowance()}, history);
 failures.push(...evaluation.blockingFailures);
