@@ -39,6 +39,7 @@ import PopupStarGiftInfo from '@components/popups/starGiftInfo';
 import noop from '@helpers/noop';
 import {logger} from '@lib/logger';
 import appSidebarRight from '@components/sidebarRight';
+import {openStoryAlbumTab, prepareSharedMediaTabForSearch} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
 import pause from '@helpers/schedulers/pause';
 import namedPromises from '@helpers/namedPromises';
 import {openInstantViewInAppBrowser} from '@components/browser';
@@ -1571,9 +1572,12 @@ export class InternalLinkProcessor {
       await appImManager.setInnerPeer({peerId});
       await pause(500);
     }
-    appSidebarRight.toggleSidebar(true, true);
-    appSidebarRight.sharedMediaTab.setSearchTab('gifts');
-    appSidebarRight.sharedMediaTab.searchSuper.stargiftsActions?.setFilters({chosenCollection: Number(link.id)});
+    await prepareSharedMediaTabForSearch(
+      () => appSidebarRight.toggleSidebar(true, true),
+      appSidebarRight.sharedMediaTab,
+      'gifts',
+      (searchSuper) => searchSuper.stargiftsActions?.setFilters({chosenCollection: Number(link.id)})
+    );
   };
 
   public processStoryAlbumLink = async(link: InternalLink.InternalLinkStoryAlbum) => {
@@ -1595,9 +1599,11 @@ export class InternalLinkProcessor {
         await appImManager.setInnerPeer({peerId});
         await pause(500);
       }
-      appSidebarRight.toggleSidebar(true, true);
-      appSidebarRight.sharedMediaTab.setSearchTab('stories');
-      appSidebarRight.sharedMediaTab.searchSuper.storiesSetAlbum(albumId);
+      await openStoryAlbumTab(
+        () => appSidebarRight.toggleSidebar(true, true),
+        appSidebarRight.sharedMediaTab,
+        albumId
+      );
     }
   };
 

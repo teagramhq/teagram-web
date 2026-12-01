@@ -35,6 +35,7 @@ import {
   getMediaTypeForProfileTab,
   getProfileTabForMediaType
 } from '@components/sharedMediaProfileTab';
+import {applyAfterProfilePreparation} from './sharedMediaTabHelpers';
 
 type SharedMediaHistoryStorage = Partial<{
   [type in SearchSuperType]: {mid: number, peerId: PeerId}[]
@@ -168,40 +169,37 @@ const SharedMedia: Component = () => {
     }
 
     tab.peerChanged = false;
-    const callbacks = await Promise.all([
+    const callbacks = await applyAfterProfilePreparation(Promise.all([
       cleanupHTML(),
       toggleEditBtn(true),
-      changeTitleKey(),
-      (() => {
-        !tab.noProfile && createRoot((dispose) => {
-          tab.middlewareHelper.onDestroy(dispose);
-          tab.scrollable.append(renderPeerProfile({
-            peerId: tab.peerId,
-            threadId: tab.threadId,
-            isDialog: true,
-            scrollable: tab.scrollable,
-            setCollapsedOn: tab.container,
-            searchSuperContainer: tab.searchSuper.container,
-            onPinnedGiftsChange: (gifts) => {
-              tab.searchSuper.setPinnedGifts(gifts);
-            }
-          }, HotReloadGuard));
-        });
+      changeTitleKey()
+    ]), () => {
+      !tab.noProfile && createRoot((dispose) => {
+        tab.middlewareHelper.onDestroy(dispose);
+        tab.scrollable.append(renderPeerProfile({
+          peerId: tab.peerId,
+          threadId: tab.threadId,
+          isDialog: true,
+          scrollable: tab.scrollable,
+          setCollapsedOn: tab.container,
+          searchSuperContainer: tab.searchSuper.container,
+          onPinnedGiftsChange: (gifts) => {
+            tab.searchSuper.setPinnedGifts(gifts);
+          }
+        }, HotReloadGuard));
+      });
 
-        // * keep same layout
-        if(tab.noProfile) {
-          tab.container.classList.add('profile-container');
+      // * keep same layout
+      if(tab.noProfile) {
+        tab.container.classList.add('profile-container');
 
-          const content = document.createElement('div');
-          content.classList.add('profile-content');
+        const content = document.createElement('div');
+        content.classList.add('profile-content');
 
-          tab.searchSuper.container.replaceWith(content);
-          content.append(tab.searchSuper.container);
-        }
-
-        return () => {};
-      })()
-    ]);
+        tab.searchSuper.container.replaceWith(content);
+        content.append(tab.searchSuper.container);
+      }
+    });
 
     return () => {
       callbacks.forEach((callback) => {

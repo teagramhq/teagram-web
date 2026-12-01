@@ -7491,12 +7491,12 @@ describe('real client group created', () => {
     </div>`;
   }
 
-  async function prepareBobGroupMemberPage({profileMarkup = groupProfileMarkup(), openProfile = true, activateMembers = true, reportErrorsOnMembersClick = false, interceptMembersClick = false} = {}) {
+  async function prepareBobGroupMemberPage({profileMarkup = groupProfileMarkup(), openProfile = true, activateMembers = true, activateMembersAfterTabVisibility = false, reportErrorsOnMembersClick = false, interceptMembersClick = false} = {}) {
     const page = await browser.newPage();
     await countClientErrors(page);
     await page.goto('data:text/html,');
     await page.setContent(`${bobMarkup()}<div id="column-right"><div class="sidebar-slider"></div></div>`);
-    await page.evaluate(({profileMarkup, openProfile, activateMembers, reportErrorsOnMembersClick, interceptMembersClick}: {profileMarkup: string, openProfile: boolean, activateMembers: boolean, reportErrorsOnMembersClick: boolean, interceptMembersClick: boolean}) => {
+    await page.evaluate(({profileMarkup, openProfile, activateMembers, activateMembersAfterTabVisibility, reportErrorsOnMembersClick, interceptMembersClick}: {profileMarkup: string, openProfile: boolean, activateMembers: boolean, activateMembersAfterTabVisibility: boolean, reportErrorsOnMembersClick: boolean, interceptMembersClick: boolean}) => {
       const group = document.querySelector('#column-center .chat .avatar[data-peer-id="-1000003"]')?.closest('.chat');
       group?.querySelector('.topbar .chat-info')?.addEventListener('click', () => {
         if(!openProfile) return;
@@ -7523,6 +7523,15 @@ describe('real client group created', () => {
           activeProfile.querySelectorAll('.search-super-tab-container').forEach((panel) => panel.classList.remove('active'));
           membersPanel?.classList.add('active');
         });
+        if(activateMembersAfterTabVisibility) {
+          setTimeout(() => {
+            membersMenu?.removeAttribute('style');
+            activeProfile.querySelectorAll('.search-super-tabs .menu-horizontal-div-item').forEach((tab) => tab.classList.remove('active'));
+            membersMenu?.classList.add('active');
+            activeProfile.querySelectorAll('.search-super-tab-container').forEach((panel) => panel.classList.remove('active'));
+            membersPanel?.classList.add('active');
+          }, 300);
+        }
         if(interceptMembersClick) {
           const interceptor = document.createElement('div');
           interceptor.className = 'member-tab-click-interceptor';
@@ -7531,7 +7540,7 @@ describe('real client group created', () => {
           document.body.append(interceptor);
         }
       });
-    }, {profileMarkup, openProfile, activateMembers, reportErrorsOnMembersClick, interceptMembersClick});
+    }, {profileMarkup, openProfile, activateMembers, activateMembersAfterTabVisibility, reportErrorsOnMembersClick, interceptMembersClick});
     const capturedScreenshots = {count: 0};
     const groupHeader = await openBobGroupChat(page, page.locator('#chatlist-container .chatlist-chat'), GROUP_NAME, screenshotDirectory, capturedScreenshots, 2_000);
     return {page, groupHeader, capturedScreenshots};
@@ -7638,6 +7647,25 @@ describe('real client group created', () => {
     try {
       await openBobGroupMembers(page, groupHeader, GROUP_NAME, '1000002', screenshotDirectory, capturedScreenshots, CONTRACT_WAIT_TIMEOUT_MS);
       expect(await page.evaluate(() => (window as any).memberTabClickCount)).toBe(0);
+      expect(capturedScreenshots.count).toBe(2);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('uses Members when its panel activates as the tab becomes visible', async() => {
+    const openBobGroupMembers = requireOpenBobGroupMembers();
+    const {page, groupHeader, capturedScreenshots} = await prepareBobGroupMemberPage({
+      profileMarkup: groupProfileMarkup({membersTabVisible: false}),
+      activateMembersAfterTabVisibility: true
+    });
+    try {
+      await openBobGroupMembers(page, groupHeader, GROUP_NAME, '1000002', screenshotDirectory, capturedScreenshots, CONTRACT_WAIT_TIMEOUT_MS);
+      expect(await page.evaluate(() => (window as any).memberTabClickCount)).toBe(0);
+      expect(await realClientBrowser.captureGroupMemberState()).toMatchObject({
+        activePanel: 'members',
+        membersTab: {panelActiveBefore: false, panelActiveAfter: true}
+      });
       expect(capturedScreenshots.count).toBe(2);
     } finally {
       await page.close();
