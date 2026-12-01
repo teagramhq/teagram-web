@@ -388,6 +388,29 @@ describe('sidebar search loading', () => {
     }
   );
 
+  it('silently leaves a link unopened when the user declines closing the current tab', async() => {
+    const history: unknown[] = [];
+    const tab = {
+      isPrepared: true,
+      slider: {
+        getHistory: () => history,
+        closeTabsUntilTab: vi.fn().mockResolvedValue(false)
+      },
+      open: vi.fn(),
+      setSearchTab: vi.fn(),
+      loadSidebarMedia: vi.fn(),
+      searchSuper: {storiesSetAlbum: vi.fn()}
+    } as unknown as AppSharedMediaTab;
+    history.push(tab, {});
+
+    await openStoryAlbumTab(async() => {}, tab, 42);
+
+    expect(tab.slider.closeTabsUntilTab).toHaveBeenCalledWith(tab);
+    expect(tab.open).not.toHaveBeenCalled();
+    expect(tab.setSearchTab).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
   it('retries shared-media initial loading after a failed profile request', async() => {
     vi.spyOn(SliderSuperTab.prototype, 'open').mockImplementation(async function(this: SliderSuperTab) {
       this.init = null;

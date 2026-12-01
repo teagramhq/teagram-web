@@ -32,11 +32,7 @@ export async function prepareSharedMediaTabForSearch(
   const history = slider?.getHistory?.();
   if(history?.includes(tab as AppSharedMediaTab)) {
     const selected = await slider.closeTabsUntilTab?.(tab as AppSharedMediaTab);
-    if(!selected) {
-      const {toastNew} = await import('@components/toast');
-      toastNew({langPackKey: 'Error.AnError'});
-      return;
-    }
+    if(!selected) return;
   }
 
   await tab.open();
