@@ -199,6 +199,7 @@ function InviteRow(props: {
   invite: Invite,
   isRevoking: boolean,
   canBeRedeemed: boolean,
+  isInvitesOff: boolean,
   onRevoke: () => void
 }) {
   const [now, setNow] = createSignal(tsNow(true));
@@ -256,7 +257,8 @@ function InviteRow(props: {
     const progress = Math.min(1, Math.max(0, (time - props.invite.created_at) / duration));
     const green = hexToRgb(customProperties.getProperty('green-color'));
     const danger = hexToRgb(customProperties.getProperty('danger-color'));
-    const hsla = rgbaToHsla(...mixColors(danger, green, progress));
+    const color = props.isInvitesOff ? mixColors(danger, green, progress) : mixColors(green, danger, progress);
+    const hsla = rgbaToHsla(...color);
     hsla.s = Math.max(55, hsla.s);
     ring.style.setProperty('--color', hslaToString(hsla));
     ring.style.strokeDasharray = `${147.65 * (1 - progress)}, 147.65`;
@@ -514,6 +516,7 @@ const InviteFriends = () => {
                 invite={invite}
                 isRevoking={revokingId() === String(invite.id)}
                 canBeRedeemed={!serverStatus()}
+                isInvitesOff={serverStatus() === 'off'}
                 onRevoke={() => void revokeInvite(invite)}
               />
             )}

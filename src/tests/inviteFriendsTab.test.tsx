@@ -157,7 +157,13 @@ describe('Invite friends tab', () => {
     expect(initialRing).not.toBe('');
     expect(initialColor).not.toBe('');
 
-    mocks.now = 1_500;
+    mocks.now = 1_250;
+    updateClock?.();
+    const enabledColor = ring.style.getPropertyValue('--color');
+    const initialHue = Number(initialColor.slice(5, initialColor.indexOf(',')));
+    const enabledHue = Number(enabledColor.slice(5, enabledColor.indexOf(',')));
+    expect(enabledHue).toBeGreaterThan(initialHue);
+
     mocks.setAppConfig('user_invites_enabled', false);
     updateClock?.();
 
