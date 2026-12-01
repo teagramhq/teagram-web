@@ -4,7 +4,6 @@ import {
   INVITE_SECRET_SESSION_KEY,
   V1_INVITE_PREFIX
 } from '@helpers/capturePrivateUsernameInvite';
-import {loadV1InviteSecret} from '@helpers/loadFragmentLinks';
 import type {InviteSecret} from '@lib/fragmentLink';
 
 let inviteSecretFromFragment: string | undefined;
@@ -25,6 +24,7 @@ export async function parsePrivateUsernameInviteSecret(value: string): Promise<I
   if(v1FragmentIndex !== -1) {
     try {
       const fragment = trimmed.slice(v1FragmentIndex);
+      const {loadV1InviteSecret} = await import('@helpers/loadFragmentLinks');
       return await loadV1InviteSecret(fragment);
     } catch{
       return;
