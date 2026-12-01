@@ -300,16 +300,6 @@ const InviteFriends = () => {
   const [revokingId, setRevokingId] = createSignal<string>();
   let cancelled = false;
   let createButton: HTMLElement;
-  let wasInviteEnabled = !!appConfig.user_invites_enabled;
-
-  createEffect(() => {
-    const isEnabled = !!appConfig.user_invites_enabled;
-    if(wasInviteEnabled && !isEnabled && !cancelled) {
-      tab.close();
-      toastNew({langPackKey: 'Teagram.Invite.Off'});
-    }
-    wasInviteEnabled = isEnabled;
-  });
 
   const left = () => Math.max(0, quota() - weeklyCount());
   const nextDate = () => {
@@ -453,11 +443,6 @@ const InviteFriends = () => {
   };
 
   onMount(() => {
-    if(!appConfig.user_invites_enabled) {
-      tab.close();
-      toastNew({langPackKey: 'Teagram.Invite.Off'});
-      return;
-    }
     void loadInvites();
   });
 
