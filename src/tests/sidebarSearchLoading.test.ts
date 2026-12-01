@@ -350,7 +350,7 @@ describe('sidebar search loading', () => {
     expect(tab.isPrepared).toBe(true);
   });
 
-  it('keeps a concurrently opened tab on top while hidden-sidebar media renders', async() => {
+  it('reselects a reopened profile without covering a concurrently opened statistics tab', async() => {
     const history: unknown[] = [];
     const slider = {
       selectTab: vi.fn((tab: unknown) => {
@@ -378,12 +378,17 @@ describe('sidebar search loading', () => {
     }) as SliderSuperTab;
 
     const statisticsOpening = statisticsTab.open();
-    const hiddenSidebarOpening = openSharedMediaTabIfNeeded(true, history, sharedMediaTab);
+    const firstProfileOpening = openSharedMediaTabIfNeeded(true, history, sharedMediaTab);
+
+    history.pop(); // Escape closes the selected profile before its render finishes.
+    expect(history).toEqual([]);
+    const reopenedProfile = openSharedMediaTabIfNeeded(true, history, sharedMediaTab);
+    expect(history).toEqual([sharedMediaTab]);
 
     finishOtherInit();
     await statisticsOpening;
     finishMediaRender();
-    await hiddenSidebarOpening;
+    await Promise.all([firstProfileOpening, reopenedProfile]);
 
     expect(history).toEqual([sharedMediaTab, statisticsTab]);
   });
@@ -544,7 +549,9 @@ describe('sidebar search loading', () => {
     });
     const fillProfileElements = vi.fn(async() => () => {});
     const loadSidebarMedia = vi.fn().mockResolvedValue(undefined);
+    const slider = {selectTab: vi.fn()};
     const tab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+      slider,
       peerId: 1 as PeerId,
       threadId: 1,
       peerChanged: false,
@@ -554,8 +561,8 @@ describe('sidebar search loading', () => {
 
     const sidebarOpen = tab.open();
     const linkOpen = tab.open();
-    expect(linkOpen).toBe(sidebarOpen);
     expect(baseOpen).toHaveBeenCalledOnce();
+    expect(slider.selectTab).toHaveBeenCalledOnce();
 
     finishOpen();
     await Promise.all([sidebarOpen, linkOpen]);

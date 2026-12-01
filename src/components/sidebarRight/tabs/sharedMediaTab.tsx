@@ -89,15 +89,22 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public open(...args: Parameters<typeof this['init']>) {
+    if(this._openPromise) {
+      const selectionPromise = this.slider.selectTab(this);
+      return Promise.all([this._openPromise, selectionPromise]).then(() => {});
+    }
+
     return this.openAndPrepare(() => super.open(...args));
   }
 
   public openFromSidebarToggle() {
-    return this.openAndPrepare(async() => {
-      const selectionPromise = this.slider.selectTab(this);
+    const selectionPromise = this.slider.selectTab(this);
+    const openPromise = this.openAndPrepare(async() => {
       await this.initWithoutSelecting();
       await selectionPromise;
     });
+
+    return Promise.all([openPromise, selectionPromise]).then(() => {});
   }
 
   private async initWithoutSelecting() {
