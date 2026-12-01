@@ -327,25 +327,65 @@ describe('sidebar search loading', () => {
   it('reopens a shared-media tab after hiding while profile preparation is incomplete', async() => {
     let attempts = 0;
     let isPrepared = false;
+    const open = vi.fn(async(): Promise<void> => {
+      attempts++;
+      if(attempts > 1) isPrepared = true;
+    });
     const tab = {
       get isPrepared() {
         return isPrepared;
       },
-      open: vi.fn(async(): Promise<void> => {
-        attempts++;
-        if(attempts > 1) isPrepared = true;
-      })
+      open,
+      openFromSidebarToggle: open
     };
     const historyTabIds = [tab];
 
     await openSharedMediaTabIfNeeded(true, historyTabIds, tab);
     await openSharedMediaTabIfNeeded(false, historyTabIds, tab);
-    expect(tab.open).toHaveBeenCalledOnce();
+    expect(open).toHaveBeenCalledOnce();
     expect(tab.isPrepared).toBe(false);
 
     await openSharedMediaTabIfNeeded(true, historyTabIds, tab);
-    expect(tab.open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(2);
     expect(tab.isPrepared).toBe(true);
+  });
+
+  it('keeps a concurrently opened tab on top while hidden-sidebar media renders', async() => {
+    const history: unknown[] = [];
+    const slider = {
+      selectTab: vi.fn((tab: unknown) => {
+        if(history[history.length - 1] !== tab) history.push(tab);
+      })
+    };
+
+    let finishMediaRender!: () => void;
+    const mediaRender = new Promise<void>((resolve) => finishMediaRender = resolve);
+    const sharedMediaTab = Object.assign(Object.create(AppSharedMediaTab.prototype), {
+      slider,
+      peerId: 1 as PeerId,
+      threadId: 0,
+      peerChanged: false,
+      init: () => mediaRender,
+      fillProfileElements: vi.fn().mockResolvedValue(() => {}),
+      loadSidebarMedia: vi.fn().mockResolvedValue(undefined)
+    }) as AppSharedMediaTab;
+
+    let finishOtherInit!: () => void;
+    const otherInit = new Promise<void>((resolve) => finishOtherInit = resolve);
+    const statisticsTab = Object.assign(Object.create(SliderSuperTab.prototype), {
+      slider,
+      init: () => otherInit
+    }) as SliderSuperTab;
+
+    const statisticsOpening = statisticsTab.open();
+    const hiddenSidebarOpening = openSharedMediaTabIfNeeded(true, history, sharedMediaTab);
+
+    finishOtherInit();
+    await statisticsOpening;
+    finishMediaRender();
+    await hiddenSidebarOpening;
+
+    expect(history).toEqual([sharedMediaTab, statisticsTab]);
   });
 
   it.each(['stories', 'gifts'] as const)(

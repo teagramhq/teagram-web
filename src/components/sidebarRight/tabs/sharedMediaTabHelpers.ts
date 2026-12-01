@@ -74,11 +74,11 @@ export async function openStoryAlbumTab(
 export function openSharedMediaTabIfNeeded(
   sidebarWasHidden: boolean,
   historyTabIds: readonly unknown[],
-  tab: Pick<AppSharedMediaTab, 'open' | 'isPrepared'>
+  tab: Pick<AppSharedMediaTab, 'openFromSidebarToggle' | 'isPrepared'>
 ) {
   if(!sidebarWasHidden) return;
 
   if(!historyTabIds.length || (historyTabIds[historyTabIds.length - 1] === tab && !tab.isPrepared)) {
-    return tab.open();
+    return tab.openFromSidebarToggle();
   }
 }
