@@ -32,14 +32,14 @@ const SENT_CODE = {
 };
 
 describe('private username sign-in', () => {
-  it('normalizes invite codes and invite links to a 64-character secret', () => {
+  it('normalizes invite codes and invite links to a 64-character secret', async() => {
     const secret = 'a'.repeat(64);
 
-    expect(parsePrivateUsernameInviteSecret(secret)).toBe(secret);
-    expect(parsePrivateUsernameInviteSecret(secret.toUpperCase())).toBe(secret);
-    expect(parsePrivateUsernameInviteSecret(`https://teagram.example/#${secret}`)).toBe(secret);
-    expect(parsePrivateUsernameInviteSecret(`https://teagram.example/?invite=${secret}`)).toBeUndefined();
-    expect(parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
+    expect(await parsePrivateUsernameInviteSecret(secret)).toBe(secret);
+    expect(await parsePrivateUsernameInviteSecret(secret.toUpperCase())).toBe(secret);
+    expect(await parsePrivateUsernameInviteSecret(`https://teagram.example/#${secret}`)).toBe(secret);
+    expect(await parsePrivateUsernameInviteSecret(`https://teagram.example/?invite=${secret}`)).toBeUndefined();
+    expect(await parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
   });
 
   it('strips a valid invite fragment before handing it to the auth card', () => {
@@ -203,7 +203,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSecret: parsePrivateUsernameInviteSecret('not-an-invite'),
+      inviteSecret: await parsePrivateUsernameInviteSecret('not-an-invite'),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings: vi.fn()
@@ -445,7 +445,7 @@ describe('private username sign-in', () => {
   });
 
   it('uses one signup challenge for invite-mode auth.sendCode and signUp', async() => {
-    const inviteSecret = parsePrivateUsernameInviteSecret('a'.repeat(64))!;
+    const inviteSecret = (await parsePrivateUsernameInviteSecret('a'.repeat(64)))!;
     const user = {_: 'user', id: 42};
     const invokeApi = vi.fn()
     .mockResolvedValueOnce(SENT_CODE)
@@ -871,7 +871,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSecret: parsePrivateUsernameInviteSecret('a'.repeat(64)),
+      inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings

@@ -88,11 +88,19 @@ export class AppNavigationController {
   private onNavigate = (event: NavigationEvent) => {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
-    // debugger;
-    const isV1Fragment = event.destination.url.includes('#~');
-    if(!isV1Fragment) log(event, navigation.currentEntry);
+    const destinationURL = new URL(event.destination.url);
+    const currentEntry = typeof navigation === 'undefined' ? undefined : navigation.currentEntry;
+    const currentEntryURL = currentEntry?.url ? new URL(currentEntry.url) : undefined;
+    log({
+      type: event.navigationType,
+      sameDocument: event.destination.sameDocument,
+      destinationIndex: event.destination.index,
+      currentEntryIndex: currentEntry?.index,
+      destinationHasFragment: !!destinationURL.hash,
+      currentEntryHasFragment: !!currentEntryURL?.hash
+    });
 
-    if(isV1Fragment && event.navigationType === 'push' && event.destination.sameDocument) {
+    if(destinationURL.hash.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
           const destination = new URL(event.destination.url);
@@ -118,7 +126,7 @@ export class AppNavigationController {
         destinationHash !== this.currentHash
       ) {
         this.modifyHistoryFromEvent(() => { // * fix hash
-          log('will fix hash', destinationHash, this.currentHash);
+          log('will fix hash', {destinationHasFragment: !!destinationHash, currentHashHasFragment: !!this.currentHash});
           this.replaceState();
         });
       }
@@ -200,7 +208,11 @@ export class AppNavigationController {
     const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
       history.replaceState(history.state, '', `${location.pathname}${location.search}`);
     });
-    if(isInviteFragment) hash = '';
+    if(isInviteFragment) {
+      this.currentHash = this.overriddenHash = '';
+      this.onHashChange?.();
+      return;
+    }
 
     this.debug && this.log('popstate', this.isPossibleSwipe, hash, id);
     if(hash !== this.currentHash) {

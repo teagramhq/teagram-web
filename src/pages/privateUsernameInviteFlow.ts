@@ -55,6 +55,18 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
         inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
       } : undefined
     });
+    if(source === 'v1' && !inviteHandoff) {
+      restoreInviteForRetry();
+      await confirmationPopup({
+        titleLangKey: 'Teagram.Invite.AddTitle',
+        descriptionLangKey: 'Teagram.Invite.PopupBlocked',
+        descriptionLangArgs: [getActiveServerHost()],
+        button: {langKey: 'Teagram.Invite.AddAccount'},
+        onConfirmClick: () => {
+          inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
+        }
+      });
+    }
   } catch(error) {
     log.error('confirming private username invite failed', error);
     inviteHandoff?.cancel();

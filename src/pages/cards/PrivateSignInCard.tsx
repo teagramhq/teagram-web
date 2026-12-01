@@ -565,7 +565,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
       if(registrationMode() === 'invite') {
         if(!inviteSecretField.value.trim()) return;
-        if(!parsePrivateUsernameInviteSecret(inviteSecretField.value)) {
+        if(!await parsePrivateUsernameInviteSecret(inviteSecretField.value)) {
           showError('malformedInvite');
           return;
         }
@@ -590,7 +590,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         mode: registrationMode(),
         displayName: displayNameField.value,
         password: passwordInput.value,
-        inviteSecret: parsePrivateUsernameInviteSecret(inviteSecretField.value),
+        inviteSecret: await parsePrivateUsernameInviteSecret(inviteSecretField.value),
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
       } : undefined;

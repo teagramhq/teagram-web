@@ -236,6 +236,56 @@ test('an existing user can retry an invite after a failure and blocked session s
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
+test('hosted and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const fixtureURL = new URL('/__fragment-link-loader-test', appOrigin);
+  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A']) {
+    const page = await browser.newPage();
+    await page.route(fixtureURL.toString(), (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+
+    const linkChunkRequests: string[] = [];
+    const externalRequests: string[] = [];
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.origin !== appOrigin) externalRequests.push(request.url());
+      if(request.resourceType() === 'script' && requestURL.origin === appOrigin &&
+        (/loadFragmentLinksImpl/.test(requestURL.pathname) || /\/src\/lib\/fragmentLinks?\./.test(requestURL.pathname))) {
+        linkChunkRequests.push(request.url());
+      }
+    });
+
+    try {
+      await page.goto(fixtureURL.toString(), {waitUntil: 'domcontentloaded'});
+      await page.evaluate(async() => {
+        // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+        const {loadFragmentLinks} = await import('/src/helpers/loadFragmentLinks.ts');
+        (window as any).__loadFragmentLinksForTest = loadFragmentLinks;
+      });
+      linkChunkRequests.length = 0;
+      externalRequests.length = 0;
+      await page.evaluate((value) => {
+        (window as any).__loadFragmentStatus = 'pending';
+        void (window as any).__loadFragmentLinksForTest(value, true)
+        .then(() => (window as any).__loadFragmentStatus = 'resolved')
+        .catch(() => (window as any).__loadFragmentStatus = 'rejected');
+      }, fragment);
+      await expect.poll(async() => {
+        if(linkChunkRequests.length) return 'requested';
+        return page.evaluate(() => (window as any).__loadFragmentStatus);
+      }).not.toBe('pending');
+      expect(linkChunkRequests).toEqual([]);
+      expect(externalRequests).toEqual([]);
+      expect(await page.evaluate(() => (window as any).__loadFragmentStatus)).toBe('resolved');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test('a signed-in v1 invite opens a new account tab and transfers its secret in memory', async({page}, testInfo) => {
   test.setTimeout(120_000);
   const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';

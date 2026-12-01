@@ -19,3 +19,9 @@ export async function loadFragmentLinksImpl(fragment?: string, isDefaultServer?:
 
   return retry(() => import('@lib/fragmentLinks'));
 }
+
+export async function decodeV1InviteSecret(fragment: string) {
+  if(!hasDefaultV1Header(fragment)) return;
+  const {decodeV1InviteSecret} = await retry(() => import('@lib/fragmentLink'));
+  return decodeV1InviteSecret(fragment);
+}

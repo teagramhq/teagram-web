@@ -107,7 +107,7 @@ export async function authenticatePrivateUsername(
   if(!isPrivateUsername(username, appConfig)) return {kind: 'invalidInput'};
   if(registration && registration.mode !== 'closed' && !registration.displayName.trim()) return {kind: 'invalidInput'};
   if(registration && registration.mode !== 'closed' && !registration.password) return {kind: 'invalidInput'};
-  const inviteSecret = registration?.mode === 'invite' ? parsePrivateUsernameInviteSecret(registration.inviteSecret || '') : undefined;
+  const inviteSecret = registration?.mode === 'invite' ? await parsePrivateUsernameInviteSecret(registration.inviteSecret || '') : undefined;
   if(registration?.mode === 'invite' && !inviteSecret) return {kind: 'invalidInput'};
 
   let didRecoverAuthKey = false;

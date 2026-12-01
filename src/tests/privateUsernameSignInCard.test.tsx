@@ -160,11 +160,12 @@ import appNavigationController from '@components/appNavigationController';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   capturePrivateUsernameInviteSecretFromFragment,
+  parsePrivateUsernameInviteSecret,
   restorePrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
-import {resolvePrivateUsernameV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
+import {decodeV1InviteSecret, resolvePrivateUsernameV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
 
 // Mirrors the page start: the fragment is stashed on load, then decoded before the card mounts.
 const captureV1InviteSecret = () => {
@@ -1013,6 +1014,8 @@ describe('private username sign-in card', () => {
       type: 5,
       secret: Uint8Array.from({length: 32}, (_, index) => index)
     });
+    expect(fragment[2]).toBe('R');
+    expect(decodeV1InviteSecret(fragment)).toBe(secret);
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
     mount();
     await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
@@ -1186,6 +1189,49 @@ describe('private username sign-in card', () => {
     expect(inviteSecret).not.toBeNull();
     expect(inviteSecret.getAttribute('aria-describedby')).toBe('registration-invite-secret-status');
     expect(document.getElementById('registration-invite-secret-status')?.textContent).toBe('Paste the invite link or code you were sent.');
+  });
+
+  it('accepts a pasted default-server v1 invite link and sends only its secret through invite auth', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    expect(await parsePrivateUsernameInviteSecret(`https://web.teagram.io/${fragment}`)).toBe(secret);
+    const user = {_ : 'user', id: 45};
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorizationSignUpRequired', terms_of_service: {}})
+    .mockResolvedValueOnce({_ : 'auth.authorization', user});
+
+    mount();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    fill('Invite link or code', `https://web.teagram.io/${fragment}`);
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.setUser).toHaveBeenCalledWith(user, true));
+    expect(mocks.invokeApi).toHaveBeenNthCalledWith(2, 'auth.signIn', {
+      phone_number: USERNAME,
+      phone_code_hash: 'mock-code-hash',
+      phone_code: secret
+    }, {ignoreErrors: true, authKeyRecovery: true});
+    expect(mocks.invokeApi).toHaveBeenNthCalledWith(3, 'auth.signUp', expect.objectContaining({
+      phone_number: USERNAME,
+      phone_code_hash: 'mock-code-hash',
+      first_name: 'Alice Example'
+    }), {authKeyRecovery: true});
   });
 
   it('prefers a fresh v1 invite over a stale legacy invite in session storage', async() => {

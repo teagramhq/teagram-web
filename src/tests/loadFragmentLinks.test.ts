@@ -2,14 +2,19 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   bundleLoaded: vi.fn(),
+  loaderLoaded: vi.fn(),
   decoderLoaded: vi.fn(),
+  decodedSecret: vi.fn((fragment: string) => fragment === '#~QQHDpNc' ? 'a'.repeat(64) : undefined),
   decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
     fragment === '#~QQHDpNc' && isDefaultServer)
 }));
 
 vi.mock('@lib/fragmentLink', () => {
   mocks.decoderLoaded();
-  return {isDispatchableFragment: mocks.decoderChecked};
+  return {
+    isDispatchableFragment: mocks.decoderChecked,
+    decodeV1InviteSecret: mocks.decodedSecret
+  };
 });
 
 vi.mock('@lib/fragmentLinks', () => {
@@ -17,12 +22,19 @@ vi.mock('@lib/fragmentLinks', () => {
   return {openFragmentHash: vi.fn()};
 });
 
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
+  mocks.loaderLoaded();
+  return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
+});
+
+import {loadFragmentLinks, loadV1InviteSecret} from '@helpers/loadFragmentLinks';
 
 describe('fragment opener loading', () => {
   beforeEach(() => {
     mocks.bundleLoaded.mockClear();
+    mocks.loaderLoaded.mockClear();
     mocks.decoderLoaded.mockClear();
+    mocks.decodedSecret.mockClear();
     mocks.decoderChecked.mockClear();
     vi.resetModules();
   });
@@ -33,9 +45,12 @@ describe('fragment opener loading', () => {
 
     try {
       await expect(loadFragmentLinks(fragment, true)).resolves.toBeUndefined();
+      await expect(loadV1InviteSecret(fragment)).resolves.toBeUndefined();
 
       expect(mocks.decoderLoaded).not.toHaveBeenCalled();
+      expect(mocks.decodedSecret).not.toHaveBeenCalled();
       expect(mocks.decoderChecked).not.toHaveBeenCalled();
+      expect(mocks.loaderLoaded).not.toHaveBeenCalled();
       expect(mocks.bundleLoaded).not.toHaveBeenCalled();
       expect(request).not.toHaveBeenCalled();
     } finally {
@@ -67,5 +82,12 @@ describe('fragment opener loading', () => {
 
     expect(linkOpener).toHaveProperty('openFragmentHash');
     expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
+  });
+
+  it('decodes an invite secret without loading the chat opener', async() => {
+    await expect(loadV1InviteSecret('#~QQHDpNc')).resolves.toBe('a'.repeat(64));
+
+    expect(mocks.decodedSecret).toHaveBeenCalledOnce();
+    expect(mocks.bundleLoaded).not.toHaveBeenCalled();
   });
 });
