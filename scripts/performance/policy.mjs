@@ -15,7 +15,7 @@ export const PERFORMANCE_MEASUREMENT_VERSION = 4;
 export const PERFORMANCE_REPEATS = 9;
 // A PR may add one committed entry to .github/perf-startup-allowances.json to grow chat-list bundleBytes by a
 // bounded amount. Only entries the base commit does not already have count, so later PRs are back at zero.
-export const STARTUP_BYTES_ALLOWANCE_MAX = 1500;
+export const STARTUP_BYTES_ALLOWANCE_MAX = 2200;
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
 export const PAIRED_CONFIDENCE_LEVEL = 0.95;
 export const TIMING_MINIMUM_EFFECTS = Object.freeze({

@@ -490,7 +490,7 @@ test('the startup allowance is capped and only counts entries the base commit la
   assert.equal(grantedStartupBytesAllowance([ALLOWANCE], [ALLOWANCE]), 0, 'a merged entry grants nothing to later PRs');
   assert.equal(grantedStartupBytesAllowance([ALLOWANCE, {...ALLOWANCE, bytes: 300, reason: 'second'}], [ALLOWANCE]), 300);
   assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: STARTUP_BYTES_ALLOWANCE_MAX + 1}], []), 0, 'an entry above the cap grants nothing');
-  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: 1_000}, {...ALLOWANCE, bytes: 600, reason: 'other'}], []), 0, 'the cap applies to the sum');
+  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: 1_500}, {...ALLOWANCE, bytes: 800, reason: 'other'}], []), 0, 'the cap applies to the sum');
   for(const invalid of [{bytes: 0, reason: 'x', issue: 'MAIN-1'}, {bytes: 1.5, reason: 'x', issue: 'MAIN-1'}, {bytes: 5, reason: ' ', issue: 'MAIN-1'}, {bytes: 5, reason: 'x', issue: 'bug'}, null]) {
     assert.equal(grantedStartupBytesAllowance([invalid], []), 0);
   }
@@ -499,7 +499,7 @@ test('the startup allowance is capped and only counts entries the base commit la
 
 test('the evaluation ignores an allowance above the cap', () => {
   const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
-  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 102_000}}});
+  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 102_500}}});
   const result = evaluatePerformance({...report({base, head}), startupBytesAllowance: 5_000});
 
   assert.ok(result.blockingFailures.some((failure) => failure.startsWith('1x coldChatList:') && failure.includes('bundleBytes increased')));
