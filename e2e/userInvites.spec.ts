@@ -71,6 +71,72 @@ async function openInviteSettings(page: import('@playwright/test').Page) {
   return inviteRow;
 }
 
+async function expectRejectedFragmentAtStartup(
+  page: import('@playwright/test').Page,
+  testInfo: import('@playwright/test').TestInfo,
+  fragment: string
+) {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const hmrOrigin = new URL(appOrigin);
+  hmrOrigin.protocol = hmrOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
+  const unexpectedRequests: string[] = [];
+  // Warm Vite's entry transform so the assertion measures app startup, not its first source compile.
+  const entryResponse = await page.request.get(new URL('/src/bootstrap.ts', appOrigin).href);
+  expect(entryResponse.ok()).toBe(true);
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if(url.origin !== appOrigin || url.pathname === '/.well-known/teagramd/client' ||
+      url.pathname === '/api' || url.pathname === '/apiws' || url.pathname.startsWith('/api/')) {
+      unexpectedRequests.push(url.href);
+    }
+    if(url.pathname === '/src/lib/fragmentLink.ts' || url.pathname === '/src/lib/fragmentLinks.ts') {
+      unexpectedRequests.push(url.href);
+    }
+  });
+  page.on('websocket', (socket) => {
+    const url = new URL(socket.url());
+    if(url.origin !== hmrOrigin.origin || url.pathname !== '/' || !url.searchParams.has('token')) {
+      unexpectedRequests.push(url.href);
+    }
+  });
+
+  await page.goto(`/${fragment}`, {waitUntil: 'commit'});
+  await expect(page.locator('.server-picker h1')).toHaveText('Choose your server', {timeout: 100_000});
+  await expect(page.locator('.server-picker [role="alert"]')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  expect(unexpectedRequests).toEqual([]);
+}
+
+for(const [kind, fragment] of [
+  ['hosted', '#~YQsL89lf9Nd0cL6ssQHDpNc'],
+  ['wrong-version', '#~A']
+] as const) {
+  test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
+    test.setTimeout(120_000);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment);
+  });
+}
+
+test('a rejected type-5 fragment clears before configured startup', async({page}) => {
+  const discoveryRequests: string[] = [];
+  let hashAtDiscovery: string | undefined;
+  const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
+  await page.route('https://server.teagram.io/.well-known/teagramd/client', async(route) => {
+    discoveryRequests.push(route.request().url());
+    hashAtDiscovery = await page.evaluate(() => location.hash);
+    await route.fulfill({status: 404});
+  });
+
+  await page.goto(`/${invite}`, {waitUntil: 'domcontentloaded'});
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web');
+  expect(discoveryRequests).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
+  expect(hashAtDiscovery).toBe('');
+  expect(discoveryRequests.join('')).not.toContain(invite.slice(2));
+});
+
 test('an existing user can retry an invite after a failure and blocked session storage', async({page}, testInfo) => {
   const baseURL = new URL(testInfo.project.use.baseURL as string);
   const inviteSecret = 'c'.repeat(64);

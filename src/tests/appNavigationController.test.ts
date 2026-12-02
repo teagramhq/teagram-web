@@ -69,4 +69,44 @@ describe('AppNavigationController v1 fragment navigation', () => {
       controller.onHashChange = originalOnHashChange;
     }
   });
+
+  it('routes a v1 hashchange on browsers without the Navigation API', () => {
+    const previousUrl = location.href;
+    const previousState = history.state;
+    const controller: any = new AppNavigationController();
+    const onHashChange = vi.fn();
+    controller.onHashChange = onHashChange;
+    controller.currentHash = location.hash;
+
+    try {
+      history.replaceState(history.state, '', '#~QQHDpNc');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+      expect(onHashChange).toHaveBeenCalledOnce();
+      expect(controller.currentHash).toBe('#~QQHDpNc');
+    } finally {
+      window.removeEventListener('hashchange', controller.onHashChangeEvent);
+      window.removeEventListener('popstate', controller.onPopState);
+      history.replaceState(previousState, '', previousUrl);
+    }
+  });
+
+  it('redacts v1 fragments from popstate diagnostics', () => {
+    const secretCode = '#~RsecretInvitePayload';
+    const log = Object.assign(vi.fn(), {warn: vi.fn()});
+    const controller: any = Object.assign(Object.create(AppNavigationController.prototype), {
+      debug: true,
+      log,
+      isPossibleSwipe: false,
+      currentHash: '#previous',
+      overriddenHash: '',
+      id: 1,
+      navigations: [],
+      onHashChange: vi.fn()
+    });
+
+    controller._onPopState(secretCode, 0);
+
+    expect(`${log.mock.calls.flat().join(' ')} ${log.warn.mock.calls.flat().join(' ')}`).not.toContain('secretInvitePayload');
+  });
 });

@@ -23,6 +23,7 @@ export type NavigationItem = {
 
 export const USE_NAVIGATION_API = 'navigation' in window && !IS_FIREFOX;
 const TRY_TO_TRAVERSE = USE_NAVIGATION_API && true; // * not tested for legacy api
+const redactFragmentForLog = (hash: string) => hash.startsWith('#~') ? '#~[redacted]' : hash;
 
 export class AppNavigationController {
   private navigations: Array<NavigationItem>;
@@ -67,6 +68,7 @@ export class AppNavigationController {
       navigation.addEventListener('navigate', this.onNavigate);
     } else {
       window.addEventListener('popstate', this.onPopState);
+      window.addEventListener('hashchange', this.onHashChangeEvent);
 
       // * push init state
       if(!USE_NAVIGATION_API/*  || true */) {
@@ -187,10 +189,17 @@ export class AppNavigationController {
     this._onPopState(window.location.hash, e.state);
   };
 
+  private onHashChangeEvent = () => {
+    const hash = window.location.hash;
+    if(hash === this.currentHash) return;
+    this.currentHash = hash;
+    this.onHashChange?.();
+  };
+
   private _onPopState(hash: string, id: number) {
-    this.debug && this.log('popstate', this.isPossibleSwipe, hash, id);
+    this.debug && this.log('popstate', this.isPossibleSwipe, redactFragmentForLog(hash), id);
     if(hash !== this.currentHash) {
-      this.debug && this.log.warn(`hash changed, new=${hash}, current=${this.currentHash}, overridden=${this.overriddenHash}`);
+      this.debug && this.log.warn(`hash changed, new=${redactFragmentForLog(hash)}, current=${redactFragmentForLog(this.currentHash)}, overridden=${redactFragmentForLog(this.overriddenHash)}`);
       // fix for returning to wrong hash (e.g. chat -> archive -> chat -> 3x back)
       if((USE_NAVIGATION_API || id === this.id) && this.overriddenHash && this.overriddenHash !== hash) {
         this.overrideHash(this.overriddenHash, true);
