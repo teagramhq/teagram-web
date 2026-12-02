@@ -23,7 +23,6 @@ export type NavigationItem = {
 
 export const USE_NAVIGATION_API = 'navigation' in window && !IS_FIREFOX;
 const TRY_TO_TRAVERSE = USE_NAVIGATION_API && true; // * not tested for legacy api
-const redactFragmentForLog = (hash: string) => hash.startsWith('#~') ? '#~[redacted]' : hash;
 
 export class AppNavigationController {
   private navigations: Array<NavigationItem>;
@@ -111,14 +110,12 @@ export class AppNavigationController {
         destinationHash !== this.currentHash
       ) {
         this.modifyHistoryFromEvent(() => { // * fix hash
-          log('will fix hash');
           this.replaceState();
         });
       }
     };
 
     if(event.destination.index > navigation.currentEntry.index) {
-      log('ignoring forward navigation');
       cancelEvent(event);
       event.intercept();
       fixHashIfNeeded();
@@ -126,7 +123,6 @@ export class AppNavigationController {
     }
 
     if(event.navigationType === this.ignoreNextNavigations[0]) {
-      log('ignoring event', event.navigationType);
       this.ignoreNextNavigations.shift();
       fixHashIfNeeded();
       return;
@@ -140,9 +136,7 @@ export class AppNavigationController {
       event.destination.getState() === this.id
     ) {
       event.intercept({
-        handler: () => {
-          log('push-like intercepted');
-        },
+        handler: () => {},
         focusReset: 'manual', // * prevent losing focus
         scroll: 'manual'
       });
@@ -191,15 +185,12 @@ export class AppNavigationController {
 
   private onHashChangeEvent = () => {
     const hash = window.location.hash;
-    if(hash === this.currentHash) return;
-    this.currentHash = hash;
-    this.onHashChange?.();
+    if(hash !== this.currentHash) this._onPopState(hash, 0);
   };
 
   private _onPopState(hash: string, id: number) {
-    this.debug && this.log('popstate', this.isPossibleSwipe, redactFragmentForLog(hash), id);
+    this.debug && this.log('popstate', id);
     if(hash !== this.currentHash) {
-      this.debug && this.log.warn(`hash changed, new=${redactFragmentForLog(hash)}, current=${redactFragmentForLog(this.currentHash)}, overridden=${redactFragmentForLog(this.overriddenHash)}`);
       // fix for returning to wrong hash (e.g. chat -> archive -> chat -> 3x back)
       if((USE_NAVIGATION_API || id === this.id) && this.overriddenHash && this.overriddenHash !== hash) {
         this.overrideHash(this.overriddenHash, true);

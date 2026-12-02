@@ -91,7 +91,7 @@ describe('AppNavigationController v1 fragment navigation', () => {
     }
   });
 
-  it('redacts v1 fragments from popstate diagnostics', () => {
+  it('does not log hashes in popstate diagnostics', () => {
     const secretCode = '#~RsecretInvitePayload';
     const log = Object.assign(vi.fn(), {warn: vi.fn()});
     const controller: any = Object.assign(Object.create(AppNavigationController.prototype), {
@@ -107,6 +107,6 @@ describe('AppNavigationController v1 fragment navigation', () => {
 
     controller._onPopState(secretCode, 0);
 
-    expect(`${log.mock.calls.flat().join(' ')} ${log.warn.mock.calls.flat().join(' ')}`).not.toContain('secretInvitePayload');
+    expect(`${log.mock.calls.flat().join(' ')} ${log.warn.mock.calls.flat().join(' ')}`).not.toContain('#~');
   });
 });
