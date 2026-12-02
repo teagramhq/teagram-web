@@ -5,7 +5,7 @@ import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {decodeV1InviteSecret, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, type FragmentLink} from '@lib/fragmentLink';
-import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
@@ -64,6 +64,44 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
   return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, fragment), isDefaultServer);
+}
+
+export type FragmentRouteHost = {
+  fragmentLinksStartupReady: boolean,
+  pendingStartupFragmentLink?: string,
+  latestFragmentHash?: string
+};
+
+// Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
+// waits for sign-in and for the dialog state, and a later route replaces it.
+export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean, alreadyCaptured: boolean) {
+  if(host.latestFragmentHash !== fragment) return;
+  if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || !host.fragmentLinksStartupReady)) {
+    host.pendingStartupFragmentLink = fragment;
+    return;
+  }
+
+  return openFragmentHashFromNavigation(fragment, isDefaultServer, alreadyCaptured);
+}
+
+export function resumePendingFragment(host: FragmentRouteHost, replay: () => void) {
+  if(!host.fragmentLinksStartupReady || !rootScope.myId) return;
+
+  const fragment = host.pendingStartupFragmentLink;
+  host.pendingStartupFragmentLink = undefined;
+  if(!fragment || host.latestFragmentHash !== fragment) return;
+
+  if(location.hash !== fragment) appNavigationController.overrideHash(fragment);
+  replay();
+}
+
+// A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
+export function openFragmentHashFromNavigation(fragment: string, isDefaultServer: boolean, alreadyCaptured: boolean) {
+  const isInviteFragment = alreadyCaptured ?
+    isPrivateUsernameV1InviteFragment(fragment) :
+    restorePrivateUsernameV1InviteFragment(fragment);
+  if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
+  return openFragmentHash(fragment, isDefaultServer);
 }
 
 // Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.

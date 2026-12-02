@@ -34,7 +34,7 @@ import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
 import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
-import {validateFragmentLink} from '@helpers/loadFragmentLinks';
+import {validateFragmentLink} from '@helpers/validateFragmentLink';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 

@@ -1,5 +1,5 @@
 import {INVITE_SECRET_PATTERN} from '@helpers/capturePrivateUsernameInvite';
-import {mayLoadFragmentDecoder} from '@helpers/loadFragmentLinks';
+import {mayLoadFragmentDecoder} from '@helpers/validateFragmentLink';
 import type {InviteSecret} from '@lib/fragmentLink';
 
 // Sign-up screens only. Startup code must not import this module: it would pull the fragment loader into the

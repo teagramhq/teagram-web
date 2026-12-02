@@ -110,7 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -269,8 +269,9 @@ export class AppImManager extends EventListenerBase<{
 
   public setPeerPromise: Promise<void> = null;
 
-  private fragmentLinksStartupReady = false;
-  private pendingStartupFragmentLink: string;
+  public fragmentLinksStartupReady = false;
+  public pendingStartupFragmentLink: string;
+  public latestFragmentHash: string;
 
   private tabId: APP_TABS;
 
@@ -376,6 +377,7 @@ export class AppImManager extends EventListenerBase<{
     this.chatsSelectTab(this.chat);
 
     appNavigationController.onHashChange = (fragment) => this.onHashChange(undefined, fragment);
+    window.addEventListener('teagram-authorization-ready', () => this.resumeFragmentLink());
     // window.addEventListener('hashchange', this.onHashChange);
 
     this.setSettings();
@@ -1898,43 +1900,20 @@ export class AppImManager extends EventListenerBase<{
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
     const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
-    if(this.pendingStartupFragmentLink && this.pendingStartupFragmentLink !== hash) {
-      this.pendingStartupFragmentLink = undefined;
-    }
+    this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
 
-    if(hash.startsWith('#~')) {
-      const isV1InviteFragment = isPrivateUsernameV1InviteFragment(hash);
-      if(!isV1InviteFragment && !rootScope.myId) {
-        this.pendingStartupFragmentLink = hash;
-        return;
-      }
-
-      // Let the chat manager finish mounting before opening a cold-start profile or message link.
-      // Type-5 invites are already captured out of the URL and continue through their auth flow here.
-      if(!this.fragmentLinksStartupReady && !isV1InviteFragment) {
-        this.pendingStartupFragmentLink = hash;
-        return;
-      }
-
-      // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
-      const isInviteFragment = capturedHash !== undefined ?
-        isPrivateUsernameV1InviteFragment(hash) :
-        restorePrivateUsernameV1InviteFragment(hash);
-      if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
-
-      // The decoder and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
+    if(this.latestFragmentHash) {
+      // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       const isDefaultServer = getRuntimeServerId() === 'default';
       void loadFragmentLinks(hash, isDefaultServer)
       .then((fragmentLinks) => {
-        if(fragmentLinks) return fragmentLinks.openFragmentHash(hash, isDefaultServer);
+        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer, capturedHash !== undefined);
         if(location.hash === hash) {
           history.replaceState(history.state, '', `${location.pathname}${location.search}`);
           appNavigationController.overrideHash('');
         }
       })
-      .catch(() => {
-        toastNew({langPackKey: isInviteFragment ? 'Teagram.Invite.Retry' : 'Error.AnError'});
-      });
+      .catch(() => toastNew({langPackKey: isPrivateUsernameV1InviteFragment(hash) ? 'Teagram.Invite.Retry' : 'Error.AnError'}));
       return;
     }
 
@@ -2043,22 +2022,11 @@ export class AppImManager extends EventListenerBase<{
 
   public onFragmentLinksStartupReady() {
     this.fragmentLinksStartupReady = true;
-    this.openPendingFragmentLinkIfReady();
+    this.resumeFragmentLink();
   }
 
-  public onFragmentLinksAuthorizationReady() {
-    this.openPendingFragmentLinkIfReady();
-  }
-
-  private openPendingFragmentLinkIfReady() {
-    if(!this.fragmentLinksStartupReady || !rootScope.myId) return;
-
-    const fragment = this.pendingStartupFragmentLink;
-    this.pendingStartupFragmentLink = undefined;
-    if(!fragment) return;
-
-    if(location.hash !== fragment) appNavigationController.overrideHash(fragment);
-    this.onHashChange(true);
+  private resumeFragmentLink() {
+    if(this.pendingStartupFragmentLink) void loadFragmentLinks().then((fragmentLinks) => fragmentLinks.resumePendingFragment(this, () => this.onHashChange(true)));
   }
 
   public onSponsoredBoxClick = (message: Message.message) => {

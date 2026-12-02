@@ -28,7 +28,8 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {loadFragmentLinks, validateFragmentLink} from '@helpers/loadFragmentLinks';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {validateFragmentLink} from '@helpers/validateFragmentLink';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 describe('fragment opener loading', () => {
