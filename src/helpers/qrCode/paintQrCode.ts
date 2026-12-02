@@ -2,7 +2,6 @@ import pause from '@helpers/schedulers/pause';
 import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
 import textToSvgURL from '@helpers/textToSvgURL';
 import {logger} from '@lib/logger';
-import {toastNew} from '@components/toast';
 
 const log = logger('MyQrCode');
 
@@ -119,9 +118,14 @@ export async function paintQrCode(options: PaintQrOptions) {
  * place for the link shape.
  */
 export function buildTelegramUserQrUrl(username: string) {
-  return buildFragmentLinkURL({type: 1, username}).catch((error): string | undefined => {
+  return buildFragmentLinkURL({type: 1, username}).catch(async(error): Promise<string | undefined> => {
     log.error('Could not build username QR URL', {username, error});
-    toastNew({langPackKey: 'Error.AnError'});
+    try {
+      const {toastNew} = await import('@components/toast');
+      toastNew({langPackKey: 'Error.AnError'});
+    } catch(toastError) {
+      log.error('Could not show username QR URL error toast', toastError);
+    }
     return undefined;
   });
 }
