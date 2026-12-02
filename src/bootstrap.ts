@@ -881,7 +881,9 @@ async function boot() {
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   if(startupFragment) {
-    let isDefaultServer = !buildTarget || buildTarget.mode === 'telegram';
+    // The build target selects an API backend; without a deployment config or
+    // saved server choice, this app still uses the default server for links.
+    let isDefaultServer = true;
     if(config) {
       isDefaultServer = config.server === DEFAULT_SERVER_HOST;
     } else if(isServerSelectionOrigin(pageHost)) {
