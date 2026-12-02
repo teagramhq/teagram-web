@@ -11,15 +11,16 @@ export function isV1PrivateUsernameInvite(value: string): boolean {
 export async function parsePrivateUsernameInviteSecret(value: string): Promise<InviteSecret | undefined> {
   const trimmed = value.trim();
   if(isV1PrivateUsernameInvite(trimmed)) {
+    const v1FragmentIndex = trimmed.lastIndexOf('#~');
+    const fragment = trimmed.slice(v1FragmentIndex);
+    if(!mayLoadFragmentDecoder(fragment)) return;
+    const load = () => import('@lib/fragmentLink');
+    const fragmentLink = await load().catch(load);
     try {
-      const v1FragmentIndex = trimmed.lastIndexOf('#~');
-      const fragment = trimmed.slice(v1FragmentIndex);
-      if(!mayLoadFragmentDecoder(fragment)) return;
-      const load = () => import('@helpers/loadFragmentLinksImpl');
-      const {decodeV1InviteSecret} = await load().catch(load);
-      return await decodeV1InviteSecret(fragment);
-    } catch{
-      return;
+      return fragmentLink.decodeV1InviteSecret(fragment);
+    } catch(error) {
+      if(error instanceof fragmentLink.FragmentLinkError) return;
+      throw error;
     }
   }
   const fragmentIndex = trimmed.lastIndexOf('#');

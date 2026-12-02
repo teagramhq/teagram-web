@@ -11,6 +11,7 @@ import {
   dispatchDefaultServerFragmentLink,
   encodeFragmentLink,
   FragmentLinkError,
+  resolvePrivateUsernameV1InviteSecret,
   type FragmentLink
 } from '@/lib/fragmentLink';
 
@@ -107,5 +108,16 @@ describe('v1 fragment link codec', () => {
 
     await expect(dispatchDefaultServerFragmentLink('#~QQHDpNc', dispatch, false)).resolves.toBe(true);
     expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('rethrows unexpected errors while resolving an invite fragment', () => {
+    const failure = new Error('unexpected encoder failure');
+    vi.stubGlobal('btoa', () => { throw failure; });
+
+    try {
+      expect(() => resolvePrivateUsernameV1InviteSecret('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')).toThrow(failure);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

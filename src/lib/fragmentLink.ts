@@ -382,7 +382,8 @@ export function resolvePrivateUsernameV1InviteSecret(fragment: string) {
   try {
     const secret = decodeV1InviteSecret(fragment);
     return !!secret && restorePrivateUsernameV1InviteSecretForRetry(secret);
-  } catch{
-    return false;
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
   }
 }

@@ -15,13 +15,14 @@ import {AccountPassword} from '@layer';
 import {LangPackKey, i18n} from '@lib/langPack';
 import {logger} from '@lib/logger';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 
 import AuthCard from '@/pages/AuthCard';
 import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import showPasswordRecoveryUnavailable from '@/pages/showPasswordRecoveryUnavailable';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
-import {restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment} from '@lib/fragmentLink';
+import {takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 import {
   clearPrivateUsernameLogin,
   isPrivateUsernameCredentialError,
@@ -43,7 +44,7 @@ const log = logger('PrivatePasswordCard');
  */
 export default function PasswordCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
-  const v1InviteSecret = takePrivateUsernameV1InviteSecretFromFragment();
+  const v1InviteSecret = takePrivateUsernameV1InviteSecretForPassword();
   const turnstile = useTurnstileChallenge();
 
   let monkey: PasswordMonkey | undefined;
@@ -148,11 +149,18 @@ export default function PasswordCard(_props: {spec: Spec}) {
           monkey?.remove();
           if(v1InviteSecret) {
             try {
-              const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
-              await handleSignedInInviteLink(v1InviteSecret, 'v1');
+              const fragmentLinks = await loadFragmentLinks();
+              await fragmentLinks.handleSignedInInviteLink(v1InviteSecret, 'v1');
             } catch(error) {
               log.error('resuming v1 invite after password authorization failed', error);
-              toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+              let restored = false;
+              try {
+                const fragmentLinks = await loadFragmentLinks();
+                restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
+              } catch(restoreError) {
+                log.error('preserving v1 invite after password authorization failed', restoreError);
+              }
+              toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
             }
           }
           break;

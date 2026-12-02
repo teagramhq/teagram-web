@@ -20,6 +20,7 @@ import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isAc
 import {DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import formatDuration from '@helpers/formatDuration';
 import focusWhenConnected from '@helpers/dom/focusWhenConnected';
 import type {HelpTermsOfService, User} from '@layer';
@@ -50,11 +51,8 @@ import {
   storePrivateUsernameInviteSecretForAccountSwitch,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
-import {
-  restorePrivateUsernameV1InviteSecretForRetry,
-  resolvePrivateUsernameV1InviteSecret,
-  takePrivateUsernameV1InviteSecretFromFragment
-} from '@lib/fragmentLink';
+import {storePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
+import type {InviteSecret} from '@lib/fragmentLink';
 import styles from '@/pages/authFlow.module.scss';
 
 if(import.meta.hot) import.meta.hot.accept();
@@ -87,10 +85,8 @@ type PrivateUsernameUiError =
 
 export default function PrivateSignInCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
-  const v1InviteFragment = takePrivateUsernameV1InviteFragment();
-  if(v1InviteFragment) resolvePrivateUsernameV1InviteSecret(v1InviteFragment);
-  const v1InviteSecret = takePrivateUsernameV1InviteSecretFromFragment();
-  const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal(getRuntimeServerId() === 'default' ? v1InviteSecret : undefined);
+  let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
+  const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
   const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
   const inviteSecretFromLink = () => v1InviteSecretFromLink() || legacyInviteSecretFromLink;
   const turnstile = useTurnstileChallenge();
@@ -103,6 +99,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     (serverSelectionState()?.phase !== 'connected' || !!serverSelectionState()?.changing);
   let termsDialogReturnFocusTarget: HTMLElement | undefined;
   let acceptedTermsId: string | undefined;
+  let v1InviteLoadFailed = false;
+  let v1InviteLoadPromise = Promise.resolve();
 
   async function requestTermsAcceptance(terms: HelpTermsOfService): Promise<boolean> {
     const termsId = terms.id?.data;
@@ -503,8 +501,14 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(!serverInput?.value.trim()) return;
     const v1InviteSecret = v1InviteSecretFromLink();
     if(v1InviteSecret) {
-      restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
-      toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
+      let restored = false;
+      try {
+        const fragmentLinks = await loadFragmentLinks();
+        restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
+      } catch(error) {
+        log.error('keeping v1 invite for default-server retry failed', error);
+      }
+      toastNew({langPackKey: restored ? 'Teagram.Invite.DefaultRetry' : 'Teagram.Invite.DefaultRetryUnavailable'});
       return;
     }
     if(inviteSecretFromLink() && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecretFromLink())) {
@@ -549,6 +553,15 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     guestActionWaiting = false;
     if(cancelled || guestAuthorized || submitting() || guestSubmitting()) return;
 
+    if(pendingV1InviteFragment) {
+      if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+      await v1InviteLoadPromise;
+      if(v1InviteLoadFailed) {
+        showError('network');
+        return;
+      }
+    }
+
     const isCreatingAccount = creatingAccount();
     const username = usernameField.value;
     const appConfig = usernameAppConfig();
@@ -568,7 +581,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
       if(registrationMode() === 'invite') {
         if(!inviteSecretField.value.trim()) return;
-        registrationInviteSecret = await parsePrivateUsernameInviteSecret(inviteSecretField.value);
+        try {
+          registrationInviteSecret = await parsePrivateUsernameInviteSecret(inviteSecretField.value);
+        } catch(error) {
+          log.error('parsing private username invite failed', error);
+          showError('network');
+          return;
+        }
         if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
@@ -670,7 +689,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           break;
         case 'password':
           const v1InviteSecret = v1InviteSecretFromLink();
-          if(v1InviteSecret) restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
+          if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret)) {
+            toastNew({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'});
+          }
           markPrivateUsernameLogin();
           navigate({name: 'password'});
           break;
@@ -680,11 +701,18 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           const authorizedInviteSecret = v1InviteSecretFromLink();
           if(!isCreatingAccount && authorizedInviteSecret) {
             try {
-              const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
-              await handleSignedInInviteLink(authorizedInviteSecret, 'v1');
+              const fragmentLinks = await loadFragmentLinks();
+              await fragmentLinks.handleSignedInInviteLink(authorizedInviteSecret, 'v1');
             } catch(error) {
               log.error('resuming v1 invite after private sign-in failed', error);
-              toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+              let restored = false;
+              try {
+                const fragmentLinks = await loadFragmentLinks();
+                restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret);
+              } catch(restoreError) {
+                log.error('preserving v1 invite after private sign-in failed', restoreError);
+              }
+              toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
             }
           }
           break;
@@ -846,20 +874,35 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     updateRegistrationValidity();
   }
 
+  async function loadV1InviteFragment(fragment: string) {
+    v1InviteLoadFailed = false;
+    try {
+      const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+      pendingV1InviteFragment = undefined;
+      if(!fragmentLinks) return;
+
+      const secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      if(!secret) return;
+
+      setV1InviteSecretFromLink(secret);
+      inviteSecretField.setValueSilently(secret);
+      if(registrationMode() === 'invite') {
+        setInviteSecretFromLinkShown(true);
+        startRegistration();
+      }
+    } catch(error) {
+      log.error('loading private username invite failed', error);
+      v1InviteLoadFailed = true;
+    }
+  }
+
   const unsubscribeV1Invite = subscribeToPrivateUsernameV1InviteFragment((fragment) => {
     const capturedFragment = takePrivateUsernameV1InviteFragment() || fragment;
-    resolvePrivateUsernameV1InviteSecret(capturedFragment);
-    const secret = takePrivateUsernameV1InviteSecretFromFragment();
-    if(!secret || getRuntimeServerId() !== 'default') return;
-
-    setV1InviteSecretFromLink(secret);
-    inviteSecretField.setValueSilently(secret);
-    if(registrationMode() === 'invite') {
-      setInviteSecretFromLinkShown(true);
-      startRegistration();
-    }
+    pendingV1InviteFragment = capturedFragment;
+    v1InviteLoadPromise = loadV1InviteFragment(capturedFragment);
   });
   onCleanup(unsubscribeV1Invite);
+  if(pendingV1InviteFragment) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
 
   function returnToSignIn() {
     if(pendingPasswordUser()) return;

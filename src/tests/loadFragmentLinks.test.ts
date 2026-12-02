@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@lib/fragmentLink', () => {
   mocks.decoderLoaded();
   return {
+    FragmentLinkError: class FragmentLinkError extends Error {},
     isDispatchableFragment: mocks.decoderChecked,
     decodeV1InviteSecret: mocks.decodedSecret
   };
@@ -90,5 +91,12 @@ describe('fragment opener loading', () => {
 
     expect(mocks.decodedSecret).toHaveBeenCalledOnce();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+  });
+
+  it('rethrows non-fragment errors from invite decoding', async() => {
+    const failure = new Error('decoder chunk failed');
+    mocks.decodedSecret.mockImplementationOnce(() => { throw failure; });
+
+    await expect(parsePrivateUsernameInviteSecret('#~QQHDpNc')).rejects.toBe(failure);
   });
 });
