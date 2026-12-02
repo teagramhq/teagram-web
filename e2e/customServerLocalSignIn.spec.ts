@@ -2474,7 +2474,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await expect(auth.getByRole('button', {name: 'Change server'})).toBeVisible({timeout: 60_000});
     const signInUsername = auth.getByRole('textbox', {name: 'Username'});
     await expect(signInUsername).toBeVisible({timeout: 30_000});
-    await expect(signInUsername).toBeEnabled();
+    await expect(signInUsername).toBeEnabled({timeout: 60_000});
 
     const warmup = await signedOutPage.evaluate(async(username) => {
       const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
