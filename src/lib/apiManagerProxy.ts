@@ -82,6 +82,7 @@ import {getActiveServerId, getActiveServerQuery} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
+import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import appNavigationController from '@components/appNavigationController';
 import {BroadcastChannelWrapper, createBroadcastChannelWrapper} from './broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
@@ -750,10 +751,12 @@ class ApiManagerProxy extends MTProtoMessagePort {
     migrateTo?: ActiveAccountNumber
   ) {
     let url = new URL(location.href);
+    // A link opened while signed out must survive this reload; an invite secret never does.
+    const keptFragment = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
 
     const currentAccount = getCurrentAccount();
     if(!accountNumber) {
-      url.hash = '';
+      url.hash = keptFragment;
       url.search = '';
     } else if(currentAccount > accountNumber) {
       const newAccountNumber = currentAccount - 1;
@@ -761,7 +764,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     } else if(currentAccount === accountNumber) {
       if(migrateTo) url = createAppURLForAccount(migrateTo);
       else {
-        url.hash = '';
+        url.hash = keptFragment;
         url.search = '';
       }
     }
