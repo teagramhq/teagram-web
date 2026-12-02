@@ -298,6 +298,7 @@ test('a signed-in v1 invite opens a new account tab and transfers its secret in 
   await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
   await signIn.getByRole('button', {name: 'Next'}).click();
   await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect.poll(() => page.evaluate(() => !!(window as any).appImManager), {timeout: 30_000}).toBe(true);
   const signedInUserId = await page.evaluate(() => (window as any).rootScope.myId);
 
   const fragment = await page.evaluate(async(secret) => {
