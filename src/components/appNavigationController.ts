@@ -6,7 +6,6 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
-import {restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |
@@ -40,7 +39,7 @@ export class AppNavigationController {
   private modificationQueue: Array<() => void>;
   private modificationBusy: boolean;
   private modificationResolve: () => void;
-  public onHashChange: (fragment?: string) => void;
+  public onHashChange: () => void;
 
   constructor() {
     this.navigations = [];
@@ -88,20 +87,14 @@ export class AppNavigationController {
   private onNavigate = (event: NavigationEvent) => {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
-    const destination = new URL(event.destination.url);
-    const fragment = destination.hash;
+    const fragment = new URL(event.destination.url).hash;
     log(event.navigationType, event.destination.sameDocument);
 
     if(fragment.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
-          const isInviteFragment = restorePrivateUsernameV1InviteFragment(fragment, () => {
-            destination.hash = '';
-            history.replaceState(this.id, '', destination);
-            this.currentHash = this.overriddenHash = '';
-          });
-          if(!isInviteFragment) this.overrideHash(fragment);
-          this.onHashChange?.(fragment);
+          this.overrideHash(fragment);
+          this.onHashChange?.();
         },
         focusReset: 'manual',
         scroll: 'manual'
@@ -166,7 +159,7 @@ export class AppNavigationController {
 
     if(event.navigationType === 'push') {
       this.overrideHash(url.hash);
-      this.onHashChange?.(url.hash);
+      this.onHashChange?.();
       return;
     }
 
@@ -195,15 +188,6 @@ export class AppNavigationController {
   };
 
   private _onPopState(hash: string, id: number) {
-    const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
-      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-    });
-    if(isInviteFragment) {
-      this.currentHash = this.overriddenHash = '';
-      this.onHashChange?.(hash);
-      return;
-    }
-
     this.debug && this.log('popstate', this.isPossibleSwipe, hash, id);
     if(hash !== this.currentHash) {
       this.debug && this.log.warn(`hash changed, new=${hash}, current=${this.currentHash}, overridden=${this.overriddenHash}`);

@@ -4,7 +4,6 @@ const mocks = vi.hoisted(() => ({
   bundleLoaded: vi.fn(),
   loaderLoaded: vi.fn(),
   decoderLoaded: vi.fn(),
-  decodedSecret: vi.fn((fragment: string) => fragment === '#~QQHDpNc' ? 'a'.repeat(64) : undefined),
   decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
     fragment === '#~QQHDpNc' && isDefaultServer)
 }));
@@ -13,8 +12,7 @@ vi.mock('@lib/fragmentLink', () => {
   mocks.decoderLoaded();
   return {
     FragmentLinkError: class FragmentLinkError extends Error {},
-    isDispatchableFragment: mocks.decoderChecked,
-    decodeV1InviteSecret: mocks.decodedSecret
+    isDispatchableFragment: mocks.decoderChecked
   };
 });
 
@@ -30,14 +28,12 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
 
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {validateFragmentLink} from '@helpers/validateFragmentLink';
-import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 describe('fragment opener loading', () => {
   beforeEach(() => {
     mocks.bundleLoaded.mockClear();
     mocks.loaderLoaded.mockClear();
     mocks.decoderLoaded.mockClear();
-    mocks.decodedSecret.mockClear();
     mocks.decoderChecked.mockClear();
     vi.resetModules();
   });
@@ -48,10 +44,8 @@ describe('fragment opener loading', () => {
 
     try {
       await expect(loadFragmentLinks(fragment, true)).resolves.toBeUndefined();
-      await expect(parsePrivateUsernameInviteSecret(fragment)).resolves.toBeUndefined();
 
       expect(mocks.decoderLoaded).not.toHaveBeenCalled();
-      expect(mocks.decodedSecret).not.toHaveBeenCalled();
       expect(mocks.decoderChecked).not.toHaveBeenCalled();
       expect(mocks.loaderLoaded).not.toHaveBeenCalled();
       expect(mocks.bundleLoaded).not.toHaveBeenCalled();
@@ -95,17 +89,13 @@ describe('fragment opener loading', () => {
     expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
   });
 
-  it('decodes an invite secret without loading the chat opener', async() => {
-    await expect(parsePrivateUsernameInviteSecret('#~QQHDpNc')).resolves.toBe('a'.repeat(64));
+  it('rejects a type-5 invite code before loading any chunk', async() => {
+    const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
-    expect(mocks.decodedSecret).toHaveBeenCalledOnce();
+    await expect(loadFragmentLinks(invite, true)).resolves.toBeUndefined();
+    await expect(validateFragmentLink(invite, true)).resolves.toBe(false);
+
+    expect(mocks.decoderLoaded).not.toHaveBeenCalled();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
-  });
-
-  it('rethrows non-fragment errors from invite decoding', async() => {
-    const failure = new Error('decoder chunk failed');
-    mocks.decodedSecret.mockImplementationOnce(() => { throw failure; });
-
-    await expect(parsePrivateUsernameInviteSecret('#~QQHDpNc')).rejects.toBe(failure);
   });
 });

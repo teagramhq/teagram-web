@@ -7,21 +7,8 @@ import {
   capturePrivateUsernameInviteSecretFromFragment,
   restorePrivateUsernameInviteSecretForRetry,
   storePrivateUsernameInviteSecretForAccountSwitch,
-  takePrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
-import {
-  decodeV1InviteSecret,
-  resolvePrivateUsernameV1InviteSecret,
-  restorePrivateUsernameV1InviteSecretForRetry,
-  takePrivateUsernameV1InviteSecretFromFragment
-} from '@/lib/fragmentLink';
-
-const takeV1InviteSecret = () => {
-  const fragment = takePrivateUsernameV1InviteFragment();
-  if(fragment) resolvePrivateUsernameV1InviteSecret(fragment);
-  return takePrivateUsernameV1InviteSecretFromFragment();
-};
 
 const USERNAME = 'Alice_123';
 const SENT_CODE = {
@@ -32,14 +19,14 @@ const SENT_CODE = {
 };
 
 describe('private username sign-in', () => {
-  it('normalizes invite codes and invite links to a 64-character secret', async() => {
+  it('normalizes invite codes and invite links to a 64-character secret', () => {
     const secret = 'a'.repeat(64);
 
-    expect(await parsePrivateUsernameInviteSecret(secret)).toBe(secret);
-    expect(await parsePrivateUsernameInviteSecret(secret.toUpperCase())).toBe(secret);
-    expect(await parsePrivateUsernameInviteSecret(`https://teagram.example/#${secret}`)).toBe(secret);
-    expect(await parsePrivateUsernameInviteSecret(`https://teagram.example/?invite=${secret}`)).toBeUndefined();
-    expect(await parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
+    expect(parsePrivateUsernameInviteSecret(secret)).toBe(secret);
+    expect(parsePrivateUsernameInviteSecret(secret.toUpperCase())).toBe(secret);
+    expect(parsePrivateUsernameInviteSecret(`https://teagram.example/#${secret}`)).toBe(secret);
+    expect(parsePrivateUsernameInviteSecret(`https://teagram.example/?invite=${secret}`)).toBeUndefined();
+    expect(parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
   });
 
   it('strips a valid invite fragment before handing it to the auth card', () => {
@@ -52,49 +39,6 @@ describe('private username sign-in', () => {
     expect(window.location.hash).toBe('');
     expect(takePrivateUsernameInviteSecretFromFragment()).toBe(secret);
     expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
-  });
-
-  it('clears a v1 invite fragment before handing its secret to the signup flow', () => {
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
-    window.sessionStorage.removeItem('teagram-invite-secret');
-    window.history.replaceState(window.history.state, '', '/?keep=1#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f');
-
-    capturePrivateUsernameInviteSecretFromFragment();
-
-    expect(window.location.search).toBe('?keep=1');
-    expect(window.location.hash).toBe('');
-    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
-    expect(takeV1InviteSecret()).toBe(secret);
-    expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
-  });
-
-  it('clears hosted v1 invite fragments without exposing their secrets to this server', () => {
-    window.history.replaceState(window.history.state, '', '/?keep=1#~ZQsL89lf9Nd0cL6ssf__________________________________________');
-
-    capturePrivateUsernameInviteSecretFromFragment();
-
-    expect(window.location.search).toBe('?keep=1');
-    expect(window.location.hash).toBe('');
-    expect(takeV1InviteSecret()).toBeUndefined();
-  });
-
-  it('keeps a v1 retry secret in memory without reading browser storage', () => {
-    const secret = decodeV1InviteSecret('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')!;
-    const sessionStorage = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
-    Object.defineProperty(window, 'sessionStorage', {
-      configurable: true,
-      get() {
-        throw new DOMException('Storage unavailable', 'SecurityError');
-      }
-    });
-
-    try {
-      expect(restorePrivateUsernameV1InviteSecretForRetry(secret)).toBe(true);
-      expect(takePrivateUsernameV1InviteSecretFromFragment()).toBe(secret);
-    } finally {
-      if(sessionStorage) Object.defineProperty(window, 'sessionStorage', sessionStorage);
-      else delete (window as any).sessionStorage;
-    }
   });
 
   it('clears an older pending secret when a fresh fragment arrives', () => {
@@ -203,8 +147,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSource: 'legacy',
-      inviteSecret: await parsePrivateUsernameInviteSecret('not-an-invite'),
+      inviteSecret: 'not-an-invite',
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings: vi.fn()
@@ -446,7 +389,7 @@ describe('private username sign-in', () => {
   });
 
   it('uses one signup challenge for invite-mode auth.sendCode and signUp', async() => {
-    const inviteSecret = (await parsePrivateUsernameInviteSecret('a'.repeat(64)))!;
+    const inviteSecret = 'a'.repeat(64);
     const user = {_: 'user', id: 42};
     const invokeApi = vi.fn()
     .mockResolvedValueOnce(SENT_CODE)
@@ -456,7 +399,6 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSource: 'legacy',
       inviteSecret,
       displayName: 'Alice Example',
       password: 'StrongPassword123',
@@ -873,8 +815,7 @@ describe('private username sign-in', () => {
 
     await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
       mode: 'invite',
-      inviteSource: 'legacy',
-      inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
+      inviteSecret: 'a'.repeat(64),
       displayName: 'Alice Example',
       password: 'StrongPassword123',
       updatePasswordSettings
@@ -890,29 +831,6 @@ describe('private username sign-in', () => {
       'auth.signIn',
       'auth.signUp'
     ]);
-  });
-
-  it('rejects a v1 invite before invoking auth APIs for a custom server', async() => {
-    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
-    const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
-    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
-    const invokeApi = vi.fn().mockResolvedValue(SENT_CODE);
-
-    try {
-      await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
-        mode: 'invite',
-        inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
-        inviteSource: 'v1',
-        displayName: 'Alice Example',
-        password: 'StrongPassword123',
-        updatePasswordSettings: vi.fn()
-      })).resolves.toEqual({kind: 'invalidInvite'});
-
-      expect(invokeApi).not.toHaveBeenCalled();
-    } finally {
-      if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
-      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
-    }
   });
 
   it('does not authorize an account when the server rejects the password verifier', async() => {

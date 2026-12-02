@@ -3,7 +3,6 @@ import type MTPNetworker from '@lib/mtproto/networker';
 
 const redactedNetworkers = new WeakSet<object>();
 const authMessages = new WeakSet<object>();
-const authMessageIdsBySentMessages = new WeakMap<object, Set<string>>();
 
 export const AUTH_METHODS_WITH_RAW_ERRORS = new Set(['auth.sendCode', 'auth.signIn', 'auth.checkPassword']);
 
@@ -23,28 +22,21 @@ type NetworkerWithLogger = {
   generateSeqNo: MTPNetworker['generateSeqNo']
 };
 
-function redactAuthCallArgs(args: any[], sentMessages: NetworkerWithLogger['sentMessages']) {
+function redactAuthCallArgs(args: any[]) {
   if(args[0] !== 'call' || !getAuthMethod(args[1], args[3])) {
     return args;
   }
 
-  if(args[2] && typeof args[2] === 'object') {
-    authMessages.add(args[2]);
-    if(typeof args[2].msg_id === 'string') {
-      const authMessageIds = authMessageIdsBySentMessages.get(sentMessages) ?? new Set<string>();
-      authMessageIds.add(args[2].msg_id);
-      authMessageIdsBySentMessages.set(sentMessages, authMessageIds);
-    }
-  }
+  if(args[2] && typeof args[2] === 'object') authMessages.add(args[2]);
   return [args[0], args[1], '[REDACTED]', '[REDACTED]', '[REDACTED]'];
 }
 
-function isAuthRequest(message: any, sentMessages: NetworkerWithLogger['sentMessages']) {
-  if(!message || typeof message !== 'object') return false;
-  if(authMessages.has(message)) return true;
-  if(typeof message.msg_id === 'string' && authMessageIdsBySentMessages.get(sentMessages)?.has(message.msg_id)) return true;
-  return !!getAuthMethod(message.humanReadable, message.params) ||
-    (message._ === 'invokeWithReCaptcha' && !!getAuthMethod(message._, message));
+function isAuthRequest(message: any) {
+  return !!message && typeof message === 'object' && (
+    authMessages.has(message) ||
+    !!getAuthMethod(message.humanReadable, message.params) ||
+    (message._ === 'invokeWithReCaptcha' && !!getAuthMethod(message._, message))
+  );
 }
 
 function isNetworkerLogValue(value: any) {
@@ -63,7 +55,7 @@ function containsAuthRequest(
   visited.add(message);
   if(Array.isArray(message)) return message.some((value) => containsAuthRequest(value, sentMessages, visited, visitedIds));
 
-  if(isAuthRequest(message, sentMessages)) return true;
+  if(isAuthRequest(message)) return true;
 
   if(message._ === 'message' && containsAuthRequest(message.body, sentMessages, visited, visitedIds)) {
     return true;
@@ -139,7 +131,7 @@ function redactAuthLogValue(value: any, sentMessages: NetworkerWithLogger['sentM
     return {type: value.type};
   }
 
-  if(isAuthRequest(value, sentMessages)) return redactAuthMessage(value);
+  if(isAuthRequest(value)) return redactAuthMessage(value);
 
   if(value.container && containsAuthRequest(value, sentMessages)) return {...value, body: '[REDACTED]'};
 
@@ -171,15 +163,8 @@ function redactAuthLogValue(value: any, sentMessages: NetworkerWithLogger['sentM
 }
 
 function redactAuthLogArgs(args: any[], sentMessages: NetworkerWithLogger['sentMessages']) {
-  const authMessageIds = authMessageIdsBySentMessages.get(sentMessages);
-  if(authMessageIds) {
-    for(const messageId of authMessageIds) {
-      if(!sentMessages[messageId]) authMessageIds.delete(messageId);
-    }
-  }
-
   const hasAuthRequest = args.some((value) => containsAuthRequest(value, sentMessages));
-  const authCallArgs = redactAuthCallArgs(args, sentMessages);
+  const authCallArgs = redactAuthCallArgs(args);
 
   return authCallArgs.map((value, index) => index === 0 ? value : redactAuthLogValue(value, sentMessages, hasAuthRequest));
 }

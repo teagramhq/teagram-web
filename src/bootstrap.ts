@@ -1,4 +1,5 @@
 import './serverPicker.scss';
+import {validateFragmentLink} from '@helpers/validateFragmentLink';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
 import {
   ACTIVE_SERVER_ID_KEY,
@@ -33,8 +34,6 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
-import {validateFragmentLink} from '@helpers/validateFragmentLink';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -877,9 +876,7 @@ async function connectSavedServer(savedChoice: string) {
 
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
-  const capturedFragment = getCapturedPrivateUsernameInvite();
-  const startupFragment = location.hash.startsWith('#~') ? location.hash :
-    capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
     // The build target selects an API backend; without a deployment config or
     // saved server choice, this app still uses the default server for links.
@@ -901,6 +898,8 @@ async function boot() {
     }
 
     if(!await validateFragmentLink(startupFragment, isDefaultServer)) {
+      // A rejected code, a type-5 invite included, never stays in the address bar.
+      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
       await showServerPicker();
       return;
     }
@@ -980,13 +979,9 @@ async function boot() {
   await import('./index');
 }
 
-export async function startBootstrap() {
-  try {
-    await boot();
-  } catch(error) {
-    console.error('Could not start Teagram Web', error);
-    setServerSelectionAction(undefined);
-    const {card} = showPanel('Could not start Teagram Web');
-    addError(card, error instanceof Error ? error.message : String(error));
-  }
-}
+void boot().catch((error) => {
+  console.error('Could not start Teagram Web', error);
+  setServerSelectionAction(undefined);
+  const {card} = showPanel('Could not start Teagram Web');
+  addError(card, error instanceof Error ? error.message : String(error));
+});

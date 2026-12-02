@@ -6,8 +6,7 @@ const mocks = vi.hoisted(() => ({
   processPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
-  toastNew: vi.fn(),
-  restoreInvite: vi.fn()
+  toastNew: vi.fn()
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
@@ -20,11 +19,6 @@ vi.mock('@lib/internalLinkProcessor', () => ({
   }
 }));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
-vi.mock('@/pages/privateUsernameInviteFlow', () => ({handleSignedInInviteLink: vi.fn(), handleSignedInInviteLinks: vi.fn()}));
-vi.mock('@/pages/privateUsernameInvite', () => ({
-  isPrivateUsernameV1InviteFragment: (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment),
-  restorePrivateUsernameV1InviteSecretForRetry: mocks.restoreInvite
-}));
 
 import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
@@ -38,7 +32,6 @@ describe('open v1 fragment links', () => {
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
     mocks.toastNew.mockReset();
-    mocks.restoreInvite.mockReset().mockReturnValue(true);
   });
 
   it('keeps v1 invite joins on the confirmation path', async() => {

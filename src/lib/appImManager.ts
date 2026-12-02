@@ -110,7 +110,6 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -376,7 +375,7 @@ export class AppImManager extends EventListenerBase<{
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);
 
-    appNavigationController.onHashChange = (fragment) => this.onHashChange(undefined, fragment);
+    appNavigationController.onHashChange = this.onHashChange;
     window.addEventListener('teagram-authorization-ready', () => this.resumeFragmentLink());
     // window.addEventListener('hashchange', this.onHashChange);
 
@@ -1890,16 +1889,16 @@ export class AppImManager extends EventListenerBase<{
     return (window as any)[onclick](a);
   }
 
-  private onHashChange = (saveState?: boolean, capturedHash?: string) => {
+  private onHashChange = (saveState?: boolean) => {
     try {
-      this.onHashChangeUnsafe(saveState, capturedHash);
+      this.onHashChangeUnsafe(saveState);
     } catch(err) {
       this.log.error('hash change error', err);
     }
   };
 
-  private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
-    const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
+  private onHashChangeUnsafe = (saveState?: boolean) => {
+    const hash = location.hash;
     this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
 
     if(this.latestFragmentHash) {
@@ -1907,13 +1906,13 @@ export class AppImManager extends EventListenerBase<{
       const isDefaultServer = getRuntimeServerId() === 'default';
       void loadFragmentLinks(hash, isDefaultServer)
       .then((fragmentLinks) => {
-        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer, capturedHash !== undefined);
+        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
         if(location.hash === hash) {
           history.replaceState(history.state, '', `${location.pathname}${location.search}`);
           appNavigationController.overrideHash('');
         }
       })
-      .catch(() => toastNew({langPackKey: isPrivateUsernameV1InviteFragment(hash) ? 'Teagram.Invite.Retry' : 'Error.AnError'}));
+      .catch(() => toastNew({langPackKey: 'Error.AnError'}));
       return;
     }
 
