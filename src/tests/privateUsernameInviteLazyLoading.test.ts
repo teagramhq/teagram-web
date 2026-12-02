@@ -4,7 +4,10 @@ const mocks = vi.hoisted(() => ({
   loadV1InviteSecret: vi.fn(async() => 'a'.repeat(64))
 }));
 
-vi.mock('@helpers/loadFragmentLinksImpl', () => ({decodeV1InviteSecret: mocks.loadV1InviteSecret}));
+vi.mock('@lib/fragmentLink', () => ({
+  FragmentLinkError: class FragmentLinkError extends Error {},
+  decodeV1InviteSecret: mocks.loadV1InviteSecret
+}));
 
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 

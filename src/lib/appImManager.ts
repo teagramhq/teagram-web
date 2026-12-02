@@ -110,7 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -268,6 +268,9 @@ export class AppImManager extends EventListenerBase<{
   public log: ReturnType<typeof logger>;
 
   public setPeerPromise: Promise<void> = null;
+
+  private fragmentLinksStartupReady = false;
+  private pendingStartupFragmentLink: string;
 
   private tabId: APP_TABS;
 
@@ -1896,6 +1899,13 @@ export class AppImManager extends EventListenerBase<{
   private onHashChangeUnsafe = (saveState?: boolean) => {
     const hash = location.hash || takePrivateUsernameV1InviteFragment() || '';
     if(hash.startsWith('#~')) {
+      // Let the chat manager finish mounting before opening a cold-start profile or message link.
+      // Type-5 invites are already captured out of the URL and continue through their auth flow here.
+      if(!this.fragmentLinksStartupReady && !isPrivateUsernameV1InviteFragment(hash)) {
+        this.pendingStartupFragmentLink = hash;
+        return;
+      }
+
       // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
       const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash);
       if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
@@ -2018,6 +2028,16 @@ export class AppImManager extends EventListenerBase<{
     // appNavigationController.replaceState();
     // location.hash = '';
   };
+
+  public onFragmentLinksStartupReady() {
+    this.fragmentLinksStartupReady = true;
+    const fragment = this.pendingStartupFragmentLink;
+    this.pendingStartupFragmentLink = undefined;
+    if(!fragment) return;
+
+    if(location.hash !== fragment) appNavigationController.overrideHash(fragment);
+    this.onHashChange(true);
+  }
 
   public onSponsoredBoxClick = (message: Message.message) => {
     const sponsoredMessage = message.sponsoredMessage;

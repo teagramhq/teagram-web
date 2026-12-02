@@ -949,7 +949,12 @@ export class AppDialogsManager {
     this.xd = this.xds[this.filterId];
 
     appSidebarLeft.onCollapsedChange();
-    this.onStateLoaded(appState);
+    void this.onStateLoaded(appState).then(() => {
+      appImManager.onFragmentLinksStartupReady();
+    }, (error) => {
+      this.log.error('loading dialog state before fragment links failed', error);
+      appImManager.onFragmentLinksStartupReady();
+    });
   }
 
   private onRef(scrollableContext: ScrollableContextValue) {
