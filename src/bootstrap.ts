@@ -1,5 +1,4 @@
 import './serverPicker.scss';
-import {validateFragmentLink} from '@helpers/validateFragmentLink';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
 import {
   ACTIVE_SERVER_ID_KEY,
@@ -880,6 +879,7 @@ async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
+    const {validateFragmentLink} = await import('@helpers/validateFragmentLink');
     // The build target selects an API backend; without a deployment config or
     // saved server choice, this app still uses the default server for links.
     let isDefaultServer = true;

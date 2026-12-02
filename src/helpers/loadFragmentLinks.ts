@@ -1,9 +1,10 @@
 // Keep startup callers away from the v1 dependency map until a link needs it.
 const load = () => import('@helpers/loadFragmentLinksImpl');
 
-import {mayLoadFragmentDecoder} from '@helpers/validateFragmentLink';
-
 type FragmentLinksModule = typeof import('@lib/fragmentLinks');
+
+// Keep wrong-version, hosted, and invite headers from loading the link loader.
+const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[Y-Z]|[a-z0-9_-])|R[Q-Za-f])/.test(fragment);
 
 export function loadFragmentLinks(): Promise<FragmentLinksModule>;
 export function loadFragmentLinks(fragment: string, isDefaultServer: boolean): Promise<FragmentLinksModule | undefined>;

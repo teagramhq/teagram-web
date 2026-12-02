@@ -82,7 +82,6 @@ import {getActiveServerId, getActiveServerQuery} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
-import {isV1InviteFragmentCode} from '@helpers/validateFragmentLink';
 import appNavigationController from '@components/appNavigationController';
 import {BroadcastChannelWrapper, createBroadcastChannelWrapper} from './broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
@@ -115,6 +114,8 @@ import type {
   CommunityDialog,
   CommunityPeerLinkRequestsState
 } from '@appManagers/appCommunitiesManager';
+
+const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
 const commonEventNames = new Set<keyof BroadcastEvents>([
   'language_change',
