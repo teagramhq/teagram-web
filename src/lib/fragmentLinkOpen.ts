@@ -3,6 +3,7 @@ import {logger} from '@lib/logger';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
+import rootScope from '@lib/rootScope';
 import {decodeV1InviteSecret, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, type FragmentLink} from '@lib/fragmentLink';
 import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
@@ -11,16 +12,27 @@ import {toAppMessageId} from '@lib/privatePostLinkIds';
 
 const log = logger('FragmentLinkOpen');
 
+// Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
+async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
+  let peer;
+  try {
+    peer = await rootScope.managers.appUsersManager.resolveUsername(userName);
+  } catch(err) {
+    const type = (err as {type?: string}).type;
+    if(type !== 'USERNAME_NOT_OCCUPIED' && type !== 'USERNAME_INVALID') throw err;
+    toastNew({langPackKey: type === 'USERNAME_INVALID' ? 'Alert.UserDoesntExists' : 'NoUsernameFound'});
+    return;
+  }
+
+  return appImManager.op({peer, lastMsgId});
+}
+
 function processFragmentLink(link: FragmentLink, fragment: string) {
   switch(link.type) {
     case 1:
-      return appImManager.openUsername({userName: link.username, propagateErrors: true});
+      return openUsernameOrThrow(link.username);
     case 2:
-      return appImManager.openUsername({
-        userName: link.username,
-        lastMsgId: toAppMessageId(link.messageId) as number,
-        propagateErrors: true
-      });
+      return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number);
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,

@@ -1,7 +1,8 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  openUsername: vi.fn(),
+  resolveUsername: vi.fn(),
+  op: vi.fn(),
   processPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
@@ -9,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   restoreInvite: vi.fn()
 }));
 
-vi.mock('@lib/appImManager', () => ({default: {openUsername: mocks.openUsername}}));
+vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
+vi.mock('@lib/rootScope', () => ({default: {managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {
     processPrivatePostLink: mocks.processPrivatePostLink,
@@ -30,7 +32,8 @@ import {openFragmentHash, openFragmentLink} from '@/lib/fragmentLinkOpen';
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
-    mocks.openUsername.mockReset().mockResolvedValue(undefined);
+    mocks.resolveUsername.mockReset().mockResolvedValue({_: 'user', id: 1});
+    mocks.op.mockReset().mockResolvedValue(undefined);
     mocks.processPrivatePostLink.mockReset().mockResolvedValue(undefined);
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
@@ -51,12 +54,11 @@ describe('open v1 fragment links', () => {
 
   it('waits for profile opening and propagates target failures', async() => {
     const failure = new Error('profile open failed');
-    const rejected = Promise.reject(failure);
-    rejected.catch(() => {});
-    mocks.openUsername.mockReturnValue(rejected);
+    mocks.resolveUsername.mockRejectedValue(failure);
 
     await expect(openFragmentLink('#~QQHDpNc', true)).rejects.toBe(failure);
-    expect(mocks.openUsername).toHaveBeenCalledWith({userName: 'alice', propagateErrors: true});
+    expect(mocks.resolveUsername).toHaveBeenCalledWith('alice');
+    expect(mocks.op).not.toHaveBeenCalled();
   });
 
   it('rejects a public message ID that app navigation cannot represent exactly', async() => {
@@ -65,7 +67,7 @@ describe('open v1 fragment links', () => {
 
     await expect(openFragmentLink(fragment, true)).rejects.toThrow(/cannot be represented/);
 
-    expect(mocks.openUsername).not.toHaveBeenCalled();
+    expect(mocks.op).not.toHaveBeenCalled();
   });
 
   it('routes private post fragments through the shared private post opener', async() => {
@@ -89,10 +91,7 @@ describe('open v1 fragment links', () => {
 
     await openFragmentHash(fragment, true);
 
-    expect(mocks.openUsername).toHaveBeenCalledWith({
-      userName: 'alice',
-      lastMsgId: Number(messageId),
-      propagateErrors: true
-    });
+    expect(mocks.resolveUsername).toHaveBeenCalledWith('alice');
+    expect(mocks.op).toHaveBeenCalledWith({peer: {_: 'user', id: 1}, lastMsgId: Number(messageId)});
   });
 });

@@ -2174,22 +2174,19 @@ export class AppImManager extends EventListenerBase<{
   }
 
   public openUsername(options: {
-    userName: string,
-    propagateErrors?: boolean
+    userName: string
   } & Omit<ChatSetPeerOptions, 'peerId'>) {
-    const {userName, propagateErrors, ...chatOptions} = options;
+    const {userName} = options;
     return this.managers.appUsersManager.resolveUsername(userName).then((peer) => {
       return this.op({
         peer,
-        ...chatOptions
+        ...options
       });
     }, (err: ApiError) => {
       if(err.type === 'USERNAME_NOT_OCCUPIED') {
         toastNew({langPackKey: 'NoUsernameFound'});
       } else if(err.type === 'USERNAME_INVALID') {
         toastNew({langPackKey: 'Alert.UserDoesntExists'});
-      } else if(propagateErrors) {
-        throw err;
       }
     });
   }
