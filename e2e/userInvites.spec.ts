@@ -74,7 +74,8 @@ async function openInviteSettings(page: import('@playwright/test').Page) {
 async function expectRejectedFragmentAtStartup(
   page: import('@playwright/test').Page,
   testInfo: import('@playwright/test').TestInfo,
-  fragment: string
+  fragment: string,
+  configuredDefault = false
 ) {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const hmrOrigin = new URL(appOrigin);
@@ -83,6 +84,10 @@ async function expectRejectedFragmentAtStartup(
   // Warm Vite's entry transform so the assertion measures app startup, not its first source compile.
   const entryResponse = await page.request.get(new URL('/src/bootstrap.ts', appOrigin).href);
   expect(entryResponse.ok()).toBe(true);
+  if(configuredDefault) {
+    await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
+    await page.route('https://server.teagram.io/**', (route) => route.fulfill({status: 404}));
+  }
   page.on('request', (request) => {
     const url = new URL(request.url());
     if(url.origin !== appOrigin || url.pathname === '/.well-known/teagramd/client' ||
@@ -114,6 +119,16 @@ for(const [kind, fragment] of [
   test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
     test.setTimeout(120_000);
     await expectRejectedFragmentAtStartup(page, testInfo, fragment);
+  });
+}
+
+for(const [kind, fragment] of [
+  ['malformed type-5 prefix', '#~RQ'],
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f']
+] as const) {
+  test(`configured startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
+    test.setTimeout(120_000);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true);
   });
 }
 

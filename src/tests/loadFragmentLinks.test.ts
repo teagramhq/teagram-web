@@ -27,7 +27,7 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
 });
 
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {validateFragmentLink} from '@helpers/validateFragmentLink';
+import {isStructurallyValidHostlessV1InviteFragmentCode, validateFragmentLink} from '@helpers/validateFragmentLink';
 
 describe('fragment opener loading', () => {
   beforeEach(() => {
@@ -38,7 +38,7 @@ describe('fragment opener loading', () => {
     vi.resetModules();
   });
 
-  it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+  it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
 
@@ -97,5 +97,12 @@ describe('fragment opener loading', () => {
 
     expect(mocks.decoderLoaded).not.toHaveBeenCalled();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+  });
+
+  it('only treats a complete hostless type-5 code as eligible for configured startup', () => {
+    expect(isStructurallyValidHostlessV1InviteFragmentCode('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')).toBe(true);
+    expect(isStructurallyValidHostlessV1InviteFragmentCode('#~RfABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')).toBe(true);
+    expect(isStructurallyValidHostlessV1InviteFragmentCode('#~RQ')).toBe(false);
+    expect(isStructurallyValidHostlessV1InviteFragmentCode('#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import './serverPicker.scss';
-import {isV1InviteFragmentCode, validateFragmentLink} from '@helpers/validateFragmentLink';
+import {isStructurallyValidHostlessV1InviteFragmentCode, validateFragmentLink} from '@helpers/validateFragmentLink';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
 import {
   ACTIVE_SERVER_ID_KEY,
@@ -902,7 +902,7 @@ async function boot() {
       history.replaceState(history.state, '', `${location.pathname}${location.search}`);
       // On a configured default deployment, a rejected type-5 link still starts the normal app.
       // Hosted and wrong-version fragments stop at the picker without contacting any server.
-      if(!config || !isDefaultServer || !isV1InviteFragmentCode(startupFragment)) {
+      if(!config || !isDefaultServer || !isStructurallyValidHostlessV1InviteFragmentCode(startupFragment)) {
         await showServerPicker();
         return;
       }
