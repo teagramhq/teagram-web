@@ -847,8 +847,8 @@ check_contract() {
     fail 'workflow_run must be limited to master'
   [[ "$(query '.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")')" == 'actions=read,contents=read' ]] ||
     fail 'workflow permissions must be read-only actions and contents'
-  [[ "$(query '.jobs | keys | sort | join(",")')" == 'check-published-image-pin,deploy-pages,deploy-web' ]] ||
-    fail 'workflow must define image-pin resolution, fallback deployment, and Pages publication jobs'
+  [[ "$(query '.jobs | keys | sort | join(",")')" == 'build-pages-site,check-published-image-pin,deploy-pages,deploy-web' ]] ||
+    fail 'workflow must define image-pin resolution, fallback deployment, Pages artifact build, and Pages publication jobs'
   [[ "$(query '.jobs.check-published-image-pin.if')" == "$expected_if" ]] ||
     fail 'image-pin resolution must run only for master dispatches or successful push publications'
   [[ "$(query '.jobs.deploy-web.needs')" == check-published-image-pin ]] ||
@@ -891,13 +891,17 @@ check_contract() {
   [[ "$(query '.jobs.check-published-image-pin.concurrency // {} | length')" == 0 ]] ||
     fail 'image-pin resolution must not define a separate concurrency group'
   [[ "$(query '.jobs.deploy-web.concurrency // {} | length')" == 0 &&
+    "$(query '.jobs.build-pages-site.concurrency // {} | length')" == 0 &&
     "$(query '.jobs.deploy-pages.concurrency // {} | length')" == 0 ]] ||
     fail 'origin deployment jobs must share workflow-level serialization'
   [[ "$(query '.jobs.deploy-web.environment')" == k3s-prod ]] ||
     fail 'deployment must use the k3s-prod environment'
-  [[ "$(query '.jobs.deploy-pages.needs | sort | join(",")')" == 'check-published-image-pin,deploy-web' &&
+  [[ "$(query '.jobs.build-pages-site.name')" == 'build: pages-site' &&
+    "$(query '.jobs.build-pages-site.needs | sort | join(",")')" == 'check-published-image-pin,deploy-web' &&
+    "$(query '.jobs.build-pages-site.if')" == "$expected_deploy_if" &&
+    "$(query '.jobs.deploy-pages.needs | sort | join(",")')" == 'build-pages-site,check-published-image-pin,deploy-web' &&
     "$(query '.jobs.deploy-pages.if')" == "$expected_deploy_if" ]] ||
-    fail 'Pages publication must wait for the selected pin and current fallback deployment'
+    fail 'Pages artifact build must follow the selected pin and fallback, and Pages deployment must wait for that artifact'
   [[ "$(query '.jobs.deploy-web.outputs.sha')" == '${{ steps.refresh.outputs.sha }}' &&
     "$(query '.jobs.deploy-web.outputs.run_id')" == '${{ steps.refresh.outputs.run_id }}' &&
     "$(query '.jobs.deploy-web.outputs.artifact_name')" == '${{ steps.refresh.outputs.artifact_name }}' &&
@@ -922,6 +926,8 @@ check_contract() {
     fail 'Pages publication must use the github-pages environment'
   [[ "$(query '.jobs.deploy-pages.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")')" == 'actions=read,contents=read,id-token=write,pages=write' ]] ||
     fail 'only the Pages job may request the Pages deployment and OIDC permissions'
+  [[ "$(query '.jobs.build-pages-site.permissions | to_entries | map(.key + "=" + .value) | sort | join(",")')" == 'actions=read,contents=read,pages=read' ]] ||
+    fail 'Pages artifact preparation must use read-only Pages and Actions permissions'
   [[ "$(query '[.jobs[] | select(.permissions.pages == "write")] | length')" == 1 &&
     "$(query '[.jobs[] | select(.permissions."id-token" == "write")] | length')" == 1 ]] ||
     fail 'Pages write and OIDC permissions must be scoped to the Pages job'
@@ -1011,25 +1017,38 @@ check_contract() {
   grep -Fq '"${smoke_url%/}/healthz?deploy=$deploy_sha"' .github/scripts/deploy-k8s-web.sh ||
     fail 'Pages mode must probe the fallback service health route through the API proxy'
 
-  local pages_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
-  pages_attempt_guard_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin and fallback verification") | .run][0]')"
-  pages_settings_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run][0]')"
-  pages_pull_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Pull and extract the pinned image web root") | .run][0]')"
-  pages_audit_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the pinned web root against the audited artifact") | .run][0]')"
-  pages_prepare_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
-  pages_archive_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
+  local pages_build_attempt_guard_run pages_deploy_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
+  pages_build_attempt_guard_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Require a current-attempt pin and fallback verification") | .run][0]')"
+  pages_deploy_attempt_guard_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .run][0]')"
+  pages_settings_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run][0]')"
+  pages_pull_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Pull and extract the pinned image web root") | .run][0]')"
+  pages_audit_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify the pinned web root against the audited artifact") | .run][0]')"
+  pages_prepare_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
+  pages_archive_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
   pages_verify_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run][0]')"
-  [[ "$pages_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
-    "$pages_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
-    "$pages_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
-    fail 'Pages must reject partial retries unless the pin and fallback were verified in the current attempt'
+  [[ "$pages_build_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_build_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_build_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
+    fail 'Pages artifact preparation must reject a stale pin or fallback attempt'
   if PIN_ATTEMPT=1 FALLBACK_ATTEMPT=1 GITHUB_RUN_ATTEMPT=2 \
-    bash -c "$pages_attempt_guard_run" >/dev/null 2>&1; then
-    fail 'Pages attempt guard accepted pin and fallback outputs from a prior attempt'
+    bash -c "$pages_build_attempt_guard_run" >/dev/null 2>&1; then
+    fail 'Pages artifact preparation accepted pin and fallback outputs from a prior attempt'
   fi
   PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 GITHUB_RUN_ATTEMPT=2 \
-    bash -c "$pages_attempt_guard_run" >/dev/null ||
-    fail 'Pages attempt guard rejected current-attempt pin and fallback outputs'
+    bash -c "$pages_build_attempt_guard_run" >/dev/null ||
+    fail 'Pages artifact preparation rejected current-attempt pin and fallback outputs'
+  [[ "$pages_deploy_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_deploy_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_deploy_attempt_guard_run" == *'"$PAGES_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
+    "$pages_deploy_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
+    fail 'Pages deployment must reject stale pin, fallback, or artifact attempts'
+  if PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 PAGES_ATTEMPT=1 GITHUB_RUN_ATTEMPT=2 \
+    bash -c "$pages_deploy_attempt_guard_run" >/dev/null 2>&1; then
+    fail 'Pages deployment accepted an artifact from a prior attempt'
+  fi
+  PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 PAGES_ATTEMPT=2 GITHUB_RUN_ATTEMPT=2 \
+    bash -c "$pages_deploy_attempt_guard_run" >/dev/null ||
+    fail 'Pages deployment rejected current-attempt pin, fallback, and artifact outputs'
   [[ "$pages_settings_run" == *'refs/heads/master'* &&
     "$pages_settings_run" == *'.build_type == "workflow" and .cname == "web.teagram.io"'* &&
     "$pages_settings_run" == *'.deployment_branch_policy.custom_branch_policies == true'* &&
@@ -1059,31 +1078,40 @@ check_contract() {
     "$pages_archive_run" == *'./.well-known/telegram-web/version.txt'* &&
     "$pages_archive_run" == *'./404.html'* ]] ||
     fail 'the Pages artifact contract must preserve allowed hidden resources, omit retired version paths, and include the app 404 page'
-  [[ "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 1 &&
+  [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 1 &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 0 &&
+    "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 0 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 1 &&
     "$pages_verify_run" == *'.github/scripts/verify-pages-origin.mjs verify'* &&
     "$pages_verify_run" == *'--origin "$WEB_ORIGIN"'* &&
     "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* ]] ||
-    fail 'Pages must upload and verify the selected public origin after deployment'
-  local pages_settings_index pages_attempt_index pages_upload_index pages_deploy_index pages_verify_index
-  pages_settings_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify Pages settings and deployment policy") | .key')"
-  pages_attempt_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin and fallback verification") | .key')"
-  pages_upload_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.uses | test("^actions/upload-pages-artifact@")) | .key')"
+    fail 'Pages must build and upload its artifact separately from deployment, then verify the selected public origin'
+  local pages_settings_index pages_build_attempt_index pages_upload_index pages_archive_index pages_deploy_attempt_index pages_deploy_index pages_verify_index
+  pages_settings_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify Pages settings and deployment policy") | .key')"
+  pages_build_attempt_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin and fallback verification") | .key')"
+  pages_upload_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.uses | test("^actions/upload-pages-artifact@")) | .key')"
+  pages_archive_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify hidden resources in the Pages archive") | .key')"
+  pages_deploy_attempt_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin, fallback, and Pages artifact") | .key')"
   pages_deploy_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Deploy the Pages site") | .key')"
   pages_verify_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify the selected public origin") | .key')"
-  [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_attempt_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
+  [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_build_attempt_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
+    "$pages_archive_index" =~ ^[0-9]+$ && "$pages_deploy_attempt_index" =~ ^[0-9]+$ &&
     "$pages_deploy_index" =~ ^[0-9]+$ && "$pages_verify_index" =~ ^[0-9]+$ ]] ||
     fail 'Pages settings, upload, deployment, and origin verification steps must be present'
-  (( pages_attempt_index < pages_upload_index && pages_settings_index < pages_upload_index &&
-    pages_upload_index < pages_deploy_index && pages_deploy_index < pages_verify_index )) ||
-    fail 'current-attempt and Pages settings gates must run before upload and the public origin after deployment'
+  (( pages_build_attempt_index < pages_settings_index && pages_settings_index < pages_upload_index &&
+    pages_upload_index < pages_archive_index && pages_deploy_attempt_index < pages_deploy_index &&
+    pages_deploy_index < pages_verify_index )) ||
+    fail 'current-attempt and Pages settings gates must precede upload, which must finish in a separate job before deployment'
   local pages_upload_name pages_deploy_artifact_name expected_pages_artifact_name
   expected_pages_artifact_name='github-pages-${{ github.run_id }}-${{ github.run_attempt }}'
-  pages_upload_name="$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .with.name][0]')"
+  pages_upload_name="$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .with.name][0]')"
   pages_deploy_artifact_name="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Deploy the Pages site") | .with.artifact_name][0]')"
   [[ "$pages_upload_name" == "$expected_pages_artifact_name" &&
     "$pages_deploy_artifact_name" == "$expected_pages_artifact_name" ]] ||
     fail 'Pages upload and deploy must use the same attempt-specific artifact name'
+  [[ "$(query '.jobs.build-pages-site.outputs.attempt')" == '${{ steps.archive.outputs.attempt }}' &&
+    "$(query '.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .env.PAGES_ATTEMPT')" == '${{ needs.build-pages-site.outputs.attempt }}' ]] ||
+    fail 'Pages deployment must accept only an artifact built and verified in the current attempt'
   publisher_prefix="$(publisher_pin_prefix)"
   target_run="$(query '.jobs.check-published-image-pin.steps[] | select(.id == "target") | .run')"
   refresh_run="$(query '.jobs.deploy-web.steps[] | select(.id == "refresh") | .run')"
@@ -1136,12 +1164,16 @@ self_test() {
     '.jobs.deploy-web.concurrency."cancel-in-progress" = true'
     '(.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.REQUIRE_SINGLE_CLOUDFLARED) = false'
     '(.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.WEB_ORIGIN) = "wrong"'
+    'del(.jobs.build-pages-site)'
+    '.jobs.build-pages-site.needs = ["check-published-image-pin"]'
+    '.jobs.build-pages-site.permissions.pages = "write"'
+    'del(.jobs.build-pages-site.steps[] | select(.uses | test("^actions/upload-pages-artifact@")))'
     'del(.jobs.deploy-pages)'
     '.jobs.deploy-pages.needs = ["check-published-image-pin"]'
     '.jobs.deploy-pages.environment.name = "production"'
     '.jobs.deploy-pages.permissions.pages = "read"'
     '.jobs.deploy-pages.permissions."id-token" = "read"'
-    '(.jobs.deploy-pages.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run) = "echo missing policy"'
+    '(.jobs.build-pages-site.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run) = "echo missing policy"'
     '(.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run) = "echo missing origin verification"'
     '(.jobs.deploy-web.steps[] | select(.uses | test("^actions/checkout@")) | .with.ref) = "${{ github.event.workflow_run.head_sha }}"'
     '(.jobs.deploy-web.steps[] | select(.uses | test("^actions/download-artifact@")) | .with."run-id") = "${{ github.run_id }}"'

@@ -4,22 +4,24 @@ The Dockerfile builds the audited web artifact into the static Nginx image
 published as `ghcr.io/teagramhq/teagram-web`. The `Deploy.` workflow uses the
 image pin produced by a successful `master` publication and checks its source
 commit and artifact digest before rendering the production overlay in
-`deploy/k8s/`. The Pages job pulls that same pinned image, re-verifies its web
-root, and copies its files without rebuilding them. It adds a byte-for-byte
-`404.html` copy of `index.html` and
+`deploy/k8s/`. The `build: pages-site` job pulls that same pinned image,
+re-verifies its web root, and copies its files without rebuilding them. It
+adds a byte-for-byte `404.html` copy of `index.html` and
 `/.well-known/teagram-web/source-commit.txt`. It excludes the retired
 `/.well-known/teagram-web/version.txt` and
 `/.well-known/telegram-web/version.txt` paths, and rejects static `healthz` or
 `/invite` routes. The job preserves the other hidden `.well-known` files,
 prints the image file list and hash, and verifies the published subset against
-that hash before upload.
+that hash before upload. A separate `deploy: web (pages)` job publishes the
+uploaded artifact after preparation completes, avoiding a race where GitHub has
+not indexed the Pages artifact yet.
 
 The production job retains its existing deployment identity checks, server-side
 dry run, rollback, and readiness checks. With `WEB_ORIGIN` unset or set to
 `k3s`, it checks that `https://web.teagram.io/` serves the selected source
 commit and artifact manifest. When `WEB_ORIGIN=pages`, it still updates the
 fallback deployment and checks it through its own local service route. The
-Pages job checks the Pages origin in both modes and fails unless its version
+Pages deploy job checks the origin in both modes and fails unless its version
 file serves the selected source commit and both retired version paths return
 404. The `github-pages` environment must
 allow only `master`, and the Pages site must use Actions publishing and the

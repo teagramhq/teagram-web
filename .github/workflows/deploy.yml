@@ -539,22 +539,20 @@ jobs:
         if: ${{ always() }}
         run: rm -f "$RUNNER_TEMP/k8s/config"
 
-  deploy-pages:
-    name: 'deploy: web (pages)'
+  build-pages-site:
+    name: 'build: pages-site'
     needs:
       - check-published-image-pin
       - deploy-web
     if: ${{ needs.check-published-image-pin.outputs.skip == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      attempt: ${{ steps.archive.outputs.attempt }}
     permissions:
       contents: read
       actions: read
-      pages: write
-      id-token: write
+      pages: read
 
     steps:
       - name: Require a current-attempt pin and fallback verification
@@ -719,6 +717,7 @@ jobs:
           path: ${{ runner.temp }}/pages-site
 
       - name: Verify hidden resources in the Pages archive
+        id: archive
         run: |
           set -euo pipefail
           expected="$RUNNER_TEMP/pages-well-known-paths.txt"
@@ -748,6 +747,46 @@ jobs:
           }
           printf 'pages_archive_well_known=verified files=%s retired_version_paths=omitted\n' \
             "$(wc -l < "$expected" | tr -d ' ')"
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+  deploy-pages:
+    name: 'deploy: web (pages)'
+    needs:
+      - check-published-image-pin
+      - deploy-web
+      - build-pages-site
+    if: ${{ needs.check-published-image-pin.outputs.skip == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+
+    steps:
+      - name: Require a current-attempt pin, fallback, and Pages artifact
+        env:
+          PIN_ATTEMPT: ${{ needs.check-published-image-pin.outputs.attempt }}
+          FALLBACK_ATTEMPT: ${{ needs.deploy-web.outputs.attempt }}
+          PAGES_ATTEMPT: ${{ needs.build-pages-site.outputs.attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the image pin is from an earlier attempt; partial retries cannot publish Pages, dispatch a fresh Deploy run on master'
+            exit 1
+          }
+          [[ "$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the fallback verification is from an earlier attempt; partial retries cannot publish Pages, dispatch a fresh Deploy run on master'
+            exit 1
+          }
+          [[ "$PAGES_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
+            echo '::error::the Pages artifact is from an earlier attempt; partial retries cannot publish Pages, dispatch a fresh Deploy run on master'
+            exit 1
+          }
 
       - name: Deploy the Pages site
         id: deployment
