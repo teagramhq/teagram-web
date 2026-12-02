@@ -40,7 +40,7 @@ export class AppNavigationController {
   private modificationQueue: Array<() => void>;
   private modificationBusy: boolean;
   private modificationResolve: () => void;
-  public onHashChange: () => void;
+  public onHashChange: (fragment?: string) => void;
 
   constructor() {
     this.navigations = [];
@@ -101,7 +101,7 @@ export class AppNavigationController {
             this.currentHash = this.overriddenHash = '';
           });
           if(!isInviteFragment) this.overrideHash(fragment);
-          this.onHashChange?.();
+          this.onHashChange?.(fragment);
         },
         focusReset: 'manual',
         scroll: 'manual'
@@ -166,7 +166,7 @@ export class AppNavigationController {
 
     if(event.navigationType === 'push') {
       this.overrideHash(url.hash);
-      this.onHashChange?.();
+      this.onHashChange?.(url.hash);
       return;
     }
 
@@ -200,7 +200,7 @@ export class AppNavigationController {
     });
     if(isInviteFragment) {
       this.currentHash = this.overriddenHash = '';
-      this.onHashChange?.();
+      this.onHashChange?.(hash);
       return;
     }
 

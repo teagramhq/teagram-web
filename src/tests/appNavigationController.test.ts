@@ -65,13 +65,13 @@ describe('AppNavigationController v1 fragment navigation', () => {
       expect(onHashChange).not.toHaveBeenCalled();
       handler?.();
       expect(overrideHash).toHaveBeenCalledWith('#~QQHDpNc');
-      expect(onHashChange).toHaveBeenCalledOnce();
+      expect(onHashChange).toHaveBeenCalledExactlyOnceWith('#~QQHDpNc');
     } finally {
       controller.onHashChange = originalOnHashChange;
     }
   });
 
-  it('captures and clears same-document invite fragments before the optional hash handler', () => {
+  it('passes a captured invite to the hash handler even when a sign-in listener takes it first', () => {
     const controller: any = appNavigationController;
     const originalLog = controller.log;
     const originalOnHashChange = controller.onHashChange;
@@ -86,10 +86,11 @@ describe('AppNavigationController v1 fragment navigation', () => {
     const onInvite = vi.fn((fragment: string) => {
       expect(fragment).toBe(invite);
       expect(location.hash).toBe('');
+      expect(takePrivateUsernameV1InviteFragment()).toBe(invite);
     });
     const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
-    const onHashChange = vi.fn(() => {
-      expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);
+    const onHashChange = vi.fn((capturedFragment?: string) => {
+      expect(capturedFragment).toBe(invite);
       expect(location.hash).toBe('');
     });
     controller.onHashChange = onHashChange;
@@ -137,7 +138,7 @@ describe('AppNavigationController v1 fragment navigation', () => {
       history.replaceState(history.state, '', `/?debug=1${invite}`);
       handler?.();
 
-      expect(takePrivateUsernameV1InviteFragment()).toBe(invite);
+      expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
       expect(onInvite).toHaveBeenCalledExactlyOnceWith(invite);
       expect(location.hash).toBe('');
       expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
@@ -203,12 +204,17 @@ describe('AppNavigationController v1 fragment navigation', () => {
       currentHash: '#previous',
       overriddenHash: '',
       isPossibleSwipe: false,
-      onHashChange: vi.fn(() => expect(location.hash).toBe('')),
+      onHashChange: vi.fn((capturedFragment?: string) => {
+        expect(capturedFragment).toBe(invite);
+        expect(location.hash).toBe('');
+        expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
+      }),
       pushState: vi.fn()
     });
     const onInvite = vi.fn((fragment: string) => {
       expect(fragment).toBe(invite);
       expect(location.hash).toBe('');
+      expect(takePrivateUsernameV1InviteFragment()).toBe(invite);
     });
     const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
 
@@ -237,12 +243,17 @@ describe('AppNavigationController v1 fragment navigation', () => {
       currentHash: '',
       overriddenHash: '',
       isPossibleSwipe: false,
-      onHashChange: vi.fn(() => expect(location.hash).toBe('')),
+      onHashChange: vi.fn((capturedFragment?: string) => {
+        expect(capturedFragment).toBe(invite);
+        expect(location.hash).toBe('');
+        expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
+      }),
       pushState: vi.fn()
     });
     const onInvite = vi.fn((fragment: string) => {
       expect(fragment).toBe(invite);
       expect(location.hash).toBe('');
+      expect(takePrivateUsernameV1InviteFragment()).toBe(invite);
     });
     const unsubscribe = subscribeToPrivateUsernameV1InviteFragment(onInvite);
 
@@ -251,7 +262,7 @@ describe('AppNavigationController v1 fragment navigation', () => {
       controller._onPopState(invite, 0);
 
       expect(onInvite).toHaveBeenCalledExactlyOnceWith(invite);
-      expect(controller.onHashChange).toHaveBeenCalledOnce();
+      expect(controller.onHashChange).toHaveBeenCalledExactlyOnceWith(invite);
       expect(controller.pushState).not.toHaveBeenCalled();
     } finally {
       takePrivateUsernameV1InviteFragment();

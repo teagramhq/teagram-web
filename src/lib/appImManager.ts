@@ -375,7 +375,7 @@ export class AppImManager extends EventListenerBase<{
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);
 
-    appNavigationController.onHashChange = this.onHashChange;
+    appNavigationController.onHashChange = (fragment) => this.onHashChange(undefined, fragment);
     // window.addEventListener('hashchange', this.onHashChange);
 
     this.setSettings();
@@ -1888,16 +1888,16 @@ export class AppImManager extends EventListenerBase<{
     return (window as any)[onclick](a);
   }
 
-  private onHashChange = (saveState?: boolean) => {
+  private onHashChange = (saveState?: boolean, capturedHash?: string) => {
     try {
-      this.onHashChangeUnsafe(saveState);
+      this.onHashChangeUnsafe(saveState, capturedHash);
     } catch(err) {
       this.log.error('hash change error', err);
     }
   };
 
-  private onHashChangeUnsafe = (saveState?: boolean) => {
-    const hash = location.hash || takePrivateUsernameV1InviteFragment() || '';
+  private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
+    const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
     if(hash.startsWith('#~')) {
       // Let the chat manager finish mounting before opening a cold-start profile or message link.
       // Type-5 invites are already captured out of the URL and continue through their auth flow here.
@@ -1907,7 +1907,9 @@ export class AppImManager extends EventListenerBase<{
       }
 
       // A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
-      const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash);
+      const isInviteFragment = capturedHash !== undefined ?
+        isPrivateUsernameV1InviteFragment(hash) :
+        restorePrivateUsernameV1InviteFragment(hash);
       if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
 
       // The decoder and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
