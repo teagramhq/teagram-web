@@ -2458,11 +2458,6 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await signedOutPage.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     const auth = signedOutPage.locator('#auth-pages');
     await expect(auth).toBeVisible({timeout: 30_000});
-    // The page may reload once while the saved server connects, so wait for the app to settle before reading it.
-    await expect.poll(
-      () => signedOutPage.evaluate(() => !!(window as any).rootScope?.managers?.apiManager).catch(() => false),
-      {timeout: 30_000}
-    ).toBe(true);
     // The page may still be navigating while the auth screen settles, so a failed read counts as not yet.
     await expect.poll(() => signedOutPage.evaluate(() => location.hash).catch(() => '')).toMatch(/^#~/).catch(async() => {
       // Name the page state in the failure: the CI trace keeps no snapshots or page content.
@@ -2475,7 +2470,11 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       })).catch(() => 'page state unavailable');
       throw new Error(`the profile fragment did not survive the signed-out start: ${JSON.stringify(state)}`);
     });
-    await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+    // The bootstrap shell also has #auth-pages; wait for the saved server to connect and mount the real sign-in form.
+    await expect(auth.getByRole('button', {name: 'Change server'})).toBeVisible({timeout: 60_000});
+    const signInUsername = auth.getByRole('textbox', {name: 'Username'});
+    await expect(signInUsername).toBeVisible({timeout: 30_000});
+    await expect(signInUsername).toBeEnabled();
 
     const warmup = await signedOutPage.evaluate(async(username) => {
       const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
@@ -2488,8 +2487,6 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(warmup).toMatchObject({kind: 'password'});
     expect(deleteUnboundCustomServerAuthKeys()).toBeGreaterThan(0);
 
-    const signInUsername = auth.getByRole('textbox', {name: 'Username'});
-    await expect(signInUsername).toBeVisible({timeout: 30_000});
     await signInUsername.fill(SERVER_USER);
     await auth.getByRole('button', {name: 'Next', exact: true}).click();
     const password = auth.locator('input[name="notsearch_password"]');
