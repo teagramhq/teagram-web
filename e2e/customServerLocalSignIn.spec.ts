@@ -2505,12 +2505,12 @@ test('creates a guest on the default server and opens a v1 profile link', async(
 
     const failedFragment = await page.evaluate(async(username) => {
       const manager = (window as any).appImManager;
-      const openUsername = manager.openUsername.bind(manager);
+      const op = manager.op.bind(manager);
       let attempts = 0;
-      manager.openUsername = (options: any) => {
+      manager.op = (options: any) => {
         attempts++;
         if(attempts === 1) return Promise.reject(new Error('profile open failed'));
-        return openUsername(options);
+        return op(options);
       };
       const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
       const {encodeFragmentLink} = await import(moduleUrl);
