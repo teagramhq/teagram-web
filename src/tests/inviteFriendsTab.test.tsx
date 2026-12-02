@@ -138,6 +138,22 @@ describe('Invite friends tab', () => {
     expect(mocks.tab.close).not.toHaveBeenCalled();
   });
 
+  it('does not draw pending expiry rings when registration is closed', async() => {
+    [mocks.appConfig, mocks.setAppConfig] = createStore({user_invites_enabled: true, registration_mode: 'closed'});
+    mocks.listUserInvites.mockResolvedValue({
+      invites: [{_: 'teagram.userInvite', id: 7, state: 'pending', created_at: 900, expires_at: 2_000}],
+      quota: 1,
+      weekly_count: 0
+    });
+    const container = mount();
+
+    await vi.waitFor(() => expect(container.textContent).toContain('Teagram.Invite.Closed'));
+
+    const ring = container.querySelector('.usernames-username-icon-circle') as SVGCircleElement;
+    expect(ring.style.strokeDasharray).toBe('');
+    expect(ring.style.getPropertyValue('--color')).toBe('');
+  });
+
   it('keeps the screen open when invites are disabled while it is active', async() => {
     mocks.listUserInvites.mockResolvedValue({
       invites: [{_: 'teagram.userInvite', id: 7, state: 'pending', created_at: 900, expires_at: 2_000}],

@@ -206,6 +206,7 @@ function InviteRow(props: {
   const isPending = () => props.invite.state === 'pending';
   const timeLeft = () => Math.max(0, props.invite.expires_at - now());
   const hasTimeRemaining = () => isPending() && timeLeft() > 0;
+  const shouldShowExpiryRing = () => props.canBeRedeemed || props.isInvitesOff;
   const isStillActive = () => props.canBeRedeemed && hasTimeRemaining();
   const stateKey = () => {
     switch(props.invite.state) {
@@ -248,7 +249,7 @@ function InviteRow(props: {
   createEffect(() => {
     const time = now();
     if(!ring) return;
-    if(!hasTimeRemaining()) {
+    if(!shouldShowExpiryRing() || !hasTimeRemaining()) {
       ring.style.removeProperty('--color');
       ring.style.removeProperty('stroke-dasharray');
       return;
