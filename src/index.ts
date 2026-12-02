@@ -680,7 +680,9 @@ const onDocumentReady = async() => {
   if(authState._ !== 'authStateSignedIn') replaceChatPageSnapshot();
 
   const hash = location.hash;
-  if(hash.startsWith('#~')) await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
+  // The link chunk imports the chat manager, whose API calls fail before sign-in and log the session out in a
+  // reload loop that keeps the link; a signed-out start waits for the chat manager to load the chunk itself.
+  if(hash.startsWith('#~') && authState._ === 'authStateSignedIn') await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
   const splitted = hash.split('?');
   const params = hash.startsWith('#~') ? {} : parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
   if(params.tgWebAuthToken && authState._ !== 'authStateSignedIn') {
