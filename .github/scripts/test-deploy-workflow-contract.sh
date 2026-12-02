@@ -1082,26 +1082,34 @@ check_contract() {
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 0 &&
     "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 0 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 1 &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')" == 1 &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")) | .uses][0]')" == "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the selected published source commit") | .uses][0]')" &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with.ref][0]')" == '${{ needs.deploy-web.outputs.sha }}' &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with."fetch-depth"][0]')" == 1 &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with."persist-credentials"][0]')" == false &&
     "$pages_verify_run" == *'.github/scripts/verify-pages-origin.mjs verify'* &&
     "$pages_verify_run" == *'--origin "$WEB_ORIGIN"'* &&
     "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* ]] ||
-    fail 'Pages must build and upload its artifact separately from deployment, then verify the selected public origin'
-  local pages_settings_index pages_build_attempt_index pages_upload_index pages_archive_index pages_deploy_attempt_index pages_deploy_index pages_verify_index
+    fail 'Pages must build and upload its artifact separately from deployment, check out its source for verification, then verify the selected public origin'
+  local pages_settings_index pages_build_attempt_index pages_upload_index pages_archive_index pages_deploy_attempt_index pages_deploy_checkout_index pages_deploy_index pages_verify_index
   pages_settings_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify Pages settings and deployment policy") | .key')"
   pages_build_attempt_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin and fallback verification") | .key')"
   pages_upload_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.uses | test("^actions/upload-pages-artifact@")) | .key')"
   pages_archive_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify hidden resources in the Pages archive") | .key')"
   pages_deploy_attempt_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin, fallback, and Pages artifact") | .key')"
+  pages_deploy_checkout_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.uses // "" | test("^actions/checkout@")) | .key')"
   pages_deploy_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Deploy the Pages site") | .key')"
   pages_verify_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify the selected public origin") | .key')"
   [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_build_attempt_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
     "$pages_archive_index" =~ ^[0-9]+$ && "$pages_deploy_attempt_index" =~ ^[0-9]+$ &&
+    "$pages_deploy_checkout_index" =~ ^[0-9]+$ &&
     "$pages_deploy_index" =~ ^[0-9]+$ && "$pages_verify_index" =~ ^[0-9]+$ ]] ||
-    fail 'Pages settings, upload, deployment, and origin verification steps must be present'
+    fail 'Pages settings, upload, source checkout, deployment, and origin verification steps must be present'
   (( pages_build_attempt_index < pages_settings_index && pages_settings_index < pages_upload_index &&
-    pages_upload_index < pages_archive_index && pages_deploy_attempt_index < pages_deploy_index &&
+    pages_upload_index < pages_archive_index && pages_deploy_attempt_index < pages_deploy_checkout_index &&
+    pages_deploy_checkout_index < pages_deploy_index &&
     pages_deploy_index < pages_verify_index )) ||
-    fail 'current-attempt and Pages settings gates must precede upload, which must finish in a separate job before deployment'
+    fail 'current-attempt and Pages settings gates must precede upload, which must finish in a separate job before source checkout and deployment'
   local pages_upload_name pages_deploy_artifact_name expected_pages_artifact_name
   expected_pages_artifact_name='github-pages-${{ github.run_id }}-${{ github.run_attempt }}'
   pages_upload_name="$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .with.name][0]')"
@@ -1169,6 +1177,7 @@ self_test() {
     '.jobs.build-pages-site.permissions.pages = "write"'
     'del(.jobs.build-pages-site.steps[] | select(.uses | test("^actions/upload-pages-artifact@")))'
     'del(.jobs.deploy-pages)'
+    'del(.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")))'
     '.jobs.deploy-pages.needs = ["check-published-image-pin"]'
     '.jobs.deploy-pages.environment.name = "production"'
     '.jobs.deploy-pages.permissions.pages = "read"'
