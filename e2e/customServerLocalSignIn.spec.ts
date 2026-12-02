@@ -2459,7 +2459,17 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     const auth = signedOutPage.locator('#auth-pages');
     await expect(auth).toBeVisible({timeout: 30_000});
     // The page may still be navigating while the auth screen settles, so a failed read counts as not yet.
-    await expect.poll(() => signedOutPage.evaluate(() => location.hash).catch(() => '')).toMatch(/^#~/);
+    await expect.poll(() => signedOutPage.evaluate(() => location.hash).catch(() => '')).toMatch(/^#~/).catch(async() => {
+      // Name the page state in the failure: the CI trace keeps no snapshots or page content.
+      const state = await signedOutPage.evaluate(() => ({
+        pathname: location.pathname,
+        searchKeys: [...new URLSearchParams(location.search).keys()],
+        entryHashes: (window as any).navigation?.entries().map((entry: any) => new URL(entry.url).hash.slice(0, 2)),
+        chatManagerLoaded: !!(window as any).appImManager,
+        authPages: !!document.querySelector('#auth-pages')
+      })).catch(() => 'page state unavailable');
+      throw new Error(`the profile fragment did not survive the signed-out start: ${JSON.stringify(state)}`);
+    });
     await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
 
     const warmup = await signedOutPage.evaluate(async(username) => {
