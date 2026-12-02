@@ -1,11 +1,20 @@
 const mocks = vi.hoisted(() => ({
-  buildFragmentLinkURL: vi.fn(async() => 'https://web.teagram.io/#~QQHDpNc'),
+  buildFragmentLinkURL: vi.fn(async(_link?: unknown) => 'https://web.teagram.io/#~QQHDpNc'),
   logError: vi.fn(),
   toastNew: vi.fn()
 }));
 
 vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: () => import('@lib/fragmentLink')}));
-vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURL: mocks.buildFragmentLinkURL}));
+vi.mock('@helpers/fragmentLinkURL', () => ({
+  buildFragmentLinkURLOrReport: async(getLink: () => unknown, onError?: () => void) => {
+    try {
+      return await mocks.buildFragmentLinkURL(getLink());
+    } catch(error) {
+      mocks.logError('Could not build a link', error);
+      onError?.();
+    }
+  }
+}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
@@ -54,7 +63,7 @@ describe('paintQrCode', () => {
     mocks.buildFragmentLinkURL.mockRejectedValueOnce(failure);
 
     await expect(buildTelegramUserQrUrl('alice')).resolves.toBeUndefined();
-    expect(mocks.logError).toHaveBeenCalledWith('Could not build username QR URL', {username: 'alice', error: failure});
-    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+    expect(mocks.logError).toHaveBeenCalledWith('Could not build a link', failure);
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
   });
 });

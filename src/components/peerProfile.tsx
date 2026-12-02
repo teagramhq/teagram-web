@@ -65,12 +65,10 @@ import {showPeerReport} from '@components/popups/reportAd';
 import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import type {FragmentLink} from '@lib/fragmentLink';
-import {logger} from '@lib/logger';
 
 keepMe(ripple);
-const log = logger('PeerProfile');
 
 type PeerProfileContextValue = {
   peerId: PeerId,
@@ -1021,15 +1019,7 @@ PeerProfile.Link = () => {
     }
   });
 
-  const buildUrl = async(link: FragmentLink) => {
-    try {
-      return await buildFragmentLinkURL(link);
-    } catch(error) {
-      log.error('Could not build peer profile URL', {error});
-      toastNew({langPackKey: 'Error.AnError'});
-      return undefined;
-    }
-  };
+  const buildUrl = (link: FragmentLink) => buildFragmentLinkURLOrReport(() => link, () => toastNew({langPackKey: 'Error.AnError'}));
 
   // Built links come from a lazily loaded encoder, so the row shows them once it arrives.
   const [builtUrl] = createResource(() => toFill()?.link, buildUrl);

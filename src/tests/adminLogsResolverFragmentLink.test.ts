@@ -5,7 +5,10 @@ const mocks = vi.hoisted(() => ({
   getPeerTitle: vi.fn(async() => 'Example channel')
 }));
 
-vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURL: mocks.buildFragmentLinkURL}));
+vi.mock('@helpers/fragmentLinkURL', () => ({
+  buildFragmentLinkURL: mocks.buildFragmentLinkURL,
+  buildFragmentLinkURLOrReport: async(getLink: () => {type: number, username: string}) => mocks.buildFragmentLinkURL(getLink())
+}));
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useHotReloadGuard: () => ({getPeerTitle: mocks.getPeerTitle})}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: vi.fn()})}));
 vi.mock('@lib/langPack', () => ({i18n: (key: string) => key, default: {format: (key: string) => key}}));

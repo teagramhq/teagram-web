@@ -5,7 +5,7 @@ vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: () => import('@
 import {readStickerPackZip, validateStickerPackFiles} from '@helpers/stickerPackImport';
 import {BoundedZipInflate, readStickerPackZipBytes} from '@helpers/stickerPackImportZip';
 import {getStickerFileMimeType, isStickerPackImportEnabled} from '@helpers/stickerPackCommon';
-import {createStickerSetShareLink} from '@helpers/stickerSetShareLink';
+import {createStickerSetShareLink} from '@/lib/stickerSetShareLink';
 import {captureInitialStickerSetShareLink, parseStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
 import {decodeFragmentLink} from '@/lib/fragmentLink';
 

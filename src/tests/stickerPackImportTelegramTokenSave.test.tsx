@@ -130,8 +130,8 @@ vi.mock('@helpers/telegramStickerPackTokenStorage', () => ({
 vi.mock('@helpers/stickerSetLink', () => ({
   setStickerSetLinkPrefix: vi.fn(() => true)
 }));
-vi.mock('@helpers/stickerSetShareLink', () => ({
-  createStickerSetShareLink: vi.fn()
+vi.mock('@helpers/loadFragmentLinks', () => ({
+  loadFragmentLinks: async() => ({createStickerSetShareLink: vi.fn()})
 }));
 vi.mock('@lib/appManagers/utils/stickers/getStickerSetInput', () => ({
   getStickerSetInputByShortName: (shortName: string) => ({_: 'inputStickerSetShortName', short_name: shortName})

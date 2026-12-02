@@ -10,7 +10,7 @@ import type {AppManagers} from '@lib/managers';
 import showStickersPopup from '@components/popups/stickers';
 import {getStickerSetInputByShortName} from '@lib/appManagers/utils/stickers/getStickerSetInput';
 import {setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
-import {createStickerSetShareLink} from '@helpers/stickerSetShareLink';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {readStickerPackZip, StickerPackType, validateStickerPackFiles, StickerPackRejectedFile} from '@helpers/stickerPackImport';
 import {SHORT_NAME_PATTERN} from '@helpers/stickerPackCommon';
 import type {StickerPackZipError} from '@helpers/stickerPackImportZip';
@@ -305,6 +305,7 @@ const StickerPackImportPopup = () => {
 
       const {me_url_prefix: prefix} = await managers.apiManager.getConfig();
       if(!setStickerSetLinkPrefix(prefix)) throw new Error('Invalid sticker set link prefix');
+      const {createStickerSetShareLink} = await loadFragmentLinks();
       await createStickerSetShareLink(prefix, shortName().trim(), type() === 'emoji');
 
       const files = validation().files;

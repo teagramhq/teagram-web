@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  buildFragmentLinkURL: vi.fn(),
+  loadFragmentLinks: vi.fn(),
   logError: vi.fn(),
   copyTextToClipboard: vi.fn(),
   toastNew: vi.fn(),
@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   cancelEvent: vi.fn()
 }));
 
-vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURL: mocks.buildFragmentLinkURL}));
+vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: mocks.loadFragmentLinks}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: mocks.copyTextToClipboard}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
@@ -22,14 +22,12 @@ describe('anchor copy fragment URL failures', () => {
   afterEach(() => vi.clearAllMocks());
 
   it('logs a failed username URL build instead of leaving an unhandled rejection', async() => {
-    const failure = new Error('server host unavailable');
-    mocks.buildFragmentLinkURL.mockRejectedValue(failure);
+    const failure = new Error('link chunk failed to load');
+    mocks.loadFragmentLinks.mockRejectedValue(failure);
 
-    anchorCopy({username: 'alice'});
+    const anchor = anchorCopy({username: 'alice'});
 
-    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith(
-      'Could not build username link for anchor copy',
-      {username: 'alice', error: failure}
-    ));
+    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('Could not build a link', failure));
+    expect(anchor.getAttribute('href')).toBeNull();
   });
 });

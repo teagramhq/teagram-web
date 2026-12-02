@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 
 vi.mock('@helpers/loadFragmentLinks', async() => {
   const {encodeFragmentLink} = await import('@lib/fragmentLink');
@@ -38,5 +38,27 @@ describe('v1 fragment link URL builder', () => {
     let result!: Promise<string>;
     expect(() => { result = buildFragmentLinkURL({type: 1, username: 'alice'}); }).not.toThrow();
     await expect(result).rejects.toThrow('No server host');
+  });
+
+  it('reports a failed build once and resolves to undefined', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'c'.repeat(64)}`);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', undefined);
+    const onError = vi.fn();
+
+    await expect(buildFragmentLinkURLOrReport(() => ({type: 1, username: 'alice'}), onError)).resolves.toBeUndefined();
+
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('reports a failed link lookup the same way', async() => {
+    const onError = vi.fn();
+
+    await expect(buildFragmentLinkURLOrReport(async() => { throw new Error('peer lookup failed'); }, onError)).resolves.toBeUndefined();
+
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+  it('returns the built URL when the link resolves', async() => {
+    await expect(buildFragmentLinkURLOrReport(async() => ({type: 1, username: 'alice'}))).resolves.toBe('https://web.teagram.io/#~QQHDpNc');
   });
 });

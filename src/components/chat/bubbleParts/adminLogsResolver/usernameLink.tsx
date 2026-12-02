@@ -1,22 +1,12 @@
 import {createResource, Show} from 'solid-js';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {i18n} from '@lib/langPack';
-import {logger} from '@lib/logger';
 import wrapTelegramUrlToAnchor from '@lib/richTextProcessor/wrapTelegramUrlToAnchor';
 import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
 import Space from '@components/space';
 
-const log = logger('AdminLogResolver');
-
 export default function AdminLogUsernameLink(props: {username: string, peerId?: PeerId, previous?: boolean}) {
-  const [url] = createResource(() => props.username, async(username) => {
-    try {
-      return await buildFragmentLinkURL({type: 1, username});
-    } catch(error) {
-      log.error('Could not build admin log username URL', {username, error});
-      return undefined;
-    }
-  });
+  const [url] = createResource(() => props.username, (username) => buildFragmentLinkURLOrReport(() => ({type: 1, username})));
 
   return (
     <Show when={url()}>

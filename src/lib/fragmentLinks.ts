@@ -2,5 +2,6 @@
 // `loadFragmentLinks` (helpers/loadFragmentLinks.ts).
 export * from '@lib/fragmentLink';
 export {openFragmentHash, openFragmentLink, resumePendingFragment, routeFragmentHash} from '@lib/fragmentLinkOpen';
+export {createStickerSetShareLink} from '@lib/stickerSetShareLink';
 export {openChatInvitePopup} from '@lib/openChatInvitePopup';
 export {openPrivatePostLink} from '@lib/openPrivatePostLink';

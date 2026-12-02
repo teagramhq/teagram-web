@@ -10,7 +10,16 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURL: mocks.buildFragmentLinkURL}));
+vi.mock('@helpers/fragmentLinkURL', () => ({
+  buildFragmentLinkURLOrReport: async(getLink: () => unknown, onError?: () => void) => {
+    try {
+      return await mocks.buildFragmentLinkURL(getLink());
+    } catch(error) {
+      mocks.logError('Could not build a link', error);
+      onError?.();
+    }
+  }
+}));
 vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: mocks.copyTextToClipboard}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
@@ -82,6 +91,6 @@ describe('ChatInviteLink username links', () => {
     expect(link.button.disabled).toBe(true);
     expect(link.url).toBeUndefined();
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
-    expect(mocks.logError).toHaveBeenCalledWith('Could not build username invite URL', {username: 'alice', error: failure});
+    expect(mocks.logError).toHaveBeenCalledWith('Could not build a link', failure);
   });
 });

@@ -6,14 +6,12 @@ import lottieLoader from '@lib/lottie/lottieLoader';
 import rootScope from '@lib/rootScope';
 import hasRights from '@lib/appManagers/utils/chats/hasRights';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
-import {logger} from '@lib/logger';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import AppSelectPeers from '@components/appSelectPeers';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
 import {toastNew} from '@components/toast';
 
 export type ChatInvite = ExportedChatInvite.chatInviteExported;
-const log = logger('ChatInviteLink');
 
 export type ChatInviteActions = {
   revokeLink: () => void,
@@ -61,11 +59,7 @@ export class ChatInviteLink extends InviteLink {
     const isUsername = typeof(chatInvite) === 'string';
     if(typeof(chatInvite) === 'string') {
       this.clearUrl();
-      const url = await buildFragmentLinkURL({type: 1, username: chatInvite}).catch((error): string | undefined => {
-        log.error('Could not build username invite URL', {username: chatInvite, error});
-        toastNew({langPackKey: 'Error.AnError'});
-        return undefined;
-      });
+      const url = await buildFragmentLinkURLOrReport(() => ({type: 1, username: chatInvite}), () => toastNew({langPackKey: 'Error.AnError'}));
       if(buildId !== this.usernameBuildId) return;
       if(url) this.setUrl(url);
     } else {
