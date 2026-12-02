@@ -344,7 +344,8 @@ test('rejected v1 fragments stop cold startup before saved-server discovery or t
 
     try {
       await page.goto(`${serverOrigin}/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
-      await expect(page.getByRole('heading', {name: 'Invalid link'})).toBeVisible({timeout: 10_000});
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 10_000});
+      await expect(page.getByRole('alert')).toHaveCount(0);
       expect(discoveryRequests).toEqual([]);
       expect(websocketRequests).toEqual([]);
       expect(rpcRequests).toEqual([]);

@@ -899,7 +899,7 @@ async function boot() {
     }
 
     if(!await loadFragmentLinks(startupFragment, isDefaultServer)) {
-      showPanel('Invalid link', 'This fragment link is invalid or is not supported on this server.');
+      await showServerPicker();
       return;
     }
   }
