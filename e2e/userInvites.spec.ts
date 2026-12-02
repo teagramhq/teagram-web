@@ -346,6 +346,7 @@ test('a later route cancels a deferred startup fragment link', async({page}, tes
   await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
   await signIn.getByRole('button', {name: 'Next'}).click();
   await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect.poll(() => page.evaluate(() => !!(window as any).appImManager), {timeout: 30_000}).toBe(true);
 
   const fragment = await page.evaluate(async() => {
     const manager = (window as any).appImManager;
