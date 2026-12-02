@@ -1898,6 +1898,10 @@ export class AppImManager extends EventListenerBase<{
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
     const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
+    if(this.pendingStartupFragmentLink && this.pendingStartupFragmentLink !== hash) {
+      this.pendingStartupFragmentLink = undefined;
+    }
+
     if(hash.startsWith('#~')) {
       // Let the chat manager finish mounting before opening a cold-start profile or message link.
       // Type-5 invites are already captured out of the URL and continue through their auth flow here.

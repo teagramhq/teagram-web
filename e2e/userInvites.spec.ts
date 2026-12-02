@@ -336,6 +336,39 @@ test('a signed-in v1 invite opens a new account tab and transfers its secret in 
   await accountTab.close();
 });
 
+test('a later route cancels a deferred startup fragment link', async({page}, testInfo) => {
+  await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+    signInAsExistingUser: true
+  });
+  await page.goto('/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+
+  const signIn = page.locator('#auth-pages');
+  await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
+  await signIn.getByRole('button', {name: 'Next'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+
+  const fragment = await page.evaluate(async() => {
+    const manager = (window as any).appImManager;
+    manager.fragmentLinksStartupReady = false;
+    // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+    const {encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
+    return encodeFragmentLink({type: 1, username: 'stale_profile'});
+  });
+  await page.evaluate((value) => {
+    location.hash = value;
+  }, fragment);
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBe(fragment);
+
+  await page.evaluate(() => {
+    location.hash = '#/im';
+  });
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await page.evaluate(() => (window as any).appImManager.onFragmentLinksStartupReady());
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBeUndefined();
+});
+
 test('a refused invite keeps the registration details and shows the shared error', async({page}, testInfo) => {
   const baseURL = new URL(testInfo.project.use.baseURL as string);
   const inviteSecret = 'd'.repeat(64);
