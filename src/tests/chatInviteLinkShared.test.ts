@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     buildFragmentLinkURL: vi.fn(),
     copyTextToClipboard: vi.fn(),
     toastNew: vi.fn(),
+    logError: vi.fn(),
     shareUrlToPeers: vi.fn()
   };
 });
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => {
 vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURL: mocks.buildFragmentLinkURL}));
 vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: mocks.copyTextToClipboard}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@components/popups/shareUrl', () => ({default: mocks.shareUrlToPeers}));
 vi.mock('@helpers/dom/clickEvent', () => ({attachClickEvent: vi.fn()}));
 vi.mock('@components/ripple', () => ({default: vi.fn()}));
@@ -46,6 +48,7 @@ describe('ChatInviteLink username links', () => {
     mocks.buildFragmentLinkURL.mockReset();
     mocks.copyTextToClipboard.mockReset();
     mocks.toastNew.mockReset();
+    mocks.logError.mockReset();
   });
 
   it('disables copy and share until the username URL is ready', async() => {
@@ -70,7 +73,8 @@ describe('ChatInviteLink username links', () => {
   });
 
   it('keeps actions disabled and reports a username URL build failure', async() => {
-    mocks.buildFragmentLinkURL.mockRejectedValue(new Error('server host unavailable'));
+    const failure = new Error('server host unavailable');
+    mocks.buildFragmentLinkURL.mockRejectedValue(failure);
     const link = new ChatInviteLink({listenerSetter: new ListenerSetter(), actions});
 
     await link.setChatInvite('alice');
@@ -78,5 +82,6 @@ describe('ChatInviteLink username links', () => {
     expect(link.button.disabled).toBe(true);
     expect(link.url).toBeUndefined();
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+    expect(mocks.logError).toHaveBeenCalledWith('Could not build username invite URL', {username: 'alice', error: failure});
   });
 });

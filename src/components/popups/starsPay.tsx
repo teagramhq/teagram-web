@@ -36,6 +36,7 @@ import {IconTsx} from '@components/iconTsx';
 import formatStarsAmount, {formatStarsAmountExact} from '@appManagers/utils/payments/formatStarsAmount';
 import {getStarsTransactionPresentation, getStarsTransactionMessagePeerId, getStarsTransactionFullAmount, starsTransactionProviders} from '@appManagers/utils/payments/starsTransaction';
 import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {logger} from '@lib/logger';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import DEBUG from '@config/debug';
@@ -46,6 +47,7 @@ import EventListenerBase from '@helpers/eventListenerBase';
 import {getMiddleware} from '@helpers/middleware';
 
 const TEST_FIRST_TIME = DEBUG && false;
+const log = logger('StarsPayPopup');
 
 export type StarsPayOptions = ConstructorParameters<typeof PopupPayment>[0];
 
@@ -257,10 +259,16 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
         const serverMsgId = getServerMessageId(mid);
         if(peerId.isUser()) return undefined;
 
-        const username = await rootScope.managers.appPeersManager.getPeerUsername(peerId);
-        return buildFragmentLinkURL(username ?
-          {type: 2, username, messageId: BigInt(serverMsgId)} :
-          {type: 3, channelId: BigInt(peerId.toChatId()), messageId: BigInt(serverMsgId)});
+        try {
+          const username = await rootScope.managers.appPeersManager.getPeerUsername(peerId);
+          return await buildFragmentLinkURL(username ?
+            {type: 2, username, messageId: BigInt(serverMsgId)} :
+            {type: 3, channelId: BigInt(peerId.toChatId()), messageId: BigInt(serverMsgId)});
+        } catch(error) {
+          log.error('Could not build stars transaction message link', error);
+          toastNew({langPackKey: 'Error.AnError'});
+          return undefined;
+        }
       })()
     ]);
 

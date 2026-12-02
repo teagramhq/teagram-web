@@ -1,5 +1,5 @@
 import './serverPicker.scss';
-import {isStructurallyValidHostlessV1InviteFragmentCode, validateFragmentLink} from '@helpers/validateFragmentLink';
+import {validateFragmentLink} from '@helpers/validateFragmentLink';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
 import {
   ACTIVE_SERVER_ID_KEY,
@@ -34,12 +34,14 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
+import {logger} from '@lib/logger';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
 const SERVER_READY_KEY = 'teagram.server-ready.v1';
 const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
 const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
+const log = logger('BOOT');
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
@@ -891,7 +893,8 @@ async function boot() {
       if(savedChoice) {
         try {
           isDefaultServer = isServerSelectionOrigin(normalizeServerHost(savedChoice));
-        } catch{
+        } catch(error) {
+          log.error('Could not parse saved server choice for fragment validation', error);
           isDefaultServer = false;
         }
       }
@@ -900,9 +903,8 @@ async function boot() {
     if(!await validateFragmentLink(startupFragment, isDefaultServer)) {
       // A rejected code, a type-5 invite included, never stays in the address bar.
       history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-      // On a configured default deployment, a rejected type-5 link still starts the normal app.
-      // Hosted and wrong-version fragments stop at the picker without contacting any server.
-      if(!config || !isDefaultServer || !isStructurallyValidHostlessV1InviteFragmentCode(startupFragment)) {
+      // Rejected links follow the same configured or unconfigured startup as an empty hash.
+      if(!config) {
         await showServerPicker();
         return;
       }

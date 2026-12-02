@@ -3,6 +3,7 @@ import flatten from '@helpers/array/flatten';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
+import {logger} from '@lib/logger';
 import showPickUserPopup from '@components/popups/pickUser';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
@@ -25,6 +26,8 @@ import SendMenu from '@components/chat/sendContextMenu';
 import showScheduleSendingPopup from '@components/popups/scheduleSendingPopup';
 import {getMiddleware} from '@helpers/middleware';
 import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
+
+const log = logger('ForwardPopup');
 
 async function resolveChatRightsActions(peerIdMids: {[fromPeerId: PeerId]: number[]}): Promise<ChatRights[]> {
   const messagesPromises = Object.keys(peerIdMids).map((peerId) => {
@@ -167,14 +170,21 @@ export default async function showForwardPopup(
   });
 
   const handleCopyLink = async() => {
-    const fromPeerIdStr = Object.keys(peerIdMids)[0];
-    const fromPeerId = fromPeerIdStr.toPeerId();
-    const mid = peerIdMids[fromPeerIdStr as any as number][0];
-    const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
-    const msgId = getServerMessageId(mid);
-    const url = await buildFragmentLinkURL(username ?
-      {type: 2, username, messageId: BigInt(msgId)} :
-      {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)});
+    let url: string;
+    try {
+      const fromPeerIdStr = Object.keys(peerIdMids)[0];
+      const fromPeerId = fromPeerIdStr.toPeerId();
+      const mid = peerIdMids[fromPeerIdStr as any as number][0];
+      const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
+      const msgId = getServerMessageId(mid);
+      url = await buildFragmentLinkURL(username ?
+        {type: 2, username, messageId: BigInt(msgId)} :
+        {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)});
+    } catch(error) {
+      log.error('Could not build message link for forwarding', error);
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
 
     copyTextToClipboard(url);
     toastNew({langPackKey: 'LinkCopied'});

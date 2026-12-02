@@ -9,8 +9,6 @@ export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[Y-Z
 export const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
 // The second base64url character includes the secret's first nibble; type 5 has a 32-byte payload.
-export const isStructurallyValidHostlessV1InviteFragmentCode = (fragment: string) => /^#~R[Q-Za-f][A-Za-z0-9_-]{42}$/.test(fragment);
-
 export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
   const loadDecoder = () => import('@lib/fragmentLink');

@@ -81,16 +81,23 @@ async function expectRejectedFragmentAtStartup(
   const hmrOrigin = new URL(appOrigin);
   hmrOrigin.protocol = hmrOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
   const unexpectedRequests: string[] = [];
+  const discoveryRequests: string[] = [];
+  const hashesAtDiscovery: string[] = [];
   // Warm Vite's entry transform so the assertion measures app startup, not its first source compile.
   const entryResponse = await page.request.get(new URL('/src/bootstrap.ts', appOrigin).href);
   expect(entryResponse.ok()).toBe(true);
   if(configuredDefault) {
     await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
-    await page.route('https://server.teagram.io/**', (route) => route.fulfill({status: 404}));
+    await page.route('https://server.teagram.io/.well-known/teagramd/client', async(route) => {
+      discoveryRequests.push(route.request().url());
+      hashesAtDiscovery.push(await page.evaluate(() => location.hash));
+      await route.fulfill({status: 404});
+    });
   }
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if(url.origin !== appOrigin || url.pathname === '/.well-known/teagramd/client' ||
+    const defaultDiscovery = configuredDefault && url.origin === 'https://server.teagram.io' && url.pathname === '/.well-known/teagramd/client';
+    if((url.origin !== appOrigin && !defaultDiscovery) || (url.pathname === '/.well-known/teagramd/client' && !defaultDiscovery) ||
       url.pathname === '/api' || url.pathname === '/apiws' || url.pathname.startsWith('/api/')) {
       unexpectedRequests.push(url.href);
     }
@@ -105,9 +112,23 @@ async function expectRejectedFragmentAtStartup(
     }
   });
 
-  await page.goto(`/${fragment}`, {waitUntil: 'commit'});
-  await expect(page.locator('.server-picker h1')).toHaveText('Choose your server', {timeout: 100_000});
-  await expect(page.locator('.server-picker [role="alert"]')).toHaveCount(0);
+  if(configuredDefault) {
+    await page.goto('/?startupTest=baseline', {waitUntil: 'commit'});
+    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    const baselineDiscovery = [...discoveryRequests];
+    expect(baselineDiscovery).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
+    expect(hashesAtDiscovery).toEqual(['']);
+    discoveryRequests.length = 0;
+    hashesAtDiscovery.length = 0;
+    await page.goto(`/?startupTest=rejected${fragment}`, {waitUntil: 'commit'});
+    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    expect(discoveryRequests).toEqual(baselineDiscovery);
+    expect(hashesAtDiscovery).toEqual(['']);
+  } else {
+    await page.goto(`/${fragment}`, {waitUntil: 'commit'});
+    await expect(page.locator('.server-picker h1')).toHaveText('Choose your server', {timeout: 100_000});
+    await expect(page.locator('.server-picker [role="alert"]')).toHaveCount(0);
+  }
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
   expect(unexpectedRequests).toEqual([]);
 }
@@ -124,9 +145,10 @@ for(const [kind, fragment] of [
 
 for(const [kind, fragment] of [
   ['malformed type-5 prefix', '#~RQ'],
-  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f']
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
+  ['wrong-version', '#~A']
 ] as const) {
-  test(`configured startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
+  test(`configured startup uses the normal start for rejected ${kind} fragments`, async({page}, testInfo) => {
     test.setTimeout(120_000);
     await expectRejectedFragmentAtStartup(page, testInfo, fragment, true);
   });

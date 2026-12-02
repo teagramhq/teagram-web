@@ -1912,7 +1912,10 @@ export class AppImManager extends EventListenerBase<{
           appNavigationController.overrideHash('');
         }
       })
-      .catch(() => toastNew({langPackKey: 'Error.AnError'}));
+      .catch((error) => {
+        this.log.error('fragment route loading failed', error);
+        toastNew({langPackKey: 'Error.AnError'});
+      });
       return;
     }
 

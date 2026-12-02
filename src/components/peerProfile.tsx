@@ -67,8 +67,10 @@ from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
 import type {FragmentLink} from '@lib/fragmentLink';
+import {logger} from '@lib/logger';
 
 keepMe(ripple);
+const log = logger('PeerProfile');
 
 type PeerProfileContextValue = {
   peerId: PeerId,
@@ -987,7 +989,7 @@ PeerProfile.Bio = () => {
 
 PeerProfile.Link = () => {
   const context = useContext(PeerProfileContext);
-  const {i18n, I18n, toast, showMyQrCodePopup} = useHotReloadGuard();
+  const {i18n, I18n, toast, toastNew, showMyQrCodePopup} = useHotReloadGuard();
 
   const toFill = createMemo<Partial<{url: string, link: FragmentLink, also: JSX.Element, isPrivate: boolean}>>(() => {
     if(context.peerId.isUser()) {
@@ -1019,12 +1021,24 @@ PeerProfile.Link = () => {
     }
   });
 
+  const buildUrl = async(link: FragmentLink) => {
+    try {
+      return await buildFragmentLinkURL(link);
+    } catch(error) {
+      log.error('Could not build peer profile URL', {error});
+      toastNew({langPackKey: 'Error.AnError'});
+      return undefined;
+    }
+  };
+
   // Built links come from a lazily loaded encoder, so the row shows them once it arrives.
-  const [builtUrl] = createResource(() => toFill()?.link, (link) => buildFragmentLinkURL(link));
+  const [builtUrl] = createResource(() => toFill()?.link, buildUrl);
   const url = () => toFill().url ?? builtUrl();
 
   const onClick = async() => {
-    const url = toFill().url ?? await buildFragmentLinkURL(toFill().link);
+    const fill = toFill();
+    const url = fill.url ?? await buildUrl(fill.link);
+    if(!url) return;
     copyTextToClipboard(url);
     // Promise.resolve(appProfileManager.getChatFull(this.peerId.toChatId())).then((chatFull) => {
     // copyTextToClipboard(chatFull.exported_invite.link);

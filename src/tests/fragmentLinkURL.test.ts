@@ -30,4 +30,13 @@ describe('v1 fragment link URL builder', () => {
     const url = await buildFragmentLinkURL({type: 1, username: 'alice'});
     expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
   });
+
+  it('rejects a missing custom host asynchronously', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'b'.repeat(64)}`);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', undefined);
+
+    let result!: Promise<string>;
+    expect(() => { result = buildFragmentLinkURL({type: 1, username: 'alice'}); }).not.toThrow();
+    await expect(result).rejects.toThrow('No server host');
+  });
 });

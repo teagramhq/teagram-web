@@ -11,7 +11,6 @@ import removeChatBannedRightsFromParticipant from '@appManagers/utils/chats/remo
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
-import wrapTelegramUrlToAnchor from '@lib/richTextProcessor/wrapTelegramUrlToAnchor';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {resolveAdminRightFlagI18n} from '@components/sidebarRight/tabs/adminRecentActions/adminRightsI18nResolver';
 import {participantRightsMap} from '@components/sidebarRight/tabs/adminRecentActions/participantRightsMap';
@@ -23,6 +22,7 @@ import {isMessage, linkColor} from '@components/chat/utils';
 import {MinimalBubbleMessageContent} from '@components/chat/bubbleParts/minimalBubbleMessageContent';
 import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
 import {CopyTextResult, createMessageCopyText, createMessageWithPreviousCopyText, createPreviousValueCopyText, createSimpleServiceCopyText, createTwoPeerCopyText, createUsernameChangeCopyText, extractAdminChanges, extractBanChanges, extractDefaultRightsChanges, formatDurationAsText, getDateTextForCopy, getMessageTextForCopy} from '@components/chat/bubbleParts/adminLogsResolver/copyTextHelpers';
+import AdminLogUsernameLink from '@components/chat/bubbleParts/adminLogsResolver/usernameLink';
 
 
 type RenderArgs = {
@@ -299,14 +299,6 @@ const adminLogsMap: {[Key in ChannelAdminLogEventAction['_']]: MapCallback<Key>}
       type: 'regular' as const,
       bubbleClass: defaultBubbleClass,
       Content: () => {
-        const anchor = (() => {
-          if(!action.new_value) return;
-          const link = `t.me/${action.new_value}`;
-          const anchor = wrapTelegramUrlToAnchor(link);
-          anchor.textContent = link;
-          return anchor;
-        })();
-
         return (
           <>
             <div class='service-msg'>
@@ -316,16 +308,11 @@ const adminLogsMap: {[Key in ChannelAdminLogEventAction['_']]: MapCallback<Key>}
               date={makeDateFromTimestamp(event.date)}
               name={isOut ? null : makeMessagePeerTitle(peerId)}
             >
-              <Show when={anchor}>
-                {anchor}
-                <Space amount='0.5rem' />
+              <Show when={action.new_value}>
+                <AdminLogUsernameLink username={action.new_value} />
               </Show>
               <Show when={action.prev_value}>
-                <Reply
-                  colorPeerId={peerId}
-                  title={i18n('AdminRecentActions.PreviousLink')}
-                  text={`https://t.me/${action.prev_value}`}
-                />
+                <AdminLogUsernameLink username={action.prev_value} peerId={peerId} previous />
               </Show>
             </MinimalBubbleMessageContent>
           </>
