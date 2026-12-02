@@ -199,12 +199,15 @@ function InviteRow(props: {
   invite: Invite,
   isRevoking: boolean,
   canBeRedeemed: boolean,
+  isInvitesOff: boolean,
   onRevoke: () => void
 }) {
   const [now, setNow] = createSignal(tsNow(true));
   const isPending = () => props.invite.state === 'pending';
   const timeLeft = () => Math.max(0, props.invite.expires_at - now());
-  const isStillActive = () => props.canBeRedeemed && isPending() && timeLeft() > 0;
+  const hasTimeRemaining = () => isPending() && timeLeft() > 0;
+  const shouldShowExpiryRing = () => props.canBeRedeemed || props.isInvitesOff;
+  const isStillActive = () => props.canBeRedeemed && hasTimeRemaining();
   const stateKey = () => {
     switch(props.invite.state) {
       case 'pending': return 'Teagram.Invite.Pending';
@@ -245,12 +248,18 @@ function InviteRow(props: {
 
   createEffect(() => {
     const time = now();
-    if(!ring || !isStillActive()) return;
+    if(!ring) return;
+    if(!shouldShowExpiryRing() || !hasTimeRemaining()) {
+      ring.style.removeProperty('--color');
+      ring.style.removeProperty('stroke-dasharray');
+      return;
+    }
     const duration = Math.max(1, props.invite.expires_at - props.invite.created_at);
     const progress = Math.min(1, Math.max(0, (time - props.invite.created_at) / duration));
     const green = hexToRgb(customProperties.getProperty('green-color'));
     const danger = hexToRgb(customProperties.getProperty('danger-color'));
-    const hsla = rgbaToHsla(...mixColors(green, danger, progress));
+    const color = props.isInvitesOff ? mixColors(danger, green, progress) : mixColors(green, danger, progress);
+    const hsla = rgbaToHsla(...color);
     hsla.s = Math.max(55, hsla.s);
     ring.style.setProperty('--color', hslaToString(hsla));
     ring.style.strokeDasharray = `${147.65 * (1 - progress)}, 147.65`;
@@ -300,16 +309,6 @@ const InviteFriends = () => {
   const [revokingId, setRevokingId] = createSignal<string>();
   let cancelled = false;
   let createButton: HTMLElement;
-  let wasInviteEnabled = !!appConfig.user_invites_enabled;
-
-  createEffect(() => {
-    const isEnabled = !!appConfig.user_invites_enabled;
-    if(wasInviteEnabled && !isEnabled && !cancelled) {
-      tab.close();
-      toastNew({langPackKey: 'Teagram.Invite.Off'});
-    }
-    wasInviteEnabled = isEnabled;
-  });
 
   const left = () => Math.max(0, quota() - weeklyCount());
   const nextDate = () => {
@@ -453,11 +452,6 @@ const InviteFriends = () => {
   };
 
   onMount(() => {
-    if(!appConfig.user_invites_enabled) {
-      tab.close();
-      toastNew({langPackKey: 'Teagram.Invite.Off'});
-      return;
-    }
     void loadInvites();
   });
 
@@ -485,7 +479,7 @@ const InviteFriends = () => {
           text={creating() ? 'Teagram.Invite.Creating' : 'Teagram.Invite.Create'}
           primaryTransparent
           icon={creating() ? undefined : 'add'}
-          class={styles.createButton}
+          class={`${styles.createButton} ${serverStatus() === 'off' ? styles.createButtonOff : ''}`}
           disabled={!canCreate()}
           onClick={createInvite}
         />
@@ -523,6 +517,7 @@ const InviteFriends = () => {
                 invite={invite}
                 isRevoking={revokingId() === String(invite.id)}
                 canBeRedeemed={!serverStatus()}
+                isInvitesOff={serverStatus() === 'off'}
                 onRevoke={() => void revokeInvite(invite)}
               />
             )}
