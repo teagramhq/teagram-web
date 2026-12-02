@@ -680,8 +680,9 @@ const onDocumentReady = async() => {
   if(authState._ !== 'authStateSignedIn') replaceChatPageSnapshot();
 
   const hash = location.hash;
+  if(hash.startsWith('#~')) await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
   const splitted = hash.split('?');
-  const params = parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
+  const params = hash.startsWith('#~') ? {} : parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
   if(params.tgWebAuthToken && authState._ !== 'authStateSignedIn') {
     const data: AuthState.signImport['data'] = {
       token: params.tgWebAuthToken,

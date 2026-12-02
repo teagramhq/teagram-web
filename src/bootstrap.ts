@@ -33,6 +33,8 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -875,6 +877,33 @@ async function connectSavedServer(savedChoice: string) {
 
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
+  const capturedFragment = getCapturedPrivateUsernameInvite();
+  const startupFragment = location.hash.startsWith('#~') ? location.hash :
+    capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  if(startupFragment) {
+    let isDefaultServer = !buildTarget || buildTarget.mode === 'telegram';
+    if(config) {
+      isDefaultServer = config.server === DEFAULT_SERVER_HOST;
+    } else if(isServerSelectionOrigin(pageHost)) {
+      let savedChoice = '';
+      try {
+        savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
+      } catch{}
+      if(savedChoice) {
+        try {
+          isDefaultServer = isServerSelectionOrigin(normalizeServerHost(savedChoice));
+        } catch{
+          isDefaultServer = false;
+        }
+      }
+    }
+
+    if(!await loadFragmentLinks(startupFragment, isDefaultServer)) {
+      showPanel('Invalid link', 'This fragment link is invalid or is not supported on this server.');
+      return;
+    }
+  }
+
   if(config) {
     await bootConfiguredServer(config);
     return;

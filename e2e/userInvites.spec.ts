@@ -286,6 +286,74 @@ test('hosted and wrong-version fragments do not request decoder chunks in a cold
   }
 });
 
+test('rejected v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const appPort = new URL(appOrigin).port;
+  const serverOriginURL = new URL(appOrigin);
+  serverOriginURL.hostname = 'web.teagram.io';
+  const serverOrigin = serverOriginURL.origin;
+  const savedServerHost = 'invite-saved-server.invalid';
+
+  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
+    const page = await browser.newPage();
+    const discoveryRequests: string[] = [];
+    const websocketRequests: string[] = [];
+    const rpcRequests: string[] = [];
+    await page.addInitScript((host) => {
+      localStorage.setItem('teagram.server-choice.v1', host);
+      localStorage.setItem('teagram.active-server-id.v1', `custom-${'a'.repeat(64)}`);
+    }, savedServerHost);
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.pathname === '/.well-known/teagramd/client') discoveryRequests.push(request.url());
+      if(['fetch', 'xhr'].includes(request.resourceType()) && requestURL.pathname !== '/teagram-config.json') {
+        rpcRequests.push(request.url());
+      }
+      if(requestURL.hostname === savedServerHost && requestURL.pathname !== '/.well-known/teagramd/client') {
+        rpcRequests.push(request.url());
+      }
+    });
+    page.on('websocket', (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+    });
+    await page.route(`${serverOrigin}/**`, async(route) => {
+      const requestURL = new URL(route.request().url());
+      if(requestURL.pathname === '/teagram-config.json') {
+        await route.fulfill({status: 404, contentType: 'text/plain', body: 'not configured'});
+        return;
+      }
+      const localURL = new URL(`${requestURL.pathname}${requestURL.search}`, appOrigin).toString();
+      await route.fetch({url: localURL}).then((response) => route.fulfill({response}));
+    });
+    await page.route(`https://${savedServerHost}/**`, async(route) => {
+      discoveryRequests.push(route.request().url());
+      await route.abort();
+    });
+    await page.routeWebSocket(/.*/, (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+      socket.close();
+    });
+
+    try {
+      await page.goto(`${serverOrigin}/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+      await expect(page.getByRole('heading', {name: 'Invalid link'})).toBeVisible({timeout: 10_000});
+      expect(discoveryRequests).toEqual([]);
+      expect(websocketRequests).toEqual([]);
+      expect(rpcRequests).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
 test('a signed-in v1 invite opens a new account tab and transfers its secret in memory', async({page}, testInfo) => {
   test.setTimeout(120_000);
   const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';

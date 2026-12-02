@@ -56,7 +56,6 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
       } : undefined
     });
     if(source === 'v1' && !inviteHandoff) {
-      restoreInviteForRetry();
       await confirmationPopup({
         titleLangKey: 'Teagram.Invite.AddTitle',
         descriptionLangKey: 'Teagram.Invite.PopupBlocked',

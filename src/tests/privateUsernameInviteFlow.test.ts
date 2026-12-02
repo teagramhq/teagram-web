@@ -85,6 +85,7 @@ describe('v1 signup invite flow', () => {
     expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(2, secret);
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, handoff);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    expect(takePrivateUsernameV1InviteSecretFromFragment()).toBeUndefined();
   });
 
   it('keeps the legacy invite account switch handoff intact', async() => {
