@@ -7,6 +7,13 @@ export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9
 
 type FragmentLinksModule = typeof import('@lib/fragmentLinks');
 
+export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
+  if(!mayLoadFragmentDecoder(fragment)) return false;
+  const loadDecoder = () => import('@lib/fragmentLink');
+  const {isDispatchableFragment} = await loadDecoder().catch(loadDecoder);
+  return isDispatchableFragment(fragment, isDefaultServer);
+}
+
 export function loadFragmentLinks(): Promise<FragmentLinksModule>;
 export function loadFragmentLinks(fragment: string, isDefaultServer: boolean): Promise<FragmentLinksModule | undefined>;
 export function loadFragmentLinks(fragment?: string, isDefaultServer?: boolean) {

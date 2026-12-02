@@ -1903,9 +1903,15 @@ export class AppImManager extends EventListenerBase<{
     }
 
     if(hash.startsWith('#~')) {
+      const isV1InviteFragment = isPrivateUsernameV1InviteFragment(hash);
+      if(!isV1InviteFragment && !rootScope.myId) {
+        this.pendingStartupFragmentLink = hash;
+        return;
+      }
+
       // Let the chat manager finish mounting before opening a cold-start profile or message link.
       // Type-5 invites are already captured out of the URL and continue through their auth flow here.
-      if(!this.fragmentLinksStartupReady && !isPrivateUsernameV1InviteFragment(hash)) {
+      if(!this.fragmentLinksStartupReady && !isV1InviteFragment) {
         this.pendingStartupFragmentLink = hash;
         return;
       }
@@ -2037,6 +2043,16 @@ export class AppImManager extends EventListenerBase<{
 
   public onFragmentLinksStartupReady() {
     this.fragmentLinksStartupReady = true;
+    this.openPendingFragmentLinkIfReady();
+  }
+
+  public onFragmentLinksAuthorizationReady() {
+    this.openPendingFragmentLinkIfReady();
+  }
+
+  private openPendingFragmentLinkIfReady() {
+    if(!this.fragmentLinksStartupReady || !rootScope.myId) return;
+
     const fragment = this.pendingStartupFragmentLink;
     this.pendingStartupFragmentLink = undefined;
     if(!fragment) return;

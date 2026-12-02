@@ -28,7 +28,7 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {loadFragmentLinks, validateFragmentLink} from '@helpers/loadFragmentLinks';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 describe('fragment opener loading', () => {
@@ -65,6 +65,14 @@ describe('fragment opener loading', () => {
 
     expect(mocks.decoderChecked).toHaveBeenCalledOnce();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+  });
+
+  it('validates a startup link without loading the chat opener', async() => {
+    await expect(validateFragmentLink('#~QQHDpNc', true)).resolves.toBe(true);
+
+    expect(mocks.decoderChecked).toHaveBeenCalledOnce();
+    expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+    expect(mocks.loaderLoaded).not.toHaveBeenCalled();
   });
 
   it('does not load the opener for a hosted v1 fragment', async() => {

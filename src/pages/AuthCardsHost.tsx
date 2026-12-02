@@ -108,6 +108,8 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
     // linger until the host is disposed ~1s later.
     hostEl.classList.add(styles.leaving);
     await bootstrapIm();
+    const {default: appImManager} = await import('@lib/appImManager');
+    appImManager.onFragmentLinksAuthorizationReady();
   }
 
   /* ---------- theme toggle (mirrors sidebarLeft "Dark mode" menu item) ---------- */

@@ -2458,6 +2458,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await signedOutPage.goto(profileUrl, {waitUntil: 'domcontentloaded'});
     const auth = signedOutPage.locator('#auth-pages');
     await expect(auth).toBeVisible({timeout: 30_000});
+    await expect.poll(() => signedOutPage.evaluate(() => location.hash)).toMatch(/^#~/);
     await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
 
     const warmup = await signedOutPage.evaluate(async(username) => {

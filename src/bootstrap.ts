@@ -34,7 +34,7 @@ import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
 import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {validateFragmentLink} from '@helpers/loadFragmentLinks';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -900,7 +900,7 @@ async function boot() {
       }
     }
 
-    if(!await loadFragmentLinks(startupFragment, isDefaultServer)) {
+    if(!await validateFragmentLink(startupFragment, isDefaultServer)) {
       await showServerPicker();
       return;
     }
