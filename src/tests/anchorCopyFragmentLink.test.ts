@@ -21,13 +21,24 @@ import anchorCopy from '@helpers/dom/anchorCopy';
 describe('anchor copy fragment URL failures', () => {
   afterEach(() => vi.clearAllMocks());
 
-  it('logs a failed username URL build instead of leaving an unhandled rejection', async() => {
-    const failure = new Error('link chunk failed to load');
-    mocks.loadFragmentLinks.mockRejectedValue(failure);
+  it('leaves the anchor without a link, and no unhandled rejection, when the link chunk does not load', async() => {
+    const load = mocks.loadFragmentLinks.mockRejectedValue(new Error('link chunk failed to load'));
 
     const anchor = anchorCopy({username: 'alice'});
 
-    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('Could not build a link', failure));
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    await Promise.resolve();
     expect(anchor.getAttribute('href')).toBeNull();
+  });
+
+  it('logs a failed build through the link chunk helper', async() => {
+    const failure = new Error('server host unavailable');
+    mocks.loadFragmentLinks.mockResolvedValue({
+      buildFragmentLinkURLOrReport: async() => { mocks.logError('Could not build a link', failure); }
+    });
+
+    anchorCopy({username: 'alice'});
+
+    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('Could not build a link', failure));
   });
 });

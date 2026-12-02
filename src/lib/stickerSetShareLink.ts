@@ -1,5 +1,5 @@
 import {SHORT_NAME_PATTERN} from '@helpers/stickerPackCommon';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {buildFragmentLinkURL} from '@lib/fragmentLinkBuild';
 import {parseStickerSetLinkPrefix, stickerSetLinkLogger} from '@helpers/stickerSetLink';
 
 // Loads with the link chunk: worker code reads sticker links through `stickerSetLink`, which must not reach the encoder.

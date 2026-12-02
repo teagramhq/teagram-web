@@ -1,10 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
-
-vi.mock('@helpers/loadFragmentLinks', async() => {
-  const {encodeFragmentLink} = await import('@lib/fragmentLink');
-  return {loadFragmentLinks: async() => ({encodeFragmentLink})};
-});
+import {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@/lib/fragmentLinkBuild';
 
 describe('v1 fragment link URL builder', () => {
   afterEach(() => vi.unstubAllGlobals());
