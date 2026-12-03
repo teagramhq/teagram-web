@@ -135,7 +135,9 @@ function showPanel(title: string, description?: string) {
   const card = document.createElement('section');
   card.className = 'server-picker__card';
   const heading = document.createElement('h1');
+  heading.id = 'server-picker-title';
   heading.textContent = title;
+  shell.setAttribute('aria-labelledby', heading.id);
   card.append(heading);
   if(description) {
     const body = document.createElement('p');
