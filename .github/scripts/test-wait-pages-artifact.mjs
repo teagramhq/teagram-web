@@ -53,16 +53,17 @@ test('retries the artifact service until the exact current-attempt artifact is v
         workflowJobRunBackendId: 'job-backend-id'
       });
 
-      if(calls === 1) return response(200, {artifacts: []});
-      if(calls === 2) return response(503, {});
+      if(calls === 1) return response(200, {});
+      if(calls === 2) return response(200, {artifacts: []});
+      if(calls === 3) return response(503, {});
       return response(200, {artifacts: [{name: ARTIFACT_NAME, databaseId: ARTIFACT_ID}]});
     }
   });
 
   assert.equal(result.artifact.databaseId, ARTIFACT_ID);
-  assert.equal(result.attempts, 3);
-  assert.equal(calls, 3);
-  assert.deepEqual(delays, [1_000, 2_000]);
+  assert.equal(result.attempts, 4);
+  assert.equal(calls, 4);
+  assert.deepEqual(delays, [1_000, 2_000, 4_000]);
 });
 
 test('fails closed when the current-attempt name belongs to another artifact ID', async () => {
@@ -99,6 +100,32 @@ test('fails after the bounded lookup deadline when the artifact remains absent',
       now += duration;
     }
   }), /not available after 2 bounded lookups in 2500 ms; Pages deployment was not started/);
+  assert.equal(calls, 2);
+});
+
+test('preserves the last retryable lookup error and cause code after the deadline', async () => {
+  let now = 0;
+  let calls = 0;
+  await assert.rejects(waitForPagesArtifact({
+    artifactId: ARTIFACT_ID,
+    artifactName: ARTIFACT_NAME,
+    runId: RUN_ID,
+    runAttempt: RUN_ATTEMPT,
+    timeoutMs: 2_500,
+    lookupArtifacts: async () => {
+      calls += 1;
+      throw new TypeError('fetch failed', {
+        cause: Object.assign(new Error('socket reset'), {code: 'ECONNRESET'})
+      });
+    },
+    now: () => now,
+    sleep: async (duration) => {
+      now += duration;
+    }
+  }), (error) => {
+    assert.match(error.message, /last lookup error: fetch failed \(cause code: ECONNRESET\)/);
+    return true;
+  });
   assert.equal(calls, 2);
 });
 

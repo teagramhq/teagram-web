@@ -83,8 +83,12 @@ export async function listArtifactsFromRuntime({
     if(!response.ok) fail(`Actions artifact service returned HTTP ${response.status}`);
 
     const data = await response.json();
-    if(!Array.isArray(data?.artifacts)) fail('Actions artifact service returned an invalid artifact list');
-    return data.artifacts;
+    if(!data || typeof data !== 'object' || Array.isArray(data)) {
+      fail('Actions artifact service returned an invalid response');
+    }
+    const artifacts = data.artifacts ?? [];
+    if(!Array.isArray(artifacts)) fail('Actions artifact service returned an invalid artifact list');
+    return artifacts;
   } catch(error) {
     if(error?.retryable === true || error?.name === 'AbortError' || error instanceof TypeError) throw error;
     if(error instanceof Error && error.message.startsWith('[pages-artifact]')) throw error;
@@ -151,6 +155,7 @@ export async function waitForPagesArtifact({
   let delayMs = INITIAL_RETRY_DELAY_MS;
   let attempts = 0;
   let lastMiss = 'artifact was not listed';
+  let lastLookupError;
 
   while(now() < deadline) {
     const remainingMs = deadline - now();
@@ -163,6 +168,7 @@ export async function waitForPagesArtifact({
     } catch(error) {
       if(!isRetryableLookupError(error)) throw error;
       lookupFailed = true;
+      lastLookupError = error;
       lastMiss = 'artifact service lookup was transiently unavailable';
     }
 
@@ -178,7 +184,10 @@ export async function waitForPagesArtifact({
     delayMs = Math.min(delayMs * 2, MAX_RETRY_DELAY_MS);
   }
 
-  fail(`artifact ${expectedName} (ID ${expectedId}) was not available after ${attempts} bounded lookups in ${timeoutMs} ms; Pages deployment was not started (${lastMiss})`);
+  const lastErrorDetails = lastLookupError
+    ? `; last lookup error: ${lastLookupError.message || String(lastLookupError)}${lastLookupError.cause?.code ? ` (cause code: ${lastLookupError.cause.code})` : ''}`
+    : '';
+  fail(`artifact ${expectedName} (ID ${expectedId}) was not available after ${attempts} bounded lookups in ${timeoutMs} ms; Pages deployment was not started (${lastMiss}${lastErrorDetails})`);
 }
 
 async function main() {
@@ -192,6 +201,9 @@ async function main() {
 if(process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
+    if(error instanceof Error && error.cause !== undefined) {
+      console.error('[pages-artifact] cause:', error.cause);
+    }
     process.exitCode = 1;
   });
 }
