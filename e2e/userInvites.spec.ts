@@ -1,5 +1,94 @@
+import {execFileSync} from 'node:child_process';
+import {createPublicKey} from 'node:crypto';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {request as httpRequest} from 'node:http';
+import {createServer} from 'node:https';
+import type {Duplex} from 'node:stream';
 import {expect, test} from '@playwright/test';
+import {WebSocketServer} from 'ws';
 import {setupRegistrationMocks} from './registrationMocks';
+
+async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
+  const privateKeyPath = join(temporaryDirectory, 'server-key.pem');
+  const certificatePath = join(temporaryDirectory, 'server-cert.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+    '-keyout', privateKeyPath,
+    '-out', certificatePath,
+    '-days', '1',
+    '-subj', '/CN=web.teagram.io',
+    '-addext', 'subjectAltName=DNS:web.teagram.io,DNS:server.teagram.io'
+  ], {stdio: 'ignore'});
+
+  const websocketServer = new WebSocketServer({noServer: true});
+  const server = createServer({
+    key: readFileSync(privateKeyPath),
+    cert: readFileSync(certificatePath)
+  }, (request, response) => {
+    const host = (request.headers.host || '').replace(/:\d+$/, '');
+    const url = new URL(request.url || '/', `https://${host}`);
+    if(host === 'web.teagram.io' && url.pathname === '/teagram-config.json') {
+      response.writeHead(404, {'cache-control': 'no-store', 'content-type': 'text/plain'});
+      response.end('not configured');
+      return;
+    }
+    if(host === 'server.teagram.io' && url.pathname === '/.well-known/teagramd/client') {
+      response.writeHead(200, {
+        'access-control-allow-origin': '*',
+        'cache-control': 'no-store',
+        'content-type': 'application/json'
+      });
+      response.end(JSON.stringify(discovery));
+      return;
+    }
+    if(host !== 'web.teagram.io') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+
+    const upstream = httpRequest({
+      host: 'localhost',
+      port: appPort,
+      method: request.method,
+      path: request.url,
+      headers: {...request.headers, host: `localhost:${appPort}`}
+    }, (upstreamResponse) => {
+      response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+      upstreamResponse.pipe(response);
+    });
+    upstream.on('error', () => response.destroy());
+    request.pipe(upstream);
+  });
+  server.on('upgrade', (request, socket: Duplex, head) => {
+    const host = (request.headers.host || '').replace(/:\d+$/, '');
+    const url = new URL(request.url || '/', `https://${host}`);
+    if((host !== 'server.teagram.io' || url.pathname !== '/apiws') &&
+      (host !== 'web.teagram.io' || url.pathname !== '/')) {
+      socket.destroy();
+      return;
+    }
+    websocketServer.handleUpgrade(request, socket, head, (client) => {
+      client.on('error', () => {});
+    });
+  });
+  await new Promise<void>((resolveListen, reject) => {
+    server.once('error', reject);
+    server.listen(18443, '127.0.0.1', resolveListen);
+  });
+
+  return {
+    async close() {
+      for(const client of websocketServer.clients) client.terminate();
+      await new Promise<void>((resolveClose) => websocketServer.close(() => resolveClose()));
+      await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+      rmSync(temporaryDirectory, {recursive: true, force: true});
+    }
+  };
+}
 
 const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-friends-settings-entry': {width: 360, height: 723},
@@ -522,6 +611,57 @@ test('a default-server v1 invite opens sign-up and sends only its secret through
   expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
     Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
   ).join('\n'))).not.toContain(inviteSecret);
+});
+
+test('an unconfigured web.teagram.io keeps a v1 invite through default-server selection', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+  const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+  .export({type: 'spki', format: 'der'}).toString('base64');
+  const discovery = {
+    version: 1,
+    mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
+    websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+  };
+  const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+
+  try {
+    await page.setViewportSize({width: 520, height: 1061});
+    await page.context().grantPermissions(['local-network-access'], {origin: 'https://web.teagram.io'});
+    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+      allowedRequestOrigins: ['https://web.teagram.io'],
+      allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+    });
+    await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+      status: 200,
+      headers: {'access-control-allow-origin': '*'},
+      json: discovery
+    }));
+    await page.addInitScript(() => {
+      const key = '__main4811_document_count';
+      sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
+    });
+    await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBeNull();
+    await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
+    await page.getByRole('textbox', {name: 'Server address'}).fill('web.teagram.io');
+    await page.getByRole('button', {name: 'Create account'}).click();
+    const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+    await expect(confirmation).toBeVisible();
+    await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+
+    const inviteField = page.locator('#auth-pages input[aria-label="Invite link or code"]');
+    await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
+    await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+    await expect(page).toHaveURL(/noServiceWorker=1$/);
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+  } finally {
+    await originFixture.close();
+  }
 });
 
 test('a later route cancels a deferred startup fragment link', async({page}, testInfo) => {

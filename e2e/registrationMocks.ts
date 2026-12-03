@@ -45,7 +45,9 @@ export async function setupRegistrationMocks(
     createInviteError?: string,
     createInviteDelay?: number,
     revokeInviteError?: string,
-    failSignedInInviteLookup?: boolean
+    failSignedInInviteLookup?: boolean,
+    allowedRequestOrigins?: string[],
+    allowedWebSocketEndpoints?: string[]
   } = {}
 ) {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
@@ -53,7 +55,7 @@ export async function setupRegistrationMocks(
 
   await page.context().route('**/*', async(route) => {
     const url = new URL(route.request().url());
-    if(url.origin === appOrigin) {
+    if(url.origin === appOrigin || overrides.allowedRequestOrigins?.includes(url.origin)) {
       await route.continue();
     } else if((requireTurnstile || requireSignInTurnstile || requirePasswordTurnstile) && url.hostname === 'challenges.cloudflare.com') {
       turnstileScriptAttempts++;
@@ -97,7 +99,7 @@ export async function setupRegistrationMocks(
   await page.context().routeWebSocket(/.*/, (socket) => {
     const url = new URL(socket.url());
     const origin = url.protocol === 'ws:' ? `http://${url.host}` : `https://${url.host}`;
-    if(origin === appOrigin && url.pathname === '/') {
+    if((origin === appOrigin && url.pathname === '/') || overrides.allowedWebSocketEndpoints?.includes(url.href)) {
       socket.connectToServer();
     } else {
       socket.close();

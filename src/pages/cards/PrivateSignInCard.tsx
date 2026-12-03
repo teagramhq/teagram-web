@@ -151,11 +151,14 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
   } catch{}
   const resumeServerLogin = !!pendingServerLoginUsername && !serverSelectionPending();
+  const initiallyWaitingForServerSelection = serverSelectionPending();
   let resumeRegistration = false;
   try {
     resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1' && !serverSelectionPending();
     if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
   } catch{}
+  let serverSelectionMounted = false;
+  let serverSessionInitialized = false;
   if(pendingServerLoginUsername) {
     usernameField.setValueSilently(pendingServerLoginUsername);
     if(resumeServerLogin) {
@@ -181,6 +184,12 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       usernameInput.removeAttribute('aria-describedby');
     }
     usernameField.container.classList.toggle(styles.serverSelectionDisabledField, disabled);
+    if(serverSelectionMounted && state?.phase === 'connected' && !state.changing) {
+      initializeConnectedServer();
+      if(pendingV1InviteFragment && getRuntimeServerId() === 'default') {
+        v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+      }
+    }
   }
 
   const unsubscribeServerSelection = serverSelectionAction?.subscribe(syncServerSelectionFields);
@@ -875,6 +884,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   async function loadV1InviteFragment(fragment: string) {
+    if(getRuntimeServerId() !== 'default') return;
     v1InviteLoadFailed = false;
     try {
       const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
@@ -975,8 +985,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
   }
 
-  onMount(() => {
-    if(!serverSelectionPending()) managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
+  function initializeConnectedServer() {
+    if(serverSessionInitialized || serverSelectionPending()) return;
+    serverSessionInitialized = true;
+    if(initiallyWaitingForServerSelection) {
+      try {
+        resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
+        if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+      } catch{}
+    }
+
+    managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
     if(resumeServerLogin || resumeRegistration) {
       guestRestorePromise = Promise.resolve(false);
       setRestoringGuest(false);
@@ -984,8 +1003,6 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         updateSignInValidity();
         void onSubmit();
       }
-    } else if(serverSelectionPending()) {
-      setRestoringGuest(false);
     } else {
       guestRestorePromise = restoreGuest();
       void guestRestorePromise.then(async(noGuest) => {
@@ -997,39 +1014,43 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       });
     }
-    if(!serverSelectionPending()) {
-      Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
-        if(cancelled) return;
-        setUsernameAppConfig(config);
-        usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
-        displayNameField.setLengthLimits(config.display_name_max_length);
-        const mode = config.registration_mode;
-        setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
-        setTurnstileSiteKey(config.turnstile?.site_key);
-        updateSignInValidity();
-        updateRegistrationValidity();
-        if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
-          showError('registrationClosed');
-        } else {
-          const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink();
-          if(shouldStartInviteRegistration) {
-            inviteSecretField.setValueSilently(inviteSecretFromLink());
-            setInviteSecretFromLinkShown(true);
-          }
-          if(resumeRegistration || shouldStartInviteRegistration) startRegistration();
-          if(shouldStartInviteRegistration) {
-            requestAnimationFrame(() => {
-              if(!cancelled) usernameInput.focus();
-            });
-          }
+    Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
+      if(cancelled) return;
+      setUsernameAppConfig(config);
+      usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
+      displayNameField.setLengthLimits(config.display_name_max_length);
+      const mode = config.registration_mode;
+      setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
+      setTurnstileSiteKey(config.turnstile?.site_key);
+      updateSignInValidity();
+      updateRegistrationValidity();
+      if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
+        showError('registrationClosed');
+      } else {
+        const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink();
+        if(shouldStartInviteRegistration) {
+          inviteSecretField.setValueSilently(inviteSecretFromLink());
+          setInviteSecretFromLinkShown(true);
         }
-      }).catch(() => {
-        if(!cancelled) {
-          setRegistrationMode('closed');
-          setRegistrationConfigUnavailable(true);
+        if(resumeRegistration || shouldStartInviteRegistration) startRegistration();
+        if(shouldStartInviteRegistration) {
+          requestAnimationFrame(() => {
+            if(!cancelled) usernameInput.focus();
+          });
         }
-      });
-    }
+      }
+    }).catch(() => {
+      if(!cancelled) {
+        setRegistrationMode('closed');
+        setRegistrationConfigUnavailable(true);
+      }
+    });
+  }
+
+  onMount(() => {
+    serverSelectionMounted = true;
+    if(serverSelectionPending()) setRestoringGuest(false);
+    initializeConnectedServer();
     if(!IS_TOUCH_SUPPORTED) {
       const serverInput = serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : undefined;
       cancelFocus = focusWhenConnected(serverInput ?? usernameInput, () => !cancelled);

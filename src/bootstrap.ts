@@ -33,7 +33,7 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, V1_INVITE_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -377,7 +377,11 @@ function selectionError(error: unknown) {
   return 'Teagram.Server.SaveFailed';
 }
 
-function createServerSelectionAction(initial: ServerSelectionState, initialActiveHost?: string): ServerSelectionAction {
+function createServerSelectionAction(
+  initial: ServerSelectionState,
+  initialActiveHost?: string,
+  keepDefaultInviteInDocument = false
+): ServerSelectionAction {
   let current = initial;
   let sequence = 0;
   const activeHost = initialActiveHost;
@@ -555,6 +559,12 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
       return;
     }
     if(!isCurrentRun(run, signal)) return;
+    if(keepDefaultInviteInDocument && host === DEFAULT_SERVER_HOST && server) {
+      setActiveContext(id, host, server.target, server);
+      setConnectPolicy(host, server.target, true);
+      publish({phase: 'connected', host});
+      return;
+    }
     location.reload();
   }
 
@@ -885,6 +895,7 @@ function isDefaultServerChoice(choice: string) {
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
+  const keepDefaultInviteInDocument = V1_INVITE_PREFIX.test(capturedFragment || '');
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   let rejectedStartupFragment = false;
@@ -955,7 +966,7 @@ async function boot() {
     const initialState: ServerSelectionState = savedChoice ?
       {phase: 'checking', host: savedChoice, locked: true} :
       {phase: 'selecting', host: ''};
-    const action = createServerSelectionAction(initialState);
+    const action = createServerSelectionAction(initialState, undefined, keepDefaultInviteInDocument);
     await startSelectionApp(action);
     if(savedChoice) {
       const controller = new AbortController();
