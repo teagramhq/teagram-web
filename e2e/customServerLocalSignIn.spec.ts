@@ -2657,6 +2657,16 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     const currentConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
     await expect(currentConfirmation.getByText(CROSS_SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
     expect(crossServerRequests).toEqual([]);
+    const sourceLoginUsername = 'source_only_login_123';
+    const sourceLoginUsernameKey = await page.evaluate(async() => {
+      const moduleUrl = new URL('/src/config/serverSelection.ts', window.location.origin).href;
+      const {SERVER_LOGIN_USERNAME_KEY} = await import(moduleUrl);
+      return SERVER_LOGIN_USERNAME_KEY;
+    });
+    await page.evaluate(({key, value}) => sessionStorage.setItem(key, value), {
+      key: sourceLoginUsernameKey,
+      value: sourceLoginUsername
+    });
 
     const targetServerPagePromise = page.context().waitForEvent('page');
     await currentConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
@@ -2666,6 +2676,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(crossServerRequests.some((request) => request.includes('/.well-known/teagramd/client'))).toBe(true);
     await targetFirstUse.getByRole('button', {name: 'Confirm', exact: true}).click();
     await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
+    await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toHaveValue('');
+    expect(await page.evaluate((key) => sessionStorage.getItem(key), sourceLoginUsernameKey)).toBe(sourceLoginUsername);
     await expect(targetServerPage.locator('#page-chats')).toBeHidden();
     await expect.poll(() => targetServerPage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
     .toMatch(/^custom-[0-9a-f]{64}$/);
