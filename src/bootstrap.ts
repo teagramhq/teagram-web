@@ -33,7 +33,7 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite, V1_INVITE_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -902,7 +902,7 @@ function isDefaultServerChoice(choice: string) {
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
-  keepDefaultInviteInDocument = V1_INVITE_PREFIX.test(capturedFragment || '');
+  keepDefaultInviteInDocument = /^#~R[Q-Za-f]/.test(capturedFragment || '');
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   let rejectedStartupFragment = false;
