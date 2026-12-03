@@ -17,7 +17,7 @@ vi.mock('@config/serverSelection', () => ({
 vi.mock('@lib/fragmentLink', () => ({isDispatchableFragment: mocks.isDispatchableFragment}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 
-import {validateStartupFragment} from '@helpers/validateFragmentLink';
+import {clearRejectedStartupFragment, validateStartupFragment} from '@helpers/validateFragmentLink';
 
 describe('startup fragment validation', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -32,5 +32,34 @@ describe('startup fragment validation', () => {
 
     expect(mocks.logError).toHaveBeenCalledWith('Could not parse saved server choice for fragment validation', failure);
     expect(mocks.isDispatchableFragment).toHaveBeenCalledWith('#~QQHDpNc', false);
+  });
+
+  it('preserves a newer route when delayed startup validation rejects the original fragment', async() => {
+    const previousUrl = location.href;
+    const startupFragment = '#~QQ';
+    let markDecoderStarted!: () => void;
+    let rejectValidation!: (valid: boolean) => void;
+    const decoderStarted = new Promise<void>((resolve) => markDecoderStarted = resolve);
+    mocks.isDispatchableFragment.mockImplementationOnce(() => {
+      markDecoderStarted();
+      return new Promise<boolean>((resolve) => rejectValidation = resolve);
+    });
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${startupFragment}`);
+
+    try {
+      const clearing = clearRejectedStartupFragment(startupFragment, validateStartupFragment(
+        startupFragment,
+        {server: 'web.teagram.io', autoGuest: false},
+        'web.teagram.io'
+      ));
+      await decoderStarted;
+      history.replaceState(history.state, '', `${location.pathname}${location.search}#@user`);
+      rejectValidation(false);
+      await clearing;
+
+      expect(location.hash).toBe('#@user');
+    } finally {
+      history.replaceState(history.state, '', previousUrl);
+    }
   });
 });

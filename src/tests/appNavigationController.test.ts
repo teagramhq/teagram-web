@@ -176,6 +176,52 @@ describe('AppNavigationController v1 fragment navigation', () => {
     }
   });
 
+  it('pops one dialog when Back traverses with a retained v1 fragment', async() => {
+    const previousUrl = location.href;
+    const previousState = history.state;
+    const originalController = appNavigationController as any;
+    window.removeEventListener('hashchange', originalController.onHashChangeEvent);
+    const navigationApi = {
+      currentEntry: {index: 2},
+      navigate: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    };
+    vi.stubGlobal('navigation', navigationApi);
+    vi.resetModules();
+    const {default: controller} = await import('@components/appNavigationController');
+    const lowerItem: NavigationItem = {type: 'chat', onPop: vi.fn(), noBlurOnPop: true};
+    const dialog: NavigationItem = {type: 'popup', onPop: vi.fn(), noBlurOnPop: true};
+    (controller as any).navigations = [lowerItem, dialog];
+    (controller as any).currentHash = '#~RfailedFragment';
+    (controller as any).overriddenHash = '';
+    vi.spyOn(controller as any, 'modifyHistoryFromEvent').mockImplementation(() => {});
+
+    const event = {
+      destination: {
+        index: 1,
+        url: 'https://web.teagram.io/#@previous',
+        sameDocument: true,
+        getState: () => (controller as any).id
+      },
+      navigationType: 'traverse',
+      intercept: vi.fn()
+    } as unknown as NavigationEvent;
+
+    try {
+      (controller as any).onNavigate(event);
+
+      expect(dialog.onPop).toHaveBeenCalledOnce();
+      expect(lowerItem.onPop).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('hashchange', (controller as any).onHashChangeEvent);
+      navigationApi.removeEventListener('navigate', (controller as any).onNavigate);
+      history.replaceState(previousState, '', previousUrl);
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it('does not log hashes in popstate diagnostics', () => {
     const secretCode = '#~RsecretInvitePayload';
     const log = Object.assign(vi.fn(), {warn: vi.fn()});

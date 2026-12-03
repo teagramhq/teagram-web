@@ -877,12 +877,9 @@ async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
-    const {validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    if(!await validateStartupFragment(startupFragment, config, pageHost)) {
-      // A rejected code, a type-5 invite included, never stays in the address bar.
-      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-      // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    }
+    const {clearRejectedStartupFragment, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    await clearRejectedStartupFragment(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
+    // Rejected links follow the same configured or unconfigured startup as an empty hash.
   }
 
   if(config) {

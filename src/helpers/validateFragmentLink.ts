@@ -30,6 +30,12 @@ export async function validateStartupFragment(fragment: string, config: TeagramD
   return validateFragmentLink(fragment, isDefaultServer);
 }
 
+export async function clearRejectedStartupFragment(fragment: string, validation: Promise<boolean>) {
+  if(!await validation && location.hash === fragment) {
+    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  }
+}
+
 export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
   const loadDecoder = () => import('@lib/fragmentLink');

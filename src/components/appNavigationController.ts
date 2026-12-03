@@ -190,12 +190,10 @@ export class AppNavigationController {
 
   private _onPopState(hash: string, id: number) {
     this.debug && this.log('popstate', id);
-    if(hash[1] === '~') {
-      if(hash !== this.currentHash) {
-        this.currentHash = hash;
-        this.overriddenHash = '';
-        this.onHashChange?.();
-      }
+    if(hash[1] === '~' && hash !== this.currentHash) {
+      this.currentHash = hash;
+      this.overriddenHash = '';
+      this.onHashChange?.();
       return;
     }
 
