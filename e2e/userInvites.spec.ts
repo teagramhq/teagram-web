@@ -265,7 +265,7 @@ for(const [kind, fragment] of [
 ] as const) {
   test(`configured startup uses the normal start for rejected ${kind} fragments`, async({page}, testInfo) => {
     test.setTimeout(120_000);
-    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true, /^#~R[Q-Za-f]/.test(fragment));
   });
 }
 
