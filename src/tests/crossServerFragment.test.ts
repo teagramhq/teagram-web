@@ -71,4 +71,22 @@ describe('cross-server profile link context', () => {
     expect(() => writeCrossServerProfileContext(storage, 'chat.example', hosted)).toThrow(/server-local/);
     expect(storage.getItem(CROSS_SERVER_PROFILE_CONTEXT_KEY)).toBeNull();
   });
+
+  it('rejects invalid persisted hosts and non-local pending fragments', () => {
+    const hosted = encodeFragmentLink({type: 1, host: 'elsewhere.example', username: 'alice'});
+    const invite = encodeFragmentLink({type: 5, secret: new Uint8Array(32)});
+    const invalidContexts = [
+      {host: 'CHAT.example'},
+      {host: 'web.teagram.io'},
+      {host: 'chat.example', pendingFragment: hosted},
+      {host: 'chat.example', pendingFragment: invite}
+    ];
+
+    for(const context of invalidContexts) {
+      const storage = memoryStorage();
+      storage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify(context));
+
+      expect(readCrossServerProfileContext(storage)).toBeUndefined();
+    }
+  });
 });

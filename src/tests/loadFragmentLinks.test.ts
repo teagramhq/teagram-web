@@ -59,7 +59,11 @@ describe('fragment opener loading', () => {
     expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
   });
 
-  it.each(['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A'])('rejects type-5 and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+  it.each([
+    '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
+    '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
+    '#~A'
+  ])('rejects type-5 and wrong-version fragments before loading either chunk: %s', async(fragment) => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
 

@@ -65,12 +65,17 @@ export type FragmentRouteHost = {
 
 // Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
 // waits for sign-in and for the dialog state, and a later route replaces it.
-export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean) {
+export function routeFragmentHash(
+  host: FragmentRouteHost,
+  fragment: string,
+  isDefaultServer: boolean,
+  reportFailure: (error: unknown) => void
+) {
   if(host.latestFragmentHash !== fragment) return;
   try {
     const link = decodeFragmentLink(fragment);
     if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
-      void routeCrossServerFragment(fragment);
+      void routeCrossServerFragment(fragment).catch(reportFailure);
       return;
     }
   } catch(error) {

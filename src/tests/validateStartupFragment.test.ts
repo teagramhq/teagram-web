@@ -3,7 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   normalizeServerHost: vi.fn((host: string) => host.toLowerCase()),
   isServerSelectionOrigin: vi.fn((host: string) => host === 'web.teagram.io'),
-  decodeFragmentLink: vi.fn(() => ({type: 1 as const, username: 'alice'})),
+  decodeFragmentLink: vi.fn((): {type: 1, host?: string, username: string} => ({type: 1, username: 'alice'})),
   isDispatchableFragment: vi.fn(),
   logError: vi.fn()
 }));
@@ -22,7 +22,7 @@ vi.mock('@lib/fragmentLink', () => ({
 }));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 
-import {clearIfCurrent, validateStartupFragment} from '@helpers/validateFragmentLink';
+import {clearIfCurrent, validateFragmentLink, validateStartupFragment} from '@helpers/validateFragmentLink';
 
 describe('startup fragment validation', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -66,5 +66,23 @@ describe('startup fragment validation', () => {
     } finally {
       history.replaceState(history.state, '', previousUrl);
     }
+  });
+
+  it('accepts a hosted profile fragment without dispatching it on the current server', async() => {
+    mocks.isDispatchableFragment.mockClear();
+    mocks.decodeFragmentLink.mockReturnValueOnce({type: 1, host: 'chat.example', username: 'alice'});
+
+    await expect(validateFragmentLink('#~YQsL89lf9Nd0cL6ssQHDpNc', false)).resolves.toBe(true);
+
+    expect(mocks.isDispatchableFragment).not.toHaveBeenCalled();
+  });
+
+  it('rejects a hosted type-5 fragment before loading its decoder', async() => {
+    mocks.decodeFragmentLink.mockClear();
+    mocks.isDispatchableFragment.mockClear();
+    await expect(validateFragmentLink('#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', true)).resolves.toBe(false);
+
+    expect(mocks.decodeFragmentLink).not.toHaveBeenCalled();
+    expect(mocks.isDispatchableFragment).not.toHaveBeenCalled();
   });
 });

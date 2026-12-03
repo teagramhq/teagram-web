@@ -123,6 +123,11 @@ describe('custom server discovery', () => {
     'demo.example/path',
     'demo.example?x=1',
     'demo.example#fragment',
+    'chat.example:',
+    'chat.example:0',
+    'chat.example:65536',
+    'a:b:c',
+    '[::1]:443',
     'telegram.org',
     'chat.telegram.org'
   ])('rejects an unsafe entered host: %s', (host) => {

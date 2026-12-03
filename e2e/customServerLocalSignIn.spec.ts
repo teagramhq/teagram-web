@@ -2689,6 +2689,63 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(sourceAccount.dc2_auth_key).toBeTruthy();
     expect(profileAccount.dc2_auth_key).not.toBe(sourceAccount.dc2_auth_key);
     expect(targetProfileStorage.serverChoice).toBe(sourceIdentity.serverChoice);
+
+    const targetLocalFragment = await targetServerPage.evaluate(async(username) => {
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      return encodeFragmentLink({type: 1, username});
+    }, targetUser.username);
+    const targetProfileUrl = new URL(targetServerPage.url());
+    targetProfileUrl.searchParams.set('__tg_cross_server_profile', '1');
+    targetProfileUrl.hash = targetLocalFragment;
+    const openLinkedProfilePage = async(context: {host: string, pendingFragment?: string, ready?: boolean}) => {
+      const linkedPage = await page.context().newPage();
+      await linkedPage.addInitScript(({key, value}) => {
+        if(!sessionStorage.getItem(key)) sessionStorage.setItem(key, JSON.stringify(value));
+      }, {key: 'teagram.cross-server-profile-context.v1', value: context});
+      await linkedPage.goto(targetProfileUrl.href, {waitUntil: 'domcontentloaded'});
+      return linkedPage;
+    };
+
+    const restoredProfilePage = await openLinkedProfilePage({
+      host: CROSS_SERVER_HOST,
+      pendingFragment: targetLocalFragment,
+      ready: true
+    });
+    await expect(restoredProfilePage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
+    await expect(restoredProfilePage.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
+    await expect.poll(() => restoredProfilePage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
+    .toBe(targetProfileStorage.serverId);
+    await restoredProfilePage.close();
+
+    const pinnedProfilePage = await openLinkedProfilePage({
+      host: CROSS_SERVER_HOST,
+      pendingFragment: targetLocalFragment
+    });
+    await expect(pinnedProfilePage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
+    await expect(pinnedProfilePage.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
+    await expect.poll(() => pinnedProfilePage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
+    .toBe(targetProfileStorage.serverId);
+    await pinnedProfilePage.close();
+
+    await targetServerPage.evaluate((host) => {
+      const pins = JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}');
+      if(!pins[host]) throw new Error('linked server pin was not saved');
+      pins[host].key_fingerprint = '0'.repeat(64);
+      localStorage.setItem('teagram.server-pins.v1', JSON.stringify(pins));
+    }, CROSS_SERVER_HOST);
+    const changedKeyPage = await openLinkedProfilePage({
+      host: CROSS_SERVER_HOST,
+      pendingFragment: targetLocalFragment
+    });
+    const changedKeyPrompt = changedKeyPage.getByRole('dialog', {name: 'Server identity changed'});
+    await expect(changedKeyPrompt).toBeVisible({timeout: 60_000});
+    await expect(changedKeyPrompt.getByText('Pinned fingerprint', {exact: true})).toBeVisible();
+    await expect(changedKeyPrompt.getByText('Presented fingerprint', {exact: true})).toBeVisible();
+    await changedKeyPrompt.getByRole('button', {name: 'Cancel', exact: true}).click();
+    await expect(changedKeyPrompt).toHaveCount(0);
+    await changedKeyPage.close();
+
     await targetServerPage.close();
     expect(guestFlow.turnstileRequests).toEqual([]);
   } finally {

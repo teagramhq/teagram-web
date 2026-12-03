@@ -1905,7 +1905,7 @@ export class AppImManager extends EventListenerBase<{
 
   private loadFragmentRoute(hash: string, isDefaultServer: boolean) {
     void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
-      if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
+      if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer, this.reportFragmentLinkLoadFailure);
       if(location.hash === hash) {
         history.replaceState(history.state, '', `${location.pathname}${location.search}`);
         appNavigationController.overrideHash('');

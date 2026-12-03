@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   processPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
+  routeCrossServerFragment: vi.fn(),
   toastNew: vi.fn()
 }));
 
@@ -18,11 +19,15 @@ vi.mock('@lib/internalLinkProcessor', () => ({
     processStickerSetLink: mocks.processStickerSetLink
   }
 }));
+vi.mock('@lib/crossServerFragment', () => ({
+  clearCrossServerProfileFragment: vi.fn(),
+  routeCrossServerFragment: mocks.routeCrossServerFragment
+}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openFragmentHash, openFragmentLink} from '@/lib/fragmentLinkOpen';
+import {openFragmentHash, openFragmentLink, routeFragmentHash} from '@/lib/fragmentLinkOpen';
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -31,7 +36,21 @@ describe('open v1 fragment links', () => {
     mocks.processPrivatePostLink.mockReset().mockResolvedValue(undefined);
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
+    mocks.routeCrossServerFragment.mockReset().mockResolvedValue(false);
     mocks.toastNew.mockReset();
+  });
+
+  it('reports a rejected hosted-fragment route through the load failure handler', async() => {
+    const fragment = encodeFragmentLink({type: 1, host: 'chat.example', username: 'alice'});
+    const failure = new Error('cross-server fragment chunk failed to load');
+    const rejectedRoute = Promise.reject(failure);
+    void rejectedRoute.catch(() => {});
+    const reportFailure = vi.fn();
+    mocks.routeCrossServerFragment.mockReturnValueOnce(rejectedRoute);
+
+    routeFragmentHash({latestFragmentHash: fragment, fragmentLinksStartupReady: true}, fragment, true, reportFailure);
+
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
 
   it('keeps v1 invite joins on the confirmation path', async() => {
