@@ -6,11 +6,14 @@ import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
-import {clearCrossServerProfileFragment, routeCrossServerFragment} from '@lib/crossServerFragment';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
 const log = logger('FragmentLinkOpen');
+type FragmentLinkRuntime = typeof globalThis & {
+  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>,
+  __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?: (fragment: string) => void
+};
 
 // Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
 async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
@@ -75,7 +78,8 @@ export function routeFragmentHash(
   try {
     const link = decodeFragmentLink(fragment);
     if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
-      void routeCrossServerFragment(fragment).catch(reportFailure);
+      const route = (globalThis as FragmentLinkRuntime).__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__;
+      void (route?.(fragment) || Promise.resolve(false)).catch(reportFailure);
       return;
     }
   } catch(error) {
@@ -108,7 +112,7 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
     if(location.hash === fragment) {
       window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
       appNavigationController.overrideHash('');
-      clearCrossServerProfileFragment(fragment);
+      (globalThis as FragmentLinkRuntime).__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
     }
   } catch(error) {
     log.error('opening fragment link failed', error);

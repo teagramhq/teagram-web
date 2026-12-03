@@ -953,9 +953,13 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
 
 async function boot() {
   if(hasCrossServerProfileContext()) {
-    const {readCrossServerProfileContext: readValidatedCrossServerProfileContext} = await import('@lib/crossServerFragment');
+    const {
+      clearCrossServerProfileFragment,
+      readCrossServerProfileContext: readValidatedCrossServerProfileContext
+    } = await import('@lib/crossServerFragment');
     const crossServerContext = readValidatedCrossServerProfileContext();
     if(crossServerContext) {
+      runtime.__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__ = clearCrossServerProfileFragment;
       await bootCrossServerProfile(crossServerContext);
       return;
     }
