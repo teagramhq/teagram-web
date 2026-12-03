@@ -40,6 +40,7 @@ declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 const SERVER_READY_KEY = 'teagram.server-ready.v1';
 const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
 const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
+let keepDefaultInviteInDocument = false;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
@@ -185,15 +186,14 @@ async function activateServer(
   rememberChoice: string,
   probeConnection = false,
   discovered?: DiscoveredServer,
-  autoGuest = false,
-  keepDefaultInviteInDocument = false
+  autoGuest = false
 ) {
   if(probeConnection && target.mode === 'private') {
     const connected = await probeWebSocket(target.endpoint);
     if(!connected) {
       const {card} = showPanel('Could not connect to this server');
       addError(card, websocketConnectionFailureMessage(host));
-      card.append(createButton('Back', () => showServerPicker(undefined, keepDefaultInviteInDocument), true));
+      card.append(createButton('Back', () => showServerPicker(), true));
       return;
     }
   }
@@ -211,7 +211,7 @@ async function activateServer(
 
   if(previousId !== id) {
     await unregisterServiceWorkers();
-    if(!keepDefaultInviteInDocument || host !== DEFAULT_SERVER_HOST) {
+    if(host !== DEFAULT_SERVER_HOST || !keepDefaultInviteInDocument) {
       location.reload();
       return;
     }
@@ -259,7 +259,7 @@ function probeWebSocket(endpoint: string, signal = new AbortController().signal)
   });
 }
 
-async function showServerPicker(initialError?: string, keepDefaultInviteInDocument = false) {
+async function showServerPicker(initialError?: string) {
   let savedChoice = '';
   try {
     savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
@@ -311,16 +311,16 @@ async function showServerPicker(initialError?: string, keepDefaultInviteInDocume
 
     const {server: discovered, pin, pinState, id} = profile;
     if(pinState === 'mismatch') {
-      showServerIdentityChanged(discovered, pin!, id, {keepDefaultInviteInDocument});
+      showServerIdentityChanged(discovered, pin!, id);
       return;
     }
 
     if(pinState === 'match') {
-      await activateServer(host, id, discovered.target, host, true, discovered, false, keepDefaultInviteInDocument);
+      await activateServer(host, id, discovered.target, host, true, discovered);
       return;
     }
 
-    showFirstUseConfirmation(discovered, keepDefaultInviteInDocument);
+    showFirstUseConfirmation(discovered);
   }
 }
 
@@ -695,11 +695,7 @@ function showServerIdentityChanged(
   discovered: DiscoveredServer,
   pin: NonNullable<ReturnType<typeof getServerPin>>,
   profileId: string,
-  {
-    allowForget = true,
-    allowChooseAnother = true,
-    keepDefaultInviteInDocument = false
-  }: {allowForget?: boolean, allowChooseAnother?: boolean, keepDefaultInviteInDocument?: boolean} = {}
+  {allowForget = true, allowChooseAnother = true}: {allowForget?: boolean, allowChooseAnother?: boolean} = {}
 ) {
   const mismatch = showPanel('Server identity changed', 'This server no longer matches the identity you pinned. Teagram will not connect with the changed key.');
   const hostLine = document.createElement('p');
@@ -721,7 +717,7 @@ function showServerIdentityChanged(
     mismatch.card.append(createButton('Choose another server', async() => {
       try {
         localStorage.removeItem(SERVER_CHOICE_KEY);
-        await showServerPicker(undefined, keepDefaultInviteInDocument);
+        await showServerPicker();
       } catch{
         addError(mismatch.card, 'Browser storage is unavailable');
       }
@@ -732,8 +728,8 @@ function showServerIdentityChanged(
       try {
         await unregisterServiceWorkers(profileId);
         await forgetServer(discovered.host, profileId);
-        if(keepDefaultInviteInDocument && discovered.host === DEFAULT_SERVER_HOST) {
-          await showServerPicker(undefined, true);
+        if(discovered.host === DEFAULT_SERVER_HOST && keepDefaultInviteInDocument) {
+          await showServerPicker();
         } else {
           location.reload();
         }
@@ -756,7 +752,7 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest);
 }
 
-function showFirstUseConfirmation(discovered: DiscoveredServer, keepDefaultInviteInDocument = false) {
+function showFirstUseConfirmation(discovered: DiscoveredServer) {
   const {card} = showPanel(
     'Confirm this server',
     'The operator of this server can read all non-secret chats. Continue only if you trust this operator.'
@@ -774,21 +770,12 @@ function showFirstUseConfirmation(discovered: DiscoveredServer, keepDefaultInvit
   card.append(createButton('Confirm and use this server', async() => {
     try {
       await writeServerPin(discovered);
-      await activateServer(
-        discovered.host,
-        getServerProfileId(discovered.host, discovered.id),
-        discovered.target,
-        discovered.host,
-        true,
-        discovered,
-        false,
-        keepDefaultInviteInDocument
-      );
+      await activateServer(discovered.host, getServerProfileId(discovered.host, discovered.id), discovered.target, discovered.host, true, discovered);
     } catch(error) {
       addError(card, error instanceof Error ? error.message : 'Could not save this server pin');
     }
   }));
-  card.append(createButton('Back', () => showServerPicker(undefined, keepDefaultInviteInDocument), true));
+  card.append(createButton('Back', () => showServerPicker(), true));
 }
 
 async function startSelectionApp(action: ServerSelectionAction) {
@@ -915,7 +902,7 @@ function isDefaultServerChoice(choice: string) {
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
-  const keepDefaultInviteInDocument = V1_INVITE_PREFIX.test(capturedFragment || '');
+  keepDefaultInviteInDocument = V1_INVITE_PREFIX.test(capturedFragment || '');
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   let rejectedStartupFragment = false;
@@ -944,7 +931,7 @@ async function boot() {
 
     if(rejectedStartupFragment && keepDefaultInviteInDocument &&
       (!savedChoice || !isDefaultServerChoice(savedChoice))) {
-      await showServerPicker(undefined, true);
+      await showServerPicker();
       return;
     }
 
