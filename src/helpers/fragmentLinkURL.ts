@@ -7,6 +7,13 @@ export const buildFragmentLinkURL = (link: FragmentLink) =>
 
 // A failed build, or a link chunk that did not load, is reported through `onError` and resolves to undefined.
 export const buildFragmentLinkURLOrReport = (getLink: () => FragmentLink | Promise<FragmentLink>, onError?: () => void) =>
-  loadFragmentLinks().then((fragmentLinks) => fragmentLinks.buildFragmentLinkURLOrReport(getLink, onError), (): undefined => {
-    onError?.();
-  });
+  loadFragmentLinks().then((fragmentLinks) => fragmentLinks.buildFragmentLinkURLOrReport(getLink, onError), (error: unknown): Promise<undefined> =>
+    import('@lib/logger').then(({logger}): undefined => {
+      logger('FragmentLinkURL').error('Could not load fragment link helpers', error);
+      onError?.();
+      return undefined;
+    }, (): undefined => {
+      onError?.();
+      return undefined;
+    })
+  );

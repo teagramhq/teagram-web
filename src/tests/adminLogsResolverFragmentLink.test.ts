@@ -63,7 +63,7 @@ describe('admin log username link copy text', () => {
   });
 
   it('uses v1 profile links for changed and previous usernames', async() => {
-    const copyText = await (copyTextHelpers as any).createUsernameChangeCopyText(
+    const copyText = await copyTextHelpers.createUsernameChangeCopyText(
       1,
       1 as PeerId,
       (peerTitle: string) => `Link changed for ${peerTitle}`,
@@ -77,6 +77,23 @@ describe('admin log username link copy text', () => {
     expect(copyText.text).toContain('https://web.teagram.io/#~new_name');
     expect(copyText.text).toContain('Previous link: https://web.teagram.io/#~old_name');
     expect(copyText.text).not.toContain('https://t.me/');
+  });
+
+  it('reports a failed username-change copy link build', async() => {
+    mocks.buildFragmentLinkURL.mockRejectedValueOnce(new Error('link chunk failed to load'));
+
+    const copyText = await copyTextHelpers.createUsernameChangeCopyText(
+      1,
+      1 as PeerId,
+      (peerTitle: string) => `Link changed for ${peerTitle}`,
+      'new_name',
+      undefined,
+      () => 'Previous link'
+    );
+
+    expect(copyText.text).toContain('Link changed for Example channel [');
+    expect(copyText.text).not.toContain('#~');
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
   });
 
   it('renders v1 links for changed and previous usernames after building them', async() => {

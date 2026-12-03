@@ -3,13 +3,11 @@ import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {i18n} from '@lib/langPack';
 import wrapTelegramUrlToAnchor from '@lib/richTextProcessor/wrapTelegramUrlToAnchor';
 import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
+import reportFragmentLinkError from '@components/chat/bubbleParts/adminLogsResolver/reportFragmentLinkError';
 import Space from '@components/space';
 
 export default function AdminLogUsernameLink(props: {username: string, peerId?: PeerId, previous?: boolean}) {
-  const [url] = createResource(() => props.username, (username) => buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => {
-    // Load the toast only on failure to keep it off the admin log's startup path.
-    void import('@components/toast').then(({toastNew}) => toastNew({langPackKey: 'Error.AnError'}));
-  }));
+  const [url] = createResource(() => props.username, (username) => buildFragmentLinkURLOrReport(() => ({type: 1, username}), reportFragmentLinkError));
 
   return (
     <Show when={url()}>

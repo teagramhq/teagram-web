@@ -13,7 +13,8 @@ import {resolveAdminRightFlagI18n} from '@components/sidebarRight/tabs/adminRece
 import {participantRightsMap} from '@components/sidebarRight/tabs/adminRecentActions/participantRightsMap';
 import {diffFlags} from '@components/sidebarRight/tabs/adminRecentActions/utils';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
-import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
+import reportFragmentLinkError from '@components/chat/bubbleParts/adminLogsResolver/reportFragmentLinkError';
 
 
 type ApiManagerProxyType = typeof apiManagerProxy;
@@ -178,9 +179,15 @@ export async function createUsernameChangeCopyText(
   const {getPeerTitle} = useHotReloadGuard();
   const dateText = getDateTextForCopy(timestamp);
   const peerTitle = await getPeerTitle({peerId, plainText: true});
+  let didReportError = false;
+  const reportError = () => {
+    if(didReportError) return;
+    didReportError = true;
+    reportFragmentLinkError();
+  };
   const [newLink, previousLink] = await Promise.all([
-    newUsername ? buildFragmentLinkURL({type: 1, username: newUsername}) : undefined,
-    previousUsername ? buildFragmentLinkURL({type: 1, username: previousUsername}) : undefined
+    newUsername ? buildFragmentLinkURLOrReport(() => ({type: 1, username: newUsername}), reportError) : undefined,
+    previousUsername ? buildFragmentLinkURLOrReport(() => ({type: 1, username: previousUsername}), reportError) : undefined
   ]);
   const lines = [`${formatText(peerTitle)} [${dateText}]`];
   if(newLink) lines.push(newLink);

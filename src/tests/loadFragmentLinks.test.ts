@@ -26,7 +26,7 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {validateFragmentLink} from '@helpers/validateFragmentLink';
 
 describe('fragment opener loading', () => {
@@ -44,6 +44,7 @@ describe('fragment opener loading', () => {
 
     try {
       await expect(loadFragmentLinks(fragment, true)).resolves.toBeUndefined();
+      await expect(validateFragmentLink(fragment, true)).resolves.toBe(false);
 
       expect(mocks.decoderLoaded).not.toHaveBeenCalled();
       expect(mocks.decoderChecked).not.toHaveBeenCalled();
@@ -97,5 +98,16 @@ describe('fragment opener loading', () => {
 
     expect(mocks.decoderLoaded).not.toHaveBeenCalled();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+  });
+
+  it('handles a failed link load through the supplied error reporter', async() => {
+    const failure = new Error('link chunk failed to load');
+    const onLoaded = vi.fn();
+    const onError = vi.fn();
+
+    await expect(handleFragmentLinkLoad(Promise.reject(failure), onLoaded, onError)).resolves.toBeUndefined();
+
+    expect(onLoaded).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(failure);
   });
 });
