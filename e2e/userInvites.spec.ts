@@ -480,10 +480,10 @@ test('an existing user can retry an invite after a failure and blocked session s
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
-test('hosted and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
+test('hosted invites and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const fixtureURL = new URL('/__fragment-link-loader-test', appOrigin);
-  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A']) {
+  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A']) {
     const page = await browser.newPage();
     await page.route(fixtureURL.toString(), (route) => route.fulfill({
       status: 200,
@@ -538,7 +538,7 @@ test('rejected v1 fragments stop cold startup before saved-server discovery or t
   const serverOrigin = serverOriginURL.origin;
   const savedServerHost = 'invite-saved-server.invalid';
 
-  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
+  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
     const page = await browser.newPage();
     const discoveryRequests: string[] = [];
     const websocketRequests: string[] = [];
