@@ -17,7 +17,7 @@ vi.mock('@config/serverSelection', () => ({
 vi.mock('@lib/fragmentLink', () => ({isDispatchableFragment: mocks.isDispatchableFragment}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 
-import {clearRejectedStartupFragment, validateStartupFragment} from '@helpers/validateFragmentLink';
+import {clearIfCurrent, validateStartupFragment} from '@helpers/validateFragmentLink';
 
 describe('startup fragment validation', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -47,7 +47,7 @@ describe('startup fragment validation', () => {
     history.replaceState(history.state, '', `${location.pathname}${location.search}${startupFragment}`);
 
     try {
-      const clearing = clearRejectedStartupFragment(startupFragment, validateStartupFragment(
+      const clearing = clearIfCurrent(startupFragment, validateStartupFragment(
         startupFragment,
         {server: 'web.teagram.io', autoGuest: false},
         'web.teagram.io'

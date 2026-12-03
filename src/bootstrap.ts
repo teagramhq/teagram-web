@@ -877,8 +877,8 @@ async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
-    const {clearRejectedStartupFragment, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    await clearRejectedStartupFragment(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
+    const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    await clearIfCurrent(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
   }
 
