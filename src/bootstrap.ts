@@ -33,14 +33,12 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {logger} from '@lib/logger';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
 const SERVER_READY_KEY = 'teagram.server-ready.v1';
 const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
 const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
-const log = logger('BOOT');
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
@@ -879,28 +877,8 @@ async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
-    const {validateFragmentLink} = await import('@helpers/validateFragmentLink');
-    // The build target selects an API backend; without a deployment config or
-    // saved server choice, this app still uses the default server for links.
-    let isDefaultServer = true;
-    if(config) {
-      isDefaultServer = config.server === DEFAULT_SERVER_HOST;
-    } else if(isServerSelectionOrigin(pageHost)) {
-      let savedChoice = '';
-      try {
-        savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
-      } catch{}
-      if(savedChoice) {
-        try {
-          isDefaultServer = isServerSelectionOrigin(normalizeServerHost(savedChoice));
-        } catch(error) {
-          log.error('Could not parse saved server choice for fragment validation', error);
-          isDefaultServer = false;
-        }
-      }
-    }
-
-    if(!await validateFragmentLink(startupFragment, isDefaultServer)) {
+    const {validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    if(!await validateStartupFragment(startupFragment, config, pageHost)) {
       // A rejected code, a type-5 invite included, never stays in the address bar.
       history.replaceState(history.state, '', `${location.pathname}${location.search}`);
       // Rejected links follow the same configured or unconfigured startup as an empty hash.
