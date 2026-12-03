@@ -699,45 +699,49 @@ for(const {priorServerChoice, noWorker} of [
   });
 }
 
-test('an unconfigured web.teagram.io keeps a hosted type-5 link on the normal server selection start', async({page}, testInfo) => {
-  test.setTimeout(240_000);
-  const fragment = '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
-  const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-  const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
-  .export({type: 'spki', format: 'der'}).toString('base64');
-  const discovery = {
-    version: 1,
-    mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
-    websocket: {endpoint: 'wss://server.teagram.io/apiws'}
-  };
-  const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+for(const [kind, fragment] of [
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
+  ['malformed type-5 prefix', '#~RQ']
+] as const) {
+  test(`an unconfigured web.teagram.io keeps a rejected ${kind} link on the normal server selection start`, async({page}, testInfo) => {
+    test.setTimeout(240_000);
+    const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+    const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    .export({type: 'spki', format: 'der'}).toString('base64');
+    const discovery = {
+      version: 1,
+      mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
+      websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+    };
+    const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
 
-  try {
-    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
-      allowedRequestOrigins: ['https://web.teagram.io'],
-      allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
-    });
-    await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
-      status: 200,
-      headers: {'access-control-allow-origin': '*'},
-      json: discovery
-    }));
-    await page.addInitScript(() => {
-      const key = '__main4811_document_count';
-      sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
-    });
-    await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+    try {
+      await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+        allowedRequestOrigins: ['https://web.teagram.io'],
+        allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+      });
+      await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+        status: 200,
+        headers: {'access-control-allow-origin': '*'},
+        json: discovery
+      }));
+      await page.addInitScript(() => {
+        const key = '__main4811_document_count';
+        sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
+      });
+      await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
-    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-    await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
-    await expect(page.getByRole('button', {name: 'Create account'})).toBeVisible();
-    await expect(page.getByRole('heading', {name: 'Choose your server'})).toHaveCount(0);
-    expect(await page.evaluate(() => location.hash)).toBe('');
-    expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
-  } finally {
-    await originFixture.close();
-  }
-});
+      await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
+      await expect(page.getByRole('button', {name: 'Create account'})).toBeVisible();
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toHaveCount(0);
+      expect(await page.evaluate(() => location.hash)).toBe('');
+      expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+    } finally {
+      await originFixture.close();
+    }
+  });
+}
 
 test('a later route cancels a deferred startup fragment link', async({page}, testInfo) => {
   test.setTimeout(180_000);

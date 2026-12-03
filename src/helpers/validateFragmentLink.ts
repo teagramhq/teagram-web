@@ -7,6 +7,19 @@ import {logger} from '@lib/logger';
 export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9_-])/.test(fragment);
 
 const log = logger('BOOT');
+const loadDecoder = () => import('@lib/fragmentLink');
+
+export async function isDefaultServerV1Invite(fragment: string) {
+  if(!/^#~R[Q-Za-f]/.test(fragment)) return false;
+
+  const {decodeV1InviteSecret, FragmentLinkError} = await loadDecoder().catch(loadDecoder);
+  try {
+    return !!decodeV1InviteSecret(fragment);
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
+  }
+}
 
 export async function validateStartupFragment(fragment: string, config: TeagramDeploymentConfig | undefined, pageHost: string) {
   // Type-5 invite parsing belongs to sign-up, so keep its decoder out of the cold bootstrap path.
@@ -41,7 +54,6 @@ export async function clearIfCurrent(fragment: string, validation: Promise<boole
 
 export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
-  const loadDecoder = () => import('@lib/fragmentLink');
   const {isDispatchableFragment} = await loadDecoder().catch(loadDecoder);
   return isDispatchableFragment(fragment, isDefaultServer);
 }

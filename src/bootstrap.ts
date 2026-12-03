@@ -902,12 +902,12 @@ function isDefaultServerChoice(choice: string) {
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
-  keepDefaultInviteInDocument = /^#~R[Q-Za-f]/.test(capturedFragment || '');
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   let rejectedStartupFragment = false;
   if(startupFragment) {
-    const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     rejectedStartupFragment = !await validation;
     await clearIfCurrent(startupFragment, validation);
