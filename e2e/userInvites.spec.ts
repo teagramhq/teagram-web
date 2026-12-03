@@ -613,8 +613,12 @@ test('a default-server v1 invite opens sign-up and sends only its secret through
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
-for(const priorServerChoice of ['none', 'custom'] as const) {
-  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection`, async({page}, testInfo) => {
+for(const {priorServerChoice, noWorker} of [
+  {priorServerChoice: 'none', noWorker: true},
+  {priorServerChoice: 'custom', noWorker: true},
+  {priorServerChoice: 'custom', noWorker: false}
+] as const) {
+  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
     const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
@@ -640,6 +644,21 @@ for(const priorServerChoice of ['none', 'custom'] as const) {
         headers: {'access-control-allow-origin': '*'},
         json: discovery
       }));
+      if(!noWorker) {
+        await page.addInitScript(() => {
+          const createObjectURL = URL.createObjectURL.bind(URL);
+          URL.createObjectURL = (object) => {
+            if(object instanceof Blob && object.type === 'application/javascript') {
+              void object.text().then((source) => {
+                if(source.includes('__TEAGRAM_ACTIVE_MTPROTO_TARGET__')) {
+                  sessionStorage.setItem('__main4811_mtproto_worker_source', source);
+                }
+              });
+            }
+            return createObjectURL(object);
+          };
+        });
+      }
       await page.addInitScript((savedServerChoice) => {
         const key = '__main4811_document_count';
         sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
@@ -648,17 +667,16 @@ for(const priorServerChoice of ['none', 'custom'] as const) {
           localStorage.setItem('teagram.active-server-id.v1', `custom-${'a'.repeat(64)}`);
         }
       }, priorServerChoice === 'custom' ? 'custom.example.test' : '');
-      await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+      await page.goto(`https://web.teagram.io/?${noWorker ? 'noWorker=1&' : ''}noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
-      await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 30_000});
       expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1')))
       .toBe(priorServerChoice === 'custom' ? 'custom.example.test' : null);
-      await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
-      await page.getByRole('textbox', {name: 'Server address'}).fill('web.teagram.io');
-      await page.getByRole('button', {name: 'Create account'}).click();
-      const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+      await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+      await page.getByRole('button', {name: 'Continue'}).click();
+      const confirmation = page.getByRole('heading', {name: 'Confirm this server'});
       await expect(confirmation).toBeVisible();
-      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+      await page.getByRole('button', {name: 'Confirm and use this server'}).click();
 
       const inviteField = page.locator('#auth-pages input[aria-label="Invite link or code"]');
       await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
@@ -666,6 +684,15 @@ for(const priorServerChoice of ['none', 'custom'] as const) {
       await expect(page).toHaveURL(/noServiceWorker=1$/);
       expect(await page.evaluate(() => location.hash)).toBe('');
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+      if(!noWorker) {
+        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')))
+        .toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
+        const workerSource = await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') || '');
+        const targetExpression = workerSource.match(/globalThis\.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON\.parse\(("(?:\\.|[^"])*")\)/);
+        expect(targetExpression).not.toBeNull();
+        const workerTarget = JSON.parse(JSON.parse(targetExpression![1]) as string);
+        expect(workerTarget).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
+      }
     } finally {
       await originFixture.close();
     }

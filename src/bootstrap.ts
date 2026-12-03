@@ -185,14 +185,15 @@ async function activateServer(
   rememberChoice: string,
   probeConnection = false,
   discovered?: DiscoveredServer,
-  autoGuest = false
+  autoGuest = false,
+  keepDefaultInviteInDocument = false
 ) {
   if(probeConnection && target.mode === 'private') {
     const connected = await probeWebSocket(target.endpoint);
     if(!connected) {
       const {card} = showPanel('Could not connect to this server');
       addError(card, websocketConnectionFailureMessage(host));
-      card.append(createButton('Back', () => showServerPicker(), true));
+      card.append(createButton('Back', () => showServerPicker(undefined, keepDefaultInviteInDocument), true));
       return;
     }
   }
@@ -210,8 +211,10 @@ async function activateServer(
 
   if(previousId !== id) {
     await unregisterServiceWorkers();
-    location.reload();
-    return;
+    if(!keepDefaultInviteInDocument || host !== DEFAULT_SERVER_HOST) {
+      location.reload();
+      return;
+    }
   }
 
   setActiveContext(id, host, target, discovered, autoGuest);
@@ -256,7 +259,7 @@ function probeWebSocket(endpoint: string, signal = new AbortController().signal)
   });
 }
 
-async function showServerPicker(initialError?: string) {
+async function showServerPicker(initialError?: string, keepDefaultInviteInDocument = false) {
   let savedChoice = '';
   try {
     savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
@@ -308,16 +311,16 @@ async function showServerPicker(initialError?: string) {
 
     const {server: discovered, pin, pinState, id} = profile;
     if(pinState === 'mismatch') {
-      showServerIdentityChanged(discovered, pin!, id);
+      showServerIdentityChanged(discovered, pin!, id, {keepDefaultInviteInDocument});
       return;
     }
 
     if(pinState === 'match') {
-      await activateServer(host, id, discovered.target, host, true, discovered);
+      await activateServer(host, id, discovered.target, host, true, discovered, false, keepDefaultInviteInDocument);
       return;
     }
 
-    showFirstUseConfirmation(discovered);
+    showFirstUseConfirmation(discovered, keepDefaultInviteInDocument);
   }
 }
 
@@ -692,7 +695,11 @@ function showServerIdentityChanged(
   discovered: DiscoveredServer,
   pin: NonNullable<ReturnType<typeof getServerPin>>,
   profileId: string,
-  {allowForget = true, allowChooseAnother = true}: {allowForget?: boolean, allowChooseAnother?: boolean} = {}
+  {
+    allowForget = true,
+    allowChooseAnother = true,
+    keepDefaultInviteInDocument = false
+  }: {allowForget?: boolean, allowChooseAnother?: boolean, keepDefaultInviteInDocument?: boolean} = {}
 ) {
   const mismatch = showPanel('Server identity changed', 'This server no longer matches the identity you pinned. Teagram will not connect with the changed key.');
   const hostLine = document.createElement('p');
@@ -714,7 +721,7 @@ function showServerIdentityChanged(
     mismatch.card.append(createButton('Choose another server', async() => {
       try {
         localStorage.removeItem(SERVER_CHOICE_KEY);
-        await showServerPicker();
+        await showServerPicker(undefined, keepDefaultInviteInDocument);
       } catch{
         addError(mismatch.card, 'Browser storage is unavailable');
       }
@@ -725,7 +732,11 @@ function showServerIdentityChanged(
       try {
         await unregisterServiceWorkers(profileId);
         await forgetServer(discovered.host, profileId);
-        location.reload();
+        if(keepDefaultInviteInDocument && discovered.host === DEFAULT_SERVER_HOST) {
+          await showServerPicker(undefined, true);
+        } else {
+          location.reload();
+        }
       } catch(error) {
         addError(mismatch.card, error instanceof Error ? error.message : 'Could not remove this server data');
       }
@@ -745,7 +756,7 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest);
 }
 
-function showFirstUseConfirmation(discovered: DiscoveredServer) {
+function showFirstUseConfirmation(discovered: DiscoveredServer, keepDefaultInviteInDocument = false) {
   const {card} = showPanel(
     'Confirm this server',
     'The operator of this server can read all non-secret chats. Continue only if you trust this operator.'
@@ -763,12 +774,21 @@ function showFirstUseConfirmation(discovered: DiscoveredServer) {
   card.append(createButton('Confirm and use this server', async() => {
     try {
       await writeServerPin(discovered);
-      await activateServer(discovered.host, getServerProfileId(discovered.host, discovered.id), discovered.target, discovered.host, true, discovered);
+      await activateServer(
+        discovered.host,
+        getServerProfileId(discovered.host, discovered.id),
+        discovered.target,
+        discovered.host,
+        true,
+        discovered,
+        false,
+        keepDefaultInviteInDocument
+      );
     } catch(error) {
       addError(card, error instanceof Error ? error.message : 'Could not save this server pin');
     }
   }));
-  card.append(createButton('Back', () => showServerPicker(), true));
+  card.append(createButton('Back', () => showServerPicker(undefined, keepDefaultInviteInDocument), true));
 }
 
 async function startSelectionApp(action: ServerSelectionAction) {
@@ -922,13 +942,14 @@ async function boot() {
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
 
+    if(rejectedStartupFragment && keepDefaultInviteInDocument &&
+      (!savedChoice || !isDefaultServerChoice(savedChoice))) {
+      await showServerPicker(undefined, true);
+      return;
+    }
+
     if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
-      if(keepDefaultInviteInDocument) {
-        const action = createServerSelectionAction({phase: 'selecting', host: ''}, undefined, keepDefaultInviteInDocument);
-        await startSelectionApp(action);
-      } else {
-        await showServerPicker();
-      }
+      await showServerPicker();
       return;
     }
 
