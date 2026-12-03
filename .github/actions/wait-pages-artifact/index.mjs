@@ -88,7 +88,12 @@ export async function listArtifactsFromRuntime({
     }
     const artifacts = data.artifacts ?? [];
     if(!Array.isArray(artifacts)) fail('Actions artifact service returned an invalid artifact list');
-    return artifacts;
+    return artifacts.map((artifact) => {
+      if(!artifact || typeof artifact !== 'object' || Array.isArray(artifact) || artifact.database_id === undefined) {
+        return artifact;
+      }
+      return {...artifact, databaseId: artifact.database_id};
+    });
   } catch(error) {
     if(error?.retryable === true || error?.name === 'AbortError' || error instanceof TypeError) throw error;
     if(error instanceof Error && error.message.startsWith('[pages-artifact]')) throw error;

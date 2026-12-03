@@ -56,7 +56,7 @@ test('retries the artifact service until the exact current-attempt artifact is v
       if(calls === 1) return response(200, {});
       if(calls === 2) return response(200, {artifacts: []});
       if(calls === 3) return response(503, {});
-      return response(200, {artifacts: [{name: ARTIFACT_NAME, databaseId: ARTIFACT_ID}]});
+      return response(200, {artifacts: [{name: ARTIFACT_NAME, database_id: ARTIFACT_ID}]});
     }
   });
 
