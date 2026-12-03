@@ -9,6 +9,9 @@ export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9
 const log = logger('BOOT');
 
 export async function validateStartupFragment(fragment: string, config: TeagramDeploymentConfig | undefined, pageHost: string) {
+  // Type-5 invite parsing belongs to sign-up, so keep its decoder out of the cold bootstrap path.
+  if(/^#~R[Q-Za-f]/.test(fragment)) return false;
+
   let isDefaultServer = true;
   if(config) {
     isDefaultServer = config.server === DEFAULT_SERVER_HOST;

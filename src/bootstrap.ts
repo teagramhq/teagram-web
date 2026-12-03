@@ -879,10 +879,13 @@ async function boot() {
   const capturedFragment = getCapturedPrivateUsernameInvite();
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  let rejectedStartupFragment = false;
   if(startupFragment) {
     const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    await clearIfCurrent(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
-    // Rejected links follow the same configured or unconfigured startup as an empty hash.
+    const validation = validateStartupFragment(startupFragment, config, pageHost);
+    rejectedStartupFragment = !await validation;
+    await clearIfCurrent(startupFragment, validation);
+    // Rejected fragments cannot select or auto-connect to a saved custom server.
   }
 
   if(config) {
@@ -891,6 +894,11 @@ async function boot() {
   }
 
   if(isServerSelectionOrigin(pageHost)) {
+    if(rejectedStartupFragment) {
+      await showServerPicker();
+      return;
+    }
+
     let savedChoice = '';
     let readyChoice = '';
     let changeChoice = '';
