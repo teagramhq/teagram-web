@@ -110,6 +110,16 @@ describe('v1 fragment link codec', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it('dispatches an explicit exact-default-host link only in the default profile', async() => {
+    const dispatch = vi.fn();
+    const fragment = encodeFragmentLink({type: 1, host: 'web.teagram.io', username: 'alice'});
+
+    expect(isDispatchableFragment(fragment, true)).toBe(true);
+    expect(isDispatchableFragment(fragment, false)).toBe(false);
+    await expect(dispatchDefaultServerFragmentLink(fragment, dispatch, true)).resolves.toBe(true);
+    expect(dispatch).toHaveBeenCalledWith({type: 1, host: 'web.teagram.io', username: 'alice'});
+  });
+
   it('does not dispatch a type-5 invite code, and reports it as not dispatchable', async() => {
     const dispatch = vi.fn();
     const invite = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});

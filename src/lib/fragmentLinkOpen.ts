@@ -4,7 +4,10 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
-import {dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
+import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {routeCrossServerFragment} from '@lib/crossServerFragment';
+import {clearCrossServerProfileFragment} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
@@ -65,6 +68,16 @@ export type FragmentRouteHost = {
 // waits for sign-in and for the dialog state, and a later route replaces it.
 export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean) {
   if(host.latestFragmentHash !== fragment) return;
+  try {
+    const link = decodeFragmentLink(fragment);
+    if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
+      void routeCrossServerFragment(fragment);
+      return;
+    }
+  } catch(error) {
+    log.error('fragment route decoding failed', error);
+    return;
+  }
   if(!rootScope.myId || !host.fragmentLinksStartupReady) {
     host.pendingStartupFragmentLink = fragment;
     return;
@@ -91,6 +104,7 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
     if(location.hash === fragment) {
       window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
       appNavigationController.overrideHash('');
+      clearCrossServerProfileFragment(fragment);
     }
   } catch(error) {
     log.error('opening fragment link failed', error);

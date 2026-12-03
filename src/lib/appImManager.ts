@@ -108,7 +108,7 @@ import liteMode, {LiteModeKey} from '@helpers/liteMode';
 import LottiePlayer from '@lib/lottie/lottiePlayer';
 import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
-import {getRuntimeServerId} from '@config/serverContext';
+import {getRuntimeServerId, isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} from '@config/serverContext';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
@@ -1908,7 +1908,8 @@ export class AppImManager extends EventListenerBase<{
 
     if(this.latestFragmentHash) {
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
-      const isDefaultServer = getRuntimeServerId() === 'default';
+      if(isCrossServerProfileFragmentPending(hash) && !isCrossServerProfileFragmentAllowed(hash)) return;
+      const isDefaultServer = getRuntimeServerId() === 'default' || isCrossServerProfileFragmentAllowed(hash);
       void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
         if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
         if(location.hash === hash) {

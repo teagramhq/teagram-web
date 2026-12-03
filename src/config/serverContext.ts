@@ -9,6 +9,56 @@ type RuntimeGlobal = typeof globalThis & {
 };
 
 const runtimeGlobal = globalThis as RuntimeGlobal;
+export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
+export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
+
+export function isCrossServerProfileSearch(search: string) {
+  return new URLSearchParams(search).get(CROSS_SERVER_PROFILE_QUERY_PARAM) === '1';
+}
+
+export function shouldUnregisterServiceWorkersForMode(noServiceWorker: boolean, crossServerProfile: boolean) {
+  return noServiceWorker && !crossServerProfile;
+}
+
+export type CrossServerProfileContext = {
+  host: string,
+  pendingFragment?: string,
+  ready?: boolean
+};
+
+export function readCrossServerProfileContext(storage: Pick<Storage, 'getItem'> = sessionStorage): CrossServerProfileContext | undefined {
+  try {
+    const stored = storage.getItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+    if(!stored) return;
+    const value: unknown = JSON.parse(stored);
+    if(!value || typeof value !== 'object' || Array.isArray(value)) return;
+    const record = value as Record<string, unknown>;
+    if(typeof record.host !== 'string' || record.pendingFragment !== undefined && typeof record.pendingFragment !== 'string') return;
+    return {
+      host: record.host,
+      ...(typeof record.pendingFragment === 'string' ? {pendingFragment: record.pendingFragment} : {}),
+      ...(record.ready === true ? {ready: true} : {})
+    };
+  } catch{
+    return;
+  }
+}
+
+export function isCrossServerProfileFragmentAllowed(fragment: string, storage: Pick<Storage, 'getItem'> = sessionStorage) {
+  const context = readCrossServerProfileContext(storage);
+  return context?.ready === true && context.pendingFragment === fragment;
+}
+
+export function isCrossServerProfileFragmentPending(fragment: string, storage: Pick<Storage, 'getItem'> = sessionStorage) {
+  return readCrossServerProfileContext(storage)?.pendingFragment === fragment;
+}
+
+export function clearCrossServerProfileFragment(fragment: string, storage: Pick<Storage, 'getItem' | 'setItem'> = sessionStorage) {
+  const context = readCrossServerProfileContext(storage);
+  if(!context || context.pendingFragment !== fragment) return false;
+  storage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: context.host, ...(context.ready ? {ready: true} : {})}));
+  return true;
+}
 
 export function getActiveServerId() {
   if(runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_ID__) return runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_ID__;

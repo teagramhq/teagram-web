@@ -14,6 +14,7 @@ import {
   getSavedServerTarget,
   getSavedServerChoice,
   getServerConnectSources,
+  getServerProfileId,
   getServerPinState,
   isServerSelectionOrigin,
   normalizeServerHost,
@@ -77,6 +78,17 @@ describe('custom server discovery', () => {
     ]);
   });
 
+  it('uses the default profile only for the exact default server host', () => {
+    const discoveredId = 'custom-' + 'a'.repeat(64);
+
+    expect(getServerProfileId('web.teagram.io', discoveredId)).toBe('default');
+    expect(getServerProfileId('WEB.teagram.io', discoveredId)).toBe(discoveredId);
+    expect(getServerProfileId('web.teagram.io.', discoveredId)).toBe(discoveredId);
+    expect(getServerProfileId('server.teagram.io', discoveredId)).toBe(discoveredId);
+    expect(getServerProfileId('web.teagram.io:443', discoveredId)).toBe(discoveredId);
+    expect(() => getServerProfileId('chat.example')).toThrow(/discovered server ID/);
+  });
+
   it('keeps the server field empty until a visitor saves a choice', () => {
     localStorage.removeItem(SERVER_CHOICE_KEY);
     expect(getSavedServerChoice()).toBeUndefined();
@@ -87,6 +99,18 @@ describe('custom server discovery', () => {
 
   it('normalizes hosts to lower-case ASCII and removes a trailing dot', () => {
     expect(normalizeServerHost('BÜCHER.Example.')).toBe('xn--bcher-kva.example');
+  });
+
+  it('keeps a valid discovery port as part of the server profile address', () => {
+    expect(normalizeServerHost('BÜCHER.Example.:08443')).toBe('xn--bcher-kva.example:8443');
+  });
+
+  it('gives a port-specific custom server its own profile identity', async() => {
+    const withoutPort = await validateDiscoveryDocument('demo.example', document);
+    const withPort = await validateDiscoveryDocument('demo.example:8443', document);
+
+    expect(withPort.host).toBe('demo.example:8443');
+    expect(withPort.id).not.toBe(withoutPort.id);
   });
 
   it('silently cleans a URL-like server address before validation', () => {

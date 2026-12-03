@@ -11,6 +11,7 @@ import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
 
 const SERVER_HOST = 'second-server.example.test';
+const CROSS_SERVER_HOST = 'cross-server.example.test';
 const CANCEL_SERVER_HOST = 'cancel-server.example.test';
 const APP_HOST = 'web.teagram.io';
 const DEFAULT_DISCOVERY_HOST = 'server.teagram.io';
@@ -326,7 +327,8 @@ async function setupGuestSignupFlow(options: {
   const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
     const url = new URL(route.request().url());
     if((url.hostname === APP_HOST && url.protocol === 'https:' && !url.port) ||
-      url.hostname === options.discoveryHost || url.hostname === SERVER_HOST) await route.continue();
+      url.hostname === options.discoveryHost || url.hostname === SERVER_HOST ||
+      url.hostname === CROSS_SERVER_HOST || url.hostname === CANCEL_SERVER_HOST) await route.continue();
     else await route.abort();
   });
   const edgeProxy = await startTeagramEdgeProxy({
@@ -335,12 +337,19 @@ async function setupGuestSignupFlow(options: {
     appProxyHosts: [APP_HOST],
     cspForAppResponse: (url) => url.pathname === '/',
     directoryPrefix: options.directoryPrefix,
-    hostnames: [...new Set([APP_HOST, options.discoveryHost, SERVER_HOST])],
+    hostnames: [...new Set([APP_HOST, options.discoveryHost, SERVER_HOST, CROSS_SERVER_HOST, CANCEL_SERVER_HOST])],
     onDiscovery: (host, url, response) => {
-      if(host !== options.discoveryHost) return false;
+      if(host !== options.discoveryHost && host !== CROSS_SERVER_HOST && host !== CANCEL_SERVER_HOST) return false;
       void fetch(`${options.serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
-        const body = await upstreamResponse.text();
-        response.writeHead(upstreamResponse.status, Object.fromEntries(upstreamResponse.headers.entries()));
+        let body = await upstreamResponse.text();
+        const headers = Object.fromEntries(upstreamResponse.headers.entries());
+        if(host === CROSS_SERVER_HOST || host === CANCEL_SERVER_HOST) {
+          const discovery = JSON.parse(body);
+          discovery.websocket.endpoint = `wss://${host}/apiws`;
+          body = JSON.stringify(discovery);
+          delete headers['content-length'];
+        }
+        response.writeHead(upstreamResponse.status, headers);
         response.end(body);
       }).catch(() => {
         response.writeHead(502);
@@ -2611,6 +2620,71 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     });
     expect(authorizationState).toMatchObject({type: 'account.authorizations'});
     expect((authorizationState as {count?: number}).count).toBeGreaterThan(0);
+
+    const sourceIdentity = await page.evaluate(() => ({
+      userId: String((window as any).rootScope.myId),
+      serverId: String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__),
+      serverChoice: localStorage.getItem('teagram.server-choice.v1')
+    }));
+    const crossServerRequests: string[] = [];
+    page.context().on('request', (request) => {
+      const url = new URL(request.url());
+      if(url.hostname === CROSS_SERVER_HOST || url.hostname === CANCEL_SERVER_HOST) {
+        crossServerRequests.push(url.href);
+      }
+    });
+    const hostedProfileFragment = await page.evaluate(async({host, username}) => {
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      return encodeFragmentLink({type: 1, host, username});
+    }, {host: CROSS_SERVER_HOST, username: targetUser.username});
+    const staleFragment = await page.evaluate(async({host, username}) => {
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      return encodeFragmentLink({type: 1, host, username});
+    }, {host: CANCEL_SERVER_HOST, username: targetUser.username});
+    await page.evaluate((fragment) => { location.hash = fragment; }, staleFragment);
+    const firstConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+    await expect(firstConfirmation.getByText(CANCEL_SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+    await page.evaluate((fragment) => {
+      const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+      const confirm = [...(dialog?.querySelectorAll('button') || [])]
+      .find((button) => button.textContent === 'Confirm and open');
+      if(!confirm) throw new Error('host confirmation button was not mounted');
+      location.hash = fragment;
+      confirm.click();
+    }, hostedProfileFragment);
+    const currentConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+    await expect(currentConfirmation.getByText(CROSS_SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+    expect(crossServerRequests).toEqual([]);
+
+    const targetServerPagePromise = page.context().waitForEvent('page');
+    await currentConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
+    const targetServerPage = await targetServerPagePromise;
+    const targetFirstUse = targetServerPage.getByRole('dialog', {name: 'Confirm this server'});
+    await expect(targetFirstUse.getByText(CROSS_SERVER_HOST, {exact: true})).toBeVisible({timeout: 60_000});
+    expect(crossServerRequests.some((request) => request.includes('/.well-known/teagramd/client'))).toBe(true);
+    await targetFirstUse.getByRole('button', {name: 'Confirm', exact: true}).click();
+    await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
+    await expect(targetServerPage.locator('#page-chats')).toHaveCount(0);
+    await expect.poll(() => targetServerPage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
+    .toMatch(/^custom-[0-9a-f]{64}$/);
+    await expect.poll(() => page.evaluate(() => String((window as any).rootScope.myId))).toBe(sourceIdentity.userId);
+    expect(await page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__))).toBe(sourceIdentity.serverId);
+    expect(await targetServerPage.evaluate(() => location.hash)).toMatch(/^#~/);
+    const targetProfileStorage = await targetServerPage.evaluate(() => {
+      const serverId = String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__);
+      return {
+        serverId,
+        profileAccount: localStorage.getItem(`teagram-${serverId}:account1`),
+        sourceAccount: localStorage.getItem('account1'),
+        serverChoice: localStorage.getItem('teagram.server-choice.v1')
+      };
+    });
+    expect(targetProfileStorage.profileAccount).toBeNull();
+    expect(targetProfileStorage.sourceAccount).not.toBeNull();
+    expect(targetProfileStorage.serverChoice).toBe(sourceIdentity.serverChoice);
+    await targetServerPage.close();
     expect(guestFlow.turnstileRequests).toEqual([]);
   } finally {
     try {

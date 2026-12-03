@@ -1,6 +1,12 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
 import {
+  CROSS_SERVER_PROFILE_CONTEXT_KEY,
+  CROSS_SERVER_PROFILE_QUERY_PARAM,
+  readCrossServerProfileContext
+} from '@config/serverContext';
+import type {CrossServerProfileContext} from '@config/serverContext';
+import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
   SERVER_CHOICE_KEY,
@@ -42,6 +48,13 @@ const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
+
+type CrossServerRouteContext = {targetWindow: Window, used: boolean};
+type CrossServerRouter = {route: (fragment: string) => Promise<boolean>, listen: (target?: Window) => () => void};
+let crossServerRouter: CrossServerRouter | undefined;
+let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
+
+runtime.__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__ = routeCrossServerFragmentFromBootstrap;
 
 function setActiveContext(id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer, autoGuest = false) {
   runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id;
@@ -255,6 +268,149 @@ function probeWebSocket(endpoint: string, signal = new AbortController().signal)
   });
 }
 
+function showCrossServerConfirmation(host: string, signal: AbortSignal, isCurrent: () => boolean) {
+  return new Promise<{
+    confirmed: boolean,
+    context?: CrossServerRouteContext,
+    dispose: () => void
+  }>((resolve) => {
+    let settled = false;
+    let context: CrossServerRouteContext | undefined;
+    const {shell, card} = showPanel(
+      'Open link on another server',
+      'This is a different server. Your current account stays signed in in this tab; signing in there is separate.'
+    );
+    const server = document.createElement('p');
+    server.textContent = host;
+    server.dir = 'ltr';
+    card.append(server);
+
+    const finish = (confirmed: boolean, targetWindow?: Window) => {
+      if(settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      if(targetWindow) context = {targetWindow, used: false};
+      shell.remove();
+      resolve({
+        confirmed,
+        ...(context ? {context} : {}),
+        dispose() {
+          shell.remove();
+          if(context && !context.used) context.targetWindow.close();
+        }
+      });
+    };
+    const onAbort = () => finish(false);
+
+    const confirmButton = createButton('Confirm and open', () => {
+      if(signal.aborted || !isCurrent()) {
+        finish(false);
+        return;
+      }
+      const targetWindow = window.open('about:blank', '_blank');
+      if(!targetWindow) {
+        addError(card, 'Allow pop-ups to open this server in a new tab.');
+        return;
+      }
+      finish(true, targetWindow);
+    });
+    card.append(confirmButton);
+    card.append(createButton('Cancel', () => finish(false), true));
+    confirmButton.focus();
+    signal.addEventListener('abort', onAbort, {once: true});
+    if(signal.aborted) onAbort();
+  });
+}
+
+function clearCrossServerSourceHash(fragment: string) {
+  if(location.hash !== fragment) return;
+  history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  if(document.querySelector('#page-chats, #auth-pages')) {
+    void import('@components/appNavigationController')
+    .then(({default: navigation}) => navigation.overrideHash(''))
+    .catch((error) => console.error('Could not clear the opened server link', error));
+  }
+}
+
+async function openCrossServerFragment(
+  link: import('@lib/fragmentLink').FragmentLink,
+  sourceFragment: string,
+  context: CrossServerRouteContext,
+  signal: AbortSignal
+) {
+  if(signal.aborted || !link.host) return;
+  const [{makeServerLocalFragment, writeCrossServerProfileContext}, {encodeFragmentLink}] = await Promise.all([
+    import('@lib/crossServerFragment'),
+    import('@lib/fragmentLink')
+  ]);
+  const localFragment = makeServerLocalFragment(link);
+  const targetUrl = new URL(location.href);
+  targetUrl.searchParams.delete('__tg_server');
+  targetUrl.searchParams.delete('__tg_target');
+  targetUrl.searchParams.set(CROSS_SERVER_PROFILE_QUERY_PARAM, '1');
+  targetUrl.hash = localFragment;
+  try {
+    context.targetWindow.sessionStorage.clear();
+    writeCrossServerProfileContext(context.targetWindow.sessionStorage, link.host, localFragment);
+    context.targetWindow.opener = null;
+    context.targetWindow.location.replace(targetUrl.href);
+    context.used = true;
+    clearCrossServerSourceHash(sourceFragment || encodeFragmentLink(link));
+  } catch{
+    throw new Error('The separate server tab could not be prepared. Check browser storage and pop-up settings.');
+  }
+}
+
+async function getCrossServerFragmentRouter() {
+  if(crossServerRouter) return crossServerRouter;
+  if(!crossServerRouterPromise) {
+    crossServerRouterPromise = (async() => {
+      const [{createCrossServerFragmentRouter}, {decodeFragmentLink, encodeFragmentLink, FragmentLinkError}] = await Promise.all([
+        import('@lib/crossServerFragmentRouter'),
+        import('@lib/fragmentLink')
+      ]);
+      const router = createCrossServerFragmentRouter({
+        defaultHost: DEFAULT_SERVER_HOST,
+        async decode(fragment) {
+          if(!/^#~(?!(?:[A-P]|[a-z0-9_-])|(?:R|Z)Q)/.test(fragment)) return;
+          try {
+            return decodeFragmentLink(fragment);
+          } catch(error) {
+            if(error instanceof FragmentLinkError) return;
+            throw error;
+          }
+        },
+        getHash: () => location.hash,
+        confirm: showCrossServerConfirmation,
+        resolveServer: async(host) => host,
+        open: async(link, host, context, signal) => {
+          if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');
+          await openCrossServerFragment(link, encodeFragmentLink(link), context, signal);
+        },
+        onCancel: clearCrossServerSourceHash,
+        onError: () => {
+          const {card} = showPanel('Could not open this server');
+          addError(card, 'The separate server tab could not be opened. Check browser storage and pop-up settings.');
+        }
+      });
+      router.listen(window);
+      crossServerRouter = router;
+      return router;
+    })();
+  }
+  try {
+    return await crossServerRouterPromise;
+  } catch(error) {
+    crossServerRouterPromise = undefined;
+    throw error;
+  }
+}
+
+async function routeCrossServerFragmentFromBootstrap(fragment: string) {
+  const router = await getCrossServerFragmentRouter();
+  return router.route(fragment);
+}
+
 async function showServerPicker(initialError?: string) {
   let savedChoice = '';
   try {
@@ -376,7 +532,11 @@ function selectionError(error: unknown) {
   return 'Teagram.Server.SaveFailed';
 }
 
-function createServerSelectionAction(initial: ServerSelectionState, initialActiveHost?: string): ServerSelectionAction {
+function createServerSelectionAction(
+  initial: ServerSelectionState,
+  initialActiveHost?: string,
+  onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
+): ServerSelectionAction {
   let current = initial;
   let sequence = 0;
   const activeHost = initialActiveHost;
@@ -417,7 +577,11 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
     location.reload();
   }
 
-  async function showFirstUseConfirmation(discovered: DiscoveredServer, target: HTMLElement | undefined) {
+  async function showFirstUseConfirmation(
+    discovered: DiscoveredServer,
+    target: HTMLElement | undefined,
+    isCurrent: () => boolean = () => true
+  ) {
     const extraContent = () => popupContent(
       createServerEndpointBlock('Advertised WSS endpoint', discovered.target.endpoint),
       fingerprintBlock('Teagram.Server.Fingerprint', discovered.spkiFingerprint),
@@ -436,18 +600,21 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
       extraContent,
       focusReturnTarget: target
     });
+    if(!isCurrent()) return false;
     try {
       await writeServerPin(discovered);
     } catch(error) {
       console.error('Could not safely pin server fingerprint', error);
       throw new Error(typeof navigator !== 'undefined' && !navigator.locks ? 'Teagram.Server.PinUnavailable' : 'Teagram.Server.SaveFailed');
     }
+    return true;
   }
 
   async function showIdentityConfirmation(
     discovered: DiscoveredServer,
     pin: NonNullable<ReturnType<typeof getServerPin>>,
-    isCurrent: () => boolean = () => true
+    signal: AbortSignal,
+    isCurrent: () => boolean = () => !signal.aborted
   ) {
     const extraContent = () => popupContent(
       createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
@@ -481,9 +648,10 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
         focusReturnTarget
       });
     } catch{
-      setFailure('Teagram.Server.KeyMismatch', discovered.host);
+      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
       return;
     }
+    if(signal.aborted || !isCurrent()) return;
 
     try {
       await SimpleConfirmationPopup.show({
@@ -499,21 +667,23 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
         focusReturnTarget
       });
     } catch{
-      setFailure('Teagram.Server.KeyMismatch', discovered.host);
+      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
       return;
     }
+    if(signal.aborted || !isCurrent()) return;
 
     const run = ++sequence;
     publish({phase: 'checking', host: discovered.host, changing: current.changing, locked: true});
     try {
       await unregisterServiceWorkers(profileId);
       await forgetServer(discovered.host, profileId);
+      if(signal.aborted || run !== sequence) return;
       blockedServer = undefined;
       blockedPin = undefined;
-      await selectHost(discovered.host, new AbortController().signal, run, false);
+      await selectHost(discovered.host, signal, run, false);
     } catch(error) {
       console.error('Could not delete saved server data', error);
-      if(run === sequence) setFailure('Teagram.Server.DeleteFailed', discovered.host);
+      if(!signal.aborted && run === sequence) setFailure('Teagram.Server.DeleteFailed', discovered.host);
     }
   }
 
@@ -589,7 +759,7 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
       blockedServer = discovered;
       blockedPin = pin;
       publish({phase: 'checking', host, changing, locked: true});
-      await showIdentityConfirmation(discovered, pin, () => isCurrentRun(run, signal));
+      await showIdentityConfirmation(discovered, pin, signal, () => isCurrentRun(run, signal));
       return;
     }
 
@@ -599,7 +769,8 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
         return;
       }
       try {
-        await showFirstUseConfirmation(discovered, focusReturnTarget);
+        const confirmed = await showFirstUseConfirmation(discovered, focusReturnTarget, () => isCurrentRun(run, signal));
+        if(!confirmed) return;
       } catch(error) {
         if(run !== sequence) return;
         if(error === undefined) {
@@ -625,7 +796,8 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
       setFailure('Teagram.Server.WebSocketFailed', host, true);
       return;
     }
-    await saveAndReload(host, signal, run, discovered);
+    if(onSelected) await onSelected(host, getServerProfileId(host, discovered.id), discovered, signal);
+    else await saveAndReload(host, signal, run, discovered);
   }
 
   const action: ServerSelectionAction = {
@@ -669,7 +841,7 @@ function createServerSelectionAction(initial: ServerSelectionState, initialActiv
     async continueBlocked() {
       if(blockedServer && blockedPin) {
         const run = sequence;
-        await showIdentityConfirmation(blockedServer, blockedPin, () => run === sequence);
+        await showIdentityConfirmation(blockedServer, blockedPin, new AbortController().signal, () => run === sequence);
       }
     }
   };
@@ -873,13 +1045,81 @@ async function connectSavedServer(savedChoice: string) {
   return true;
 }
 
+async function bootCrossServerProfile(context: CrossServerProfileContext) {
+  const {host} = context;
+  setServerSelectionPolicy();
+
+  if(context.ready) {
+    try {
+      const profile = await resolveServerProfile(host);
+      if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
+        setActiveContext(profile.id, host, profile.server.target, profile.server);
+        setConnectPolicy(host, profile.server.target, true);
+        setServerSelectionAction(createServerSelectionAction({phase: 'connected', host}, host));
+        await import('./index');
+        return;
+      }
+    } catch(error) {
+      console.error('Could not restore the linked server profile', error);
+    }
+  }
+
+  const action = createServerSelectionAction(
+    {phase: 'checking', host, locked: true},
+    undefined,
+    async(selectedHost, _id, _discovered, signal) => {
+      if(signal.aborted) return;
+      const savedContext = readCrossServerProfileContext();
+      const pendingFragment = savedContext?.host === selectedHost && savedContext.pendingFragment === location.hash ?
+        savedContext.pendingFragment : undefined;
+      try {
+        const {writeCrossServerProfileContext} = await import('@lib/crossServerFragment');
+        writeCrossServerProfileContext(sessionStorage, selectedHost, pendingFragment, true);
+      } catch(error) {
+        const {card} = showPanel('Could not prepare this server profile');
+        addError(card, error instanceof Error ? error.message : 'Browser storage is unavailable.');
+        return;
+      }
+      location.reload();
+    }
+  );
+  await startSelectionApp(action);
+  void action.select(host, new AbortController().signal);
+}
+
 async function boot() {
+  const rawCrossServerContext = readCrossServerProfileContext();
+  if(rawCrossServerContext) {
+    const {readCrossServerProfileContext: readValidatedCrossServerProfileContext} = await import('@lib/crossServerFragment');
+    const crossServerContext = readValidatedCrossServerProfileContext();
+    if(crossServerContext) {
+      await bootCrossServerProfile(crossServerContext);
+      return;
+    }
+    try {
+      sessionStorage.removeItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+    } catch{}
+  }
+
   const config = await fetchTeagramDeploymentConfig();
   const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
   if(startupFragment) {
     const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    await clearIfCurrent(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
+    const validation = validateStartupFragment(startupFragment, config, pageHost);
+    const valid = await validation;
+    await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
+    if(valid && location.hash === startupFragment) {
+      const {decodeFragmentLink, FragmentLinkError} = await import('@lib/fragmentLink');
+      try {
+        const link = decodeFragmentLink(startupFragment);
+        if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
+          await routeCrossServerFragmentFromBootstrap(startupFragment);
+        }
+      } catch(error) {
+        if(!(error instanceof FragmentLinkError)) throw error;
+      }
+    }
   }
 
   if(config) {
