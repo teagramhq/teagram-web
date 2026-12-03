@@ -922,8 +922,9 @@ async function boot() {
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
 
-    if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
-      await showServerPicker();
+    if(keepDefaultInviteInDocument && rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
+      const action = createServerSelectionAction({phase: 'selecting', host: ''}, undefined, keepDefaultInviteInDocument);
+      await startSelectionApp(action);
       return;
     }
 
