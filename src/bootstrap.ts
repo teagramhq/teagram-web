@@ -874,6 +874,14 @@ async function connectSavedServer(savedChoice: string) {
   return true;
 }
 
+function isDefaultServerChoice(choice: string) {
+  try {
+    return normalizeServerHost(choice) === DEFAULT_SERVER_HOST;
+  } catch{
+    return false;
+  }
+}
+
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
@@ -885,7 +893,7 @@ async function boot() {
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     rejectedStartupFragment = !await validation;
     await clearIfCurrent(startupFragment, validation);
-    // Rejected fragments cannot select or auto-connect to a saved custom server.
+    // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
   }
 
   if(config) {
@@ -894,11 +902,6 @@ async function boot() {
   }
 
   if(isServerSelectionOrigin(pageHost)) {
-    if(rejectedStartupFragment) {
-      await showServerPicker();
-      return;
-    }
-
     let savedChoice = '';
     let readyChoice = '';
     let changeChoice = '';
@@ -907,6 +910,11 @@ async function boot() {
       readyChoice = sessionStorage.getItem(SERVER_READY_KEY) || '';
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
+
+    if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
+      await showServerPicker();
+      return;
+    }
 
     if(savedChoice && readyChoice === savedChoice) {
       let host: string;
