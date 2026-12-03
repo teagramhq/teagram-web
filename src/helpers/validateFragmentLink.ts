@@ -4,7 +4,7 @@ import {logger} from '@lib/logger';
 
 // Keep this guard local to validation so startup does not import the opener's dependency graph.
 // Its behavior is pinned against loadFragmentLinks by the fragment-link vector tests.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[Y-Z]|[a-z0-9_-])|R[Q-Za-f])/.test(fragment);
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-])|(?:R|Z)Q)/.test(fragment);
 
 const log = logger('BOOT');
 
@@ -39,6 +39,15 @@ export async function clearIfCurrent(fragment: string, validation: Promise<boole
 export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
   const loadDecoder = () => import('@lib/fragmentLink');
-  const {isDispatchableFragment} = await loadDecoder().catch(loadDecoder);
+  const {decodeFragmentLink, FragmentLinkError, isDispatchableFragment} = await loadDecoder().catch(loadDecoder);
+  let link;
+  try {
+    link = decodeFragmentLink(fragment);
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
+  }
+  if(link.type === 5) return false;
+  if(link.host && link.host !== DEFAULT_SERVER_HOST) return true;
   return isDispatchableFragment(fragment, isDefaultServer);
 }

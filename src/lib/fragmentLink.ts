@@ -1,4 +1,4 @@
-import {normalizeServerHost} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
 
 const VERSION = 1;
 const DEFAULT_LINK_HOST = 'server.teagram.io';
@@ -263,12 +263,12 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
-// True for a valid code that names no host, opened on the default server. A type-5 invite code is a valid
-// code that this client does not open; it is treated like a rejected one.
+// True for a valid default-server code: it is hostless or names the exact default host.
+// A type-5 invite code is valid but this client rejects it.
 export function isDispatchableFragment(fragment: string, isDefaultServer: boolean) {
   try {
     const link = decodeFragmentLink(fragment);
-    return !link.host && link.type !== 5 && isDefaultServer;
+    return (!link.host || link.host === DEFAULT_SERVER_HOST) && link.type !== 5 && isDefaultServer;
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;
@@ -286,7 +286,7 @@ export async function dispatchDefaultServerFragmentLink(fragment: string, dispat
     throw error;
   }
 
-  if(link.host || link.type === 5 || !isDefaultServer) return true;
+  if((link.host && link.host !== DEFAULT_SERVER_HOST) || link.type === 5 || !isDefaultServer) return true;
   await dispatch(link);
   return true;
 }

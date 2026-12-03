@@ -9,7 +9,14 @@ type RuntimeGlobal = typeof globalThis & {
 };
 
 const runtimeGlobal = globalThis as RuntimeGlobal;
+// Same name as CROSS_SERVER_PROFILE_QUERY_PARAM in serverHost; importing it from there would split this module off the startup chunk.
+export function isCrossServerProfileSearch(search: string) {
+  return new URLSearchParams(search).get('__tg_cross_server_profile') === '1';
+}
 
+export function shouldUnregisterServiceWorkersForMode(noServiceWorker: boolean, crossServerProfile: boolean) {
+  return noServiceWorker && !crossServerProfile;
+}
 export function getActiveServerId() {
   if(runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_ID__) return runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_ID__;
   if(typeof Window === 'undefined' && typeof location !== 'undefined') {

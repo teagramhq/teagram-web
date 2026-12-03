@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   processPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
+  routeCrossServerFragment: vi.fn(),
+  clearCrossServerProfileFragment: vi.fn(),
   toastNew: vi.fn()
 }));
 
@@ -22,7 +24,7 @@ vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openFragmentHash, openFragmentLink} from '@/lib/fragmentLinkOpen';
+import {openFragmentHash, openFragmentLink, routeFragmentHash} from '@/lib/fragmentLinkOpen';
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -31,7 +33,35 @@ describe('open v1 fragment links', () => {
     mocks.processPrivatePostLink.mockReset().mockResolvedValue(undefined);
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
+    mocks.routeCrossServerFragment.mockReset().mockResolvedValue(false);
+    mocks.clearCrossServerProfileFragment.mockReset();
+    Object.assign(globalThis, {
+      __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__: mocks.routeCrossServerFragment,
+      __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__: mocks.clearCrossServerProfileFragment
+    });
     mocks.toastNew.mockReset();
+  });
+
+  it('reports a rejected hosted-fragment route through the load failure handler', async() => {
+    const fragment = encodeFragmentLink({type: 1, host: 'chat.example', username: 'alice'});
+    const failure = new Error('cross-server fragment chunk failed to load');
+    const rejectedRoute = Promise.reject(failure);
+    void rejectedRoute.catch(() => {});
+    const reportFailure = vi.fn();
+    mocks.routeCrossServerFragment.mockReturnValueOnce(rejectedRoute);
+
+    routeFragmentHash({latestFragmentHash: fragment, fragmentLinksStartupReady: true}, fragment, true, reportFailure);
+
+    await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
+  });
+
+  it('clears the linked profile pending fragment after opening it', async() => {
+    const fragment = encodeFragmentLink({type: 1, username: 'alice'});
+    window.history.replaceState({}, '', `/${fragment}`);
+
+    await openFragmentHash(fragment, true);
+
+    expect(mocks.clearCrossServerProfileFragment).toHaveBeenCalledWith(fragment);
   });
 
   it('keeps v1 invite joins on the confirmation path', async() => {

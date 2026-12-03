@@ -6,14 +6,22 @@ const mocks = vi.hoisted(() => ({
   bundleLoaded: vi.fn(),
   loaderLoaded: vi.fn(),
   decoderLoaded: vi.fn(),
+  decode: vi.fn((fragment: string) => {
+    if(fragment === '#~YQsL89lf9Nd0cL6ssQHDpNc') return {type: 1 as const, host: 'chat.example.org', username: 'alice'};
+    if(fragment.startsWith('#~RQ') || fragment.startsWith('#~ZQ')) return {type: 5 as const, secret: new Uint8Array(32)};
+    if(fragment === '#~QQHDpNc') return {type: 1 as const, username: 'alice'};
+    return {type: 1 as const, username: 'alice'};
+  }),
   decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
     fragment === '#~QQHDpNc' && isDefaultServer)
 }));
 
 vi.mock('@lib/fragmentLink', () => {
   mocks.decoderLoaded();
+  class FragmentLinkError extends Error {}
   return {
-    FragmentLinkError: class FragmentLinkError extends Error {},
+    FragmentLinkError,
+    decodeFragmentLink: mocks.decode,
     isDispatchableFragment: mocks.decoderChecked
   };
 });
@@ -42,6 +50,7 @@ describe('fragment opener loading', () => {
     mocks.bundleLoaded.mockClear();
     mocks.loaderLoaded.mockClear();
     mocks.decoderLoaded.mockClear();
+    mocks.decode.mockClear();
     mocks.decoderChecked.mockClear();
     vi.resetModules();
   });
@@ -50,7 +59,11 @@ describe('fragment opener loading', () => {
     expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
   });
 
-  it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+  it.each([
+    '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
+    '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
+    '#~A'
+  ])('rejects type-5 and wrong-version fragments before loading either chunk: %s', async(fragment) => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
 
@@ -83,10 +96,14 @@ describe('fragment opener loading', () => {
     expect(mocks.loaderLoaded).not.toHaveBeenCalled();
   });
 
-  it('does not load the opener for a hosted v1 fragment', async() => {
-    await expect(loadFragmentLinks('#~YQsL89lf9Nd0cL6ssQHDpNc', true)).resolves.toBeUndefined();
+  it('loads the opener bundle for a valid hosted non-invite fragment', async() => {
+    const fragment = '#~YQsL89lf9Nd0cL6ssQHDpNc';
 
-    expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+    await expect(loadFragmentLinks(fragment, true)).resolves.toHaveProperty('openFragmentHash');
+
+    expect(mocks.decode).toHaveBeenCalledWith(fragment);
+    expect(mocks.decoderChecked).not.toHaveBeenCalled();
+    expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
   });
 
   it('does not load the opener on a custom server', async() => {
@@ -99,11 +116,11 @@ describe('fragment opener loading', () => {
     const linkOpener = await loadFragmentLinks('#~QQHDpNc', true);
 
     expect(linkOpener).toHaveProperty('openFragmentHash');
-    expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
+    expect(mocks.decoderChecked).toHaveBeenCalledWith('#~QQHDpNc', true);
   });
 
   it('rejects a type-5 invite code before loading any chunk', async() => {
-    const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+    const invite = '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
     await expect(loadFragmentLinks(invite, true)).resolves.toBeUndefined();
     await expect(validateFragmentLink(invite, true)).resolves.toBe(false);

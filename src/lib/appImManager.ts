@@ -109,6 +109,7 @@ import LottiePlayer from '@lib/lottie/lottiePlayer';
 import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
+import {hasCrossServerProfileContext} from '@config/serverHost';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
@@ -1902,20 +1903,40 @@ export class AppImManager extends EventListenerBase<{
     toastNew({langPackKey: 'Error.AnError'});
   };
 
+  private loadFragmentRoute(hash: string, isDefaultServer: boolean) {
+    void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
+      if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer, this.reportFragmentLinkLoadFailure);
+      if(location.hash === hash) {
+        history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+        appNavigationController.overrideHash('');
+      }
+    }, this.reportFragmentLinkLoadFailure);
+  }
+
+  // A tab opened for a linked server holds its first link until that server's sign-in is ready.
+  private async routeCrossServerProfileFragment(hash: string) {
+    try {
+      const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
+      if(this.latestFragmentHash !== hash) return;
+      const allowed = isCrossServerProfileFragmentAllowed(hash);
+      if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
+      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed);
+    } catch(error) {
+      this.reportFragmentLinkLoadFailure(error);
+    }
+  }
+
   private onHashChangeUnsafe = (saveState?: boolean) => {
     const hash = location.hash;
     this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
 
     if(this.latestFragmentHash) {
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
-      const isDefaultServer = getRuntimeServerId() === 'default';
-      void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
-        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
-        if(location.hash === hash) {
-          history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-          appNavigationController.overrideHash('');
-        }
-      }, this.reportFragmentLinkLoadFailure);
+      if(hasCrossServerProfileContext()) {
+        void this.routeCrossServerProfileFragment(hash);
+        return;
+      }
+      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default');
       return;
     }
 

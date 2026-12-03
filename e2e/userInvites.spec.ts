@@ -152,8 +152,34 @@ async function expectRejectedFragmentAtStartup(
   expect(unexpectedRequests).toEqual([]);
 }
 
+test('cold startup asks before contacting a hosted profile server and clears the link on cancel', async({page}) => {
+  const host = 'chat.example.org';
+  const hostedProfile = '#~YQsL89lf9Nd0cL6ssQHDpNc';
+  const requestsToHost: string[] = [];
+  page.on('request', (request) => {
+    if(new URL(request.url()).hostname === host) requestsToHost.push(request.url());
+  });
+  page.on('websocket', (socket) => {
+    if(new URL(socket.url()).hostname === host) requestsToHost.push(socket.url());
+  });
+
+  await page.goto(`/${hostedProfile}`, {waitUntil: 'domcontentloaded'});
+
+  const confirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+  await expect(confirmation.getByText(host, {exact: true})).toBeVisible({timeout: 60_000});
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe(hostedProfile);
+  await expect(page.getByRole('textbox', {name: 'Server address'})).toHaveCount(0);
+  expect(requestsToHost).toEqual([]);
+
+  await confirmation.getByRole('button', {name: 'Cancel', exact: true}).click();
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  await expect(confirmation).toHaveCount(0);
+  expect(requestsToHost).toEqual([]);
+});
+
 for(const [kind, fragment] of [
-  ['hosted', '#~YQsL89lf9Nd0cL6ssQHDpNc'],
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
   ['wrong-version', '#~A']
 ] as const) {
   test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {

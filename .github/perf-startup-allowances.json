@@ -3,5 +3,10 @@
     "bytes": 2200,
     "reason": "v1 fragment links without invites: same-document navigation handling, startup fragment validation, the cold-start deferral hook and the async link builders stay on the chat-list path; the rest of the link code loads on demand. Sized to the measured need for MAIN-4542",
     "issue": "MAIN-4542"
+  },
+  {
+    "bytes": 3924,
+    "reason": "Cross-server v1 links: the server bootstrap keeps the hosted-link entry, the linked-profile context check and its hash-reset hook on the chat-list path; the confirmation screen, router and profile boot load on demand. Sized to the measured need for MAIN-4546",
+    "issue": "MAIN-4546"
   }
 ]

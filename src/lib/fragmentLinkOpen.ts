@@ -4,11 +4,16 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
-import {dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
+import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
 const log = logger('FragmentLinkOpen');
+type FragmentLinkRuntime = typeof globalThis & {
+  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>,
+  __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?: (fragment: string) => void
+};
 
 // Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
 async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
@@ -63,8 +68,24 @@ export type FragmentRouteHost = {
 
 // Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
 // waits for sign-in and for the dialog state, and a later route replaces it.
-export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean) {
+export function routeFragmentHash(
+  host: FragmentRouteHost,
+  fragment: string,
+  isDefaultServer: boolean,
+  reportFailure: (error: unknown) => void
+) {
   if(host.latestFragmentHash !== fragment) return;
+  try {
+    const link = decodeFragmentLink(fragment);
+    if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
+      const route = (globalThis as FragmentLinkRuntime).__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__;
+      void (route?.(fragment) || Promise.resolve(false)).catch(reportFailure);
+      return;
+    }
+  } catch(error) {
+    log.error('fragment route decoding failed', error);
+    return;
+  }
   if(!rootScope.myId || !host.fragmentLinksStartupReady) {
     host.pendingStartupFragmentLink = fragment;
     return;
@@ -91,6 +112,7 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
     if(location.hash === fragment) {
       window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
       appNavigationController.overrideHash('');
+      (globalThis as FragmentLinkRuntime).__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
     }
   } catch(error) {
     log.error('opening fragment link failed', error);
