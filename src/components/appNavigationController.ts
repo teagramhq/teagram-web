@@ -91,7 +91,7 @@ export class AppNavigationController {
     const fragment = new URL(event.destination.url).hash;
     log(event.navigationType, event.destination.sameDocument);
 
-    if(fragment.startsWith('#~') && event.navigationType === 'push' && event.destination.sameDocument) {
+    if(fragment[1] === '~' && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
           this.overrideHash(fragment);
@@ -185,13 +185,12 @@ export class AppNavigationController {
 
   private onHashChangeEvent = () => {
     const hash = window.location.hash;
-    if(USE_NAVIGATION_API && !hash.startsWith('#~')) return;
-    if(hash !== this.currentHash) this._onPopState(hash, 0);
+    if(hash !== this.currentHash && (!USE_NAVIGATION_API || hash[1] === '~')) this._onPopState(hash, 0);
   };
 
   private _onPopState(hash: string, id: number) {
     this.debug && this.log('popstate', id);
-    if(hash.startsWith('#~')) {
+    if(hash[1] === '~') {
       if(hash !== this.currentHash) {
         this.currentHash = hash;
         this.overriddenHash = '';
