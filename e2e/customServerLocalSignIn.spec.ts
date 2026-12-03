@@ -2681,8 +2681,13 @@ test('creates a guest on the default server and opens a v1 profile link', async(
         serverChoice: localStorage.getItem('teagram.server-choice.v1')
       };
     });
-    expect(targetProfileStorage.profileAccount).toBeNull();
     expect(targetProfileStorage.sourceAccount).not.toBeNull();
+    // The sign-in page may store its own unauthenticated key; it must have no user and never copy the source key.
+    const profileAccount = targetProfileStorage.profileAccount === null ? {} : JSON.parse(targetProfileStorage.profileAccount);
+    const sourceAccount = JSON.parse(targetProfileStorage.sourceAccount!);
+    expect(profileAccount.userId || '0').toBe('0');
+    expect(sourceAccount.dc2_auth_key).toBeTruthy();
+    expect(profileAccount.dc2_auth_key).not.toBe(sourceAccount.dc2_auth_key);
     expect(targetProfileStorage.serverChoice).toBe(sourceIdentity.serverChoice);
     await targetServerPage.close();
     expect(guestFlow.turnstileRequests).toEqual([]);
