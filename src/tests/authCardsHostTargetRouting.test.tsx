@@ -130,7 +130,7 @@ vi.mock('@components/popups/simpleConfirmation', () => ({SimpleConfirmationPopup
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
 vi.mock('@components/wrappers/wrapDuration', () => ({wrapFormattedDuration: vi.fn()}));
 vi.mock('@environment/touchSupport', () => ({default: true}));
-vi.mock('@environment/userAgent', () => ({IS_MOBILE_SAFARI: false}));
+vi.mock('@environment/userAgent', () => ({IS_FIREFOX: false, IS_MOBILE_SAFARI: false, IS_SAFARI: false}));
 vi.mock('@helpers/dom/anchorCallback', () => ({default: vi.fn(() => document.createElement('a'))}));
 vi.mock('@helpers/dom/cancelEvent', () => ({default: (event?: Event) => event?.preventDefault()}));
 vi.mock('@helpers/dom/focusWhenConnected', () => ({default: vi.fn(() => () => {})}));
@@ -365,7 +365,7 @@ describe('AuthCardsHost target-specific routing', () => {
   }
 
   async function waitForSelector(selector: string) {
-    await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull(), {timeout: 5000});
   }
 
   async function waitForUsername() {

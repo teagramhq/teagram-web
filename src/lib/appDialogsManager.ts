@@ -949,7 +949,7 @@ export class AppDialogsManager {
     this.xd = this.xds[this.filterId];
 
     appSidebarLeft.onCollapsedChange();
-    this.onStateLoaded(appState);
+    void this.onStateLoaded(appState).finally(() => appImManager.onFragmentLinksStartupReady());
   }
 
   private onRef(scrollableContext: ScrollableContextValue) {

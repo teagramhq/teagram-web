@@ -71,6 +71,133 @@ async function openInviteSettings(page: import('@playwright/test').Page) {
   return inviteRow;
 }
 
+async function expectRejectedFragmentAtStartup(
+  page: import('@playwright/test').Page,
+  testInfo: import('@playwright/test').TestInfo,
+  fragment: string,
+  configuredDefault = false,
+  allowSameOriginDecoder = false
+) {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const hmrOrigin = new URL(appOrigin);
+  hmrOrigin.protocol = hmrOrigin.protocol === 'https:' ? 'wss:' : 'ws:';
+  const unexpectedRequests: string[] = [];
+  const discoveryRequests: string[] = [];
+  const hashesAtDiscovery: string[] = [];
+  if(configuredDefault) {
+    await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
+    await page.route('https://server.teagram.io/.well-known/teagramd/client', async(route) => {
+      discoveryRequests.push(route.request().url());
+      hashesAtDiscovery.push(await page.evaluate(() => location.hash));
+      await route.fulfill({status: 404});
+    });
+  }
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    const defaultDiscovery = configuredDefault && url.origin === 'https://server.teagram.io' && url.pathname === '/.well-known/teagramd/client';
+    if((url.origin !== appOrigin && !defaultDiscovery) || (url.pathname === '/.well-known/teagramd/client' && !defaultDiscovery) ||
+      url.pathname === '/api' || url.pathname === '/apiws' || url.pathname.startsWith('/api/')) {
+      unexpectedRequests.push(url.href);
+    }
+    if(!allowSameOriginDecoder && (url.pathname === '/src/lib/fragmentLink.ts' || url.pathname === '/src/lib/fragmentLinks.ts')) {
+      unexpectedRequests.push(url.href);
+    }
+  });
+  page.on('websocket', (socket) => {
+    const url = new URL(socket.url());
+    if(url.origin !== hmrOrigin.origin || url.pathname !== '/' || !url.searchParams.has('token')) {
+      unexpectedRequests.push(url.href);
+    }
+  });
+
+  if(configuredDefault) {
+    await page.goto('/?startupTest=baseline', {waitUntil: 'commit'});
+    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    const baselineDiscovery = [...discoveryRequests];
+    expect(baselineDiscovery).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
+    expect(hashesAtDiscovery).toEqual(['']);
+    const baselineUnexpectedRequests = [...unexpectedRequests].sort();
+    unexpectedRequests.length = 0;
+    discoveryRequests.length = 0;
+    hashesAtDiscovery.length = 0;
+    await page.goto('about:blank');
+    await page.goto(`/?startupTest=rejected${fragment}`, {waitUntil: 'commit'});
+    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    expect(discoveryRequests).toEqual(baselineDiscovery);
+    expect(hashesAtDiscovery).toEqual(['']);
+    expect(unexpectedRequests.sort()).toEqual(baselineUnexpectedRequests);
+  } else {
+    const readStartupSurface = () => page.evaluate(() => ({
+      picker: document.querySelector('.server-picker h1')?.textContent || '',
+      auth: !!document.querySelector('#auth-pages'),
+      chats: getComputedStyle(document.querySelector('#page-chats')!).display !== 'none',
+      activeServerId: (window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''
+    }));
+    await page.goto('/?startupTest=baseline', {waitUntil: 'commit'});
+    await expect.poll(async() => {
+      const state = await readStartupSurface();
+      return state.auth || state.chats;
+    }, {timeout: 100_000}).toBeTruthy();
+    const baselineSurface = await readStartupSurface();
+    const baselineRequests = [...unexpectedRequests].sort();
+    unexpectedRequests.length = 0;
+
+    await page.goto('about:blank');
+    await page.goto(`/${fragment}`, {waitUntil: 'commit'});
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 60_000}).toBe('');
+    await expect.poll(readStartupSurface, {timeout: 100_000}).toEqual(baselineSurface);
+    expect(unexpectedRequests.sort()).toEqual(baselineRequests);
+  }
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  expect(unexpectedRequests).toEqual([]);
+}
+
+for(const [kind, fragment] of [
+  ['hosted', '#~YQsL89lf9Nd0cL6ssQHDpNc'],
+  ['wrong-version', '#~A']
+] as const) {
+  test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
+    test.setTimeout(120_000);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment);
+  });
+}
+
+test('configured startup allows only the same-origin decoder request for malformed supported-header fragments', async({page}, testInfo) => {
+  test.setTimeout(120_000);
+  await expectRejectedFragmentAtStartup(page, testInfo, '#~QQ', true, true);
+});
+
+for(const [kind, fragment] of [
+  ['malformed type-5 prefix', '#~RQ'],
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
+  ['wrong-version', '#~A']
+] as const) {
+  test(`configured startup uses the normal start for rejected ${kind} fragments`, async({page}, testInfo) => {
+    test.setTimeout(120_000);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true);
+  });
+}
+
+test('a rejected type-5 fragment clears before configured startup', async({page}) => {
+  const discoveryRequests: string[] = [];
+  let hashAtDiscovery: string | undefined;
+  const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
+  await page.route('https://server.teagram.io/.well-known/teagramd/client', async(route) => {
+    discoveryRequests.push(route.request().url());
+    hashAtDiscovery = await page.evaluate(() => location.hash);
+    await route.fulfill({status: 404});
+  });
+
+  await page.goto(`/${invite}`, {waitUntil: 'domcontentloaded'});
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
+  await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web');
+  expect(discoveryRequests).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
+  expect(hashAtDiscovery).toBe('');
+  expect(discoveryRequests.join('')).not.toContain(invite.slice(2));
+});
+
 test('an existing user can retry an invite after a failure and blocked session storage', async({page}, testInfo) => {
   const baseURL = new URL(testInfo.project.use.baseURL as string);
   const inviteSecret = 'c'.repeat(64);

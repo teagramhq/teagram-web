@@ -26,6 +26,8 @@ import PopupReactedList from '@components/popups/reactedList';
 import {ChatReactionsMenu, REACTION_CONTAINER_SIZE} from '@components/chat/reactionsMenu';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
+import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
+import {logger} from '@lib/logger';
 import {AppManagers} from '@lib/managers';
 import positionMenu, {MenuPositionPadding, positionFloatingMenu} from '@helpers/positionMenu';
 import {getAppWindow, getOverlayRoot} from '@helpers/appWindow';
@@ -187,6 +189,8 @@ export function getSponsoredMessageButtons(options: {
       isSponsored: true
     }]
 }
+
+const log = logger('ChatContextMenu');
 
 export default class ChatContextMenu {
   private buttons: ChatContextMenuButton[];
@@ -541,16 +545,18 @@ export default class ChatContextMenu {
 
 
     const prepareForLog = async() => {
-      const log = this.chat.bubbles.logsByBubble.get(bubble);
+      const adminLog = this.chat.bubbles.logsByBubble.get(bubble);
       try {
         const entry = await this.chat.bubbles.resolveAdminLog({
-          log,
+          log: adminLog,
           noJsx: true
         });
 
         this.selectedMessagesText = await runWithHotReloadGuard(entry.getCopyText);
         this.messageFromLog = entry.type === 'default' ? entry.message : undefined;
-      } catch{}
+      } catch(error) {
+        log.error('Could not prepare admin log copy text', error);
+      }
     };
 
     const openMenu = async() => {
@@ -1896,30 +1902,18 @@ export default class ChatContextMenu {
       return;
     }
 
-    let threadMessage: Message.message;
     const {peerId, mid} = this.message;
-    const threadId = this.chat.threadId;
-    if(this.chat.type === ChatType.Discussion) {
-      threadMessage = (await this.managers.appMessagesManager.getMessageByPeer(peerId, threadId)) as Message.message;
-    }
+    try {
+      const username = await this.managers.appPeersManager.getPeerUsername(peerId);
+      const url = await buildFragmentLinkURL(username ?
+        {type: 2, username, messageId: BigInt(getServerMessageId(mid))} :
+        {type: 3, channelId: BigInt(peerId.toChatId()), messageId: BigInt(getServerMessageId(mid))});
 
-    const isDiscussionFromChannel = !!(threadMessage?.fwd_from?.channel_post && threadMessage.fwd_from.saved_from_msg_id);
-    const username = await this.managers.appPeersManager.getPeerUsername(isDiscussionFromChannel ? threadMessage.fromId : peerId);
-    const msgId = getServerMessageId(mid);
-    let url = 'https://t.me/';
-    if(username) {
-      url += username;
-      if(isDiscussionFromChannel) url += `/${getServerMessageId(threadMessage.fwd_from.channel_post)}?comment=${msgId}`;
-      else if(threadId) url += `/${getServerMessageId(threadId)}/${msgId}`;
-      else url += '/' + msgId;
-    } else {
-      url += 'c/' + peerId.toChatId();
-      if(threadMessage) url += `/${msgId}?thread=${getServerMessageId(threadMessage.mid)}`;
-      else if(threadId) url += `/${getServerMessageId(threadId)}/${msgId}`;
-      else url += '/' + msgId;
+      return {url, isPrivate: !username};
+    } catch(error) {
+      log.error('Could not build message link', error);
+      toastNew({langPackKey: 'Error.AnError'});
     }
-
-    return {url, isPrivate: !username};
   }
 
   private async getSelectedMessagesText() {

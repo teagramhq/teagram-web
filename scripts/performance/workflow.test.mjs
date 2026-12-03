@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {test} from 'node:test';
 import {PERFORMANCE_MEASUREMENT_VERSION, PERFORMANCE_REPEATS, SCENARIOS} from './policy.mjs';
+import {readStartupBytesAllowance} from './startup-bytes-allowance.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/performance.yml', import.meta.url), 'utf8');
 const playwrightConfig = readFileSync(new URL('../../playwright.performance.config.ts', import.meta.url), 'utf8');
@@ -17,6 +18,7 @@ const performanceClientBuild = readFileSync(new URL('./build-client-bundles.sh',
 const performanceFrameTrace = readFileSync(new URL('../../e2e/performanceFrameTrace.ts', import.meta.url), 'utf8');
 const workerReplay = readFileSync(new URL('../../e2e/workerMessageReplay.spec.ts', import.meta.url), 'utf8');
 const chatPageSnapshotView = readFileSync(new URL('../../src/lib/chatPageSnapshotView.ts', import.meta.url), 'utf8');
+const startupBytesAllowance = readFileSync(new URL('./startup-bytes-allowance.mjs', import.meta.url), 'utf8');
 const stickerBaseCommit = readFileSync(new URL('../../.github/perf-sticker-base-commit', import.meta.url), 'utf8').trim();
 
 function firstStickerMeasurements() {
@@ -215,6 +217,7 @@ function runSummaryWithArtifacts({
         PERF_HISTORY_DIRECTORY: historyDirectory,
         PERF_BROWSER_OUTCOME: 'success',
         PERF_RECORDER_REPLAY_OUTCOME: 'success',
+        PERF_BASE_SHA: process.env.PERF_BASE_SHA || 'HEAD',
         GITHUB_EVENT_NAME: eventName,
         GITHUB_REF: eventName === 'push' ? 'refs/heads/master' : '',
         GITHUB_STEP_SUMMARY: ''
@@ -526,6 +529,76 @@ test('only pull requests build and require a base comparison', () => {
   assert.doesNotMatch(checkoutStep, /^\s+ref:/m, 'the checkout must use the event head');
   assert.match(workflow, /PERF_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}/);
   assert.match(workflow, /PERF_REQUIRE_BASE: \$\{\{ github\.event_name == 'pull_request' \}\}/);
+});
+
+test('the startup bytes allowance is read from the head file and the base commit only', () => {
+  const summary = readFileSync(new URL('./write-summary.mjs', import.meta.url), 'utf8');
+  assert.match(workflow, /id: summary[\s\S]*?PERF_BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \}\}[\s\S]*?run: node scripts\/performance\/write-summary\.mjs/);
+  assert.match(summary, /baseSha: process\.env\.PERF_BASE_SHA/);
+  assert.match(summary, /gitPath: startupAllowancePath/);
+  assert.match(startupBytesAllowance, /grantedStartupBytesAllowance\(headEntries, baseEntries\)/);
+  assert.match(summary, /startupBytesAllowance: readStartupBytesAllowance\(\)/);
+  assert.match(startupBytesAllowance, /git', \['ls-tree', '-z', baseSha, '--', gitPath\]/);
+  assert.match(startupBytesAllowance, /if\(!entries\.length\) return \[\]/);
+});
+
+test('only a verified missing base allowance file is treated as empty', () => {
+  const allowancePath = '.github/perf-startup-allowances.json';
+  const headEntries = JSON.stringify([{issue: 'MAIN-4542', bytes: 1400, reason: 'Reviewed invite flow startup cost'}]);
+  const failures = [];
+  const gitCalls = [];
+  const allowance = readStartupBytesAllowance({
+    reportRequiresBase: true,
+    baseSha: 'base-sha',
+    filePath: '/head/perf-startup-allowances.json',
+    gitPath: allowancePath,
+    readFileSync: () => headEntries,
+    execFileSync: (_command, args) => {
+      gitCalls.push(args);
+      assert.deepEqual(args, ['ls-tree', '-z', 'base-sha', '--', allowancePath]);
+      return '';
+    }
+  }, failures);
+
+  assert.equal(allowance, 1400);
+  assert.deepEqual(failures, []);
+  assert.deepEqual(gitCalls, [['ls-tree', '-z', 'base-sha', '--', allowancePath]]);
+});
+
+test('malformed or unreadable base allowance data grants no allowance and blocks the summary', () => {
+  const allowancePath = '.github/perf-startup-allowances.json';
+  const headEntries = JSON.stringify([{issue: 'MAIN-4542', bytes: 1400, reason: 'Reviewed invite flow startup cost'}]);
+  const treeEntry = `100644 blob deadbeef\t${allowancePath}\0`;
+  const failures = [];
+  let baseContents = '{malformed';
+  const allowance = readStartupBytesAllowance({
+    reportRequiresBase: true,
+    baseSha: 'base-sha',
+    filePath: '/head/perf-startup-allowances.json',
+    gitPath: allowancePath,
+    readFileSync: () => headEntries,
+    execFileSync: (_command, args) => args[0] === 'ls-tree' ? treeEntry : baseContents
+  }, failures);
+
+  assert.equal(allowance, 0);
+  assert.match(failures.join('\n'), /base startup allowance JSON is invalid/);
+
+  failures.length = 0;
+  baseContents = undefined;
+  const unreadableAllowance = readStartupBytesAllowance({
+    reportRequiresBase: true,
+    baseSha: 'base-sha',
+    filePath: '/head/perf-startup-allowances.json',
+    gitPath: allowancePath,
+    readFileSync: () => headEntries,
+    execFileSync: (_command, args) => {
+      if(args[0] === 'ls-tree') return treeEntry;
+      throw new Error('base file read failed');
+    }
+  }, failures);
+
+  assert.equal(unreadableAllowance, 0);
+  assert.match(failures.join('\n'), /base file read failed/);
 });
 
 test('same-head retries re-upload each attempt evidence as downloadable artifacts', () => {
@@ -1174,6 +1247,7 @@ test('summary reports nine paired samples and keeps extra diagnostic samples out
           PERF_RECORDER_REPLAY_PATH: recorderReplayPath,
           PERF_HISTORY_DIRECTORY: historyDirectory,
           PERF_BROWSER_OUTCOME: 'success',
+          PERF_BASE_SHA: process.env.PERF_BASE_SHA || 'HEAD',
           GITHUB_EVENT_NAME: eventName,
           GITHUB_REF: eventName === 'push' ? 'refs/heads/master' : '',
           GITHUB_RUN_ID: 'zz-run',

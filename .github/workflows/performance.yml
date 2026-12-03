@@ -352,6 +352,7 @@ jobs:
         env:
           PERF_BROWSER_OUTCOME: ${{ steps.browser.outcome || 'not-run' }}
           PERF_RECORDER_REPLAY_OUTCOME: ${{ steps.recorder_replay.outcome || 'not-run' }}
+          PERF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF: ${{ github.ref }}
           GITHUB_RUN_ID: ${{ github.run_id }}

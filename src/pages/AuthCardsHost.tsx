@@ -108,6 +108,8 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
     // linger until the host is disposed ~1s later.
     hostEl.classList.add(styles.leaving);
     await bootstrapIm();
+    // A window event, not an import of the chat manager: a dynamic import of it from here would split the startup chunk.
+    window.dispatchEvent(new Event('teagram-authorization-ready'));
   }
 
   /* ---------- theme toggle (mirrors sidebarLeft "Dark mode" menu item) ---------- */

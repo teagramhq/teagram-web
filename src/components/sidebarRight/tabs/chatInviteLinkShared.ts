@@ -6,8 +6,10 @@ import lottieLoader from '@lib/lottie/lottieLoader';
 import rootScope from '@lib/rootScope';
 import hasRights from '@lib/appManagers/utils/chats/hasRights';
 import apiManagerProxy from '@lib/apiManagerProxy';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import AppSelectPeers from '@components/appSelectPeers';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
+import {toastNew} from '@components/toast';
 
 export type ChatInvite = ExportedChatInvite.chatInviteExported;
 
@@ -35,6 +37,7 @@ export function isActiveInvite(invite: ChatInvite) {
 
 export class ChatInviteLink extends InviteLink {
   public subtitle: HTMLElement;
+  private usernameBuildId = 0;
 
   constructor(public options: ConstructorParameters<typeof InviteLink>[0] & {
     actions: ChatInviteActions,
@@ -51,10 +54,17 @@ export class ChatInviteLink extends InviteLink {
     }
   }
 
-  public setChatInvite(chatInvite: ChatInvite | string) {
+  public async setChatInvite(chatInvite: ChatInvite | string) {
+    const buildId = ++this.usernameBuildId;
     const isUsername = typeof(chatInvite) === 'string';
-    const username = typeof(chatInvite) === 'string' ? chatInvite : undefined;
-    this.setUrl(isUsername ? 't.me/' + username : chatInvite.link);
+    if(typeof(chatInvite) === 'string') {
+      this.clearUrl();
+      const url = await buildFragmentLinkURLOrReport(() => ({type: 1, username: chatInvite}), () => toastNew({langPackKey: 'Error.AnError'}));
+      if(buildId !== this.usernameBuildId) return;
+      if(url) this.setUrl(url);
+    } else {
+      this.setUrl(chatInvite.link);
+    }
 
     if(this.subtitle) {
       if(!isUsername && chatInvite?.usage) {

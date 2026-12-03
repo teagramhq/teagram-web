@@ -2,9 +2,9 @@ import {SHORT_NAME_PATTERN} from '@helpers/stickerPackCommon';
 import {logger} from '@lib/logger';
 
 let stickerSetLinkPrefix: string | undefined;
-const stickerSetLinkLogger = logger('StickerSetLink');
+export const stickerSetLinkLogger = logger('StickerSetLink');
 
-function parseStickerSetLinkPrefix(prefix: string) {
+export function parseStickerSetLinkPrefix(prefix: string) {
   try {
     const url = new URL(prefix);
     if(
@@ -57,20 +57,6 @@ export function handleStickerSetShareLinkClick(
   } else if(masked) {
     onMasked();
   }
-}
-
-export function createStickerSetShareLink(prefix: string, shortName: string, isEmoji: boolean) {
-  if(!SHORT_NAME_PATTERN.test(shortName)) throw new Error('Invalid sticker set short name');
-
-  const base = parseStickerSetLinkPrefix(prefix);
-  if(!base) {
-    stickerSetLinkLogger.error('Rejected invalid sticker set link prefix', prefix);
-    throw new Error('Invalid sticker set link prefix');
-  }
-
-  const basePath = base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`;
-  base.pathname = `${basePath}${isEmoji ? 'addemoji' : 'addstickers'}/${shortName}`;
-  return base.toString();
 }
 
 export function parseStickerSetShareLink(value: string, prefix?: string): {shortName: string, isEmoji: boolean} | undefined {

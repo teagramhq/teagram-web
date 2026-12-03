@@ -13,6 +13,8 @@ import {resolveAdminRightFlagI18n} from '@components/sidebarRight/tabs/adminRece
 import {participantRightsMap} from '@components/sidebarRight/tabs/adminRecentActions/participantRightsMap';
 import {diffFlags} from '@components/sidebarRight/tabs/adminRecentActions/utils';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
+import reportFragmentLinkError from '@components/chat/bubbleParts/adminLogsResolver/reportFragmentLinkError';
 
 
 type ApiManagerProxyType = typeof apiManagerProxy;
@@ -163,6 +165,33 @@ export async function createMultiLineCopyText(
   const dateText = getDateTextForCopy(timestamp);
   const peerTitle = await getPeerTitle({peerId, plainText: true});
   const lines = buildLines(peerTitle, dateText);
+  return {text: lines.join('\n')};
+}
+
+export async function createUsernameChangeCopyText(
+  timestamp: number,
+  peerId: PeerId,
+  formatText: (peerTitle: string) => string,
+  newUsername: string | undefined,
+  previousUsername: string | undefined,
+  formatPreviousLabel: () => string
+): Promise<CopyTextResult> {
+  const {getPeerTitle} = useHotReloadGuard();
+  const dateText = getDateTextForCopy(timestamp);
+  const peerTitle = await getPeerTitle({peerId, plainText: true});
+  let didReportError = false;
+  const reportError = () => {
+    if(didReportError) return;
+    didReportError = true;
+    reportFragmentLinkError();
+  };
+  const [newLink, previousLink] = await Promise.all([
+    newUsername ? buildFragmentLinkURLOrReport(() => ({type: 1, username: newUsername}), reportError) : undefined,
+    previousUsername ? buildFragmentLinkURLOrReport(() => ({type: 1, username: previousUsername}), reportError) : undefined
+  ]);
+  const lines = [`${formatText(peerTitle)} [${dateText}]`];
+  if(newLink) lines.push(newLink);
+  if(previousLink) lines.push(`${formatPreviousLabel()}: ${previousLink}`);
   return {text: lines.join('\n')};
 }
 

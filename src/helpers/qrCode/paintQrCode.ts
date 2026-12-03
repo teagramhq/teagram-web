@@ -1,5 +1,7 @@
 import pause from '@helpers/schedulers/pause';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import textToSvgURL from '@helpers/textToSvgURL';
+
 
 /**
  * Builds a Teagram-branded QR canvas for `data` using the supplied palette.
@@ -114,5 +116,8 @@ export async function paintQrCode(options: PaintQrOptions) {
  * place for the link shape.
  */
 export function buildTelegramUserQrUrl(username: string) {
-  return `https://t.me/${username}`;
+  return buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => {
+    // Loaded on the failure path only: a static import would put app navigation on this module's path.
+    void import('@components/toast').then(({toastNew}) => toastNew({langPackKey: 'Error.AnError'}));
+  });
 }

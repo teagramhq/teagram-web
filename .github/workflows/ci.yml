@@ -230,7 +230,8 @@ jobs:
               "$RUNNER_TEMP/teagramd" admin create-user --username "$TEAGRAM_CUSTOM_SERVER_TEST_USER"
           printf 'stage=seed_disposable_user result=success\n'
           printf 'stage=start_server result=started\n'
-          nohup "$RUNNER_TEMP/teagramd" > "$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
+          # The serial auth smoke shares one local client IP, so give the disposable fixture room for the full run.
+          TG_RATE_LIMIT_SEND_CODE_IP=20 nohup "$RUNNER_TEMP/teagramd" > "$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
           echo "$!" > "$TEAGRAMD_PID_FILE"
           printf 'stage=start_server result=success\n'
           printf 'stage=wait_for_readiness result=started\n'
@@ -257,7 +258,7 @@ jobs:
         env:
           PLAYWRIGHT_TRACING_NO_WEBSOCKET_FRAMES: '1'
           TWEB_PRIVATE_AUTH_OUTPUT_DIR: ${{ runner.temp }}/custom-server-playwright-results/guest-signup
-        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --grep 'creates a guest on the real custom server'
+        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --grep 'creates a guest on the real custom server without Turnstile and restores it after reload|creates a guest on the default server and opens a v1 profile link'
 
       - name: Restart the local Teagram server with registration closed
         id: custom-server-fixture
@@ -281,7 +282,7 @@ jobs:
             echo "local Teagram server did not stop"
             exit 1
           fi
-          env -u TG_TURNSTILE_TEST_MODE -u TG_ADVERTISE_DEMO_GUEST_SIGN_UP TG_REGISTRATION=closed nohup "$RUNNER_TEMP/teagramd" >>"$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
+          env -u TG_TURNSTILE_TEST_MODE -u TG_ADVERTISE_DEMO_GUEST_SIGN_UP TG_RATE_LIMIT_SEND_CODE_IP=20 TG_REGISTRATION=closed nohup "$RUNNER_TEMP/teagramd" >>"$TEAGRAMD_LOG_FILE" 2>&1 < /dev/null &
           echo "$!" > "$TEAGRAMD_PID_FILE"
           ready=0
           for _ in $(seq 1 60); do
@@ -304,7 +305,7 @@ jobs:
           PLAYWRIGHT_TRACING_NO_WEBSOCKET_FRAMES: '1'
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/custom-server-playwright-report.json
           TWEB_PRIVATE_AUTH_OUTPUT_DIR: ${{ runner.temp }}/custom-server-playwright-results/sign-in
-        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --reporter=list,json --grep-invert 'creates a guest on the real custom server'
+        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --reporter=list,json --grep-invert 'creates a guest on the real custom server without Turnstile and restores it after reload|creates a guest on the default server and opens a v1 profile link'
 
       - name: Stop the local Teagram server
         if: always()

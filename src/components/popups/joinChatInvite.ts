@@ -101,7 +101,8 @@ export async function wrapChatInviteAvatar(chatInvite: ChatInvite.chatInvite, mi
 export default class PopupJoinChatInvite extends PopupPeer {
   constructor(
     private hash: string,
-    private chatInvite: ChatInvite.chatInvite
+    private chatInvite: ChatInvite.chatInvite,
+    private confirmOnly?: boolean
   ) {
     super('popup-join-chat-invite', {
       closable: true,
@@ -110,7 +111,7 @@ export default class PopupJoinChatInvite extends PopupPeer {
       buttons: addCancelButton([{
         langKey: getJoinLangKey(chatInvite),
         callback: () => {
-          PopupJoinChatInvite.import(hash, chatInvite.title);
+          PopupJoinChatInvite.import(hash, chatInvite.title, confirmOnly);
         }
       }]),
       description: true
@@ -126,10 +127,15 @@ export default class PopupJoinChatInvite extends PopupPeer {
     appImManager.open({peerId});
   }
 
-  public static import(hash: string, chatTitle?: string) {
+  public static import(hash: string, chatTitle?: string, confirmOnly?: boolean) {
     rootScope.managers.appChatInvitesManager.importChatInvite(hash)
     .then((result) => {
       if(typeof(result) === 'object') {
+        if(confirmOnly) {
+          if(result.peerId) void appImManager.open({peerId: result.peerId});
+          return;
+        }
+
         void appImManager.openJoinChatWebView(result, chatTitle);
         return;
       }

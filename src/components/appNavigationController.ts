@@ -56,6 +56,7 @@ export class AppNavigationController {
     this.modificationBusy = false;
 
     history.scrollRestoration = 'manual';
+    window.addEventListener('hashchange', this.onHashChangeEvent);
 
     if(USE_NAVIGATION_API) {
       // * push init state
@@ -87,8 +88,20 @@ export class AppNavigationController {
   private onNavigate = (event: NavigationEvent) => {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
-    // debugger;
-    log(event, navigation.currentEntry);
+    const fragment = new URL(event.destination.url).hash;
+    log(event.navigationType, event.destination.sameDocument);
+
+    if(fragment[1] === '~' && event.navigationType === 'push' && event.destination.sameDocument) {
+      event.intercept({
+        handler: () => {
+          this.overrideHash(fragment);
+          this.onHashChange?.();
+        },
+        focusReset: 'manual',
+        scroll: 'manual'
+      });
+      return;
+    }
 
     const fixHashIfNeeded = () => {
       const destinationHash = new URL(event.destination.url).hash;
@@ -97,14 +110,12 @@ export class AppNavigationController {
         destinationHash !== this.currentHash
       ) {
         this.modifyHistoryFromEvent(() => { // * fix hash
-          log('will fix hash', destinationHash, this.currentHash);
           this.replaceState();
         });
       }
     };
 
     if(event.destination.index > navigation.currentEntry.index) {
-      log('ignoring forward navigation');
       cancelEvent(event);
       event.intercept();
       fixHashIfNeeded();
@@ -112,7 +123,6 @@ export class AppNavigationController {
     }
 
     if(event.navigationType === this.ignoreNextNavigations[0]) {
-      log('ignoring event', event.navigationType);
       this.ignoreNextNavigations.shift();
       fixHashIfNeeded();
       return;
@@ -126,9 +136,7 @@ export class AppNavigationController {
       event.destination.getState() === this.id
     ) {
       event.intercept({
-        handler: () => {
-          log('push-like intercepted');
-        },
+        handler: () => {},
         focusReset: 'manual', // * prevent losing focus
         scroll: 'manual'
       });
@@ -175,10 +183,21 @@ export class AppNavigationController {
     this._onPopState(window.location.hash, e.state);
   };
 
+  private onHashChangeEvent = () => {
+    const hash = window.location.hash;
+    if(hash !== this.currentHash && (!USE_NAVIGATION_API || hash[1] === '~')) this._onPopState(hash, 0);
+  };
+
   private _onPopState(hash: string, id: number) {
-    this.debug && this.log('popstate', this.isPossibleSwipe, hash, id);
+    this.debug && this.log('popstate', id);
+    if(hash[1] === '~' && hash !== this.currentHash) {
+      this.currentHash = hash;
+      this.overriddenHash = '';
+      this.onHashChange?.();
+      return;
+    }
+
     if(hash !== this.currentHash) {
-      this.debug && this.log.warn(`hash changed, new=${hash}, current=${this.currentHash}, overridden=${this.overriddenHash}`);
       // fix for returning to wrong hash (e.g. chat -> archive -> chat -> 3x back)
       if((USE_NAVIGATION_API || id === this.id) && this.overriddenHash && this.overriddenHash !== hash) {
         this.overrideHash(this.overriddenHash, true);

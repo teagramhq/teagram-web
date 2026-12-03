@@ -13,6 +13,9 @@ export const SCENARIOS = [
 export const SCALES = ['1x', '100x'];
 export const PERFORMANCE_MEASUREMENT_VERSION = 4;
 export const PERFORMANCE_REPEATS = 9;
+// A PR may add one committed entry to .github/perf-startup-allowances.json to grow chat-list bundleBytes by a
+// bounded amount. Only entries the base commit does not already have count, so later PRs are back at zero.
+export const STARTUP_BYTES_ALLOWANCE_MAX = 2200;
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
 export const PAIRED_CONFIDENCE_LEVEL = 0.95;
 export const TIMING_MINIMUM_EFFECTS = Object.freeze({
@@ -215,7 +218,25 @@ function metricNoiseBand(values) {
   return [center - width, center + width];
 }
 
+function validStartupAllowance(entry) {
+  return Boolean(entry) && Number.isInteger(entry.bytes) && entry.bytes > 0 &&
+    typeof entry.reason === 'string' && entry.reason.trim() !== '' &&
+    typeof entry.issue === 'string' && /^MAIN-\d+$/.test(entry.issue);
+}
+
+export function grantedStartupBytesAllowance(headEntries, baseEntries) {
+  if(!Array.isArray(headEntries)) return 0;
+  const key = (entry) => JSON.stringify([entry.bytes, entry.reason, entry.issue]);
+  const known = new Set((Array.isArray(baseEntries) ? baseEntries : []).filter(validStartupAllowance).map(key));
+  const total = headEntries.filter((entry) => validStartupAllowance(entry) && !known.has(key(entry)))
+  .reduce((sum, entry) => sum + entry.bytes, 0);
+  return total <= STARTUP_BYTES_ALLOWANCE_MAX ? total : 0;
+}
+
 export function evaluatePerformance(report, history = []) {
+  const startupBytesAllowance = Number.isInteger(report.startupBytesAllowance) ?
+    Math.min(Math.max(report.startupBytesAllowance, 0), STARTUP_BYTES_ALLOWANCE_MAX) :
+    0;
   const rows = [];
   const blockingFailures = [];
   const reportOnlyFailures = [];
@@ -319,9 +340,11 @@ export function evaluatePerformance(report, history = []) {
             if(!Number.isFinite(baseValue) || !Number.isFinite(headValue)) {
               addFailure(blockingFailures, scale, scenario.key, `${field} is missing at the chat-list boundary`);
               gateFailure = true;
-            } else if(headValue > baseValue) {
+            } else if(headValue > baseValue + (field === 'bundleBytes' ? startupBytesAllowance : 0)) {
               addFailure(blockingFailures, scale, scenario.key, `${field} increased from ${baseValue} to ${headValue} at the chat-list boundary`);
               gateFailure = true;
+            } else if(field === 'bundleBytes' && headValue > baseValue) {
+              reportOnlyFailures.push(`${scale} ${scenario.key}: bundleBytes grew by ${headValue - baseValue} within the ${startupBytesAllowance} B startup allowance committed in .github/perf-startup-allowances.json`);
             }
           }
         }

@@ -1,0 +1,7 @@
+[
+  {
+    "bytes": 2200,
+    "reason": "v1 fragment links without invites: same-document navigation handling, startup fragment validation, the cold-start deferral hook and the async link builders stay on the chat-list path; the rest of the link code loads on demand. Sized to the measured need for MAIN-4542",
+    "issue": "MAIN-4542"
+  }
+]

@@ -115,6 +115,8 @@ import type {
   CommunityPeerLinkRequestsState
 } from '@appManagers/appCommunitiesManager';
 
+const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
+
 const commonEventNames = new Set<keyof BroadcastEvents>([
   'language_change',
   'settings_updated',
@@ -750,10 +752,12 @@ class ApiManagerProxy extends MTProtoMessagePort {
     migrateTo?: ActiveAccountNumber
   ) {
     let url = new URL(location.href);
+    // A link opened while signed out must survive this reload; an invite secret never does.
+    const keptFragment = url.hash.startsWith('#~') && !isV1InviteFragmentCode(url.hash) ? url.hash : '';
 
     const currentAccount = getCurrentAccount();
     if(!accountNumber) {
-      url.hash = '';
+      url.hash = keptFragment;
       url.search = '';
     } else if(currentAccount > accountNumber) {
       const newAccountNumber = currentAccount - 1;
@@ -761,7 +765,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     } else if(currentAccount === accountNumber) {
       if(migrateTo) url = createAppURLForAccount(migrateTo);
       else {
-        url.hash = '';
+        url.hash = keptFragment;
         url.search = '';
       }
     }

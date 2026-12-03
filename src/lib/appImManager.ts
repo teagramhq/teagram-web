@@ -108,6 +108,8 @@ import liteMode, {LiteModeKey} from '@helpers/liteMode';
 import LottiePlayer from '@lib/lottie/lottiePlayer';
 import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
+import {getRuntimeServerId} from '@config/serverContext';
+import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -266,6 +268,10 @@ export class AppImManager extends EventListenerBase<{
 
   public setPeerPromise: Promise<void> = null;
 
+  public fragmentLinksStartupReady = false;
+  public pendingStartupFragmentLink: string;
+  public latestFragmentHash: string;
+
   private tabId: APP_TABS;
 
   public chats: Chat[] = [];
@@ -370,6 +376,7 @@ export class AppImManager extends EventListenerBase<{
     this.chatsSelectTab(this.chat);
 
     appNavigationController.onHashChange = this.onHashChange;
+    window.addEventListener('teagram-authorization-ready', () => this.resumeFragmentLink());
     // window.addEventListener('hashchange', this.onHashChange);
 
     this.setSettings();
@@ -1890,8 +1897,28 @@ export class AppImManager extends EventListenerBase<{
     }
   };
 
+  private reportFragmentLinkLoadFailure = (error: unknown) => {
+    this.log.error('fragment route loading failed', error);
+    toastNew({langPackKey: 'Error.AnError'});
+  };
+
   private onHashChangeUnsafe = (saveState?: boolean) => {
     const hash = location.hash;
+    this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
+
+    if(this.latestFragmentHash) {
+      // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
+      const isDefaultServer = getRuntimeServerId() === 'default';
+      void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
+        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
+        if(location.hash === hash) {
+          history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+          appNavigationController.overrideHash('');
+        }
+      }, this.reportFragmentLinkLoadFailure);
+      return;
+    }
+
     if(!saveState) {
       if(!USE_NAVIGATION_API) {
         appNavigationController.replaceState();
@@ -1994,6 +2021,19 @@ export class AppImManager extends EventListenerBase<{
     // appNavigationController.replaceState();
     // location.hash = '';
   };
+
+  public onFragmentLinksStartupReady() {
+    this.fragmentLinksStartupReady = true;
+    this.resumeFragmentLink();
+  }
+
+  private resumeFragmentLink() {
+    if(this.pendingStartupFragmentLink) void handleFragmentLinkLoad(
+      loadFragmentLinks(),
+      (fragmentLinks) => fragmentLinks.resumePendingFragment(this, () => this.onHashChange(true)),
+      this.reportFragmentLinkLoadFailure
+    );
+  }
 
   public onSponsoredBoxClick = (message: Message.message) => {
     const sponsoredMessage = message.sponsoredMessage;

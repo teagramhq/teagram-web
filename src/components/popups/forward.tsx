@@ -6,6 +6,7 @@ import {toastNew} from '@components/toast';
 import showPickUserPopup from '@components/popups/pickUser';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
@@ -166,17 +167,17 @@ export default async function showForwardPopup(
   });
 
   const handleCopyLink = async() => {
-    const fromPeerIdStr = Object.keys(peerIdMids)[0];
-    const fromPeerId = fromPeerIdStr.toPeerId();
-    const mid = peerIdMids[fromPeerIdStr as any as number][0];
-    const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
-    const msgId = getServerMessageId(mid);
-    let url = 'https://t.me/';
-    if(username) {
-      url += username + '/' + msgId;
-    } else {
-      url += 'c/' + fromPeerId.toChatId() + '/' + msgId;
-    }
+    const url = await buildFragmentLinkURLOrReport(async() => {
+      const fromPeerIdStr = Object.keys(peerIdMids)[0];
+      const fromPeerId = fromPeerIdStr.toPeerId();
+      const mid = peerIdMids[fromPeerIdStr as any as number][0];
+      const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
+      const msgId = getServerMessageId(mid);
+      return username ?
+        {type: 2, username, messageId: BigInt(msgId)} :
+        {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)};
+    }, () => toastNew({langPackKey: 'Error.AnError'}));
+    if(!url) return;
 
     copyTextToClipboard(url);
     toastNew({langPackKey: 'LinkCopied'});

@@ -9,7 +9,8 @@ import {i18n} from '@lib/langPack';
 import type {AppManagers} from '@lib/managers';
 import showStickersPopup from '@components/popups/stickers';
 import {getStickerSetInputByShortName} from '@lib/appManagers/utils/stickers/getStickerSetInput';
-import {createStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
+import {setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {readStickerPackZip, StickerPackType, validateStickerPackFiles, StickerPackRejectedFile} from '@helpers/stickerPackImport';
 import {SHORT_NAME_PATTERN} from '@helpers/stickerPackCommon';
 import type {StickerPackZipError} from '@helpers/stickerPackImportZip';
@@ -304,7 +305,8 @@ const StickerPackImportPopup = () => {
 
       const {me_url_prefix: prefix} = await managers.apiManager.getConfig();
       if(!setStickerSetLinkPrefix(prefix)) throw new Error('Invalid sticker set link prefix');
-      createStickerSetShareLink(prefix, shortName().trim(), type() === 'emoji');
+      const {createStickerSetShareLink} = await loadFragmentLinks();
+      await createStickerSetShareLink(prefix, shortName().trim(), type() === 'emoji');
 
       const files = validation().files;
       const finalName = shortName().trim();
