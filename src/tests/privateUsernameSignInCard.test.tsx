@@ -644,6 +644,24 @@ describe('private username sign-in card', () => {
     expect(mocks.reauthenticateGuest).not.toHaveBeenCalled();
   });
 
+  it('keeps a restored linked server read-only', () => {
+    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {
+      phase: 'connected',
+      host: 'cross-server.example',
+      locked: true
+    }));
+
+    mount();
+
+    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
+    expect(serverInput.readOnly).toBe(true);
+    expect(document.querySelector('button[aria-label="Change server"]')).toBeNull();
+
+    serverInput.click();
+
+    expect(serverInput.readOnly).toBe(true);
+  });
+
   it('opens account creation after the first server is confirmed', async() => {
     sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
     sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, USERNAME);

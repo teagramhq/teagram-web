@@ -1,4 +1,4 @@
-import {normalizeServerHost} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
 
 const VERSION = 1;
 const DEFAULT_LINK_HOST = 'server.teagram.io';
@@ -266,10 +266,12 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
-// True for a valid code that names no host, opened on the default server.
+// True for a valid default-server code: it is hostless or names the exact default host.
+// Type-5 invite codes are validated and routed through the invite flow.
 export function isDispatchableFragment(fragment: string, isDefaultServer: boolean) {
   try {
-    return !decodeFragmentLink(fragment).host && isDefaultServer;
+    const link = decodeFragmentLink(fragment);
+    return (!link.host || link.host === DEFAULT_SERVER_HOST) && link.type !== 5 && isDefaultServer;
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;
@@ -287,7 +289,7 @@ export async function dispatchDefaultServerFragmentLink(fragment: string, dispat
     throw error;
   }
 
-  if(link.host || !isDefaultServer) return true;
+  if((link.host && link.host !== DEFAULT_SERVER_HOST) || !isDefaultServer) return true;
   await dispatch(link);
   return true;
 }

@@ -6,15 +6,24 @@ const mocks = vi.hoisted(() => ({
   bundleLoaded: vi.fn(),
   loaderLoaded: vi.fn(),
   decoderLoaded: vi.fn(),
-  decodedSecret: vi.fn((fragment: string) => fragment === '#~QQHDpNc' ? 'a'.repeat(64) : undefined),
+  decodedSecret: vi.fn((fragment: string) => fragment === '#~QQHDpNc' || fragment.startsWith('#~RQ') ? 'a'.repeat(64) : undefined),
+  decode: vi.fn((fragment: string) => {
+    if(fragment === '#~YQsL89lf9Nd0cL6ssQHDpNc') return {type: 1 as const, host: 'chat.example.org', username: 'alice'};
+    if(fragment.startsWith('#~RQ')) return {type: 5 as const, secret: new Uint8Array(32)};
+    if(fragment.startsWith('#~ZQ')) return {type: 5 as const, host: 'chat.example.org', secret: new Uint8Array(32)};
+    if(fragment === '#~QQHDpNc') return {type: 1 as const, username: 'alice'};
+    return {type: 1 as const, username: 'alice'};
+  }),
   decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
     fragment === '#~QQHDpNc' && isDefaultServer)
 }));
 
 vi.mock('@lib/fragmentLink', () => {
   mocks.decoderLoaded();
+  class FragmentLinkError extends Error {}
   return {
-    FragmentLinkError: class FragmentLinkError extends Error {},
+    FragmentLinkError,
+    decodeFragmentLink: mocks.decode,
     isDispatchableFragment: mocks.decoderChecked,
     decodeV1InviteSecret: mocks.decodedSecret
   };
@@ -46,6 +55,7 @@ describe('fragment opener loading', () => {
     mocks.loaderLoaded.mockClear();
     mocks.decoderLoaded.mockClear();
     mocks.decodedSecret.mockClear();
+    mocks.decode.mockClear();
     mocks.decoderChecked.mockClear();
     vi.resetModules();
   });
@@ -54,7 +64,10 @@ describe('fragment opener loading', () => {
     expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
   });
 
-  it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+  it.each([
+    '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
+    '#~A'
+  ])('rejects hosted type-5 and wrong-version fragments before loading either chunk: %s', async(fragment) => {
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
 
@@ -65,6 +78,7 @@ describe('fragment opener loading', () => {
 
       expect(mocks.decoderLoaded).not.toHaveBeenCalled();
       expect(mocks.decodedSecret).not.toHaveBeenCalled();
+      expect(mocks.decode).not.toHaveBeenCalled();
       expect(mocks.decoderChecked).not.toHaveBeenCalled();
       expect(mocks.loaderLoaded).not.toHaveBeenCalled();
       expect(mocks.bundleLoaded).not.toHaveBeenCalled();
@@ -89,10 +103,14 @@ describe('fragment opener loading', () => {
     expect(mocks.loaderLoaded).not.toHaveBeenCalled();
   });
 
-  it('does not load the opener for a hosted v1 fragment', async() => {
-    await expect(loadFragmentLinks('#~YQsL89lf9Nd0cL6ssQHDpNc', true)).resolves.toBeUndefined();
+  it('loads the opener bundle for a valid hosted non-invite fragment', async() => {
+    const fragment = '#~YQsL89lf9Nd0cL6ssQHDpNc';
 
-    expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+    await expect(loadFragmentLinks(fragment, true)).resolves.toHaveProperty('openFragmentHash');
+
+    expect(mocks.decode).toHaveBeenCalledWith(fragment);
+    expect(mocks.decoderChecked).not.toHaveBeenCalled();
+    expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
   });
 
   it('does not load the opener on a custom server', async() => {
@@ -105,7 +123,7 @@ describe('fragment opener loading', () => {
     const linkOpener = await loadFragmentLinks('#~QQHDpNc', true);
 
     expect(linkOpener).toHaveProperty('openFragmentHash');
-    expect(mocks.bundleLoaded).toHaveBeenCalledOnce();
+    expect(mocks.decoderChecked).toHaveBeenCalledWith('#~QQHDpNc', true);
   });
 
   it('decodes an invite secret without loading the chat opener', async() => {
@@ -113,6 +131,15 @@ describe('fragment opener loading', () => {
 
     expect(mocks.decodedSecret).toHaveBeenCalledOnce();
     expect(mocks.bundleLoaded).not.toHaveBeenCalled();
+  });
+
+  it('loads the signed-in invite dispatcher for a default-server v1 invite', async() => {
+    const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+
+    await expect(loadFragmentLinks(invite, true)).resolves.toHaveProperty('openFragmentHash');
+
+    expect(mocks.decode).toHaveBeenCalledWith(invite);
+    expect(mocks.decoderChecked).not.toHaveBeenCalled();
   });
 
   it('handles a failed link load through the supplied error reporter', async() => {

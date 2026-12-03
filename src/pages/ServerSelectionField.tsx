@@ -116,7 +116,7 @@ export default function ServerSelectionField(props: {
   input.addEventListener('input', handleInput);
   input.addEventListener('keydown', onKeyDown);
   input.addEventListener('click', () => {
-    if(connected() && !changing() && !props.readOnly) action.change();
+    if(connected() && !changing() && !isLocked()) action.change();
   });
   const onCancelChange = () => {
     abortController?.abort();
@@ -138,7 +138,7 @@ export default function ServerSelectionField(props: {
     <div class={styles.serverSelection}>
       <div class={connected() ? styles.serverSelectionReadOnly : styles.serverSelectionHostRow}>
         {field.container}
-        <Show when={connected() && !props.readOnly}>
+        <Show when={connected() && !isLocked()}>
           <button
             class={styles.serverSelectionChange}
             type="button"

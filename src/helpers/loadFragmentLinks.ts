@@ -3,8 +3,9 @@ const load = () => import('@helpers/loadFragmentLinksImpl');
 
 type FragmentLinksModule = typeof import('@lib/fragmentLinks');
 
-// Match the startup preflight. Signed-out sign-up parses invites separately; signed-in invite routing uses the dispatcher.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9_-])/.test(fragment);
+// Reject wrong versions and hosted type-5 headers before the decoder chunk can load.
+// Default-server type-5 invites are captured and dispatched by the invite flow.
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-])|ZQ)/.test(fragment);
 
 export function loadFragmentLinks(): Promise<FragmentLinksModule>;
 export function loadFragmentLinks(fragment: string, isDefaultServer: boolean): Promise<FragmentLinksModule | undefined>;

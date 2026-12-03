@@ -1,5 +1,7 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
+import {CROSS_SERVER_PROFILE_CONTEXT_KEY, hasCrossServerProfileContext} from '@config/serverHost';
+import type {CrossServerProfileContext} from '@lib/crossServerFragment';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -44,6 +46,12 @@ let keepDefaultInviteInDocument = false;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
+
+type CrossServerRouter = {route: (fragment: string) => Promise<boolean>, listen: (target?: Window) => () => void};
+let crossServerRouter: CrossServerRouter | undefined;
+let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
+
+runtime.__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__ = routeCrossServerFragmentFromBootstrap;
 
 function setActiveContext(id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer, autoGuest = false) {
   runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id;
@@ -124,7 +132,9 @@ function showPanel(title: string, description?: string) {
   const card = document.createElement('section');
   card.className = 'server-picker__card';
   const heading = document.createElement('h1');
+  heading.id = 'server-picker-title';
   heading.textContent = title;
+  shell.setAttribute('aria-labelledby', heading.id);
   card.append(heading);
   if(description) {
     const body = document.createElement('p');
@@ -259,6 +269,27 @@ function probeWebSocket(endpoint: string, signal = new AbortController().signal)
   });
 }
 
+async function getCrossServerFragmentRouter() {
+  if(crossServerRouter) return crossServerRouter;
+  if(!crossServerRouterPromise) {
+    crossServerRouterPromise = import('@lib/crossServerFragmentBoot').then(({createBootCrossServerRouter}) => {
+      crossServerRouter = createBootCrossServerRouter(DEFAULT_SERVER_HOST, {showPanel, createButton, addError});
+      return crossServerRouter;
+    });
+  }
+  try {
+    return await crossServerRouterPromise;
+  } catch(error) {
+    crossServerRouterPromise = undefined;
+    throw error;
+  }
+}
+
+async function routeCrossServerFragmentFromBootstrap(fragment: string) {
+  const router = await getCrossServerFragmentRouter();
+  return router.route(fragment);
+}
+
 async function showServerPicker(initialError?: string) {
   let savedChoice = '';
   try {
@@ -383,7 +414,8 @@ function selectionError(error: unknown) {
 function createServerSelectionAction(
   initial: ServerSelectionState,
   initialActiveHost?: string,
-  keepDefaultInviteInDocument = false
+  keepDefaultInviteInDocument = false,
+  onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
 ): ServerSelectionAction {
   let current = initial;
   let sequence = 0;
@@ -425,7 +457,11 @@ function createServerSelectionAction(
     location.reload();
   }
 
-  async function showFirstUseConfirmation(discovered: DiscoveredServer, target: HTMLElement | undefined) {
+  async function showFirstUseConfirmation(
+    discovered: DiscoveredServer,
+    target: HTMLElement | undefined,
+    isCurrent: () => boolean = () => true
+  ) {
     const extraContent = () => popupContent(
       createServerEndpointBlock('Advertised WSS endpoint', discovered.target.endpoint),
       fingerprintBlock('Teagram.Server.Fingerprint', discovered.spkiFingerprint),
@@ -444,18 +480,21 @@ function createServerSelectionAction(
       extraContent,
       focusReturnTarget: target
     });
+    if(!isCurrent()) return false;
     try {
       await writeServerPin(discovered);
     } catch(error) {
       console.error('Could not safely pin server fingerprint', error);
       throw new Error(typeof navigator !== 'undefined' && !navigator.locks ? 'Teagram.Server.PinUnavailable' : 'Teagram.Server.SaveFailed');
     }
+    return true;
   }
 
   async function showIdentityConfirmation(
     discovered: DiscoveredServer,
     pin: NonNullable<ReturnType<typeof getServerPin>>,
-    isCurrent: () => boolean = () => true
+    signal: AbortSignal,
+    isCurrent: () => boolean = () => !signal.aborted
   ) {
     const extraContent = () => popupContent(
       createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
@@ -489,9 +528,10 @@ function createServerSelectionAction(
         focusReturnTarget
       });
     } catch{
-      setFailure('Teagram.Server.KeyMismatch', discovered.host);
+      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
       return;
     }
+    if(signal.aborted || !isCurrent()) return;
 
     try {
       await SimpleConfirmationPopup.show({
@@ -507,21 +547,23 @@ function createServerSelectionAction(
         focusReturnTarget
       });
     } catch{
-      setFailure('Teagram.Server.KeyMismatch', discovered.host);
+      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
       return;
     }
+    if(signal.aborted || !isCurrent()) return;
 
     const run = ++sequence;
     publish({phase: 'checking', host: discovered.host, changing: current.changing, locked: true});
     try {
       await unregisterServiceWorkers(profileId);
       await forgetServer(discovered.host, profileId);
+      if(signal.aborted || run !== sequence) return;
       blockedServer = undefined;
       blockedPin = undefined;
-      await selectHost(discovered.host, new AbortController().signal, run, false);
+      await selectHost(discovered.host, signal, run, false);
     } catch(error) {
       console.error('Could not delete saved server data', error);
-      if(run === sequence) setFailure('Teagram.Server.DeleteFailed', discovered.host);
+      if(!signal.aborted && run === sequence) setFailure('Teagram.Server.DeleteFailed', discovered.host);
     }
   }
 
@@ -603,7 +645,7 @@ function createServerSelectionAction(
       blockedServer = discovered;
       blockedPin = pin;
       publish({phase: 'checking', host, changing, locked: true});
-      await showIdentityConfirmation(discovered, pin, () => isCurrentRun(run, signal));
+      await showIdentityConfirmation(discovered, pin, signal, () => isCurrentRun(run, signal));
       return;
     }
 
@@ -613,7 +655,8 @@ function createServerSelectionAction(
         return;
       }
       try {
-        await showFirstUseConfirmation(discovered, focusReturnTarget);
+        const confirmed = await showFirstUseConfirmation(discovered, focusReturnTarget, () => isCurrentRun(run, signal));
+        if(!confirmed) return;
       } catch(error) {
         if(run !== sequence) return;
         if(error === undefined) {
@@ -639,7 +682,8 @@ function createServerSelectionAction(
       setFailure('Teagram.Server.WebSocketFailed', host, true);
       return;
     }
-    await saveAndReload(host, signal, run, discovered);
+    if(onSelected) await onSelected(host, getServerProfileId(host, discovered.id), discovered, signal);
+    else await saveAndReload(host, signal, run, discovered);
   }
 
   const action: ServerSelectionAction = {
@@ -683,7 +727,7 @@ function createServerSelectionAction(
     async continueBlocked() {
       if(blockedServer && blockedPin) {
         const run = sequence;
-        await showIdentityConfirmation(blockedServer, blockedPin, () => run === sequence);
+        await showIdentityConfirmation(blockedServer, blockedPin, new AbortController().signal, () => run === sequence);
       }
     }
   };
@@ -899,7 +943,54 @@ function isDefaultServerChoice(choice: string) {
   }
 }
 
+async function bootCrossServerProfile(context: CrossServerProfileContext) {
+  const {host} = context;
+  const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
+  await boot(context, {
+    showPanel,
+    createButton,
+    addError,
+    setPolicy: setServerSelectionPolicy,
+    async restore() {
+      try {
+        const profile = await resolveServerProfile(host);
+        if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
+          setActiveContext(profile.id, host, profile.server.target, profile.server);
+          setConnectPolicy(host, profile.server.target, true);
+          setServerSelectionAction(createServerSelectionAction({phase: 'connected', host, locked: true}, host));
+          await import('./index');
+          return true;
+        }
+      } catch(error) {
+        console.error('Could not restore the linked server profile', error);
+      }
+      return false;
+    },
+    async startSelection(onSelected) {
+      const action = createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
+      await startSelectionApp(action);
+      return action.select;
+    }
+  });
+}
+
 async function boot() {
+  if(hasCrossServerProfileContext()) {
+    const {
+      clearCrossServerProfileFragment,
+      readCrossServerProfileContext: readValidatedCrossServerProfileContext
+    } = await import('@lib/crossServerFragment');
+    const crossServerContext = readValidatedCrossServerProfileContext();
+    if(crossServerContext) {
+      runtime.__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__ = clearCrossServerProfileFragment;
+      await bootCrossServerProfile(crossServerContext);
+      return;
+    }
+    try {
+      sessionStorage.removeItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+    } catch{}
+  }
+
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
@@ -909,9 +1000,15 @@ async function boot() {
     const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
     keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
-    rejectedStartupFragment = !await validation;
-    await clearIfCurrent(startupFragment, validation);
+    const valid = await validation;
+    rejectedStartupFragment = !valid;
+    await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
+    // Rejected links follow the same configured or unconfigured startup as an empty hash.
+    if(valid && location.hash === startupFragment) {
+      const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
+      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, routeCrossServerFragmentFromBootstrap);
+    }
   }
 
   if(config) {

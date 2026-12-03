@@ -78,7 +78,7 @@ import {createHistoryStorageSearchSlicedArray} from '@appManagers/utils/messages
 import tabId from '@config/tabId';
 import Modes from '@config/modes';
 import {getMtprotoTarget, isPrivateMtprotoTarget} from '@config/mtprotoTarget';
-import {getActiveServerId, getActiveServerQuery} from '@config/serverContext';
+import {getActiveServerId, getActiveServerQuery, shouldUnregisterServiceWorkersForMode} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
@@ -1034,6 +1034,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
     if(!('serviceWorker' in navigator)) return;
 
     if(Modes.noServiceWorker) {
+      if(!shouldUnregisterServiceWorkersForMode(Modes.noServiceWorker, Modes.crossServerProfile)) return;
+
       navigator.serviceWorker.getRegistrations().then(regs => {
         for(const reg of regs) {
           reg.unregister().then((success) => {

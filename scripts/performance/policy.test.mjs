@@ -490,7 +490,7 @@ test('the startup allowance is capped and only counts entries the base commit la
   assert.equal(grantedStartupBytesAllowance([ALLOWANCE], [ALLOWANCE]), 0, 'a merged entry grants nothing to later PRs');
   assert.equal(grantedStartupBytesAllowance([ALLOWANCE, {...ALLOWANCE, bytes: 300, reason: 'second'}], [ALLOWANCE]), 300);
   assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: STARTUP_BYTES_ALLOWANCE_MAX + 1}], []), 0, 'an entry above the cap grants nothing');
-  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: STARTUP_BYTES_ALLOWANCE_MAX}, {...ALLOWANCE, bytes: 1, reason: 'other'}], []), 0, 'the cap applies to the sum');
+  assert.equal(grantedStartupBytesAllowance([{...ALLOWANCE, bytes: 2_500}, {...ALLOWANCE, bytes: 1_600, reason: 'other'}], []), 0, 'the cap applies to the sum');
   for(const invalid of [{bytes: 0, reason: 'x', issue: 'MAIN-1'}, {bytes: 1.5, reason: 'x', issue: 'MAIN-1'}, {bytes: 5, reason: ' ', issue: 'MAIN-1'}, {bytes: 5, reason: 'x', issue: 'bug'}, null]) {
     assert.equal(grantedStartupBytesAllowance([invalid], []), 0);
   }

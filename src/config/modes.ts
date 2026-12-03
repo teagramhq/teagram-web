@@ -7,8 +7,10 @@
 
 import type {TransportType} from '@lib/mtproto/dcConfigurator';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
+import {isCrossServerProfileSearch} from '@config/serverContext';
 
 const PRIVATE_TARGET = isPrivateMtprotoTarget();
+const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
 
 const Modes = {
   test: !PRIVATE_TARGET && location.search.indexOf('test=1') > 0/*  || true */,
@@ -21,8 +23,9 @@ const Modes = {
   ssl: true, // location.search.indexOf('ssl=1') > 0 || location.protocol === 'https:' && location.search.indexOf('ssl=0') === -1,
   asServiceWorker: !!import.meta.env.VITE_MTPROTO_SW,
   transport: 'websocket' as TransportType,
+  crossServerProfile: CROSS_SERVER_PROFILE,
   noSharedWorker: location.search.indexOf('noSharedWorker=1') > 0,
-  noServiceWorker: location.search.indexOf('noServiceWorker=1') > 0,
+  noServiceWorker: location.search.indexOf('noServiceWorker=1') > 0 || CROSS_SERVER_PROFILE,
   noOffscreenCanvas: location.search.indexOf('noOffscreenCanvas=1') > 0,
   // Kill switch for the SHARED object-URL lifecycle: with it on, worker-minted
   // blob URLs are never evicted from the caches, never revoked, and pins are

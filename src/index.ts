@@ -91,6 +91,9 @@ import {markAutoGuestAttempted, markAutoGuestResetDetected} from '@lib/autoGuest
 // }
 
 
+// The server bootstrap clears a handled cross-server link through the navigation controller without importing it.
+(window as any).__TEAGRAM_CLEAR_APP_HASH__ = () => appNavigationController.overrideHash('');
+
 IMAGE_MIME_TYPES_SUPPORTED_PROMISE.then((mimeTypes) => {
   mimeTypes.forEach((mimeType) => {
     IMAGE_MIME_TYPES_SUPPORTED.add(mimeType);

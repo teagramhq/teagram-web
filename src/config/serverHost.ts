@@ -1,16 +1,38 @@
 // Kept free of imports so lazy chunks can validate hosts without pulling in server selection.
+export const DEFAULT_SERVER_HOST = 'web.teagram.io';
+
+export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
+export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
+
+// Only whether a linked-server context exists; reading and validating it stays in the on-demand link chunk.
+export function hasCrossServerProfileContext() {
+  try {
+    return !!sessionStorage.getItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+  } catch{
+    return false;
+  }
+}
+
 export function normalizeServerHost(input: string) {
   const value = input.trim();
-  if(value.includes(':')) {
+  const separator = value.lastIndexOf(':');
+  const hasPort = separator >= 0;
+  if(hasPort && value.indexOf(':') !== separator) {
     throw new Error('Enter the address without a port');
   }
-  if(!value || /[\/?#@\\\s]/.test(value)) {
+  const hostname = hasPort ? value.slice(0, separator) : value;
+  const portText = hasPort ? value.slice(separator + 1) : '';
+  const port = hasPort ? Number(portText) : undefined;
+  if(hasPort && (!/^\d+$/.test(portText) || typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)) {
+    throw new Error('Enter a valid server host');
+  }
+  if(!hostname || /[\/?#@\\\s]/.test(hostname)) {
     throw new Error('Enter a valid server host');
   }
 
   let url: URL;
   try {
-    url = new URL('https://' + value);
+    url = new URL('https://' + hostname);
   } catch{
     throw new Error('Enter a valid server host');
   }
@@ -24,5 +46,5 @@ export function normalizeServerHost(input: string) {
       !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) {
     throw new Error('Enter a valid server host');
   }
-  return host;
+  return port ? `${host}:${port}` : host;
 }

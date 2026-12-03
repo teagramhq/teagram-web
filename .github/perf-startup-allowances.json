@@ -5,6 +5,11 @@
     "issue": "MAIN-4542"
   },
   {
+    "bytes": 3924,
+    "reason": "Cross-server v1 links: the server bootstrap keeps the hosted-link entry, the linked-profile context check and its hash-reset hook on the chat-list path; the confirmation screen, router and profile boot load on demand. Sized to the measured need for MAIN-4546",
+    "issue": "MAIN-4546"
+  },
+  {
     "bytes": 1176,
     "reason": "Early type-5 capture, invite routing and lazy validation of default-server invite fragments add 1,176 B to the production index script graph versus 32aeec1; decoder, sign-up and handoff code stay on demand",
     "issue": "MAIN-4811"
