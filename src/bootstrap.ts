@@ -922,9 +922,13 @@ async function boot() {
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
 
-    if(keepDefaultInviteInDocument && rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
-      const action = createServerSelectionAction({phase: 'selecting', host: ''}, undefined, keepDefaultInviteInDocument);
-      await startSelectionApp(action);
+    if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
+      if(keepDefaultInviteInDocument) {
+        const action = createServerSelectionAction({phase: 'selecting', host: ''}, undefined, keepDefaultInviteInDocument);
+        await startSelectionApp(action);
+      } else {
+        await showServerPicker();
+      }
       return;
     }
 
