@@ -1,14 +1,36 @@
 import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
-import {
-  CROSS_SERVER_PROFILE_CONTEXT_KEY,
-  isCrossServerProfileFragmentPending as isStoredCrossServerProfileFragmentPending,
-  readCrossServerProfileContext as readStoredCrossServerProfileContext
-} from '@config/serverContext';
-import type {CrossServerProfileContext} from '@config/serverContext';
+import {CROSS_SERVER_PROFILE_CONTEXT_KEY, CROSS_SERVER_PROFILE_QUERY_PARAM} from '@config/serverHost';
 import {decodeFragmentLink, encodeFragmentLink, type FragmentLink} from '@lib/fragmentLink';
 
-export {CROSS_SERVER_PROFILE_CONTEXT_KEY, isStoredCrossServerProfileFragmentPending as isCrossServerProfileFragmentPending};
-export type {CrossServerProfileContext} from '@config/serverContext';
+export {CROSS_SERVER_PROFILE_CONTEXT_KEY, CROSS_SERVER_PROFILE_QUERY_PARAM};
+
+export type CrossServerProfileContext = {
+  host: string,
+  pendingFragment?: string,
+  ready?: boolean
+};
+
+function readStoredCrossServerProfileContext(storage: Pick<Storage, 'getItem'> = sessionStorage): CrossServerProfileContext | undefined {
+  try {
+    const stored = storage.getItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+    if(!stored) return;
+    const value: unknown = JSON.parse(stored);
+    if(!value || typeof value !== 'object' || Array.isArray(value)) return;
+    const record = value as Record<string, unknown>;
+    if(typeof record.host !== 'string' || record.pendingFragment !== undefined && typeof record.pendingFragment !== 'string') return;
+    return {
+      host: record.host,
+      ...(typeof record.pendingFragment === 'string' ? {pendingFragment: record.pendingFragment} : {}),
+      ...(record.ready === true ? {ready: true} : {})
+    };
+  } catch{
+    return;
+  }
+}
+
+export function isCrossServerProfileFragmentPending(fragment: string, storage: Pick<Storage, 'getItem'> = sessionStorage) {
+  return readStoredCrossServerProfileContext(storage)?.pendingFragment === fragment;
+}
 
 export function routeCrossServerFragment(fragment: string) {
   const runtime = globalThis as typeof globalThis & {

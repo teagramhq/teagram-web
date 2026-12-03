@@ -1,6 +1,18 @@
 // Kept free of imports so lazy chunks can validate hosts without pulling in server selection.
 export const DEFAULT_SERVER_HOST = 'web.teagram.io';
 
+export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
+export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
+
+// Only whether a linked-server context exists; reading and validating it stays in the on-demand link chunk.
+export function hasCrossServerProfileContext() {
+  try {
+    return !!sessionStorage.getItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+  } catch{
+    return false;
+  }
+}
+
 export function normalizeServerHost(input: string) {
   const value = input.trim();
   const separator = value.lastIndexOf(':');

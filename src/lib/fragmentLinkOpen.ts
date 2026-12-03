@@ -6,8 +6,7 @@ import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
-import {routeCrossServerFragment} from '@lib/crossServerFragment';
-import {clearCrossServerProfileFragment} from '@config/serverContext';
+import {clearCrossServerProfileFragment, routeCrossServerFragment} from '@lib/crossServerFragment';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 

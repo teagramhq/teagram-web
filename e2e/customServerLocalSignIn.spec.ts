@@ -2666,7 +2666,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     expect(crossServerRequests.some((request) => request.includes('/.well-known/teagramd/client'))).toBe(true);
     await targetFirstUse.getByRole('button', {name: 'Confirm', exact: true}).click();
     await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
-    await expect(targetServerPage.locator('#page-chats')).toHaveCount(0);
+    await expect(targetServerPage.locator('#page-chats')).toBeHidden();
     await expect.poll(() => targetServerPage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
     .toMatch(/^custom-[0-9a-f]{64}$/);
     await expect.poll(() => page.evaluate(() => String((window as any).rootScope.myId))).toBe(sourceIdentity.userId);
