@@ -35,8 +35,10 @@ const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-registration-storage-unavailable': {width: 800, height: 600},
   'invite-registration-account-switch-failed': {width: 800, height: 600},
   'invite-registration-prefilled': {width: 520, height: 1061},
+  'v1-invite-signup-prefilled': {width: 520, height: 1061},
   'invite-registration-prefilled-mobile': {width: 360, height: 761},
   'invite-registration-ready': {width: 520, height: 1061},
+  'v1-invite-signup-ready': {width: 520, height: 1061},
   'invite-registration-refused': {width: 520, height: 1061},
   'invite-registration-invalid-local': {width: 520, height: 1061}
 };
@@ -292,7 +294,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   const failedInviteURL = new URL(createdLink);
   failedInviteURL.searchParams.set('fail-invite-lookup', '1');
   await page.goto(failedInviteURL.toString(), {waitUntil: 'domcontentloaded'});
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-registration-add-failed');
 
@@ -314,7 +316,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   await expect(page.getByText('This invite link creates a new account on', {exact: false})).toBeVisible({timeout: 30_000});
   await page.evaluate(() => (window as any).__failAccountSwitchForTest = true);
   await page.getByRole('button', {name: 'Add account'}).click();
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('teagram-invite-secret'))).toBe(inviteSecret);
@@ -361,6 +363,200 @@ test('an existing user can retry an invite after a failure and blocked session s
   expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
     Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
   ).join('\n'))).not.toContain(inviteSecret);
+});
+
+test('hosted and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const fixtureURL = new URL('/__fragment-link-loader-test', appOrigin);
+  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A']) {
+    const page = await browser.newPage();
+    await page.route(fixtureURL.toString(), (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+
+    const linkChunkRequests: string[] = [];
+    const externalRequests: string[] = [];
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.origin !== appOrigin) externalRequests.push(request.url());
+      if(request.resourceType() === 'script' && requestURL.origin === appOrigin &&
+        (/loadFragmentLinksImpl/.test(requestURL.pathname) || /\/src\/lib\/fragmentLinks?\./.test(requestURL.pathname))) {
+        linkChunkRequests.push(request.url());
+      }
+    });
+
+    try {
+      await page.goto(fixtureURL.toString(), {waitUntil: 'domcontentloaded'});
+      await page.evaluate(async() => {
+        // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+        const {loadFragmentLinks} = await import('/src/helpers/loadFragmentLinks.ts');
+        (window as any).__loadFragmentLinksForTest = loadFragmentLinks;
+      });
+      linkChunkRequests.length = 0;
+      externalRequests.length = 0;
+      await page.evaluate((value) => {
+        (window as any).__loadFragmentStatus = 'pending';
+        void (window as any).__loadFragmentLinksForTest(value, true)
+        .then(() => (window as any).__loadFragmentStatus = 'resolved')
+        .catch(() => (window as any).__loadFragmentStatus = 'rejected');
+      }, fragment);
+      await expect.poll(async() => {
+        if(linkChunkRequests.length) return 'requested';
+        return page.evaluate(() => (window as any).__loadFragmentStatus);
+      }).not.toBe('pending');
+      expect(linkChunkRequests).toEqual([]);
+      expect(externalRequests).toEqual([]);
+      expect(await page.evaluate(() => (window as any).__loadFragmentStatus)).toBe('resolved');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('rejected v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const appPort = new URL(appOrigin).port;
+  const serverOriginURL = new URL(appOrigin);
+  serverOriginURL.hostname = 'web.teagram.io';
+  const serverOrigin = serverOriginURL.origin;
+  const savedServerHost = 'invite-saved-server.invalid';
+
+  for(const fragment of ['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
+    const page = await browser.newPage();
+    const discoveryRequests: string[] = [];
+    const websocketRequests: string[] = [];
+    const rpcRequests: string[] = [];
+    await page.addInitScript((host) => {
+      localStorage.setItem('teagram.server-choice.v1', host);
+      localStorage.setItem('teagram.active-server-id.v1', `custom-${'a'.repeat(64)}`);
+    }, savedServerHost);
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.pathname === '/.well-known/teagramd/client') discoveryRequests.push(request.url());
+      if(['fetch', 'xhr'].includes(request.resourceType()) && requestURL.pathname !== '/teagram-config.json') {
+        rpcRequests.push(request.url());
+      }
+      if(requestURL.hostname === savedServerHost && requestURL.pathname !== '/.well-known/teagramd/client') {
+        rpcRequests.push(request.url());
+      }
+    });
+    page.on('websocket', (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+    });
+    await page.route(`${serverOrigin}/**`, async(route) => {
+      const requestURL = new URL(route.request().url());
+      if(requestURL.pathname === '/teagram-config.json') {
+        await route.fulfill({status: 404, contentType: 'text/plain', body: 'not configured'});
+        return;
+      }
+      const localURL = new URL(`${requestURL.pathname}${requestURL.search}`, appOrigin).toString();
+      await route.fetch({url: localURL}).then((response) => route.fulfill({response}));
+    });
+    await page.route(`https://${savedServerHost}/**`, async(route) => {
+      discoveryRequests.push(route.request().url());
+      await route.abort();
+    });
+    await page.routeWebSocket(/.*/, (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+      socket.close();
+    });
+
+    try {
+      await page.goto(`${serverOrigin}/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 10_000});
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(discoveryRequests).toEqual([]);
+      expect(websocketRequests).toEqual([]);
+      expect(rpcRequests).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('a default-server v1 invite opens sign-up and sends only its secret through invite auth', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  await page.setViewportSize({width: 520, height: 1061});
+  await setupRegistrationMocks(page, testInfo, 'invite');
+  await page.goto(`/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+  const registration = page.locator('#auth-pages');
+  const inviteField = registration.locator('input[aria-label="Invite link or code"]');
+  await expect(inviteField).toHaveValue(inviteSecret, {timeout: 180_000});
+  await expect(page).toHaveURL(/noServiceWorker=1$/);
+  await expect(registration.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+  await captureInviteState(page, testInfo, 'v1-invite-signup-prefilled');
+
+  await registration.locator('input[aria-label="Username"]').fill('new_v1_invite_user');
+  await registration.locator('input[aria-label="Display name"]').fill('New V1 Invite User');
+  await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
+  await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
+  await expect(registration.getByRole('button', {name: 'Create account'})).toBeEnabled();
+  await captureInviteState(page, testInfo, 'v1-invite-signup-ready');
+  await registration.getByRole('button', {name: 'Create account'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+
+  const authCalls = await page.evaluate(() => (window as any).__registrationCalls as Array<{
+    method: string,
+    params?: Record<string, unknown>
+  }>);
+  expect(authCalls.filter((call) => call.method.startsWith('auth.')).map((call) => call.method)).toEqual([
+    'auth.sendCode', 'auth.signIn', 'auth.signUp'
+  ]);
+  expect(authCalls.find((call) => call.method === 'auth.signIn')?.params?.phone_code).toBe(inviteSecret);
+  expect(JSON.stringify(authCalls.find((call) => call.method === 'auth.signUp')?.params)).not.toContain(inviteSecret);
+  expect(await page.evaluate(() => location.hash)).toBe('');
+  expect(await page.evaluate(() => new URL(location.href).searchParams.get('invite'))).toBeNull();
+  expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
+    Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
+  ).join('\n'))).not.toContain(inviteSecret);
+});
+
+test('a later route cancels a deferred startup fragment link', async({page}, testInfo) => {
+  test.setTimeout(180_000);
+  await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+    signInAsExistingUser: true
+  });
+  await page.goto('/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+
+  const signIn = page.locator('#auth-pages');
+  await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
+  await signIn.getByRole('button', {name: 'Next'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('.sidebar-tools-button')).toBeVisible({timeout: 90_000});
+
+  const fragment = await page.evaluate(async() => {
+    const manager = (window as any).appImManager;
+    manager.fragmentLinksStartupReady = false;
+    // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+    const {encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
+    return encodeFragmentLink({type: 1, username: 'stale_profile'});
+  });
+  await page.evaluate((value) => {
+    location.hash = value;
+  }, fragment);
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBe(fragment);
+
+  await page.evaluate(() => {
+    location.hash = '#/im';
+  });
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await page.evaluate(() => (window as any).appImManager.onFragmentLinksStartupReady());
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBeUndefined();
 });
 
 test('a refused invite keeps the registration details and shows the shared error', async({page}, testInfo) => {

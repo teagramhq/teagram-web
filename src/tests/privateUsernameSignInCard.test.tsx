@@ -13,7 +13,16 @@ const mocks = vi.hoisted(() => ({
   createGuest: vi.fn(),
   reauthenticateGuest: vi.fn(),
   guestLifecycleOptions: vi.fn(),
-  toastNew: vi.fn()
+  toastNew: vi.fn(),
+  handleSignedInInviteLink: vi.fn(),
+  loadFragmentLinks: vi.fn(),
+  decodeV1InviteSecret: vi.fn(),
+  restorePrivateUsernameV1InviteSecretForRetry: vi.fn()
+}));
+
+vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@helpers/loadFragmentLinks')>(),
+  loadFragmentLinks: mocks.loadFragmentLinks
 }));
 
 vi.mock('@/pages/authFlow', () => ({
@@ -46,6 +55,9 @@ vi.mock('@lib/guestAccountLifecycle', () => ({
     mocks.guestLifecycleOptions(options);
     return {create: mocks.createGuest, reauthenticate: mocks.reauthenticateGuest};
   }
+}));
+vi.mock('@/pages/privateUsernameInviteFlow', () => ({
+  handleSignedInInviteLink: mocks.handleSignedInInviteLink
 }));
 
 vi.mock('@components/mediaHeader', () => {
@@ -152,8 +164,23 @@ vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
 }));
 
 import PrivateSignInCard from '@/pages/cards/PrivateSignInCard';
+import appNavigationController from '@components/appNavigationController';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
-import {capturePrivateUsernameInviteSecretFromFragment, takePrivateUsernameInviteSecretFromFragment} from '@/pages/privateUsernameInvite';
+import {
+  capturePrivateUsernameInviteSecretFromFragment,
+  restorePrivateUsernameV1InviteFragment,
+  takePrivateUsernameInviteSecretFromFragment,
+  takePrivateUsernameV1InviteFragment
+} from '@/pages/privateUsernameInvite';
+import {takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
+import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
+import {decodeV1InviteSecret} from '@/lib/fragmentLink';
+
+// Mirrors page startup: capture and clear the fragment before the auth card decodes it on demand.
+const captureV1InviteSecret = () => {
+  capturePrivateUsernameInviteSecretFromFragment();
+};
+import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {
   SERVER_CHOICE_KEY,
   SERVER_LOGIN_USERNAME_KEY,
@@ -219,6 +246,14 @@ describe('private username sign-in card', () => {
     mocks.reauthenticateGuest.mockReset().mockResolvedValue({kind: 'noGuest'});
     mocks.guestLifecycleOptions.mockReset();
     mocks.toastNew.mockReset();
+    mocks.handleSignedInInviteLink.mockReset();
+    mocks.decodeV1InviteSecret.mockReset().mockReturnValue('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f');
+    mocks.restorePrivateUsernameV1InviteSecretForRetry.mockReset().mockReturnValue(true);
+    mocks.loadFragmentLinks.mockReset().mockResolvedValue({
+      decodeV1InviteSecret: mocks.decodeV1InviteSecret,
+      restorePrivateUsernameV1InviteSecretForRetry: mocks.restorePrivateUsernameV1InviteSecretForRetry,
+      handleSignedInInviteLink: mocks.handleSignedInInviteLink
+    });
     delete (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__;
     (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'demo.teagram.io';
     delete (window as any).__TEAGRAM_AUTO_GUEST__;
@@ -249,6 +284,7 @@ describe('private username sign-in card', () => {
     sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
     sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
     sessionStorage.removeItem('teagram-invite-secret');
+    takePrivateUsernameV1InviteFragment();
     dispose?.();
     dispose = undefined;
     clearPrivateUsernameLogin();
@@ -903,6 +939,161 @@ describe('private username sign-in card', () => {
     expect(consoleError).not.toHaveBeenCalled();
   });
 
+  it('opens the v1 invite account flow after an existing user signs in', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    })}`);
+    captureV1InviteSecret();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorization', user: {_ : 'user', id: 42, first_name: 'Alice'}});
+
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
+    expect(mocks.setUser).toHaveBeenCalledWith({_ : 'user', id: 42, first_name: 'Alice'}, false);
+    expect(mocks.toIm).toHaveBeenCalledOnce();
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('keeps a handed-off v1 invite out of session storage during server selection', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    expect(restorePrivateUsernameV1InviteFragment(fragment)).toBe(true);
+    const selectServer = vi.fn(async() => {});
+    setServerSelectionAction(createSelectionAction(selectServer, {phase: 'selecting', host: 'second-server.example'}));
+
+    mount();
+    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
+
+    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
+    createAccount.click();
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.DefaultRetry'}));
+
+    expect(selectServer).not.toHaveBeenCalled();
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    expect(mocks.restorePrivateUsernameV1InviteSecretForRetry).toHaveBeenCalledWith(secret);
+  });
+
+  it('explains that a v1 invite needs the default server when it cannot be retained', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    expect(restorePrivateUsernameV1InviteFragment(fragment)).toBe(true);
+    mocks.restorePrivateUsernameV1InviteSecretForRetry.mockReturnValue(false);
+    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'selecting', host: 'second-server.example'}));
+
+    mount();
+    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
+    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
+    createAccount.click();
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'}));
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('preserves a v1 invite when private sign-in requires a password', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    })}`);
+    captureV1InviteSecret();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
+
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'}));
+    expect(takePrivateUsernameV1InviteSecretForPassword()).toBe(secret);
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('resolves a captured v1 invite when the sign-in card mounts', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    history.replaceState(history.state, '', '/?keep=1#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f');
+    capturePrivateUsernameInviteSecretFromFragment();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorization', user: {_ : 'user', id: 42, first_name: 'Alice'}});
+
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
+    expect(location.hash).toBe('');
+  });
+
+  it('hands an in-page v1 invite to a mounted signed-out sign-in card', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    expect(fragment[2]).toBe('R');
+    expect(decodeV1InviteSecret(fragment)).toBe(secret);
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+
+    const controller: any = appNavigationController;
+    const originalCurrentHash = controller.currentHash;
+    const originalOverriddenHash = controller.overriddenHash;
+    const originalOnHashChange = controller.onHashChange;
+    const originalUrl = `${location.pathname}${location.search}${location.hash}`;
+    controller.currentHash = '';
+    controller.overriddenHash = '';
+    let handler: (() => void) | undefined;
+    const event = {
+      destination: {
+        index: 2,
+        url: `${location.origin}/?debug=1${fragment}`,
+        sameDocument: true,
+        getState: () => 1
+      },
+      navigationType: 'push',
+      intercept: vi.fn((options: {handler: () => void}) => {
+        handler = options.handler;
+      })
+    } as unknown as NavigationEvent;
+
+    try {
+      controller.onNavigate(event);
+      history.replaceState(history.state, '', `/?debug=1${fragment}`);
+      handler?.();
+
+      const inviteInput = await vi.waitFor(() => {
+        const input = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+        expect(input?.value).toBe(secret);
+        return input;
+      });
+      expect(inviteInput.value).toBe(secret);
+      expect(location.hash).toBe('');
+    } finally {
+      takePrivateUsernameV1InviteFragment();
+      history.replaceState(history.state, '', originalUrl);
+      controller.currentHash = originalCurrentHash;
+      controller.overriddenHash = originalOverriddenHash;
+      controller.onHashChange = originalOnHashChange;
+    }
+  });
+
   it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {
     let rejectRequest!: (error: unknown) => void;
     mocks.invokeApi.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRequest = reject; }));
@@ -1030,6 +1221,96 @@ describe('private username sign-in card', () => {
     expect(inviteSecret).not.toBeNull();
     expect(inviteSecret.getAttribute('aria-describedby')).toBe('registration-invite-secret-status');
     expect(document.getElementById('registration-invite-secret-status')?.textContent).toBe('Paste the invite link or code you were sent.');
+  });
+
+  it('accepts a pasted default-server v1 invite link and sends only its secret through invite auth', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    expect(await parsePrivateUsernameInviteSecret(`https://web.teagram.io/${fragment}`)).toBe(secret);
+    const user = {_ : 'user', id: 45};
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorizationSignUpRequired', terms_of_service: {}})
+    .mockResolvedValueOnce({_ : 'auth.authorization', user});
+
+    mount();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    fill('Invite link or code', `https://web.teagram.io/${fragment}`);
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.setUser).toHaveBeenCalledWith(user, true));
+    expect(mocks.invokeApi).toHaveBeenNthCalledWith(2, 'auth.signIn', {
+      phone_number: USERNAME,
+      phone_code_hash: 'mock-code-hash',
+      phone_code: secret
+    }, {ignoreErrors: true, authKeyRecovery: true});
+    expect(mocks.invokeApi).toHaveBeenNthCalledWith(3, 'auth.signUp', expect.objectContaining({
+      phone_number: USERNAME,
+      phone_code_hash: 'mock-code-hash',
+      first_name: 'Alice Example'
+    }), {authKeyRecovery: true});
+  });
+
+  it('rejects a pasted v1 invite on a custom server before making an auth request', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+
+    mount();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    fill('Invite link or code', `https://web.teagram.io/${fragment}`);
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('This invite can\'t be used.'));
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it('prefers a fresh v1 invite over a stale legacy invite in session storage', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    sessionStorage.setItem('teagram-invite-secret', 'f'.repeat(64));
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    })}`);
+    captureV1InviteSecret();
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+
+    mount();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    expect((document.querySelector('input[aria-label="Invite link or code"]') as HTMLInputElement).value).toBe(secret);
+    expect(sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   });
 
   it('keeps registration fields and allows a retry after an expired or rejected Turnstile token', async() => {

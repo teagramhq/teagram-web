@@ -82,6 +82,7 @@ import {getActiveServerId, getActiveServerQuery} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
+import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import appNavigationController from '@components/appNavigationController';
 import {BroadcastChannelWrapper, createBroadcastChannelWrapper} from './broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
@@ -753,7 +754,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
   ) {
     let url = new URL(location.href);
     // A link opened while signed out must survive this reload; an invite secret never does.
-    const keptFragment = url.hash.startsWith('#~') && !isV1InviteFragmentCode(url.hash) ? url.hash : '';
+    const keptFragment = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
 
     const currentAccount = getCurrentAccount();
     if(!accountNumber) {

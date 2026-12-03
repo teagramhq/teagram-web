@@ -3,8 +3,8 @@ const load = () => import('@helpers/loadFragmentLinksImpl');
 
 type FragmentLinksModule = typeof import('@lib/fragmentLinks');
 
-// Keep wrong-version, hosted, and invite headers from loading the link loader.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[Y-Z]|[a-z0-9_-])|R[Q-Za-f])/.test(fragment);
+// Match the startup preflight. Signed-out sign-up parses invites separately; signed-in invite routing uses the dispatcher.
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9_-])/.test(fragment);
 
 export function loadFragmentLinks(): Promise<FragmentLinksModule>;
 export function loadFragmentLinks(fragment: string, isDefaultServer: boolean): Promise<FragmentLinksModule | undefined>;

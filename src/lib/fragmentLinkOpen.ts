@@ -4,7 +4,9 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
-import {dispatchDefaultServerFragmentLink, encodeBase64Url, type FragmentLink} from '@lib/fragmentLink';
+import {decodeV1InviteSecret, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, type FragmentLink} from '@lib/fragmentLink';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
@@ -25,7 +27,7 @@ async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
   return appImManager.op({peer, lastMsgId});
 }
 
-function processFragmentLink(link: FragmentLink) {
+function processFragmentLink(link: FragmentLink, fragment: string) {
   switch(link.type) {
     case 1:
       return openUsernameOrThrow(link.username);
@@ -42,6 +44,15 @@ function processFragmentLink(link: FragmentLink) {
         _: INTERNAL_LINK_TYPE.JOIN_CHAT,
         invite: encodeBase64Url(link.hash)
       }, true);
+    case 5: {
+      const secret = decodeV1InviteSecret(fragment);
+      if(!secret) return;
+      return handleSignedInInviteLink(secret, 'v1')
+      .catch((error) => {
+        log.error('handling v1 invite failed', error);
+        toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(secret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      });
+    }
     case 6:
     case 7:
       return internalLinkProcessor.processStickerSetLink({
@@ -52,7 +63,7 @@ function processFragmentLink(link: FragmentLink) {
 }
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
-  return dispatchDefaultServerFragmentLink(fragment, processFragmentLink, isDefaultServer);
+  return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, fragment), isDefaultServer);
 }
 
 export type FragmentRouteHost = {
@@ -63,14 +74,14 @@ export type FragmentRouteHost = {
 
 // Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
 // waits for sign-in and for the dialog state, and a later route replaces it.
-export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean) {
+export function routeFragmentHash(host: FragmentRouteHost, fragment: string, isDefaultServer: boolean, alreadyCaptured: boolean) {
   if(host.latestFragmentHash !== fragment) return;
-  if(!rootScope.myId || !host.fragmentLinksStartupReady) {
+  if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || !host.fragmentLinksStartupReady)) {
     host.pendingStartupFragmentLink = fragment;
     return;
   }
 
-  return openFragmentHash(fragment, isDefaultServer);
+  return openFragmentHashFromNavigation(fragment, isDefaultServer, alreadyCaptured);
 }
 
 export function resumePendingFragment(host: FragmentRouteHost, replay: () => void) {
@@ -84,8 +95,19 @@ export function resumePendingFragment(host: FragmentRouteHost, replay: () => voi
   replay();
 }
 
+// A v1 invite secret leaves the address bar at once; other fragments stay until their target opens.
+export function openFragmentHashFromNavigation(fragment: string, isDefaultServer: boolean, alreadyCaptured: boolean) {
+  const isInviteFragment = alreadyCaptured ?
+    isPrivateUsernameV1InviteFragment(fragment) :
+    restorePrivateUsernameV1InviteFragment(fragment);
+  if(isInviteFragment && location.hash) appNavigationController.overrideHash('');
+  return openFragmentHash(fragment, isDefaultServer);
+}
+
 // Opens a fragment that arrived through the address bar: a failed target leaves its code in the URL for a retry.
 export async function openFragmentHash(fragment: string, isDefaultServer: boolean) {
+  // The chunk is loaded, so the held copy of an invite code is no longer needed.
+  if(isPrivateUsernameV1InviteFragment(fragment)) takePrivateUsernameV1InviteFragment();
   try {
     await openFragmentLink(fragment, isDefaultServer);
     if(location.hash === fragment) {
@@ -94,6 +116,19 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
     }
   } catch(error) {
     log.error('opening fragment link failed', error);
-    toastNew({langPackKey: 'Error.AnError'});
+    if(isPrivateUsernameV1InviteFragment(fragment)) {
+      if(!resolvePrivateUsernameV1InviteSecret(fragment)) {
+        toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
+        return;
+      }
+
+      handleSignedInInviteLinks()
+      .catch((error) => {
+        log.error('handling captured v1 invite failed', error);
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
+      });
+    } else {
+      toastNew({langPackKey: 'Error.AnError'});
+    }
   }
 }

@@ -6,6 +6,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |
@@ -39,7 +40,7 @@ export class AppNavigationController {
   private modificationQueue: Array<() => void>;
   private modificationBusy: boolean;
   private modificationResolve: () => void;
-  public onHashChange: () => void;
+  public onHashChange: (fragment?: string) => void;
 
   constructor() {
     this.navigations = [];
@@ -88,14 +89,20 @@ export class AppNavigationController {
   private onNavigate = (event: NavigationEvent) => {
     this.modificationResolve?.();
     const log = this.log.bindPrefix('navigate');
-    const fragment = new URL(event.destination.url).hash;
+    const destination = new URL(event.destination.url);
+    const fragment = destination.hash;
     log(event.navigationType, event.destination.sameDocument);
 
     if(fragment[1] === '~' && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
         handler: () => {
-          this.overrideHash(fragment);
-          this.onHashChange?.();
+          const isInviteFragment = restorePrivateUsernameV1InviteFragment(fragment, () => {
+            destination.hash = '';
+            history.replaceState(this.id, '', destination);
+            this.currentHash = this.overriddenHash = '';
+          });
+          if(!isInviteFragment) this.overrideHash(fragment);
+          this.onHashChange?.(fragment);
         },
         focusReset: 'manual',
         scroll: 'manual'
@@ -155,7 +162,7 @@ export class AppNavigationController {
 
     if(event.navigationType === 'push') {
       this.overrideHash(url.hash);
-      this.onHashChange?.();
+      this.onHashChange?.(url.hash);
       return;
     }
 
@@ -165,7 +172,7 @@ export class AppNavigationController {
       hash = this.currentHash;
       fixHashIfNeeded();
     }
-    this._onPopState(hash, 0);
+    this._onPopState(hash, 0, true);
 
     // ! commented because it will still require a click after every back
     // this.modifyHistoryFromEvent(() => {
@@ -180,24 +187,36 @@ export class AppNavigationController {
   };
 
   private onPopState = (e: PopStateEvent) => {
-    this._onPopState(window.location.hash, e.state);
+    this._onPopState(window.location.hash, e.state, true);
   };
 
   private onHashChangeEvent = () => {
     const hash = window.location.hash;
-    if(hash !== this.currentHash && (!USE_NAVIGATION_API || hash[1] === '~')) this._onPopState(hash, 0);
+    if(hash !== this.currentHash && (!USE_NAVIGATION_API || hash[1] === '~')) {
+      if(USE_NAVIGATION_API && hash[1] === '~' && !isPrivateUsernameV1InviteFragment(hash)) {
+        this.currentHash = hash;
+        this.overriddenHash = '';
+        this.onHashChange?.();
+      } else {
+        this._onPopState(hash, 0);
+      }
+    }
   };
 
-  private _onPopState(hash: string, id: number) {
-    this.debug && this.log('popstate', id);
-    if(hash[1] === '~' && hash !== this.currentHash) {
-      this.currentHash = hash;
-      this.overriddenHash = '';
-      this.onHashChange?.();
-      return;
+  private _onPopState(hash: string, id: number, traversingHistory = false) {
+    const isInviteFragment = restorePrivateUsernameV1InviteFragment(hash, () => {
+      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    });
+    if(isInviteFragment) {
+      this.currentHash = this.overriddenHash = '';
+      if(!traversingHistory || !this.navigations.length) {
+        this.onHashChange?.(hash);
+        return;
+      }
     }
 
-    if(hash !== this.currentHash) {
+    this.debug && this.log('popstate', this.isPossibleSwipe, id);
+    if(!isInviteFragment && hash !== this.currentHash) {
       // fix for returning to wrong hash (e.g. chat -> archive -> chat -> 3x back)
       if((USE_NAVIGATION_API || id === this.id) && this.overriddenHash && this.overriddenHash !== hash) {
         this.overrideHash(this.overriddenHash, true);

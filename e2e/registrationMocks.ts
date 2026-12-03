@@ -103,7 +103,7 @@ export async function setupRegistrationMocks(
       socket.close();
     }
   });
-  await page.addInitScript((options) => {
+  await page.context().addInitScript((options) => {
     Object.defineProperty(window, 'apiManagerProxy', {
       configurable: true,
       set(proxy: any) {

@@ -2,22 +2,38 @@ import appNavigationController from '@components/appNavigationController';
 
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
 import {ActiveAccountNumber} from '@lib/accounts/types';
+import type {PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
-export function changeAccount(
-  accountNumber: ActiveAccountNumber,
-  newTab = false,
-  preserveHash?: boolean
-) {
+function getAccountURL(accountNumber: ActiveAccountNumber, preserveHash?: boolean, hash?: string) {
   const url = new URL(location.href);
 
   if(accountNumber === 1) url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
   else url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, accountNumber + '');
 
-  if(!preserveHash) url.hash = '';
+  if(hash !== undefined) url.hash = hash;
+  else if(!preserveHash) url.hash = '';
+
+  return url;
+}
+
+export function changeAccount(
+  accountNumber: ActiveAccountNumber,
+  newTab = false,
+  preserveHash?: boolean,
+  hash?: string
+) {
+  const url = getAccountURL(accountNumber, preserveHash, hash);
 
   if(newTab) {
     window.open(url, '_blank');
   } else {
     appNavigationController.reload(url);
   }
+}
+
+export function changeAccountWithPrivateInviteHandoff(
+  accountNumber: ActiveAccountNumber,
+  handoff: PrivateUsernameInviteAccountHandoff
+) {
+  return handoff.transferTo(getAccountURL(accountNumber));
 }

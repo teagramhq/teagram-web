@@ -4,7 +4,7 @@ import {logger} from '@lib/logger';
 
 // Keep this guard local to validation so startup does not import the opener's dependency graph.
 // Its behavior is pinned against loadFragmentLinks by the fragment-link vector tests.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[Y-Z]|[a-z0-9_-])|R[Q-Za-f])/.test(fragment);
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?![A-PY-Za-z0-9_-])/.test(fragment);
 
 const log = logger('BOOT');
 

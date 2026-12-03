@@ -33,6 +33,7 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -875,7 +876,9 @@ async function connectSavedServer(savedChoice: string) {
 
 async function boot() {
   const config = await fetchTeagramDeploymentConfig();
-  const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
+  const capturedFragment = getCapturedPrivateUsernameInvite();
+  const startupFragment = location.hash.startsWith('#~') ? location.hash :
+    capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   if(startupFragment) {
     const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
     await clearIfCurrent(startupFragment, validateStartupFragment(startupFragment, config, pageHost));
@@ -956,9 +959,13 @@ async function boot() {
   await import('./index');
 }
 
-void boot().catch((error) => {
-  console.error('Could not start Teagram Web', error);
-  setServerSelectionAction(undefined);
-  const {card} = showPanel('Could not start Teagram Web');
-  addError(card, error instanceof Error ? error.message : String(error));
-});
+export async function startBootstrap() {
+  try {
+    await boot();
+  } catch(error) {
+    console.error('Could not start Teagram Web', error);
+    setServerSelectionAction(undefined);
+    const {card} = showPanel('Could not start Teagram Web');
+    addError(card, error instanceof Error ? error.message : String(error));
+  }
+}

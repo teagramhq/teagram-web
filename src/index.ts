@@ -7,13 +7,9 @@
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import '@helpers/stickerSetLink';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
-// Capture valid invite fragments before app modules can inspect the URL.
-import {
-  restorePrivateUsernameInviteSecretForRetry,
-  storePrivateUsernameInviteSecretForAccountSwitch,
-  takePrivateUsernameInviteSecretFromFragment
-} from '@/pages/privateUsernameInvite';
 import App from '@config/app';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
 import {IS_STICKY_INPUT_BUGGED} from '@helpers/dom/fixSafariStickyInputFocusing';
@@ -141,57 +137,6 @@ async function checkLastActiveAccountFromTMe() {
       }
     }
   } catch(err) {}
-}
-
-async function handleSignedInInviteLink(inviteSecret: string) {
-  const [totalAccounts, hasSomeonePremium] = await Promise.all([
-    AccountController.getTotalAccounts(),
-    apiManagerProxy.hasSomeonePremium()
-  ]);
-
-  const restoreInviteForRetry = () => restorePrivateUsernameInviteSecretForRetry(inviteSecret);
-  const showInviteRetryMessage = () => {
-    toastNew({langPackKey: restoreInviteForRetry() ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
-  };
-
-  if(
-    totalAccounts >= MAX_ACCOUNTS_PREMIUM ||
-    (totalAccounts === MAX_ACCOUNTS_FREE && !hasSomeonePremium)
-  ) {
-    if(!restoreInviteForRetry()) toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
-    const {default: AccountsLimitPopup} = await import('./components/sidebarLeft/accountsLimitPopup');
-    new AccountsLimitPopup().show();
-    return;
-  }
-
-  const {default: confirmationPopup} = await import('@components/confirmationPopup');
-  try {
-    await confirmationPopup({
-      titleLangKey: 'Teagram.Invite.AddTitle',
-      descriptionLangKey: 'Teagram.Invite.AddText',
-      descriptionLangArgs: [getActiveServerHost()],
-      button: {langKey: 'Teagram.Invite.AddAccount'}
-    });
-  } catch(err) {
-    if(!restoreInviteForRetry()) toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
-    return;
-  }
-
-  if(!storePrivateUsernameInviteSecretForAccountSwitch(inviteSecret)) {
-    showInviteRetryMessage();
-    return;
-  }
-
-  const {default: appSidebarLeft} = await import('./components/sidebarLeft');
-  const result = await appSidebarLeft.addAccount(undefined, true);
-  if(result !== 'added') {
-    if(result === 'max') {
-      const retryStored = restoreInviteForRetry();
-      toastNew({langPackKey: retryStored ? 'Error.AnError' : 'Teagram.Invite.RetryUnavailable'});
-    } else {
-      showInviteRetryMessage();
-    }
-  }
 }
 
 function setManifest() {
@@ -735,6 +680,9 @@ const onDocumentReady = async() => {
   if(authState._ !== 'authStateSignedIn') replaceChatPageSnapshot();
 
   const hash = location.hash;
+  // The link chunk imports the chat manager, whose API calls fail before sign-in and log the session out in a
+  // reload loop that keeps the link; a signed-out start waits for the chat manager to load the chunk itself.
+  if(hash.startsWith('#~') && authState._ === 'authStateSignedIn') await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
   const splitted = hash.split('?');
   const params = hash.startsWith('#~') ? {} : parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
   if(params.tgWebAuthToken && authState._ !== 'authStateSignedIn') {
@@ -839,11 +787,23 @@ const onDocumentReady = async() => {
     }
   }
 
-  if(authState._ === 'authStateSignedIn') {
-    const inviteSecret = takePrivateUsernameInviteSecretFromFragment();
-    if(inviteSecret) void handleSignedInInviteLink(inviteSecret).catch(() => {
-      toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(inviteSecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
-    });
+  if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {
+    const v1InviteFragment = takePrivateUsernameV1InviteFragment();
+    if(v1InviteFragment) {
+      const isDefaultServer = getRuntimeServerId() === 'default';
+      void loadFragmentLinks(v1InviteFragment, isDefaultServer)
+      .then((fragmentLinks) => fragmentLinks?.handleCapturedSignedInInviteLinks(v1InviteFragment))
+      .catch(() => {
+        restorePrivateUsernameV1InviteFragment(v1InviteFragment);
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
+      });
+    } else {
+      void loadFragmentLinks()
+      .then(({handleCapturedSignedInInviteLinks}) => handleCapturedSignedInInviteLinks())
+      .catch(() => {
+        toastNew({langPackKey: 'Teagram.Invite.Retry'});
+      });
+    }
   }
 };
 

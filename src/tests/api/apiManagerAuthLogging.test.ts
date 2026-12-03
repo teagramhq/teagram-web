@@ -120,6 +120,127 @@ afterEach(() => {
 });
 
 describe('standard auth logging', () => {
+  it('redacts invite phone_code values from the networker call log', async() => {
+    const networker = createNetworkerForCall();
+    const loggedArgs = vi.fn();
+    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {
+      bindPrefix: () => rawLogger
+    });
+    Object.assign(networker, {log: rawLogger});
+    const phoneCode = 'ab'.repeat(32);
+    const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+
+    history.replaceState(history.state, '', '/?debug=1');
+    try {
+      await networker.wrapApiCall('auth.signIn', {
+        phone_number: 'alice',
+        phone_code_hash: 'hash',
+        phone_code: phoneCode
+      });
+
+      const callArgs = loggedArgs.mock.calls.find((args) => args[0] === 'call');
+      expect(JSON.stringify(callArgs)).not.toContain(phoneCode);
+      expect(callArgs?.[2].body).toBe('[REDACTED]');
+      expect(callArgs?.[3]).toMatchObject({phone_code: '[REDACTED]'});
+      expect((networker as any).pushMessage.mock.calls[0][0].body).not.toBe('[REDACTED]');
+    } finally {
+      history.replaceState(history.state, '', currentUrl);
+    }
+  });
+
+  it('redacts auth message bodies from transport debug logs', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-TRANSPORT-DEBUG-TEST', LogTypes.Error | LogTypes.Debug, true);
+    const requestNetworker = networker as any;
+    const consoleDebug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const currentUrl = `${location.pathname}${location.search}${location.hash}`;
+    const inviteSecret = 'ab'.repeat(32);
+    const message = {
+      msg_id: 'auth-sign-in-message-id',
+      seq_no: 1,
+      humanReadable: 'auth.signIn',
+      body: inviteSecret
+    };
+    const getEncryptedOutput = vi.spyOn(requestNetworker, 'getEncryptedOutput').mockResolvedValue(new Uint8Array([1, 2, 3]));
+    const transportSend = vi.fn().mockResolvedValue(new Uint8Array([1]));
+
+    Object.assign(networker, {transport: {send: transportSend}});
+    history.replaceState(history.state, '', '/?debug=1');
+    setLogBufferEnabled(true);
+    try {
+      await requestNetworker.sendEncryptedRequest(message);
+
+      const debugCall = consoleDebug.mock.calls.find((args) => args.includes('sending'));
+      const bufferedCall = getLogEntries().find((entry) => entry.prefix.includes('sendEncryptedRequest'));
+      const loggedOutput = JSON.stringify({console: consoleDebug.mock.calls, buffer: getLogEntries()});
+
+      expect(debugCall?.[4]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(bufferedCall?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(loggedOutput).not.toContain(inviteSecret);
+      expect(getEncryptedOutput).toHaveBeenCalledWith(message);
+      expect(transportSend).toHaveBeenCalledOnce();
+      expect(message.body).toBe(inviteSecret);
+    } finally {
+      history.replaceState(history.state, '', currentUrl);
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
+  it('redacts message bodies from retry, timeout, and HTTP failure diagnostics', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-TRANSPORT-FAILURE-TEST', LogTypes.Log | LogTypes.Error | LogTypes.Debug, true);
+    const requestNetworker = networker as any;
+    const originalBufferState = isLogBufferEnabled();
+    const inviteSecret = 'cd'.repeat(32);
+    const message = {
+      msg_id: 'auth-sign-in-retry-id',
+      seq_no: 1,
+      humanReadable: 'auth.signIn',
+      body: Uint8Array.from(inviteSecret, (character) => character.charCodeAt(0))
+    };
+
+    Object.assign(networker, {
+      sentMessages: {[message.msg_id]: message},
+      pendingMessages: {},
+      scheduleRequest: vi.fn(),
+      delays: {connectionTimeout: 5},
+      lastResponseTime: 0,
+      isOnline: false,
+      setConnectionStatus: vi.fn(),
+      setDrainTimeout: vi.fn(),
+      activeRequests: 0,
+      toggleOffline: vi.fn()
+    });
+
+    setLogBufferEnabled(true);
+    vi.useFakeTimers();
+    try {
+      requestNetworker.pushResend(message.msg_id, 0);
+      const retryEntry = getLogEntries().find((entry) => entry.args[0] === 'push');
+      expect(retryEntry?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+
+      requestNetworker.attachPromise(new Promise(() => {}), message);
+      await vi.advanceTimersByTimeAsync(5);
+      const timeoutEntry = getLogEntries().find((entry) => entry.args[0] === 'timeout');
+      expect(timeoutEntry?.args[1]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+
+      vi.stubEnv('VITE_MTPROTO_HAS_HTTP', 'true');
+      requestNetworker.pushResend = vi.fn();
+      requestNetworker.handleSentEncryptedRequestHTTP(Promise.reject(new Error('transport failed')), message, []);
+      await Promise.resolve();
+      await Promise.resolve();
+      const httpErrorEntry = getLogEntries().find((entry) => entry.args[0] === 'encrypted request failed');
+      expect(httpErrorEntry?.args[2]).toMatchObject({humanReadable: 'auth.signIn', body: '[REDACTED]'});
+      expect(JSON.stringify(getLogEntries())).not.toContain(inviteSecret);
+      expect(message.body).toEqual(Uint8Array.from(inviteSecret, (character) => character.charCodeAt(0)));
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
   it('redacts wrapped signin tokens and SRP parameters from manager and networker logs', async() => {
     const networker = createNetworkerForCall();
     const wrapApiCall = vi.fn().mockRejectedValue({code: 400, type: 'RECAPTCHA_CHECK_signin__standard-site-key'});
@@ -389,10 +510,11 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
     const {manager} = createPrivateManager(networker);
     const originalBufferState = isLogBufferEnabled();
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const phoneCode = 'cd'.repeat(32);
     const params = {
       phone_number: 'Alice_123',
       phone_code_hash: 'private-code-hash',
-      phone_code: ''
+      phone_code: phoneCode
     };
 
     setLogBufferEnabled(true);
@@ -407,6 +529,7 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
       });
       expect(loggedOutput).not.toContain('Alice_123');
       expect(loggedOutput).not.toContain('private-code-hash');
+      expect(loggedOutput).not.toContain(phoneCode);
       expect(loggedOutput).toContain('[REDACTED]');
       expect(loggedOutput).toContain('stock-log-value');
     } finally {

@@ -110,6 +110,7 @@ import PopupGiftPremium from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
@@ -375,7 +376,7 @@ export class AppImManager extends EventListenerBase<{
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);
 
-    appNavigationController.onHashChange = this.onHashChange;
+    appNavigationController.onHashChange = (fragment) => this.onHashChange(undefined, fragment);
     window.addEventListener('teagram-authorization-ready', () => this.resumeFragmentLink());
     // window.addEventListener('hashchange', this.onHashChange);
 
@@ -1889,33 +1890,33 @@ export class AppImManager extends EventListenerBase<{
     return (window as any)[onclick](a);
   }
 
-  private onHashChange = (saveState?: boolean) => {
+  private onHashChange = (saveState?: boolean, capturedHash?: string) => {
     try {
-      this.onHashChangeUnsafe(saveState);
+      this.onHashChangeUnsafe(saveState, capturedHash);
     } catch(err) {
       this.log.error('hash change error', err);
     }
   };
 
-  private reportFragmentLinkLoadFailure = (error: unknown) => {
+  private reportFragmentLinkLoadFailure = (error: unknown, fragment = this.latestFragmentHash || '') => {
     this.log.error('fragment route loading failed', error);
-    toastNew({langPackKey: 'Error.AnError'});
+    toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
   };
 
-  private onHashChangeUnsafe = (saveState?: boolean) => {
-    const hash = location.hash;
+  private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
+    const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
     this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
 
     if(this.latestFragmentHash) {
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       const isDefaultServer = getRuntimeServerId() === 'default';
       void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
-        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer);
+        if(fragmentLinks) return fragmentLinks.routeFragmentHash(this, hash, isDefaultServer, capturedHash !== undefined);
         if(location.hash === hash) {
           history.replaceState(history.state, '', `${location.pathname}${location.search}`);
           appNavigationController.overrideHash('');
         }
-      }, this.reportFragmentLinkLoadFailure);
+      }, (error) => this.reportFragmentLinkLoadFailure(error, hash));
       return;
     }
 

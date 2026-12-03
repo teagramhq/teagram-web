@@ -17,6 +17,9 @@ export type FragmentLink =
   | {type: 6, host?: string, shortName: string}
   | {type: 7, host?: string, shortName: string};
 
+declare const inviteSecretBrand: unique symbol;
+export type InviteSecret = string & {readonly [inviteSecretBrand]: true};
+
 export type FragmentLinkErrorKind =
   | 'invalid_code'
   | 'unsupported_version'
@@ -263,12 +266,10 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
-// True for a valid code that names no host, opened on the default server. A type-5 invite code is a valid
-// code that this client does not open; it is treated like a rejected one.
+// True for a valid code that names no host, opened on the default server.
 export function isDispatchableFragment(fragment: string, isDefaultServer: boolean) {
   try {
-    const link = decodeFragmentLink(fragment);
-    return !link.host && link.type !== 5 && isDefaultServer;
+    return !decodeFragmentLink(fragment).host && isDefaultServer;
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;
@@ -286,7 +287,7 @@ export async function dispatchDefaultServerFragmentLink(fragment: string, dispat
     throw error;
   }
 
-  if(link.host || link.type === 5 || !isDefaultServer) return true;
+  if(link.host || !isDefaultServer) return true;
   await dispatch(link);
   return true;
 }
@@ -352,4 +353,37 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
   if(link.type === 4 && link.hash.length === 0) fail('empty_field', 'hash');
   if(encodeFragmentLink(link) !== fragment) fail('non_canonical', 'fragment');
   return link;
+}
+
+export function decodeV1InviteSecret(fragment: string): InviteSecret | undefined {
+  const link = decodeFragmentLink(fragment);
+  if(link.type === 5 && !link.host) return toHex(link.secret) as InviteSecret;
+}
+
+const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
+
+// The decoded v1 invite secret, held in memory only until the sign-up or account flow takes it.
+let v1InviteSecretFromFragment: InviteSecret | undefined;
+
+export function takePrivateUsernameV1InviteSecretFromFragment(): InviteSecret | undefined {
+  const inviteValue = v1InviteSecretFromFragment;
+  v1InviteSecretFromFragment = undefined;
+  return inviteValue;
+}
+
+export function restorePrivateUsernameV1InviteSecretForRetry(secret: InviteSecret) {
+  if(!INVITE_SECRET_PATTERN.test(secret)) return false;
+  v1InviteSecretFromFragment = secret.toLowerCase() as InviteSecret;
+  return true;
+}
+
+// Decodes a stashed v1 invite code into the in-memory secret the sign-up flow reads.
+export function resolvePrivateUsernameV1InviteSecret(fragment: string) {
+  try {
+    const secret = decodeV1InviteSecret(fragment);
+    return !!secret && restorePrivateUsernameV1InviteSecretForRetry(secret);
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
+  }
 }
