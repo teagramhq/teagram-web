@@ -19,15 +19,21 @@ vi.mock('@helpers/dom/cancelEvent', () => ({default: mocks.cancelEvent}));
 import anchorCopy from '@helpers/dom/anchorCopy';
 
 describe('anchor copy fragment URL failures', () => {
-  afterEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+  });
 
   it('leaves the anchor without a link, and no unhandled rejection, when the link chunk does not load', async() => {
-    const load = mocks.loadFragmentLinks.mockRejectedValue(new Error('link chunk failed to load'));
+    const failure = new Error('link chunk failed to load');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const load = mocks.loadFragmentLinks.mockRejectedValue(failure);
 
     const anchor = anchorCopy({username: 'alice'});
 
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
-    await Promise.resolve();
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Could not load fragment link helpers', failure));
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
     expect(anchor.getAttribute('href')).toBeNull();
   });
 

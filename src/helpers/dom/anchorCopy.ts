@@ -21,7 +21,8 @@ export default function anchorCopy(options: Partial<{
   }
 
   if(options.username) {
-    void buildFragmentLinkURLOrReport(() => ({type: 1, username: options.username!})).then((href) => href && (anchor.href = href));
+    void buildFragmentLinkURLOrReport(() => ({type: 1, username: options.username!}), () => toastNew({langPackKey: 'Error.AnError'}))
+      .then((href) => href && (anchor.href = href));
     copyWhat = anchor.innerText = '@' + options.username;
     copyText = 'UsernameCopied';
   }

@@ -1,4 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {readFileSync} from 'node:fs';
+import {resolve} from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   bundleLoaded: vi.fn(),
@@ -26,8 +28,14 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
-import {validateFragmentLink} from '@helpers/validateFragmentLink';
+import {handleFragmentLinkLoad, loadFragmentLinks, mayLoadFragmentDecoder as mayLoadFragmentDecoderFromLoader} from '@helpers/loadFragmentLinks';
+import {mayLoadFragmentDecoder as mayLoadFragmentDecoderFromValidator, validateFragmentLink} from '@helpers/validateFragmentLink';
+
+type FragmentVector = {code: string};
+const fragmentVectors = JSON.parse(readFileSync(resolve(process.cwd(), 'src/tests/fixtures/fragment-link-v1-vectors.json'), 'utf8')) as {
+  valid: FragmentVector[],
+  invalid: FragmentVector[]
+};
 
 describe('fragment opener loading', () => {
   beforeEach(() => {
@@ -36,6 +44,10 @@ describe('fragment opener loading', () => {
     mocks.decoderLoaded.mockClear();
     mocks.decoderChecked.mockClear();
     vi.resetModules();
+  });
+
+  it.each([...fragmentVectors.valid, ...fragmentVectors.invalid])('keeps startup and opener preflight checks aligned for $code', ({code}) => {
+    expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
   });
 
   it.each(['#~YQsL89lf9Nd0cL6ssQHDpNc', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A'])('rejects host and wrong-version fragments before loading either chunk: %s', async(fragment) => {
