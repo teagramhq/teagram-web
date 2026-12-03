@@ -1,14 +1,14 @@
-import {describe, expect, it, vi} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   buildFragmentLinkURL: vi.fn(async(link: {type: number, username: string}) => `https://web.teagram.io/#~${link.username}`),
-  getPeerTitle: vi.fn(async() => 'Example channel')
+  loadFragmentLinks: vi.fn(),
+  getPeerTitle: vi.fn(async() => 'Example channel'),
+  toastNew: vi.fn()
 }));
 
-vi.mock('@helpers/fragmentLinkURL', () => ({
-  buildFragmentLinkURL: mocks.buildFragmentLinkURL,
-  buildFragmentLinkURLOrReport: async(getLink: () => {type: number, username: string}) => mocks.buildFragmentLinkURL(getLink())
-}));
+vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: mocks.loadFragmentLinks}));
+vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useHotReloadGuard: () => ({getPeerTitle: mocks.getPeerTitle})}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: vi.fn()})}));
 vi.mock('@lib/langPack', () => ({i18n: (key: string) => key, default: {format: (key: string) => key}}));
@@ -47,8 +47,22 @@ import {createComponent} from 'solid-js';
 import {render} from 'solid-js/web';
 
 describe('admin log username link copy text', () => {
-  it('uses v1 profile links for changed and previous usernames', async() => {
+  beforeEach(() => {
+    mocks.loadFragmentLinks.mockReset().mockResolvedValue({
+      buildFragmentLinkURL: mocks.buildFragmentLinkURL,
+      buildFragmentLinkURLOrReport: async(getLink: () => {type: number, username: string}, onError?: () => void) => {
+        try {
+          return await mocks.buildFragmentLinkURL(getLink());
+        } catch{
+          onError?.();
+        }
+      }
+    });
     mocks.buildFragmentLinkURL.mockClear();
+    mocks.toastNew.mockClear();
+  });
+
+  it('uses v1 profile links for changed and previous usernames', async() => {
     const copyText = await (copyTextHelpers as any).createUsernameChangeCopyText(
       1,
       1 as PeerId,
@@ -66,7 +80,6 @@ describe('admin log username link copy text', () => {
   });
 
   it('renders v1 links for changed and previous usernames after building them', async() => {
-    mocks.buildFragmentLinkURL.mockClear();
     const newLinkContainer = document.createElement('div');
     const previousLinkContainer = document.createElement('div');
     const disposeNew = render(() => createComponent(AdminLogUsernameLink, {username: 'new_name'}), newLinkContainer);
@@ -84,5 +97,15 @@ describe('admin log username link copy text', () => {
     expect(newLinkContainer.textContent + previousLinkContainer.textContent).not.toContain('https://t.me/');
     disposeNew();
     disposePrevious();
+  });
+
+  it('reports when the link chunk fails to load', async() => {
+    mocks.loadFragmentLinks.mockRejectedValueOnce(new Error('link chunk failed to load'));
+    const container = document.createElement('div');
+    const dispose = render(() => createComponent(AdminLogUsernameLink, {username: 'alice'}), container);
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
+
+    dispose();
   });
 });

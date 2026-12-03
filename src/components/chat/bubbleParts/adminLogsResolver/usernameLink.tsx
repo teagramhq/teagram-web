@@ -6,7 +6,10 @@ import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
 import Space from '@components/space';
 
 export default function AdminLogUsernameLink(props: {username: string, peerId?: PeerId, previous?: boolean}) {
-  const [url] = createResource(() => props.username, (username) => buildFragmentLinkURLOrReport(() => ({type: 1, username})));
+  const [url] = createResource(() => props.username, (username) => buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => {
+    // Load the toast only on failure to keep it off the admin log's startup path.
+    void import('@components/toast').then(({toastNew}) => toastNew({langPackKey: 'Error.AnError'}));
+  }));
 
   return (
     <Show when={url()}>
