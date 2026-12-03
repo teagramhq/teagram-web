@@ -5,7 +5,7 @@
     "issue": "MAIN-4542"
   },
   {
-    "bytes": 3759,
+    "bytes": 3794,
     "reason": "Cross-server v1 links: the server bootstrap keeps the hosted-link entry, the linked-profile context check and its hash-reset hook on the chat-list path; the confirmation screen, router and profile boot load on demand. Sized to the measured need for MAIN-4546",
     "issue": "MAIN-4546"
   }
