@@ -934,7 +934,7 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
         if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
           setActiveContext(profile.id, host, profile.server.target, profile.server);
           setConnectPolicy(host, profile.server.target, true);
-          setServerSelectionAction(createServerSelectionAction({phase: 'connected', host}, host));
+          setServerSelectionAction(createServerSelectionAction({phase: 'connected', host, locked: true}, host));
           await import('./index');
           return true;
         }

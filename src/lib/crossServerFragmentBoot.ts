@@ -1,5 +1,6 @@
 import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
+import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
 import {decodeFragmentLink, encodeFragmentLink, FragmentLinkError, type FragmentLink} from '@lib/fragmentLink';
 
@@ -76,6 +77,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     if(signal.aborted || !link.host) return;
     const localFragment = makeServerLocalFragment(link);
     const targetUrl = new URL(location.href);
+    targetUrl.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
     targetUrl.searchParams.delete('__tg_server');
     targetUrl.searchParams.delete('__tg_target');
     targetUrl.searchParams.set(CROSS_SERVER_PROFILE_QUERY_PARAM, '1');

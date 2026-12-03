@@ -2643,6 +2643,11 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       const {encodeFragmentLink} = await import(moduleUrl);
       return encodeFragmentLink({type: 1, host, username});
     }, {host: CANCEL_SERVER_HOST, username: targetUser.username});
+    await page.evaluate(() => {
+      const sourceUrl = new URL(location.href);
+      sourceUrl.searchParams.set('account', '2');
+      history.replaceState(history.state, '', sourceUrl.href);
+    });
     await page.evaluate((fragment) => { location.hash = fragment; }, staleFragment);
     const firstConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
     await expect(firstConfirmation.getByText(CANCEL_SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
@@ -2673,10 +2678,14 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     const targetServerPage = await targetServerPagePromise;
     const targetFirstUse = targetServerPage.getByRole('dialog', {name: 'Confirm this server'});
     await expect(targetFirstUse.getByText(CROSS_SERVER_HOST, {exact: true})).toBeVisible({timeout: 60_000});
+    expect(new URL(targetServerPage.url()).searchParams.has('account')).toBe(false);
     expect(crossServerRequests.some((request) => request.includes('/.well-known/teagramd/client'))).toBe(true);
     await targetFirstUse.getByRole('button', {name: 'Confirm', exact: true}).click();
-    await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
-    await expect(targetServerPage.getByRole('textbox', {name: 'Username'})).toHaveValue('');
+    const targetSignInUsername = targetServerPage.getByRole('textbox', {name: 'Username'});
+    await expect(targetSignInUsername).toBeVisible({timeout: 60_000});
+    await expect(targetSignInUsername).toHaveValue('');
+    await expect(targetServerPage.getByRole('textbox', {name: 'Server address'})).toHaveAttribute('readonly', '');
+    await expect(targetServerPage.getByRole('button', {name: 'Change server'})).toHaveCount(0);
     expect(await page.evaluate((key) => sessionStorage.getItem(key), sourceLoginUsernameKey)).toBe(sourceLoginUsername);
     await expect(targetServerPage.locator('#page-chats')).toBeHidden();
     await expect.poll(() => targetServerPage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
@@ -2757,6 +2766,30 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await changedKeyPrompt.getByRole('button', {name: 'Cancel', exact: true}).click();
     await expect(changedKeyPrompt).toHaveCount(0);
     await changedKeyPage.close();
+
+    const targetWarmup = await targetServerPage.evaluate(async(username) => {
+      const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
+      const {authenticatePrivateUsername} = await import(moduleUrl);
+      const apiManager = (window as any).rootScope.managers.apiManager;
+      return authenticatePrivateUsername(username, (method: any, params: any, options?: any) => {
+        return options ? apiManager.invokeApi(method, params, options) : apiManager.invokeApi(method, params);
+      });
+    }, SERVER_USER);
+    expect(targetWarmup).toMatchObject({kind: 'password'});
+    expect(deleteUnboundCustomServerAuthKeys()).toBeGreaterThan(0);
+    await targetSignInUsername.fill(SERVER_USER);
+    const targetAuth = targetServerPage.locator('#auth-pages');
+    await targetAuth.getByRole('button', {name: 'Next', exact: true}).click();
+    const targetPassword = targetAuth.locator('input[name="notsearch_password"]');
+    await expect(targetPassword).toBeVisible({timeout: 30_000});
+    await targetPassword.fill(SERVER_PASSWORD);
+    await targetAuth.getByRole('button', {name: 'Next', exact: true}).click();
+    await expect(targetServerPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await targetServerPage.waitForFunction((expectedPeerId) => {
+      const manager = (window as any).appImManager;
+      return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
+    }, targetUser.id, {timeout: 60_000});
+    await expect.poll(() => targetServerPage.evaluate(() => location.hash), {timeout: 60_000}).not.toMatch(/^#~/);
 
     await targetServerPage.close();
     expect(guestFlow.turnstileRequests).toEqual([]);
