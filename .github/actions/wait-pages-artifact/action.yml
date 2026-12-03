@@ -1,0 +1,12 @@
+name: Wait for Pages artifact visibility
+description: Waits for the exact current-attempt Pages artifact in the Actions artifact service.
+inputs:
+  artifact_id:
+    description: Artifact ID returned by upload-pages-artifact.
+    required: true
+  artifact_name:
+    description: Current-run and current-attempt artifact name.
+    required: true
+runs:
+  using: node20
+  main: index.mjs
