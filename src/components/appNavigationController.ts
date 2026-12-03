@@ -185,6 +185,7 @@ export class AppNavigationController {
 
   private onHashChangeEvent = () => {
     const hash = window.location.hash;
+    if(USE_NAVIGATION_API && !hash.startsWith('#~')) return;
     if(hash !== this.currentHash) this._onPopState(hash, 0);
   };
 
