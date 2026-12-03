@@ -98,6 +98,7 @@ describe('AppNavigationController v1 fragment navigation', () => {
     window.removeEventListener('hashchange', originalNavigation.onHashChangeEvent);
     const navigationApi = {
       currentEntry: {index: 1},
+      navigate: vi.fn(),
       addEventListener: vi.fn(),
       removeEventListener: vi.fn()
     };
@@ -106,13 +107,18 @@ describe('AppNavigationController v1 fragment navigation', () => {
     const {default: controller} = await import('@components/appNavigationController');
     const onHashChange = vi.fn();
     (controller as any).onHashChange = onHashChange;
+    (controller as any).currentHash = '#@previous';
+    (controller as any).overriddenHash = '#@previous';
+    const overrideHash = vi.spyOn(controller, 'overrideHash');
 
     try {
       history.replaceState(history.state, '', '#~QQHDpNc');
       window.dispatchEvent(new HashChangeEvent('hashchange'));
 
       expect(onHashChange).toHaveBeenCalledOnce();
+      expect(overrideHash).not.toHaveBeenCalled();
       expect((controller as any).currentHash).toBe('#~QQHDpNc');
+      expect((controller as any).overriddenHash).toBe('');
     } finally {
       window.removeEventListener('hashchange', (controller as any).onHashChangeEvent);
       navigationApi.removeEventListener('navigate', (controller as any).onNavigate);

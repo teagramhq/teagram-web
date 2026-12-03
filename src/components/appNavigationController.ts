@@ -190,6 +190,15 @@ export class AppNavigationController {
 
   private _onPopState(hash: string, id: number) {
     this.debug && this.log('popstate', id);
+    if(hash.startsWith('#~')) {
+      if(hash !== this.currentHash) {
+        this.currentHash = hash;
+        this.overriddenHash = '';
+        this.onHashChange?.();
+      }
+      return;
+    }
+
     if(hash !== this.currentHash) {
       // fix for returning to wrong hash (e.g. chat -> archive -> chat -> 3x back)
       if((USE_NAVIGATION_API || id === this.id) && this.overriddenHash && this.overriddenHash !== hash) {
