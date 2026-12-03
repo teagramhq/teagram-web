@@ -153,7 +153,7 @@ async function expectRejectedFragmentAtStartup(
 }
 
 for(const [kind, fragment] of [
-  ['hosted', '#~YQsL89lf9Nd0cL6ssQHDpNc'],
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
   ['wrong-version', '#~A']
 ] as const) {
   test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {

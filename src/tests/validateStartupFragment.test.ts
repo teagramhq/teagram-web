@@ -3,6 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   normalizeServerHost: vi.fn((host: string) => host.toLowerCase()),
   isServerSelectionOrigin: vi.fn((host: string) => host === 'web.teagram.io'),
+  decodeFragmentLink: vi.fn(() => ({type: 1 as const, username: 'alice'})),
   isDispatchableFragment: vi.fn(),
   logError: vi.fn()
 }));
@@ -14,7 +15,11 @@ vi.mock('@config/serverSelection', () => ({
   normalizeServerHost: mocks.normalizeServerHost
 }));
 
-vi.mock('@lib/fragmentLink', () => ({isDispatchableFragment: mocks.isDispatchableFragment}));
+vi.mock('@lib/fragmentLink', () => ({
+  FragmentLinkError: class extends Error {},
+  decodeFragmentLink: mocks.decodeFragmentLink,
+  isDispatchableFragment: mocks.isDispatchableFragment
+}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 
 import {clearIfCurrent, validateStartupFragment} from '@helpers/validateFragmentLink';

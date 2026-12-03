@@ -1946,7 +1946,7 @@ test('isolates two server tabs when a custom server worker takes control', async
             return hostname === APP_HOST || hostname === SERVER_HOST || hostname === DEFAULT_DISCOVERY_HOST ? route.continue() : route.abort();
           });
           const rejectedFragmentPage = await rejectedFragmentContext.newPage();
-          await rejectedFragmentPage.goto(`${appOriginString}/#~YQsL89lf9Nd0cL6ssQHDpNc`, {waitUntil: 'domcontentloaded'});
+          await rejectedFragmentPage.goto(`${appOriginString}/#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f`, {waitUntil: 'domcontentloaded'});
           await expect(rejectedFragmentPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
           await expect(rejectedFragmentPage.getByRole('dialog')).toHaveCount(0);
           await expect.poll(() => rejectedFragmentPage.evaluate(() => location.hash)).toBe('');
