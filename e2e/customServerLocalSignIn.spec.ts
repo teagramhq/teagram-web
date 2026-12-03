@@ -1926,6 +1926,25 @@ test('isolates two server tabs when a custom server worker takes control', async
           serveConfiguredDefaultServer = false;
           await configuredDefaultContext.close();
         }
+
+        const rejectedFragmentContext = await browser.newContext({
+          ignoreHTTPSErrors: true,
+          storageState: baseReleaseStorageState
+        });
+        try {
+          await rejectedFragmentContext.route('**/*', (route) => {
+            const {hostname} = new URL(route.request().url());
+            return hostname === APP_HOST || hostname === SERVER_HOST || hostname === DEFAULT_DISCOVERY_HOST ? route.continue() : route.abort();
+          });
+          const rejectedFragmentPage = await rejectedFragmentContext.newPage();
+          await rejectedFragmentPage.goto(`${appOriginString}/#~YQsL89lf9Nd0cL6ssQHDpNc`, {waitUntil: 'domcontentloaded'});
+          await expect(rejectedFragmentPage.locator('#page-chats')).toBeVisible({timeout: 60_000});
+          await expect(rejectedFragmentPage.getByRole('dialog')).toHaveCount(0);
+          await expect.poll(() => rejectedFragmentPage.evaluate(() => location.hash)).toBe('');
+          expect(await rejectedFragmentPage.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
+        } finally {
+          await rejectedFragmentContext.close();
+        }
       } finally {
         serveConfiguredDefaultServer = false;
         await signInContext.close();
@@ -2516,6 +2535,28 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await expect(profileChat.locator('.topbar .user-title')).toContainText('Guest', {timeout: 60_000});
     expect(await page.evaluate(() => location.hash)).not.toMatch(/^#~/);
     expect(profileFragment).toMatch(/^#~/);
+
+    const selfProfile = await page.evaluate(async() => {
+      const rootScope = (window as any).rootScope;
+      const user = await rootScope.managers.appUsersManager.getUser(rootScope.myId.toUserId());
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink} = await import(moduleUrl);
+      return {
+        peerId: Number(rootScope.myId),
+        fragment: encodeFragmentLink({type: 1, username: String(user?.username || '')})
+      };
+    });
+    expect(selfProfile.fragment).toMatch(/^#~/);
+    await page.evaluate((fragment) => {
+      const url = new URL(location.href);
+      url.hash = fragment;
+      location.replace(url.href);
+    }, selfProfile.fragment);
+    await page.waitForFunction((expectedPeerId) => {
+      const manager = (window as any).appImManager;
+      return manager?.chat?.container?.isConnected && manager.chat.peerId === expectedPeerId;
+    }, selfProfile.peerId, {timeout: 60_000});
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 60_000}).not.toMatch(/^#~/);
 
     const failedFragment = await page.evaluate(async(username) => {
       const manager = (window as any).appImManager;

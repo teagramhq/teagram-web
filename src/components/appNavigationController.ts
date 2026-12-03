@@ -56,6 +56,7 @@ export class AppNavigationController {
     this.modificationBusy = false;
 
     history.scrollRestoration = 'manual';
+    window.addEventListener('hashchange', this.onHashChangeEvent);
 
     if(USE_NAVIGATION_API) {
       // * push init state
@@ -67,7 +68,6 @@ export class AppNavigationController {
       navigation.addEventListener('navigate', this.onNavigate);
     } else {
       window.addEventListener('popstate', this.onPopState);
-      window.addEventListener('hashchange', this.onHashChangeEvent);
 
       // * push init state
       if(!USE_NAVIGATION_API/*  || true */) {

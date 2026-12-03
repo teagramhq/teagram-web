@@ -19,7 +19,7 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
   const chatId = numericChannelId.toChatId();
   const userId = numericChannelId.toUserId();
 
-  const {chat, isBotforum, user} = await namedPromises({
+  let {chat, isBotforum, user} = await namedPromises({
     chat: managers.appChatsManager.getChat(chatId),
     isBotforum: managers.appUsersManager.isBotforum(userId),
     user: managers.appUsersManager.getUser(userId)
@@ -28,6 +28,7 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
   if(!chat && !isBotforum) {
     try {
       await managers.appChatsManager.resolveChannel(chatId);
+      chat = await managers.appChatsManager.getChat(chatId);
     } catch(err) {
       toastNew({langPackKey: 'LinkNotFound'});
       throw err;

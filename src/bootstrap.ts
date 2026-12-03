@@ -882,10 +882,6 @@ async function boot() {
       // A rejected code, a type-5 invite included, never stays in the address bar.
       history.replaceState(history.state, '', `${location.pathname}${location.search}`);
       // Rejected links follow the same configured or unconfigured startup as an empty hash.
-      if(!config) {
-        await showServerPicker();
-        return;
-      }
     }
   }
 

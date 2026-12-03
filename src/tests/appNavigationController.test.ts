@@ -91,6 +91,37 @@ describe('AppNavigationController v1 fragment navigation', () => {
     }
   });
 
+  it('routes a v1 fragment replacement when the Navigation API is available', async() => {
+    const previousUrl = location.href;
+    const previousState = history.state;
+    const originalNavigation = appNavigationController as any;
+    window.removeEventListener('hashchange', originalNavigation.onHashChangeEvent);
+    const navigationApi = {
+      currentEntry: {index: 1},
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    };
+    vi.stubGlobal('navigation', navigationApi);
+    vi.resetModules();
+    const {default: controller} = await import('@components/appNavigationController');
+    const onHashChange = vi.fn();
+    (controller as any).onHashChange = onHashChange;
+
+    try {
+      history.replaceState(history.state, '', '#~QQHDpNc');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+      expect(onHashChange).toHaveBeenCalledOnce();
+      expect((controller as any).currentHash).toBe('#~QQHDpNc');
+    } finally {
+      window.removeEventListener('hashchange', (controller as any).onHashChangeEvent);
+      navigationApi.removeEventListener('navigate', (controller as any).onNavigate);
+      history.replaceState(previousState, '', previousUrl);
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it('does not log hashes in popstate diagnostics', () => {
     const secretCode = '#~RsecretInvitePayload';
     const log = Object.assign(vi.fn(), {warn: vi.fn()});

@@ -75,7 +75,8 @@ async function expectRejectedFragmentAtStartup(
   page: import('@playwright/test').Page,
   testInfo: import('@playwright/test').TestInfo,
   fragment: string,
-  configuredDefault = false
+  configuredDefault = false,
+  allowSameOriginDecoder = false
 ) {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const hmrOrigin = new URL(appOrigin);
@@ -83,9 +84,6 @@ async function expectRejectedFragmentAtStartup(
   const unexpectedRequests: string[] = [];
   const discoveryRequests: string[] = [];
   const hashesAtDiscovery: string[] = [];
-  // Warm Vite's entry transform so the assertion measures app startup, not its first source compile.
-  const entryResponse = await page.request.get(new URL('/src/bootstrap.ts', appOrigin).href);
-  expect(entryResponse.ok()).toBe(true);
   if(configuredDefault) {
     await page.route('**/teagram-config.json', (route) => route.fulfill({json: {server: 'web.teagram.io'}}));
     await page.route('https://server.teagram.io/.well-known/teagramd/client', async(route) => {
@@ -101,7 +99,7 @@ async function expectRejectedFragmentAtStartup(
       url.pathname === '/api' || url.pathname === '/apiws' || url.pathname.startsWith('/api/')) {
       unexpectedRequests.push(url.href);
     }
-    if(url.pathname === '/src/lib/fragmentLink.ts' || url.pathname === '/src/lib/fragmentLinks.ts') {
+    if(!allowSameOriginDecoder && (url.pathname === '/src/lib/fragmentLink.ts' || url.pathname === '/src/lib/fragmentLinks.ts')) {
       unexpectedRequests.push(url.href);
     }
   });
@@ -118,16 +116,37 @@ async function expectRejectedFragmentAtStartup(
     const baselineDiscovery = [...discoveryRequests];
     expect(baselineDiscovery).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
     expect(hashesAtDiscovery).toEqual(['']);
+    const baselineUnexpectedRequests = [...unexpectedRequests].sort();
+    unexpectedRequests.length = 0;
     discoveryRequests.length = 0;
     hashesAtDiscovery.length = 0;
+    await page.goto('about:blank');
     await page.goto(`/?startupTest=rejected${fragment}`, {waitUntil: 'commit'});
     await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
     expect(discoveryRequests).toEqual(baselineDiscovery);
     expect(hashesAtDiscovery).toEqual(['']);
+    expect(unexpectedRequests.sort()).toEqual(baselineUnexpectedRequests);
   } else {
+    const readStartupSurface = () => page.evaluate(() => ({
+      picker: document.querySelector('.server-picker h1')?.textContent || '',
+      auth: !!document.querySelector('#auth-pages'),
+      chats: getComputedStyle(document.querySelector('#page-chats')!).display !== 'none',
+      activeServerId: (window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''
+    }));
+    await page.goto('/?startupTest=baseline', {waitUntil: 'commit'});
+    await expect.poll(async() => {
+      const state = await readStartupSurface();
+      return state.auth || state.chats;
+    }, {timeout: 100_000}).toBeTruthy();
+    const baselineSurface = await readStartupSurface();
+    const baselineRequests = [...unexpectedRequests].sort();
+    unexpectedRequests.length = 0;
+
+    await page.goto('about:blank');
     await page.goto(`/${fragment}`, {waitUntil: 'commit'});
-    await expect(page.locator('.server-picker h1')).toHaveText('Choose your server', {timeout: 100_000});
-    await expect(page.locator('.server-picker [role="alert"]')).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 60_000}).toBe('');
+    await expect.poll(readStartupSurface, {timeout: 100_000}).toEqual(baselineSurface);
+    expect(unexpectedRequests.sort()).toEqual(baselineRequests);
   }
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
   expect(unexpectedRequests).toEqual([]);
@@ -142,6 +161,11 @@ for(const [kind, fragment] of [
     await expectRejectedFragmentAtStartup(page, testInfo, fragment);
   });
 }
+
+test('configured startup allows only the same-origin decoder request for malformed supported-header fragments', async({page}, testInfo) => {
+  test.setTimeout(120_000);
+  await expectRejectedFragmentAtStartup(page, testInfo, '#~QQ', true, true);
+});
 
 for(const [kind, fragment] of [
   ['malformed type-5 prefix', '#~RQ'],

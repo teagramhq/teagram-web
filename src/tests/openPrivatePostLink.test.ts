@@ -54,4 +54,23 @@ describe('open private post links', () => {
     expect(mocks.managers.appChatsManager.resolveChannel).not.toHaveBeenCalled();
     expect(mocks.op).not.toHaveBeenCalled();
   });
+
+  it('uses the channel loaded by resolveChannel when the channel was not cached', async() => {
+    const resolvedChat = {_: 'channel', id: 42};
+    mocks.managers.appChatsManager.getChat
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(resolvedChat);
+    mocks.managers.appChatsManager.resolveChannel.mockResolvedValue(undefined);
+    mocks.managers.appUsersManager.isBotforum.mockResolvedValue(false);
+    mocks.managers.appUsersManager.getUser.mockResolvedValue(undefined);
+
+    await openPrivatePostLink({
+      _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+      channel: '42',
+      post: '123'
+    } as any);
+
+    expect(mocks.managers.appChatsManager.resolveChannel).toHaveBeenCalledWith(42);
+    expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
+  });
 });
