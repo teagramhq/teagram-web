@@ -36,20 +36,12 @@ vi.mock('@/pages/privateUsernameInvite', () => ({
   takePrivateUsernameV1InviteFragment: mocks.takeInviteFragment
 }));
 
-import {createFragmentLink, encodeFragmentLink as encodeValidatedFragmentLink, type FragmentLinkInput} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
 import {openFragmentHash, openFragmentLink, resumePendingFragment, routeFragmentHash} from '@/lib/fragmentLinkOpen';
+import type {FragmentRouteHost} from '@/lib/fragmentLinkOpen';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
-const encodeFragmentLink = (link: FragmentLinkInput) => encodeValidatedFragmentLink(createFragmentLink(link));
-
-type TestStartupState = {
-  phase: 'starting' | 'ready',
-  sequence: number,
-  routeId?: number,
-  pending?: {fragment: string, routeId: number}
-};
-
-const createStartupState = (): TestStartupState => ({phase: 'starting', sequence: 0});
+const createStartupState = (): FragmentRouteHost => ({phase: 'starting', sequence: 0});
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -102,7 +94,7 @@ describe('open v1 fragment links', () => {
 
   it('opens a link immediately when startup is already ready', async() => {
     const fragment = encodeFragmentLink({type: 1, username: 'alice'});
-    const state: TestStartupState = {phase: 'ready', sequence: 1, routeId: 1};
+    const state: FragmentRouteHost = {phase: 'ready', sequence: 1, routeId: 1};
 
     await routeFragmentHash(state, fragment, 1, true, false, vi.fn());
 
