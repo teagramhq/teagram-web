@@ -12,7 +12,7 @@ type CrossServerFragmentRouterOptions<Link extends HostedFragmentLink, Server, C
   getHash: () => string,
   confirm: (host: string, signal: AbortSignal, isCurrent: () => boolean, link: Link) => Promise<Confirmation<Context>>,
   resolveServer: (host: string, signal: AbortSignal) => Promise<Server | undefined>,
-  open: (link: Link, server: Server, context: Context | undefined, signal: AbortSignal) => Promise<void> | void,
+  open: (link: Link, server: Server, context: Context | undefined, signal: AbortSignal, fragment: string) => Promise<void> | void,
   onCancel?: (fragment: string) => void,
   onError?: (error: unknown) => void
 };
@@ -107,7 +107,7 @@ export function createCrossServerFragmentRouter<Link extends HostedFragmentLink,
         return activeRequest && activeRequest !== active ? activeRequest.promise : false;
       }
       try {
-        await options.open(link, server, confirmation.context, controller.signal);
+        await options.open(link, server, confirmation.context, controller.signal, fragment);
         disposeActive?.();
         disposeActive = undefined;
       } catch(error) {

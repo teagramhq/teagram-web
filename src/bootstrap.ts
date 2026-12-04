@@ -342,7 +342,7 @@ async function showServerPicker(initialError?: string) {
 
     const {server: discovered, pin, pinState, id} = profile;
     if(pinState === 'mismatch') {
-      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
       showServerIdentityChanged(discovered, pin!, id);
       return;
     }
@@ -643,7 +643,7 @@ function createServerSelectionAction(
 
     const {server: discovered, pin, pinState} = profile;
     if(pinState === 'mismatch') {
-      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
       blockedServer = discovered;
       blockedPin = pin;
       publish({phase: 'checking', host, changing, locked: true});
@@ -957,7 +957,7 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
       try {
         const profile = await resolveServerProfile(host);
         if(profile.pinState === 'mismatch') {
-          void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
+          void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
           return false;
         }
         if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {

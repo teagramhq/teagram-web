@@ -364,8 +364,11 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   test.setTimeout(240_000);
   const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
   const requestsToServer: string[] = [];
+  const requestsToDefaultHost: string[] = [];
   page.context().on('request', (request) => {
-    if(new URL(request.url()).hostname === SERVER_HOST) requestsToServer.push(request.url());
+    const url = new URL(request.url());
+    if(url.hostname === SERVER_HOST) requestsToServer.push(request.url());
+    if(url.hostname === 'web.teagram.io') requestsToDefaultHost.push(`${request.url()}\n${request.postData() || ''}`);
   });
   const {pageErrors} = await setupCustomRegistrationPage(page, testInfo, 1, false, fragment);
   const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
@@ -374,8 +377,8 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   expect(requestsToServer).toEqual([]);
 
   const targetPagePromise = page.context().waitForEvent('page');
+  const defaultRequestsBeforeConfirm = requestsToDefaultHost.length;
   await sourceConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
-  expect(await page.evaluate(() => (window as any).__teagramPrivateUsernameInvitePending)).toBeUndefined();
   const target = await targetPagePromise;
   const targetErrors: string[] = [];
   target.on('pageerror', (error) => targetErrors.push(error.message));
@@ -385,6 +388,7 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   await targetConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
   await expect(target.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
   await expect(target.getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 60_000});
+  await expect.poll(() => page.evaluate(() => (window as any).__teagramPrivateUsernameInvitePending), {timeout: 30_000}).toBeUndefined();
   await expect.poll(() => target.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__))).toBe(SERVER_HOST);
   await expect.poll(() => target.evaluate(() => window.name)).toBe('');
   expect(new URL(target.url()).hash).toBe('');
@@ -410,6 +414,7 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   ]);
   expect(calls.find((call) => call.method === 'auth.signIn')?.params?.phone_code).toBe(INVITE_SECRET);
   expect(JSON.stringify(calls.filter((call) => call.method !== 'auth.signIn'))).not.toContain(INVITE_SECRET);
+  expect(requestsToDefaultHost.slice(defaultRequestsBeforeConfirm).join('\n')).not.toContain(INVITE_SECRET);
   const targetStorage = await target.evaluate(() => ({
     local: JSON.stringify(Object.entries(localStorage)),
     session: JSON.stringify(Object.entries(sessionStorage))

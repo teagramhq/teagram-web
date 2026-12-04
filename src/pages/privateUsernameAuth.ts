@@ -19,6 +19,7 @@ export type PrivateUsernameAuthResult =
   | {kind: 'invalidUsername'}
   | {kind: 'invalidDisplayName'}
   | {kind: 'invalidInvite'}
+  | {kind: 'inviteHostMismatch', host: string}
   | {kind: 'registrationClosed'}
   | {kind: 'termsDeclined'}
   | {kind: 'termsAcceptanceError', errorType?: string}
@@ -33,7 +34,7 @@ export type PrivateUsernameRegistrationMode = 'closed' | 'invite' | 'open';
 type PrivateUsernameRegistrationOptions = {
   displayName: string,
   password: string,
-  inviteSecret?: InviteSecret,
+  inviteSecret?: string,
   inviteHost?: string,
   updatePasswordSettings: (password: string) => Promise<unknown>,
   requestTermsAcceptance?: (terms: HelpTermsOfService) => Promise<boolean>,
@@ -115,11 +116,12 @@ export async function authenticatePrivateUsername(
   const parsedInvite = registration?.mode === 'invite' ? await parsePrivateUsernameInvite(registration.inviteSecret || '') : undefined;
   if(registration?.mode === 'invite' && !parsedInvite) return {kind: 'invalidInput'};
   if(registration?.mode === 'invite' && (registration.inviteSource === 'v1' || parsedInvite?.host)) {
-    if(registration.inviteHost && parsedInvite?.host && registration.inviteHost !== parsedInvite.host) {
-      return {kind: 'invalidInvite'};
+    const inviteIsFragment = isV1PrivateUsernameInvite(registration.inviteSecret || '');
+    const inviteHost = inviteIsFragment ? parsedInvite?.host : registration.inviteHost || parsedInvite?.host;
+    if(inviteHost && inviteHost !== getActiveServerHost()) {
+      return {kind: 'inviteHostMismatch', host: inviteHost};
     }
-    const inviteHost = parsedInvite?.host || registration.inviteHost;
-    if(inviteHost ? inviteHost !== getActiveServerHost() : getRuntimeServerId() !== 'default') {
+    if(!inviteHost && getRuntimeServerId() !== 'default') {
       return {kind: 'invalidInvite'};
     }
   }

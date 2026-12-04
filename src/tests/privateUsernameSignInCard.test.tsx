@@ -98,6 +98,7 @@ vi.mock('@lib/langPack', async(importOriginal) => {
       'Teagram.Registration.InvalidUsername': 'Choose a valid username.',
       'Teagram.Registration.InvalidDisplayName': 'Enter a display name.',
       'Teagram.Registration.InvalidInvite': 'This invite can\'t be used. Ask whoever invited you for a new one.',
+      'Teagram.Registration.InviteHostMismatch': `This invite is for ${args?.[0]}; use that server instead.`,
       'Teagram.Registration.InviteRequired': 'Paste the invite link or code you were sent.',
       'Teagram.Registration.InviteFromLink': 'Filled in from your invite link.',
       'Teagram.Registration.InviteMalformed': 'That\'s not a complete invite link or code. Copy the whole link and paste it again.',
@@ -1520,7 +1521,7 @@ describe('private username sign-in card', () => {
     }), {authKeyRecovery: true});
   });
 
-  it('rejects a pasted v1 invite that names another custom server before making an auth request', async() => {
+  it('explains which server a pasted v1 invite belongs to before making an auth request', async() => {
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'second-server.example.test');
     const fragment = encodeFragmentLink({
@@ -1544,6 +1545,39 @@ describe('private username sign-in card', () => {
     fill('Password', 'StrongPassword123');
     fill('Confirm password', 'StrongPassword123');
     fill('Invite link or code', `https://web.teagram.io/${fragment}`);
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('This invite is for other-server.example.test; use that server instead.'));
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it('rejects a pasted hostless v1 invite instead of inheriting the host of a loaded invite', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'chat.example');
+    const secretBytes = Uint8Array.from({length: 32}, (_, index) => index);
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const hostedFragment = encodeFragmentLink({type: 5, host: 'chat.example', secret: secretBytes});
+    const hostlessFragment = encodeFragmentLink({type: 5, secret: secretBytes});
+    expect(restorePrivateUsernameV1InviteFragment(hostedFragment)).toBe(true);
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+
+    mount();
+    const inviteInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+      expect(input?.value).toBe(secret);
+      return input;
+    });
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    inviteInput.value = hostlessFragment;
+    inviteInput.dispatchEvent(new Event('input', {bubbles: true}));
     (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
 
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('This invite can\'t be used.'));

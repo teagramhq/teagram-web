@@ -36,7 +36,8 @@ describe('cross-server fragment routing', () => {
       {type: 1, host: 'chat.example', username: 'alice'},
       {host: 'chat.example'},
       'new-tab',
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      '#~hosted-link'
     );
   });
 
@@ -68,7 +69,8 @@ describe('cross-server fragment routing', () => {
       {type: 5, host: 'chat.example', secret: new Uint8Array(32)},
       {host: 'chat.example'},
       'new-tab',
-      expect.any(AbortSignal)
+      expect.any(AbortSignal),
+      '#~hosted-invite'
     );
   });
 

@@ -1,12 +1,62 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+
+const handoffMocks = vi.hoisted(() => ({
+  prepare: vi.fn(),
+  reject: vi.fn()
+}));
+
+vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
+  isPrivateUsernameInviteAccountHandoffPending: () => false,
+  preparePrivateUsernameInviteAccountHandoff: handoffMocks.prepare,
+  rejectPrivateUsernameInviteAccountHandoff: handoffMocks.reject
+}));
+
 import {createBootCrossServerRouter} from '@/lib/crossServerFragmentBoot';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
+const HOSTED_INVITE = encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
+
+function createPanelUi() {
+  const errors: string[] = [];
+  const showPanel = vi.fn((title: string, description?: string) => {
+    const shell = document.createElement('div');
+    shell.dataset.title = title;
+    const card = document.createElement('section');
+    if(description) card.textContent = description;
+    shell.append(card);
+    document.body.append(shell);
+    return {shell, card};
+  });
+  const createButton = (label: string, onClick: () => void) => {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    return button;
+  };
+  return {
+    errors,
+    showPanel,
+    createButton,
+    addError: vi.fn((_card: HTMLElement, message: string) => errors.push(message))
+  };
+}
+
+async function captureHostedInvite() {
+  const capture = await import('@helpers/capturePrivateUsernameInvite');
+  capture.getCapturedPrivateUsernameInvite(true);
+  history.replaceState(history.state, '', '/');
+  history.replaceState(history.state, '', `/${HOSTED_INVITE}`);
+  return capture;
+}
+
 describe('cross-server profile boot', () => {
   afterEach(() => {
+    handoffMocks.prepare.mockReset();
+    handoffMocks.reject.mockReset();
     vi.restoreAllMocks();
     document.body.replaceChildren();
     history.replaceState(history.state, '', '/');
+    (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(HOSTED_INVITE);
   });
 
   it('does not carry the source account number into the linked profile tab', async() => {
@@ -19,23 +69,8 @@ describe('cross-server profile boot', () => {
     } as unknown as Window;
     vi.spyOn(window, 'open').mockReturnValue(targetWindow);
 
-    const createButton = (label: string, onClick: () => void) => {
-      const button = document.createElement('button');
-      button.textContent = label;
-      button.addEventListener('click', onClick);
-      return button;
-    };
-    const router = createBootCrossServerRouter('web.teagram.io', {
-      showPanel() {
-        const shell = document.createElement('div');
-        const card = document.createElement('section');
-        shell.append(card);
-        document.body.append(shell);
-        return {shell, card};
-      },
-      createButton,
-      addError: vi.fn()
-    });
+    const ui = createPanelUi();
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
     const fragment = encodeFragmentLink({type: 1, host: 'chat.example', username: 'alice'});
     history.replaceState(history.state, '', `/?account=2${fragment}`);
 
@@ -49,6 +84,126 @@ describe('cross-server profile boot', () => {
 
       expect(replace).toHaveBeenCalledOnce();
       expect(new URL(replace.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('discards a captured hosted invite when the user cancels confirmation', async() => {
+    const capture = await captureHostedInvite();
+    const ui = createPanelUi();
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Cancel')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(routing).resolves.toBe(false);
+
+      expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+      expect(handoffMocks.prepare).not.toHaveBeenCalled();
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('discards a captured hosted invite when a hashchange replaces confirmation', async() => {
+    const capture = await captureHostedInvite();
+    const router = createBootCrossServerRouter('web.teagram.io', createPanelUi());
+    router.listen(window);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      history.replaceState(history.state, '', '/#replaced');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await routing;
+      await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+
+      expect(handoffMocks.prepare).not.toHaveBeenCalled();
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('shows a retry and keeps a captured invite when transfer fails, then consumes it after retry succeeds', async() => {
+    const capture = await captureHostedInvite();
+    const ui = createPanelUi();
+    const targetWindows = [0, 1].map(() => ({
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window));
+    let targetWindowIndex = 0;
+    vi.spyOn(window, 'open').mockImplementation(() => targetWindows[targetWindowIndex++] || null);
+    handoffMocks.prepare
+    .mockReturnValueOnce({transferTo: vi.fn(async() => false), cancel: vi.fn()})
+    .mockReturnValueOnce({transferTo: vi.fn(async() => true), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+
+    try {
+      const firstRouting = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await firstRouting;
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('try again'))).toBe(true));
+      expect(capture.getCapturedPrivateUsernameInvite()).toBe(HOSTED_INVITE);
+      expect(targetWindows[0].close).toHaveBeenCalledOnce();
+      expect(handoffMocks.prepare).toHaveBeenCalledOnce();
+
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Try again')!.click();
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+
+      expect(handoffMocks.prepare).toHaveBeenCalledTimes(2);
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('discards a captured invite when the confirmed server rejects its identity', async() => {
+    const capture = await captureHostedInvite();
+    const ui = createPanelUi();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare.mockImplementation((_secret: string, _source: Window, options: {onIdentityMismatch?: () => void}) => ({
+      transferTo: vi.fn(async() => {
+        options.onIdentityMismatch?.();
+        return false;
+      }),
+      cancel: vi.fn()
+    }));
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await routing;
+
+      await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+      expect(ui.errors.some((message) => message.includes('identity changed'))).toBe(true);
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(false);
+      expect(handoffMocks.prepare).toHaveBeenCalledOnce();
     } finally {
       router.dispose();
     }

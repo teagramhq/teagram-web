@@ -75,13 +75,14 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!isDefaultServer) {
+    let link: FragmentLink;
     try {
-      const link = decodeFragmentLink(fragment);
-      if(link.type === 5 && link.host && link.host === getActiveServerHost()) return await processFragmentLink(link, fragment);
+      link = decodeFragmentLink(fragment);
     } catch(error) {
       log.error('fragment route decoding failed', error);
       return;
     }
+    if(link.type === 5 && link.host && link.host === getActiveServerHost()) return processFragmentLink(link, fragment);
   }
   return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, fragment), isDefaultServer);
 }

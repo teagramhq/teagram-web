@@ -16,6 +16,7 @@ import {
   restorePrivateUsernameV1InviteSecretForRetry,
   takePrivateUsernameV1InviteSecretFromFragment
 } from '@/lib/fragmentLink';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 const takeV1InviteSecret = () => {
   const fragment = takePrivateUsernameV1InviteFragment();
@@ -973,6 +974,38 @@ describe('private username sign-in', () => {
         inviteSource: 'v1',
         inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
         inviteHost: 'other.example',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        updatePasswordSettings: vi.fn()
+      })).resolves.toEqual({kind: 'inviteHostMismatch', host: 'other.example'});
+
+      expect(invokeApi).not.toHaveBeenCalled();
+    } finally {
+      if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+      if(previousServerHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousServerHost;
+    }
+  });
+
+  it('does not trust a captured host when the submitted v1 fragment is hostless', async() => {
+    const runtime = globalThis as typeof globalThis & {
+      __TEAGRAM_ACTIVE_SERVER_ID__?: string,
+      __TEAGRAM_ACTIVE_SERVER_HOST__?: string
+    };
+    const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    const previousServerHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    const inviteSecret = encodeFragmentLink({type: 5, secret: new Uint8Array(32)});
+    const invokeApi = vi.fn();
+
+    try {
+      await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
+        mode: 'invite',
+        inviteSource: 'v1',
+        inviteSecret,
+        inviteHost: 'chat.example',
         displayName: 'Alice Example',
         password: 'StrongPassword123',
         updatePasswordSettings: vi.fn()

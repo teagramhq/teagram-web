@@ -1,4 +1,5 @@
 import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
+import {logger} from '@lib/logger';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
@@ -8,8 +9,11 @@ const TRANSFER_TIMEOUT_MS = 15_000;
 type InviteHandoffMessage = {
   type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
   transferId: string,
+  reason?: 'server-identity-mismatch',
   fragment?: string
 };
+
+const log = logger('PrivateUsernameInviteHandoff');
 
 export type PrivateUsernameInviteAccountHandoff = {
   transferTo: (url: URL) => Promise<boolean>,
@@ -19,7 +23,8 @@ export type PrivateUsernameInviteAccountHandoff = {
 type PrivateUsernameInviteAccountHandoffOptions = {
   targetWindow?: WindowProxy,
   targetHost?: string,
-  timeoutMs?: number
+  timeoutMs?: number,
+  onIdentityMismatch?: () => void
 };
 
 export function preparePrivateUsernameInviteAccountHandoff(
@@ -70,7 +75,13 @@ export function preparePrivateUsernameInviteAccountHandoff(
     }
 
     if(event.data.type === 'invite-secret-received' && secretSent) finish(true);
-    if(event.data.type === 'invite-secret-rejected') finish(false);
+    if(event.data.type === 'invite-secret-rejected') {
+      try {
+        if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
+      } finally {
+        finish(false);
+      }
+    }
   };
 
   sourceWindow.addEventListener('message', onMessage);
@@ -157,8 +168,14 @@ export function capturePrivateUsernameInviteAccountHandoff(
     if(invite.type !== 5) return;
     if(expectedHost && invite.host !== expectedHost) {
       try {
-        opener.postMessage({type: 'invite-secret-rejected', transferId} satisfies InviteHandoffMessage, targetOrigin);
-      } catch{} finally {
+        opener.postMessage({
+          type: 'invite-secret-rejected',
+          reason: 'server-identity-mismatch',
+          transferId
+        } satisfies InviteHandoffMessage, targetOrigin);
+      } catch(error) {
+        log.error('could not reject an invite from a different server', error);
+      } finally {
         targetWindow.name = '';
         finish(false);
       }
@@ -189,7 +206,10 @@ export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Windo
   return targetWindow.name.startsWith(TRANSFER_NAME_PREFIX);
 }
 
-export function rejectPrivateUsernameInviteAccountHandoff(targetWindow: Window = window) {
+export function rejectPrivateUsernameInviteAccountHandoff(
+  targetWindow: Window = window,
+  reason?: 'server-identity-mismatch'
+) {
   const transferName = targetWindow.name;
   if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;
   const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
@@ -197,7 +217,11 @@ export function rejectPrivateUsernameInviteAccountHandoff(targetWindow: Window =
   targetWindow.name = '';
   if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
   try {
-    opener.postMessage({type: 'invite-secret-rejected', transferId} satisfies InviteHandoffMessage, targetWindow.location.origin);
+    opener.postMessage({
+      type: 'invite-secret-rejected',
+      ...(reason ? {reason} : {}),
+      transferId
+    } satisfies InviteHandoffMessage, targetWindow.location.origin);
   } catch{
     return false;
   }

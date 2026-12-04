@@ -1,4 +1,9 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+
+const loggerMocks = vi.hoisted(() => ({error: vi.fn()}));
+
+vi.mock('@lib/logger', () => ({logger: () => ({error: loggerMocks.error})}));
+
 import {
   capturePrivateUsernameInviteAccountHandoff,
   preparePrivateUsernameInviteAccountHandoff
@@ -145,23 +150,28 @@ describe('v1 invite account handoff', () => {
       return child;
     }));
 
-    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET, window, {timeoutMs: 1000});
+    const onIdentityMismatch = vi.fn();
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET, window, {timeoutMs: 1000, onIdentityMismatch});
     const transfer = handoff!.transferTo(new URL('/?__tg_cross_server_profile=1', ORIGIN));
     let resolved = false;
     void transfer.then(() => { resolved = true; });
     const transferId = child.name.slice('teagram-v1-invite:'.length);
-    window.dispatchEvent(message({type: 'invite-secret-rejected', transferId}, ORIGIN, child));
+    window.dispatchEvent(message({type: 'invite-secret-rejected', reason: 'server-identity-mismatch', transferId}, ORIGIN, child));
     await Promise.resolve();
 
     expect(resolved).toBe(true);
     await expect(transfer).resolves.toBe(false);
+    expect(onIdentityMismatch).toHaveBeenCalledOnce();
     expect(child.postMessage).not.toHaveBeenCalled();
     expect(handoff!.cancel).toBeDefined();
   });
 
   it('rejects a handed-off invite whose host differs from the confirmed profile', async() => {
     const transferId = '123e4567-e89b-12d3-a456-426614174000';
-    const opener = {postMessage: vi.fn()};
+    const rejectionError = new Error('postMessage failed');
+    const opener = {postMessage: vi.fn((data: {type: string}) => {
+      if(data.type === 'invite-secret-rejected') throw rejectionError;
+    })};
     const child = new EventTarget() as Window & {name: string, opener: WindowProxy};
     child.name = `teagram-v1-invite:${transferId}`;
     child.opener = opener as unknown as WindowProxy;
@@ -176,7 +186,8 @@ describe('v1 invite account handoff', () => {
 
     await expect(capture).resolves.toBe(false);
     expect(receive).not.toHaveBeenCalled();
-    expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-rejected', transferId}, ORIGIN);
+    expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-rejected', reason: 'server-identity-mismatch', transferId}, ORIGIN);
+    expect(loggerMocks.error).toHaveBeenCalledWith('could not reject an invite from a different server', rejectionError);
     expect(child.name).toBe('');
   });
 

@@ -1,7 +1,7 @@
 import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
-import {decodeFragmentLink, encodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
+import {decodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
 import {isPrivateUsernameInviteAccountHandoffPending, preparePrivateUsernameInviteAccountHandoff, rejectPrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 export type CrossServerBootPanel = {
@@ -75,7 +75,9 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     });
   }
 
-  function open(link: FragmentLink, context: RouteContext, signal: AbortSignal) {
+  let retryRoute: (fragment: string) => void = () => {};
+
+  function open(link: FragmentLink, context: RouteContext, signal: AbortSignal, fragment: string) {
     if(signal.aborted || !link.host) return;
     const localFragment = link.type === 5 ? '' : makeServerLocalFragment(link);
     const targetUrl = new URL(location.href);
@@ -85,11 +87,13 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     targetUrl.searchParams.set(CROSS_SERVER_PROFILE_QUERY_PARAM, '1');
     targetUrl.hash = localFragment;
     let inviteHandoff: ReturnType<typeof preparePrivateUsernameInviteAccountHandoff>;
+    let identityRejected = false;
     if(link.type === 5) {
       inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
         targetWindow: context.targetWindow,
         targetHost: link.host,
-        timeoutMs: 300_000
+        timeoutMs: 300_000,
+        onIdentityMismatch: () => { identityRejected = true; }
       });
       if(!inviteHandoff) throw new Error('The invite could not be prepared for the confirmed server.');
     }
@@ -97,10 +101,42 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       context.targetWindow.sessionStorage.clear();
       writeCrossServerProfileContext(context.targetWindow.sessionStorage, link.host, localFragment || undefined);
       if(!context.invite) context.targetWindow.opener = null;
-      if(inviteHandoff) void inviteHandoff.transferTo(targetUrl);
-      else context.targetWindow.location.replace(targetUrl.href);
+      if(inviteHandoff) {
+        const cancelHandoff = () => {
+          inviteHandoff.cancel();
+          clearSourceHash(fragment);
+        };
+        signal.addEventListener('abort', cancelHandoff, {once: true});
+        context.used = true;
+        const reportTransferFailure = () => {
+          if(identityRejected) clearSourceHash(fragment);
+          try {
+            context.targetWindow.close();
+          } catch(error) {
+            console.error('could not close the failed invite tab', error);
+          }
+          const {card} = showPanel('Could not open this server');
+          addError(card, identityRejected ?
+            'The server identity changed. The invite was discarded for your safety.' :
+            'The invite could not be transferred. It is still available; try again.');
+          if(!identityRejected) card.append(createButton('Try again', () => retryRoute(fragment)));
+        };
+        const finishTransfer = (transferred: boolean) => {
+          signal.removeEventListener('abort', cancelHandoff);
+          if(signal.aborted) return;
+          if(transferred) clearSourceHash(fragment);
+          else reportTransferFailure();
+        };
+        void inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
+          console.error('invite account handoff failed', error);
+          finishTransfer(false);
+        });
+        return;
+      } else {
+        context.targetWindow.location.replace(targetUrl.href);
+      }
       context.used = true;
-      clearSourceHash(encodeFragmentLink(link));
+      clearSourceHash(fragment);
     } catch{
       inviteHandoff?.cancel();
       throw new Error('The separate server tab could not be prepared. Check browser storage and pop-up settings.');
@@ -121,9 +157,9 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     getHash: () => location.hash,
     confirm,
     resolveServer: async(host) => host,
-    open: async(link, host, context, signal) => {
+    open: async(link, host, context, signal, fragment) => {
       if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');
-      open(link, context, signal);
+      await open(link, context, signal, fragment);
     },
     onCancel: clearSourceHash,
     onError: () => {
@@ -131,6 +167,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       addError(card, 'The separate server tab could not be opened. Check browser storage and pop-up settings.');
     }
   });
+  retryRoute = (fragment) => { void router.route(fragment, true); };
   router.listen(window);
   return router;
 }

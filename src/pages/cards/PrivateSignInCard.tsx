@@ -67,6 +67,7 @@ type PrivateUsernameUiError =
   | 'invalidUsername'
   | 'invalidDisplayName'
   | 'invalidInvite'
+  | 'inviteHostMismatch'
   | 'malformedInvite'
   | 'registrationClosed'
   | 'passwordMismatch'
@@ -252,6 +253,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const [turnstileSiteKey, setTurnstileSiteKey] = createSignal<string>();
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
   const [error, setError] = createSignal<PrivateUsernameUiError>();
+  const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
 
   let cancelled = false;
   let activeIdentifier = '';
@@ -357,8 +359,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     inviteSecretInput.disabled = true;
   }
 
-  function showError(errorKind: PrivateUsernameUiError) {
+  function showError(errorKind: PrivateUsernameUiError, host?: string) {
     setError(errorKind);
+    setInviteHostMismatch(errorKind === 'inviteHostMismatch' ? host : undefined);
     if(errorKind === 'credentials' || errorKind === 'usernameTaken' || errorKind === 'invalidUsername') {
       usernameInput.classList.add('error');
       usernameInput.setAttribute('aria-invalid', 'true');
@@ -367,7 +370,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       confirmPasswordInput.classList.add('error');
       confirmPasswordInput.setAttribute('aria-invalid', 'true');
     }
-    if(errorKind === 'malformedInvite' || errorKind === 'invalidInvite') {
+    if(errorKind === 'malformedInvite' || errorKind === 'invalidInvite' || errorKind === 'inviteHostMismatch') {
       inviteSecretInput.classList.add('error');
       inviteSecretInput.setAttribute('aria-invalid', 'true');
       inviteSecretInput.focus();
@@ -412,7 +415,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   function isInlineRegistrationError() {
-    return ['usernameTaken', 'invalidUsername', 'passwordMismatch', 'malformedInvite', 'invalidInvite'].includes(error() || '');
+    return ['usernameTaken', 'invalidUsername', 'passwordMismatch', 'malformedInvite', 'invalidInvite', 'inviteHostMismatch'].includes(error() || '');
   }
 
   async function finishPendingPasswordSetup(): Promise<void> {
@@ -614,10 +617,15 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           showError('malformedInvite');
           return;
         }
-        if(isV1PrivateUsernameInvite(inviteSecretField.value) || registrationInviteSecret === v1InviteSecretFromLink()) {
+        const pastedV1Fragment = isV1PrivateUsernameInvite(inviteSecretField.value);
+        if(pastedV1Fragment || registrationInviteSecret === v1InviteSecretFromLink()) {
           registrationInviteSource = 'v1';
-          registrationInviteHost = registrationInviteHost || v1InviteHostFromLink();
-          if(registrationInviteHost ? registrationInviteHost !== getActiveServerHost() : getRuntimeServerId() !== 'default') {
+          if(!pastedV1Fragment) registrationInviteHost = v1InviteHostFromLink();
+          if(registrationInviteHost && registrationInviteHost !== getActiveServerHost()) {
+            showError('inviteHostMismatch', registrationInviteHost);
+            return;
+          }
+          if(!registrationInviteHost && getRuntimeServerId() !== 'default') {
             showError('invalidInvite');
             return;
           }
@@ -645,7 +653,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         inviteSource: registrationInviteSource,
         displayName: displayNameField.value,
         password: passwordInput.value,
-        inviteSecret: registrationInviteSecret,
+        inviteSecret: inviteSecretField.value.trim(),
         inviteHost: registrationInviteHost,
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
@@ -697,6 +705,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           break;
         case 'invalidInvite':
           showError('invalidInvite');
+          break;
+        case 'inviteHostMismatch':
+          showError('inviteHostMismatch', result.host);
           break;
         case 'registrationClosed':
           setRegistrationMode('closed');
@@ -1009,6 +1020,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         return i18n('Teagram.Registration.InvalidDisplayName');
       case 'invalidInvite':
         return i18n('Teagram.Registration.InvalidInvite');
+      case 'inviteHostMismatch':
+        return i18n('Teagram.Registration.InviteHostMismatch', [inviteHostMismatch() || '']);
       case 'malformedInvite':
         return i18n('Teagram.Registration.InviteMalformed');
       case 'registrationClosed':
@@ -1200,10 +1213,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
                   {registrationMode() === 'invite' && (
                     <p
                       id="registration-invite-secret-status"
-                      class={['invalidInvite', 'malformedInvite'].includes(error() || '') ? styles.registrationFieldStatusError : styles.registrationFieldStatus}
-                      role={['invalidInvite', 'malformedInvite'].includes(error() || '') ? 'alert' : 'status'}
+                      class={['invalidInvite', 'malformedInvite', 'inviteHostMismatch'].includes(error() || '') ? styles.registrationFieldStatusError : styles.registrationFieldStatus}
+                      role={['invalidInvite', 'malformedInvite', 'inviteHostMismatch'].includes(error() || '') ? 'alert' : 'status'}
                     >
-                      {error() === 'invalidInvite' ? i18n('Teagram.Registration.InvalidInvite') :
+                      {error() === 'inviteHostMismatch' ? i18n('Teagram.Registration.InviteHostMismatch', [inviteHostMismatch() || '']) :
+                        error() === 'invalidInvite' ? i18n('Teagram.Registration.InvalidInvite') :
                         error() === 'malformedInvite' ? i18n('Teagram.Registration.InviteMalformed') :
                           inviteSecretFromLinkShown() ? i18n('Teagram.Registration.InviteFromLink') :
                             inviteSecretEntered() ? '' : i18n('Teagram.Registration.InviteRequired')}
