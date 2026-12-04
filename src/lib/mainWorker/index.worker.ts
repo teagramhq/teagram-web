@@ -310,19 +310,32 @@ port.addMultipleEventsListeners({
             recoveryErrors.push(recoveryError);
           }
 
-          DeferredIsUsingPasscode.resolveDeferred(true);
-          pushSingleManager.registerAgain();
+          if(recoveryErrors.length) {
+            DeferredIsUsingPasscode.resetDeferred();
+            isLocked = true;
+
+            const recoveryFailure = new Error('Passcode enable recovery failed before every store was encrypted');
+            (recoveryFailure as any).cause = error;
+            (recoveryFailure as any).rollbackErrors = rollbackErrors;
+            (recoveryFailure as any).recoveryErrors = recoveryErrors;
+            throw recoveryFailure;
+          }
+
           try {
             await port.invokeExceptSourceAsync('toggleUsingPasscode', payload, source);
           } catch(recoveryError) {
-            recoveryErrors.push(recoveryError);
+            DeferredIsUsingPasscode.resetDeferred();
+            isLocked = true;
+
+            const recoveryFailure = new Error('Passcode enable recovery could not notify other contexts');
+            (recoveryFailure as any).cause = error;
+            (recoveryFailure as any).recoveryErrors = [recoveryError];
+            throw recoveryFailure;
           }
+
+          DeferredIsUsingPasscode.resolveDeferred(true);
+          pushSingleManager.registerAgain();
           isLocked = false;
-
-          if(recoveryErrors.length) {
-            log.error('passcode enable is committed with storage recovery pending', recoveryErrors);
-          }
-
           return;
         }
 

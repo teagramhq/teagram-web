@@ -192,7 +192,7 @@ export default class AppStorage<
         if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
           await storage.save(keys, values);
         } else {
-          storage.save(keys, values);
+          await storage.save(keys, values);
         }
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {

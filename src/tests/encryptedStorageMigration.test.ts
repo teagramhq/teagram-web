@@ -117,6 +117,44 @@ test('passcode change preflight rejects an unreadable encrypted store', async() 
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(unreadableCiphertext));
 });
 
+test('passcode metadata writes wait for the IndexedDB transaction to finish', async() => {
+  const {default: commonStateStorage} = await import('@lib/commonStateStorage');
+  await commonStateStorage.get('settings', false);
+
+  let signalWriteStarted!: () => void;
+  const writeStarted = new Promise<void>((resolve) => signalWriteStarted = resolve);
+  let finishWrite!: () => void;
+  vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(() => {
+    signalWriteStarted();
+    return new Promise((resolve) => finishWrite = () => resolve(undefined));
+  });
+
+  const setPasscode = commonStateStorage.set({
+    passcode: {verificationHash: new Uint8Array(), verificationSalt: new Uint8Array(), encryptionSalt: new Uint8Array()}
+  });
+  await writeStarted;
+
+  let settled = false;
+  void setPasscode.then(() => settled = true, () => settled = true);
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  finishWrite();
+  await expect(setPasscode).resolves.toBeUndefined();
+});
+
+test('passcode metadata writes reject when IndexedDB persistence fails', async() => {
+  const {default: commonStateStorage} = await import('@lib/commonStateStorage');
+  await commonStateStorage.get('settings', false);
+
+  const writeFailure = new Error('passcode metadata write failed');
+  vi.spyOn(IDBStorage.prototype, 'save').mockRejectedValue(writeFailure);
+
+  await expect(commonStateStorage.set({
+    passcode: {verificationHash: new Uint8Array(), verificationSalt: new Uint8Array(), encryptionSalt: new Uint8Array()}
+  })).rejects.toBe(writeFailure);
+});
+
 test('passcode enable preserves plaintext if the encrypted session store is unreadable', async() => {
   const db = getCommonDatabaseState();
   const encryptedStore = new IDBStorage(db, 'localStorage__encrypted');

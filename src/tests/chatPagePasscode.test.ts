@@ -1,13 +1,22 @@
 import {expect, it, vi} from 'vitest';
 
-const state = vi.hoisted(() => ({events: [] as string[], rejectPrepare: false, rejectServiceToggle: undefined as boolean | undefined}));
+const state = vi.hoisted(() => ({
+  events: [] as string[],
+  rejectPrepare: false,
+  rejectServiceToggle: undefined as boolean | undefined,
+  mainToggleErrors: [] as (string | undefined)[]
+}));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
   rootScope: {dispatchEvent: (_event: string, value: boolean) => { state.events.push(`event:${value}`); }},
   apiManagerProxy: {
     invoke: async(type: string, payload?: any) => {
       state.events.push(type);
-      if(type === 'toggleUsingPasscode') state.events.push(`main-toggle:${payload.isUsingPasscode}`);
+      if(type === 'toggleUsingPasscode') {
+        state.events.push(`main-toggle:${payload.isUsingPasscode}`);
+        const error = state.mainToggleErrors.shift();
+        if(error) throw new Error(error);
+      }
       if(type === 'preparePasscodeSnapshots' && state.rejectPrepare) throw new Error('prepare failed');
     },
     serviceMessagePort: {invoke: async(type: string, payload?: any) => {
@@ -39,6 +48,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
 vi.mock('@lib/passcode/keyStore', () => ({default: {save: () => {}}}));
 
 import {usePasscodeActions} from '@lib/passcode/actions';
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -102,6 +112,27 @@ it('rolls back the main worker if the service worker cannot enable passcode mode
     expect(state.events).not.toContain('setting:true');
     expect(state.events).not.toContain('event:true');
   } finally {
+    state.rejectServiceToggle = undefined;
+  }
+});
+
+it('keeps passcode enable locked and rejects when storage recovery fails', async() => {
+  state.events.length = 0;
+  state.rejectPrepare = false;
+  state.rejectServiceToggle = undefined;
+  state.mainToggleErrors = ['initial migration failed', 'rollback failed', 'recovery failed'];
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(false);
+
+  try {
+    await expect(usePasscodeActions().enablePasscode('a passcode')).rejects.toThrow('Passcode enable recovery failed');
+
+    expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+    expect(state.events).not.toContain('setting:true');
+    expect(state.events).not.toContain('event:true');
+    expect(state.events).not.toContain('resumePasscodeSnapshots');
+  } finally {
+    state.mainToggleErrors = [];
     state.rejectServiceToggle = undefined;
   }
 });

@@ -40,7 +40,7 @@ type AppStorageValue = {
 
 class CommonStateStorage extends AppStorage<AppStorageValue, CommonDatabase> {
   constructor() {
-    super(getCommonDatabaseState(), 'session');
+    super(getCommonDatabaseState(), 'session', ['passcode']);
   }
 }
 

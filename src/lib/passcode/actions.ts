@@ -115,11 +115,18 @@ export function usePasscodeActions() {
         }
 
         EncryptionKeyStore.save(encryptionKey);
-        DeferredIsUsingPasscode.resolveDeferred(true);
 
         if(recoveryErrors.length) {
-          console.error('passcode enable recovery is pending', recoveryErrors);
+          DeferredIsUsingPasscode.resetDeferred();
+
+          const recoveryFailure = new Error('Passcode enable recovery failed');
+          (recoveryFailure as any).cause = error;
+          (recoveryFailure as any).rollbackErrors = rollbackErrors;
+          (recoveryFailure as any).recoveryErrors = recoveryErrors;
+          throw recoveryFailure;
         }
+
+        DeferredIsUsingPasscode.resolveDeferred(true);
       } else {
         const cleanupErrors: unknown[] = [];
 
