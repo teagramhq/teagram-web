@@ -28,7 +28,7 @@ vi.mock('@config/serverContext', async(importOriginal) => ({
   getRuntimeServerId: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__ || 'default'
 }));
 
-import {handleCapturedSignedInInviteLinks, handleSignedInInviteLink} from '@/pages/privateUsernameInviteFlow';
+import {handleCapturedSignedInInviteLinks, handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import {
   takePrivateUsernameInviteSecretFromFragment,
   takePrivateUsernameV1InviteFragment
@@ -80,6 +80,30 @@ describe('v1 signup invite flow', () => {
 
       expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(V1_INVITE_SECRET, window, {targetHost: 'chat.example'});
       expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+      if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+    }
+  });
+
+  it('restores a hosted invite with its custom server after account handoff fails', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    mocks.addAccount.mockResolvedValueOnce('handoff-failed');
+
+    try {
+      await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
+      expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.Retry'});
+
+      await handleSignedInInviteLinks();
+
+      expect(mocks.addAccount).toHaveBeenCalledTimes(2);
+      expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(2, V1_INVITE_SECRET, window, {targetHost: 'chat.example'});
     } finally {
       if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
       else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;

@@ -98,7 +98,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   }
   if(result !== 'added') {
     if(source === 'v1') {
-      const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret);
+      const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost);
       toastNew({langPackKey: retryStored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
     } else if(result === 'max') {
       const retryStored = restoreInviteForRetry();
