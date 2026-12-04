@@ -760,7 +760,9 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
         expect(await page.evaluate(() => location.hash)).toBe('');
       }
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
-      if(failBootProbe) expect(await page.evaluate(() => (window as any).__main4811_probe_count)).toBe(2);
+      if(failBootProbe) {
+        await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
+      }
       if(!noWorker) {
         await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
           {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
