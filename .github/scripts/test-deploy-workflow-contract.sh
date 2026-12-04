@@ -1000,10 +1000,25 @@ check_contract() {
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Remove the deploy kubeconfig") | .if][0]')" == '${{ always() }}' ]] ||
     fail 'the deploy kubeconfig must be removed after every deployment attempt'
 
-  local deploy_run publisher_prefix target_run refresh_run
+  local deploy_run asset_manifest_run asset_download_name publisher_prefix target_run refresh_run
   deploy_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .run][0]')"
+  asset_manifest_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Build the selected web asset manifest") | .run][0]')"
+  asset_download_name="$(query '[.jobs.deploy-web.steps[] | select(.name == "Download the published private web artifact") | .with.name][0]')"
   [[ "$deploy_run" == *'.github/scripts/deploy-k8s-web.sh'* ]] ||
     fail 'production must use the shared rollback-safe k3s deployment script'
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Download the published private web artifact") | .uses][0]')" == \
+      'actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093' &&
+    "$asset_download_name" == 'private-mtproto-${{ steps.refresh.outputs.sha }}-${{ steps.pin.outputs.artifact_digest_hex }}' &&
+    "$asset_manifest_run" == *'.github/scripts/deployment-assets.mjs manifest'* &&
+    "$asset_manifest_run" == *'--dist "$RUNNER_TEMP/published-web-artifact"'* &&
+    "$asset_manifest_run" == *'--commit "$DEPLOY_SHA"'* &&
+    "$asset_manifest_run" == *'--artifact-digest "$ARTIFACT_DIGEST"'* &&
+    "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.EXPECTED_ASSET_MANIFEST_PATH][0]')" == \
+      '${{ runner.temp }}/deployment-assets.json' ]] ||
+    fail 'production must build its expected byte manifest from the selected published private artifact and pass it to the rollout smoke'
+  grep -Fq 'node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"' \
+    .github/scripts/deploy-k8s-web.sh ||
+    fail 'the rollout smoke must compare the selected artifact assets by byte hash'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.REQUIRE_SINGLE_CLOUDFLARED][0]')" == true ]] ||
     fail 'production must require exactly one ready k3s tunnel connector'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.WEB_ORIGIN][0]')" == '${{ needs.check-published-image-pin.outputs.origin }}' &&
@@ -1018,6 +1033,9 @@ check_contract() {
     fail 'Pages mode must probe the fallback service health route through the API proxy'
 
   local pages_build_attempt_guard_run pages_deploy_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
+  local test_pages_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local test_pages_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  local test_pages_manifest='{"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifactDigest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":[{"path":"index.html"}]}'
   pages_build_attempt_guard_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Require a current-attempt pin and fallback verification") | .run][0]')"
   pages_deploy_attempt_guard_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .run][0]')"
   pages_settings_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run][0]')"
@@ -1045,14 +1063,17 @@ check_contract() {
     "$pages_deploy_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
     fail 'Pages deployment must reject stale pin, fallback, artifact attempts, or a missing artifact ID'
   if PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 PAGES_ATTEMPT=1 PAGES_ARTIFACT_ID=123 GITHUB_RUN_ATTEMPT=2 \
+    ASSET_MANIFEST="$test_pages_manifest" DEPLOY_SHA="$test_pages_sha" ARTIFACT_DIGEST="$test_pages_digest" \
     bash -c "$pages_deploy_attempt_guard_run" >/dev/null 2>&1; then
     fail 'Pages deployment accepted an artifact from a prior attempt'
   fi
   if PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 PAGES_ATTEMPT=2 PAGES_ARTIFACT_ID=not-an-id GITHUB_RUN_ATTEMPT=2 \
+    ASSET_MANIFEST="$test_pages_manifest" DEPLOY_SHA="$test_pages_sha" ARTIFACT_DIGEST="$test_pages_digest" \
     bash -c "$pages_deploy_attempt_guard_run" >/dev/null 2>&1; then
     fail 'Pages deployment accepted an invalid artifact ID'
   fi
   PIN_ATTEMPT=2 FALLBACK_ATTEMPT=2 PAGES_ATTEMPT=2 PAGES_ARTIFACT_ID=123 GITHUB_RUN_ATTEMPT=2 \
+    ASSET_MANIFEST="$test_pages_manifest" DEPLOY_SHA="$test_pages_sha" ARTIFACT_DIGEST="$test_pages_digest" \
     bash -c "$pages_deploy_attempt_guard_run" >/dev/null ||
     fail 'Pages deployment rejected current-attempt pin, fallback, and artifact outputs'
   [[ "$pages_settings_run" == *'refs/heads/master'* &&
@@ -1082,7 +1103,10 @@ check_contract() {
     "$pages_archive_run" == *'./.well-known/teagram-web/source-commit.txt'* &&
     "$pages_archive_run" == *'./.well-known/teagram-web/version.txt'* &&
     "$pages_archive_run" == *'./.well-known/telegram-web/version.txt'* &&
-    "$pages_archive_run" == *'./404.html'* ]] ||
+    "$pages_archive_run" == *'./404.html'* &&
+    "$pages_archive_run" == *'.github/scripts/deployment-assets.mjs manifest'* &&
+    "$pages_archive_run" == *'--dist "$RUNNER_TEMP/pages-site"'* &&
+    "$pages_archive_run" == *'printf '\''asset_manifest='\'' >> "$GITHUB_OUTPUT"'* ]] ||
     fail 'the Pages artifact contract must preserve allowed hidden resources, omit retired version paths, and include the app 404 page'
   [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 1 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 0 &&
@@ -1099,7 +1123,13 @@ check_contract() {
     "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification") | .with."persist-credentials"][0]')" == false &&
     "$pages_verify_run" == *'.github/scripts/verify-pages-origin.mjs verify'* &&
     "$pages_verify_run" == *'--origin "$WEB_ORIGIN"'* &&
-    "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* ]] ||
+    "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* &&
+    "$pages_verify_run" == *'--asset-manifest "$RUNNER_TEMP/pages-asset-manifest.json"'* &&
+    "$(query '.jobs.build-pages-site.outputs.asset_manifest')" == '${{ steps.archive.outputs.asset_manifest }}' &&
+    "$(query '.jobs.build-pages-site.outputs.artifact_digest')" == '${{ steps.pin.outputs.artifact_digest }}' &&
+    "$pages_deploy_attempt_guard_run" == *'.sourceCommit == $sha and .artifactDigest == $digest'* &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .env.ARTIFACT_DIGEST][0]')" == \
+      '${{ needs.build-pages-site.outputs.artifact_digest }}' ]] ||
     fail 'Pages must build and upload its artifact separately from deployment, check out its source for verification, then verify the selected public origin'
   [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .id][0]')" == pages_upload &&
     "$(query '.jobs.build-pages-site.outputs.artifact_id')" == '${{ steps.pages_upload.outputs.artifact_id }}' &&

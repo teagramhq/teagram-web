@@ -27,6 +27,13 @@ file serves the selected source commit and both retired version paths return
 allow only `master`, and the Pages site must use Actions publishing and the
 configured custom domain before any Pages artifact is uploaded.
 
+Before a rollout is accepted, `Deploy.` compares the served `index.html`, the
+application's referenced JavaScript and CSS assets, the sign-in card chunk, and
+the service worker byte for byte with the selected published artifact on the
+chosen public route or k3s fallback. After Pages publishes, it checks every
+pinned Pages IP and also checks the public Pages hostname when Pages is the
+selected public origin.
+
 A failed rollout or smoke check runs:
 
 ```sh

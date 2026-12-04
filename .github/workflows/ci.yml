@@ -425,6 +425,8 @@ jobs:
           bash -n .github/scripts/run-test-web-pool.sh
           bash -n .github/scripts/test-cloudflared-connector-contract.sh
           bash -n .github/scripts/test-deploy-k8s-web-rollback.sh
+          node --check .github/scripts/deployment-assets.mjs
+          node --check .github/scripts/verify-pages-origin.mjs
           node --check scripts/real-client/browser.cjs
           node --check scripts/real-client/run.mjs
 
@@ -493,7 +495,9 @@ jobs:
             .github/workflows/private-artifact.yml \
             .github/scripts/deploy-k8s-web.sh \
             .github/scripts/install-kubectl.sh \
+            .github/scripts/deployment-assets.mjs \
             .github/scripts/smoke-k8s-web.mjs \
+            .github/scripts/verify-pages-origin.mjs \
             deploy/teagram-web/Dockerfile \
             deploy/teagram-web/nginx.conf \
             deploy/teagram-web/security-headers.conf \
@@ -744,8 +748,12 @@ jobs:
           SOURCE_SHA: ${{ steps.source.outputs.commit }}
           ARTIFACT_DIGEST: ${{ steps.artifact.outputs.artifact_digest }}
           IMAGE_REF: ghcr.io/teagramhq/teagram-web:ci
+          EXPECTED_ASSET_MANIFEST_PATH: ${{ runner.temp }}/deployment-assets.json
         run: |
           set -euo pipefail
+          node .github/scripts/deployment-assets.mjs manifest \
+            --dist dist-private --commit "$SOURCE_SHA" --artifact-digest "$ARTIFACT_DIGEST" \
+            > "$EXPECTED_ASSET_MANIFEST_PATH"
           kubectl port-forward --namespace teagram --address 127.0.0.1 service/teagram-web 18080:80 \
             >"$RUNNER_TEMP/teagram-web-port-forward.log" 2>&1 &
           port_forward_pid=$!
@@ -768,7 +776,8 @@ jobs:
             exit 1
           fi
           smoke_url=http://127.0.0.1:18080/
-          node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$SOURCE_SHA" "$ARTIFACT_DIGEST"
+          node .github/scripts/smoke-k8s-web.mjs \
+            "$smoke_url" "$SOURCE_SHA" "$ARTIFACT_DIGEST" "$EXPECTED_ASSET_MANIFEST_PATH"
           bash .github/scripts/deploy-k8s-web.sh \
             "$RUNNER_TEMP/teagram-web-ci.yaml" "$SOURCE_SHA" "$ARTIFACT_DIGEST" "$IMAGE_REF" "$smoke_url"
 

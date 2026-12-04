@@ -12,6 +12,7 @@ deploy_sha=$2
 artifact_digest=$3
 deploy_image=$4
 smoke_url=$5
+asset_manifest_path="$EXPECTED_ASSET_MANIFEST_PATH"
 verification_route=${VERIFY_ROUTE:-public}
 verification_label=${VERIFY_LABEL:-rollout}
 namespace=teagram
@@ -88,6 +89,8 @@ trap 'rollback_on_error 143' TERM
 [[ "$deploy_image" =~ ^ghcr\.io/teagramhq/teagram-web(:[A-Za-z0-9_.-]+|@sha256:[0-9a-f]{64})$ ]] ||
   fail 'image reference is invalid'
 [[ "$smoke_url" =~ ^https?://[^[:space:]]+$ ]] || fail 'smoke URL is invalid'
+[[ -n "$asset_manifest_path" && -f "$asset_manifest_path" && ! -L "$asset_manifest_path" ]] ||
+  fail 'published asset manifest must be a regular, non-symlink file'
 [[ "$verification_route" == public || "$verification_route" == fallback ]] ||
   fail 'VERIFY_ROUTE must be public or fallback'
 [[ "$verification_label" == rollout || "$verification_label" == fallback ]] ||
@@ -200,7 +203,7 @@ if [[ "$verification_route" == fallback ]]; then
   fi
 fi
 
-node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest"
+node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"
 
 trap - ERR INT TERM
 printf '%s=verified sha=%s\n' "$verification_label" "$deploy_sha"

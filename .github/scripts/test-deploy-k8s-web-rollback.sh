@@ -17,6 +17,7 @@ run_case() {
   local case_name="$1" expected_failure="$2" expected_result="${3:-failure}"
   local verification_route=public verification_label=rollout smoke_url='http://127.0.0.1:18080/'
   local log="$tmp/$case_name.log" output="$tmp/$case_name.output"
+  local asset_manifest_path="$tmp/deployment-assets.json"
   local bin="$tmp/$case_name-bin" manifest="$tmp/$case_name.yaml"
   local script_status=0
   local -a run_deploy=(bash)
@@ -30,6 +31,7 @@ run_case() {
   fi
   mkdir -p "$bin" "$tmp/$case_name-runner-temp"
   printf 'image: %s\n' "$deploy_image" >"$manifest"
+  printf '{}\n' >"$asset_manifest_path"
 
   cat >"$bin/kubectl" <<'SH'
 #!/usr/bin/env bash
@@ -187,6 +189,7 @@ SH
     KUBECTL_PID_FILE="$tmp/$case_name-kubectl-pid" \
     OLD_IMAGE="$old_image" DEPLOY_IMAGE="$deploy_image" TEST_FAILURE="$expected_failure" \
     VERIFY_ROUTE="$verification_route" VERIFY_LABEL="$verification_label" \
+    EXPECTED_ASSET_MANIFEST_PATH="$asset_manifest_path" \
     "${run_deploy[@]}" "$deploy_script" "$manifest" "$deploy_sha" "$artifact_digest" "$deploy_image" \
       "$smoke_url" >"$output" 2>&1; then
     script_status=0
@@ -253,7 +256,7 @@ SH
       if grep -Fq 'rollout=verified sha=' "$output"; then
         fail "$case_name printed the public rollout marker for a fallback probe"
       fi
-      grep -Fqx "node .github/scripts/smoke-k8s-web.mjs $smoke_url $deploy_sha $artifact_digest" "$log" ||
+      grep -Fqx "node .github/scripts/smoke-k8s-web.mjs $smoke_url $deploy_sha $artifact_digest $asset_manifest_path" "$log" ||
         fail "$case_name did not run the deployment smoke against the fallback service"
       if grep -Fq 'rollout undo deployment/teagram-web' "$log"; then
         fail "$case_name rolled back after a successful fallback smoke"

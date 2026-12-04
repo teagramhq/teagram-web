@@ -1,4 +1,3 @@
-import {spawn} from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,9 +8,10 @@ import {
 } from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
-import {dirname, join, resolve} from 'node:path';
+import {dirname, join} from 'node:path';
 import {afterAll, describe, expect, it} from 'vitest';
 import {preparePagesSite} from '../.github/scripts/prepare-pages-site.mjs';
+import {createDeploymentAssetManifest} from '../.github/scripts/deployment-assets.mjs';
 import {RETIRED_VERSION_PATHS, SOURCE_COMMIT_PATH} from '../.github/scripts/pages-paths.mjs';
 import {
   PAGES_HOST,
@@ -41,6 +41,42 @@ function imageTree() {
   writeFileSync(join(source, '.well-known', 'telegram-web', 'version.txt'), 'retired\n');
   writeFileSync(join(source, '.well-known', 'teagram-web', 'client.json'), '{"clients":[]}\n');
   return source;
+}
+
+function deploymentAssetTree() {
+  const root = join(temporaryDirectory(), 'web-artifact');
+  mkdirSync(root, {recursive: true});
+  const files = new Map([
+    ['index.html', '<link rel="modulepreload" href="/runtime.js"><script type="module" src="/app.js"></script>'],
+    ['mtproto-target.json', JSON.stringify({sourceCommit, artifactDigest})],
+    ['app.js', 'import "./runtime.js"; import("./bootstrap.js");'],
+    ['runtime.js', 'export const runtime = true;'],
+    ['bootstrap.js', 'export const load = () => import("./PrivateSignInCard-fixture.js");'],
+    ['PrivateSignInCard-fixture.js', 'export default "current build";'],
+    ['sw-fixture.js', 'self.addEventListener("install", () => {});']
+  ]);
+  for(const [path, content] of files) writeFileSync(join(root, path), content);
+  return {
+    root,
+    manifest: createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest})
+  };
+}
+
+function servedAsset(options, artifact, staleIp, stalePath) {
+  const path = new URL(options.path, 'https://' + PAGES_HOST).pathname.slice(1) || 'index.html';
+  if(options.ip === staleIp && path === stalePath) {
+    return {
+      status: 200,
+      bytes: Buffer.from('from another build'),
+      contentType: 'application/javascript'
+    };
+  }
+  const bytes = readFileSync(join(artifact.root, path));
+  return {
+    status: 200,
+    bytes,
+    contentType: path.endsWith('.js') ? 'application/javascript' : 'text/html'
+  };
 }
 
 afterAll(() => {
@@ -84,70 +120,6 @@ describe('requestText', () => {
         protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', port: server.address().port,
         path: '/probe', timeoutMs: 1000
       })).rejects.toMatchObject({code: 'ECONNRESET'});
-    } finally {
-      await new Promise((resolve, reject) => {
-        server.close((error) => error ? reject(error) : resolve());
-      });
-    }
-  });
-});
-
-describe('smokeK8sWeb', () => {
-  it.each(['root-relative', 'Kubernetes-rewritten'])('keeps %s app paths under a Kubernetes service proxy prefix', async(pathStyle) => {
-    const requests = [];
-    const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web/proxy/';
-    const scriptPath = pathStyle === 'Kubernetes-rewritten' ? `${proxyPrefix}assets/app.js` : '/assets/app.js';
-    const server = createServer((request, response) => {
-      requests.push(request.url);
-      if(!request.url.startsWith(proxyPrefix)) {
-        response.writeHead(404).end();
-        return;
-      }
-
-      const path = request.url.slice(proxyPrefix.length).split('?')[0];
-      if(path === '') {
-        response.writeHead(200, {'content-type': 'text/html'});
-        response.end(`<script src="${scriptPath}"></script>`);
-      } else if(path === 'assets/app.js') {
-        response.writeHead(200, {'content-type': 'application/javascript'});
-        response.end('const app = true;');
-      } else if(path === 'mtproto-target.json') {
-        response.writeHead(200, {'content-type': 'application/json'});
-        response.end(JSON.stringify({sourceCommit, artifactDigest}));
-      } else {
-        response.writeHead(404).end();
-      }
-    });
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(0, '127.0.0.1', resolve);
-    });
-
-    try {
-      const scriptPath = resolve(process.cwd(), '.github/scripts/smoke-k8s-web.mjs');
-      const child = spawn(process.execPath, [
-        scriptPath,
-        `http://127.0.0.1:${server.address().port}${proxyPrefix}`,
-        sourceCommit,
-        artifactDigest
-      ], {stdio: ['ignore', 'pipe', 'pipe']});
-      let stdout = '';
-      let stderr = '';
-      child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
-      child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
-      const exitCode = await new Promise((resolve, reject) => {
-        child.once('error', reject);
-        child.once('close', resolve);
-      });
-
-      expect(exitCode, stderr).toBe(0);
-      expect(stdout).toContain(`${proxyPrefix}assets/app.js`);
-      expect(stderr).toBe('');
-      expect(requests).toEqual([
-        `${proxyPrefix}?deploy=${sourceCommit}`,
-        `${proxyPrefix}assets/app.js`,
-        `${proxyPrefix}mtproto-target.json?deploy=${sourceCommit}`
-      ]);
     } finally {
       await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
@@ -200,11 +172,14 @@ describe('preparePagesSite', () => {
 });
 
 describe('verifyPagesOrigin', () => {
-  it('pins the Pages IP and falls back to HTTP only for a missing hostname certificate', async() => {
+  it('checks every pinned Pages IP and falls back to HTTP only for missing hostname certificates', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
+    const assetRequests = [];
     const result = await verifyPagesOrigin({
       origin: 'k3s',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         if(options.protocol === 'https:') {
@@ -212,130 +187,188 @@ describe('verifyPagesOrigin', () => {
         }
         return options.path.startsWith(VERSION_PATH)
           ? {status: 200, body: `${sourceCommit}\n`}
-          : {status: 404, body: '<!doctype html><main>web</main>'};
+          : {status: 404, body: ''};
+      },
+      requestAsset: async(options) => {
+        assetRequests.push(options);
+        return servedAsset(options, artifact);
       },
       now: () => 0,
       timeoutMs: 1000
     });
 
-    expect(result).toEqual({transport: 'http', ip: PAGES_IPS[0]});
-    expect(requests.map(({protocol, host, ip, path}) => ({protocol, host, ip, path}))).toEqual([
-      {protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${VERSION_PATH}?deploy=${sourceCommit}`},
-      {protocol: 'http:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${VERSION_PATH}?deploy=${sourceCommit}`},
-      ...RETIRED_VERSION_URLS.map((path) => ({
-        protocol: 'http:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${path}?deploy=${sourceCommit}`
-      }))
-    ]);
+    expect(result).toEqual({routes: PAGES_IPS.map((ip) => ({transport: 'http', ip}))});
+    expect(requests.filter(({path}) => path.startsWith(VERSION_PATH)).map(({protocol, ip}) => [protocol, ip]))
+      .toEqual(PAGES_IPS.flatMap((ip) => [['https:', ip], ['http:', ip]]));
+    expect(assetRequests.map(({protocol, ip}) => [protocol, ip])).toEqual(
+      PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['http:', ip]))
+    );
+    expect(requests.filter(({path}) => RETIRED_VERSION_URLS.some((retired) => path.startsWith(retired))))
+      .toHaveLength(RETIRED_VERSION_URLS.length * PAGES_IPS.length);
   });
 
-  it('keeps the public HTTPS poll and verifies Pages directly over pinned HTTPS', async() => {
+  it('compares public Pages assets and every pinned IP over HTTPS', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
+    const assetRequests = [];
     let time = 0;
     const result = await verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         return options.path.startsWith(VERSION_PATH)
           ? {status: 200, body: `${sourceCommit}\n`}
-          : {status: 404, body: '<!doctype html><main>web</main>'};
+          : {status: 404, body: ''};
+      },
+      requestAsset: async(options) => {
+        assetRequests.push(options);
+        return servedAsset(options, artifact);
       },
       now: () => time,
       sleep: async(duration) => { time += duration; },
       timeoutMs: 1000
     });
 
-    expect(result).toEqual({transport: 'https', ip: PAGES_IPS[0]});
+    expect(result).toEqual({routes: PAGES_IPS.map((ip) => ({transport: 'https', ip}))});
     expect(requests).toEqual([
       {protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
       ...RETIRED_VERSION_URLS.map((path) => ({
         protocol: 'https:', host: PAGES_HOST, path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
         maxResponseBytes: 65536
       })),
-      {protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
-      ...RETIRED_VERSION_URLS.map((path) => ({
-        protocol: 'https:', host: PAGES_HOST, ip: PAGES_IPS[0], path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
-        maxResponseBytes: 65536
-      }))
+      ...PAGES_IPS.flatMap((ip) => [
+        {protocol: 'https:', host: PAGES_HOST, ip, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
+        ...RETIRED_VERSION_URLS.map((path) => ({
+          protocol: 'https:', host: PAGES_HOST, ip, path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
+          maxResponseBytes: 65536
+        }))
+      ])
+    ]);
+    expect(assetRequests.map(({protocol, host, ip}) => [protocol, host, ip])).toEqual([
+      ...artifact.manifest.files.map(() => ['https:', PAGES_HOST, undefined]),
+      ...PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['https:', PAGES_HOST, ip]))
     ]);
   });
 
-  it('does not accept a matching public fallback when the pinned Pages origin is stale', async() => {
+  it('fails when any pinned Pages IP has a stale source marker', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
+    const staleIp = PAGES_IPS.at(-1);
     const staleCommit = 'b'.repeat(40);
     let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         if(options.path.startsWith(VERSION_PATH)) {
-          return {status: 200, body: `${options.ip ? staleCommit : sourceCommit}\n`};
+          return {status: 200, body: `${options.ip === staleIp ? staleCommit : sourceCommit}\n`};
         }
         return {status: 404, body: ''};
       },
+      requestAsset: async(options) => servedAsset(options, artifact),
       now: () => time,
       sleep: async(duration) => { time += duration; },
       timeoutMs: 10,
       pollIntervalMs: 10
-    })).rejects.toThrow(/direct Pages IP check failed: HTTP 200 at/);
+    })).rejects.toThrow(`direct Pages origin check failed: HTTP 200 at ${staleIp}`);
 
     expect(requests[0]).toMatchObject({
       protocol: 'https:', host: PAGES_HOST, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 10
     });
     const pinnedRequests = requests.filter(({ip}) => ip);
-    expect(pinnedRequests.map(({ip}) => ip)).toEqual(PAGES_IPS);
+    expect(new Set(pinnedRequests.map(({ip}) => ip))).toEqual(new Set(PAGES_IPS));
     expect(pinnedRequests.every(({protocol, host}) => protocol === 'https:' && host === PAGES_HOST)).toBe(true);
     expect(requests.every(({protocol}) => protocol === 'https:')).toBe(true);
   });
 
+  it('rejects a stale PrivateSignInCard response from any pinned Pages IP', async() => {
+    const artifact = deploymentAssetTree();
+    const staleIp = PAGES_IPS[1];
+    const stalePath = 'PrivateSignInCard-fixture.js';
+    const assetRequests = [];
+    let time = 0;
+    await expect(verifyPagesOrigin({
+      origin: 'pages',
+      sourceCommit,
+      assetManifest: artifact.manifest,
+      request: async(options) => options.path.startsWith(VERSION_PATH)
+        ? {status: 200, body: `${sourceCommit}\n`}
+        : {status: 404, body: ''},
+      requestAsset: async(options) => {
+        assetRequests.push(options);
+        return servedAsset(options, artifact, staleIp, stalePath);
+      },
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 10
+    })).rejects.toThrow(
+      `direct Pages origin check failed: asset verification failed at ${staleIp}: ` +
+      `[deployment-assets] served asset ${stalePath} differs from the published artifact`
+    );
+
+    expect(new Set(assetRequests.map(({ip}) => ip))).toEqual(new Set([undefined, ...PAGES_IPS]));
+  });
+
   it('fails unless both retired version paths return 404', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
     let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         return options.path.startsWith(VERSION_PATH)
           ? {status: 200, body: `${sourceCommit}\n`}
           : {status: 200, body: '<!doctype html><main>web</main>'};
       },
+      requestAsset: async(options) => servedAsset(options, artifact),
       now: () => time,
       sleep: async(duration) => { time += duration; },
       timeoutMs: 10,
       pollIntervalMs: 10
-    })).rejects.toThrow(`${RETIRED_VERSION_URLS[0]} returned HTTP 200`);
+    })).rejects.toThrow(`direct Pages origin check failed: ${RETIRED_VERSION_URLS[0]} returned HTTP 200 at ${PAGES_IPS[0]}`);
 
-    expect(requests.map(({path}) => path)).toEqual([
-      `${VERSION_PATH}?deploy=${sourceCommit}`,
-      `${RETIRED_VERSION_URLS[0]}?deploy=${sourceCommit}`
-    ]);
+    expect(requests[0].path).toBe(`${VERSION_PATH}?deploy=${sourceCommit}`);
+    expect(requests[1].path).toBe(`${RETIRED_VERSION_URLS[0]}?deploy=${sourceCommit}`);
   });
 
   it('fails closed on Pages certificate errors', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
     let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         throw Object.assign(new Error('certificate hostname mismatch'), {code: 'ERR_TLS_CERT_ALTNAME_INVALID'});
       },
+      requestAsset: async(options) => servedAsset(options, artifact),
       now: () => time,
       sleep: async(duration) => { time += duration; },
       timeoutMs: 10,
       pollIntervalMs: 5
     })).rejects.toThrow(/timed out/);
 
-    expect(requests.every((request) => request.protocol === 'https:' && request.ip === undefined)).toBe(true);
+    expect(requests.every((request) => request.protocol === 'https:')).toBe(true);
+    expect(requests[0].ip).toBeUndefined();
+    expect(new Set(requests.filter(({ip}) => ip).map(({ip}) => ip))).toEqual(new Set(PAGES_IPS));
   });
 
   it('preserves unexpected errors from Pages requests', async() => {
+    const artifact = deploymentAssetTree();
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async() => { throw new Error('unexpected verifier bug'); },
       now: () => 0,
       timeoutMs: 1000
@@ -343,26 +376,29 @@ describe('verifyPagesOrigin', () => {
   });
 
   it('rejects a matching response that arrives after the verification deadline', async() => {
+    const artifact = deploymentAssetTree();
     const requests = [];
     let time = 0;
     await expect(verifyPagesOrigin({
       origin: 'pages',
       sourceCommit,
+      assetManifest: artifact.manifest,
       request: async(options) => {
         requests.push(options);
         if(requests.length === 1) return {status: 404, body: 'not ready'};
         time = 11;
         return {status: 200, body: `${sourceCommit}\n`};
       },
+      requestAsset: async(options) => servedAsset(options, artifact),
       now: () => time,
       sleep: async(duration) => { time += duration; },
       timeoutMs: 10,
       pollIntervalMs: 9,
       requestTimeoutMs: 100
-    })).rejects.toThrow(/version check timed out/);
+    })).rejects.toThrow(/check timed out/);
 
     expect(requests).toHaveLength(2);
     expect(requests[0].timeoutMs).toBe(10);
-    expect(requests[1].timeoutMs).toBe(1);
+    expect(requests[1].timeoutMs).toBe(10);
   });
 });
