@@ -378,10 +378,12 @@ jobs:
               echo '::error::downloaded image pin metadata does not match the selected source and image digest'
               exit 1
             }
-          printf 'artifact_digest=' >> "$GITHUB_OUTPUT"
-          jq -er '.artifactDigest' "$pin" >> "$GITHUB_OUTPUT"
-          printf 'artifact_digest_hex=' >> "$GITHUB_OUTPUT"
-          jq -er '.artifactDigest | sub("^sha256:"; "")' "$pin" >> "$GITHUB_OUTPUT"
+          {
+            printf 'artifact_digest='
+            jq -er '.artifactDigest' "$pin"
+            printf 'artifact_digest_hex='
+            jq -er '.artifactDigest | sub("^sha256:"; "")' "$pin"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Download the published private web artifact
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -781,9 +783,11 @@ jobs:
             --dist "$RUNNER_TEMP/pages-site" \
             --commit "$DEPLOY_SHA" \
             --artifact-digest "$ARTIFACT_DIGEST" > "$RUNNER_TEMP/pages-asset-manifest.json"
-          printf 'asset_manifest=' >> "$GITHUB_OUTPUT"
-          jq -c . "$RUNNER_TEMP/pages-asset-manifest.json" >> "$GITHUB_OUTPUT"
-          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          {
+            printf 'asset_manifest='
+            jq -c . "$RUNNER_TEMP/pages-asset-manifest.json"
+            printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
 
   deploy-pages:
     name: 'deploy: web (pages)'

@@ -1106,7 +1106,8 @@ check_contract() {
     "$pages_archive_run" == *'./404.html'* &&
     "$pages_archive_run" == *'.github/scripts/deployment-assets.mjs manifest'* &&
     "$pages_archive_run" == *'--dist "$RUNNER_TEMP/pages-site"'* &&
-    "$pages_archive_run" == *'printf '\''asset_manifest='\'' >> "$GITHUB_OUTPUT"'* ]] ||
+    "$pages_archive_run" == *"printf 'asset_manifest='"* &&
+    "$pages_archive_run" == *'} >> "$GITHUB_OUTPUT"'* ]] ||
     fail 'the Pages artifact contract must preserve allowed hidden resources, omit retired version paths, and include the app 404 page'
   [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 1 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 0 &&
