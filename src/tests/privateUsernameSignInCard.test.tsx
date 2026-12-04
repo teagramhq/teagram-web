@@ -1187,6 +1187,9 @@ describe('private username sign-in card', () => {
     expect(restorePrivateUsernameV1InviteFragment('#~RQmalformed')).toBe(true);
     await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
   });
 
   it('ignores an older invite decode while a newer v1 invite is loading', async() => {

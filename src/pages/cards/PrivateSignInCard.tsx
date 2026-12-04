@@ -923,7 +923,10 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       if(request === v1InviteDecodeRequest) {
         v1InviteLoadPending = false;
         if(registrationConfigLoaded) {
-          setRegistrationMode(getEffectiveRegistrationMode());
+          const effectiveMode = getEffectiveRegistrationMode();
+          setRegistrationMode(effectiveMode);
+          const retainedSecret = effectiveMode === 'invite' && v1InviteSecretFromLink();
+          if(retainedSecret) inviteSecretField.setValueSilently(retainedSecret);
           if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
         }
       }
