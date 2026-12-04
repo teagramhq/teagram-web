@@ -1192,6 +1192,28 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
   });
 
+  it('restores a retained v1 invite when reopening registration without another link', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    history.replaceState(history.state, '', `/?debug=1${fragment}`);
+    captureV1InviteSecret();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    mocks.decodeV1InviteSecret.mockReturnValue(secret);
+
+    mount();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
+
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Sign in') as HTMLButtonElement).click();
+    expect(document.querySelector('input[aria-label="Invite link or code"]')).toBeNull();
+
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
+  });
+
   it('ignores an older invite decode while a newer v1 invite is loading', async() => {
     const firstSecret = 'a'.repeat(64);
     const secondSecret = 'b'.repeat(64);

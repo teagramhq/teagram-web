@@ -880,6 +880,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   function startRegistration() {
     if(registrationMode() === 'closed' || submitting() || guestSubmitting()) return;
+    if(registrationMode() === 'invite') restoreRetainedV1InviteSecret();
     setCreatingAccount(true);
     setError(undefined);
     setGuestFloodWait(undefined);
@@ -889,6 +890,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(registrationMode() === 'invite') inviteSecretInput.setAttribute('aria-describedby', 'registration-invite-secret-status');
     confirmPasswordInput.setAttribute('aria-describedby', 'registration-confirm-password-status');
     updateRegistrationValidity();
+  }
+
+  function restoreRetainedV1InviteSecret() {
+    const retainedSecret = v1InviteSecretFromLink();
+    if(retainedSecret) inviteSecretField.setValueSilently(retainedSecret);
   }
 
   async function loadV1InviteFragment(fragment: string) {
@@ -925,8 +931,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         if(registrationConfigLoaded) {
           const effectiveMode = getEffectiveRegistrationMode();
           setRegistrationMode(effectiveMode);
-          const retainedSecret = effectiveMode === 'invite' && v1InviteSecretFromLink();
-          if(retainedSecret) inviteSecretField.setValueSilently(retainedSecret);
+          if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
           if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
         }
       }
