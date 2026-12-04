@@ -117,6 +117,16 @@ describe('v1 fragment link codec', () => {
     expect(encodeFragmentLink(link)).toBe(encodeFragmentLink(createFragmentLink({type: 1, username: 'alice'})));
   });
 
+  it('keeps invite secrets encodable after transferring an exposed copy', () => {
+    const link = createFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    const encoded = encodeFragmentLink(link);
+    const visibleSecret = link.secret;
+
+    structuredClone(visibleSecret.buffer, {transfer: [visibleSecret.buffer]});
+
+    expect(encodeFragmentLink(link)).toBe(encoded);
+  });
+
   it.each(vectors.valid)('decodes $name and reproduces its canonical code', (vector) => {
     const link = linkFromInput(vector.input);
 

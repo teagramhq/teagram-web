@@ -9,7 +9,7 @@ export async function buildFragmentLinkURL(link: FragmentLinkInput) {
   const isDefaultServer = getRuntimeServerId() === 'default';
   const host = isDefaultServer ? undefined : getActiveServerHost();
   if(!isDefaultServer && !host) throw new Error('No server host');
-  const target = host ? withFragmentLinkHost(link, host) : createFragmentLink({...link, host: undefined});
+  const target = host ? withFragmentLinkHost(link, host) : createFragmentLink(link, {host: undefined});
   return `https://web.teagram.io/${encodeFragmentLink(target)}`;
 }
 

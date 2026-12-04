@@ -30,6 +30,7 @@ type FragmentLinkFields<T extends FragmentLinkInput> = T extends {type: 1} ? {ty
 type ValidatedFragmentLink<T extends FragmentLinkInput> = T extends FragmentLinkInput ?
   Readonly<FragmentLinkFields<T> & {host?: string}> & FragmentLinkBrand : never;
 export type FragmentLink = ValidatedFragmentLink<FragmentLinkInput>;
+type FragmentLinkOverrides = {host: string | null | undefined};
 
 declare const inviteSecretBrand: unique symbol;
 export type InviteSecret = string & {readonly [inviteSecretBrand]: true};
@@ -178,8 +179,8 @@ function fieldsForLink(link: FragmentLinkInput) {
   return new Uint8Array(bytes);
 }
 
-export function createFragmentLink<T extends FragmentLinkInput>(link: T): ValidatedFragmentLink<T> {
-  const rawHost = link.host;
+export function createFragmentLink<T extends FragmentLinkInput>(link: T, overrides?: FragmentLinkOverrides): ValidatedFragmentLink<T> {
+  const rawHost = overrides ? overrides.host : link.host;
   const normalizedHost = rawHost === undefined || rawHost === null || rawHost === '' ? undefined : normalizeHost(rawHost);
   const hostField = normalizedHost === undefined ? {} : {host: normalizedHost};
   let normalizedLink: FragmentLinkInput;
@@ -194,10 +195,16 @@ export function createFragmentLink<T extends FragmentLinkInput>(link: T): Valida
       normalizedLink = {type: 3, channelId: link.channelId, messageId: link.messageId, ...hostField};
       break;
     case 4:
-      normalizedLink = {type: 4, hash: new Uint8Array(link.hash), ...hostField};
+      {
+        const hash = new Uint8Array(link.hash);
+        normalizedLink = {type: 4, ...hostField, get hash() { return new Uint8Array(hash); }};
+      }
       break;
     case 5:
-      normalizedLink = {type: 5, secret: new Uint8Array(link.secret), ...hostField};
+      {
+        const secret = new Uint8Array(link.secret);
+        normalizedLink = {type: 5, ...hostField, get secret() { return new Uint8Array(secret); }};
+      }
       break;
     case 6:
       normalizedLink = {type: 6, shortName: link.shortName, ...hostField};
@@ -214,7 +221,7 @@ export function createFragmentLink<T extends FragmentLinkInput>(link: T): Valida
 }
 
 export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T & {host: string}> {
-  return createFragmentLink({...link, host});
+  return createFragmentLink(link, {host}) as unknown as ValidatedFragmentLink<T & {host: string}>;
 }
 
 export function encodeFragmentLink(link: FragmentLink) {

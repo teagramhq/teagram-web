@@ -43,7 +43,7 @@ export function makeServerLocalFragment(link: FragmentLink) {
   if(link.type === 5 || !link.host || link.host === DEFAULT_SERVER_HOST) {
     throw new Error('This link cannot be opened as a cross-server profile link');
   }
-  return encodeFragmentLink(createFragmentLink({...link, host: undefined}));
+  return encodeFragmentLink(createFragmentLink(link, {host: undefined}));
 }
 
 export function writeCrossServerProfileContext(
