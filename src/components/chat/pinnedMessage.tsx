@@ -1,5 +1,5 @@
 import type ChatTopbar from '@components/chat/topbar';
-import PopupPinMessage from '@components/popups/unpinMessage';
+import showPinMessagePopup from '@components/popups/unpinMessage';
 import PinnedMessageBorder from '@components/chat/pinnedMessageBorder';
 import {wrapReplyDivAndCaption} from '@components/chat/replyContainer';
 import rootScope from '@lib/rootScope';
@@ -14,7 +14,6 @@ import debounce from '@helpers/schedulers/debounce';
 import throttle from '@helpers/schedulers/throttle';
 import {AppManagers} from '@lib/managers';
 import {logger} from '@lib/logger';
-import PopupElement from '@components/popups';
 import {AnimatedSuper} from '@components/animatedSuper';
 import {AnimatedCounter} from '@components/animatedCounter';
 import {isMessageSensitive} from '@appManagers/utils/messages/isMessageRestricted';
@@ -24,7 +23,7 @@ import {getMiddleware, MiddlewareHelper} from '@helpers/middleware';
 import {getKeyboardButtonHandler} from '@components/wrappers/keyboardButton';
 import getTextWidth from '@helpers/canvas/getTextWidth';
 import {FontFullBold} from '@config/font';
-import {KeyboardButton, Message} from '@layer';
+import {KeyboardInlineButton, Message} from '@layer';
 import TopbarPlate, {createTopbarPlate, TopbarPlateController} from '@components/chat/topbarPlate';
 import {createSignal, JSX} from 'solid-js';
 import classNames from '@helpers/string/classNames';
@@ -188,14 +187,14 @@ export default function createChatPinnedMessage(
       icon: 'unpin',
       text: 'UnpinMessage',
       onClick: () => {
-        PopupElement.createPopup(PopupPinMessage, chat.peerId, pinnedMid, true, undefined, chat.threadId);
+        showPinMessagePopup(chat.peerId, pinnedMid, true, undefined, chat.threadId);
       },
       verify: () => managers.appPeersManager.canPinMessage(chat.peerId)
     }, {
       icon: 'eyecross',
       text: 'Popup.Unpin.HideTitle',
       onClick: () => {
-        PopupElement.createPopup(PopupPinMessage, chat.peerId, 0, true, undefined, chat.threadId);
+        showPinMessagePopup(chat.peerId, 0, true, undefined, chat.threadId);
       },
       verify: async() => !(await managers.appPeersManager.canPinMessage(chat.peerId))
     }],
@@ -208,8 +207,7 @@ export default function createChatPinnedMessage(
   attachClickEvent(btnUnpin, async(e) => {
     cancelEvent(e);
     const canPin = await managers.appPeersManager.canPinMessage(chat.peerId);
-    PopupElement.createPopup(
-      PopupPinMessage,
+    showPinMessagePopup(
       chat.peerId,
       canPin ? pinnedMid : 0,
       true,
@@ -658,13 +656,13 @@ export default function createChatPinnedMessage(
     setIsMany(count > 1);
   }
 
-  function getSingleInlineButton(message?: Message.message): KeyboardButton | undefined {
+  function getSingleInlineButton(message?: Message.message): KeyboardInlineButton | undefined {
     const replyMarkup = message?.reply_markup;
     if(replyMarkup?._ !== 'replyInlineMarkup') return;
     const rows = replyMarkup.rows;
     if(rows.length !== 1 || rows[0].buttons.length !== 1) return;
     const button = rows[0].buttons[0];
-    return button.text ? button : undefined;
+    return button.text && 'type' in button && button.type ? button as KeyboardInlineButton : undefined;
   }
 
   function updateActionButton(message?: Message.message) {

@@ -3,14 +3,18 @@ import {createSignal, JSX, onCleanup, onMount, Show} from 'solid-js';
 import Button from '@components/buttonTsx';
 import PasswordInputField from '@components/passwordInputField';
 import PasswordMonkey from '@components/monkeys/password';
+import simpleConfirmation from '@components/popups/simpleConfirmation';
 import MediaHeader from '@components/mediaHeader';
 import {toastNew} from '@components/toast';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import cancelEvent from '@helpers/dom/cancelEvent';
-import focusWhenConnected from '@helpers/dom/focusWhenConnected';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
+import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import htmlToSpan from '@helpers/dom/htmlToSpan';
 import replaceContent from '@helpers/dom/replaceContent';
+import formatDuration from '@helpers/formatDuration';
 import mediaSizes from '@helpers/mediaSizes';
+import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {AccountPassword} from '@layer';
 import {LangPackKey, i18n} from '@lib/langPack';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
@@ -69,7 +73,56 @@ export default function PasswordCard(_props: {spec: Spec}) {
         navigate({name: 'emailRecover', payload: {email_pattern: res.email_pattern}});
       }).catch(async(err: ApiError) => {
         if(err.type === 'PASSWORD_RECOVERY_NA') {
-          await showPasswordRecoveryUnavailable();
+          if(isPrivateMtprotoTarget()) {
+            await showPasswordRecoveryUnavailable();
+            return;
+          }
+
+          try {
+            await simpleConfirmation({
+              titleLangKey: 'Login.ResetPassword.Title',
+              descriptionLangKey: 'Login.ResetPassword.NoEmailText',
+              button: {
+                langKey: 'Login.ResetPassword.ResetAccount',
+                isDanger: true
+              }
+            });
+
+            await simpleConfirmation({
+              titleLangKey: 'Login.ResetAccount.Title',
+              descriptionLangKey: 'Login.ResetAccount.Text',
+              button: {
+                langKey: 'Login.ResetPassword.ResetAccount',
+                isDanger: true
+              }
+            });
+          } catch(error) {
+            if(error !== undefined) toastNew({langPackKey: 'Error.AnError'});
+            return;
+          }
+
+          await managers.appAccountManager.deleteAccount('Forgot password').then(() => {
+            navigate({name: 'signIn'});
+          }).catch((err: ApiError) => {
+            if(err.type === '2FA_RECENT_CONFIRM') {
+              simpleConfirmation({
+                titleLangKey: 'Login.ResetAccountFail.Title',
+                descriptionLangKey: 'Login.ResetAccountFail.TextCancelled',
+                button: {langKey: 'OK'}
+              });
+            } else if(err.type.startsWith('2FA_CONFIRM_WAIT_')) {
+              const waitTime = +err.type.replace('2FA_CONFIRM_WAIT_', '');
+              simpleConfirmation({
+                titleLangKey: 'Login.ResetAccountFail.Title',
+                descriptionLangKey: 'Login.ResetAccountFail.TextWait',
+                descriptionArgs: [wrapFormattedDuration(formatDuration(waitTime))],
+                button: {langKey: 'OK'}
+              });
+            } else {
+              console.error(err);
+              toastNew({langPackKey: 'Error.AnError'});
+            }
+          });
           return;
         }
 
@@ -177,7 +230,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
 
     getState();
 
-    cancelFocus = focusWhenConnected(passwordInput);
+    cancelFocus = focusWhenSettled(passwordInput);
   });
 
   onCleanup(() => {

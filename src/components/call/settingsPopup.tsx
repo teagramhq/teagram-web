@@ -29,8 +29,8 @@ import requestGroupCallLeave from '@components/groupCall/requestLeave';
 
 import '@components/call/settingsPopup.scss';
 
-// The shared in-call settings sheet. Both PopupGroupCall (legacy video chat)
-// and PopupCall (P2P) open this — the only difference is which sections show:
+// The shared in-call settings sheet. Both the group-call panel (legacy video chat)
+// and the 1-on-1 call panel open this — the only difference is which sections show:
 //
 //   group call:  [Mute new participants?] [Speakers] [Microphone+meter] [Share invite] [Leave]
 //   P2P call:    .............................. [Speakers] [Microphone+meter] ........ [End]
@@ -272,7 +272,8 @@ export default function showCallSettingsPopup(options: CallSettingsPopupOptions)
 
             <Section>
               <Row color="danger" clickable={onEnd} role="button" tabIndex={0}>
-                <Row.Icon icon="stop" class="danger" />
+                {/* The icon's own tile is orange, which fights the red this row is asking for. */}
+                <Row.Icon icon="stop" class="danger" noBackground />
                 <Row.Title class="danger">{i18n(endActionLabel)}</Row.Title>
               </Row>
             </Section>
