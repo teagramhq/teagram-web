@@ -102,11 +102,6 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       writeCrossServerProfileContext(context.targetWindow.sessionStorage, link.host, localFragment || undefined);
       if(!context.invite) context.targetWindow.opener = null;
       if(inviteHandoff) {
-        const cancelHandoff = () => {
-          inviteHandoff.cancel();
-          clearSourceHash(fragment);
-        };
-        signal.addEventListener('abort', cancelHandoff, {once: true});
         context.used = true;
         const reportTransferFailure = () => {
           if(identityRejected) clearSourceHash(fragment);
@@ -122,8 +117,6 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           if(!identityRejected) card.append(createButton('Try again', () => retryRoute(fragment)));
         };
         const finishTransfer = (transferred: boolean) => {
-          signal.removeEventListener('abort', cancelHandoff);
-          if(signal.aborted) return;
           if(transferred) clearSourceHash(fragment);
           else reportTransferFailure();
         };

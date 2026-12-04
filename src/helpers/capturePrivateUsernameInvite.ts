@@ -1,3 +1,5 @@
+import {logger} from '@lib/logger';
+
 export const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 // Version 1, type 5 (invite), with or without a host: the first two code characters.
 export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
@@ -5,6 +7,7 @@ export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
 const HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
 const HISTORY_CAPTURE_INSTALLED_KEY = '__teagramPrivateUsernameInviteHistoryCaptureInstalled';
+const log = logger('BOOT');
 
 const runtime = window as any;
 const historyRuntime = history as any;
@@ -96,7 +99,8 @@ export async function startPrivateUsernameInviteHandoff() {
     const {capturePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
     const activeHost = (runtime as {__TEAGRAM_ACTIVE_SERVER_HOST__?: string}).__TEAGRAM_ACTIVE_SERVER_HOST__;
     return await capturePrivateUsernameInviteAccountHandoff(receiveHandoffFragment, window, activeHost);
-  } catch{
+  } catch(error) {
+    log.error('could not start private username invite handoff', error);
     return false;
   }
 }
@@ -105,7 +109,8 @@ export async function rejectPendingPrivateUsernameInviteHandoff(reason?: 'server
   try {
     const {rejectPrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
     return rejectPrivateUsernameInviteAccountHandoff(window, reason);
-  } catch{
+  } catch(error) {
+    log.error('could not reject pending private username invite handoff', error);
     return false;
   }
 }

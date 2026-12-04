@@ -172,6 +172,49 @@ describe('cross-server profile boot', () => {
     }
   });
 
+  it('reports a pending transfer failure after router invalidation without silently discarding the invite', async() => {
+    const capture = await captureHostedInvite();
+    const ui = createPanelUi();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    let resolveTransfer: ((transferred: boolean) => void) | undefined;
+    const cancel = vi.fn(() => resolveTransfer?.(false));
+    handoffMocks.prepare.mockReturnValue({
+      transferTo: vi.fn(() => new Promise<boolean>((resolve) => { resolveTransfer = resolve; })),
+      cancel
+    });
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+    router.listen(window);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await routing;
+      expect(resolveTransfer).toBeDefined();
+
+      history.replaceState(history.state, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(targetWindow.close).not.toHaveBeenCalled();
+      resolveTransfer!(false);
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('try again'))).toBe(true));
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(true);
+      expect(targetWindow.close).toHaveBeenCalledOnce();
+      expect(capture.getCapturedPrivateUsernameInvite()).toBe(HOSTED_INVITE);
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('discards a captured invite when the confirmed server rejects its identity', async() => {
     const capture = await captureHostedInvite();
     const ui = createPanelUi();
