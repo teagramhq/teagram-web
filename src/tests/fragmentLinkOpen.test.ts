@@ -44,12 +44,12 @@ const encodeFragmentLink = (link: FragmentLinkInput) => encodeValidatedFragmentL
 
 type TestStartupState = {
   phase: 'starting' | 'ready',
-  routeSequence: number,
-  currentRouteId?: number,
+  sequence: number,
+  routeId?: number,
   pending?: {fragment: string, routeId: number}
 };
 
-const createStartupState = (): TestStartupState => ({phase: 'starting', routeSequence: 0});
+const createStartupState = (): TestStartupState => ({phase: 'starting', sequence: 0});
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -78,7 +78,7 @@ describe('open v1 fragment links', () => {
     const reportFailure = vi.fn();
     mocks.routeCrossServerFragment.mockReturnValueOnce(rejectedRoute);
 
-    routeFragmentHash({phase: 'ready', routeSequence: 1, currentRouteId: 1}, fragment, 1, true, false, reportFailure);
+    routeFragmentHash({phase: 'ready', sequence: 1, routeId: 1}, fragment, 1, true, false, reportFailure);
 
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
@@ -86,8 +86,8 @@ describe('open v1 fragment links', () => {
   it('holds a link that arrives before startup is ready and replays it after readiness', () => {
     const fragment = encodeFragmentLink({type: 1, username: 'alice'});
     const state = createStartupState();
-    state.routeSequence = 1;
-    state.currentRouteId = 1;
+    state.sequence = 1;
+    state.routeId = 1;
 
     routeFragmentHash(state, fragment, 1, true, false, vi.fn());
 
@@ -102,7 +102,7 @@ describe('open v1 fragment links', () => {
 
   it('opens a link immediately when startup is already ready', async() => {
     const fragment = encodeFragmentLink({type: 1, username: 'alice'});
-    const state: TestStartupState = {phase: 'ready', routeSequence: 1, currentRouteId: 1};
+    const state: TestStartupState = {phase: 'ready', sequence: 1, routeId: 1};
 
     await routeFragmentHash(state, fragment, 1, true, false, vi.fn());
 
@@ -114,12 +114,12 @@ describe('open v1 fragment links', () => {
     const first = encodeFragmentLink({type: 1, username: 'alice'});
     const second = encodeFragmentLink({type: 1, username: 'bob'});
     const state = createStartupState();
-    state.routeSequence = 1;
-    state.currentRouteId = 1;
+    state.sequence = 1;
+    state.routeId = 1;
     routeFragmentHash(state, first, 1, true, false, vi.fn());
 
-    state.routeSequence = 2;
-    state.currentRouteId = 2;
+    state.sequence = 2;
+    state.routeId = 2;
     routeFragmentHash(state, second, 2, true, false, vi.fn());
 
     expect(state.pending).toEqual({fragment: second, routeId: 2});
@@ -127,22 +127,22 @@ describe('open v1 fragment links', () => {
 
   it('uses a non-secret route id to reject an outdated v1 invite route', () => {
     const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    const host = {phase: 'ready' as const, routeSequence: 2, currentRouteId: 2};
+    const host = {phase: 'ready' as const, sequence: 2, routeId: 2};
 
     routeFragmentHash(host, fragment, 1, true, true, vi.fn());
 
-    expect(host.currentRouteId).toBe(2);
+    expect(host.routeId).toBe(2);
     expect(JSON.stringify(host)).not.toContain(fragment);
   });
 
   it('releases the invite route identifier after handing off the captured invite', async() => {
     const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    const host = {phase: 'ready' as const, routeSequence: 1, currentRouteId: 1};
+    const host = {phase: 'ready' as const, sequence: 1, routeId: 1};
 
     await routeFragmentHash(host, fragment, 1, true, true, vi.fn());
 
     expect(mocks.handleSignedInInviteLink).toHaveBeenCalledOnce();
-    expect(host.currentRouteId).toBeUndefined();
+    expect(host.routeId).toBeUndefined();
     expect(JSON.stringify(host)).not.toContain(fragment);
   });
 

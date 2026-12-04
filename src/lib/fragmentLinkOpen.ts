@@ -74,8 +74,8 @@ export async function openFragmentLink(fragment: string, isDefaultServer: boolea
 
 export type FragmentRouteHost = {
   phase: 'starting' | 'ready',
-  routeSequence: number,
-  currentRouteId?: number,
+  sequence: number,
+  routeId?: number,
   pending?: {fragment: string, routeId: number}
 };
 
@@ -89,7 +89,7 @@ export function routeFragmentHash(
   alreadyCaptured: boolean,
   reportFailure: (error: unknown) => void
 ) {
-  if(host.currentRouteId !== routeId) return;
+  if(host.routeId !== routeId) return;
   host.pending = undefined;
   try {
     const link = decodeFragmentLink(fragment);
@@ -111,7 +111,7 @@ export function routeFragmentHash(
   if(!isPrivateUsernameV1InviteFragment(fragment)) return opening;
 
   return Promise.resolve(opening).finally(() => {
-    if(host.currentRouteId === routeId) host.currentRouteId = undefined;
+    if(host.routeId === routeId) host.routeId = undefined;
   });
 }
 
@@ -120,7 +120,7 @@ export function resumePendingFragment(host: FragmentRouteHost, replay: () => voi
 
   const pending = host.pending;
   host.pending = undefined;
-  if(!pending || pending.routeId !== host.currentRouteId) return;
+  if(!pending || pending.routeId !== host.routeId) return;
 
   if(location.hash !== pending.fragment) appNavigationController.overrideHash(pending.fragment);
   replay();

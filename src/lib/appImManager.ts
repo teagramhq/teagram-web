@@ -271,7 +271,7 @@ export class AppImManager extends EventListenerBase<{
 
   public setPeerPromise: Promise<void> = null;
 
-  private fragmentLinkStartup: FragmentRouteHost = {phase: 'starting', routeSequence: 0};
+  private startupLink: FragmentRouteHost = {phase: 'starting', sequence: 0};
   private tabId: APP_TABS;
 
   public chats: Chat[] = [];
@@ -1905,7 +1905,7 @@ export class AppImManager extends EventListenerBase<{
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
     void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
       if(fragmentLinks) return fragmentLinks.routeFragmentHash(
-        this.fragmentLinkStartup,
+        this.startupLink,
         hash,
         routeId,
         isDefaultServer,
@@ -1923,7 +1923,7 @@ export class AppImManager extends EventListenerBase<{
   private async routeCrossServerProfileFragment(hash: string, routeId: number) {
     try {
       const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
-      if(this.fragmentLinkStartup.currentRouteId !== routeId) return;
+      if(this.startupLink.routeId !== routeId) return;
       const allowed = isCrossServerProfileFragmentAllowed(hash);
       if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
@@ -1934,9 +1934,9 @@ export class AppImManager extends EventListenerBase<{
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
     const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
-    const startup = this.fragmentLinkStartup;
-    const routeId = hash.startsWith('#~') ? ++startup.routeSequence : undefined;
-    startup.currentRouteId = routeId;
+    const startup = this.startupLink;
+    const routeId = hash.startsWith('#~') ? ++startup.sequence : undefined;
+    startup.routeId = routeId;
     startup.pending = undefined;
 
     if(routeId !== undefined) {
@@ -2053,14 +2053,15 @@ export class AppImManager extends EventListenerBase<{
   };
 
   public onFragmentLinksStartupReady() {
-    this.fragmentLinkStartup.phase = 'ready';
+    this.startupLink.phase = 'ready';
     this.resumeFragmentLink();
   }
 
   private resumeFragmentLink() {
-    if(this.fragmentLinkStartup.pending) void handleFragmentLinkLoad(
+    const startup = this.startupLink;
+    if(startup.pending) void handleFragmentLinkLoad(
       loadFragmentLinks(),
-      (fragmentLinks) => fragmentLinks.resumePendingFragment(this.fragmentLinkStartup, () => this.onHashChange(true)),
+      (fragmentLinks) => fragmentLinks.resumePendingFragment(startup, () => this.onHashChange(true)),
       this.reportFragmentLinkLoadFailure
     );
   }

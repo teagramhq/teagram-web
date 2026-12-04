@@ -913,7 +913,7 @@ test('a later route cancels a deferred startup fragment link', async({page}, tes
 
   const fragment = await page.evaluate(async() => {
     const manager = (window as any).appImManager;
-    manager.fragmentLinkStartup.phase = 'starting';
+    manager.startupLink.phase = 'starting';
     // @ts-expect-error The Vite dev server resolves this browser-only module URL.
     const {createFragmentLink, encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
     return encodeFragmentLink(createFragmentLink({type: 1, username: 'stale_profile'}));
@@ -921,7 +921,7 @@ test('a later route cancels a deferred startup fragment link', async({page}, tes
   await page.evaluate((value) => {
     location.hash = value;
   }, fragment);
-  await expect.poll(() => page.evaluate(() => (window as any).appImManager.fragmentLinkStartup.pending?.fragment)).toBe(fragment);
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.startupLink.pending?.fragment)).toBe(fragment);
 
   await page.evaluate(() => {
     location.hash = '#/im';
@@ -930,7 +930,7 @@ test('a later route cancels a deferred startup fragment link', async({page}, tes
   await page.evaluate(() => (window as any).appImManager.onFragmentLinksStartupReady());
 
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
-  await expect.poll(() => page.evaluate(() => (window as any).appImManager.fragmentLinkStartup.pending)).toBeUndefined();
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.startupLink.pending)).toBeUndefined();
 });
 
 test('a refused invite keeps the registration details and shows the shared error', async({page}, testInfo) => {
