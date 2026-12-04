@@ -16,10 +16,11 @@ import {
   SERVER_USERNAME_DRAFT_KEY
 } from '@config/serverSelection';
 import type {ServerSelectionState} from '@config/serverSelection';
-import {getActiveServerHost, getActiveTurnstileSiteKey, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
+import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
+import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import formatDuration from '@helpers/formatDuration';
 import focusWhenConnected from '@helpers/dom/focusWhenConnected';
 import type {HelpTermsOfService, User} from '@layer';
@@ -27,6 +28,7 @@ import type {MTAppConfig} from '@/appConfig';
 import {createCurrentGuestAccountLifecycle} from '@lib/guestAccountLifecycle';
 import type {GuestAccountLifecycleResult, GuestAccountManagers} from '@lib/guestAccountLifecycle';
 import {i18n} from '@lib/langPack';
+import {logger} from '@lib/logger';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {clearAutoGuestResetNotice, hasAutoGuestAttempted, hasAutoGuestResetNotice, markAutoGuestAttempted, markAutoGuestResetDetected} from '@lib/autoGuest';
 
@@ -38,19 +40,25 @@ import {
   authenticatePrivateUsername,
   getPrivateUsernameRegistrationError,
   isPrivateUsername,
+  isV1PrivateUsernameInvite,
   parsePrivateUsernameInviteSecret
 } from '@/pages/privateUsernameAuth';
-import type {PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
+import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
+  takePrivateUsernameV1InviteFragment,
+  subscribeToPrivateUsernameV1InviteFragment,
   storePrivateUsernameInviteSecretForAccountSwitch,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
+import {storePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
+import type {InviteSecret} from '@lib/fragmentLink';
 import styles from '@/pages/authFlow.module.scss';
 
 if(import.meta.hot) import.meta.hot.accept();
 
 type Spec = Extract<CardSpec, {name: 'signIn'}>;
+const log = logger('PrivateSignInCard');
 type PrivateUsernameUiError =
   | 'credentials'
   | 'network'
@@ -77,7 +85,10 @@ type PrivateUsernameUiError =
 
 export default function PrivateSignInCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
-  const inviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
+  let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
+  const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
+  const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
+  const inviteSecretFromLink = () => v1InviteSecretFromLink() || legacyInviteSecretFromLink;
   const turnstile = useTurnstileChallenge();
   const guestSignUpAvailable = isActiveGuestSignUpEnabled();
   const autoGuest = isAutoGuestEnabled();
@@ -88,6 +99,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     (serverSelectionState()?.phase !== 'connected' || !!serverSelectionState()?.changing);
   let termsDialogReturnFocusTarget: HTMLElement | undefined;
   let acceptedTermsId: string | undefined;
+  let v1InviteLoadFailed = false;
+  let v1InviteLoadPromise = Promise.resolve();
 
   async function requestTermsAcceptance(terms: HelpTermsOfService): Promise<boolean> {
     const termsId = terms.id?.data;
@@ -138,11 +151,14 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
   } catch{}
   const resumeServerLogin = !!pendingServerLoginUsername && !serverSelectionPending();
+  const initiallyWaitingForServerSelection = serverSelectionPending();
   let resumeRegistration = false;
   try {
     resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1' && !serverSelectionPending();
     if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
   } catch{}
+  let serverSelectionMounted = false;
+  let serverSessionInitialized = false;
   if(pendingServerLoginUsername) {
     usernameField.setValueSilently(pendingServerLoginUsername);
     if(resumeServerLogin) {
@@ -168,6 +184,12 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       usernameInput.removeAttribute('aria-describedby');
     }
     usernameField.container.classList.toggle(styles.serverSelectionDisabledField, disabled);
+    if(serverSelectionMounted && state?.phase === 'connected' && !state.changing) {
+      initializeConnectedServer();
+      if(pendingV1InviteFragment && getRuntimeServerId() === 'default') {
+        v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+      }
+    }
   }
 
   const unsubscribeServerSelection = serverSelectionAction?.subscribe(syncServerSelectionFields);
@@ -486,7 +508,19 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
     const serverInput = document.querySelector<HTMLInputElement>('#server-address');
     if(!serverInput?.value.trim()) return;
-    if(inviteSecretFromLink && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecretFromLink)) {
+    const v1InviteSecret = v1InviteSecretFromLink();
+    if(v1InviteSecret) {
+      let restored = false;
+      try {
+        const fragmentLinks = await loadFragmentLinks();
+        restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
+      } catch(error) {
+        log.error('keeping v1 invite for default-server retry failed', error);
+      }
+      toastNew({langPackKey: restored ? 'Teagram.Invite.DefaultRetry' : 'Teagram.Invite.DefaultRetryUnavailable'});
+      return;
+    }
+    if(inviteSecretFromLink() && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecretFromLink())) {
       toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
       return;
     }
@@ -528,11 +562,22 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     guestActionWaiting = false;
     if(cancelled || guestAuthorized || submitting() || guestSubmitting()) return;
 
+    if(pendingV1InviteFragment) {
+      if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+      await v1InviteLoadPromise;
+      if(v1InviteLoadFailed) {
+        showError('network');
+        return;
+      }
+    }
+
     const isCreatingAccount = creatingAccount();
     const username = usernameField.value;
     const appConfig = usernameAppConfig();
     if(!isPrivateUsername(username, appConfig)) return;
 
+    let registrationInviteSecret: Awaited<ReturnType<typeof parsePrivateUsernameInviteSecret>>;
+    let registrationInviteSource: 'legacy' | 'v1' = 'legacy';
     if(isCreatingAccount) {
       if(!displayNameField.value.trim() || displayNameInput.classList.contains('error')) {
         showError('invalidDisplayName');
@@ -545,9 +590,19 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
       if(registrationMode() === 'invite') {
         if(!inviteSecretField.value.trim()) return;
-        if(!parsePrivateUsernameInviteSecret(inviteSecretField.value)) {
+        try {
+          registrationInviteSecret = await parsePrivateUsernameInviteSecret(inviteSecretField.value);
+        } catch(error) {
+          log.error('parsing private username invite failed', error);
+          showError('network');
+          return;
+        }
+        if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
+        }
+        if(isV1PrivateUsernameInvite(inviteSecretField.value) || registrationInviteSecret === v1InviteSecretFromLink()) {
+          registrationInviteSource = 'v1';
         }
       }
     }
@@ -566,14 +621,22 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         return;
       }
 
-      const registration = isCreatingAccount ? {
-        mode: registrationMode(),
+      const mode = registrationMode();
+      const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
+        mode,
+        inviteSource: registrationInviteSource,
         displayName: displayNameField.value,
         password: passwordInput.value,
-        inviteSecret: inviteSecretField.value,
+        inviteSecret: registrationInviteSecret,
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      } : undefined;
+      } : {
+        mode,
+        displayName: displayNameField.value,
+        password: passwordInput.value,
+        requestTermsAcceptance,
+        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+      };
       const result = await authenticatePrivateUsername(
         activeIdentifier,
         (method, params, options) => options ?
@@ -634,12 +697,33 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           showError('passwordSetupNetwork');
           break;
         case 'password':
+          const v1InviteSecret = v1InviteSecretFromLink();
+          if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret)) {
+            toastNew({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'});
+          }
           markPrivateUsernameLogin();
           navigate({name: 'password'});
           break;
         case 'authorized':
           await managers.apiManager.setUser(result.user, isCreatingAccount);
           await toIm();
+          const authorizedInviteSecret = v1InviteSecretFromLink();
+          if(!isCreatingAccount && authorizedInviteSecret) {
+            try {
+              const fragmentLinks = await loadFragmentLinks();
+              await fragmentLinks.handleSignedInInviteLink(authorizedInviteSecret, 'v1');
+            } catch(error) {
+              log.error('resuming v1 invite after private sign-in failed', error);
+              let restored = false;
+              try {
+                const fragmentLinks = await loadFragmentLinks();
+                restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret);
+              } catch(restoreError) {
+                log.error('preserving v1 invite after private sign-in failed', restoreError);
+              }
+              toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+            }
+          }
           break;
         case 'error':
           if(!isCreatingAccount && (result.authKeyRecoveryFailed || result.errorType === 'AUTH_KEY_UNKNOWN' || result.errorType === 'AUTH_KEY_RATE_LIMIT')) {
@@ -799,6 +883,37 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     updateRegistrationValidity();
   }
 
+  async function loadV1InviteFragment(fragment: string) {
+    if(getRuntimeServerId() !== 'default') return;
+    v1InviteLoadFailed = false;
+    try {
+      const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+      pendingV1InviteFragment = undefined;
+      if(!fragmentLinks) return;
+
+      const secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      if(!secret) return;
+
+      setV1InviteSecretFromLink(secret);
+      inviteSecretField.setValueSilently(secret);
+      if(registrationMode() === 'invite') {
+        setInviteSecretFromLinkShown(true);
+        startRegistration();
+      }
+    } catch(error) {
+      log.error('loading private username invite failed', error);
+      v1InviteLoadFailed = true;
+    }
+  }
+
+  const unsubscribeV1Invite = subscribeToPrivateUsernameV1InviteFragment((fragment) => {
+    const capturedFragment = takePrivateUsernameV1InviteFragment() || fragment;
+    pendingV1InviteFragment = capturedFragment;
+    v1InviteLoadPromise = loadV1InviteFragment(capturedFragment);
+  });
+  onCleanup(unsubscribeV1Invite);
+  if(pendingV1InviteFragment) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+
   function returnToSignIn() {
     if(pendingPasswordUser()) return;
     setCreatingAccount(false);
@@ -870,8 +985,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
   }
 
-  onMount(() => {
-    if(!serverSelectionPending()) managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
+  function initializeConnectedServer() {
+    if(serverSessionInitialized || serverSelectionPending()) return;
+    serverSessionInitialized = true;
+    if(initiallyWaitingForServerSelection) {
+      try {
+        resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
+        if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+      } catch{}
+    }
+
+    managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
     if(resumeServerLogin || resumeRegistration) {
       guestRestorePromise = Promise.resolve(false);
       setRestoringGuest(false);
@@ -879,8 +1003,6 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         updateSignInValidity();
         void onSubmit();
       }
-    } else if(serverSelectionPending()) {
-      setRestoringGuest(false);
     } else {
       guestRestorePromise = restoreGuest();
       void guestRestorePromise.then(async(noGuest) => {
@@ -892,39 +1014,43 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       });
     }
-    if(!serverSelectionPending()) {
-      Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
-        if(cancelled) return;
-        setUsernameAppConfig(config);
-        usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
-        displayNameField.setLengthLimits(config.display_name_max_length);
-        const mode = config.registration_mode;
-        setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
-        setTurnstileSiteKey(config.turnstile?.site_key);
-        updateSignInValidity();
-        updateRegistrationValidity();
-        if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
-          showError('registrationClosed');
-        } else {
-          const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink;
-          if(shouldStartInviteRegistration) {
-            inviteSecretField.setValueSilently(inviteSecretFromLink);
-            setInviteSecretFromLinkShown(true);
-          }
-          if(resumeRegistration || shouldStartInviteRegistration) startRegistration();
-          if(shouldStartInviteRegistration) {
-            requestAnimationFrame(() => {
-              if(!cancelled) usernameInput.focus();
-            });
-          }
+    Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
+      if(cancelled) return;
+      setUsernameAppConfig(config);
+      usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
+      displayNameField.setLengthLimits(config.display_name_max_length);
+      const mode = config.registration_mode;
+      setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
+      setTurnstileSiteKey(config.turnstile?.site_key);
+      updateSignInValidity();
+      updateRegistrationValidity();
+      if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
+        showError('registrationClosed');
+      } else {
+        const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink();
+        if(shouldStartInviteRegistration) {
+          inviteSecretField.setValueSilently(inviteSecretFromLink());
+          setInviteSecretFromLinkShown(true);
         }
-      }).catch(() => {
-        if(!cancelled) {
-          setRegistrationMode('closed');
-          setRegistrationConfigUnavailable(true);
+        if(resumeRegistration || shouldStartInviteRegistration) startRegistration();
+        if(shouldStartInviteRegistration) {
+          requestAnimationFrame(() => {
+            if(!cancelled) usernameInput.focus();
+          });
         }
-      });
-    }
+      }
+    }).catch(() => {
+      if(!cancelled) {
+        setRegistrationMode('closed');
+        setRegistrationConfigUnavailable(true);
+      }
+    });
+  }
+
+  onMount(() => {
+    serverSelectionMounted = true;
+    if(serverSelectionPending()) setRestoringGuest(false);
+    initializeConnectedServer();
     if(!IS_TOUCH_SUPPORTED) {
       const serverInput = serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : undefined;
       cancelFocus = focusWhenConnected(serverInput ?? usernameInput, () => !cancelled);

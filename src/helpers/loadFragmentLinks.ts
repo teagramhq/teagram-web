@@ -3,8 +3,9 @@ const load = () => import('@helpers/loadFragmentLinksImpl');
 
 type FragmentLinksModule = typeof import('@lib/fragmentLinks');
 
-// Reject wrong versions and type-5 headers before the decoder chunk can load.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-])|(?:R|Z)Q)/.test(fragment);
+// Reject wrong versions and hosted type-5 headers before the decoder chunk can load.
+// Default-server type-5 invites are captured and dispatched by the invite flow.
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-])|ZQ)/.test(fragment);
 
 export function loadFragmentLinks(): Promise<FragmentLinksModule>;
 export function loadFragmentLinks(fragment: string, isDefaultServer: boolean): Promise<FragmentLinksModule | undefined>;

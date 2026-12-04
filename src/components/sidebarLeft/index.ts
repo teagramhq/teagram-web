@@ -83,7 +83,8 @@ import limitSymbols from '@helpers/string/limitSymbols';
 import filterAsync from '@helpers/array/filterAsync';
 import pause from '@helpers/schedulers/pause';
 import AccountsLimitPopup from '@components/sidebarLeft/accountsLimitPopup';
-import {changeAccount} from '@lib/accounts/changeAccount';
+import {changeAccount, changeAccountWithPrivateInviteHandoff} from '@lib/accounts/changeAccount';
+import type {PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 import uiNotificationsManager from '@lib/uiNotificationsManager';
 import {renderFoldersSidebarContent} from '@components/sidebarLeft/foldersSidebarContent';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
@@ -1782,23 +1783,27 @@ export class AppSidebarLeft extends SidebarSlider {
     });
   }
 
-  public addAccount = async(e?: MouseEvent | TouchEvent, forceSameTab = false): Promise<'added' | 'limit' | 'max'> => {
+  public addAccount = async(e?: MouseEvent | TouchEvent, forceSameTab = false, hash?: string, inviteHandoff?: PrivateUsernameInviteAccountHandoff): Promise<'added' | 'limit' | 'max' | 'handoff-failed'> => {
     const totalAccounts = await AccountController.getTotalAccounts();
-    if(totalAccounts >= MAX_ACCOUNTS) return 'max';
+    if(totalAccounts >= MAX_ACCOUNTS) {
+      inviteHandoff?.cancel();
+      return 'max';
+    }
 
     const hasSomeonePremium = await apiManagerProxy.hasSomeonePremium();
 
     if(totalAccounts === MAX_ACCOUNTS_FREE && !hasSomeonePremium) {
+      inviteHandoff?.cancel();
       new AccountsLimitPopup().show();
       return 'limit';
     }
 
-      localStorage.setItem(scopeServerStorageKey('previous-account'), getCurrentAccount() + '');
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     const openTabs = apiManagerProxy.getOpenTabsCount();
 
-    const newTab = !forceSameTab && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode));
+    const newTab = !!inviteHandoff || (!forceSameTab && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode)));
     if(!newTab) {
+      localStorage.setItem(scopeServerStorageKey('previous-account'), getCurrentAccount() + '');
       appImManager.goOffline();
 
       localStorage.setItem(scopeServerStorageKey('should-animate-auth'), 'true');
@@ -1810,7 +1815,15 @@ export class AppSidebarLeft extends SidebarSlider {
       await pause(200);
     }
 
-    changeAccount((totalAccounts + 1) as ActiveAccountNumber, newTab);
+    if(inviteHandoff) {
+      const transferred = await changeAccountWithPrivateInviteHandoff((totalAccounts + 1) as ActiveAccountNumber, inviteHandoff);
+      if(!transferred) {
+        inviteHandoff.cancel();
+        return 'handoff-failed';
+      }
+    } else {
+      changeAccount((totalAccounts + 1) as ActiveAccountNumber, newTab, undefined, hash);
+    }
     return 'added';
   };
 }

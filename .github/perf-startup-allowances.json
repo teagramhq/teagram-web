@@ -8,5 +8,10 @@
     "bytes": 3924,
     "reason": "Cross-server v1 links: the server bootstrap keeps the hosted-link entry, the linked-profile context check and its hash-reset hook on the chat-list path; the confirmation screen, router and profile boot load on demand. Sized to the measured need for MAIN-4546",
     "issue": "MAIN-4546"
+  },
+  {
+    "bytes": 2811,
+    "reason": "Web performance CI measured 2,811 B of cold-start JavaScript and CSS growth versus 5ff5ef50; the decoder, sign-up and handoff remain on demand",
+    "issue": "MAIN-4811"
   }
 ]

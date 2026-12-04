@@ -1,5 +1,94 @@
+import {execFileSync} from 'node:child_process';
+import {createHash, createPublicKey} from 'node:crypto';
+import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {request as httpRequest} from 'node:http';
+import {createServer} from 'node:https';
+import type {Duplex} from 'node:stream';
 import {expect, test} from '@playwright/test';
+import {WebSocketServer} from 'ws';
 import {setupRegistrationMocks} from './registrationMocks';
+
+async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
+  const privateKeyPath = join(temporaryDirectory, 'server-key.pem');
+  const certificatePath = join(temporaryDirectory, 'server-cert.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+    '-keyout', privateKeyPath,
+    '-out', certificatePath,
+    '-days', '1',
+    '-subj', '/CN=web.teagram.io',
+    '-addext', 'subjectAltName=DNS:web.teagram.io,DNS:server.teagram.io'
+  ], {stdio: 'ignore'});
+
+  const websocketServer = new WebSocketServer({noServer: true});
+  const server = createServer({
+    key: readFileSync(privateKeyPath),
+    cert: readFileSync(certificatePath)
+  }, (request, response) => {
+    const host = (request.headers.host || '').replace(/:\d+$/, '');
+    const url = new URL(request.url || '/', `https://${host}`);
+    if(host === 'web.teagram.io' && url.pathname === '/teagram-config.json') {
+      response.writeHead(404, {'cache-control': 'no-store', 'content-type': 'text/plain'});
+      response.end('not configured');
+      return;
+    }
+    if(host === 'server.teagram.io' && url.pathname === '/.well-known/teagramd/client') {
+      response.writeHead(200, {
+        'access-control-allow-origin': '*',
+        'cache-control': 'no-store',
+        'content-type': 'application/json'
+      });
+      response.end(JSON.stringify(discovery));
+      return;
+    }
+    if(host !== 'web.teagram.io') {
+      response.writeHead(404);
+      response.end();
+      return;
+    }
+
+    const upstream = httpRequest({
+      host: 'localhost',
+      port: appPort,
+      method: request.method,
+      path: request.url,
+      headers: {...request.headers, host: `localhost:${appPort}`}
+    }, (upstreamResponse) => {
+      response.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+      upstreamResponse.pipe(response);
+    });
+    upstream.on('error', () => response.destroy());
+    request.pipe(upstream);
+  });
+  server.on('upgrade', (request, socket: Duplex, head) => {
+    const host = (request.headers.host || '').replace(/:\d+$/, '');
+    const url = new URL(request.url || '/', `https://${host}`);
+    if((host !== 'server.teagram.io' || url.pathname !== '/apiws') &&
+      (host !== 'web.teagram.io' || url.pathname !== '/')) {
+      socket.destroy();
+      return;
+    }
+    websocketServer.handleUpgrade(request, socket, head, (client) => {
+      client.on('error', () => {});
+    });
+  });
+  await new Promise<void>((resolveListen, reject) => {
+    server.once('error', reject);
+    server.listen(18443, '127.0.0.1', resolveListen);
+  });
+
+  return {
+    async close() {
+      for(const client of websocketServer.clients) client.terminate();
+      await new Promise<void>((resolveClose) => websocketServer.close(() => resolveClose()));
+      await new Promise<void>((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+      rmSync(temporaryDirectory, {recursive: true, force: true});
+    }
+  };
+}
 
 const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-friends-settings-entry': {width: 360, height: 723},
@@ -31,12 +120,15 @@ const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-friends-create-failed': {width: 360, height: 738},
   'invite-friends-account-too-new': {width: 360, height: 467},
   'invite-registration-signed-in-confirm': {width: 520, height: 421},
+  'v1-invite-popup-blocked-retry': {width: 720, height: 480},
   'invite-registration-add-failed': {width: 800, height: 600},
   'invite-registration-storage-unavailable': {width: 800, height: 600},
   'invite-registration-account-switch-failed': {width: 800, height: 600},
   'invite-registration-prefilled': {width: 520, height: 1061},
+  'v1-invite-signup-prefilled': {width: 520, height: 1061},
   'invite-registration-prefilled-mobile': {width: 360, height: 761},
   'invite-registration-ready': {width: 520, height: 1061},
+  'v1-invite-signup-ready': {width: 520, height: 1061},
   'invite-registration-refused': {width: 520, height: 1061},
   'invite-registration-invalid-local': {width: 520, height: 1061}
 };
@@ -200,7 +292,7 @@ for(const [kind, fragment] of [
 ] as const) {
   test(`configured startup uses the normal start for rejected ${kind} fragments`, async({page}, testInfo) => {
     test.setTimeout(120_000);
-    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true);
+    await expectRejectedFragmentAtStartup(page, testInfo, fragment, true, /^#~R[Q-Za-f]/.test(fragment));
   });
 }
 
@@ -318,7 +410,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   const failedInviteURL = new URL(createdLink);
   failedInviteURL.searchParams.set('fail-invite-lookup', '1');
   await page.goto(failedInviteURL.toString(), {waitUntil: 'domcontentloaded'});
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-registration-add-failed');
 
@@ -340,7 +432,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   await expect(page.getByText('This invite link creates a new account on', {exact: false})).toBeVisible({timeout: 30_000});
   await page.evaluate(() => (window as any).__failAccountSwitchForTest = true);
   await page.getByRole('button', {name: 'Add account'}).click();
-  await expect(page.getByText('Couldn\'t add this account. Reload this page to try again.', {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText('Couldn\'t add this account. Your invite is still available in this tab.', {exact: true})).toBeVisible({timeout: 30_000});
   await expect(page.locator('#page-chats')).toBeVisible();
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('teagram-invite-secret'))).toBe(inviteSecret);
@@ -387,6 +479,458 @@ test('an existing user can retry an invite after a failure and blocked session s
   expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
     Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
   ).join('\n'))).not.toContain(inviteSecret);
+});
+
+test('hosted invites and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const fixtureURL = new URL('/__fragment-link-loader-test', appOrigin);
+  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A']) {
+    const page = await browser.newPage();
+    await page.route(fixtureURL.toString(), (route) => route.fulfill({
+      status: 200,
+      contentType: 'text/html',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+
+    const linkChunkRequests: string[] = [];
+    const externalRequests: string[] = [];
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.origin !== appOrigin) externalRequests.push(request.url());
+      if(request.resourceType() === 'script' && requestURL.origin === appOrigin &&
+        (/loadFragmentLinksImpl/.test(requestURL.pathname) || /\/src\/lib\/fragmentLinks?\./.test(requestURL.pathname))) {
+        linkChunkRequests.push(request.url());
+      }
+    });
+
+    try {
+      await page.goto(fixtureURL.toString(), {waitUntil: 'domcontentloaded'});
+      await page.evaluate(async() => {
+        // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+        const {loadFragmentLinks} = await import('/src/helpers/loadFragmentLinks.ts');
+        (window as any).__loadFragmentLinksForTest = loadFragmentLinks;
+      });
+      linkChunkRequests.length = 0;
+      externalRequests.length = 0;
+      await page.evaluate((value) => {
+        (window as any).__loadFragmentStatus = 'pending';
+        void (window as any).__loadFragmentLinksForTest(value, true)
+        .then(() => (window as any).__loadFragmentStatus = 'resolved')
+        .catch(() => (window as any).__loadFragmentStatus = 'rejected');
+      }, fragment);
+      await expect.poll(async() => {
+        if(linkChunkRequests.length) return 'requested';
+        return page.evaluate(() => (window as any).__loadFragmentStatus);
+      }).not.toBe('pending');
+      expect(linkChunkRequests).toEqual([]);
+      expect(externalRequests).toEqual([]);
+      expect(await page.evaluate(() => (window as any).__loadFragmentStatus)).toBe('resolved');
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('rejected v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
+  const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
+  const appPort = new URL(appOrigin).port;
+  const serverOriginURL = new URL(appOrigin);
+  serverOriginURL.hostname = 'web.teagram.io';
+  const serverOrigin = serverOriginURL.origin;
+  const savedServerHost = 'invite-saved-server.invalid';
+
+  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
+    const page = await browser.newPage();
+    const discoveryRequests: string[] = [];
+    const websocketRequests: string[] = [];
+    const rpcRequests: string[] = [];
+    await page.addInitScript((host) => {
+      localStorage.setItem('teagram.server-choice.v1', host);
+      localStorage.setItem('teagram.active-server-id.v1', `custom-${'a'.repeat(64)}`);
+    }, savedServerHost);
+    page.on('request', (request) => {
+      const requestURL = new URL(request.url());
+      if(requestURL.pathname === '/.well-known/teagramd/client') discoveryRequests.push(request.url());
+      if(['fetch', 'xhr'].includes(request.resourceType()) && requestURL.pathname !== '/teagram-config.json') {
+        rpcRequests.push(request.url());
+      }
+      if(requestURL.hostname === savedServerHost && requestURL.pathname !== '/.well-known/teagramd/client') {
+        rpcRequests.push(request.url());
+      }
+    });
+    page.on('websocket', (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+    });
+    await page.route(`${serverOrigin}/**`, async(route) => {
+      const requestURL = new URL(route.request().url());
+      if(requestURL.pathname === '/teagram-config.json') {
+        await route.fulfill({status: 404, contentType: 'text/plain', body: 'not configured'});
+        return;
+      }
+      const localURL = new URL(`${requestURL.pathname}${requestURL.search}`, appOrigin).toString();
+      await route.fetch({url: localURL}).then((response) => route.fulfill({response}));
+    });
+    await page.route(`https://${savedServerHost}/**`, async(route) => {
+      discoveryRequests.push(route.request().url());
+      await route.abort();
+    });
+    await page.routeWebSocket(/.*/, (socket) => {
+      const socketURL = new URL(socket.url());
+      const isDevServerSocket = socketURL.pathname === '/' && socketURL.port === appPort;
+      if(!isDevServerSocket) {
+        websocketRequests.push(socket.url());
+      }
+      socket.close();
+    });
+
+    try {
+      await page.goto(`${serverOrigin}/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 10_000});
+      await expect(page.getByRole('alert')).toHaveCount(0);
+      expect(discoveryRequests).toEqual([]);
+      expect(websocketRequests).toEqual([]);
+      expect(rpcRequests).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }
+});
+
+test('a default-server v1 invite opens sign-up and sends only its secret through invite auth', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  await page.setViewportSize({width: 520, height: 1061});
+  await setupRegistrationMocks(page, testInfo, 'invite');
+  await page.goto(`/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+  const registration = page.locator('#auth-pages');
+  const inviteField = registration.locator('input[aria-label="Invite link or code"]');
+  await expect(inviteField).toHaveValue(inviteSecret, {timeout: 180_000});
+  await expect(page).toHaveURL(/noServiceWorker=1$/);
+  await expect(registration.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+  await captureInviteState(page, testInfo, 'v1-invite-signup-prefilled');
+
+  await registration.locator('input[aria-label="Username"]').fill('new_v1_invite_user');
+  await registration.locator('input[aria-label="Display name"]').fill('New V1 Invite User');
+  await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
+  await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
+  await expect(registration.getByRole('button', {name: 'Create account'})).toBeEnabled();
+  await captureInviteState(page, testInfo, 'v1-invite-signup-ready');
+  await registration.getByRole('button', {name: 'Create account'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+
+  const authCalls = await page.evaluate(() => (window as any).__registrationCalls as Array<{
+    method: string,
+    params?: Record<string, unknown>
+  }>);
+  expect(authCalls.filter((call) => call.method.startsWith('auth.')).map((call) => call.method)).toEqual([
+    'auth.sendCode', 'auth.signIn', 'auth.signUp'
+  ]);
+  expect(authCalls.find((call) => call.method === 'auth.signIn')?.params?.phone_code).toBe(inviteSecret);
+  expect(JSON.stringify(authCalls.find((call) => call.method === 'auth.signUp')?.params)).not.toContain(inviteSecret);
+  expect(await page.evaluate(() => location.hash)).toBe('');
+  expect(await page.evaluate(() => new URL(location.href).searchParams.get('invite'))).toBeNull();
+  expect(await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
+    Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
+  ).join('\n'))).not.toContain(inviteSecret);
+});
+
+test('popup sandbox renders the blocked account-tab retry prompt', async({page}, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({width: 720, height: 480});
+  await page.goto('/?popups=1', {waitUntil: 'domcontentloaded'});
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).popupSandbox)), {timeout: 30_000}).toBe(true);
+  await page.evaluate(async() => {
+    const sandbox = (window as any).popupSandbox;
+    await sandbox.ready();
+    await sandbox.open('privateUsernameInvite/blocked-tab');
+  });
+
+  const confirmation = page.locator('.popup-confirmation');
+  await expect(confirmation.getByRole('button', {name: 'Add account'})).toBeVisible({timeout: 30_000});
+  await expect(confirmation.getByText('Your browser blocked the new account tab. Confirm again to retry without losing this invite.', {exact: true})).toBeVisible();
+  await page.getByRole('complementary', {name: 'Popup sandbox'}).getByRole('button', {name: '◂ Hide'}).click();
+  await expect(page.getByRole('complementary', {name: 'Popup sandbox'})).toBeHidden();
+  await captureInviteState(page, testInfo, 'v1-invite-popup-blocked-retry');
+
+  await confirmation.getByRole('button', {name: 'Cancel'}).click();
+});
+
+for(const {priorServerChoice, noWorker, failBootProbe} of [
+  {priorServerChoice: 'none', noWorker: true, failBootProbe: false},
+  {priorServerChoice: 'custom', noWorker: true, failBootProbe: false},
+  {priorServerChoice: 'custom', noWorker: false, failBootProbe: false},
+  {priorServerChoice: 'default', noWorker: false, failBootProbe: true}
+] as const) {
+  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}`, async({page}, testInfo) => {
+    test.setTimeout(240_000);
+    const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+    const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+    const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    .export({type: 'spki', format: 'der'});
+    const rsaSpki = spkiDer.toString('base64');
+    const spkiFingerprint = createHash('sha256').update(spkiDer).digest('hex');
+    const discovery = {
+      version: 1,
+      mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
+      websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+    };
+    const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+
+    try {
+      await page.setViewportSize({width: 520, height: 1061});
+      await page.context().grantPermissions(['local-network-access'], {origin: 'https://web.teagram.io'});
+      await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+        allowedRequestOrigins: ['https://web.teagram.io'],
+        allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+      });
+      if(failBootProbe) {
+        await page.addInitScript((endpoint) => {
+          const NativeWebSocket = window.WebSocket;
+          (window as any).__main4811_probe_count = 0;
+          window.WebSocket = new Proxy(NativeWebSocket, {
+            construct(target, args, newTarget) {
+              if(args[0] === endpoint) {
+                const count = (window as any).__main4811_probe_count + 1;
+                (window as any).__main4811_probe_count = count;
+                if(count === 1) throw new Error('Simulated failed startup probe');
+              }
+              return Reflect.construct(target, args, newTarget);
+            }
+          });
+        }, discovery.websocket.endpoint);
+      }
+      await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+        status: 200,
+        headers: {'access-control-allow-origin': '*'},
+        json: discovery
+      }));
+      if(!noWorker) {
+        await page.addInitScript(() => {
+          const createObjectURL = URL.createObjectURL.bind(URL);
+          URL.createObjectURL = (object) => {
+            if(object instanceof Blob && object.type === 'application/javascript') {
+              void object.text().then((source) => {
+                if(source.includes('__TEAGRAM_ACTIVE_MTPROTO_TARGET__')) {
+                  sessionStorage.setItem('__main4811_mtproto_worker_source', source);
+                }
+              });
+            }
+            return createObjectURL(object);
+          };
+        });
+      }
+      await page.addInitScript(({savedServerChoice, pin}) => {
+        const key = '__main4811_document_count';
+        sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
+        if(savedServerChoice) {
+          localStorage.setItem('teagram.server-choice.v1', savedServerChoice);
+          localStorage.setItem('teagram.active-server-id.v1', savedServerChoice === 'web.teagram.io' ? 'default' : `custom-${'a'.repeat(64)}`);
+        }
+        if(pin) {
+          localStorage.setItem('teagram.server-pins.v1', JSON.stringify({'web.teagram.io': pin}));
+        }
+      }, {
+        savedServerChoice: priorServerChoice === 'custom' ? 'custom.example.test' :
+          priorServerChoice === 'default' ? 'web.teagram.io' : '',
+        pin: failBootProbe ? {
+          host: 'web.teagram.io',
+          endpoint: 'wss://server.teagram.io/apiws',
+          dc_id: 2,
+          key_fingerprint: spkiFingerprint
+        } : undefined
+      });
+      await page.goto(`https://web.teagram.io/?${noWorker ? 'noWorker=1&' : ''}noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+      const serverPicker = page.getByRole('heading', {name: 'Choose your server'});
+      const inviteField = page.locator('#auth-pages input[aria-label="Invite link or code"]');
+      if(failBootProbe) {
+        await expect.poll(async() => {
+          if(await serverPicker.isVisible()) return 'server-picker';
+          return await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') ? 'worker' : 'pending');
+        }, {timeout: 30_000}).not.toBe('pending');
+        if(await serverPicker.isVisible()) {
+          await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+          await page.getByRole('button', {name: 'Continue'}).click();
+        }
+      } else {
+        await expect(serverPicker).toBeVisible({timeout: 30_000});
+      }
+      expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1')))
+      .toBe(priorServerChoice === 'custom' ? 'custom.example.test' :
+        priorServerChoice === 'default' ? 'web.teagram.io' : null);
+      if(!failBootProbe) {
+        await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+        await page.getByRole('button', {name: 'Continue'}).click();
+      }
+      if(!failBootProbe) {
+        const confirmation = page.getByRole('heading', {name: 'Confirm this server'});
+        await expect(confirmation).toBeVisible();
+        await page.getByRole('button', {name: 'Confirm and use this server'}).click();
+      }
+
+      await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
+      await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+      await expect(page).toHaveURL(/noServiceWorker=1$/);
+      expect(await page.evaluate(() => location.hash)).toBe('');
+      expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+      if(failBootProbe) {
+        await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
+      }
+      if(!noWorker) {
+        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
+          {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
+        const workerSource = await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') || '');
+        const targetExpression = workerSource.match(/globalThis\.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON\.parse\(("(?:\\.|[^"])*")\)/);
+        expect(targetExpression).not.toBeNull();
+        const workerTarget = JSON.parse(JSON.parse(targetExpression![1]) as string);
+        expect(workerTarget).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
+      }
+    } finally {
+      await originFixture.close();
+    }
+  });
+}
+
+test('a v1 invite arriving while deployment config loads is captured before server selection', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+  const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+  .export({type: 'spki', format: 'der'});
+  const discovery = {
+    version: 1,
+    mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: spkiDer.toString('base64')},
+    websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+  };
+  const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+  let releaseConfig!: () => void;
+  let configStarted!: () => void;
+  const configGate = new Promise<void>((resolve) => { releaseConfig = resolve; });
+  const configRequest = new Promise<void>((resolve) => { configStarted = resolve; });
+
+  try {
+    await page.setViewportSize({width: 520, height: 1061});
+    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+      allowedRequestOrigins: ['https://web.teagram.io'],
+      allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+    });
+    await page.route('https://web.teagram.io/teagram-config.json', async(route) => {
+      configStarted();
+      await configGate;
+      await route.fulfill({status: 404, contentType: 'text/plain', body: 'not configured'});
+    });
+    await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+      status: 200,
+      headers: {'access-control-allow-origin': '*'},
+      json: discovery
+    }));
+
+    await page.goto('https://web.teagram.io/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+    await configRequest;
+    await page.evaluate((inviteFragment) => { location.hash = inviteFragment; }, fragment);
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 5_000}).toBe('');
+    releaseConfig();
+
+    await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 30_000});
+    await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+    await page.getByRole('button', {name: 'Continue'}).click();
+    await expect(page.getByRole('heading', {name: 'Confirm this server'})).toBeVisible();
+    await page.getByRole('button', {name: 'Confirm and use this server'}).click();
+
+    await expect(page.locator('#auth-pages input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret, {timeout: 120_000});
+    await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+    await expect(page).toHaveURL(/noServiceWorker=1$/);
+  } finally {
+    releaseConfig();
+    await originFixture.close();
+  }
+});
+
+for(const [kind, fragment] of [
+  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
+  ['malformed type-5 prefix', '#~RQ']
+] as const) {
+  test(`an unconfigured web.teagram.io keeps a rejected ${kind} link on the normal server selection start`, async({page}, testInfo) => {
+    test.setTimeout(240_000);
+    const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+    const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    .export({type: 'spki', format: 'der'}).toString('base64');
+    const discovery = {
+      version: 1,
+      mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
+      websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+    };
+    const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+
+    try {
+      await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+        allowedRequestOrigins: ['https://web.teagram.io'],
+        allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+      });
+      await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+        status: 200,
+        headers: {'access-control-allow-origin': '*'},
+        json: discovery
+      }));
+      await page.addInitScript(() => {
+        const key = '__main4811_document_count';
+        sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
+      });
+      await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+      await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
+      await expect(page.getByRole('button', {name: 'Create account'})).toBeVisible();
+      await expect(page.getByRole('heading', {name: 'Choose your server'})).toHaveCount(0);
+      expect(await page.evaluate(() => location.hash)).toBe('');
+      expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+    } finally {
+      await originFixture.close();
+    }
+  });
+}
+
+test('a later route cancels a deferred startup fragment link', async({page}, testInfo) => {
+  test.setTimeout(180_000);
+  await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+    signInAsExistingUser: true
+  });
+  await page.goto('/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+
+  const signIn = page.locator('#auth-pages');
+  await signIn.getByRole('textbox', {name: 'Username'}).fill('invite_owner');
+  await signIn.getByRole('button', {name: 'Next'}).click();
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('.sidebar-tools-button')).toBeVisible({timeout: 90_000});
+
+  const fragment = await page.evaluate(async() => {
+    const manager = (window as any).appImManager;
+    manager.fragmentLinksStartupReady = false;
+    // @ts-expect-error The Vite dev server resolves this browser-only module URL.
+    const {encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
+    return encodeFragmentLink({type: 1, username: 'stale_profile'});
+  });
+  await page.evaluate((value) => {
+    location.hash = value;
+  }, fragment);
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBe(fragment);
+
+  await page.evaluate(() => {
+    location.hash = '#/im';
+  });
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await page.evaluate(() => (window as any).appImManager.onFragmentLinksStartupReady());
+
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/im');
+  await expect.poll(() => page.evaluate(() => (window as any).appImManager.pendingStartupFragmentLink)).toBeUndefined();
 });
 
 test('a refused invite keeps the registration details and shows the shared error', async({page}, testInfo) => {

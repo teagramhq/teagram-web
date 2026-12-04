@@ -12,6 +12,7 @@ export type PopupConfirmationOptions = PopupPeerOptions & {
   rejectWithReason?: boolean,
   className?: string;
   onPopup?: (popup: PopupPeer) => void;
+  onConfirmClick?: () => void;
 };
 
 export default function confirmationPopup<T extends PopupConfirmationOptions>(
@@ -20,6 +21,7 @@ export default function confirmationPopup<T extends PopupConfirmationOptions>(
   return new Promise<any>((resolve, reject: (reason?: ConfirmationPopupRejectReason) => void) => {
     const {button, checkbox, rejectWithReason} = options;
     button.callback = (e, set) => {
+      options.onConfirmClick?.();
       if(checkbox || !set) {
         resolve(set ? !!set.size : undefined);
       } else {

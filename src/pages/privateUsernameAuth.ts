@@ -1,14 +1,16 @@
 import type {AuthCheckPassword, AuthSendCode, AuthSignIn, AuthSignUp, HelpTermsOfService, InvokeWithReCaptcha, User} from '@layer';
 import App from '@config/app';
 import type {MTAppConfig} from '@/appConfig';
+import {getRuntimeServerId} from '@config/serverContext';
 import {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginState';
 import {getTurnstileSiteKey, invokeSignUpWithTurnstile, invokeTurnstileProtected} from '@/pages/turnstileSignup';
 import type {RequestTurnstileChallenge, TurnstileAction} from '@/pages/turnstileSignup';
 import {isUsernameValid} from '@lib/richTextProcessor/validators';
-import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
+import {isV1PrivateUsernameInvite, parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
+import type {InviteSecret} from '@lib/fragmentLink';
 
 export {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginState';
-export {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvite';
+export {isV1PrivateUsernameInvite, parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
 export type PrivateUsernameAuthResult =
   | {kind: 'invalidInput'}
@@ -28,22 +30,27 @@ export type PrivateUsernameAuthResult =
 
 export type PrivateUsernameRegistrationMode = 'closed' | 'invite' | 'open';
 
-export type PrivateUsernameRegistration = {
-  mode: PrivateUsernameRegistrationMode,
+type PrivateUsernameRegistrationOptions = {
   displayName: string,
   password: string,
-  inviteSecret?: string,
+  inviteSecret?: InviteSecret,
   updatePasswordSettings: (password: string) => Promise<unknown>,
   requestTermsAcceptance?: (terms: HelpTermsOfService) => Promise<boolean>,
   onAuthorization?: (user: User, isNewAccount: boolean) => Promise<void>,
   checkPassword?: (password: string) => Promise<User | false | undefined>
 };
 
+export type PrivateUsernameRegistration =
+  | (PrivateUsernameRegistrationOptions & {mode: 'invite', inviteSource: 'legacy' | 'v1'})
+  | (PrivateUsernameRegistrationOptions & {mode: 'closed' | 'open'});
+
 export type PrivateUsernameRegistrationError = 'usernameTaken' | 'invalidUsername' | 'invalidDisplayName' | 'invalidInvite' | 'registrationClosed' | 'error';
+
+type PrivateAuthSignIn = Omit<AuthSignIn, 'phone_code'> & {phone_code: InviteSecret | ''};
 
 type InvokeAuthApi = (
   method: 'auth.sendCode' | 'auth.signIn' | 'auth.checkPassword' | 'auth.signUp' | 'invokeWithReCaptcha',
-  params: AuthSendCode | AuthSignIn | AuthCheckPassword | AuthSignUp | InvokeWithReCaptcha,
+  params: AuthSendCode | PrivateAuthSignIn | AuthCheckPassword | AuthSignUp | InvokeWithReCaptcha,
   options?: {ignoreErrors?: true, authKeyRecovery?: true}
 ) => Promise<unknown>;
 
@@ -104,7 +111,10 @@ export async function authenticatePrivateUsername(
   if(!isPrivateUsername(username, appConfig)) return {kind: 'invalidInput'};
   if(registration && registration.mode !== 'closed' && !registration.displayName.trim()) return {kind: 'invalidInput'};
   if(registration && registration.mode !== 'closed' && !registration.password) return {kind: 'invalidInput'};
-  const inviteSecret = registration?.mode === 'invite' ? parsePrivateUsernameInviteSecret(registration.inviteSecret || '') : undefined;
+  if(registration?.mode === 'invite' && registration.inviteSource === 'v1' && getRuntimeServerId() !== 'default') {
+    return {kind: 'invalidInvite'};
+  }
+  const inviteSecret = registration?.mode === 'invite' ? await parsePrivateUsernameInviteSecret(registration.inviteSecret || '') : undefined;
   if(registration?.mode === 'invite' && !inviteSecret) return {kind: 'invalidInput'};
 
   let didRecoverAuthKey = false;

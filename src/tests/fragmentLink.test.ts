@@ -9,9 +9,10 @@ vi.mock('@config/serverContext', () => {
 import {
   decodeFragmentLink,
   dispatchDefaultServerFragmentLink,
-  isDispatchableFragment,
   encodeFragmentLink,
   FragmentLinkError,
+  isDispatchableFragment,
+  resolvePrivateUsernameV1InviteSecret,
   type FragmentLink
 } from '@/lib/fragmentLink';
 
@@ -110,6 +111,16 @@ describe('v1 fragment link codec', () => {
     expect(dispatch).not.toHaveBeenCalled();
   });
 
+  it('rethrows unexpected errors while resolving an invite fragment', () => {
+    const failure = new Error('unexpected encoder failure');
+    vi.stubGlobal('btoa', () => { throw failure; });
+    try {
+      expect(() => resolvePrivateUsernameV1InviteSecret('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')).toThrow(failure);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('dispatches an explicit exact-default-host link only in the default profile', async() => {
     const dispatch = vi.fn();
     const fragment = encodeFragmentLink({type: 1, host: 'web.teagram.io', username: 'alice'});
@@ -120,13 +131,12 @@ describe('v1 fragment link codec', () => {
     expect(dispatch).toHaveBeenCalledWith({type: 1, host: 'web.teagram.io', username: 'alice'});
   });
 
-  it('does not dispatch a type-5 invite code, and reports it as not dispatchable', async() => {
+  it('dispatches a default-server type-5 invite but keeps it out of generic validation', async() => {
     const dispatch = vi.fn();
     const invite = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
 
     await expect(dispatchDefaultServerFragmentLink(invite, dispatch, true)).resolves.toBe(true);
-
-    expect(dispatch).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(decodeFragmentLink(invite));
     expect(isDispatchableFragment(invite, true)).toBe(false);
   });
 });

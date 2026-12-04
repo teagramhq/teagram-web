@@ -35,12 +35,14 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
 const SERVER_READY_KEY = 'teagram.server-ready.v1';
 const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
 const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
+let keepDefaultInviteInDocument = false;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
@@ -219,8 +221,10 @@ async function activateServer(
 
   if(previousId !== id) {
     await unregisterServiceWorkers();
-    location.reload();
-    return;
+    if(host !== DEFAULT_SERVER_HOST || !keepDefaultInviteInDocument) {
+      location.reload();
+      return;
+    }
   }
 
   setActiveContext(id, host, target, discovered, autoGuest);
@@ -410,6 +414,7 @@ function selectionError(error: unknown) {
 function createServerSelectionAction(
   initial: ServerSelectionState,
   initialActiveHost?: string,
+  keepDefaultInviteInDocument = false,
   onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
 ): ServerSelectionAction {
   let current = initial;
@@ -599,6 +604,12 @@ function createServerSelectionAction(
       return;
     }
     if(!isCurrentRun(run, signal)) return;
+    if(keepDefaultInviteInDocument && host === DEFAULT_SERVER_HOST && server) {
+      setActiveContext(id, host, server.target, server);
+      setConnectPolicy(host, server.target, true);
+      publish({phase: 'connected', host});
+      return;
+    }
     location.reload();
   }
 
@@ -761,7 +772,11 @@ function showServerIdentityChanged(
       try {
         await unregisterServiceWorkers(profileId);
         await forgetServer(discovered.host, profileId);
-        location.reload();
+        if(discovered.host === DEFAULT_SERVER_HOST && keepDefaultInviteInDocument) {
+          await showServerPicker();
+        } else {
+          location.reload();
+        }
       } catch(error) {
         addError(mismatch.card, error instanceof Error ? error.message : 'Could not remove this server data');
       }
@@ -920,6 +935,14 @@ async function connectSavedServer(savedChoice: string) {
   return true;
 }
 
+function isDefaultServerChoice(choice: string) {
+  try {
+    return normalizeServerHost(choice) === DEFAULT_SERVER_HOST;
+  } catch{
+    return false;
+  }
+}
+
 async function bootCrossServerProfile(context: CrossServerProfileContext) {
   const {host} = context;
   const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
@@ -944,7 +967,7 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
       return false;
     },
     async startSelection(onSelected) {
-      const action = createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, onSelected);
+      const action = createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
       await startSelectionApp(action);
       return action.select;
     }
@@ -969,12 +992,18 @@ async function boot() {
   }
 
   const config = await fetchTeagramDeploymentConfig();
-  const startupFragment = location.hash.startsWith('#~') ? location.hash : undefined;
+  const capturedFragment = getCapturedPrivateUsernameInvite();
+  const startupFragment = location.hash.startsWith('#~') ? location.hash :
+    capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  let rejectedStartupFragment = false;
   if(startupFragment) {
-    const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+    keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     const valid = await validation;
+    rejectedStartupFragment = !valid;
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
+    // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
     if(valid && location.hash === startupFragment) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
@@ -996,6 +1025,17 @@ async function boot() {
       readyChoice = sessionStorage.getItem(SERVER_READY_KEY) || '';
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
+
+    if(rejectedStartupFragment && keepDefaultInviteInDocument &&
+      (!savedChoice || !isDefaultServerChoice(savedChoice))) {
+      await showServerPicker();
+      return;
+    }
+
+    if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
+      await showServerPicker();
+      return;
+    }
 
     if(savedChoice && readyChoice === savedChoice) {
       let host: string;
@@ -1033,10 +1073,15 @@ async function boot() {
       return;
     }
 
+    if(savedChoice && keepDefaultInviteInDocument && isDefaultServerChoice(savedChoice)) {
+      await showServerPicker();
+      return;
+    }
+
     const initialState: ServerSelectionState = savedChoice ?
       {phase: 'checking', host: savedChoice, locked: true} :
       {phase: 'selecting', host: ''};
-    const action = createServerSelectionAction(initialState);
+    const action = createServerSelectionAction(initialState, undefined, keepDefaultInviteInDocument);
     await startSelectionApp(action);
     if(savedChoice) {
       const controller = new AbortController();
@@ -1056,9 +1101,13 @@ async function boot() {
   await import('./index');
 }
 
-void boot().catch((error) => {
-  console.error('Could not start Teagram Web', error);
-  setServerSelectionAction(undefined);
-  const {card} = showPanel('Could not start Teagram Web');
-  addError(card, error instanceof Error ? error.message : String(error));
-});
+export async function startBootstrap() {
+  try {
+    await boot();
+  } catch(error) {
+    console.error('Could not start Teagram Web', error);
+    setServerSelectionAction(undefined);
+    const {card} = showPanel('Could not start Teagram Web');
+    addError(card, error instanceof Error ? error.message : String(error));
+  }
+}

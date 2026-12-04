@@ -15,7 +15,14 @@ const mocks = vi.hoisted(() => ({
   toIm: vi.fn(),
   showConfirmation: vi.fn(),
   anchorCallback: vi.fn(),
-  toastNew: vi.fn()
+  toastNew: vi.fn(),
+  handleSignedInInviteLink: vi.fn(),
+  loadFragmentLinks: vi.fn()
+}));
+
+vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@helpers/loadFragmentLinks')>(),
+  loadFragmentLinks: mocks.loadFragmentLinks
 }));
 
 vi.mock('@/pages/authFlow', () => ({
@@ -82,6 +89,7 @@ vi.mock('@components/passwordInputField', () => ({
 
 vi.mock('@components/popups/simpleConfirmation', () => ({SimpleConfirmationPopup: {show: mocks.showConfirmation}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@/pages/privateUsernameInviteFlow', () => ({handleSignedInInviteLink: mocks.handleSignedInInviteLink}));
 vi.mock('@components/wrappers/wrapDuration', () => ({wrapFormattedDuration: vi.fn()}));
 vi.mock('@helpers/dom/anchorCallback', () => ({default: mocks.anchorCallback}));
 vi.mock('@helpers/dom/focusWhenConnected', () => ({default: vi.fn(() => () => {})}));
@@ -106,6 +114,8 @@ vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
 import PrivatePasswordCard from '@/pages/cards/PrivatePasswordCard';
 import StandardPasswordCard from '@/pages/cards/PasswordCard';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin, markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
+import {decodeV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
+import {storePrivateUsernameV1InviteSecretForPassword, takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 
 describe('password cards', () => {
   let dispose: VoidFunction;
@@ -127,13 +137,21 @@ describe('password cards', () => {
     mocks.showConfirmation.mockReset().mockResolvedValue(undefined);
     mocks.anchorCallback.mockReset().mockImplementation(() => vi.fn());
     mocks.toastNew.mockReset();
+    mocks.handleSignedInInviteLink.mockReset();
+    mocks.loadFragmentLinks.mockReset().mockResolvedValue({
+      handleSignedInInviteLink: mocks.handleSignedInInviteLink,
+      restorePrivateUsernameV1InviteSecretForRetry: vi.fn().mockReturnValue(true)
+    });
     clearPrivateUsernameLogin();
+    takePrivateUsernameV1InviteSecretFromFragment();
+    takePrivateUsernameV1InviteSecretForPassword();
   });
 
   afterEach(() => {
     dispose?.();
     dispose = undefined;
     clearPrivateUsernameLogin();
+    takePrivateUsernameV1InviteSecretForPassword();
     document.body.replaceChildren();
     vi.unstubAllGlobals();
   });
@@ -184,6 +202,21 @@ describe('password cards', () => {
     expect(mocks.setUser).toHaveBeenCalledWith(user);
     expect(mocks.toIm).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('resumes a v1 invite after private password authorization', async() => {
+    const secret = decodeV1InviteSecret('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f')!;
+    const user = {_: 'user', id: 42};
+    storePrivateUsernameV1InviteSecretForPassword(secret);
+    mocks.invokeApi.mockResolvedValue({_ : 'auth.authorization', user});
+
+    const input = await mount();
+    input.value = 'mock-password';
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
+    expect(mocks.setUser).toHaveBeenCalledWith(user);
+    expect(mocks.toIm).toHaveBeenCalledOnce();
   });
 
   it.each([

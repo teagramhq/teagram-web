@@ -59,6 +59,19 @@ defineStories('Confirmations', [
     }
   },
   {
+    id: 'privateUsernameInvite/blocked-tab',
+    title: 'Private username invite: blocked new account tab',
+    open: async() => {
+      const {default: confirmationPopup} = await import('@components/confirmationPopup');
+      confirmationPopup({
+        titleLangKey: 'Teagram.Invite.AddTitle',
+        descriptionLangKey: 'Teagram.Invite.PopupBlocked',
+        descriptionLangArgs: ['server.teagram.io'],
+        button: {langKey: 'Teagram.Invite.AddAccount'}
+      }).catch(noop);
+    }
+  },
+  {
     id: 'simpleConfirmation',
     title: 'SimpleConfirmationPopup (auth flow)',
     open: async(ctx) => {

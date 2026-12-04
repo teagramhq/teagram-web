@@ -12,7 +12,10 @@ export async function loadFragmentLinksImpl(fragment?: string, isDefaultServer?:
       if(error instanceof FragmentLinkError) return;
       throw error;
     }
-    if(link.type === 5) return;
+    if(link.type === 5) {
+      if(link.host || !isDefaultServer) return;
+      return retry(() => import('@lib/fragmentLinks'));
+    }
     if(link.host && link.host !== DEFAULT_SERVER_HOST) {
       return retry(() => import('@lib/fragmentLinks'));
     }
@@ -20,4 +23,9 @@ export async function loadFragmentLinksImpl(fragment?: string, isDefaultServer?:
   }
 
   return retry(() => import('@lib/fragmentLinks'));
+}
+
+export async function decodeV1InviteSecret(fragment: string) {
+  const {decodeV1InviteSecret} = await retry(() => import('@lib/fragmentLink'));
+  return decodeV1InviteSecret(fragment);
 }

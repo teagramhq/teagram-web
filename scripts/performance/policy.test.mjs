@@ -499,8 +499,8 @@ test('the startup allowance is capped and only counts entries the base commit la
 
 test('the evaluation ignores an allowance above the cap', () => {
   const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
-  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 105_000}}});
-  const result = evaluatePerformance({...report({base, head}), startupBytesAllowance: 5_000});
+  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000 + STARTUP_BYTES_ALLOWANCE_MAX + 1}}});
+  const result = evaluatePerformance({...report({base, head}), startupBytesAllowance: STARTUP_BYTES_ALLOWANCE_MAX + 1});
 
   assert.ok(result.blockingFailures.some((failure) => failure.startsWith('1x coldChatList:') && failure.includes('bundleBytes increased')));
 });
