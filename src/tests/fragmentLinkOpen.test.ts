@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   toastNew: vi.fn(),
   myId: 1,
   restoreInvite: vi.fn(),
+  restoreInviteFragment: vi.fn(),
   takeInviteFragment: vi.fn(),
   handleSignedInInviteLink: vi.fn(),
   routeCrossServerFragment: vi.fn(),
@@ -16,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
-vi.mock('@lib/rootScope', () => ({default: {myId: mocks.myId, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
+vi.mock('@lib/rootScope', () => ({default: {get myId() { return mocks.myId; }, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {
     processPrivatePostLink: mocks.processPrivatePostLink,
@@ -31,7 +32,7 @@ vi.mock('@/pages/privateUsernameInviteFlow', () => ({
 }));
 vi.mock('@/pages/privateUsernameInvite', () => ({
   isPrivateUsernameV1InviteFragment: (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment),
-  restorePrivateUsernameV1InviteFragment: vi.fn(() => false),
+  restorePrivateUsernameV1InviteFragment: mocks.restoreInviteFragment,
   restorePrivateUsernameV1InviteSecretForRetry: mocks.restoreInvite,
   takePrivateUsernameV1InviteFragment: mocks.takeInviteFragment
 }));
@@ -57,6 +58,8 @@ describe('open v1 fragment links', () => {
       __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__: mocks.clearCrossServerProfileFragment
     });
     mocks.toastNew.mockReset();
+    mocks.myId = 1;
+    mocks.restoreInviteFragment.mockReset().mockReturnValue(true);
     mocks.restoreInvite.mockReset().mockReturnValue(true);
     mocks.takeInviteFragment.mockReset();
     mocks.handleSignedInInviteLink.mockReset().mockResolvedValue(undefined);
@@ -125,6 +128,19 @@ describe('open v1 fragment links', () => {
 
     expect(host.routeId).toBe(2);
     expect(JSON.stringify(host)).not.toContain(fragment);
+  });
+
+  it('keeps a default-server v1 invite for sign-in when the route arrives before the sign-in card mounts', () => {
+    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    const host = {phase: 'ready' as const, sequence: 1, routeId: 1};
+    mocks.myId = undefined;
+
+    routeFragmentHash(host, fragment, 1, true, false, vi.fn());
+
+    expect(mocks.restoreInviteFragment).toHaveBeenCalledWith(fragment);
+    expect(mocks.takeInviteFragment).not.toHaveBeenCalled();
+    expect(mocks.handleSignedInInviteLink).not.toHaveBeenCalled();
+    expect(host.routeId).toBeUndefined();
   });
 
   it('releases the invite route identifier after handing off the captured invite', async() => {
