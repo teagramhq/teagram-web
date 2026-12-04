@@ -347,15 +347,20 @@ function getGuestSignupApp(testInfo: TestInfo) {
   return {appPort: Number(appBaseUrl.port), appOrigin};
 }
 
-async function expectGuestSignupFixture(serverHttpUrl: string) {
+async function expectCustomServerFixture(serverHttpUrl: string) {
   const response = await fetch(`${serverHttpUrl}/.well-known/teagramd/client`);
   expect(response.ok).toBe(true);
   const discovery = await response.json() as {
     demo?: {guest_sign_up?: boolean},
     websocket?: {endpoint?: string}
   };
-  expect(discovery.demo?.guest_sign_up).toBe(true);
   expect(discovery.websocket?.endpoint).toBe(SERVER_WSS_ENDPOINT);
+  return discovery;
+}
+
+async function expectGuestSignupFixture(serverHttpUrl: string) {
+  const discovery = await expectCustomServerFixture(serverHttpUrl);
+  expect(discovery.demo?.guest_sign_up).toBe(true);
 }
 
 async function setupGuestSignupFlow(options: {
@@ -465,6 +470,28 @@ async function setupGuestSignupFlow(options: {
       await terms.getByRole('button', {name: 'Accept'}).click();
       await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
       expect(turnstileRequests).toEqual([]);
+    },
+    async signInUser(page: Page, serverHost: string) {
+      await page.goto(`${options.appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+      const auth = page.locator('#auth-pages');
+      await expect(auth).toBeVisible({timeout: 30_000});
+      const hostInput = auth.getByRole('textbox', {name: 'Server address'});
+      await expect(hostInput).toHaveValue('');
+      await hostInput.fill(serverHost);
+      await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+      await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
+      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+
+      await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
+      await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      const password = auth.locator('input[name="notsearch_password"]');
+      await expect(password).toBeVisible({timeout: 30_000});
+      await password.fill(SERVER_PASSWORD);
+      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
     }
   };
 }
@@ -2440,7 +2467,7 @@ test('opens a hosted invite only after consent and signs up on its named server'
   const handle = `hosted_invite_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
   const inviteSecret = issueRegistrationInvite(handle);
   const fragment = encodeHostedInviteFragment(SERVER_HOST, inviteSecret);
-  await expectGuestSignupFixture(serverHttpUrl);
+  await expectCustomServerFixture(serverHttpUrl);
   const {appPort, appOrigin} = getGuestSignupApp(testInfo);
   const guestFlow = await setupGuestSignupFlow({
     appPort,
@@ -2539,7 +2566,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
   const handle = `hosted_account_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
   const inviteSecret = issueRegistrationInvite(handle);
   const fragment = encodeHostedInviteFragment(SERVER_HOST, inviteSecret);
-  await expectGuestSignupFixture(serverHttpUrl);
+  await expectCustomServerFixture(serverHttpUrl);
   const {appPort, appOrigin} = getGuestSignupApp(testInfo);
   const guestFlow = await setupGuestSignupFlow({
     appPort,
@@ -2559,7 +2586,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
       browserRequests.push(`${request.url()}\n${request.postData() || ''}`);
     });
 
-    await guestFlow.signUpGuest(page, SERVER_HOST);
+    await guestFlow.signInUser(page, SERVER_HOST);
     await expect.poll(() => page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
     const trafficBeforeInvite = guestFlow.backendTraffic.length;
     await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
