@@ -8,14 +8,29 @@ const MAX_USERNAME_BYTES = 22;
 const MAX_SHORT_NAME_BYTES = 43;
 const MAX_SHORT_NAME_LENGTH = 64;
 
-export type FragmentLink =
-  | {type: 1, host?: string, username: string}
-  | {type: 2, host?: string, username: string, messageId: bigint}
-  | {type: 3, host?: string, channelId: bigint, messageId: bigint}
-  | {type: 4, host?: string, hash: Uint8Array}
-  | {type: 5, host?: string, secret: Uint8Array}
-  | {type: 6, host?: string, shortName: string}
-  | {type: 7, host?: string, shortName: string};
+export type FragmentLinkInput =
+  | {type: 1, host?: string | null, username: string}
+  | {type: 2, host?: string | null, username: string, messageId: bigint}
+  | {type: 3, host?: string | null, channelId: bigint, messageId: bigint}
+  | {type: 4, host?: string | null, hash: Uint8Array}
+  | {type: 5, host?: string | null, secret: Uint8Array}
+  | {type: 6, host?: string | null, shortName: string}
+  | {type: 7, host?: string | null, shortName: string};
+
+declare class FragmentLinkBrand {
+  private readonly validatedFragmentLink: void;
+}
+type FragmentLinkFields<T extends FragmentLinkInput> = T extends {type: 1} ? {type: 1, username: string} :
+  T extends {type: 2} ? {type: 2, username: string, messageId: bigint} :
+  T extends {type: 3} ? {type: 3, channelId: bigint, messageId: bigint} :
+  T extends {type: 4} ? {type: 4, hash: Uint8Array} :
+  T extends {type: 5} ? {type: 5, secret: Uint8Array} :
+  T extends {type: 6} ? {type: 6, shortName: string} :
+  T extends {type: 7} ? {type: 7, shortName: string} : never;
+type ValidatedFragmentLink<T extends FragmentLinkInput> = T extends FragmentLinkInput ?
+  Readonly<FragmentLinkFields<T> & {host?: string}> & FragmentLinkBrand : never;
+export type FragmentLink = ValidatedFragmentLink<FragmentLinkInput>;
+type FragmentLinkOverrides = {host: string | null | undefined};
 
 declare const inviteSecretBrand: unique symbol;
 export type InviteSecret = string & {readonly [inviteSecretBrand]: true};
@@ -117,11 +132,11 @@ function encodeShortName(shortName: string) {
   return encodeText(shortName, 'short_name');
 }
 
-function fieldsForLink(link: FragmentLink) {
+function fieldsForLink(link: FragmentLinkInput) {
   const fields: Uint8Array[] = [];
   let header = (VERSION << 6) | link.type;
 
-  if(link.host !== undefined && link.host !== '') {
+  if(link.host !== undefined && link.host !== null && link.host !== '') {
     const host = normalizeHost(link.host);
     if(host === DEFAULT_LINK_HOST) fail('non_canonical', 'host');
     fields.push(encodeText(host, 'host'));
@@ -162,6 +177,51 @@ function fieldsForLink(link: FragmentLink) {
     for(const byte of field) bytes.push(byte);
   });
   return new Uint8Array(bytes);
+}
+
+export function createFragmentLink<T extends FragmentLinkInput>(link: T, overrides?: FragmentLinkOverrides): ValidatedFragmentLink<T> {
+  const rawHost = overrides ? overrides.host : link.host;
+  const normalizedHost = rawHost === undefined || rawHost === null || rawHost === '' ? undefined : normalizeHost(rawHost);
+  const hostField = normalizedHost === undefined ? {} : {host: normalizedHost};
+  let normalizedLink: FragmentLinkInput;
+  switch(link.type) {
+    case 1:
+      normalizedLink = {type: 1, username: link.username, ...hostField};
+      break;
+    case 2:
+      normalizedLink = {type: 2, username: link.username, messageId: link.messageId, ...hostField};
+      break;
+    case 3:
+      normalizedLink = {type: 3, channelId: link.channelId, messageId: link.messageId, ...hostField};
+      break;
+    case 4:
+      {
+        const hash = new Uint8Array(link.hash);
+        normalizedLink = {type: 4, ...hostField, get hash() { return new Uint8Array(hash); }};
+      }
+      break;
+    case 5:
+      {
+        const secret = new Uint8Array(link.secret);
+        normalizedLink = {type: 5, ...hostField, get secret() { return new Uint8Array(secret); }};
+      }
+      break;
+    case 6:
+      normalizedLink = {type: 6, shortName: link.shortName, ...hostField};
+      break;
+    case 7:
+      normalizedLink = {type: 7, shortName: link.shortName, ...hostField};
+      break;
+    default:
+      fail('unsupported_type', 'type');
+  }
+  const validatedLink = Object.freeze(normalizedLink);
+  fieldsForLink(validatedLink);
+  return validatedLink as unknown as ValidatedFragmentLink<T>;
+}
+
+export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T> {
+  return createFragmentLink(link, {host});
 }
 
 export function encodeFragmentLink(link: FragmentLink) {
@@ -314,7 +374,7 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
     host = normalizeHost(decodeText(fields[fieldIndex++], 'host'));
   }
 
-  let link: FragmentLink;
+  let link: FragmentLinkInput;
   switch(type) {
     case 1:
       link = {type: 1, ...(host === undefined ? {} : {host}), username: decodeUsername(fields[fieldIndex])};
@@ -353,8 +413,9 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
   }
 
   if(link.type === 4 && link.hash.length === 0) fail('empty_field', 'hash');
-  if(encodeFragmentLink(link) !== fragment) fail('non_canonical', 'fragment');
-  return link;
+  const validatedLink = createFragmentLink(link);
+  if(encodeFragmentLink(validatedLink) !== fragment) fail('non_canonical', 'fragment');
+  return validatedLink;
 }
 
 export function decodeV1InviteSecret(fragment: string): InviteSecret | undefined {

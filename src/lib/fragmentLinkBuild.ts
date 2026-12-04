@@ -1,21 +1,21 @@
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {logger} from '@lib/logger';
-import {encodeFragmentLink, type FragmentLink} from '@lib/fragmentLink';
+import {createFragmentLink, encodeFragmentLink, withFragmentLinkHost, type FragmentLinkInput} from '@lib/fragmentLink';
 
 const log = logger('FragmentLinkURL');
 
 // Loads with the link chunk; `helpers/fragmentLinkURL` is the startup-side entry to these builders.
-export async function buildFragmentLinkURL(link: FragmentLink) {
+export async function buildFragmentLinkURL(link: FragmentLinkInput) {
   const isDefaultServer = getRuntimeServerId() === 'default';
   const host = isDefaultServer ? undefined : getActiveServerHost();
   if(!isDefaultServer && !host) throw new Error('No server host');
-  const target = {...link, host} as FragmentLink;
+  const target = host ? withFragmentLinkHost(link, host) : createFragmentLink(link, {host: undefined});
   return `https://web.teagram.io/${encodeFragmentLink(target)}`;
 }
 
 // One place for the failure of a link build: it is logged here and reported through `onError`, and the result is
 // undefined. `getLink` runs inside the guard, so a failed peer lookup is handled the same way.
-export async function buildFragmentLinkURLOrReport(getLink: () => FragmentLink | Promise<FragmentLink>, onError?: () => void) {
+export async function buildFragmentLinkURLOrReport(getLink: () => FragmentLinkInput | Promise<FragmentLinkInput>, onError?: () => void) {
   try {
     return await buildFragmentLinkURL(await getLink());
   } catch(error) {

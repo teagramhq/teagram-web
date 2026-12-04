@@ -116,6 +116,7 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
 import type {ChatInviteJoinWebView} from '@appManagers/appChatsManager';
+import type {FragmentRouteHost} from '@lib/fragmentLinkOpen';
 import {Middleware} from '@helpers/middleware';
 import lottieLoader from '@lib/lottie/lottieLoader';
 import wrapStickerAnimation, {emojiAnimationContainer} from '@components/wrappers/stickerAnimation';
@@ -270,12 +271,7 @@ export class AppImManager extends EventListenerBase<{
 
   public setPeerPromise: Promise<void> = null;
 
-  public fragmentLinksStartupReady = false;
-  public pendingStartupFragmentLink: string;
-  public pendingStartupFragmentRouteId?: number;
-  public latestFragmentRouteId?: number;
-
-  private fragmentRouteSequence = 0;
+  private startupLink: FragmentRouteHost = {phase: 'starting', sequence: 0};
   private tabId: APP_TABS;
 
   public chats: Chat[] = [];
@@ -1909,7 +1905,7 @@ export class AppImManager extends EventListenerBase<{
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
     void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
       if(fragmentLinks) return fragmentLinks.routeFragmentHash(
-        this,
+        this.startupLink,
         hash,
         routeId,
         isDefaultServer,
@@ -1927,7 +1923,7 @@ export class AppImManager extends EventListenerBase<{
   private async routeCrossServerProfileFragment(hash: string, routeId: number) {
     try {
       const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
-      if(this.latestFragmentRouteId !== routeId) return;
+      if(this.startupLink.routeId !== routeId) return;
       const allowed = isCrossServerProfileFragmentAllowed(hash);
       if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
@@ -1938,8 +1934,10 @@ export class AppImManager extends EventListenerBase<{
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
     const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
-    const routeId = hash.startsWith('#~') ? ++this.fragmentRouteSequence : undefined;
-    this.latestFragmentRouteId = routeId;
+    const startup = this.startupLink;
+    const routeId = hash.startsWith('#~') ? ++startup.sequence : undefined;
+    startup.routeId = routeId;
+    startup.pending = undefined;
 
     if(routeId !== undefined) {
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
@@ -2055,14 +2053,15 @@ export class AppImManager extends EventListenerBase<{
   };
 
   public onFragmentLinksStartupReady() {
-    this.fragmentLinksStartupReady = true;
+    this.startupLink.phase = 'ready';
     this.resumeFragmentLink();
   }
 
   private resumeFragmentLink() {
-    if(this.pendingStartupFragmentLink) void handleFragmentLinkLoad(
+    const startup = this.startupLink;
+    if(startup.pending) void handleFragmentLinkLoad(
       loadFragmentLinks(),
-      (fragmentLinks) => fragmentLinks.resumePendingFragment(this, () => this.onHashChange(true)),
+      (fragmentLinks) => fragmentLinks.resumePendingFragment(startup, () => this.onHashChange(true)),
       this.reportFragmentLinkLoadFailure
     );
   }

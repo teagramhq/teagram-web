@@ -1,6 +1,6 @@
 import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY, CROSS_SERVER_PROFILE_QUERY_PARAM} from '@config/serverHost';
-import {decodeFragmentLink, encodeFragmentLink, type FragmentLink} from '@lib/fragmentLink';
+import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, type FragmentLink} from '@lib/fragmentLink';
 
 export {CROSS_SERVER_PROFILE_CONTEXT_KEY, CROSS_SERVER_PROFILE_QUERY_PARAM};
 
@@ -43,8 +43,7 @@ export function makeServerLocalFragment(link: FragmentLink) {
   if(link.type === 5 || !link.host || link.host === DEFAULT_SERVER_HOST) {
     throw new Error('This link cannot be opened as a cross-server profile link');
   }
-  const {host: _host, ...serverLink} = link;
-  return encodeFragmentLink(serverLink as FragmentLink);
+  return encodeFragmentLink(createFragmentLink(link, {host: undefined}));
 }
 
 export function writeCrossServerProfileContext(

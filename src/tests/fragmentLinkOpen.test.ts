@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
   toastNew: vi.fn(),
+  myId: 1,
   restoreInvite: vi.fn(),
   takeInviteFragment: vi.fn(),
   handleSignedInInviteLink: vi.fn(),
@@ -15,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
-vi.mock('@lib/rootScope', () => ({default: {managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
+vi.mock('@lib/rootScope', () => ({default: {myId: mocks.myId, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {
     processPrivatePostLink: mocks.processPrivatePostLink,
@@ -30,13 +31,17 @@ vi.mock('@/pages/privateUsernameInviteFlow', () => ({
 }));
 vi.mock('@/pages/privateUsernameInvite', () => ({
   isPrivateUsernameV1InviteFragment: (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment),
+  restorePrivateUsernameV1InviteFragment: vi.fn(() => false),
   restorePrivateUsernameV1InviteSecretForRetry: mocks.restoreInvite,
   takePrivateUsernameV1InviteFragment: mocks.takeInviteFragment
 }));
 
-import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openFragmentHash, openFragmentLink, routeFragmentHash} from '@/lib/fragmentLinkOpen';
+import {openFragmentHash, openFragmentLink, resumePendingFragment, routeFragmentHash} from '@/lib/fragmentLinkOpen';
+import type {FragmentRouteHost} from '@/lib/fragmentLinkOpen';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
+
+const createStartupState = (): FragmentRouteHost => ({phase: 'starting', sequence: 0});
 
 describe('open v1 fragment links', () => {
   beforeEach(() => {
@@ -65,29 +70,71 @@ describe('open v1 fragment links', () => {
     const reportFailure = vi.fn();
     mocks.routeCrossServerFragment.mockReturnValueOnce(rejectedRoute);
 
-    routeFragmentHash({latestFragmentRouteId: 1, fragmentLinksStartupReady: true}, fragment, 1, true, false, reportFailure);
+    routeFragmentHash({phase: 'ready', sequence: 1, routeId: 1}, fragment, 1, true, false, reportFailure);
 
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
 
+  it('holds a link that arrives before startup is ready and replays it after readiness', () => {
+    const fragment = encodeFragmentLink({type: 1, username: 'alice'});
+    const state = createStartupState();
+    state.sequence = 1;
+    state.routeId = 1;
+
+    routeFragmentHash(state, fragment, 1, true, false, vi.fn());
+
+    expect(state.pending).toEqual({fragment, routeId: 1});
+    state.phase = 'ready';
+    const replay = vi.fn();
+    resumePendingFragment(state, replay);
+
+    expect(replay).toHaveBeenCalledOnce();
+    expect(state.pending).toBeUndefined();
+  });
+
+  it('opens a link immediately when startup is already ready', async() => {
+    const fragment = encodeFragmentLink({type: 1, username: 'alice'});
+    const state: FragmentRouteHost = {phase: 'ready', sequence: 1, routeId: 1};
+
+    await routeFragmentHash(state, fragment, 1, true, false, vi.fn());
+
+    expect(mocks.resolveUsername).toHaveBeenCalledWith('alice');
+    expect(state.pending).toBeUndefined();
+  });
+
+  it('replaces a pending link when a later route arrives before startup is ready', () => {
+    const first = encodeFragmentLink({type: 1, username: 'alice'});
+    const second = encodeFragmentLink({type: 1, username: 'bob'});
+    const state = createStartupState();
+    state.sequence = 1;
+    state.routeId = 1;
+    routeFragmentHash(state, first, 1, true, false, vi.fn());
+
+    state.sequence = 2;
+    state.routeId = 2;
+    routeFragmentHash(state, second, 2, true, false, vi.fn());
+
+    expect(state.pending).toEqual({fragment: second, routeId: 2});
+  });
+
   it('uses a non-secret route id to reject an outdated v1 invite route', () => {
     const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    const host = {latestFragmentRouteId: 2, fragmentLinksStartupReady: true};
+    const host = {phase: 'ready' as const, sequence: 2, routeId: 2};
 
     routeFragmentHash(host, fragment, 1, true, true, vi.fn());
 
-    expect(host.latestFragmentRouteId).toBe(2);
+    expect(host.routeId).toBe(2);
     expect(JSON.stringify(host)).not.toContain(fragment);
   });
 
   it('releases the invite route identifier after handing off the captured invite', async() => {
     const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    const host = {latestFragmentRouteId: 1, fragmentLinksStartupReady: true};
+    const host = {phase: 'ready' as const, sequence: 1, routeId: 1};
 
     await routeFragmentHash(host, fragment, 1, true, true, vi.fn());
 
     expect(mocks.handleSignedInInviteLink).toHaveBeenCalledOnce();
-    expect(host.latestFragmentRouteId).toBeUndefined();
+    expect(host.routeId).toBeUndefined();
     expect(JSON.stringify(host)).not.toContain(fragment);
   });
 

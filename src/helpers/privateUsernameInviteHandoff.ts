@@ -1,4 +1,4 @@
-import {decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
+import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
@@ -26,7 +26,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
   const transferName = `${TRANSFER_NAME_PREFIX}${transferId}`;
   const targetOrigin = sourceWindow.location.origin;
   let targetWindow: WindowProxy | null = null;
-  let fragment: string | undefined = encodeFragmentLink({type: 5, secret: fromHex(inviteSecret.toLowerCase())});
+  let fragment: string | undefined = encodeFragmentLink(createFragmentLink({type: 5, secret: fromHex(inviteSecret.toLowerCase())}));
   let secretSent = false;
   let completed = false;
   let timeoutId: number | undefined;
