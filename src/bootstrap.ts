@@ -1073,6 +1073,11 @@ async function boot() {
       return;
     }
 
+    if(savedChoice && keepDefaultInviteInDocument && isDefaultServerChoice(savedChoice)) {
+      await showServerPicker();
+      return;
+    }
+
     const initialState: ServerSelectionState = savedChoice ?
       {phase: 'checking', host: savedChoice, locked: true} :
       {phase: 'selecting', host: ''};

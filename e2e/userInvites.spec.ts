@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {createPublicKey} from 'node:crypto';
+import {createHash, createPublicKey} from 'node:crypto';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -639,18 +639,21 @@ test('a default-server v1 invite opens sign-up and sends only its secret through
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
-for(const {priorServerChoice, noWorker} of [
-  {priorServerChoice: 'none', noWorker: true},
-  {priorServerChoice: 'custom', noWorker: true},
-  {priorServerChoice: 'custom', noWorker: false}
+for(const {priorServerChoice, noWorker, failBootProbe} of [
+  {priorServerChoice: 'none', noWorker: true, failBootProbe: false},
+  {priorServerChoice: 'custom', noWorker: true, failBootProbe: false},
+  {priorServerChoice: 'custom', noWorker: false, failBootProbe: false},
+  {priorServerChoice: 'default', noWorker: false, failBootProbe: true}
 ] as const) {
-  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}`, async({page}, testInfo) => {
+  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
     const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
     const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-    const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
-    .export({type: 'spki', format: 'der'}).toString('base64');
+    const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    .export({type: 'spki', format: 'der'});
+    const rsaSpki = spkiDer.toString('base64');
+    const spkiFingerprint = createHash('sha256').update(spkiDer).digest('hex');
     const discovery = {
       version: 1,
       mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: rsaSpki},
@@ -665,6 +668,14 @@ for(const {priorServerChoice, noWorker} of [
         allowedRequestOrigins: ['https://web.teagram.io'],
         allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
       });
+      let bootProbeCount = 0;
+      if(failBootProbe) {
+        await page.context().routeWebSocket('wss://server.teagram.io/apiws', (socket) => {
+          bootProbeCount++;
+          if(bootProbeCount === 1) socket.close();
+          else socket.connectToServer();
+        });
+      }
       await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
         status: 200,
         headers: {'access-control-allow-origin': '*'},
@@ -685,34 +696,66 @@ for(const {priorServerChoice, noWorker} of [
           };
         });
       }
-      await page.addInitScript((savedServerChoice) => {
+      await page.addInitScript(({savedServerChoice, pin}) => {
         const key = '__main4811_document_count';
         sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
         if(savedServerChoice) {
           localStorage.setItem('teagram.server-choice.v1', savedServerChoice);
-          localStorage.setItem('teagram.active-server-id.v1', `custom-${'a'.repeat(64)}`);
+          localStorage.setItem('teagram.active-server-id.v1', savedServerChoice === 'web.teagram.io' ? 'default' : `custom-${'a'.repeat(64)}`);
         }
-      }, priorServerChoice === 'custom' ? 'custom.example.test' : '');
+        if(pin) {
+          localStorage.setItem('teagram.server-pins.v1', JSON.stringify({'web.teagram.io': pin}));
+        }
+      }, {
+        savedServerChoice: priorServerChoice === 'custom' ? 'custom.example.test' :
+          priorServerChoice === 'default' ? 'web.teagram.io' : '',
+        pin: failBootProbe ? {
+          host: 'web.teagram.io',
+          endpoint: 'wss://server.teagram.io/apiws',
+          dc_id: 2,
+          key_fingerprint: spkiFingerprint
+        } : undefined
+      });
       await page.goto(`https://web.teagram.io/?${noWorker ? 'noWorker=1&' : ''}noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
-      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 30_000});
-      expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1')))
-      .toBe(priorServerChoice === 'custom' ? 'custom.example.test' : null);
-      await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
-      await page.getByRole('button', {name: 'Continue'}).click();
-      const confirmation = page.getByRole('heading', {name: 'Confirm this server'});
-      await expect(confirmation).toBeVisible();
-      await page.getByRole('button', {name: 'Confirm and use this server'}).click();
-
+      const serverPicker = page.getByRole('heading', {name: 'Choose your server'});
       const inviteField = page.locator('#auth-pages input[aria-label="Invite link or code"]');
-      await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
-      await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
-      await expect(page).toHaveURL(/noServiceWorker=1$/);
-      expect(await page.evaluate(() => location.hash)).toBe('');
+      if(failBootProbe) {
+        await expect.poll(async() => {
+          if(await serverPicker.isVisible()) return 'server-picker';
+          return await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') ? 'worker' : 'pending');
+        }, {timeout: 30_000}).not.toBe('pending');
+        if(await serverPicker.isVisible()) {
+          await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+          await page.getByRole('button', {name: 'Continue'}).click();
+        }
+      } else {
+        await expect(serverPicker).toBeVisible({timeout: 30_000});
+      }
+      expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1')))
+      .toBe(priorServerChoice === 'custom' ? 'custom.example.test' :
+        priorServerChoice === 'default' ? 'web.teagram.io' : null);
+      if(!failBootProbe) {
+        await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+        await page.getByRole('button', {name: 'Continue'}).click();
+      }
+      if(!failBootProbe) {
+        const confirmation = page.getByRole('heading', {name: 'Confirm this server'});
+        await expect(confirmation).toBeVisible();
+        await page.getByRole('button', {name: 'Confirm and use this server'}).click();
+      }
+
+      if(!failBootProbe) {
+        await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
+        await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+        await expect(page).toHaveURL(/noServiceWorker=1$/);
+        expect(await page.evaluate(() => location.hash)).toBe('');
+      }
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+      if(failBootProbe) expect(bootProbeCount).toBe(2);
       if(!noWorker) {
-        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')))
-        .toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
+        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
+          {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
         const workerSource = await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') || '');
         const targetExpression = workerSource.match(/globalThis\.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON\.parse\(("(?:\\.|[^"])*")\)/);
         expect(targetExpression).not.toBeNull();
