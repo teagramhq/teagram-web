@@ -6,7 +6,7 @@ const TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f
 const TRANSFER_TIMEOUT_MS = 15_000;
 
 type InviteHandoffMessage = {
-  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received',
+  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
   transferId: string,
   fragment?: string
 };
@@ -16,17 +16,28 @@ export type PrivateUsernameInviteAccountHandoff = {
   cancel: () => void
 };
 
+type PrivateUsernameInviteAccountHandoffOptions = {
+  targetWindow?: WindowProxy,
+  targetHost?: string,
+  timeoutMs?: number
+};
+
 export function preparePrivateUsernameInviteAccountHandoff(
   inviteSecret: InviteSecret,
-  sourceWindow: Window = window
+  sourceWindow: Window = window,
+  options: PrivateUsernameInviteAccountHandoffOptions = {}
 ): PrivateUsernameInviteAccountHandoff | undefined {
   if(!INVITE_SECRET_PATTERN.test(inviteSecret)) return;
 
   const transferId = crypto.randomUUID();
   const transferName = `${TRANSFER_NAME_PREFIX}${transferId}`;
   const targetOrigin = sourceWindow.location.origin;
-  let targetWindow: WindowProxy | null = null;
-  let fragment: string | undefined = encodeFragmentLink({type: 5, secret: fromHex(inviteSecret.toLowerCase())});
+  let targetWindow: WindowProxy | null = options.targetWindow || null;
+  let fragment: string | undefined = encodeFragmentLink({
+    type: 5,
+    ...(options.targetHost ? {host: options.targetHost} : {}),
+    secret: fromHex(inviteSecret.toLowerCase())
+  });
   let secretSent = false;
   let completed = false;
   let timeoutId: number | undefined;
@@ -59,11 +70,13 @@ export function preparePrivateUsernameInviteAccountHandoff(
     }
 
     if(event.data.type === 'invite-secret-received' && secretSent) finish(true);
+    if(event.data.type === 'invite-secret-rejected') finish(false);
   };
 
   sourceWindow.addEventListener('message', onMessage);
   try {
-    targetWindow = sourceWindow.open('about:blank', transferName);
+    targetWindow = targetWindow || sourceWindow.open('about:blank', transferName);
+    if(targetWindow) targetWindow.name = transferName;
   } catch{
     finish(false);
     return;
@@ -80,7 +93,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
         finish(false);
         return Promise.resolve(false);
       }
-      timeoutId = sourceWindow.setTimeout(() => finish(false), TRANSFER_TIMEOUT_MS);
+      timeoutId = sourceWindow.setTimeout(() => finish(false), options.timeoutMs ?? TRANSFER_TIMEOUT_MS);
       try {
         targetWindow.location.replace(url.href);
       } catch{
@@ -102,7 +115,8 @@ export function preparePrivateUsernameInviteAccountHandoff(
 
 export function capturePrivateUsernameInviteAccountHandoff(
   receiveFragment: (fragment: string) => void,
-  targetWindow: Window = window
+  targetWindow: Window = window,
+  expectedHost?: string
 ) {
   const transferName = targetWindow.name;
   if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return Promise.resolve(false);
@@ -141,6 +155,15 @@ export function capturePrivateUsernameInviteAccountHandoff(
       return;
     }
     if(invite.type !== 5) return;
+    if(expectedHost && invite.host !== expectedHost) {
+      try {
+        opener.postMessage({type: 'invite-secret-rejected', transferId} satisfies InviteHandoffMessage, targetOrigin);
+      } catch{} finally {
+        targetWindow.name = '';
+        finish(false);
+      }
+      return;
+    }
 
     targetWindow.removeEventListener('message', onMessage);
     targetWindow.clearTimeout(timeoutId);
@@ -164,4 +187,19 @@ export function capturePrivateUsernameInviteAccountHandoff(
 
 export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Window = window) {
   return targetWindow.name.startsWith(TRANSFER_NAME_PREFIX);
+}
+
+export function rejectPrivateUsernameInviteAccountHandoff(targetWindow: Window = window) {
+  const transferName = targetWindow.name;
+  if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;
+  const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
+  const opener = targetWindow.opener;
+  targetWindow.name = '';
+  if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
+  try {
+    opener.postMessage({type: 'invite-secret-rejected', transferId} satisfies InviteHandoffMessage, targetWindow.location.origin);
+  } catch{
+    return false;
+  }
+  return true;
 }

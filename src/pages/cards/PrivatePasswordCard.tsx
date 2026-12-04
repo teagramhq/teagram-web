@@ -22,7 +22,7 @@ import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import showPasswordRecoveryUnavailable from '@/pages/showPasswordRecoveryUnavailable';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
-import {takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
+import {takePrivateUsernameV1InviteForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 import {
   clearPrivateUsernameLogin,
   isPrivateUsernameCredentialError,
@@ -44,7 +44,8 @@ const log = logger('PrivatePasswordCard');
  */
 export default function PasswordCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
-  const v1InviteSecret = takePrivateUsernameV1InviteSecretForPassword();
+  const v1Invite = takePrivateUsernameV1InviteForPassword();
+  const v1InviteSecret = v1Invite?.secret;
   const turnstile = useTurnstileChallenge();
 
   let monkey: PasswordMonkey | undefined;
@@ -150,13 +151,16 @@ export default function PasswordCard(_props: {spec: Spec}) {
           if(v1InviteSecret) {
             try {
               const fragmentLinks = await loadFragmentLinks();
-              await fragmentLinks.handleSignedInInviteLink(v1InviteSecret, 'v1');
+              if(v1Invite?.host) await fragmentLinks.handleSignedInInviteLink(v1InviteSecret, 'v1', v1Invite.host);
+              else await fragmentLinks.handleSignedInInviteLink(v1InviteSecret, 'v1');
             } catch(error) {
               log.error('resuming v1 invite after password authorization failed', error);
               let restored = false;
               try {
                 const fragmentLinks = await loadFragmentLinks();
-                restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
+                restored = v1Invite?.host ?
+                  fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret, v1Invite.host) :
+                  fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
               } catch(restoreError) {
                 log.error('preserving v1 invite after password authorization failed', restoreError);
               }

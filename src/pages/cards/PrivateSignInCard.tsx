@@ -41,6 +41,7 @@ import {
   getPrivateUsernameRegistrationError,
   isPrivateUsername,
   isV1PrivateUsernameInvite,
+  parsePrivateUsernameInvite,
   parsePrivateUsernameInviteSecret
 } from '@/pages/privateUsernameAuth';
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
@@ -87,6 +88,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const {managers, navigate, toIm} = useAuthFlow();
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
+  const [v1InviteHostFromLink, setV1InviteHostFromLink] = createSignal<string>();
   const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
   const inviteSecretFromLink = () => v1InviteSecretFromLink() || legacyInviteSecretFromLink;
   const turnstile = useTurnstileChallenge();
@@ -577,6 +579,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(!isPrivateUsername(username, appConfig)) return;
 
     let registrationInviteSecret: Awaited<ReturnType<typeof parsePrivateUsernameInviteSecret>>;
+    let registrationInviteHost: string | undefined;
     let registrationInviteSource: 'legacy' | 'v1' = 'legacy';
     if(isCreatingAccount) {
       if(!displayNameField.value.trim() || displayNameInput.classList.contains('error')) {
@@ -591,7 +594,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       if(registrationMode() === 'invite') {
         if(!inviteSecretField.value.trim()) return;
         try {
-          registrationInviteSecret = await parsePrivateUsernameInviteSecret(inviteSecretField.value);
+          const parsedInvite = await parsePrivateUsernameInvite(inviteSecretField.value);
+          registrationInviteSecret = parsedInvite?.secret;
+          registrationInviteHost = parsedInvite?.host;
         } catch(error) {
           log.error('parsing private username invite failed', error);
           showError('network');
@@ -603,6 +608,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
         if(isV1PrivateUsernameInvite(inviteSecretField.value) || registrationInviteSecret === v1InviteSecretFromLink()) {
           registrationInviteSource = 'v1';
+          registrationInviteHost = registrationInviteHost || v1InviteHostFromLink();
+          if(registrationInviteHost ? registrationInviteHost !== getActiveServerHost() : getRuntimeServerId() !== 'default') {
+            showError('invalidInvite');
+            return;
+          }
         }
       }
     }
@@ -628,6 +638,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         displayName: displayNameField.value,
         password: passwordInput.value,
         inviteSecret: registrationInviteSecret,
+        inviteHost: registrationInviteHost,
         requestTermsAcceptance,
         updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
       } : {
@@ -698,7 +709,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           break;
         case 'password':
           const v1InviteSecret = v1InviteSecretFromLink();
-          if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret)) {
+          if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret, v1InviteHostFromLink())) {
             toastNew({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'});
           }
           markPrivateUsernameLogin();
@@ -711,13 +722,16 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           if(!isCreatingAccount && authorizedInviteSecret) {
             try {
               const fragmentLinks = await loadFragmentLinks();
-              await fragmentLinks.handleSignedInInviteLink(authorizedInviteSecret, 'v1');
+              if(v1InviteHostFromLink()) await fragmentLinks.handleSignedInInviteLink(authorizedInviteSecret, 'v1', v1InviteHostFromLink());
+              else await fragmentLinks.handleSignedInInviteLink(authorizedInviteSecret, 'v1');
             } catch(error) {
               log.error('resuming v1 invite after private sign-in failed', error);
               let restored = false;
               try {
                 const fragmentLinks = await loadFragmentLinks();
-                restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret);
+                restored = v1InviteHostFromLink() ?
+                  fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret, v1InviteHostFromLink()) :
+                  fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(authorizedInviteSecret);
               } catch(restoreError) {
                 log.error('preserving v1 invite after private sign-in failed', restoreError);
               }
@@ -884,17 +898,24 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   async function loadV1InviteFragment(fragment: string) {
-    if(getRuntimeServerId() !== 'default') return;
     v1InviteLoadFailed = false;
     try {
-      const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+      const parsedInvite = await parsePrivateUsernameInvite(fragment);
       pendingV1InviteFragment = undefined;
-      if(!fragmentLinks) return;
-
-      const secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      if(!parsedInvite || (parsedInvite.host ? parsedInvite.host !== getActiveServerHost() : getRuntimeServerId() !== 'default')) {
+        showError('invalidInvite');
+        return;
+      }
+      let secret: InviteSecret | undefined = parsedInvite.secret;
+      if(!parsedInvite.host) {
+        const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+        if(!fragmentLinks) return;
+        secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      }
       if(!secret) return;
 
       setV1InviteSecretFromLink(secret);
+      setV1InviteHostFromLink(parsedInvite.host);
       inviteSecretField.setValueSilently(secret);
       if(registrationMode() === 'invite') {
         setInviteSecretFromLinkShown(true);

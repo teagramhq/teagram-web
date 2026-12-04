@@ -4,7 +4,7 @@ import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {logger} from '@lib/logger';
-import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
+import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
 import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 import {
@@ -18,16 +18,18 @@ import {
 type InviteSource = 'legacy' | 'v1';
 const log = logger('PrivateUsernameInviteFlow');
 
-export function handleSignedInInviteLink(inviteSecret: InviteSecret, source: 'v1'): Promise<void>;
+export function handleSignedInInviteLink(inviteSecret: InviteSecret, source: 'v1', inviteHost?: string): Promise<void>;
 export function handleSignedInInviteLink(inviteSecret: string, source?: 'legacy'): Promise<void>;
-export async function handleSignedInInviteLink(inviteSecret: string, source: InviteSource = 'legacy') {
+export async function handleSignedInInviteLink(inviteSecret: string, source: InviteSource = 'legacy', inviteHost?: string) {
+  if(source === 'v1' && (inviteHost ? inviteHost !== getActiveServerHost() : getRuntimeServerId() !== 'default')) return;
+
   const [totalAccounts, hasSomeonePremium] = await Promise.all([
     AccountController.getTotalAccounts(),
     apiManagerProxy.hasSomeonePremium()
   ]);
 
   const restoreInviteForRetry = () => source === 'v1' ?
-    restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret) :
+    restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost) :
     restorePrivateUsernameInviteSecretForRetry(inviteSecret);
   const showInviteRetryMessage = () => {
     toastNew({langPackKey: restoreInviteForRetry() ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
@@ -52,7 +54,9 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
       descriptionLangArgs: [getActiveServerHost()],
       button: {langKey: 'Teagram.Invite.AddAccount'},
       onConfirmClick: source === 'v1' ? () => {
-        inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
+        inviteHandoff = inviteHost ?
+          preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {targetHost: inviteHost}) :
+          preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
       } : undefined
     });
     while(source === 'v1' && !inviteHandoff) {
@@ -62,7 +66,9 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
         descriptionLangArgs: [getActiveServerHost()],
         button: {langKey: 'Teagram.Invite.AddAccount'},
         onConfirmClick: () => {
-          inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
+          inviteHandoff = inviteHost ?
+            preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {targetHost: inviteHost}) :
+            preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
         }
       });
     }
@@ -105,12 +111,16 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
 
 export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragment?: string) {
   if(v1Fragment) resolvePrivateUsernameV1InviteSecret(v1Fragment);
-  const v1Secret = takePrivateUsernameV1InviteSecretFromFragment();
-  if(v1Secret) {
-    if(getRuntimeServerId() !== 'default') return;
-    await handleSignedInInviteLink(v1Secret, 'v1').catch((error) => {
+  let invite = takePrivateUsernameV1InviteFromFragment();
+  if(!invite) {
+    const secret = takePrivateUsernameV1InviteSecretFromFragment();
+    if(secret) invite = {secret};
+  }
+  if(invite) {
+    if(invite.host ? invite.host !== getActiveServerHost() : getRuntimeServerId() !== 'default') return;
+    await handleSignedInInviteLink(invite.secret, 'v1', invite.host).catch((error) => {
       log.error('handling signed-in invite link failed', error);
-      toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(v1Secret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(invite!.secret, invite!.host) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
     });
   } else if(legacySecret) {
     await handleSignedInInviteLink(legacySecret).catch((error) => {

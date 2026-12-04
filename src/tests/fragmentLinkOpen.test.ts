@@ -70,6 +70,16 @@ describe('open v1 fragment links', () => {
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
 
+  it('routes a hosted v1 invite through host consent instead of the current server', () => {
+    const fragment = encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
+    const host = {latestFragmentRouteId: 1, fragmentLinksStartupReady: true};
+
+    routeFragmentHash(host, fragment, 1, true, true, vi.fn());
+
+    expect(mocks.routeCrossServerFragment).toHaveBeenCalledWith(fragment);
+    expect(mocks.handleSignedInInviteLink).not.toHaveBeenCalled();
+  });
+
   it('uses a non-secret route id to reject an outdated v1 invite route', () => {
     const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
     const host = {latestFragmentRouteId: 2, fragmentLinksStartupReady: true};

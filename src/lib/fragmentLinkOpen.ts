@@ -4,11 +4,11 @@ import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
-import {decodeV1InviteSecret, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, type FragmentLink} from '@lib/fragmentLink';
+import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
 import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
-import {decodeFragmentLink} from '@lib/fragmentLink';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
 
@@ -51,12 +51,17 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
         invite: encodeBase64Url(link.hash)
       }, true);
     case 5: {
-      const secret = decodeV1InviteSecret(fragment);
-      if(!secret) return;
-      return handleSignedInInviteLink(secret, 'v1')
+      const invite = decodeFragmentLink(fragment);
+      if(invite.type !== 5) return;
+      if(invite.host && invite.host !== DEFAULT_SERVER_HOST && invite.host !== getActiveServerHost()) return;
+      const secret = toHex(invite.secret) as InviteSecret;
+      return handleSignedInInviteLink(secret, 'v1', invite.host)
       .catch((error) => {
         log.error('handling v1 invite failed', error);
-        toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(secret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+        const restored = invite.host ?
+          restorePrivateUsernameV1InviteSecretForRetry(secret, invite.host) :
+          restorePrivateUsernameV1InviteSecretForRetry(secret);
+        toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
       });
     }
     case 6:
@@ -69,6 +74,15 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
 }
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
+  if(!isDefaultServer) {
+    try {
+      const link = decodeFragmentLink(fragment);
+      if(link.type === 5 && link.host && link.host === getActiveServerHost()) return await processFragmentLink(link, fragment);
+    } catch(error) {
+      log.error('fragment route decoding failed', error);
+      return;
+    }
+  }
   return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, fragment), isDefaultServer);
 }
 
@@ -92,7 +106,7 @@ export function routeFragmentHash(
   if(host.latestFragmentRouteId !== routeId) return;
   try {
     const link = decodeFragmentLink(fragment);
-    if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
+    if(link.host && link.host !== DEFAULT_SERVER_HOST && (link.type !== 5 || isDefaultServer || link.host !== getActiveServerHost())) {
       const route = (globalThis as FragmentLinkRuntime).__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__;
       void (route?.(fragment) || Promise.resolve(false)).catch(reportFailure);
       return;

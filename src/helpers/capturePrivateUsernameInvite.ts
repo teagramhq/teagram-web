@@ -82,15 +82,46 @@ if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
 }
 
 const privateInviteHandoffPending = window.name.startsWith(HANDOFF_NAME_PREFIX);
-export const privateInviteHandoff = privateInviteHandoffPending ?
-  import('@helpers/privateUsernameInviteHandoff')
-  .then(({capturePrivateUsernameInviteAccountHandoff}) => capturePrivateUsernameInviteAccountHandoff((fragment) => {
+const crossServerProfilePending = new URLSearchParams(location.search).get('__tg_cross_server_profile') === '1';
+
+const receiveHandoffFragment = (fragment: string) => {
     capturedInviteFragment = fragment;
     runtime.__teagramPrivateUsernameInvitePending = true;
     capturedInviteFragmentListeners.forEach((listener) => listener(fragment));
-  }))
-  .catch(() => false) :
-  Promise.resolve(false);
+};
+
+export async function startPrivateUsernameInviteHandoff() {
+  if(!privateInviteHandoffPending) return false;
+  try {
+    const {capturePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+    const activeHost = (runtime as {__TEAGRAM_ACTIVE_SERVER_HOST__?: string}).__TEAGRAM_ACTIVE_SERVER_HOST__;
+    return await capturePrivateUsernameInviteAccountHandoff(receiveHandoffFragment, window, activeHost);
+  } catch{
+    return false;
+  }
+}
+
+export async function rejectPendingPrivateUsernameInviteHandoff() {
+  try {
+    const {rejectPrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+    return rejectPrivateUsernameInviteAccountHandoff(window);
+  } catch{
+    return false;
+  }
+}
+
+export function clearCapturedPrivateUsernameInvite(fragment: string) {
+  if(capturedInviteFragment !== fragment) return false;
+  capturedInviteFragment = undefined;
+  delete runtime.__teagramPrivateUsernameInvitePending;
+  return true;
+}
+
+runtime.__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__ = clearCapturedPrivateUsernameInvite;
+runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = () => rejectPendingPrivateUsernameInviteHandoff();
+
+export const privateInviteHandoff = privateInviteHandoffPending && !crossServerProfilePending ?
+  startPrivateUsernameInviteHandoff() : Promise.resolve(false);
 
 if(hasInviteFragment || hasStoredInviteSecret || privateInviteHandoffPending) {
   runtime.__teagramPrivateUsernameInvitePending = true;

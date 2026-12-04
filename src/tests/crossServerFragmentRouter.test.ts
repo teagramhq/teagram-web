@@ -25,7 +25,7 @@ describe('cross-server fragment routing', () => {
     const route = router.route('#~hosted-link');
     await Promise.resolve();
 
-    expect(confirm).toHaveBeenCalledWith('chat.example', expect.any(AbortSignal), expect.any(Function));
+    expect(confirm).toHaveBeenCalledWith('chat.example', expect.any(AbortSignal), expect.any(Function), expect.objectContaining({type: 1}));
     expect(resolveServer).not.toHaveBeenCalled();
 
     confirmation.resolve({confirmed: true, context: 'new-tab'});
@@ -40,9 +40,10 @@ describe('cross-server fragment routing', () => {
     );
   });
 
-  it('rejects type-5 hosted links without confirming or resolving a server', async() => {
-    const confirm = vi.fn();
-    const resolveServer = vi.fn();
+  it('waits for consent before resolving a hosted invite server', async() => {
+    const confirmation = deferred<{confirmed: boolean, context?: string}>();
+    const confirm = vi.fn(() => confirmation.promise);
+    const resolveServer = vi.fn(async(host: string) => ({host}));
     const open = vi.fn();
     const router = createCrossServerFragmentRouter({
       defaultHost: 'web.teagram.io',
@@ -53,11 +54,22 @@ describe('cross-server fragment routing', () => {
       open
     });
 
-    await expect(router.route('#~hosted-invite')).resolves.toBe(false);
+    const route = router.route('#~hosted-invite');
+    await Promise.resolve();
 
-    expect(confirm).not.toHaveBeenCalled();
+    expect(confirm).toHaveBeenCalledWith('chat.example', expect.any(AbortSignal), expect.any(Function), expect.objectContaining({type: 5}));
     expect(resolveServer).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
+
+    confirmation.resolve({confirmed: true, context: 'new-tab'});
+    await route;
+
+    expect(resolveServer).toHaveBeenCalledWith('chat.example', expect.any(AbortSignal));
+    expect(open).toHaveBeenCalledWith(
+      {type: 5, host: 'chat.example', secret: new Uint8Array(32)},
+      {host: 'chat.example'},
+      'new-tab',
+      expect.any(AbortSignal)
+    );
   });
 
   it('does not show a confirmation for a fragment that is already stale', async() => {
@@ -88,6 +100,7 @@ describe('cross-server fragment routing', () => {
     const confirm = vi.fn((host: string) => host === 'first.example' ? oldConfirmation.promise : newConfirmation.promise);
     const resolveServer = vi.fn(async(host: string) => ({host}));
     const open = vi.fn();
+    const onCancel = vi.fn();
     const router = createCrossServerFragmentRouter({
       defaultHost: 'web.teagram.io',
       decode: async(fragment: string) => ({
@@ -98,7 +111,8 @@ describe('cross-server fragment routing', () => {
       getHash,
       confirm,
       resolveServer,
-      open
+      open,
+      onCancel
     });
 
     const firstRoute = router.route('#~first');
@@ -115,5 +129,6 @@ describe('cross-server fragment routing', () => {
     expect(resolveServer).not.toHaveBeenCalled();
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(open).not.toHaveBeenCalled();
+    expect(onCancel).toHaveBeenCalledWith('#~first');
   });
 });

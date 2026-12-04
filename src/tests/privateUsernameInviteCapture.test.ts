@@ -164,6 +164,24 @@ test('holds app startup until the new-account invite handoff is captured', async
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
 });
 
+test('waits for the custom profile to be ready before requesting a cross-server invite', async() => {
+  window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
+  window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
+  const captureHandoff = vi.fn(async() => false);
+  vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
+    capturePrivateUsernameInviteAccountHandoff: captureHandoff
+  }));
+
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+
+  expect(captureHandoff).not.toHaveBeenCalled();
+  expect(window.name).toMatch(/^teagram-v1-invite:/);
+  await capture.startPrivateUsernameInviteHandoff();
+  expect(captureHandoff).toHaveBeenCalledOnce();
+
+  vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+});
+
 test('flags a stored invite retry for signed-in startup', async() => {
   const secret = 'c'.repeat(64);
   window.history.replaceState(window.history.state, '', '/?keep=1');

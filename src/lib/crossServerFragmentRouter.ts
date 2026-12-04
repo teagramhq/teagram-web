@@ -10,7 +10,7 @@ type CrossServerFragmentRouterOptions<Link extends HostedFragmentLink, Server, C
   defaultHost: string,
   decode: (fragment: string) => Promise<Link | undefined>,
   getHash: () => string,
-  confirm: (host: string, signal: AbortSignal, isCurrent: () => boolean) => Promise<Confirmation<Context>>,
+  confirm: (host: string, signal: AbortSignal, isCurrent: () => boolean, link: Link) => Promise<Confirmation<Context>>,
   resolveServer: (host: string, signal: AbortSignal) => Promise<Server | undefined>,
   open: (link: Link, server: Server, context: Context | undefined, signal: AbortSignal) => Promise<void> | void,
   onCancel?: (fragment: string) => void,
@@ -27,15 +27,17 @@ export function createCrossServerFragmentRouter<Link extends HostedFragmentLink,
   let activeRequest: {fragment: string, promise: Promise<boolean>, controller: AbortController} | undefined;
 
   const invalidate = () => {
+    const fragment = activeRequest?.fragment;
     sequence++;
     activeController?.abort();
     activeController = undefined;
     disposeActive?.();
     disposeActive = undefined;
     activeRequest = undefined;
+    if(fragment) options.onCancel?.(fragment);
   };
 
-  const route = (fragment: string): Promise<boolean> => {
+  const route = (fragment: string, allowCaptured = false): Promise<boolean> => {
     if(activeRequest?.fragment === fragment && !activeRequest.controller.signal.aborted) {
       return activeRequest.promise;
     }
@@ -59,15 +61,16 @@ export function createCrossServerFragmentRouter<Link extends HostedFragmentLink,
         return false;
       }
 
-      if(!isCurrent() || !link?.host || link.host === options.defaultHost || link.type === 5) return false;
-      const isCurrentTarget = () => isCurrent() && options.getHash() === fragment;
+      if(!isCurrent() || !link?.host || link.host === options.defaultHost) return false;
+      const isCurrentTarget = () => isCurrent() && (options.getHash() === fragment || allowCaptured && options.getHash() === '');
       if(!isCurrentTarget()) return false;
 
       let confirmation: Confirmation<Context>;
       try {
-        confirmation = await options.confirm(link.host, controller.signal, isCurrentTarget);
+        confirmation = await options.confirm(link.host, controller.signal, isCurrentTarget, link);
       } catch(error) {
         if(isCurrent()) options.onError?.(error);
+        options.onCancel?.(fragment);
         return true;
       }
       if(!isCurrentTarget()) {
@@ -96,6 +99,7 @@ export function createCrossServerFragmentRouter<Link extends HostedFragmentLink,
         if(isCurrentTarget()) options.onError?.(error);
         disposeActive?.();
         disposeActive = undefined;
+        options.onCancel?.(fragment);
         return isCurrentTarget() ? true : activeRequest && activeRequest !== active ? activeRequest.promise : false;
       }
 
@@ -110,6 +114,7 @@ export function createCrossServerFragmentRouter<Link extends HostedFragmentLink,
         if(isCurrentTarget()) options.onError?.(error);
         disposeActive?.();
         disposeActive = undefined;
+        options.onCancel?.(fragment);
         if(!isCurrentTarget()) return activeRequest && activeRequest !== active ? activeRequest.promise : false;
       }
       return true;

@@ -5,6 +5,8 @@ import {
   V1_INVITE_PREFIX,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
+import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
+import {decodeFragmentLink, FragmentLinkError} from '@lib/fragmentLink';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -31,6 +33,10 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
 
   if(!V1_INVITE_PREFIX.test(fragment)) return;
   if(!fromBootstrap) clearFragment();
+  if(!isInviteForActiveProfile(fragment)) {
+    if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
+    return;
+  }
   v1InviteFragment = fragment;
 }
 
@@ -43,6 +49,7 @@ export function takePrivateUsernameV1InviteFragment() {
 
 export function restorePrivateUsernameV1InviteFragment(fragment: string, afterRestore?: () => void) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
+  if(!isInviteForActiveProfile(fragment)) return false;
   v1InviteFragment = fragment;
   (window as any).__teagramPrivateUsernameInvitePending = true;
   afterRestore?.();
@@ -58,11 +65,22 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
   if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
-  } else if(V1_INVITE_PREFIX.test(fragment)) {
+  } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveProfile(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
   }
 });
+
+function isInviteForActiveProfile(fragment: string) {
+  try {
+    const invite = decodeFragmentLink(fragment);
+    if(invite.type !== 5) return false;
+    return invite.host ? invite.host === getActiveServerHost() : getRuntimeServerId() === 'default';
+  } catch(error) {
+    if(error instanceof FragmentLinkError) return false;
+    throw error;
+  }
+}
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
   return V1_INVITE_PREFIX.test(fragment);

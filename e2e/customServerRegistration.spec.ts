@@ -8,8 +8,21 @@ import {captureState, seedPriorAccountUserId} from './registrationMocks';
 const SERVER_HOST = 'second-server.example.test';
 const INVITE_SECRET = 'b'.repeat(64);
 const PASSWORD = 'Teagram-Test-Password-123!';
+const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
 
-async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accountNumber = 1, seedPriorAccount = false) {
+function encodeHostedInviteFragment(host: string, secret: string) {
+  let hostValue = BigInt(0);
+  for(const character of host) hostValue = hostValue * BigInt(40) + BigInt(TEXT_ALPHABET.indexOf(character) + 1);
+  const hostBytes: number[] = [];
+  while(hostValue > BigInt(0)) {
+    hostBytes.unshift(Number(hostValue & BigInt(255)));
+    hostValue >>= BigInt(8);
+  }
+  const payload = Buffer.from([0x65, hostBytes.length, ...hostBytes, ...Buffer.from(secret, 'hex')]);
+  return `#~${payload.toString('base64url')}`;
+}
+
+async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accountNumber = 1, seedPriorAccount = false, startupFragment?: string) {
   const pageErrors: string[] = [];
 
   const appOrigin = new URL(testInfo.project.use.baseURL as string);
@@ -71,7 +84,7 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
     socket.close();
   });
 
-  await page.addInitScript((registrationMode) => {
+  await page.context().addInitScript((registrationMode) => {
     Object.defineProperty(window, 'apiManagerProxy', {
       configurable: true,
       set(proxy: any) {
@@ -117,7 +130,11 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
 
             if(payload.method === 'setUser') {
               calls.push({method: 'apiManager.setUser', params: {isNewAccount: payload.args?.[1]}});
-              localStorage.setItem('__customRegistrationCallSnapshot', JSON.stringify(calls));
+              const safeCalls = calls.map((call) => call.method === 'auth.signIn' && call.params ? {
+                ...call,
+                params: {...call.params, phone_code: '[redacted]'}
+              } : call);
+              localStorage.setItem('__customRegistrationCallSnapshot', JSON.stringify(safeCalls));
               return invoke(type, payload, ...args);
             }
           }
@@ -135,7 +152,13 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
 
   if(seedPriorAccount) await seedPriorAccountUserId(page, 8282);
   const accountQuery = accountNumber === 1 ? '' : `account=${accountNumber}&`;
-  await page.goto(`${appOriginString}/?${accountQuery}noWorker=1&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+  await page.goto(`${appOriginString}/?${accountQuery}noWorker=1&noServiceWorker=1${startupFragment || ''}`, {waitUntil: 'domcontentloaded'});
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  if(startupFragment) return {
+    pageErrors,
+    getDiscovery: () => discovery,
+    setDiscovery: (value: string) => { discovery = value; }
+  };
   expect(await page.evaluate(() => isSecureContext && !!crypto.subtle)).toBe(true);
 
   const hostInput = page.getByRole('textbox', {name: 'Server address'});
@@ -203,7 +226,6 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
   await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
   await expect(auth.getByRole('textbox', {name: 'Server address'})).toHaveValue(SERVER_HOST);
   await expect(auth.getByRole('button', {name: 'Create account'})).toBeVisible();
-  page.on('pageerror', (error) => pageErrors.push(error.message));
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}')))
     .toMatchObject({[SERVER_HOST]: expect.any(Object)});
 
@@ -230,7 +252,7 @@ test('registers on a second server after a failed host selection', async({page},
   expect(self).toMatchObject({_: 'user', id: 8282, username: 'second_server_user'});
   expect(self.first_name).toBeUndefined();
   expect(self.last_name).toBeUndefined();
-  const calls = await page.evaluate(() => JSON.parse(localStorage.getItem('__customRegistrationCallSnapshot') || '[]') as Array<{
+  const calls = await page.evaluate(() => (window as any).__customRegistrationCalls as Array<{
     method: string,
     params?: Record<string, unknown>
   }>);
@@ -245,6 +267,7 @@ test('registers on a second server after a failed host selection', async({page},
     last_name: ''
   });
   expect(calls.find((call) => call.method === 'auth.signIn')?.params?.phone_code).toBe(INVITE_SECRET);
+  expect(await page.evaluate(() => localStorage.getItem('__customRegistrationCallSnapshot'))).not.toContain(INVITE_SECRET);
   expect(calls.some((call) => call.method === 'auth.logOut')).toBe(false);
   expect(await page.evaluate(() => Number(localStorage.getItem('__customManagerLogOuts') || 0))).toBe(0);
   expect(await page.evaluate(() => Number(localStorage.getItem('__customAuthLogOuts') || 0))).toBe(0);
@@ -335,6 +358,66 @@ test('registers on a second server after a failed host selection', async({page},
   await usernameInput.fill('second_server_user');
   await expect(nextButton).toBeEnabled();
   await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
+test('opens a hosted v1 invite on its named server and keeps the secret in memory', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
+  const requestsToServer: string[] = [];
+  page.context().on('request', (request) => {
+    if(new URL(request.url()).hostname === SERVER_HOST) requestsToServer.push(request.url());
+  });
+  const {pageErrors} = await setupCustomRegistrationPage(page, testInfo, 1, false, fragment);
+  const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+  expect(await page.evaluate(() => location.hash)).toBe('');
+  expect(requestsToServer).toEqual([]);
+
+  const targetPagePromise = page.context().waitForEvent('page');
+  await sourceConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
+  expect(await page.evaluate(() => (window as any).__teagramPrivateUsernameInvitePending)).toBeUndefined();
+  const target = await targetPagePromise;
+  const targetErrors: string[] = [];
+  target.on('pageerror', (error) => targetErrors.push(error.message));
+
+  const targetConfirmation = target.getByRole('dialog', {name: 'Confirm this server'});
+  await expect(targetConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 90_000});
+  await targetConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+  await expect(target.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
+  await expect(target.getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 60_000});
+  await expect.poll(() => target.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__))).toBe(SERVER_HOST);
+  await expect.poll(() => target.evaluate(() => window.name)).toBe('');
+  expect(new URL(target.url()).hash).toBe('');
+  expect(new URL(target.url()).searchParams.has('account')).toBe(false);
+  expect(requestsToServer.some((request) => request.includes('/.well-known/teagramd/client'))).toBe(true);
+
+  const auth = target.locator('#auth-pages');
+  await auth.locator('input[aria-label="Username"]').fill('hosted_invite_user');
+  await auth.locator('input[aria-label="Display name"]').fill('Hosted Invite');
+  await auth.locator('input[aria-label="Password"]').fill(PASSWORD);
+  await auth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
+  await auth.getByRole('button', {name: 'Create account'}).click();
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+
+  const calls = await target.evaluate(() => (window as any).__customRegistrationCalls as Array<{
+    method: string,
+    params?: Record<string, unknown>
+  }>);
+  expect(calls.map((call) => call.method).filter((method) => method.startsWith('auth.'))).toEqual([
+    'auth.sendCode',
+    'auth.signIn',
+    'auth.signUp'
+  ]);
+  expect(calls.find((call) => call.method === 'auth.signIn')?.params?.phone_code).toBe(INVITE_SECRET);
+  expect(JSON.stringify(calls.filter((call) => call.method !== 'auth.signIn'))).not.toContain(INVITE_SECRET);
+  const targetStorage = await target.evaluate(() => ({
+    local: JSON.stringify(Object.entries(localStorage)),
+    session: JSON.stringify(Object.entries(sessionStorage))
+  }));
+  expect(targetStorage.local).not.toContain(INVITE_SECRET);
+  expect(targetStorage.session).not.toContain(INVITE_SECRET);
+  expect(pageErrors).toEqual([]);
+  expect(targetErrors).toEqual([]);
 });
 
 test('keeps a new account signed in on a pinned server when the server reuses a stale account ID', async({page}, testInfo) => {

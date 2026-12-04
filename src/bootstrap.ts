@@ -35,7 +35,7 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, startPrivateUsernameInviteHandoff} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -47,7 +47,7 @@ const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
 
-type CrossServerRouter = {route: (fragment: string) => Promise<boolean>, listen: (target?: Window) => () => void};
+type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void};
 let crossServerRouter: CrossServerRouter | undefined;
 let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
 
@@ -285,9 +285,9 @@ async function getCrossServerFragmentRouter() {
   }
 }
 
-async function routeCrossServerFragmentFromBootstrap(fragment: string) {
+async function routeCrossServerFragmentFromBootstrap(fragment: string, allowCaptured = getCapturedPrivateUsernameInvite() === fragment) {
   const router = await getCrossServerFragmentRouter();
-  return router.route(fragment);
+  return router.route(fragment, allowCaptured);
 }
 
 async function showServerPicker(initialError?: string) {
@@ -342,6 +342,7 @@ async function showServerPicker(initialError?: string) {
 
     const {server: discovered, pin, pinState, id} = profile;
     if(pinState === 'mismatch') {
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
       showServerIdentityChanged(discovered, pin!, id);
       return;
     }
@@ -642,6 +643,7 @@ function createServerSelectionAction(
 
     const {server: discovered, pin, pinState} = profile;
     if(pinState === 'mismatch') {
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
       blockedServer = discovered;
       blockedPin = pin;
       publish({phase: 'checking', host, changing, locked: true});
@@ -954,10 +956,15 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
     async restore() {
       try {
         const profile = await resolveServerProfile(host);
+        if(profile.pinState === 'mismatch') {
+          void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.();
+          return false;
+        }
         if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
           setActiveContext(profile.id, host, profile.server.target, profile.server);
           setConnectPolicy(host, profile.server.target, true);
           setServerSelectionAction(createServerSelectionAction({phase: 'connected', host, locked: true}, host));
+          await startPrivateUsernameInviteHandoff();
           await import('./index');
           return true;
         }
@@ -1005,9 +1012,11 @@ async function boot() {
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && location.hash === startupFragment) {
+    if(valid && (location.hash === startupFragment || capturedFragment === startupFragment)) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
-      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, routeCrossServerFragmentFromBootstrap);
+      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
+        routeCrossServerFragmentFromBootstrap(fragment, fragment === capturedFragment)
+      );
     }
   }
 

@@ -915,6 +915,78 @@ describe('private username sign-in', () => {
     }
   });
 
+  it('sends a v1 invite only to the custom server named by the code', async() => {
+    const runtime = globalThis as typeof globalThis & {
+      __TEAGRAM_ACTIVE_SERVER_ID__?: string,
+      __TEAGRAM_ACTIVE_SERVER_HOST__?: string
+    };
+    const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    const previousServerHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    const secret = 'a'.repeat(64);
+    const user = {_: 'user', id: 45};
+    const invokeApi = vi.fn()
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_: 'auth.authorizationSignUpRequired', terms_of_service: {}})
+    .mockResolvedValueOnce({_: 'auth.authorization', user});
+
+    try {
+      await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
+        mode: 'invite',
+        inviteSource: 'v1',
+        inviteSecret: await parsePrivateUsernameInviteSecret(secret),
+        inviteHost: 'chat.example',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        updatePasswordSettings: vi.fn()
+      })).resolves.toEqual({kind: 'authorized', user});
+
+      expect(invokeApi).toHaveBeenNthCalledWith(2, 'auth.signIn', {
+        phone_number: USERNAME,
+        phone_code_hash: 'mock-code-hash',
+        phone_code: secret
+      }, {ignoreErrors: true});
+      expect(JSON.stringify(invokeApi.mock.calls[0])).not.toContain(secret);
+    } finally {
+      if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+      if(previousServerHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousServerHost;
+    }
+  });
+
+  it('rejects a v1 invite that names another custom host before invoking auth APIs', async() => {
+    const runtime = globalThis as typeof globalThis & {
+      __TEAGRAM_ACTIVE_SERVER_ID__?: string,
+      __TEAGRAM_ACTIVE_SERVER_HOST__?: string
+    };
+    const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    const previousServerHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    const invokeApi = vi.fn();
+
+    try {
+      await expect(authenticatePrivateUsername(USERNAME, invokeApi, undefined, {
+        mode: 'invite',
+        inviteSource: 'v1',
+        inviteSecret: await parsePrivateUsernameInviteSecret('a'.repeat(64)),
+        inviteHost: 'other.example',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        updatePasswordSettings: vi.fn()
+      })).resolves.toEqual({kind: 'invalidInvite'});
+
+      expect(invokeApi).not.toHaveBeenCalled();
+    } finally {
+      if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+      if(previousServerHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousServerHost;
+    }
+  });
+
   it('does not authorize an account when the server rejects the password verifier', async() => {
     const user = {_: 'user', id: 44};
     const invokeApi = vi.fn()

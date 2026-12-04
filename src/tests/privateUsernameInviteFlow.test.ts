@@ -24,8 +24,8 @@ vi.mock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
 }));
 vi.mock('@config/serverContext', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverContext')>(),
-  getActiveServerHost: () => 'server.teagram.io',
-  getRuntimeServerId: () => 'default'
+  getActiveServerHost: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || 'server.teagram.io',
+  getRuntimeServerId: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__ || 'default'
 }));
 
 import {handleCapturedSignedInInviteLinks, handleSignedInInviteLink} from '@/pages/privateUsernameInviteFlow';
@@ -66,6 +66,50 @@ describe('v1 signup invite flow', () => {
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(window.location.hash).toBe('');
+  });
+
+  it('hands a hosted invite to the confirmed custom server', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+
+    try {
+      await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
+
+      expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(V1_INVITE_SECRET, window, {targetHost: 'chat.example'});
+      expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+      if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+    }
+  });
+
+  it('drops a hosted invite for another server before account lookups', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    mocks.getTotalAccounts.mockClear();
+    mocks.hasSomeonePremium.mockClear();
+
+    try {
+      await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'other.example');
+
+      expect(mocks.getTotalAccounts).not.toHaveBeenCalled();
+      expect(mocks.hasSomeonePremium).not.toHaveBeenCalled();
+      expect(mocks.prepareInviteHandoff).not.toHaveBeenCalled();
+      expect(mocks.addAccount).not.toHaveBeenCalled();
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+      if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+    }
   });
 
   it('keeps a retry prompt after repeated popup blocks until the handoff succeeds', async() => {
