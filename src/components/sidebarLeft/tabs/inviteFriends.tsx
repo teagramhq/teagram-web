@@ -87,16 +87,12 @@ function InviteCreatedPopup(props: {link: string, expiresAt: number, onClose: ()
 
   const confirmClose = () => {
     if(copiedOrShared()) return;
-    let closed: Promise<void>;
     const confirmation = confirmationPopup({
       titleLangKey: 'Teagram.Invite.CloseTitle',
       descriptionLangKey: 'Teagram.Invite.CloseText',
-      button: {langKey: 'Close', isDanger: true},
-      onPopup: (popup) => {
-        closed = new Promise((resolve) => popup.addEventListener('closeAfterTimeout', resolve, {once: true}));
-      }
+      button: {langKey: 'Close', isDanger: true}
     });
-    return confirmation.then(() => closed).catch(() => {
+    return confirmation.catch(() => {
       requestAnimationFrame(() => copyButton?.focus());
       return Promise.reject();
     });

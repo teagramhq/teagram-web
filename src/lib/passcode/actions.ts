@@ -66,9 +66,6 @@ export function usePasscodeActions() {
       throw error;
     }
 
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', true);
-
     await disableCacheStorages();
     await clearCacheStorages();
 
@@ -76,9 +73,96 @@ export function usePasscodeActions() {
       isUsingPasscode: true,
       encryptionKey
     };
-    await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
-    await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
+    let mainWorkerAttempted = false;
+    let serviceWorkerAttempted = false;
+    try {
+      mainWorkerAttempted = true;
+      await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+      serviceWorkerAttempted = true;
+      await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
+    } catch(error) {
+      const rollbackErrors: unknown[] = [];
 
+      if(mainWorkerAttempted) {
+        try {
+          await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      if(serviceWorkerAttempted) {
+        try {
+          await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      if(rollbackErrors.length) {
+        const recoveryErrors: unknown[] = [];
+
+        try {
+          await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+        } catch(recoveryError) {
+          recoveryErrors.push(recoveryError);
+        }
+
+        try {
+          await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
+        } catch(recoveryError) {
+          recoveryErrors.push(recoveryError);
+        }
+
+        EncryptionKeyStore.save(encryptionKey);
+
+        if(recoveryErrors.length) {
+          DeferredIsUsingPasscode.resetDeferred();
+
+          const recoveryFailure = new Error('Passcode enable recovery failed');
+          (recoveryFailure as any).cause = error;
+          (recoveryFailure as any).rollbackErrors = rollbackErrors;
+          (recoveryFailure as any).recoveryErrors = recoveryErrors;
+          throw recoveryFailure;
+        }
+
+        DeferredIsUsingPasscode.resolveDeferred(true);
+      } else {
+        const cleanupErrors: unknown[] = [];
+
+        try {
+          await commonStateStorage.delete('passcode');
+        } catch(cleanupError) {
+          cleanupErrors.push(cleanupError);
+        }
+
+        try {
+          await enableCacheStorages();
+        } catch(cleanupError) {
+          cleanupErrors.push(cleanupError);
+        }
+
+        try {
+          await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
+        } catch(cleanupError) {
+          cleanupErrors.push(cleanupError);
+        } finally {
+          unblockSnapshotReads(snapshotGuard);
+        }
+
+        if(cleanupErrors.length) {
+          const rollbackFailure = new Error('Passcode enable was rolled back but cleanup did not finish');
+          (rollbackFailure as any).cause = error;
+          (rollbackFailure as any).cleanupErrors = cleanupErrors;
+          throw rollbackFailure;
+        }
+
+        throw error;
+      }
+    }
+
+    const [, setAppSettings] = useAppSettings();
+    await setAppSettings('passcode', 'enabled', true);
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
 
@@ -108,9 +192,6 @@ export function usePasscodeActions() {
   async function disablePasscodeLocked() {
     const snapshotGuard = snapshotReadGuard();
     if(snapshotGuard === undefined) throw new Error('Chat page snapshot guard is unavailable');
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', false);
-    rootScope.dispatchEvent('toggle_using_passcode', false);
 
     await disableCacheStorages();
     await clearCacheStorages();
@@ -118,14 +199,27 @@ export function usePasscodeActions() {
     await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
 
+    const [, setAppSettings] = useAppSettings();
+    await setAppSettings('passcode', 'enabled', false);
+    rootScope.dispatchEvent('toggle_using_passcode', false);
+
     EncryptionKeyStore.save(null);
     DeferredIsUsingPasscode.resolveDeferred(false);
 
     await enableCacheStorages();
 
-    await commonStateStorage.delete('passcode');
-    await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
-    unblockSnapshotReads(snapshotGuard);
+    try {
+      await commonStateStorage.delete('passcode');
+
+      // Reverse the legacy-storage strip performed when enabling the passcode.
+      await AccountController.updateStorageForLegacy(await AccountController.get(1));
+    } finally {
+      try {
+        await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
+      } finally {
+        unblockSnapshotReads(snapshotGuard);
+      }
+    }
   }
 
   /**

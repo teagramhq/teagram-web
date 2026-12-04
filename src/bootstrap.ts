@@ -28,6 +28,7 @@ import type {ServerSelectionAction, ServerSelectionState} from '@config/serverSe
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import type {FormatterArguments, LangPackKey} from '@lib/langPack';
 import {i18n} from '@lib/langPack';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 
 import styles from '@/pages/authFlow.module.scss';
 import '@/materialize.scss';
@@ -76,9 +77,8 @@ function focusChangeServerButtonWhenMounted() {
     const button = document.querySelector<HTMLButtonElement>('[aria-label="Change server"]');
     if(button) {
       observer.disconnect();
-      requestAnimationFrame(() => {
-        if(button.isConnected) button.focus();
-      });
+      // the card focuses its own input once its entrance settles; this has to land after it
+      focusWhenSettled(button, () => button.isConnected);
       return true;
     }
     return false;

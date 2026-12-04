@@ -23,7 +23,6 @@ const ENTRY = /^export\s+(?:default\s+)?(?:async\s+)?(?:class\s+(\w*Popup\w*)|fu
 const REACHED_INDIRECTLY: {[file: string]: string} = {
   'aiEditorPopup/aiEditorPopup.tsx': 'the `aiEditor` story imports the folder index, which re-exports it',
   'starsPay.tsx': 'the `payment/starsPay` story goes through `PopupPayment.create`, which picks it for a Stars form',
-  'index.ts': 'the popup base class, not a popup',
   'indexTsx.tsx': 'the popup base component, not a popup'
 };
 
@@ -129,10 +128,12 @@ describe('popup sandbox live-readiness', () => {
         const usesFixture = names.some((name) => new RegExp(`\\b${name}\\b`).test(story.block));
         const usesFixtureManagerFactory = /managers:\s*\w*FixtureManagers\(/.test(story.block);
         // Inline literals count as well — a hand-built payment form is fixture data with no import.
+        // `sandbox-` is how those made-up ids are spelled, whether the literal is the id itself
+        // ('sandbox-gift-code') or carries it in a path ('https://t.me/call/sandbox-call-link').
         const looksSynthetic = usesFixture ||
           usesFixtureManagerFactory ||
           /_: '/.test(story.block) ||
-          /localhost|location\.origin|'sandbox-/.test(story.block);
+          /localhost|location\.origin|['/]sandbox-/.test(story.block);
         if(!looksSynthetic) stale.push(story.id);
       }
     }
