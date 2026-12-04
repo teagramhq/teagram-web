@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 1723,
-    "reason": "Web performance CI measured 1,723 B of cold-start JavaScript and CSS growth; early hosted-v1 capture and server-kind checks preserve MAIN-4861's pre-startup secret handling, and handoff-error logging stays lazy",
+    "bytes": 2333,
+    "reason": "Web performance CI measured 2,333 B of cold-start JavaScript and CSS growth; early hosted-v1 capture, server-kind checks and the deferred account-slot handoff preserve MAIN-4861's pre-startup secret handling, and handoff-error logging stays lazy",
     "issue": "MAIN-4861"
   }
 ]
