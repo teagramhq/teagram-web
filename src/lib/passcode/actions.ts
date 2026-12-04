@@ -107,15 +107,16 @@ export function usePasscodeActions() {
   async function disablePasscodeLocked() {
     const snapshotGuard = snapshotReadGuard();
     if(snapshotGuard === undefined) throw new Error('Chat page snapshot guard is unavailable');
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', false);
-    rootScope.dispatchEvent('toggle_using_passcode', false);
 
     await disableCacheStorages();
     await clearCacheStorages();
 
     await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
+
+    const [, setAppSettings] = useAppSettings();
+    await setAppSettings('passcode', 'enabled', false);
+    rootScope.dispatchEvent('toggle_using_passcode', false);
 
     EncryptionKeyStore.save(null);
     DeferredIsUsingPasscode.resolveDeferred(false);

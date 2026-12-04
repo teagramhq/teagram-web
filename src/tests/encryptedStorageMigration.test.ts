@@ -106,6 +106,29 @@ test('passcode enable preserves plaintext if the encrypted session store is unre
   await expect(storage.encryptEncryptable()).rejects.toThrow();
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('plaintext'));
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(unreadableCiphertext));
+
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const readResult = await Promise.race([
+    storage.get('secret'),
+    new Promise((resolve) => setTimeout(() => resolve('read remained blocked'), 250))
+  ]);
+  expect(readResult).toBe('plaintext');
+});
+
+test('passcode disable restores existing plaintext if clearing the encrypted session store fails', async() => {
+  const db = getCommonDatabaseState();
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
+
+  const plainKey = `${(await import('@config/modes')).default.test ? 't_' : ''}secret`;
+  localStorage.setItem(plainKey, JSON.stringify('existing plaintext'));
+  const storage = new LocalStorageController<Record<string, unknown>>(['secret']);
+  (storage as any).warnAboutEncrypting = () => false;
+  const failure = new Error('encrypted store clear failed');
+  vi.spyOn(encryptedStorage, 'clear').mockRejectedValue(failure);
+
+  await expect(storage.decryptEncryptable()).rejects.toBe(failure);
+  expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
 });
 
 test('startup rejects when plaintext leftovers cannot be migrated', async() => {
@@ -128,16 +151,55 @@ test('passcode enable aborts on plaintext read failure and retries safely', asyn
   await plainStore.save('secret', 'plaintext');
   const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
   await expect(storage.get('secret', false)).resolves.toBe('plaintext');
-  DeferredIsUsingPasscode.resolveDeferred(true);
 
   const readFailure = new Error('IndexedDB read failed');
   const getAllEntries = vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockRejectedValue(readFailure);
 
   await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow('IndexedDB read failed');
-  await expect(storage.get('secret', false)).rejects.toThrow('IndexedDB read failed');
+  await expect(storage.get('secret', false)).resolves.toBe('plaintext');
   expect(await plainStore.get('secret')).toBe('plaintext');
 
   getAllEntries.mockRestore();
+  await AppStorage.toggleEncryptedForAll(true);
+  DeferredIsUsingPasscode.resolveDeferred(true);
   await expect(storage.get('secret', false)).resolves.toBe('plaintext');
   expect(await plainStore.getAllEntries()).toEqual([]);
+});
+
+test('passcode migration rolls back earlier stores when a later store cannot be encrypted', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = {
+    name: `encrypted-storage-migration-${++databaseId}`,
+    version: 1,
+    stores: [
+      {name: 'first', encryptedName: 'first__encrypted'},
+      {name: 'second', encryptedName: 'second__encrypted'}
+    ]
+  } as any;
+  const firstPlain = new IDBStorage(db, 'first');
+  const secondPlain = new IDBStorage(db, 'second');
+  await firstPlain.save('secret', 'first plaintext');
+  await secondPlain.save('secret', 'second plaintext');
+
+  const firstStorage = new AppStorage<Record<string, unknown>, any>(db, 'first');
+  const secondStorage = new AppStorage<Record<string, unknown>, any>(db, 'second');
+  const clear = IDBStorage.prototype.clear;
+  let failed = false;
+  vi.spyOn(IDBStorage.prototype, 'clear').mockImplementation(function(this: any, storeName?: string) {
+    if(this.storeName === 'second' && !failed) {
+      failed = true;
+      return Promise.reject(new Error('second store clear failed'));
+    }
+
+    return clear.call(this, storeName);
+  });
+
+  await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow('second store clear failed');
+
+  expect(await firstPlain.get('secret')).toBe('first plaintext');
+  expect(await secondPlain.get('secret')).toBe('second plaintext');
+  expect(await new IDBStorage(db, 'first__encrypted').getAllEntries()).toEqual([]);
+  expect(await new IDBStorage(db, 'second__encrypted').getAllEntries()).toEqual([]);
+  await expect(firstStorage.get('secret', false)).resolves.toBe('first plaintext');
+  await expect(secondStorage.get('secret', false)).resolves.toBe('second plaintext');
 });

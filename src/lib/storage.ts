@@ -548,31 +548,64 @@ export default class AppStorage<
 
     const encryptedStorage = this.getEncryptedStorage();
     const plainStorage = this.getPlainStorage();
+    if(this.storagePromise) await this.storagePromise;
 
-    if(shouldEncrypt) {
-      this.storage = undefined;
-      this.storagePromise = undefined;
+    const previousStorage = this.storage;
+    const plainEntries = await plainStorage.getAllEntries();
+    await encryptedStorage.ensureLoaded();
+    const encryptedEntries = await encryptedStorage.getAllEntries();
 
-      const entries = await plainStorage.getAllEntries();
+    try {
+      if(shouldEncrypt) {
+        await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
+        if(plainEntries.length) await plainStorage.clear();
 
-      await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
-      if(entries.length) await plainStorage.clear();
+        this.storage = encryptedStorage;
+      } else {
+        if(encryptedEntries.length) {
+          await plainStorage.save(encryptedEntries.map((entry) => entry[0] as string), encryptedEntries.map((entry) => entry[1]));
+        }
 
-      this.storage = encryptedStorage;
-    } else {
-      await encryptedStorage.ensureLoaded();
-      const entries = await encryptedStorage.getAllEntries();
+        await encryptedStorage.clear();
 
-      if(entries.length) {
-        await plainStorage.save(entries.map((entry) => entry[0] as string), entries.map((entry) => entry[1]));
+        this.storage = plainStorage;
       }
 
-      await encryptedStorage.clear();
+      this.storagePromise = undefined;
+    } catch(error) {
+      const rollbackErrors: unknown[] = [];
 
-      this.storage = plainStorage;
+      try {
+        await plainStorage.clear();
+      } catch(rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+      if(plainEntries.length) {
+        try {
+          await plainStorage.save(plainEntries.map((entry) => entry[0] as string), plainEntries.map((entry) => entry[1]));
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      try {
+        await encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+      } catch(rollbackError) {
+        rollbackErrors.push(rollbackError);
+      }
+
+      this.storage = previousStorage;
+      this.storagePromise = undefined;
+
+      if(rollbackErrors.length) {
+        const rollbackFailure = new Error(`Could not restore ${this.db.name}/${this.storeName} after passcode migration failed`);
+        (rollbackFailure as any).cause = error;
+        (rollbackFailure as any).rollbackErrors = rollbackErrors;
+        throw rollbackFailure;
+      }
+
+      throw error;
     }
-
-    this.storagePromise = undefined;
   }
 
   /**
@@ -595,9 +628,33 @@ export default class AppStorage<
   public static async toggleEncryptedForAll(shouldEncrypt: boolean) {
     // this.freezeSaving()
     await this.freezeSavingAsync(async() => {
-      await Promise.all(
-        this.STORAGES.map((storage) => storage.toggleEncrypted(shouldEncrypt))
-      );
+      const migrated: AppStorage<any, Database<any>>[] = [];
+
+      try {
+        for(const storage of this.STORAGES) {
+          await storage.toggleEncrypted(shouldEncrypt);
+          migrated.push(storage);
+        }
+      } catch(error) {
+        const rollbackErrors: unknown[] = [];
+
+        for(const storage of migrated.reverse()) {
+          try {
+            await storage.toggleEncrypted(!shouldEncrypt);
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+
+        if(rollbackErrors.length) {
+          const rollbackFailure = new Error('Could not roll back every passcode storage migration');
+          (rollbackFailure as any).cause = error;
+          (rollbackFailure as any).rollbackErrors = rollbackErrors;
+          throw rollbackFailure;
+        }
+
+        throw error;
+      }
     });
   }
 

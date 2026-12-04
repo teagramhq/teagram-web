@@ -1,15 +1,18 @@
 import {expect, it, vi} from 'vitest';
 
-const state = vi.hoisted(() => ({events: [] as string[], rejectPrepare: false}));
+const state = vi.hoisted(() => ({events: [] as string[], rejectPrepare: false, rejectServiceToggle: false}));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
-  rootScope: {dispatchEvent: () => {}},
+  rootScope: {dispatchEvent: (_event: string, value: boolean) => { state.events.push(`event:${value}`); }},
   apiManagerProxy: {
     invoke: async(type: string) => {
       state.events.push(type);
       if(type === 'preparePasscodeSnapshots' && state.rejectPrepare) throw new Error('prepare failed');
     },
-    serviceMessagePort: {invoke: async() => {}}
+    serviceMessagePort: {invoke: async(type: string) => {
+      state.events.push(`service:${type}`);
+      if(type === 'toggleUsingPasscode' && state.rejectServiceToggle) throw new Error('service migration failed');
+    }}
   }
 })}));
 vi.mock('@lib/passcode/utils', () => ({createEncryptionArtifactsForPasscode: async() => ({
@@ -22,7 +25,9 @@ vi.mock('@lib/commonStateStorage', () => ({default: {
 vi.mock('@lib/files/cacheStorage', () => ({default: {
   temporarilyToggle: () => {}, clearEncryptableStorages: async() => {}, resetOpenEncryptableCacheStorages: () => {}
 }}));
-vi.mock('@stores/appSettings', () => ({useAppSettings: () => [undefined, async() => {}]}));
+vi.mock('@stores/appSettings', () => ({useAppSettings: () => [undefined, async(_category: string, _key: string, value: boolean) => {
+  state.events.push(`setting:${value}`);
+}]}));
 vi.mock('@lib/accounts/accountController', () => ({default: {
   get: async() => ({}),
   updateStorageForLegacy: async() => {}
@@ -30,7 +35,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
 vi.mock('@lib/passcode/keyStore', () => ({default: {save: () => {}}}));
 
 import {usePasscodeActions} from '@lib/passcode/actions';
-import {blockSnapshotReads, snapshotReadGuard} from '@lib/chatPageSnapshot';
+import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
   state.events.length = 0;
@@ -59,4 +64,21 @@ it('does not resume snapshots until passcode metadata has been removed', async()
   await usePasscodeActions().disablePasscode();
   expect(state.events.indexOf('delete-passcode')).toBeGreaterThanOrEqual(0);
   expect(state.events.indexOf('delete-passcode')).toBeLessThan(state.events.indexOf('resumePasscodeSnapshots'));
+});
+
+it('keeps passcode enabled until both workers finish disabling encryption', async() => {
+  state.events.length = 0;
+  const guard = blockSnapshotReads();
+  state.rejectServiceToggle = true;
+
+  try {
+    await expect(usePasscodeActions().disablePasscode()).rejects.toThrow('service migration failed');
+    expect(state.events).toContain('toggleUsingPasscode');
+    expect(state.events).toContain('service:toggleUsingPasscode');
+    expect(state.events).not.toContain('setting:false');
+    expect(state.events).not.toContain('event:false');
+  } finally {
+    state.rejectServiceToggle = false;
+    unblockSnapshotReads(guard);
+  }
 });
