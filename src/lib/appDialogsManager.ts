@@ -5,7 +5,6 @@ import type {State} from '@config/state';
 import type {AnyDialog} from '@lib/storages/dialogs';
 import type {CustomEmojiRendererElement} from '@customEmoji/renderer';
 import PopupElementTsx from '@components/popups/indexTsx';
-import lottieLoader from '@lib/lottie/lottieLoader';
 import DialogsContextMenu from '@components/dialogsContextMenu';
 import DotRenderer from '@components/dotRenderer';
 import {horizontalMenuObjArgs} from '@components/horizontalMenu';
@@ -930,10 +929,6 @@ export class AppDialogsManager {
     });
 
     this.chatsContainer.append(bottomPart);
-
-    setTimeout(() => {
-      lottieLoader.loadLottieWorkers();
-    }, 200);
 
     PopupElementTsx.MANAGERS = rootScope.managers = managers;
     appDownloadManager.construct(managers);
