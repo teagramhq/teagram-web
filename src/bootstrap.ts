@@ -35,7 +35,12 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite, startPrivateUsernameInviteHandoff} from '@helpers/capturePrivateUsernameInvite';
+import {
+  getCapturedPrivateUsernameInvite,
+  hasDeferredPrivateUsernameInviteAccountHandoff,
+  rejectPendingPrivateUsernameInviteHandoff,
+  startPrivateUsernameInviteHandoff
+} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -196,7 +201,8 @@ async function activateServer(
   rememberChoice: string,
   probeConnection = false,
   discovered?: DiscoveredServer,
-  autoGuest = false
+  autoGuest = false,
+  beforeApp?: () => Promise<unknown>
 ) {
   if(probeConnection && target.mode === 'private') {
     const connected = await probeWebSocket(target.endpoint);
@@ -229,6 +235,9 @@ async function activateServer(
 
   setActiveContext(id, host, target, discovered, autoGuest);
   document.querySelector('.server-picker')?.remove();
+  const receivePrivateInvite = beforeApp ||
+    (hasDeferredPrivateUsernameInviteAccountHandoff() ? startPrivateUsernameInviteHandoff : undefined);
+  await receivePrivateInvite?.();
   await import('./index');
 }
 
@@ -786,7 +795,7 @@ function showServerIdentityChanged(
   }
 }
 
-async function bootConfiguredServer(config: {server: string, autoGuest: boolean}) {
+async function bootConfiguredServer(config: {server: string, autoGuest: boolean}, beforeApp?: () => Promise<unknown>) {
   setConnectPolicy(config.server);
   const {server: discovered, pin, pinState, id} = await resolveServerProfile(config.server);
   if(pinState === 'mismatch') {
@@ -795,7 +804,7 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   }
 
   if(pinState === 'first-use') await writeServerPin(discovered);
-  await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest);
+  await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest, beforeApp);
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {
@@ -896,7 +905,7 @@ function showServerCheckShell(host: string) {
 
 // A new tab on a pinned, already active server connects in place. Reloading would give the
 // page a new client id and drop what the service worker holds for it, such as a share target.
-async function connectSavedServer(savedChoice: string) {
+async function connectSavedServer(savedChoice: string, beforeApp?: () => Promise<unknown>) {
   let host: string;
   let previousId: string;
   try {
@@ -933,6 +942,7 @@ async function connectSavedServer(savedChoice: string) {
   setActiveContext(id, host, target, discovered);
   setConnectPolicy(host, target, true);
   setServerSelectionAction(createServerSelectionAction({phase: 'connected', host}, host));
+  await beforeApp?.();
   await import('./index');
   return true;
 }
@@ -998,6 +1008,17 @@ async function boot() {
     } catch{}
   }
 
+  const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
+  if(deferredPrivateInviteAccountHandoff) {
+    let savedChoice = '';
+    try {
+      savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
+    } catch{}
+    if(savedChoice && !isDefaultServerChoice(savedChoice)) {
+      if(await connectSavedServer(savedChoice, startPrivateUsernameInviteHandoff)) return;
+    }
+  }
+
   const config = await fetchTeagramDeploymentConfig();
   const capturedFragment = getCapturedPrivateUsernameInvite();
   const startupFragment = location.hash.startsWith('#~') ? location.hash :
@@ -1012,7 +1033,8 @@ async function boot() {
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && (location.hash === startupFragment || capturedFragment === startupFragment)) {
+    if(valid && !deferredPrivateInviteAccountHandoff &&
+      (location.hash === startupFragment || capturedFragment === startupFragment)) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
       await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
         routeCrossServerFragmentFromBootstrap(fragment, fragment === capturedFragment)
@@ -1021,7 +1043,7 @@ async function boot() {
   }
 
   if(config) {
-    await bootConfiguredServer(config);
+    await bootConfiguredServer(config, deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined);
     return;
   }
 
@@ -1070,6 +1092,7 @@ async function boot() {
         if(changing) setServerSelectionPolicy();
         else setConnectPolicy(host, target, true);
         setServerSelectionAction(action);
+        if(hasDeferredPrivateUsernameInviteAccountHandoff()) await startPrivateUsernameInviteHandoff();
         await import('./index');
         if(restoreFocus) focusChangeServerButtonWhenMounted();
         return;
@@ -1078,7 +1101,10 @@ async function boot() {
 
     if(changeChoice) {
       try { sessionStorage.removeItem(SERVER_CHANGE_KEY); } catch{}
-    } else if(savedChoice && await connectSavedServer(savedChoice)) {
+    } else if(savedChoice && await connectSavedServer(
+      savedChoice,
+      deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined
+    )) {
       return;
     }
 

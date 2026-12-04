@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
+import {createFragmentLink, encodeFragmentLink} from '@/lib/fragmentLink';
 
 const loggerMocks = vi.hoisted(() => ({
   error: vi.fn(),
@@ -176,6 +177,38 @@ test('holds app startup until the new-account invite handoff is captured', async
   window.name = '';
   vi.doUnmock('@/bootstrap');
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+});
+
+test('discards the running app copy when a captured hosted invite is cancelled', async() => {
+  const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+  const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+  runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+  window.history.replaceState(window.history.state, '', '/');
+
+  try {
+    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    const pageInvite = await import('@/pages/privateUsernameInvite');
+    const fragment = encodeFragmentLink(createFragmentLink({
+      type: 5,
+      host: 'chat.example',
+      secret: new Uint8Array(32)
+    }));
+    window.history.replaceState(window.history.state, '', `/${fragment}`);
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(fragment);
+    expect(pageInvite.takePrivateUsernameV1InviteFragment()).toBe(fragment);
+    pageInvite.restorePrivateUsernameV1InviteFragment(fragment);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+
+    (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(fragment);
+    (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(fragment);
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(pageInvite.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+  } finally {
+    if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+  }
 });
 
 test('waits for the custom profile to be ready before requesting a cross-server invite', async() => {

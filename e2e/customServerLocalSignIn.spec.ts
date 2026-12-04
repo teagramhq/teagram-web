@@ -1,5 +1,5 @@
+import {createPublicKey, randomUUID} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
-import {createPublicKey} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -18,6 +18,50 @@ const DEFAULT_DISCOVERY_HOST = 'server.teagram.io';
 const SERVER_WSS_ENDPOINT = `wss://${SERVER_HOST}/apiws`;
 const SERVER_USER = process.env.TEAGRAM_CUSTOM_SERVER_TEST_USER || 'custom_server_user';
 const SERVER_PASSWORD = process.env.TEAGRAM_CUSTOM_SERVER_TEST_PASSWORD || 'Teagram-Test-Password-123!';
+
+const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
+
+function encodeHostedInviteFragment(host: string, secret: string) {
+  let hostValue = BigInt(0);
+  for(const character of host) hostValue = hostValue * BigInt(40) + BigInt(TEXT_ALPHABET.indexOf(character) + 1);
+  const hostBytes: number[] = [];
+  while(hostValue > BigInt(0)) {
+    hostBytes.unshift(Number(hostValue & BigInt(255)));
+    hostValue >>= BigInt(8);
+  }
+  const payload = Buffer.from([0x65, hostBytes.length, ...hostBytes, ...Buffer.from(secret, 'hex')]);
+  return `#~${payload.toString('base64url')}`;
+}
+
+function issueRegistrationInvite(handle: string) {
+  const runnerTemp = process.env.RUNNER_TEMP;
+  if(!runnerTemp) throw new Error('the disposable Teagram server binary is unavailable');
+  const secret = execFileSync(resolve(runnerTemp, 'teagramd'), ['invite', 'issue', handle], {encoding: 'utf8'}).trim();
+  if(!/^[\da-f]{64}$/i.test(secret)) throw new Error('the disposable Teagram server returned an invalid invite');
+  return secret;
+}
+
+async function installHostedInviteAuthCallRecorder(context: BrowserContext) {
+  await context.addInitScript(() => {
+    Object.defineProperty(window, 'apiManagerProxy', {
+      configurable: true,
+      set(proxy: any) {
+        delete (window as any).apiManagerProxy;
+        (window as any).apiManagerProxy = proxy;
+        const invoke = proxy.invoke.bind(proxy);
+        const calls: Array<{method: string, params?: Record<string, unknown>}> =
+          ((window as any).__hostedInviteAuthCalls = []);
+        proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+          if(type === 'manager' && payload?.name === 'apiManager' && payload.method === 'invokeApi') {
+            const [method, params] = payload.args;
+            if(typeof method === 'string' && method.startsWith('auth.')) calls.push({method, params});
+          }
+          return invoke(type, payload, ...args);
+        };
+      }
+    });
+  });
+}
 
 function deleteUnboundCustomServerAuthKeys() {
   const databaseUrl = process.env.TG_POSTGRES_DSN;
@@ -323,6 +367,7 @@ async function setupGuestSignupFlow(options: {
   directoryPrefix: string
 }) {
   const turnstileRequests: string[] = [];
+  const backendTraffic: Array<{kind: 'discovery' | 'websocket', host: string}> = [];
   const prepareContext = (context: BrowserContext) => context.grantPermissions(['local-network-access'], {origin: options.appOrigin.origin});
   const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
     const url = new URL(route.request().url());
@@ -340,6 +385,7 @@ async function setupGuestSignupFlow(options: {
     hostnames: [...new Set([APP_HOST, options.discoveryHost, SERVER_HOST, CROSS_SERVER_HOST, CANCEL_SERVER_HOST])],
     onDiscovery: (host, url, response) => {
       if(host !== options.discoveryHost && host !== CROSS_SERVER_HOST && host !== CANCEL_SERVER_HOST) return false;
+      backendTraffic.push({kind: 'discovery', host});
       void fetch(`${options.serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
         let body = await upstreamResponse.text();
         const headers = Object.fromEntries(upstreamResponse.headers.entries());
@@ -362,6 +408,7 @@ async function setupGuestSignupFlow(options: {
         socket.destroy();
         return;
       }
+      backendTraffic.push({kind: 'websocket', host: (request.headers.host || '').split(':')[0]});
       webSocketServer.handleUpgrade(request, socket, head, (client) => {
         const upstream = new WebSocket(options.serverWebSocketUrl, {
           headers: {origin: request.headers.origin || ''}
@@ -388,6 +435,7 @@ async function setupGuestSignupFlow(options: {
 
   return {
     edgeProxy,
+    backendTraffic,
     turnstileRequests,
     prepareContext,
     routeContext,
@@ -2371,6 +2419,214 @@ test('creates a guest on the real custom server without Turnstile and restores i
     expect(authorizationState.type).toBe('account.authorizations');
     expect(authorizationState.count).toBeGreaterThan(0);
     expect(guestFlow.turnstileRequests).toEqual([]);
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
+test('opens a hosted invite only after consent and signs up on its named server', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  const handle = `hosted_invite_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+  const inviteSecret = issueRegistrationInvite(handle);
+  const fragment = encodeHostedInviteFragment(SERVER_HOST, inviteSecret);
+  await expectGuestSignupFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-hosted-invite-signup-'
+  });
+  const browserRequests: string[] = [];
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await installHostedInviteAuthCallRecorder(page.context());
+    page.context().on('request', (request) => {
+      browserRequests.push(`${request.url()}\n${request.postData() || ''}`);
+    });
+
+    await page.goto(`${appOrigin.origin}/?noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+    const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+    await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 60_000});
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(guestFlow.backendTraffic).toEqual([]);
+    await page.screenshot({path: testInfo.outputPath('hosted-invite-source-consent.png')});
+
+    const targetPagePromise = page.context().waitForEvent('page', {timeout: 30_000});
+    await sourceConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
+    const target = await targetPagePromise;
+    const targetConfirmation = target.getByRole('dialog', {name: 'Confirm this server'});
+    await expect(targetConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 90_000});
+    expect(guestFlow.backendTraffic.some(({kind, host}) => kind === 'discovery' && host === SERVER_HOST)).toBe(true);
+    expect(guestFlow.backendTraffic.some(({kind}) => kind === 'websocket')).toBe(false);
+    expect(await target.evaluate(() => (window as any).__hostedInviteAuthCalls || [])).toEqual([]);
+    await target.screenshot({path: testInfo.outputPath('hosted-invite-server-identity-confirmation.png')});
+    await targetConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+
+    const auth = target.locator('#auth-pages');
+    await expect(auth.getByRole('textbox', {name: 'Invite link or code'})).toBeVisible({timeout: 90_000});
+    await expect.poll(() => target.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
+    const inviteInput = auth.getByRole('textbox', {name: 'Invite link or code'});
+    expect(await inviteInput.inputValue() === inviteSecret).toBe(true);
+    const targetStorage = await target.evaluate(() => ({
+      local: JSON.stringify(Object.entries(localStorage)),
+      session: JSON.stringify(Object.entries(sessionStorage))
+    }));
+    expect(targetStorage.local.includes(inviteSecret)).toBe(false);
+    expect(targetStorage.session.includes(inviteSecret)).toBe(false);
+    await target.screenshot({
+      path: testInfo.outputPath('hosted-invite-registration.png'),
+      mask: [inviteInput]
+    });
+
+    await auth.getByRole('textbox', {name: 'Username'}).fill(handle);
+    await auth.getByRole('textbox', {name: 'Display name'}).fill('Hosted Invite');
+    await auth.getByRole('textbox', {name: 'Password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Create account'}).click();
+    await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await target.screenshot({path: testInfo.outputPath('hosted-invite-real-server-signup.png')});
+
+    const targetCalls = await target.evaluate(() => (window as any).__hostedInviteAuthCalls as Array<{
+      method: string,
+      params?: Record<string, unknown>
+    }>);
+    const targetAuthCalls = targetCalls.filter(({method}) => method.startsWith('auth.'));
+    expect(targetAuthCalls.map(({method}) => method)).toEqual(['auth.sendCode', 'auth.signIn', 'auth.signUp']);
+    expect(targetAuthCalls.find(({method}) => method === 'auth.signIn')?.params?.phone_code === inviteSecret).toBe(true);
+    expect(targetAuthCalls.filter(({method}) => method !== 'auth.signIn')
+    .every((call) => !JSON.stringify(call.params || {}).includes(inviteSecret))).toBe(true);
+    const sourceCalls = await page.evaluate(() => (window as any).__hostedInviteAuthCalls || []);
+    expect(sourceCalls.some((call: {params?: Record<string, unknown>}) =>
+      JSON.stringify(call.params || {}).includes(inviteSecret)
+    )).toBe(false);
+    expect(browserRequests.some((request) => request.includes(inviteSecret))).toBe(false);
+    expect(guestFlow.backendTraffic.length).toBeGreaterThan(0);
+    expect(guestFlow.backendTraffic.every(({host}) => host === SERVER_HOST)).toBe(true);
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
+test('adds a hosted invite account in the reserved slot on its manually selected server', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  const handle = `hosted_account_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+  const inviteSecret = issueRegistrationInvite(handle);
+  const fragment = encodeHostedInviteFragment(SERVER_HOST, inviteSecret);
+  await expectGuestSignupFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-hosted-invite-account-'
+  });
+  const browserRequests: string[] = [];
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await installHostedInviteAuthCallRecorder(page.context());
+    page.context().on('request', (request) => {
+      browserRequests.push(`${request.url()}\n${request.postData() || ''}`);
+    });
+
+    await guestFlow.signUpGuest(page, SERVER_HOST);
+    await expect.poll(() => page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
+    const trafficBeforeInvite = guestFlow.backendTraffic.length;
+    await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
+    const addAccountDialog = page.getByRole('dialog', {name: 'New account'});
+    await expect(addAccountDialog.getByRole('button', {name: 'Add account', exact: true})).toBeVisible({timeout: 30_000});
+    expect(guestFlow.backendTraffic).toHaveLength(trafficBeforeInvite);
+    const sourceCalls = await page.evaluate(() => (window as any).__hostedInviteAuthCalls || []);
+    expect(sourceCalls.some((call: {params?: Record<string, unknown>}) =>
+      JSON.stringify(call.params || {}).includes(inviteSecret)
+    )).toBe(false);
+    await page.screenshot({path: testInfo.outputPath('hosted-invite-add-account-consent.png')});
+
+    const targetPagePromise = page.context().waitForEvent('page', {timeout: 30_000});
+    await addAccountDialog.getByRole('button', {name: 'Add account', exact: true}).click();
+    const target = await targetPagePromise;
+    await expect.poll(() => guestFlow.backendTraffic.length).toBeGreaterThan(trafficBeforeInvite);
+    await expect.poll(() => target.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
+    await expect.poll(() => new URL(target.url()).searchParams.get('account')).toBe('2');
+    await expect(target.getByRole('dialog', {name: 'Open link on another server'})).toHaveCount(0);
+    await expect(target.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
+
+    const auth = target.locator('#auth-pages');
+    await expect(auth.getByRole('textbox', {name: 'Invite link or code'})).toBeVisible({timeout: 90_000});
+    const inviteInput = auth.getByRole('textbox', {name: 'Invite link or code'});
+    expect(await inviteInput.inputValue() === inviteSecret).toBe(true);
+    expect(await target.evaluate(() => location.hash)).toBe('');
+    const targetStorage = await target.evaluate(() => ({
+      local: JSON.stringify(Object.entries(localStorage)),
+      session: JSON.stringify(Object.entries(sessionStorage))
+    }));
+    expect(targetStorage.local.includes(inviteSecret)).toBe(false);
+    expect(targetStorage.session.includes(inviteSecret)).toBe(false);
+    await target.screenshot({
+      path: testInfo.outputPath('hosted-invite-reserved-account-registration.png'),
+      mask: [inviteInput]
+    });
+
+    await auth.getByRole('textbox', {name: 'Username'}).fill(handle);
+    await auth.getByRole('textbox', {name: 'Display name'}).fill('Hosted Account');
+    await auth.getByRole('textbox', {name: 'Password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Create account'}).click();
+    await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
+
+    const accountAuthCalls = await target.evaluate(() => (window as any).__hostedInviteAuthCalls as Array<{
+      method: string,
+      params?: Record<string, unknown>
+    }>);
+    const inviteAuthCalls = accountAuthCalls.filter(({params}) => JSON.stringify(params || {}).includes(inviteSecret));
+    expect(inviteAuthCalls.map(({method}) => method)).toEqual(['auth.signIn']);
+    expect(inviteAuthCalls[0].params?.phone_code === inviteSecret).toBe(true);
+    const sourceCallsAfterSignup = await page.evaluate(() => (window as any).__hostedInviteAuthCalls || []);
+    expect(sourceCallsAfterSignup.some((call: {params?: Record<string, unknown>}) =>
+      JSON.stringify(call.params || {}).includes(inviteSecret)
+    )).toBe(false);
+    const secretCallsAcrossTabs = await Promise.all(page.context().pages().map(async(authPage) => ({
+      host: await authPage.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || ''),
+      calls: await authPage.evaluate(() => (window as any).__hostedInviteAuthCalls || [])
+    })));
+    expect(secretCallsAcrossTabs.flatMap(({host, calls}) => calls
+    .filter((call: {params?: Record<string, unknown>}) => JSON.stringify(call.params || {}).includes(inviteSecret))
+    .map((call: {method: string}) => ({host, method: call.method})))).toEqual([
+      {host: SERVER_HOST, method: 'auth.signIn'}
+    ]);
+    expect(guestFlow.backendTraffic.slice(trafficBeforeInvite).every(({host}) => host === SERVER_HOST)).toBe(true);
+    expect(browserRequests.some((request) => request.includes(inviteSecret))).toBe(false);
+    await target.screenshot({path: testInfo.outputPath('hosted-invite-reserved-account-signed-in.png')});
   } finally {
     try {
       await page.close();

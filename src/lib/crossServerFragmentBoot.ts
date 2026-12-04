@@ -10,7 +10,7 @@ export type CrossServerBootPanel = {
   addError: (card: HTMLElement, message: string) => void
 };
 
-type RouteContext = {targetWindow: Window, used: boolean, invite: boolean};
+type RouteContext = {targetWindow: Window, used: boolean, invite: boolean, generation: number};
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
 export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
@@ -22,11 +22,17 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       // The navigation controller lives in the app chunk, which registers this reset once it has loaded.
       (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
     }
-    if(fragment.startsWith('#~Z')) (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(fragment);
+    if(fragment.startsWith('#~Z')) {
+      (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(fragment);
+      (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(fragment);
+    }
   }
+
+  let confirmationGeneration = 0;
 
   function confirm(host: string, signal: AbortSignal, isCurrent: () => boolean, link: FragmentLink) {
     return new Promise<{confirmed: boolean, context?: RouteContext, dispose: () => void}>((resolve) => {
+      const generation = ++confirmationGeneration;
       let settled = false;
       let context: RouteContext | undefined;
       const {shell, card} = showPanel(
@@ -42,7 +48,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         if(settled) return;
         settled = true;
         signal.removeEventListener('abort', onAbort);
-        if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5};
+        if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5, generation};
         shell.remove();
         resolve({
           confirmed,
@@ -110,6 +116,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           } catch(error) {
             console.error('could not close the failed invite tab', error);
           }
+          if(context.generation !== confirmationGeneration) return;
           const {card} = showPanel('Could not open this server');
           addError(card, identityRejected ?
             'The server identity changed. The invite was discarded for your safety.' :

@@ -56,6 +56,23 @@ export function restorePrivateUsernameV1InviteFragment(fragment: string, afterRe
   return true;
 }
 
+export function clearPrivateUsernameV1InviteFragment(fragment: string) {
+  if(v1InviteFragment !== fragment) return false;
+  v1InviteFragment = undefined;
+  if(!inviteSecretFromFragment && !getCapturedPrivateUsernameInvite()) {
+    let hasStoredSecret = false;
+    try {
+      hasStoredSecret = !!window.sessionStorage.getItem(INVITE_SECRET_SESSION_KEY);
+    } catch{}
+    if(!hasStoredSecret) delete (window as any).__teagramPrivateUsernameInvitePending;
+  }
+  return true;
+}
+
+if(typeof window !== 'undefined') {
+  (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__ = clearPrivateUsernameV1InviteFragment;
+}
+
 export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: string) => void) {
   v1InviteFragmentListeners.add(listener);
   return () => v1InviteFragmentListeners.delete(listener);

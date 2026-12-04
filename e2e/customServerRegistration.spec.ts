@@ -152,8 +152,8 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
 
   if(seedPriorAccount) await seedPriorAccountUserId(page, 8282);
   const accountQuery = accountNumber === 1 ? '' : `account=${accountNumber}&`;
-  await page.goto(`${appOriginString}/?${accountQuery}noWorker=1&noServiceWorker=1${startupFragment || ''}`, {waitUntil: 'domcontentloaded'});
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.goto(`${appOriginString}/?${accountQuery}noWorker=1&noServiceWorker=1${startupFragment || ''}`, {waitUntil: 'domcontentloaded'});
   if(startupFragment) return {
     pageErrors,
     getDiscovery: () => discovery,
@@ -423,6 +423,46 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   expect(targetStorage.session).not.toContain(INVITE_SECRET);
   expect(pageErrors).toEqual([]);
   expect(targetErrors).toEqual([]);
+});
+
+test('shows a retryable transfer error for a hosted invite handoff failure', async({page}, testInfo) => {
+  test.setTimeout(120_000);
+  const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
+  const {pageErrors} = await setupCustomRegistrationPage(page, testInfo, 1, false, fragment);
+  const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
+  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+  expect(await page.evaluate(() => location.hash)).toBe('');
+
+  await page.evaluate(() => {
+    const nativeSetTimeout = window.setTimeout.bind(window);
+    window.setTimeout = ((callback: TimerHandler, delay?: number, ...args: any[]) =>
+      nativeSetTimeout(callback, delay && delay >= 300_000 ? 10 : delay, ...args)) as typeof window.setTimeout;
+    const storage = new Map<string, string>();
+    const target = {
+      name: '',
+      closed: false,
+      location: {
+        href: 'about:blank',
+        replace(url: string) { this.href = url; }
+      },
+      sessionStorage: {
+        clear() { storage.clear(); },
+        setItem(key: string, value: string) { storage.set(key, value); },
+        getItem(key: string) { return storage.get(key) || null; }
+      },
+      close() { this.closed = true; }
+    };
+    (window as any).__fakeHostedInviteTarget = target;
+    window.open = (() => target as any) as typeof window.open;
+  });
+
+  await sourceConfirmation.getByRole('button', {name: 'Confirm and open', exact: true}).click();
+  const failure = page.getByRole('dialog', {name: 'Could not open this server'});
+  await expect(failure.getByText('The invite could not be transferred. It is still available; try again.')).toBeVisible();
+  await expect(failure.getByRole('button', {name: 'Try again', exact: true})).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__fakeHostedInviteTarget.closed)).toBe(true);
+  await page.screenshot({path: testInfo.outputPath('hosted-invite-transfer-error.png')});
+  expect(pageErrors).toEqual([]);
 });
 
 test('keeps a new account signed in on a pinned server when the server reuses a stale account ID', async({page}, testInfo) => {

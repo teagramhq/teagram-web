@@ -121,6 +121,11 @@ export async function rejectPendingPrivateUsernameInviteHandoff(reason?: 'server
   }
 }
 
+export function hasDeferredPrivateUsernameInviteAccountHandoff() {
+  return privateInviteHandoffPending && !crossServerProfilePending &&
+    new URLSearchParams(location.search).has('account');
+}
+
 export function clearCapturedPrivateUsernameInvite(fragment: string) {
   if(capturedInviteFragment !== fragment) return false;
   capturedInviteFragment = undefined;
@@ -132,7 +137,8 @@ runtime.__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__ = clearCapturedPrivat
 runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = (reason?: 'server-identity-mismatch') =>
   rejectPendingPrivateUsernameInviteHandoff(reason);
 
-export const privateInviteHandoff = privateInviteHandoffPending && !crossServerProfilePending ?
+export const privateInviteHandoff = privateInviteHandoffPending && !crossServerProfilePending &&
+  !new URLSearchParams(location.search).has('account') ?
   startPrivateUsernameInviteHandoff() : Promise.resolve(false);
 
 if(hasInviteFragment || hasStoredInviteSecret || privateInviteHandoffPending) {
