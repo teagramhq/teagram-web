@@ -66,9 +66,6 @@ export function usePasscodeActions() {
       throw error;
     }
 
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', true);
-
     await disableCacheStorages();
     await clearCacheStorages();
 
@@ -79,6 +76,8 @@ export function usePasscodeActions() {
     await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
 
+    const [, setAppSettings] = useAppSettings();
+    await setAppSettings('passcode', 'enabled', true);
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
 
@@ -123,9 +122,18 @@ export function usePasscodeActions() {
 
     await enableCacheStorages();
 
-    await commonStateStorage.delete('passcode');
-    await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
-    unblockSnapshotReads(snapshotGuard);
+    try {
+      await commonStateStorage.delete('passcode');
+
+      // Reverse the legacy-storage strip performed when enabling the passcode.
+      await AccountController.updateStorageForLegacy(await AccountController.get(1));
+    } finally {
+      try {
+        await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
+      } finally {
+        unblockSnapshotReads(snapshotGuard);
+      }
+    }
   }
 
   /**

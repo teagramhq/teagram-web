@@ -5,7 +5,6 @@ import {getMiddleware} from '@helpers/middleware';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import ChatInput from '@components/chat/input';
 import {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
-import PopupPremium from '@components/popups/premium';
 import generateTitleIcons from '@components/generateTitleIcons';
 import rootScope from '@lib/rootScope';
 
@@ -64,7 +63,7 @@ vi.mock('@components/sidebarRight', () => ({default: {}}));
 vi.mock('@components/emoticonsDropdown', () => ({default: {}, EmoticonsDropdown: class {}}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: vi.fn()}));
 vi.mock('@components/popups', () => ({default: mocks.PopupElementMock}));
-vi.mock('@components/popups/premium', () => ({default: {show: mocks.premiumShow}}));
+vi.mock('@components/popups/premium', () => ({default: mocks.premiumShow}));
 vi.mock('@components/popups/starGiftInfo', () => ({default: vi.fn()}));
 vi.mock('@components/popups/stickers', () => ({default: vi.fn()}));
 vi.mock('@components/sidebarLeft/emojiStatusPicker', () => {
@@ -275,7 +274,7 @@ describe('custom emoji access without Premium', () => {
     statusIcon.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
     statusIcon.click();
 
-    expect(PopupPremium.show).not.toHaveBeenCalled();
+    expect(mocks.premiumShow).not.toHaveBeenCalled();
   });
 
   it('reports a failed emoji status picker chunk from a clickable title status', async() => {

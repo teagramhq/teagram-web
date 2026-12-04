@@ -202,7 +202,62 @@ const constructors = {};
 /** @type {{[predicate: string]: string}} */
 const constructorsTypes = {};
 
-mtproto.constructors.forEach((constructor) => {
+const unwrapFlagType = (type) => type.includes('?') ? type.slice(type.indexOf('?') + 1) : type;
+const unionTypes = (first, second) => {
+  if(first === second) return first;
+
+  const firstVector = /^Vector<(.*)>$/.exec(first);
+  const secondVector = /^Vector<(.*)>$/.exec(second);
+  if(firstVector && secondVector) {
+    const itemTypes = [...new Set([firstVector[1], secondVector[1]])].join(' | ');
+    return `Vector<${itemTypes}>`;
+  }
+
+  return [...new Set([first, second])].join(' | ');
+};
+const mergeParams = (first, second) => {
+  const secondNames = new Set(second.map(({name}) => name));
+  const merged = new Map(first.map((param) => [param.name, {
+    ...param,
+    type: !secondNames.has(param.name) && param.name !== 'flags' && param.name !== 'flags2' && !param.type.includes('?') ?
+      `flags.-1?${unwrapFlagType(param.type)}` :
+      param.type
+  }]));
+  second.forEach((param) => {
+    const existing = merged.get(param.name);
+    if(!existing) {
+      const baseType = unwrapFlagType(param.type);
+      merged.set(param.name, {
+        name: param.name,
+        type: param.type.includes('?') ? param.type : `flags.-1?${baseType}`
+      });
+      return;
+    }
+
+    if(existing.type === param.type) return;
+
+    const baseType = unionTypes(unwrapFlagType(existing.type), unwrapFlagType(param.type));
+    const isOptional = existing.type.includes('?') || param.type.includes('?');
+    existing.type = isOptional ? `flags.-1?${baseType}` : baseType;
+  });
+  return [...merged.values()];
+};
+const mergeDefinitions = (definitions, key) => {
+  const merged = new Map();
+  definitions.forEach((definition) => {
+    const existing = merged.get(definition[key]);
+    if(!existing) {
+      merged.set(definition[key], {...definition, params: [...definition.params]});
+      return;
+    }
+
+    existing.params = mergeParams(existing.params, definition.params);
+    if(existing.type !== definition.type) existing.type = unionTypes(existing.type, definition.type);
+  });
+  return [...merged.values()];
+};
+
+mergeDefinitions(mtproto.constructors, 'predicate').forEach((constructor) => {
   const {type, predicate, params} = constructor;
   const excludedParams = new Set(typeExcludes.constructorParams[predicate] || []);
   const typeParams = excludedParams.size ? params.filter(({name}) => !excludedParams.has(name)) : params;
@@ -270,7 +325,7 @@ const methodsMap = {};
 // const overrideMethodTypes = {
 //   long: 'string | number'
 // };
-mtproto.methods.forEach((_method) => {
+mergeDefinitions(mtproto.methods, 'method').forEach((_method) => {
   const {method, type, params} = _method;
 
   const camelizedMethod = camelizeName(method, true, true);
@@ -299,4 +354,4 @@ out += `}${NEW_LINE}${NEW_LINE}`;
 const path = process.argv[2];
 const writePathTo = (path || __dirname + '/out/') + 'layer.d.ts';
 console.log('Writing layer to:', writePathTo);
-require('fs').writeFileSync(writePathTo, out);
+require('fs').writeFileSync(writePathTo, out.trimEnd() + NEW_LINE);

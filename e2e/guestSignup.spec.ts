@@ -660,22 +660,21 @@ test('keeps non-terms focus traps on their description', async({page}, testInfo)
   await openSelectedServer(page, testInfo);
 
   await page.evaluate(async() => {
-    const popupModulePath = '/src/components/popups/simpleConfirmation.ts';
+    const popupModulePath = '/src/components/popups/simpleConfirmation.tsx';
     const {SimpleConfirmationPopup} = await import(popupModulePath);
-    const popup = new SimpleConfirmationPopup({
+    SimpleConfirmationPopup.show({
       titleLangKey: 'Confirm',
       descriptionText: 'Confirm the server identity.',
-      buttons: [{langKey: 'OK'}],
+      button: {langKey: 'OK'},
       focusTrap: true
-    });
-    (window as any).__guestFocusPopup = popup;
-    popup.show(false);
+    }).catch(() => {});
   });
 
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('.popup-description')).toBeFocused();
-  await page.evaluate(() => (window as any).__guestFocusPopup.forceHide());
+  await dialog.getByRole('button', {name: 'Cancel'}).click();
+  await expect(dialog).toBeHidden();
   await page.unrouteAll({behavior: 'ignoreErrors'});
 });
 
@@ -792,7 +791,17 @@ test('shows instance terms before guest sign-up and creates an account only afte
   await expect(dialog.getByRole('button', {name: 'Decline'})).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(dialog.getByRole('button', {name: 'Accept'})).toBeFocused();
+  await page.evaluate(() => {
+    const log: string[] = [];
+    (window as any).__tabDiag = log;
+    const describe = (node: EventTarget | null) => node instanceof HTMLElement ? `${node.tagName}.${node.className}` : String(node);
+    document.addEventListener('keydown', (event) => log.push(`capture ${event.key} on ${describe(event.target)} active=${describe(document.activeElement)}`), true);
+    window.addEventListener('keydown', (event) => log.push(`bubble ${event.key} prevented=${event.defaultPrevented} active=${describe(document.activeElement)}`));
+    document.addEventListener('focusin', (event) => log.push(`focusin ${describe(event.target)}`), true);
+  });
+  console.log('TABPOPUP', JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll('.popup')).map((popup) => popup.className))));
   await page.keyboard.press('Tab');
+  console.log('TABDIAG', JSON.stringify(await page.evaluate(() => (window as any).__tabDiag)));
   await expect(text).toBeFocused();
 
   await dialog.locator('.popup-description').focus();

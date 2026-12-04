@@ -38,6 +38,15 @@ export interface LocalStorageProxyDeleteTask extends WorkerTaskTemplate {
 
 const THROTTLE_TIME = 16;
 
+export class AppStorageMigrationError extends Error {
+  constructor(dbName: string, storeName: string, cause: unknown) {
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    super(`Could not migrate passcode storage ${dbName}/${storeName}${detail}`);
+    this.name = 'AppStorageMigrationError';
+    (this as any).cause = cause;
+  }
+}
+
 /* Storage extends {[name: string]: any} *//* Storage extends Record<string, any> */
 export default class AppStorage<
   Storage extends Record<string, any>,
@@ -46,6 +55,7 @@ export default class AppStorage<
   private static STORAGES: AppStorage<any, Database<any>>[] = [];
 
   private storage: StorageLayer;
+  private storagePromise: Promise<StorageLayer>;
 
   // private cache: Partial<{[key: string]: Storage[typeof key]}> = {};
   private cache: Partial<Storage>;
@@ -100,20 +110,56 @@ export default class AppStorage<
   }
 
 
-  private async getStorage(): Promise<StorageLayer> {
-    if(this.storage) return this.storage;
+  private getPlainStorage() {
+    return new IDBStorage(this.db, this.storeName);
+  }
 
+  private getEncryptedStorage() {
+    return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
+  }
+
+  private getStorage(): Promise<StorageLayer> {
+    if(this.storage) return Promise.resolve(this.storage);
+
+    return this.storagePromise ??= this.createStorage()
+    .then((storage) => this.storage ??= storage)
+    .finally(() => this.storagePromise = undefined); // * a failed open must not be cached, the next call retries
+  }
+
+  private async createStorage(): Promise<StorageLayer> {
     const isEncryptable = this.isEncryptable ?
       await DeferredIsUsingPasscode.isUsingPasscode() :
       false;
 
-    const storage = this.storage = isEncryptable ?
-      EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName) :
-      new IDBStorage(this.db, this.storeName);
+    if(!isEncryptable) {
+      return this.getPlainStorage();
+    }
 
-    if(storage instanceof EncryptedStorageLayer) storage.loadEncrypted();
+    const storage = this.getEncryptedStorage();
+    try {
+      await storage.ensureLoaded();
+      await this.encryptLeftovers(storage);
+    } catch(error) {
+      throw new AppStorageMigrationError(this.db.name, this.storeName, error);
+    }
 
     return storage;
+  }
+
+  /**
+   * A store that was never opened while the passcode was being enabled had nothing to migrate back then
+   * (see `toggleEncrypted`), so its data was left lying in the unencrypted store - fold it in on the first open
+   */
+  private async encryptLeftovers(encryptedStorage: EncryptedStorageLayer<T>) {
+    const plainStorage = this.getPlainStorage();
+
+    const entries = await plainStorage.getAllEntries();
+    if(!entries.length) return;
+
+    this.log.warn('found unencrypted entries, encrypting them', entries.length);
+
+    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
+    await plainStorage.clear();
   }
 
   private _save = async() => {
@@ -151,7 +197,7 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
         } else {
@@ -195,7 +241,7 @@ export default class AppStorage<
         }
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           deferred.reject(e);
         }
       }
@@ -215,15 +261,16 @@ export default class AppStorage<
       const apiError = error as ApiError;
       const ignoreErrors: Set<ErrorType> = new Set(['NO_ENTRY_FOUND', 'STORAGE_OFFLINE']);
       const hasSensitiveKey = keys.some((key) => this.sensitiveKeys.has(key));
-      if(hasSensitiveKey || !ignoreErrors.has(apiError?.type)) {
-        if(!hasSensitiveKey) this.useStorage = false;
+      const isMigrationError = error instanceof AppStorageMigrationError;
+      if(hasSensitiveKey || isMigrationError || !ignoreErrors.has(apiError?.type)) {
+        if(!hasSensitiveKey && !isMigrationError) this.useStorage = false;
         this.log.error(hasSensitiveKey ? 'get error for sensitive storage values' : 'get error', error, keys, this.storeName);
       }
 
       for(const key of keys) {
         const deferred = this.getPromises.get(key);
         if(deferred) {
-          if(this.sensitiveKeys.has(key)) deferred.reject(error);
+          if(this.sensitiveKeys.has(key) || isMigrationError) deferred.reject(error);
           else deferred.resolve(undefined);
           this.getPromises.delete(key);
         }
@@ -422,20 +469,14 @@ export default class AppStorage<
       }
     }
 
-    try
-    {
-      const currentStorage = await this.getStorage();
-      await currentStorage.clear();
-
-      if(currentStorage instanceof EncryptedStorageLayer) {
-        const otherStorage = new IDBStorage(this.db, this.storeName);
-        await otherStorage.clear();
-      } else if(this.isEncryptable) {
-        const otherStorage = EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
-        await otherStorage.clear();
-      }
-    }
-    catch(error) {
+    // * both stores are wiped directly, without opening the storage: opening the encrypted one waits for
+    // * the passcode key, and clearing has to work while locked (logging out from the lock screen)
+    try {
+      await Promise.all([
+        this.getPlainStorage().clear(),
+        this.isEncryptable && this.getEncryptedStorage().clear()
+      ]);
+    } catch(error) {
       this.log.error('clear error', error, this.storeName);
       throw error;
     }
@@ -497,28 +538,52 @@ export default class AppStorage<
     }
   }
 
+  /**
+   * The direction is taken from the argument, never from `this.storage`: the store might not have been
+   * opened yet, and by the time this runs `getStorage` would already answer with the layer the new flag
+   * dictates, so the data would be read from the empty destination and left in the source
+   */
   private async toggleEncrypted(shouldEncrypt: boolean) {
     if(!this.isEncryptable) return;
 
-    const isEncrypted = this.storage instanceof EncryptedStorageLayer;
-    if(shouldEncrypt === isEncrypted) return;
-
-    const entries = await this.getAllEntries();
-
-    await this.storage.clear();
+    const encryptedStorage = this.getEncryptedStorage();
+    const plainStorage = this.getPlainStorage();
 
     if(shouldEncrypt) {
-      const storage = this.storage = EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
-      const data = Object.fromEntries(entries);
+      this.storage = undefined;
+      this.storagePromise = undefined;
 
-      await storage.loadDecrypted(data);
+      const entries = await plainStorage.getAllEntries();
+
+      await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
+      if(entries.length) await plainStorage.clear();
+
+      this.storage = encryptedStorage;
     } else {
-      const storage = this.storage = new IDBStorage(this.db, this.storeName);
-      const keys = entries.map(entry => entry[0] as string);
-      const values = entries.map(entry => entry[1]);
+      await encryptedStorage.ensureLoaded();
+      const entries = await encryptedStorage.getAllEntries();
 
-      await storage.save(keys, values);
+      if(entries.length) {
+        await plainStorage.save(entries.map((entry) => entry[0] as string), entries.map((entry) => entry[1]));
+      }
+
+      await encryptedStorage.clear();
+
+      this.storage = plainStorage;
     }
+
+    this.storagePromise = undefined;
+  }
+
+  /**
+   * Has to be awaited BEFORE the encryption key is replaced, otherwise a store nobody has opened yet
+   * would stay encrypted with the old key and become unreadable
+   */
+  private async loadEncrypted() {
+    if(!this.isEncryptable) return;
+    if(!(await DeferredIsUsingPasscode.isUsingPasscode())) return;
+
+    await this.getStorage();
   }
 
   private async reEncrypt() {
@@ -534,6 +599,10 @@ export default class AppStorage<
         this.STORAGES.map((storage) => storage.toggleEncrypted(shouldEncrypt))
       );
     });
+  }
+
+  public static async loadEncryptedForAll() {
+    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted()));
   }
 
   public static async reEncryptEncrypted() {
