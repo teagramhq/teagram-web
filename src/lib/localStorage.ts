@@ -225,13 +225,11 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   }
 
   private async getEncryptedStorage() {
-    if(this.encryptedStorage) return this.encryptedStorage;
-
-    this.encryptedStorage = EncryptedStorageLayer.getInstance(
+    this.encryptedStorage ??= EncryptedStorageLayer.getInstance(
       LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
     );
 
-    this.encryptedStorage.loadEncrypted();
+    await this.encryptedStorage.ensureLoaded();
 
     return this.encryptedStorage;
   }
@@ -362,7 +360,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     this.encryptedStorage = EncryptedStorageLayer.getInstance(
       LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
     );
-    await this.encryptedStorage.loadDecrypted(data);
+    await this.encryptedStorage.mergeDecrypted(data);
 
     // Let window clients have the values in cache while we delete them, they might not have the values yet tho
     await Promise.all(filteredEntries.map(([key]) => this.localStorageProxy('set', key, /* onlyLocal = */true)));

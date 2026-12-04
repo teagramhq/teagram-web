@@ -18,11 +18,12 @@
  */
 
 import {MOUNT_CLASS_TO} from '@config/debug';
+import {scopeServerStorageKey} from '@config/serverContext';
 import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 import memoryReport, {MemoryMetrics} from './memoryReport';
 
-const CONFIG_KEY = 'memory_watch';
-const LOG_KEY = 'memory_watch_log';
+const CONFIG_KEY = scopeServerStorageKey('memory_watch');
+const LOG_KEY = scopeServerStorageKey('memory_watch_log');
 const DEFAULT_INTERVAL_MINUTES = 15;
 // * The app keeps its own state in localStorage, so a diagnostic must not be the reason a write of
 // * that state fails. Trimming by SIZE rather than by sample count is what bounds it: the oldest

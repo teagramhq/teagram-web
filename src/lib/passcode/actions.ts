@@ -66,9 +66,6 @@ export function usePasscodeActions() {
       throw error;
     }
 
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', true);
-
     await disableCacheStorages();
     await clearCacheStorages();
 
@@ -79,6 +76,8 @@ export function usePasscodeActions() {
     await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
 
+    const [, setAppSettings] = useAppSettings();
+    await setAppSettings('passcode', 'enabled', true);
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
 

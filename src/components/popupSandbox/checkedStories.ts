@@ -7,9 +7,10 @@
  */
 
 import {createSignal} from 'solid-js';
+import {scopeServerStorageKey} from '@config/serverContext';
 
-const STORAGE_KEY = 'popup-sandbox-checked';
-const FILTER_STORAGE_KEY = 'popup-sandbox-checked-filter';
+const STORAGE_KEY = scopeServerStorageKey('popup-sandbox-checked');
+const FILTER_STORAGE_KEY = scopeServerStorageKey('popup-sandbox-checked-filter');
 
 function read(): string[] {
   try {

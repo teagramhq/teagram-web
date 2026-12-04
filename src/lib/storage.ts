@@ -38,6 +38,15 @@ export interface LocalStorageProxyDeleteTask extends WorkerTaskTemplate {
 
 const THROTTLE_TIME = 16;
 
+export class AppStorageMigrationError extends Error {
+  constructor(dbName: string, storeName: string, cause: unknown) {
+    const detail = cause instanceof Error ? `: ${cause.message}` : '';
+    super(`Could not migrate passcode storage ${dbName}/${storeName}${detail}`);
+    this.name = 'AppStorageMigrationError';
+    (this as any).cause = cause;
+  }
+}
+
 /* Storage extends {[name: string]: any} *//* Storage extends Record<string, any> */
 export default class AppStorage<
   Storage extends Record<string, any>,
@@ -127,8 +136,12 @@ export default class AppStorage<
     }
 
     const storage = this.getEncryptedStorage();
-    await storage.ensureLoaded();
-    await this.encryptLeftovers(storage);
+    try {
+      await storage.ensureLoaded();
+      await this.encryptLeftovers(storage);
+    } catch(error) {
+      throw new AppStorageMigrationError(this.db.name, this.storeName, error);
+    }
 
     return storage;
   }
@@ -140,18 +153,13 @@ export default class AppStorage<
   private async encryptLeftovers(encryptedStorage: EncryptedStorageLayer<T>) {
     const plainStorage = this.getPlainStorage();
 
-    // * best effort: the store has to open whatever happens here, the leftovers get another try next time
-    try {
-      const entries = await plainStorage.getAllEntries();
-      if(!entries.length) return;
+    const entries = await plainStorage.getAllEntries();
+    if(!entries.length) return;
 
-      this.log.warn('found unencrypted entries, encrypting them', entries.length);
+    this.log.warn('found unencrypted entries, encrypting them', entries.length);
 
-      await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
-      await plainStorage.clear();
-    } catch(err) {
-      this.log.error('encrypt leftovers error', err);
-    }
+    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
+    await plainStorage.clear();
   }
 
   private _save = async() => {
@@ -189,7 +197,7 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
         } else {
@@ -233,7 +241,7 @@ export default class AppStorage<
         }
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           deferred.reject(e);
         }
       }
@@ -253,15 +261,16 @@ export default class AppStorage<
       const apiError = error as ApiError;
       const ignoreErrors: Set<ErrorType> = new Set(['NO_ENTRY_FOUND', 'STORAGE_OFFLINE']);
       const hasSensitiveKey = keys.some((key) => this.sensitiveKeys.has(key));
-      if(hasSensitiveKey || !ignoreErrors.has(apiError?.type)) {
-        if(!hasSensitiveKey) this.useStorage = false;
+      const isMigrationError = error instanceof AppStorageMigrationError;
+      if(hasSensitiveKey || isMigrationError || !ignoreErrors.has(apiError?.type)) {
+        if(!hasSensitiveKey && !isMigrationError) this.useStorage = false;
         this.log.error(hasSensitiveKey ? 'get error for sensitive storage values' : 'get error', error, keys, this.storeName);
       }
 
       for(const key of keys) {
         const deferred = this.getPromises.get(key);
         if(deferred) {
-          if(this.sensitiveKeys.has(key)) deferred.reject(error);
+          if(this.sensitiveKeys.has(key) || isMigrationError) deferred.reject(error);
           else deferred.resolve(undefined);
           this.getPromises.delete(key);
         }
@@ -541,14 +550,13 @@ export default class AppStorage<
     const plainStorage = this.getPlainStorage();
 
     if(shouldEncrypt) {
-      // * an unreadable store is left alone rather than wiped, `encryptLeftovers` picks it up on the next open
-      const entries = await plainStorage.getAllEntries().catch((err) => {
-        this.log.error('toggle encrypted read error', err);
-        return undefined as IDBStorage.Entries;
-      });
+      this.storage = undefined;
+      this.storagePromise = undefined;
 
-      await encryptedStorage.mergeDecrypted(Object.fromEntries(entries || []));
-      if(entries) await plainStorage.clear();
+      const entries = await plainStorage.getAllEntries();
+
+      await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
+      if(entries.length) await plainStorage.clear();
 
       this.storage = encryptedStorage;
     } else {
@@ -594,11 +602,7 @@ export default class AppStorage<
   }
 
   public static async loadEncryptedForAll() {
-    await Promise.all(
-      this.STORAGES.map((storage) => storage.loadEncrypted().catch((err) => {
-        storage.log.error('load encrypted error', err);
-      }))
-    );
+    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted()));
   }
 
   public static async reEncryptEncrypted() {

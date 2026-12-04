@@ -267,7 +267,6 @@ port.addMultipleEventsListeners({
 
   toggleUsingPasscode: async(payload, source) => {
     if(payload.isUsingPasscode) await disableChatPageSnapshots();
-    DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
     // * when disabling, the old key stays until everything is decrypted - a store nobody has opened
     // * yet still has to be read with it
     if(payload.isUsingPasscode) {
@@ -284,6 +283,8 @@ port.addMultipleEventsListeners({
     if(!payload.isUsingPasscode) {
       EncryptionKeyStore.save(null);
     }
+
+    DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
 
     pushSingleManager.registerAgain();
 

@@ -48,6 +48,8 @@ const commonStateStorage = new CommonStateStorage();
 
 commonStateStorage.get('settings', false).then((settings) => {
   DeferredIsUsingPasscode.resolveDeferred(settings?.passcode?.enabled || false);
+}).catch((error) => {
+  console.error('failed to load passcode state; storage access remains blocked', error);
 });
 
 MOUNT_CLASS_TO.commonStateStorage = commonStateStorage;

@@ -44,7 +44,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private log: Logger;
 
-  private loadingDataPromise: Promise<unknown>;
+  private loadingDataPromise: Promise<StoredData>;
   private saveQueue: Promise<void> = Promise.resolve();
 
   private constructor(private db: T, private encryptedStoreName: T['stores'][number]['encryptedName']) {
@@ -99,20 +99,29 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return JSON.parse(decoded);
   }
 
-  public loadEncrypted() {
-    (async() => {
-      this.loadingDataPromise = this.loadFromIDB();
-      await this.loadingDataPromise;
-      this.loadingDataPromise = undefined;
-    })();
+  public loadEncrypted(): Promise<StoredData> {
+    if(this.data !== undefined) return Promise.resolve(this.data);
+    if(this.loadingDataPromise) return this.loadingDataPromise;
+
+    const loadingDataPromise = this.loadFromIDB();
+    this.loadingDataPromise = loadingDataPromise;
+    loadingDataPromise.then(
+      () => {
+        if(this.loadingDataPromise === loadingDataPromise) this.loadingDataPromise = undefined;
+      },
+      () => {
+        if(this.loadingDataPromise === loadingDataPromise) this.loadingDataPromise = undefined;
+      }
+    );
+
+    return loadingDataPromise;
   }
 
   /**
    * Unlike `loadEncrypted`, will not re-read the store when the data is already in memory
    */
   public async ensureLoaded() {
-    if(!this.data && !this.loadingDataPromise) this.loadEncrypted();
-    await this.waitToLoad();
+    await this.loadEncrypted();
   }
 
   public async loadDecrypted(data: StoredData) {
@@ -204,13 +213,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private async loadFromIDB() {
-    try {
-      this.data = await this.readFromIDB();
-    } catch(error) {
-      if(error) this.log(error);
-      this.data = {};
-    }
-
+    this.data = await this.readFromIDB();
     return this.data;
   }
 
