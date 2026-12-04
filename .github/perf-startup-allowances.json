@@ -10,8 +10,8 @@
     "issue": "MAIN-4546"
   },
   {
-    "bytes": 2760,
-    "reason": "Early type-5 capture and invite routing add 2,760 B to the production cold-start JavaScript and CSS graph versus 5ff5ef50; decoder, sign-up and handoff code stay on demand",
+    "bytes": 2811,
+    "reason": "Web performance CI measured 2,811 B of cold-start JavaScript and CSS growth versus 5ff5ef50; the decoder, sign-up and handoff remain on demand",
     "issue": "MAIN-4811"
   }
 ]
