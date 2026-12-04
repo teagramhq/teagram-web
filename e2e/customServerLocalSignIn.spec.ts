@@ -2523,7 +2523,7 @@ test('opens a hosted invite only after consent and signs up on its named server'
 
     await auth.getByRole('textbox', {name: 'Username'}).fill(handle);
     await auth.getByRole('textbox', {name: 'Display name'}).fill('Hosted Invite');
-    await auth.getByRole('textbox', {name: 'Password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('textbox', {name: 'Password', exact: true}).fill(SERVER_PASSWORD);
     await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
     await auth.getByRole('button', {name: 'Create account'}).click();
     await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
@@ -2588,6 +2588,9 @@ test('adds a hosted invite account in the reserved slot on its manually selected
 
     await guestFlow.signInUser(page, SERVER_HOST);
     await expect.poll(() => page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
+    await expect.poll(() => page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''))).toMatch(/^custom-/);
+    await expect.poll(() => page.evaluate(() => Boolean((window as any).rootScope?.myId))).toBe(true);
+    await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
     const trafficBeforeInvite = guestFlow.backendTraffic.length;
     await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
     const addAccountDialog = page.getByRole('dialog', {name: 'New account'});
@@ -2626,7 +2629,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
 
     await auth.getByRole('textbox', {name: 'Username'}).fill(handle);
     await auth.getByRole('textbox', {name: 'Display name'}).fill('Hosted Account');
-    await auth.getByRole('textbox', {name: 'Password'}).fill(SERVER_PASSWORD);
+    await auth.getByRole('textbox', {name: 'Password', exact: true}).fill(SERVER_PASSWORD);
     await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
     await auth.getByRole('button', {name: 'Create account'}).click();
     await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
