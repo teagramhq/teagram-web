@@ -1112,6 +1112,59 @@ describe('private username sign-in card', () => {
     }
   });
 
+  it('uses invite registration for a v1 link when the default server also allows open registration', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const user = {_ : 'user', id: 46};
+    let resolveAppConfig!: (config: {registration_mode: 'open'}) => void;
+    let resolveFragmentLinks!: (links: {decodeV1InviteSecret: typeof mocks.decodeV1InviteSecret}) => void;
+    history.replaceState(history.state, '', `/?debug=1${encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    })}`);
+    captureV1InviteSecret();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    mocks.getAppConfig.mockReturnValue(new Promise((resolve) => { resolveAppConfig = resolve; }));
+    mocks.loadFragmentLinks.mockReturnValue(new Promise((resolve) => { resolveFragmentLinks = resolve; }));
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_ : 'auth.authorizationSignUpRequired', terms_of_service: {}})
+    .mockResolvedValueOnce({_ : 'auth.authorization', user});
+
+    mount();
+    await flushAuthFlow();
+    expect(document.querySelector('input[aria-label="Invite link or code"]')).toBeNull();
+    expect(document.querySelector('input[aria-label="Display name"]')).toBeNull();
+    resolveAppConfig({registration_mode: 'open'});
+    await flushAuthFlow();
+    expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(false);
+    resolveFragmentLinks({decodeV1InviteSecret: mocks.decodeV1InviteSecret});
+
+    const inviteInput = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+      expect(input?.value).toBe(secret);
+      return input;
+    });
+    expect(inviteInput?.value).toBe(secret);
+    expect(document.querySelector('input[aria-label="Display name"]')).not.toBeNull();
+    expect(location.hash).toBe('');
+
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'New Invite User');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.setUser).toHaveBeenCalledWith(user, true));
+    expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toEqual(['auth.sendCode', 'auth.signIn', 'auth.signUp']);
+    expect(mocks.invokeApi).toHaveBeenNthCalledWith(2, 'auth.signIn', expect.objectContaining({phone_code: secret}), expect.any(Object));
+    expect(JSON.stringify(mocks.invokeApi.mock.calls[2][1])).not.toContain(secret);
+  });
+
   it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {
     let rejectRequest!: (error: unknown) => void;
     mocks.invokeApi.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRequest = reject; }));

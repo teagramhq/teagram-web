@@ -101,6 +101,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   let acceptedTermsId: string | undefined;
   let v1InviteLoadFailed = false;
   let v1InviteLoadPromise = Promise.resolve();
+  let v1InviteLoadPending = !!pendingV1InviteFragment && getRuntimeServerId() === 'default';
+  let registrationConfigLoaded = false;
+  let configuredRegistrationMode: PrivateUsernameRegistrationMode = 'closed';
 
   async function requestTermsAcceptance(terms: HelpTermsOfService): Promise<boolean> {
     const termsId = terms.id?.data;
@@ -885,6 +888,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   async function loadV1InviteFragment(fragment: string) {
     if(getRuntimeServerId() !== 'default') return;
+    v1InviteLoadPending = true;
+    if(registrationConfigLoaded) setRegistrationMode('closed');
     v1InviteLoadFailed = false;
     try {
       const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
@@ -896,13 +901,20 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
       setV1InviteSecretFromLink(secret);
       inviteSecretField.setValueSilently(secret);
-      if(registrationMode() === 'invite') {
+      if(registrationConfigLoaded && configuredRegistrationMode !== 'closed') {
+        setRegistrationMode('invite');
         setInviteSecretFromLinkShown(true);
         startRegistration();
       }
     } catch(error) {
       log.error('loading private username invite failed', error);
       v1InviteLoadFailed = true;
+    } finally {
+      v1InviteLoadPending = false;
+      if(registrationConfigLoaded && !v1InviteSecretFromLink()) {
+        setRegistrationMode(configuredRegistrationMode);
+        if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
+      }
     }
   }
 
@@ -1016,18 +1028,21 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
+      registrationConfigLoaded = true;
       setUsernameAppConfig(config);
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
       displayNameField.setLengthLimits(config.display_name_max_length);
       const mode = config.registration_mode;
-      setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
+      configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
+      setRegistrationMode(v1InviteLoadPending ? 'closed' :
+        v1InviteSecretFromLink() && configuredRegistrationMode !== 'closed' ? 'invite' : configuredRegistrationMode);
       setTurnstileSiteKey(config.turnstile?.site_key);
       updateSignInValidity();
       updateRegistrationValidity();
-      if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
+      if(resumeRegistration && registrationMode() === 'closed' && !v1InviteLoadPending) {
         showError('registrationClosed');
       } else {
-        const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink();
+        const shouldStartInviteRegistration = !v1InviteLoadPending && registrationMode() === 'invite' && !!inviteSecretFromLink();
         if(shouldStartInviteRegistration) {
           inviteSecretField.setValueSilently(inviteSecretFromLink());
           setInviteSecretFromLinkShown(true);
