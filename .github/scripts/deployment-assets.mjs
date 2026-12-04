@@ -12,6 +12,7 @@ const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const PRIVATE_SIGN_IN_CHUNK_PATTERN = /\b(PrivateSignInCard-[A-Za-z0-9_-]+\.js)\b/g;
 const APP_ASSET_REFERENCE_PATTERN = /["'`]([^"'`]+?\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)(?:[?#][^"'`]*)?)["'`]/gi;
 const HASHED_APP_ASSET_PATTERN = /-[A-Za-z0-9_-]{6,}\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)$/i;
+const OPTIONAL_DEPLOYMENT_CONFIG_PATH = 'teagram-config.json';
 const CSS_URL_PATTERN = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
 const ARTIFACT_ORIGIN = 'https://artifact.invalid';
 const ASSET_VERIFICATION_WORKERS = 4;
@@ -82,6 +83,10 @@ function assetPath(reference, importerPath) {
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function isRequiredHashedAsset(path) {
+  return path !== OPTIONAL_DEPLOYMENT_CONFIG_PATH && HASHED_APP_ASSET_PATTERN.test(path);
 }
 
 async function readPublishedSizeBody(response, filePath, expectedSize) {
@@ -268,7 +273,7 @@ export function createDeploymentAssetManifest({
       const referencedPath = assetPath(match[1], file.path);
       if(!referencedPath) continue;
       if(!filesByPath.has(referencedPath)) {
-        if(HASHED_APP_ASSET_PATTERN.test(referencedPath)) {
+        if(isRequiredHashedAsset(referencedPath)) {
           fail('referenced artifact asset is missing: ' + referencedPath);
         }
         continue;
@@ -281,7 +286,7 @@ export function createDeploymentAssetManifest({
           const resourcePath = assetPath(cssMatch[2], referencedPath);
           if(!resourcePath) continue;
           if(!filesByPath.has(resourcePath)) {
-            if(HASHED_APP_ASSET_PATTERN.test(resourcePath)) {
+            if(isRequiredHashedAsset(resourcePath)) {
               fail('referenced artifact asset is missing: ' + resourcePath);
             }
             continue;

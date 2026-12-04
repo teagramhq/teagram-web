@@ -141,6 +141,22 @@ test('rejects a referenced hashed JSON asset missing from the published artifact
   });
 });
 
+test('allows the optional runtime deployment config to be absent from the artifact', () => {
+  const artifact = createArtifact();
+  try {
+    writeFileSync(join(artifact.root, 'app.js'),
+      'import "./runtime.js"; import("./bootstrap.js"); fetch("/teagram-config.json");');
+    const manifest = createDeploymentAssetManifest({
+      rootDirectory: artifact.root,
+      sourceCommit,
+      artifactDigest
+    });
+    assert(!manifest.files.some((file) => file.path === 'teagram-config.json'));
+  } finally {
+    rmSync(artifact.root, {recursive: true, force: true});
+  }
+});
+
 test('rejects an artifact manifest that serves a different digest', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     const wrongManifest = JSON.stringify({sourceCommit, artifactDigest: 'sha256:' + '3'.repeat(64)});
