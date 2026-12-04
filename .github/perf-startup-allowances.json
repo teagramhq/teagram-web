@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 1087,
-    "reason": "Web performance CI measured 1,087 B of cold-start JavaScript and CSS growth; the early type-5 capture/reset and server-kind guard preserve MAIN-4861's pre-startup secret handling while decode, confirmation and auth stay deferred",
+    "bytes": 1260,
+    "reason": "Web performance CI measured 1,260 B of cold-start JavaScript and CSS growth; early hosted-v1 invite capture and server-kind checks preserve MAIN-4861's pre-startup secret handling while decode, confirmation and auth stay deferred",
     "issue": "MAIN-4861"
   }
 ]
