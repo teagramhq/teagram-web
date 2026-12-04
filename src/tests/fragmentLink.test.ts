@@ -15,6 +15,7 @@ import {
   isDispatchableFragment,
   resolvePrivateUsernameV1InviteSecret,
   withFragmentLinkHost,
+  type FragmentLinkInput,
   type FragmentLink
 } from '@/lib/fragmentLink';
 
@@ -96,6 +97,24 @@ describe('v1 fragment link codec', () => {
       const rawLink: FragmentLink = {type: 1, username: 'alice'};
       encodeFragmentLink(rawLink);
     }
+  });
+
+  it('does not preserve validation when a link copy changes a field', () => {
+    if(false) {
+      const link = createFragmentLink({type: 1, username: 'alice'});
+      // @ts-expect-error changing a copied field invalidates the constructor's validation
+      const modifiedLink: FragmentLink = {...link, username: 'a'};
+      encodeFragmentLink(modifiedLink);
+    }
+  });
+
+  it('copies inherited variant fields into the validated result', () => {
+    const input = Object.assign(Object.create({get username() { return 'alice'; }}), {type: 1}) as FragmentLinkInput;
+    const link = createFragmentLink(input);
+
+    expect(link).toEqual({type: 1, username: 'alice'});
+    expect(Object.isFrozen(link)).toBe(true);
+    expect(encodeFragmentLink(link)).toBe(encodeFragmentLink(createFragmentLink({type: 1, username: 'alice'})));
   });
 
   it.each(vectors.valid)('decodes $name and reproduces its canonical code', (vector) => {

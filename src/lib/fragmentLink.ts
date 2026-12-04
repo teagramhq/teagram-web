@@ -17,10 +17,18 @@ export type FragmentLinkInput =
   | {type: 6, host?: string | null, shortName: string}
   | {type: 7, host?: string | null, shortName: string};
 
-declare const fragmentLinkBrand: unique symbol;
-type FragmentLinkBrand = {readonly [fragmentLinkBrand]: true};
+declare class FragmentLinkBrand {
+  private readonly validatedFragmentLink: void;
+}
+type FragmentLinkFields<T extends FragmentLinkInput> = T extends {type: 1} ? {type: 1, username: string} :
+  T extends {type: 2} ? {type: 2, username: string, messageId: bigint} :
+  T extends {type: 3} ? {type: 3, channelId: bigint, messageId: bigint} :
+  T extends {type: 4} ? {type: 4, hash: Uint8Array} :
+  T extends {type: 5} ? {type: 5, secret: Uint8Array} :
+  T extends {type: 6} ? {type: 6, shortName: string} :
+  T extends {type: 7} ? {type: 7, shortName: string} : never;
 type ValidatedFragmentLink<T extends FragmentLinkInput> = T extends FragmentLinkInput ?
-  Readonly<Omit<T, 'host'> & {host?: string}> & FragmentLinkBrand : never;
+  Readonly<FragmentLinkFields<T> & {host?: string}> & FragmentLinkBrand : never;
 export type FragmentLink = ValidatedFragmentLink<FragmentLinkInput>;
 
 declare const inviteSecretBrand: unique symbol;
@@ -171,11 +179,38 @@ function fieldsForLink(link: FragmentLinkInput) {
 }
 
 export function createFragmentLink<T extends FragmentLinkInput>(link: T): ValidatedFragmentLink<T> {
-  fieldsForLink(link);
-  const {host, ...fields} = link;
-  const normalizedHost = host === undefined || host === null || host === '' ? undefined : normalizeHost(host);
-  const normalizedLink = normalizedHost === undefined ? fields : {...fields, host: normalizedHost};
-  return normalizedLink as unknown as ValidatedFragmentLink<T>;
+  const rawHost = link.host;
+  const normalizedHost = rawHost === undefined || rawHost === null || rawHost === '' ? undefined : normalizeHost(rawHost);
+  const hostField = normalizedHost === undefined ? {} : {host: normalizedHost};
+  let normalizedLink: FragmentLinkInput;
+  switch(link.type) {
+    case 1:
+      normalizedLink = {type: 1, username: link.username, ...hostField};
+      break;
+    case 2:
+      normalizedLink = {type: 2, username: link.username, messageId: link.messageId, ...hostField};
+      break;
+    case 3:
+      normalizedLink = {type: 3, channelId: link.channelId, messageId: link.messageId, ...hostField};
+      break;
+    case 4:
+      normalizedLink = {type: 4, hash: new Uint8Array(link.hash), ...hostField};
+      break;
+    case 5:
+      normalizedLink = {type: 5, secret: new Uint8Array(link.secret), ...hostField};
+      break;
+    case 6:
+      normalizedLink = {type: 6, shortName: link.shortName, ...hostField};
+      break;
+    case 7:
+      normalizedLink = {type: 7, shortName: link.shortName, ...hostField};
+      break;
+    default:
+      fail('unsupported_type', 'type');
+  }
+  const validatedLink = Object.freeze(normalizedLink);
+  fieldsForLink(validatedLink);
+  return validatedLink as unknown as ValidatedFragmentLink<T>;
 }
 
 export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T & {host: string}> {
