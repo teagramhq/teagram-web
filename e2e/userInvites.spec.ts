@@ -668,13 +668,21 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
         allowedRequestOrigins: ['https://web.teagram.io'],
         allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
       });
-      let bootProbeCount = 0;
       if(failBootProbe) {
-        await page.context().routeWebSocket('wss://server.teagram.io/apiws', (socket) => {
-          bootProbeCount++;
-          if(bootProbeCount === 1) socket.close();
-          else socket.connectToServer();
-        });
+        await page.addInitScript((endpoint) => {
+          const NativeWebSocket = window.WebSocket;
+          (window as any).__main4811_probe_count = 0;
+          window.WebSocket = new Proxy(NativeWebSocket, {
+            construct(target, args, newTarget) {
+              if(args[0] === endpoint) {
+                const count = (window as any).__main4811_probe_count + 1;
+                (window as any).__main4811_probe_count = count;
+                if(count === 1) throw new Error('Simulated failed startup probe');
+              }
+              return Reflect.construct(target, args, newTarget);
+            }
+          });
+        }, discovery.websocket.endpoint);
       }
       await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
         status: 200,
@@ -752,7 +760,7 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
         expect(await page.evaluate(() => location.hash)).toBe('');
       }
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
-      if(failBootProbe) expect(bootProbeCount).toBe(2);
+      if(failBootProbe) expect(await page.evaluate(() => (window as any).__main4811_probe_count)).toBe(2);
       if(!noWorker) {
         await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
           {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
