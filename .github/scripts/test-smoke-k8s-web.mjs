@@ -131,6 +131,16 @@ test('rejects a referenced hashed app chunk missing from the published artifact'
   });
 });
 
+test('rejects a referenced hashed JSON asset missing from the published artifact', async () => {
+  await withArtifact(async ({root}) => {
+    writeFileSync(join(root, 'app.js'), 'fetch("./translations-abcdef123456.json");');
+    assert.throws(
+      () => createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest}),
+      /referenced artifact asset is missing: translations-abcdef123456\.json/
+    );
+  });
+});
+
 test('rejects an artifact manifest that serves a different digest', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     const wrongManifest = JSON.stringify({sourceCommit, artifactDigest: 'sha256:' + '3'.repeat(64)});
