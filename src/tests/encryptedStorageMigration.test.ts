@@ -10,6 +10,17 @@ import LocalStorageController from '@lib/localStorage';
 import AppStorage from '@lib/storage';
 
 const KEY = {id: 0x2b} as any as CryptoKey;
+const NEXT_KEY = {id: 0x5d} as any as CryptoKey;
+
+const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => {
+  const keyId = (key as any).id;
+  return new Uint8Array(Array.from(new TextEncoder().encode(JSON.stringify(data)), (byte) => byte ^ keyId));
+};
+const decryptForTest = (data: Uint8Array, key: CryptoKey) => {
+  const keyId = (key as any).id;
+  const bytes = new Uint8Array(Array.from(data, (byte) => byte ^ keyId));
+  return JSON.parse(new TextDecoder().decode(bytes));
+};
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {
@@ -61,6 +72,20 @@ test('mergeDecrypted preserves unreadable encrypted data and aborts the write', 
   await expect(layer.mergeDecrypted({leftover: 'plaintext'})).rejects.toThrow();
 
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(unreadableCiphertext));
+});
+
+test('re-encrypts with the requested key without switching the active key', async() => {
+  const db = makeDatabase();
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  const original = {secret: 'kept'};
+  await encryptedStore.save('data', encryptForTest(original, KEY));
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await AppStorage.loadEncryptedForAll();
+
+  await AppStorage.reEncryptEncrypted(NEXT_KEY);
+
+  expect(EncryptionKeyStore.getUndeferred()).toBe(KEY);
+  expect(decryptForTest(await encryptedStore.get('data') as Uint8Array, NEXT_KEY)).toEqual(original);
 });
 
 test('mergeDecrypted preserves ciphertext when the encrypted-store read rejects', async() => {

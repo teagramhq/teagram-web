@@ -65,10 +65,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return `${dbName}**${storeName}`;
   }
 
-  private static async encrypt(data: StoredData): Promise<Uint8Array | null> {
+  private static async encrypt(data: StoredData, encryptionKey?: CryptoKey): Promise<Uint8Array | null> {
     if(!Object.keys(data).length) return null;
 
-    const key = await EncryptionKeyStore.get();
+    const key = encryptionKey ?? await EncryptionKeyStore.get();
     const dataAsBuffer = convertToUint8Array(JSON.stringify(data));
 
     const result = await cryptoMessagePort.invokeCryptoNew({
@@ -151,7 +151,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(this.loadingDataPromise) return this.loadingDataPromise;
   }
 
-  private saveToIDB = async() => {
+  private saveToIDB = async(encryptionKey?: CryptoKey) => {
     await this.waitToLoad();
 
     const data = {...this.data};
@@ -160,7 +160,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const startTime = performance.now();
 
 
-    const encryptedData = await EncryptedStorageLayer.encrypt(data);
+    const encryptedData = await EncryptedStorageLayer.encrypt(data, encryptionKey);
     const encryptedDataSize = encryptedData?.length || 0;
 
     const encryptionTime = performance.now();
@@ -241,13 +241,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  public async reEncrypt() {
-    await this.flush();
+  public async reEncrypt(encryptionKey?: CryptoKey) {
+    await this.flush(encryptionKey);
   }
 
-  public async flush() {
+  public async flush(encryptionKey?: CryptoKey) {
     (this.saveToIDBThrottled as any).clear();
-    await this.queueSaveToIDB();
+    await this.queueOperation(() => this.saveToIDB(encryptionKey));
   }
 
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {

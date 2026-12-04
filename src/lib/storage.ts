@@ -619,10 +619,10 @@ export default class AppStorage<
     await this.getStorage();
   }
 
-  private async reEncrypt() {
+  private async reEncrypt(encryptionKey?: CryptoKey) {
     if(!(this.storage instanceof EncryptedStorageLayer)) return;
 
-    await this.storage.reEncrypt();
+    await this.storage.reEncrypt(encryptionKey);
   }
 
   public static async toggleEncryptedForAll(shouldEncrypt: boolean) {
@@ -662,11 +662,11 @@ export default class AppStorage<
     await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted()));
   }
 
-  public static async reEncryptEncrypted() {
+  public static async reEncryptEncrypted(encryptionKey?: CryptoKey) {
     await this.freezeSavingAsync(async() => {
-      await Promise.all(
-        this.STORAGES.map((storage) => storage.reEncrypt())
-      );
+      for(const storage of this.STORAGES) {
+        await storage.reEncrypt(encryptionKey);
+      }
     });
   }
 

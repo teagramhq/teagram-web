@@ -1,17 +1,21 @@
 import {expect, it, vi} from 'vitest';
 
-const state = vi.hoisted(() => ({events: [] as string[], rejectPrepare: false, rejectServiceToggle: false}));
+const state = vi.hoisted(() => ({events: [] as string[], rejectPrepare: false, rejectServiceToggle: undefined as boolean | undefined}));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
   rootScope: {dispatchEvent: (_event: string, value: boolean) => { state.events.push(`event:${value}`); }},
   apiManagerProxy: {
-    invoke: async(type: string) => {
+    invoke: async(type: string, payload?: any) => {
       state.events.push(type);
+      if(type === 'toggleUsingPasscode') state.events.push(`main-toggle:${payload.isUsingPasscode}`);
       if(type === 'preparePasscodeSnapshots' && state.rejectPrepare) throw new Error('prepare failed');
     },
-    serviceMessagePort: {invoke: async(type: string) => {
+    serviceMessagePort: {invoke: async(type: string, payload?: any) => {
       state.events.push(`service:${type}`);
-      if(type === 'toggleUsingPasscode' && state.rejectServiceToggle) throw new Error('service migration failed');
+      if(type === 'toggleUsingPasscode') {
+        state.events.push(`service-toggle:${payload.isUsingPasscode}`);
+        if(payload.isUsingPasscode === state.rejectServiceToggle) throw new Error('service migration failed');
+      }
     }}
   }
 })}));
@@ -69,7 +73,7 @@ it('does not resume snapshots until passcode metadata has been removed', async()
 it('keeps passcode enabled until both workers finish disabling encryption', async() => {
   state.events.length = 0;
   const guard = blockSnapshotReads();
-  state.rejectServiceToggle = true;
+  state.rejectServiceToggle = false;
 
   try {
     await expect(usePasscodeActions().disablePasscode()).rejects.toThrow('service migration failed');
@@ -78,7 +82,26 @@ it('keeps passcode enabled until both workers finish disabling encryption', asyn
     expect(state.events).not.toContain('setting:false');
     expect(state.events).not.toContain('event:false');
   } finally {
-    state.rejectServiceToggle = false;
+    state.rejectServiceToggle = undefined;
     unblockSnapshotReads(guard);
+  }
+});
+
+it('rolls back the main worker if the service worker cannot enable passcode mode', async() => {
+  state.events.length = 0;
+  state.rejectServiceToggle = true;
+
+  try {
+    await expect(usePasscodeActions().enablePasscode('a passcode')).rejects.toThrow('service migration failed');
+    expect(state.events).toContain('main-toggle:true');
+    expect(state.events).toContain('main-toggle:false');
+    expect(state.events).toContain('service-toggle:true');
+    expect(state.events).toContain('service-toggle:false');
+    expect(state.events).toContain('delete-passcode');
+    expect(state.events).toContain('resumePasscodeSnapshots');
+    expect(state.events).not.toContain('setting:true');
+    expect(state.events).not.toContain('event:true');
+  } finally {
+    state.rejectServiceToggle = undefined;
   }
 });

@@ -417,13 +417,13 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     await encryptedStorage.ensureLoaded();
   }
 
-  public async reEncryptEncryptable() {
+  public async reEncryptEncryptable(encryptionKey?: CryptoKey) {
     if(this.warnAboutEncrypting('reEncryptEncryptable')) return;
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
       const encryptedStorage = await this.getEncryptedStorage();
-      await encryptedStorage.reEncrypt();
+      await encryptedStorage.reEncrypt(encryptionKey);
     } finally {
       encryptionDeferred.resolve();
       if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;
