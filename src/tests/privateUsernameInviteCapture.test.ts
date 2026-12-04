@@ -32,6 +32,29 @@ test('captures a v1 invite before starting the app bootstrap', async() => {
   vi.resetModules();
 });
 
+test('captures and clears a v1 invite written by replaceState without a hashchange event', async() => {
+  const originalUrl = window.location.href;
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  vi.resetModules();
+
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  const hashChange = vi.fn();
+  window.addEventListener('hashchange', hashChange);
+
+  try {
+    window.history.replaceState(window.history.state, '', `/?keep=1${HANDOFF_FRAGMENT}`);
+
+    expect(window.location.hash).toBe('');
+    expect(window.location.search).toBe('?keep=1');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(HANDOFF_FRAGMENT);
+    expect(hashChange).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('hashchange', hashChange);
+    window.history.replaceState(window.history.state, '', originalUrl);
+    vi.resetModules();
+  }
+});
+
 test('holds app startup until the new-account invite handoff is captured', async() => {
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';

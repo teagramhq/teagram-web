@@ -120,6 +120,7 @@ const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-friends-create-failed': {width: 360, height: 738},
   'invite-friends-account-too-new': {width: 360, height: 467},
   'invite-registration-signed-in-confirm': {width: 520, height: 421},
+  'v1-invite-popup-blocked-retry': {width: 720, height: 480},
   'invite-registration-add-failed': {width: 800, height: 600},
   'invite-registration-storage-unavailable': {width: 800, height: 600},
   'invite-registration-account-switch-failed': {width: 800, height: 600},
@@ -639,6 +640,27 @@ test('a default-server v1 invite opens sign-up and sends only its secret through
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
+test('popup sandbox renders the blocked account-tab retry prompt', async({page}, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({width: 720, height: 480});
+  await page.goto('/?popups=1', {waitUntil: 'domcontentloaded'});
+  await expect.poll(() => page.evaluate(() => Boolean((window as any).popupSandbox)), {timeout: 30_000}).toBe(true);
+  await page.evaluate(async() => {
+    const sandbox = (window as any).popupSandbox;
+    await sandbox.ready();
+    await sandbox.open('privateUsernameInvite/blocked-tab');
+  });
+
+  const confirmation = page.locator('.popup-confirmation');
+  await expect(confirmation.getByRole('button', {name: 'Add account'})).toBeVisible({timeout: 30_000});
+  await expect(confirmation.getByText('Your browser blocked the new account tab. Confirm again to retry without losing this invite.', {exact: true})).toBeVisible();
+  await page.getByRole('complementary', {name: 'Popup sandbox'}).getByRole('button', {name: '◂ Hide'}).click();
+  await expect(page.getByRole('complementary', {name: 'Popup sandbox'})).toBeHidden();
+  await captureInviteState(page, testInfo, 'v1-invite-popup-blocked-retry');
+
+  await confirmation.getByRole('button', {name: 'Cancel'}).click();
+});
+
 for(const {priorServerChoice, noWorker, failBootProbe} of [
   {priorServerChoice: 'none', noWorker: true, failBootProbe: false},
   {priorServerChoice: 'custom', noWorker: true, failBootProbe: false},
@@ -775,6 +797,62 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
     }
   });
 }
+
+test('a v1 invite arriving while deployment config loads is captured before server selection', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
+  const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+  .export({type: 'spki', format: 'der'});
+  const discovery = {
+    version: 1,
+    mtproto: {endpoint: 'server.teagram.io:443', dc_id: 2, rsa_spki: spkiDer.toString('base64')},
+    websocket: {endpoint: 'wss://server.teagram.io/apiws'}
+  };
+  const originFixture = await startUnconfiguredWebOrigin(appPort, discovery);
+  let releaseConfig!: () => void;
+  let configStarted!: () => void;
+  const configGate = new Promise<void>((resolve) => { releaseConfig = resolve; });
+  const configRequest = new Promise<void>((resolve) => { configStarted = resolve; });
+
+  try {
+    await page.setViewportSize({width: 520, height: 1061});
+    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+      allowedRequestOrigins: ['https://web.teagram.io'],
+      allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+    });
+    await page.route('https://web.teagram.io/teagram-config.json', async(route) => {
+      configStarted();
+      await configGate;
+      await route.fulfill({status: 404, contentType: 'text/plain', body: 'not configured'});
+    });
+    await page.context().route('https://server.teagram.io/.well-known/teagramd/client', (route) => route.fulfill({
+      status: 200,
+      headers: {'access-control-allow-origin': '*'},
+      json: discovery
+    }));
+
+    await page.goto('https://web.teagram.io/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+    await configRequest;
+    await page.evaluate((inviteFragment) => { location.hash = inviteFragment; }, fragment);
+    await expect.poll(() => page.evaluate(() => location.hash), {timeout: 5_000}).toBe('');
+    releaseConfig();
+
+    await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 30_000});
+    await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
+    await page.getByRole('button', {name: 'Continue'}).click();
+    await expect(page.getByRole('heading', {name: 'Confirm this server'})).toBeVisible();
+    await page.getByRole('button', {name: 'Confirm and use this server'}).click();
+
+    await expect(page.locator('#auth-pages input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret, {timeout: 120_000});
+    await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+    await expect(page).toHaveURL(/noServiceWorker=1$/);
+  } finally {
+    releaseConfig();
+    await originFixture.close();
+  }
+});
 
 for(const [kind, fragment] of [
   ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],

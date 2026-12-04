@@ -135,7 +135,6 @@ describe('AppNavigationController v1 fragment navigation', () => {
 
     try {
       controller.onNavigate(event);
-      history.replaceState(history.state, '', `/?debug=1${invite}`);
       handler?.();
 
       expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
@@ -267,6 +266,38 @@ describe('AppNavigationController v1 fragment navigation', () => {
     } finally {
       takePrivateUsernameV1InviteFragment();
       unsubscribe();
+      history.replaceState(history.state, '', originalUrl);
+    }
+  });
+
+  it('dispatches a captured invite once while closing an open popup during traversal', () => {
+    const invite = '#~RQsecret-invite-code';
+    const originalUrl = `${location.pathname}${location.search}${location.hash}`;
+    const popup: NavigationItem = {
+      type: 'popup',
+      onPop: vi.fn(() => true)
+    };
+    const controller: any = Object.assign(Object.create(AppNavigationController.prototype), {
+      navigations: [popup],
+      id: 1,
+      debug: false,
+      log: Object.assign(vi.fn(), {warn: vi.fn()}),
+      currentHash: '',
+      overriddenHash: '',
+      isPossibleSwipe: false,
+      onHashChange: vi.fn(),
+      pushState: vi.fn()
+    });
+
+    try {
+      history.replaceState(history.state, '', '/?debug=1');
+      controller._onPopState(invite, 0, true);
+
+      expect(controller.onHashChange).toHaveBeenCalledExactlyOnceWith(invite);
+      expect(popup.onPop).toHaveBeenCalledOnce();
+      expect(location.hash).toBe('');
+    } finally {
+      takePrivateUsernameV1InviteFragment();
       history.replaceState(history.state, '', originalUrl);
     }
   });

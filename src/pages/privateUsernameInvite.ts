@@ -2,7 +2,8 @@ import {
   getCapturedPrivateUsernameInvite,
   INVITE_SECRET_PATTERN,
   INVITE_SECRET_SESSION_KEY,
-  V1_INVITE_PREFIX
+  V1_INVITE_PREFIX,
+  subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
 
 let inviteSecretFromFragment: string | undefined;
@@ -53,6 +54,15 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
   v1InviteFragmentListeners.add(listener);
   return () => v1InviteFragmentListeners.delete(listener);
 }
+
+subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+  if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
+    inviteSecretFromFragment = fragment.slice(1).toLowerCase();
+  } else if(V1_INVITE_PREFIX.test(fragment)) {
+    v1InviteFragment = fragment;
+    v1InviteFragmentListeners.forEach((listener) => listener(fragment));
+  }
+});
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
   return V1_INVITE_PREFIX.test(fragment);

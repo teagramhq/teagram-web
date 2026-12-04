@@ -55,7 +55,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
         inviteHandoff = preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
       } : undefined
     });
-    if(source === 'v1' && !inviteHandoff) {
+    while(source === 'v1' && !inviteHandoff) {
       await confirmationPopup({
         titleLangKey: 'Teagram.Invite.AddTitle',
         descriptionLangKey: 'Teagram.Invite.PopupBlocked',

@@ -75,7 +75,8 @@ export async function openFragmentLink(fragment: string, isDefaultServer: boolea
 export type FragmentRouteHost = {
   fragmentLinksStartupReady: boolean,
   pendingStartupFragmentLink?: string,
-  latestFragmentHash?: string
+  pendingStartupFragmentRouteId?: number,
+  latestFragmentRouteId?: number
 };
 
 // Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
@@ -83,11 +84,12 @@ export type FragmentRouteHost = {
 export function routeFragmentHash(
   host: FragmentRouteHost,
   fragment: string,
+  routeId: number,
   isDefaultServer: boolean,
   alreadyCaptured: boolean,
   reportFailure: (error: unknown) => void
 ) {
-  if(host.latestFragmentHash !== fragment) return;
+  if(host.latestFragmentRouteId !== routeId) return;
   try {
     const link = decodeFragmentLink(fragment);
     if(link.host && link.host !== DEFAULT_SERVER_HOST && link.type !== 5) {
@@ -101,18 +103,26 @@ export function routeFragmentHash(
   }
   if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || !host.fragmentLinksStartupReady)) {
     host.pendingStartupFragmentLink = fragment;
+    host.pendingStartupFragmentRouteId = routeId;
     return;
   }
 
-  return openFragmentHashFromNavigation(fragment, isDefaultServer, alreadyCaptured);
+  const opening = openFragmentHashFromNavigation(fragment, isDefaultServer, alreadyCaptured);
+  if(!isPrivateUsernameV1InviteFragment(fragment)) return opening;
+
+  return Promise.resolve(opening).finally(() => {
+    if(host.latestFragmentRouteId === routeId) host.latestFragmentRouteId = undefined;
+  });
 }
 
 export function resumePendingFragment(host: FragmentRouteHost, replay: () => void) {
   if(!host.fragmentLinksStartupReady || !rootScope.myId) return;
 
   const fragment = host.pendingStartupFragmentLink;
+  const routeId = host.pendingStartupFragmentRouteId;
   host.pendingStartupFragmentLink = undefined;
-  if(!fragment || host.latestFragmentHash !== fragment) return;
+  host.pendingStartupFragmentRouteId = undefined;
+  if(!fragment || routeId === undefined || host.latestFragmentRouteId !== routeId) return;
 
   if(location.hash !== fragment) appNavigationController.overrideHash(fragment);
   replay();

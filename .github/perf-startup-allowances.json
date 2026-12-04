@@ -10,8 +10,8 @@
     "issue": "MAIN-4546"
   },
   {
-    "bytes": 1312,
-    "reason": "Early type-5 capture, invite routing and lazy validation of default-server invite fragments add 1,312 B to the production index script graph versus 5ff5ef50; decoder, sign-up and handoff code stay on demand",
+    "bytes": 2760,
+    "reason": "Early type-5 capture and invite routing add 2,760 B to the production cold-start JavaScript and CSS graph versus 5ff5ef50; decoder, sign-up and handoff code stay on demand",
     "issue": "MAIN-4811"
   }
 ]

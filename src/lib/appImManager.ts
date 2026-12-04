@@ -272,8 +272,10 @@ export class AppImManager extends EventListenerBase<{
 
   public fragmentLinksStartupReady = false;
   public pendingStartupFragmentLink: string;
-  public latestFragmentHash: string;
+  public pendingStartupFragmentRouteId?: number;
+  public latestFragmentRouteId?: number;
 
+  private fragmentRouteSequence = 0;
   private tabId: APP_TABS;
 
   public chats: Chat[] = [];
@@ -1899,16 +1901,17 @@ export class AppImManager extends EventListenerBase<{
     }
   };
 
-  private reportFragmentLinkLoadFailure = (error: unknown, fragment = this.latestFragmentHash || '') => {
+  private reportFragmentLinkLoadFailure = (error: unknown, fragment = '') => {
     this.log.error('fragment route loading failed', error);
     toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
   };
 
-  private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false) {
+  private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
     void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
       if(fragmentLinks) return fragmentLinks.routeFragmentHash(
         this,
         hash,
+        routeId,
         isDefaultServer,
         alreadyCaptured,
         (error) => this.reportFragmentLinkLoadFailure(error, hash)
@@ -1917,33 +1920,34 @@ export class AppImManager extends EventListenerBase<{
         history.replaceState(history.state, '', `${location.pathname}${location.search}`);
         appNavigationController.overrideHash('');
       }
-    }, this.reportFragmentLinkLoadFailure);
+    }, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   // A tab opened for a linked server holds its first link until that server's sign-in is ready.
-  private async routeCrossServerProfileFragment(hash: string) {
+  private async routeCrossServerProfileFragment(hash: string, routeId: number) {
     try {
       const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
-      if(this.latestFragmentHash !== hash) return;
+      if(this.latestFragmentRouteId !== routeId) return;
       const allowed = isCrossServerProfileFragmentAllowed(hash);
       if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
-      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed);
+      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
     } catch(error) {
-      this.reportFragmentLinkLoadFailure(error);
+      this.reportFragmentLinkLoadFailure(error, hash);
     }
   }
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
     const hash = capturedHash || location.hash || takePrivateUsernameV1InviteFragment() || '';
-    this.latestFragmentHash = hash.startsWith('#~') ? hash : undefined;
+    const routeId = hash.startsWith('#~') ? ++this.fragmentRouteSequence : undefined;
+    this.latestFragmentRouteId = routeId;
 
-    if(this.latestFragmentHash) {
+    if(routeId !== undefined) {
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       if(hasCrossServerProfileContext()) {
-        void this.routeCrossServerProfileFragment(hash);
+        void this.routeCrossServerProfileFragment(hash, routeId);
         return;
       }
-      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default', capturedHash !== undefined);
+      this.loadFragmentRoute(hash, getRuntimeServerId() === 'default', capturedHash !== undefined, routeId);
       return;
     }
 

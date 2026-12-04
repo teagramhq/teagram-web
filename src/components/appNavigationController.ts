@@ -6,6 +6,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
+import {subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
 import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
@@ -56,6 +57,12 @@ export class AppNavigationController {
     this.modificationQueue = [];
     this.modificationBusy = false;
 
+    subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+      if(!isPrivateUsernameV1InviteFragment(fragment)) return;
+      this.currentHash = this.overriddenHash = '';
+      this.onHashChange?.(fragment);
+    });
+
     history.scrollRestoration = 'manual';
     window.addEventListener('hashchange', this.onHashChangeEvent);
 
@@ -92,6 +99,26 @@ export class AppNavigationController {
     const destination = new URL(event.destination.url);
     const fragment = destination.hash;
     log(event.navigationType, event.destination.sameDocument);
+
+    if(
+      event.navigationType === 'replace' &&
+      event.destination.sameDocument &&
+      isPrivateUsernameV1InviteFragment(fragment)
+    ) {
+      event.intercept({
+        handler: () => {
+          const isInviteFragment = restorePrivateUsernameV1InviteFragment(fragment, () => {
+            destination.hash = '';
+            history.replaceState(this.id, '', destination);
+            this.currentHash = this.overriddenHash = '';
+          });
+          if(isInviteFragment) this.onHashChange?.(fragment);
+        },
+        focusReset: 'manual',
+        scroll: 'manual'
+      });
+      return;
+    }
 
     if(fragment[1] === '~' && event.navigationType === 'push' && event.destination.sameDocument) {
       event.intercept({
@@ -209,8 +236,8 @@ export class AppNavigationController {
     });
     if(isInviteFragment) {
       this.currentHash = this.overriddenHash = '';
+      this.onHashChange?.(hash);
       if(!traversingHistory || !this.navigations.length) {
-        this.onHashChange?.(hash);
         return;
       }
     }

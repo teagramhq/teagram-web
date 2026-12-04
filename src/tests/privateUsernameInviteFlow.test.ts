@@ -68,21 +68,26 @@ describe('v1 signup invite flow', () => {
     expect(window.location.hash).toBe('');
   });
 
-  it('offers a second confirmation after a blocked popup and reuses the retained invite', async() => {
+  it('keeps a retry prompt after repeated popup blocks until the handoff succeeds', async() => {
     const secret = V1_INVITE_SECRET;
     const handoff = {transferTo: vi.fn(async() => true), cancel: vi.fn()};
     mocks.prepareInviteHandoff
+    .mockReturnValueOnce(undefined)
     .mockReturnValueOnce(undefined)
     .mockReturnValueOnce(handoff);
 
     await handleSignedInInviteLink(secret, 'v1');
 
-    expect(mocks.confirmationPopup).toHaveBeenCalledTimes(2);
+    expect(mocks.confirmationPopup).toHaveBeenCalledTimes(3);
     expect(mocks.confirmationPopup).toHaveBeenNthCalledWith(2, expect.objectContaining({
       descriptionLangKey: 'Teagram.Invite.PopupBlocked',
       onConfirmClick: expect.any(Function)
     }));
-    expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(2, secret);
+    expect(mocks.confirmationPopup).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      descriptionLangKey: 'Teagram.Invite.PopupBlocked',
+      onConfirmClick: expect.any(Function)
+    }));
+    expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(3, secret);
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, handoff);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(takePrivateUsernameV1InviteSecretFromFragment()).toBeUndefined();
