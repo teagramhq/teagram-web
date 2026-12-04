@@ -227,7 +227,7 @@ export const SimpleConfirmationPopup = {
     createPopup(() => (
       <PopupElement
         class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}${options.disableTextEnterConfirm ? ' popup-key-confirmation' : ''}`}
-        closable
+        closable={false}
         onCloseAfterTimeout={() => {
           if(!resolved) settle(false);
           if(!accepted) opener?.focus();

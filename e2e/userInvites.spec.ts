@@ -1100,7 +1100,20 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   await captureInviteState(page, testInfo, 'invite-friends-revoke-confirmation');
   await page.getByRole('button', {name: 'Cancel'}).last().click();
 
-  await page.evaluate(() => ((window as any).__registrationMockOptions.revokeInviteError = 'NETWORK'));
+  await page.evaluate(() => {
+    (window as any).__registrationMockOptions.revokeInviteError = 'NETWORK';
+    const trail: string[] = [];
+    (window as any).__revokeTrail = trail;
+    const started = performance.now();
+    const stamp = () => Math.round(performance.now() - started);
+    const describe = (node: EventTarget | null) => node instanceof HTMLElement ? `${node.tagName}.${node.className}[${(node.innerText || '').slice(0, 30).replace(/\n/g, ' ')}]` : String(node);
+    new MutationObserver((records) => records.forEach((record) => {
+      record.addedNodes.forEach((node) => trail.push(`${stamp()} +${describe(node)}`));
+      record.removedNodes.forEach((node) => trail.push(`${stamp()} -${describe(node)}`));
+    })).observe(document.body, {childList: true, subtree: true});
+    document.addEventListener('click', (event) => trail.push(`${stamp()} click ${describe(event.target)}`), true);
+    document.addEventListener('keydown', (event) => trail.push(`${stamp()} key ${event.key} ${describe(event.target)}`), true);
+  });
   await pendingRow.focus();
   await page.keyboard.press('Enter');
   await page.getByText('Revoke link', {exact: true}).last().click();
@@ -1108,6 +1121,7 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   try {
     await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
   } catch(error) {
+    console.log('REVOKETRAIL', JSON.stringify(await page.evaluate(() => (window as any).__revokeTrail)).slice(0, 6000));
     console.log('REVOKEDIAG', JSON.stringify(await page.evaluate(() => ({
       popups: Array.from(document.querySelectorAll('.popup')).map((popup) => popup.className + ' | ' + (popup as HTMLElement).innerText.slice(0, 120)),
       toasts: Array.from(document.querySelectorAll('[class*="toast"]')).map((toast) => toast.className + ' | ' + (toast as HTMLElement).innerText.slice(0, 160)),

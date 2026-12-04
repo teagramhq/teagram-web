@@ -799,6 +799,7 @@ test('shows instance terms before guest sign-up and creates an account only afte
     window.addEventListener('keydown', (event) => log.push(`bubble ${event.key} prevented=${event.defaultPrevented} active=${describe(document.activeElement)}`));
     document.addEventListener('focusin', (event) => log.push(`focusin ${describe(event.target)}`), true);
   });
+  console.log('TABPOPUP', JSON.stringify(await page.evaluate(() => Array.from(document.querySelectorAll('.popup')).map((popup) => popup.className))));
   await page.keyboard.press('Tab');
   console.log('TABDIAG', JSON.stringify(await page.evaluate(() => (window as any).__tabDiag)));
   await expect(text).toBeFocused();
