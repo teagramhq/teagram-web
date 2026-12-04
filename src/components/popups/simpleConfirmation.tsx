@@ -1,3 +1,4 @@
+import serverKeyConfirmationStyles from './simpleConfirmation.scss?inline';
 import PopupElement, {addCancelButton, createPopup, PopupButton} from '@components/popups/indexTsx';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {doubleRaf} from '@helpers/schedulers';
@@ -8,6 +9,10 @@ import {ensureServerLangPackFallbacks} from '@components/popups/serverLangPackFa
 import mergeEntities from '@lib/richTextProcessor/mergeEntities';
 import parseEntities from '@lib/richTextProcessor/parseEntities';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
+
+const serverKeyConfirmationStyle = document.createElement('style');
+serverKeyConfirmationStyle.textContent = serverKeyConfirmationStyles;
+document.head.append(serverKeyConfirmationStyle);
 
 let serverConfirmationId = 0;
 

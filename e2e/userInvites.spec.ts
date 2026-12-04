@@ -1099,6 +1099,8 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   await expect(page.getByText('Nobody will be able to create an account with this link.', {exact: false})).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-friends-revoke-confirmation');
   await page.getByRole('button', {name: 'Cancel'}).last().click();
+  // the cancelled confirmation stays in the DOM while it hides, and its button also reads "Revoke link"
+  await expect(page.getByText('Nobody will be able to create an account with this link.', {exact: false})).toHaveCount(0);
 
   await page.evaluate(() => {
     (window as any).__registrationMockOptions.revokeInviteError = 'NETWORK';
