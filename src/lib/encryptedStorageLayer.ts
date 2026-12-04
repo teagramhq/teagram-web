@@ -107,11 +107,33 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     })();
   }
 
+  /**
+   * Unlike `loadEncrypted`, will not re-read the store when the data is already in memory
+   */
+  public async ensureLoaded() {
+    if(!this.data && !this.loadingDataPromise) this.loadEncrypted();
+    await this.waitToLoad();
+  }
+
   public async loadDecrypted(data: StoredData) {
     await this.waitToLoad();
     await this.queueOperation(async() => {
       this.log('loading decrypted');
       this.data = data;
+      await this.saveToIDB();
+    });
+  }
+
+  /**
+   * Folds data that was left in the unencrypted store into this one. \
+   * The already encrypted values win, they are the newer ones
+   */
+  public async mergeDecrypted(data: StoredData) {
+    await this.ensureLoaded();
+
+    await this.queueOperation(async() => {
+      this.log('merging decrypted');
+      this.data = {...data, ...this.data};
       await this.saveToIDB();
     });
   }
@@ -134,11 +156,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     const encryptionTime = performance.now();
 
-    if(encryptedData) {
-      await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-    } else {
-      await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
-    }
+    if(encryptedData) await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
+    else await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
 
     dirtyEntries.forEach((version, entryName) => {
       if(this.dirtyEntries.get(entryName) === version) this.dirtyEntries.delete(entryName);
