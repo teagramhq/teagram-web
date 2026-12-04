@@ -31,6 +31,7 @@ import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {makeWorkerURL} from '@helpers/setWorkerProxy';
 import {createPrivateWorkerBlobURL, rewritePrivateWorkerImports} from '@helpers/createPrivateWorkerBlobURL';
+import usableWorkerURL from '@helpers/usableWorkerURL';
 import ServiceWorkerURL from '../../sw?worker&url';
 import CryptoWorkerURL from './crypto/crypto.worker.ts?worker&url';
 import MainWorkerURL from './mainWorker/index.worker.ts?worker&url';
@@ -879,9 +880,20 @@ class ApiManagerProxy extends MTProtoMessagePort {
     this.invokeVoid('serviceWorkerOnline', true);
     this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT);
     this.serviceMessagePort.invokeVoid('setLogBufferEnabled', DEBUG);
+    this.sendPasscodeStateToServiceWorker();
+  }
 
-    DeferredIsUsingPasscode.isUsingPasscode().then((value) => {
-      this.serviceMessagePort.invokeVoid('toggleUsingPasscode', {type: 'init', isUsingPasscode: value});
+  /**
+   * The service worker keeps the passcode state only in memory, and the browser restarts it at will -
+   * so it is told again on every `hello`, with the key when this tab is unlocked
+   */
+  private sendPasscodeStateToServiceWorker() {
+    DeferredIsUsingPasscode.isUsingPasscode().then((isUsingPasscode) => {
+      const encryptionKey = isUsingPasscode ? EncryptionKeyStore.getUndeferred() : undefined;
+      this.serviceMessagePort.invokeVoid('toggleUsingPasscode', encryptionKey ?
+        {type: 'full', isUsingPasscode, encryptionKey} :
+        {type: 'init', isUsingPasscode}
+      );
     });
 
     return true;
@@ -1115,6 +1127,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
           this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
+          this.sendPasscodeStateToServiceWorker();
         },
 
         share: (payload) => {
@@ -1163,7 +1176,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     const createWorker = (url: string) => {
       const worker = new constructor(url, {type: 'module'});
       workers.push(worker);
-      this.attachWorkerToPort(worker, superMessagePort, type);
+      return this.attachWorkerToPort(worker, superMessagePort, type);
     };
     let bufferedPorts: MessagePort[] | undefined = [];
     const forwardPort = (port: MessagePort) => this.invokeVoid(
@@ -1172,11 +1185,21 @@ class ApiManagerProxy extends MTProtoMessagePort {
       undefined,
       [port]
     );
-    const onPort = (_payload: void, _source: MessageEventSource, event: MessageEvent) => {
+    const tabLocalPorts = new Set<MessageEventSource>();
+    const pendingPorts: Array<{source: MessageEventSource, port: MessagePort}> = [];
+    const forwardPortWhenReady = (source: MessageEventSource, port: MessagePort) => {
+      if(bufferedPorts) {
+        pendingPorts.push({source, port});
+      } else if(tabLocalPorts.has(source)) {
+        port.close();
+      } else {
+        forwardPort(port);
+      }
+    };
+    const onPort = (_payload: void, source: MessageEventSource, event: MessageEvent) => {
       const port = event.ports[0];
       if(!port) return;
-      if(bufferedPorts) bufferedPorts.push(port);
-      else forwardPort(port);
+      forwardPortWhenReady(source, port);
     };
 
     try {
@@ -1185,17 +1208,33 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
       const blob = await get(originalUrl);
       const urls = await this.invoke('createProxyWorkerURLs', {originalUrl, blob, type});
-      urls.slice(1).forEach(createWorker);
+      // The private CSP has no `blob:` in connect-src, so probing a pool URL with fetch would be
+      // blocked and reported as a violation on every load. The private pool uses the minted URLs as is.
+      const usableUrls = isPrivateMtprotoTarget() ? urls.slice(1) : await Promise.all(
+        urls.slice(1).map((url) => usableWorkerURL(
+          url,
+          blob,
+          () => this.log.warn(type, 'threaded worker URL is not loadable in this tab, using a local one')
+        ))
+      );
+      usableUrls.forEach((url, index) => {
+        const port = createWorker(url);
+        if(url !== urls[index + 1]) tabLocalPorts.add(port);
+      });
 
       if(DEBUG) {
-        console.log('Workers URLs', type, urls);
+        console.log('Workers URLs', type, [originalUrl, ...usableUrls]);
       }
 
-      bufferedPorts.forEach(forwardPort);
+      pendingPorts.forEach(({source, port}) => {
+        if(tabLocalPorts.has(source)) port.close();
+        else forwardPort(port);
+      });
       bufferedPorts = undefined;
     } catch(error) {
       superMessagePort.removeEventListener('port', onPort);
-      bufferedPorts?.forEach((port) => port.close());
+      pendingPorts.forEach(({port}) => port.close());
+      bufferedPorts = undefined;
       workers.forEach((worker) => {
         superMessagePort.detachPort((worker as SharedWorker).port || worker as any);
         (worker as Worker).terminate?.();
@@ -1330,6 +1369,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.handleMtprotoWorkerFailure(err);
       }
     });
+
+    return port;
   }
 
   private onWorkerFirstMessage(worker: any) {

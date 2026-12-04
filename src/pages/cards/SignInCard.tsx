@@ -11,7 +11,7 @@ import {getServerSelectionAction} from '@config/serverSelection';
 import type {ServerSelectionState} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
-import focusWhenConnected from '@helpers/dom/focusWhenConnected';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 import placeCaretAtEnd from '@helpers/dom/placeCaretAtEnd';
 import replaceContent from '@helpers/dom/replaceContent';
 import {HelpCountry, HelpCountryCode} from '@layer';
@@ -27,6 +27,7 @@ import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import ServerSelectionField from '@/pages/ServerSelectionField';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
+import {continueLogin} from '@/pages/continueLogin';
 import styles from '@/pages/authFlow.module.scss';
 
 if(import.meta.hot) import.meta.hot.accept();
@@ -165,20 +166,9 @@ export default function SignInCard(_props: {spec: Spec}) {
       },
       'signin',
       turnstile.request
-    ).then(async(code) => {
-      if(code._ === 'auth.sentCodeSuccess') {
-        const {authorization} = code;
-        if(authorization._ === 'auth.authorization') {
-          await managers.apiManager.setUser(authorization.user);
-          toIm();
-          return;
-        }
-      }
-
-      navigate({
-        name: 'authCode',
-        payload: Object.assign(code as any, {phone_number}) // sentCode + phone_number
-      });
+    ).then((code) => {
+      // the very first send has no previous `phone_code_hash` to sign up with
+      return continueLogin(code, {managers, navigate, toIm, phone_number});
     }).catch((err) => {
       setSubmitting(false);
 
@@ -259,10 +249,13 @@ export default function SignInCard(_props: {spec: Spec}) {
   let cancelFocus: (() => void) | undefined;
   onMount(() => {
     managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
-    if(!IS_TOUCH_SUPPORTED) cancelFocus = focusWhenConnected(
-      serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : telEl,
-      () => !cancelled
-    );
+    if(!IS_TOUCH_SUPPORTED) {
+      cancelFocus = focusWhenSettled(
+        serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : telEl,
+        () => !cancelled
+      );
+    }
+
     if(!serverSelectionPending()) tryAgain();
   });
 
