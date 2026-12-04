@@ -9,12 +9,12 @@ import ChatRecording from '@components/chat/recording/chatRecording';
 import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import emoticonsDropdown, {EmoticonsDropdown} from '@components/emoticonsDropdown';
 import showForwardPopup from '@components/popups/forward';
-import PopupNewMedia, {getCurrentNewMediaPopup} from '@components/popups/newMedia';
+import showNewMediaPopup, {getCurrentNewMediaPopup} from '@components/popups/newMedia';
 import {toast, toastNew} from '@components/toast';
-import {MessageEntity, DraftMessage, WebPage, Message, UserFull, AttachMenuPeerType, BotMenuButton, MessageMedia, InputReplyTo, Chat as MTChat, User, ChatFull, Dialog, PhotoSize, Photo, Document, TextWithEntities, GlobalPrivacySettings} from '@layer';
+import {MessageEntity, DraftMessage, WebPage, Message, UserFull, AttachMenuPeerType, BotMenuButton, MessageMedia, InputReplyTo, Chat as MTChat, User, ChatFull, Dialog, TextWithEntities, GlobalPrivacySettings} from '@layer';
 import StickersHelper from '@components/chat/stickersHelper';
 import ChatInputPlate from '@components/chat/controlPlate';
-import PopupSendGift from '@components/popups/sendGift';
+import showSendGiftPopup from '@components/popups/sendGift';
 import ButtonIcon from '@components/buttonIcon';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import ListenerSetter from '@helpers/listenerSetter';
@@ -22,7 +22,7 @@ import Button, {replaceButtonIcon} from '@components/button';
 import showScheduleSendingPopup from '@components/popups/scheduleSendingPopup';
 import SendMenu from '@components/chat/sendContextMenu';
 import rootScope from '@lib/rootScope';
-import PopupPinMessage from '@components/popups/unpinMessage';
+import showPinMessagePopup from '@components/popups/unpinMessage';
 import tsNow from '@helpers/tsNow';
 import appNavigationController, {NavigationItem} from '@components/appNavigationController';
 import {IS_MOBILE, IS_MOBILE_SAFARI} from '@environment/userAgent';
@@ -31,7 +31,6 @@ import {
   AttachedMediaType,
   canUploadAsWhenEditing,
   generateTail,
-  getMediaTypeForMessage,
   shouldUseReplaceMediaIcon,
   slowModeTimer
 } from '@components/chat/utils';
@@ -60,9 +59,9 @@ import {putPreloader} from '@components/putPreloader';
 import SetTransition from '@components/singleTransition';
 import PeerTitle from '@components/peerTitle';
 import {fastRaf} from '@helpers/schedulers';
-import PopupDeleteMessages from '@components/popups/deleteMessages';
+import showDeleteMessagesPopup from '@components/popups/deleteMessages';
 import fixSafariStickyInputFocusing, {IS_STICKY_INPUT_BUGGED} from '@helpers/dom/fixSafariStickyInputFocusing';
-import PopupPeer from '@components/popups/peer';
+import showPeerPopup from '@components/popups/peer';
 import appMediaPlaybackController from '@components/appMediaPlaybackController';
 import {BOT_START_PARAM, GENERAL_TOPIC_ID, HIDDEN_PEER_ID, NULL_PEER_ID, REPLIES_PEER_ID, SEND_PAID_WITH_STARS_DELAY, SEND_WHEN_ONLINE_TIMESTAMP, SERVICE_PEER_ID} from '@appManagers/constants';
 import setCaretAt from '@helpers/dom/setCaretAt';
@@ -75,7 +74,6 @@ import callbackify from '@helpers/callbackify';
 import ChatBotCommands from '@components/chat/botCommands';
 import copy from '@helpers/object/copy';
 import documentFragmentToHTML from '@helpers/dom/documentFragmentToHTML';
-import PopupElement from '@components/popups';
 import getEmojiEntityFromEmoji from '@lib/richTextProcessor/getEmojiEntityFromEmoji';
 import mergeEntities from '@lib/richTextProcessor/mergeEntities';
 import parseEntities from '@lib/richTextProcessor/parseEntities';
@@ -122,7 +120,7 @@ import createBadge from '@helpers/createBadge';
 import deepEqual from '@helpers/object/deepEqual';
 import {clearMarkdownExecutions, createMarkdownCache, handleMarkdownShortcut, maybeClearUndoHistory, processCurrentFormatting} from '@helpers/dom/markdown';
 import MarkupTooltip from '@components/chat/markupTooltip';
-import PopupPremium from '@components/popups/premium';
+import showPremiumPopup from '@components/popups/premium';
 import {showReplyPickerPopup} from '@components/popups/pickUser';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {isSavedDialog} from '@appManagers/utils/dialogs/isDialog';
@@ -147,25 +145,17 @@ import showChecklistPopup from '@components/popups/checklist';
 import assumeType from '@helpers/assumeType';
 import {formatFullSentTime} from '@helpers/date';
 import useStars from '@stores/stars';
-import PopupStars from '@components/popups/stars';
+import showStarsPopup from '@components/popups/stars';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {makeMessageMediaInputForSuggestedPost} from '@appManagers/utils/messages/makeMessageMediaInput';
 import showFrozenPopup from '@components/popups/frozen';
 import {wrapAsyncClickHandler} from '@helpers/wrapAsyncClickHandler';
 import {setPeerColorToElement} from '@components/peerColors';
 import getMainGroupedMessage from '@lib/appManagers/utils/messages/getMainGroupedMessage';
-import appDownloadManager, {DownloadBlob} from '@lib/appDownloadManager';
-import {MediaEditorProps} from '@components/mediaEditor/mediaEditor';
-import {NumberPair} from '@components/mediaEditor/types';
-import {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import AttachMenuButton from './attachMenuButton';
+import appDownloadManager, {DownloadBlob} from '@lib/appDownloadManager';
+import {canEditMessageMediaWithEditor, getEditMediaLangKey, getOpenMediaPayload, getSourceSize} from './editMessageMedia';
 import pause from '@helpers/schedulers/pause';
-import onMediaLoad from '@helpers/onMediaLoad';
-import createVideo from '@helpers/dom/createVideo';
-import {MAX_EDITABLE_VIDEO_SIZE} from '@components/mediaEditor/support';
-import getDocumentDownloadOptions from '@lib/appManagers/utils/docs/getDocumentDownloadOptions';
-import getPhotoDownloadOptions from '@lib/appManagers/utils/photos/getPhotoDownloadOptions';
-import {getFileNameByLocation} from '@helpers/fileName';
 import {Middleware, getMiddleware, MiddlewareHelper} from '@helpers/middleware';
 import {createAutoDeleteIcon} from '@components/autoDeleteIcon';
 import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
@@ -204,7 +194,7 @@ export const POSTING_NOT_ALLOWED_MAP: {[action in ChatRights]?: LangPackKey} = {
 
 type ChatInputHelperType = 'edit' | 'webpage' | 'forward' | 'reply' | 'suggested';
 
-type ChatSendBtnIcon = 'send' | 'record' | 'record-video' | 'edit' | 'schedule' | 'forward';
+type ChatSendBtnIcon = 'send' | 'record' | 'record-video' | 'edit' | 'schedule' | 'forward' | 'stop';
 export type ChatInputReplyTo = Pick<MessageSendingParams, 'replyToMsgId' | 'replyToQuote' | 'replyToPollOption' | 'replyToStoryId' | 'replyToPeerId' | 'replyToMonoforumPeerId'>;
 
 const CLASS_NAME = 'chat-input';
@@ -246,6 +236,9 @@ export default class ChatInput {
   public btnToggleEmoticons: HTMLButtonElement;
   private btnToggleReplyMarkup: HTMLButtonElement;
   public btnSendContainer: HTMLDivElement;
+  /** layer 229: a bot is streaming text into this chat/topic and lets us stop it */
+  private streamStoppable = false;
+  private sendBtnIcon: ChatSendBtnIcon;
 
   private replyKeyboard: ReplyKeyboard;
 
@@ -1049,7 +1042,7 @@ export default class ChatInput {
 
     this.btnSendGift = this.createButtonIcon('gift toggle-send-gift float hide', {noRipple: true});
     attachClickEvent(this.btnSendGift, () => {
-      PopupElement.createPopup(PopupSendGift, {peerId: this.chat.peerId});
+      showSendGiftPopup({peerId: this.chat.peerId});
     }, {listenerSetter: this.listenerSetter});
 
     this.inputMessageContainer = document.createElement('div');
@@ -1127,12 +1120,10 @@ export default class ChatInput {
     }, {
       icon: 'brush',
       get text() {
-        return inputThis.editMessage?.media?._ === 'messageMediaPhoto' ?
-          'EditThisPhoto' :
-          'EditThisVideo';
+        return getEditMediaLangKey(inputThis.editMessage);
       },
       onClick: () => this.editMediaWithEditor(),
-      verify: () => this.editMessage && getMediaTypeForMessage(this.editMessage) === 'media' && canEditMediaWithEditor(this.editMessage?.media)
+      verify: () => canEditMessageMediaWithEditor(this.editMessage)
     }, {
       icon: 'gift',
       text: 'GiftPremium',
@@ -1249,7 +1240,7 @@ export default class ChatInput {
         }
 
         if(!rootScope.premium) {
-          PopupPremium.show();
+          showPremiumPopup();
           return;
         }
 
@@ -1379,7 +1370,8 @@ export default class ChatInput {
       ['check', 'edit'],
       ['microphone_filled', 'record'],
       ['recordround_filled', 'record-video'],
-      ['forward_filled', 'forward']
+      ['forward_filled', 'forward'],
+      ['stop', 'stop']
     ];
     this.btnSend.append(...icons.map(([name, type]) => Icon(name, 'animated-button-icon-icon', 'btn-send-icon-' + type)));
 
@@ -1415,6 +1407,8 @@ export default class ChatInput {
       onOpen: () => {
         const good = !this.ephemeralComposer &&
           this.chat.type !== ChatType.Scheduled &&
+          // the button is a Stop right now, and stopping has no send options
+          this.sendBtnIcon !== 'stop' &&
           (this.recording || !this.isInputEmpty() || !!(this.forwarding && Object.keys(this.forwarding).length)) &&
           !this.editMsgId;
         if(good) {
@@ -1476,6 +1470,10 @@ export default class ChatInput {
       }
     }, {passive: false, capture: true}); */
 
+    this.listenerSetter.add(rootScope)('streamed_message_stoppable', ({peerId, threadId, stoppable}) => {
+      this.setStreamStoppable(stoppable, peerId, threadId);
+    });
+
     this.listenerSetter.add(rootScope)('settings_updated', () => {
       if(this.stickersHelper || this.emojiHelper) {
         // this.previousQuery = undefined;
@@ -1520,8 +1518,7 @@ export default class ChatInput {
       if(newMediaPopup) {
         newMediaPopup.addFiles(files);
       } else {
-        PopupElement.createPopup(
-          PopupNewMedia,
+        showNewMediaPopup(
           this.chat,
           files,
           this.willAttachType,
@@ -1563,7 +1560,7 @@ export default class ChatInput {
     attachClickEvent(this.botStartBtn, this.startBot, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.unblockBtn, this.unblockUser, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.onlyPremiumBtn, () => {
-      PopupPremium.show();
+      showPremiumPopup();
     }, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.frozenBtn, () => {
       showFrozenPopup();
@@ -1579,7 +1576,7 @@ export default class ChatInput {
     this.listenerSetter.add(this.pinnedControlBtn)('click', () => {
       const peerId = this.chat.peerId;
 
-      PopupElement.createPopup(PopupPinMessage, peerId, 0, true, () => {
+      showPinMessagePopup(peerId, 0, true, () => {
         this.chat.appImManager.setPeer({isDeleting: true}); // * close tab
 
         // ! костыль, это скроет закреплённые сообщения сразу, вместо того, чтобы ждать пока анимация перехода закончится
@@ -1611,7 +1608,7 @@ export default class ChatInput {
 
     this.giftControlBtn = this.createButtonIcon('gift hide');
     attachClickEvent(this.giftControlBtn, () => {
-      PopupElement.createPopup(PopupSendGift, {peerId: this.chat.peerId});
+      showSendGiftPopup({peerId: this.chat.peerId});
     }, {listenerSetter: this.listenerSetter});
 
     // The control container is now a single uniform-width plate:
@@ -2695,6 +2692,7 @@ export default class ChatInput {
       });
 
       this.peerChanging = false;
+      this.refreshStreamStoppable();
       // console.warn('[input] finishpeerchange ends');
     };
   }
@@ -3971,6 +3969,11 @@ export default class ChatInput {
       return;
     }
 
+    if(this.sendBtnIcon === 'stop') {
+      this.stopStreamedDraft();
+      return;
+    }
+
     const isInputEmpty = this.isInputEmpty();
     const hasAnyRecorder = this.recordingController.hasAnyRecorder();
     if(this.chat.type === ChatType.Stories && isInputEmpty && !this.freezedFocused && this.canForwardStory) {
@@ -4074,7 +4077,7 @@ export default class ChatInput {
       }
 
       if(!draftsAreEqual(draft, originalDraft)) {
-        PopupElement.createPopup(PopupPeer, 'discard-editing', {
+        showPeerPopup('discard-editing', {
           buttons: [{
             langKey: 'Alert.Confirm.Discard',
             callback: () => {
@@ -4082,7 +4085,7 @@ export default class ChatInput {
             }
           }],
           descriptionLangKey: 'Chat.Edit.Cancel.Text'
-        }).show();
+        });
 
         return;
       }
@@ -4218,6 +4221,49 @@ export default class ChatInput {
     return isInputEmpty(this.messageInput);
   }
 
+  private stopStreamedDraft() {
+    const {peerId, threadId} = this.chat;
+    this.managers.appMessagesManager.stopStreamedMessageDraft(peerId, threadId);
+    this.setStreamStoppable(false, peerId, threadId);
+  }
+
+  private setStreamStoppable(stoppable: boolean, peerId: PeerId, threadId: number) {
+    if(this.chat.peerId !== peerId || (this.chat.threadId || 0) !== (threadId || 0)) {
+      return;
+    }
+
+    if(this.streamStoppable === stoppable) {
+      return;
+    }
+
+    this.streamStoppable = stoppable;
+    this.updateSendBtn();
+  }
+
+  /**
+   * A stream can already be running when the chat opens, and the manager only announces changes —
+   * so ask once per peer change. Deliberately not awaited: nothing on the chat-open path may wait
+   * on a manager round-trip.
+   */
+  private refreshStreamStoppable() {
+    const {peerId, threadId} = this.chat;
+    if(this.streamStoppable) {
+      // the previous chat's stream must not leave a Stop button behind
+      this.streamStoppable = false;
+      this.updateSendBtn();
+    }
+
+    if(!peerId) {
+      return;
+    }
+
+    this.managers.appMessagesManager.isStreamedMessageDraftStoppable(peerId, threadId).then((stoppable) => {
+      if(stoppable) {
+        this.setStreamStoppable(true, peerId, threadId);
+      }
+    });
+  }
+
   public updateSendBtn() {
     let icon: ChatSendBtnIcon;
 
@@ -4225,10 +4271,14 @@ export default class ChatInput {
 
     if(this.chat.type === ChatType.Stories && isInputEmpty && !this.freezedFocused && this.canForwardStory) icon = 'forward';
     else if(this.editMsgId) icon = 'edit';
+    // Stopping a bot's text stream takes the button over whatever is typed, exactly like in the
+    // other clients — saving an edit and finishing a recording still win over it.
+    else if(this.streamStoppable && !this.recording) icon = 'stop';
     else if(!this.recordingController?.hasVoiceRecorder() || this.recording || !isInputEmpty || this.forwarding || this.suggestedPost?.hasMedia) icon = this.chat.type === ChatType.Scheduled ? 'schedule' : 'send';
     else icon = this.recordingController.getActiveRecordingMediaType() === 'video' ? 'record-video' : 'record';
 
-    ['send', 'record', 'record-video', 'edit', 'schedule', 'forward'].forEach((i) => {
+    this.sendBtnIcon = icon;
+    ['send', 'record', 'record-video', 'edit', 'schedule', 'forward', 'stop'].forEach((i) => {
       this.btnSend.classList.toggle(i, icon === i);
     });
 
@@ -4552,7 +4602,7 @@ export default class ChatInput {
 
       this.onMessageSent();
     } else {
-      PopupElement.createPopup(PopupDeleteMessages, peerId, [editMsgId], chat.type);
+      showDeleteMessagesPopup(peerId, [editMsgId], chat.type);
       return;
     }
   }
@@ -4604,7 +4654,7 @@ export default class ChatInput {
     }
 
     if(document.sticker && getStickerEffectThumb(document) && !rootScope.premium && !ignoreNoPremium) {
-      PopupPremium.show({feature: 'premium_stickers'});
+      showPremiumPopup({feature: 'premium_stickers'});
       return false;
     }
 
@@ -4701,7 +4751,35 @@ export default class ChatInput {
 
       this.restoreInputLock = restoreInputLock;
     };
-    f();
+    return f();
+  }
+
+  /**
+   * One-click "edit this photo/video" from outside the composer (bubble context
+   * menu, media viewer): enter editing for the message and go straight to the
+   * media editor, whose result lands in the send popup as a replacement.
+   *
+   * Backing out of the editor backs out of editing too, so a menu click that
+   * ends in nothing leaves the composer as it was.
+   */
+  public async initMessageMediaEditing(mid: number) {
+    if(!this.chat.getMessage(mid)) { // e.g. a message this chat's storage does not hold
+      return;
+    }
+
+    await this.initMessageEditing(mid);
+
+    if(this.editMsgId !== mid) { // raced with another helper
+      return;
+    }
+
+    await this.editMediaWithEditor({
+      onAbort: () => {
+        if(this.editMsgId === mid) {
+          this.onHelperCancel(undefined, true);
+        }
+      }
+    });
   }
 
   public initSuggestPostChange(mid: number) {
@@ -5224,11 +5302,11 @@ export default class ChatInput {
   }
 
   public async openSuggestPostPopup(initial?: SuggestedPostPayload) {
-    const {default: SuggestPostPopup} = await import('./suggestPostPopup');
-    new SuggestPostPopup({HotReloadGuard: SolidJSHotReloadGuardProvider, suggestChange: !!initial?.changeMid, initialStars: initial?.stars, initialTimestamp: initial?.timestamp, onFinish: (payload) => {
+    const {default: showSuggestPostPopup} = await import('./suggestPostPopup');
+    showSuggestPostPopup({HotReloadGuard: SolidJSHotReloadGuardProvider, suggestChange: !!initial?.changeMid, initialStars: initial?.stars, initialTimestamp: initial?.timestamp, onFinish: (payload) => {
       const balance = +useStars()() || 0;
       if(!this.chat.canManageDirectMessages && payload.stars && payload.stars > balance) {
-        PopupElement.createPopup(PopupStars, {spendPurposePeerId: this.chat.peerId});
+        showStarsPopup({spendPurposePeerId: this.chat.peerId});
         return;
       }
 
@@ -5250,7 +5328,7 @@ export default class ChatInput {
       if(this.inputState.store.isSuggestingUneditablePostChange) {
         this.sendMessage();
       }
-    }}).show();
+    }});
   }
 
   private createSuggestedPostSubtitle(payload: SuggestedPostPayload) {
@@ -5311,15 +5389,25 @@ export default class ChatInput {
     return mediaElement;
   }
 
-  private async editMediaWithEditor(): Promise<void> {
-    if(!this.editMessage) return;
+  /**
+   * `onAbort` fires whenever the flow ends without producing an edited file —
+   * the media could not be prepared, or the user closed the editor.
+   */
+  public async editMediaWithEditor({onAbort}: {onAbort?: () => void} = {}): Promise<void> {
+    if(!this.editMessage) {
+      onAbort?.();
+      return;
+    }
 
     const media = this.editMessage.media;
 
     const mediaElement = await this.tryGetEditMediaElementFromChat();
 
     const payload = getOpenMediaPayload(media);
-    if(!payload) return;
+    if(!payload) {
+      onAbort?.();
+      return;
+    }
 
     const middlewareHelper = this.getMiddleware().create();
     const middleware = middlewareHelper.get();
@@ -5336,7 +5424,7 @@ export default class ChatInput {
     };
     try {
       watched = await this.watchDownloadProgress({
-        getDownloadPromise: () => (downloadPromise = payload.downloadMediaBlob()),
+        getDownloadPromise: () => (downloadPromise = appDownloadManager.downloadMedia(payload.downloadOptions)),
         getResult: async() => {
           const mediaBlob = await downloadPromise;
           const mediaUrl = objectURLs.create(mediaBlob);
@@ -5352,12 +5440,14 @@ export default class ChatInput {
       });
     } catch(error) {
       objectURLs.dispose();
+      onAbort?.();
       throw error;
     }
 
     const {result, waitBeforeCleanup} = watched;
     if(!result || !middleware()) {
       objectURLs.dispose();
+      onAbort?.();
       return;
     }
 
@@ -5365,6 +5455,7 @@ export default class ChatInput {
 
     if(!mediaElement && !createdMediaElement) {
       objectURLs.dispose();
+      onAbort?.();
       return;
     }
 
@@ -5373,11 +5464,13 @@ export default class ChatInput {
       mediaEditor = await import('@components/mediaEditor');
     } catch(error) {
       objectURLs.dispose();
+      onAbort?.();
       throw error;
     }
 
     if(!middleware()) {
       objectURLs.dispose();
+      onAbort?.();
       return;
     }
 
@@ -5390,6 +5483,7 @@ export default class ChatInput {
       middlewareHelper.destroy();
     });
 
+    let finished = false;
     openEditor({
       managers: this.managers,
       mediaSrc: mediaUrl,
@@ -5398,16 +5492,18 @@ export default class ChatInput {
       rect: usedMediaElement.getBoundingClientRect(),
       animatedCanvasSize: getSourceSize(usedMediaElement),
       source: usedMediaElement,
-      onClose: () => objectURLs.dispose(),
+      onClose: () => {
+        objectURLs.dispose();
+        if(!finished) onAbort?.();
+      },
       onEditFinish: async(result) => {
-        const popup = new PopupNewMedia(this.chat, [
+        finished = true;
+        showNewMediaPopup(this.chat, [
           {
             file: new File([mediaBlob], payload.fileName, {type: mediaBlob.type}),
             editResult: result
           }
         ], 'media');
-
-        popup.show(false);
       },
       canImageResultInGIF: !this.isEditingMediaFromAlbum()
     });
@@ -5472,96 +5568,5 @@ export default class ChatInput {
 
   private isEditingMediaFromAlbum() {
     return !!this.editMessage?.grouped_id;
-  }
-}
-
-function getOpenMediaPayload(media: MessageMedia | null | undefined) {
-  if(!media) return;
-  if(media._ === 'messageMediaPhoto' && media.photo?._ === 'photo') return getOpenMediaPhotoPayload(media.photo);
-  if(media._ === 'messageMediaDocument' && media.document?._ === 'document') return getOpenMediaVideoPayload(media.document);
-}
-
-function canEditMediaWithEditor(media: MessageMedia) {
-  return !!getOpenMediaPayload(media);
-}
-
-type OpenMediaPayload = {
-  fileName: string;
-  mediaType: MediaEditorProps['mediaType']
-  createCanvasSource: (url: string, middleware: Middleware) => Promise<HTMLImageElement | HTMLVideoElement>;
-  downloadMediaBlob: () => DownloadBlob;
-};
-
-function getOpenMediaPhotoPayload(photo: Photo.photo): OpenMediaPayload {
-  const photoSizes = photo.sizes.slice().filter((size) => (size as PhotoSize.photoSize).w) as PhotoSize.photoSize[];
-  photoSizes.sort((a, b) => b.size - a.size);
-  const fullPhotoSize = photoSizes?.[0];
-
-  if(!fullPhotoSize?.w || !fullPhotoSize?.h) return;
-
-  return {
-    fileName: tryGetFileName(() => getFileNameByLocation(getPhotoDownloadOptions(photo, fullPhotoSize).location)),
-    mediaType: 'image',
-    createCanvasSource: createImageSource,
-    downloadMediaBlob: () =>
-      appDownloadManager.downloadMedia({
-        media: photo,
-        thumb: fullPhotoSize
-      })
-  };
-}
-
-function getOpenMediaVideoPayload(document: Document.document): OpenMediaPayload {
-  if(!document.size || document.size > MAX_EDITABLE_VIDEO_SIZE) return;
-
-  return {
-    fileName: tryGetFileName(() => document.file_name || getFileNameByLocation(getDocumentDownloadOptions(document).location)),
-    mediaType: 'video',
-    createCanvasSource: createVideoSource,
-    downloadMediaBlob: () =>
-      appDownloadManager.downloadMedia({
-        media: document,
-        thumb: undefined
-      })
-  };
-}
-
-async function createImageSource(url: string) {
-  const img = new Image();
-  await renderImageFromUrlPromise(img, url);
-  return img;
-}
-
-async function createVideoSource(url: string, middleware: Middleware) {
-  const video = createVideo({middleware});
-
-  video.playsInline = true;
-  video.src = url;
-  video.controls = false;
-  video.muted = true;
-  video.preload = 'auto';
-
-  const deferred = deferredPromise<void>();
-  video.requestVideoFrameCallback(() => {
-    deferred.resolve();
-  });
-
-  await onMediaLoad(video);
-
-  await deferred;
-
-  return video;
-}
-
-function getSourceSize(source: HTMLVideoElement | HTMLImageElement): NumberPair {
-  return source instanceof HTMLVideoElement ? [source.videoWidth, source.videoHeight] : [source.naturalWidth, source.naturalHeight];
-}
-
-function tryGetFileName(fn: () => string) {
-  const defaultFileName = 'edited-media';
-  try {
-    return fn() || defaultFileName;
-  } catch{
-    return 'edited-media';
   }
 }

@@ -28,6 +28,7 @@ import '@helpers/peerIdPolyfill';
 import '@lib/polyfill';
 import '@lib/debug/mountLogExport'; // main-thread-only: wires window.downloadLogs / collectLogs
 import '@lib/debug/memoryReport'; // main-thread-only: wires window.memoryReport
+import '@lib/debug/memoryWatch'; // main-thread-only: wires window.memoryWatch (crash-proof memory series)
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {paintChatPageSnapshot, replaceChatPageSnapshot, watchChatPageSnapshot} from '@lib/chatPageSnapshotView';
 import type {ChatPageKey} from '@lib/chatPageSnapshot';
@@ -59,7 +60,7 @@ import {scopeServerStorageKey} from '@config/serverContext';
 import replaceChildrenPolyfill from '@helpers/dom/replaceChildrenPolyfill';
 import listenForWindowPrint from '@helpers/dom/windowPrint';
 import cancelImageEvents from '@helpers/dom/cancelImageEvents';
-import PopupElement from '@components/popups';
+import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import type {LangPackDifference} from '@layer';
@@ -385,11 +386,7 @@ function onInstanceDeactivated(reason: InstanceDeactivateReason) {
     }
   };
 
-  const isUpdated = reason === 'version';
-  const popup = PopupElement.createPopup(PopupElement, 'popup-instance-deactivated', {overlayClosable: true});
-  const c = document.createElement('div');
-  c.classList.add('instance-deactivated-container');
-  (popup as any).container.replaceWith(c);
+  document.body.classList.add('deactivated');
 
   const header = document.createElement('div');
   header.classList.add('header');
@@ -399,12 +396,14 @@ function onInstanceDeactivated(reason: InstanceDeactivateReason) {
   subtitle.classList.add('subtitle');
   subtitle.append(i18n(map[reason].subtitle));
 
-  c.append(header, subtitle);
-
-  document.body.classList.add('deactivated');
-
-  popup.addEventListener('close', map[reason].onClick);
-  popup.show();
+  // the entry file is plain .ts, so the popup is composed by calling the component
+  createPopup(() => PopupElement({
+    class: 'popup-instance-deactivated',
+    containerClass: 'instance-deactivated-container',
+    closable: true,
+    onClose: map[reason].onClick,
+    children: [header, subtitle]
+  }));
 };
 
 const TIME_LABEL = 'Elapsed time since unlocked';
@@ -688,12 +687,13 @@ const onDocumentReady = async() => {
   if(hash.startsWith('#~') && authState._ === 'authStateSignedIn') await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
   const splitted = hash.split('?');
   const params = hash.startsWith('#~') ? {} : parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
+  const webAuthTokenIsTest = params.tgWebAuthTest !== undefined && !!+params.tgWebAuthTest;
   if(params.tgWebAuthToken && authState._ !== 'authStateSignedIn') {
     const data: AuthState.signImport['data'] = {
       token: params.tgWebAuthToken,
       dcId: +params.tgWebAuthDcId,
       userId: params.tgWebAuthUserId.toUserId(),
-      isTest: params.tgWebAuthTest !== undefined && !!+params.tgWebAuthTest,
+      isTest: webAuthTokenIsTest,
       tgAddr: params.tgaddr
     };
 
@@ -710,6 +710,13 @@ const onDocumentReady = async() => {
     }
 
     rootScope.managers.appStateManager.pushToState('authState', authState = {_: 'authStateSignImport', data});
+  }
+
+  // Already signed in, so the import above never ran and the token is left
+  // hanging — a token for the other environment is unreachable from here, the
+  // rest is ours to drop.
+  if(params.tgWebAuthToken && authState._ === 'authStateSignedIn' && webAuthTokenIsTest === Modes.test) {
+    rootScope.managers.appAccountManager.cancelWebTokenAuthorization(params.tgWebAuthToken, +params.tgWebAuthDcId);
   }
 
   if(params.tgWebAuthToken) {

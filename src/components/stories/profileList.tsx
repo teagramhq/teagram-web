@@ -33,13 +33,13 @@ import {AppMyStoriesTab} from '@components/solidJsTabs/tabs';
 import SidebarSlider from '../slider';
 import InputField from '@components/inputField';
 import confirmationPopup from '@components/confirmationPopup';
-import PopupElement from '@components/popups';
-import PopupChooseStory from '@components/popups/chooseStoryPopup';
+import showChooseStoryPopup from '@components/popups/chooseStoryPopup';
 import createSubmenuTrigger from '@components/createSubmenuTrigger';
 import showStoriesStealthModePopup from '@components/popups/storiesStealthMode';
 import {toastNew} from '@components/toast';
 import {IconTsx} from '@components/iconTsx';
 import LottieAnimation from '@components/lottieAnimation';
+import Tabs from '@components/tabs';
 import lottieLoader from '@lib/lottie/lottieLoader';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {handleShareStory} from './share';
@@ -437,11 +437,8 @@ function StoriesAlbums(props: {
 }
 
 async function openAddToAlbumPopup(peerId: PeerId, albumId: number) {
-  const popup = PopupElement.createPopup(PopupChooseStory, {peerId, albumId});
-  popup.show();
-
   const result = await new Promise<{added: number[], removed: number[]} | null>((resolve) => {
-    popup.addEventListener('finish', resolve);
+    showChooseStoryPopup({peerId, albumId, onFinish: resolve});
   });
 
   if(!result) return;
@@ -782,13 +779,14 @@ function StoriesSelectionToolbar(props: {
     return <Portal mount={props.mount}>{content}</Portal>;
   }
 
+  // with nowhere to mount into, the toolbar brings the plate the search tabs would have sat on
   return (
-    <div
-      class="search-super-tabs-scrollable menu-horizontal-scrollable sticky is-single"
+    <Tabs.MenuShell
+      class="search-super-tabs-scrollable sticky is-single"
       classList={{'is-selecting': props.selection.selecting(), 'backwards': !props.selection.selecting()}}
     >
       {content}
-    </div>
+    </Tabs.MenuShell>
   );
 }
 

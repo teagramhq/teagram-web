@@ -267,15 +267,48 @@ port.addMultipleEventsListeners({
 
   toggleUsingPasscode: async(payload, source) => {
     if(payload.isUsingPasscode) await disableChatPageSnapshots();
-    DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
-    EncryptionKeyStore.save(payload.encryptionKey);
+    // * when disabling, the old key stays until everything is decrypted - a store nobody has opened
+    // * yet still has to be read with it
+    const previousKey = EncryptionKeyStore.getUndeferred();
+    if(payload.isUsingPasscode) {
+      EncryptionKeyStore.save(payload.encryptionKey);
+    }
 
-    await Promise.all([
-      AppStorage.toggleEncryptedForAll(payload.isUsingPasscode),
-      payload.isUsingPasscode ?
-        sessionStorage.encryptEncryptable() :
-        sessionStorage.decryptEncryptable()
-    ]);
+    let appStorageMigrated = false;
+    try {
+      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode);
+      appStorageMigrated = true;
+
+      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable();
+      else await sessionStorage.decryptEncryptable();
+    } catch(error) {
+      const rollbackErrors: unknown[] = [];
+
+      if(appStorageMigrated) {
+        try {
+          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode);
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+      }
+
+      if(payload.isUsingPasscode) EncryptionKeyStore.save(previousKey);
+
+      if(rollbackErrors.length) {
+        const rollbackFailure = new Error('Could not roll back all passcode storage migrations');
+        (rollbackFailure as any).cause = error;
+        (rollbackFailure as any).rollbackErrors = rollbackErrors;
+        throw rollbackFailure;
+      }
+
+      throw error;
+    }
+
+    if(!payload.isUsingPasscode) {
+      EncryptionKeyStore.save(null);
+    }
+
+    DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
 
     pushSingleManager.registerAgain();
 
@@ -286,6 +319,13 @@ port.addMultipleEventsListeners({
 
   changePasscode: async({toStore, encryptionKey}, source) => {
     await commonStateStorage.set({passcode: toStore});
+
+    // * the storages have to be read while the old key is still around, the ones that were never
+    // * opened would otherwise stay encrypted with it and become unreadable
+    await Promise.all([
+      AppStorage.loadEncryptedForAll(),
+      sessionStorage.loadEncryptable()
+    ]);
 
     EncryptionKeyStore.save(encryptionKey);
     await Promise.all([
