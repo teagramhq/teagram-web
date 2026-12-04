@@ -1,12 +1,71 @@
-import {expect, test, vi} from 'vitest';
+import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 
 const HANDOFF_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const HANDOFF_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 
+let initialUrl: string;
+let captureListeners: Array<{type: string, listener: EventListenerOrEventListenerObject}>;
+
+beforeEach(() => {
+  vi.resetModules();
+  initialUrl = window.location.href;
+  captureListeners = [];
+  delete (window as any).__teagramCapturedPrivateUsernameInvite;
+  delete (window as any).__teagramCapturePrivateUsernameInviteFragment;
+  delete (window.history as any).__teagramPrivateUsernameInviteHistoryCaptureInstalled;
+  delete (window as any).__teagramPrivateUsernameInvitePending;
+  Object.defineProperty(window.history, 'pushState', {
+    value: History.prototype.pushState.bind(window.history),
+    configurable: true,
+    writable: true
+  });
+  Object.defineProperty(window.history, 'replaceState', {
+    value: History.prototype.replaceState.bind(window.history),
+    configurable: true,
+    writable: true
+  });
+
+  const addEventListener = window.addEventListener.bind(window);
+  vi.spyOn(window, 'addEventListener').mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+    if(type === 'hashchange' || type === 'popstate') captureListeners.push({type, listener});
+    addEventListener(type, listener as EventListener, options);
+  }) as typeof window.addEventListener);
+});
+
+afterEach(() => {
+  captureListeners.forEach(({type, listener}) => window.removeEventListener(type, listener));
+  vi.restoreAllMocks();
+  Object.defineProperty(window.history, 'pushState', {
+    value: History.prototype.pushState.bind(window.history),
+    configurable: true,
+    writable: true
+  });
+  Object.defineProperty(window.history, 'replaceState', {
+    value: History.prototype.replaceState.bind(window.history),
+    configurable: true,
+    writable: true
+  });
+  delete (window.history as any).__teagramPrivateUsernameInviteHistoryCaptureInstalled;
+  delete (window as any).__teagramPrivateUsernameInvitePending;
+  window.name = '';
+  window.history.replaceState(window.history.state, '', initialUrl);
+  vi.resetModules();
+});
+
+test('keeps a captured invite in module memory without exposing it on window', async() => {
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.history.replaceState(window.history.state, '', `/?keep=1${HANDOFF_FRAGMENT}`);
+
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+
+  expect(capture.getCapturedPrivateUsernameInvite()).toBe(HANDOFF_FRAGMENT);
+  expect(Object.getOwnPropertyNames(window).some((key) => (window as any)[key] === HANDOFF_FRAGMENT)).toBe(false);
+  expect((window as any).__teagramCapturePrivateUsernameInviteFragment).toBeUndefined();
+});
+
 test('captures a v1 invite before starting the app bootstrap', async() => {
   const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', `/?keep=1${fragment}`);
-  vi.resetModules();
   const startBootstrap = vi.fn(() => Promise.resolve());
   let bootstrapSawClearedFragment = false;
   vi.doMock('@/bootstrap', () => {
@@ -29,13 +88,11 @@ test('captures a v1 invite before starting the app bootstrap', async() => {
   expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
 
   vi.doUnmock('@/bootstrap');
-  vi.resetModules();
 });
 
 test('captures and clears a v1 invite written by replaceState without a hashchange event', async() => {
   const originalUrl = window.location.href;
   window.history.replaceState(window.history.state, '', '/?keep=1');
-  vi.resetModules();
 
   const capture = await import('@/helpers/capturePrivateUsernameInvite');
   const hashChange = vi.fn();
@@ -51,14 +108,12 @@ test('captures and clears a v1 invite written by replaceState without a hashchan
   } finally {
     window.removeEventListener('hashchange', hashChange);
     window.history.replaceState(window.history.state, '', originalUrl);
-    vi.resetModules();
   }
 });
 
 test('holds app startup until the new-account invite handoff is captured', async() => {
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
-  vi.resetModules();
 
   let receiveFragment: ((fragment: string) => void) | undefined;
   let bootstrapModuleLoaded = false;
@@ -107,14 +162,12 @@ test('holds app startup until the new-account invite handoff is captured', async
   window.name = '';
   vi.doUnmock('@/bootstrap');
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
-  vi.resetModules();
 });
 
 test('flags a stored invite retry for signed-in startup', async() => {
   const secret = 'c'.repeat(64);
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.sessionStorage.setItem('teagram-invite-secret', secret);
-  vi.resetModules();
 
   await import('@/helpers/capturePrivateUsernameInvite');
   expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);
@@ -123,6 +176,4 @@ test('flags a stored invite retry for signed-in startup', async() => {
   expect(takePrivateUsernameInviteSecretFromFragment()).toBe(secret);
   expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
-
-  vi.resetModules();
 });

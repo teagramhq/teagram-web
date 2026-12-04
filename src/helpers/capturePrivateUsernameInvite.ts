@@ -4,20 +4,17 @@ export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
 const HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
-const CAPTURED_INVITE_KEY = '__teagramCapturedPrivateUsernameInvite';
-const CAPTURE_INVITE_HANDLER_KEY = '__teagramCapturePrivateUsernameInviteFragment';
 const HISTORY_CAPTURE_INSTALLED_KEY = '__teagramPrivateUsernameInviteHistoryCaptureInstalled';
 
 const runtime = window as any;
 const historyRuntime = history as any;
-let capturedInviteFragment: string | undefined = runtime[CAPTURED_INVITE_KEY];
+let capturedInviteFragment: string | undefined;
 const capturedInviteFragmentListeners = new Set<(fragment: string) => void>();
 
 function storeCapturedInviteFragment(fragment: string) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
 
   capturedInviteFragment = fragment;
-  runtime[CAPTURED_INVITE_KEY] = fragment;
   runtime.__teagramPrivateUsernameInvitePending = true;
   capturedInviteFragmentListeners.forEach((listener) => listener(fragment));
   return true;
@@ -33,10 +30,8 @@ try {
 if(hasInviteFragment) {
   history.replaceState(history.state, '', location.href.slice(0, -fragment.length));
   capturedInviteFragment = fragment;
-  runtime[CAPTURED_INVITE_KEY] = fragment;
 }
 
-runtime[CAPTURE_INVITE_HANDLER_KEY] = storeCapturedInviteFragment;
 if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
   type HistoryStateMethod = (state: unknown, unused: string, url?: string | URL | null) => void;
   const nativePushState = history.pushState.bind(history) as HistoryStateMethod;
@@ -59,12 +54,12 @@ if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
     if(url == null) {
       nativeMethod(state, unused, url);
       nativeReplaceState(history.state, '', destination.href);
-      runtime[CAPTURE_INVITE_HANDLER_KEY]?.(fragment);
+      storeCapturedInviteFragment(fragment);
       return;
     }
 
     nativeMethod(state, unused, destination.href);
-    runtime[CAPTURE_INVITE_HANDLER_KEY]?.(fragment);
+    storeCapturedInviteFragment(fragment);
   };
 
   history.pushState = ((state: unknown, unused: string, url?: string | URL | null) =>
@@ -79,7 +74,7 @@ if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
     const url = new URL(location.href);
     url.hash = '';
     nativeReplaceState(history.state, '', url.href);
-    runtime[CAPTURE_INVITE_HANDLER_KEY]?.(currentFragment);
+    storeCapturedInviteFragment(currentFragment);
   };
   window.addEventListener('hashchange', captureCurrentFragment);
   window.addEventListener('popstate', captureCurrentFragment);
@@ -91,7 +86,6 @@ export const privateInviteHandoff = privateInviteHandoffPending ?
   import('@helpers/privateUsernameInviteHandoff')
   .then(({capturePrivateUsernameInviteAccountHandoff}) => capturePrivateUsernameInviteAccountHandoff((fragment) => {
     capturedInviteFragment = fragment;
-    runtime[CAPTURED_INVITE_KEY] = fragment;
     runtime.__teagramPrivateUsernameInvitePending = true;
     capturedInviteFragmentListeners.forEach((listener) => listener(fragment));
   }))
@@ -111,7 +105,6 @@ export function getCapturedPrivateUsernameInvite(consume = false) {
   const fragment = capturedInviteFragment;
   if(consume) {
     capturedInviteFragment = undefined;
-    runtime[CAPTURED_INVITE_KEY] = undefined;
     delete runtime.__teagramPrivateUsernameInvitePending;
   }
   return fragment;
