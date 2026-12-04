@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {decodeFragmentLink, encodeFragmentLink} from '@/lib/fragmentLink';
+import {createFragmentLink, decodeFragmentLink, encodeFragmentLink as encodeValidatedFragmentLink, type FragmentLinkInput} from '@/lib/fragmentLink';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM} from '@config/serverHost';
 import {
   isCrossServerProfileSearch,
@@ -14,6 +14,8 @@ import {
   readCrossServerProfileContext,
   writeCrossServerProfileContext
 } from '@/lib/crossServerFragment';
+
+const encodeFragmentLink = (link: FragmentLinkInput) => encodeValidatedFragmentLink(createFragmentLink(link));
 
 function memoryStorage(): Storage {
   const values = new Map<string, string>();

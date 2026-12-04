@@ -7,12 +7,14 @@ vi.mock('@config/serverContext', () => {
 });
 
 import {
+  createFragmentLink,
   decodeFragmentLink,
   dispatchDefaultServerFragmentLink,
   encodeFragmentLink,
   FragmentLinkError,
   isDispatchableFragment,
   resolvePrivateUsernameV1InviteSecret,
+  withFragmentLinkHost,
   type FragmentLink
 } from '@/lib/fragmentLink';
 
@@ -47,25 +49,55 @@ function linkFromInput(input: VectorInput): FragmentLink {
   const host = input.host ? {host: input.host} : {};
   switch(input.type) {
     case 1:
-      return {type: 1, ...host, username: input.username!};
+      return createFragmentLink({type: 1, ...host, username: input.username!});
     case 2:
-      return {type: 2, ...host, username: input.username!, messageId: BigInt(input.message_id!)};
+      return createFragmentLink({type: 2, ...host, username: input.username!, messageId: BigInt(input.message_id!)});
     case 3:
-      return {type: 3, ...host, channelId: BigInt(input.channel_id!), messageId: BigInt(input.message_id!)};
+      return createFragmentLink({type: 3, ...host, channelId: BigInt(input.channel_id!), messageId: BigInt(input.message_id!)});
     case 4:
-      return {type: 4, ...host, hash: bytesFromHex(input.join_hash_hex!)};
+      return createFragmentLink({type: 4, ...host, hash: bytesFromHex(input.join_hash_hex!)});
     case 5:
-      return {type: 5, ...host, secret: bytesFromHex(input.secret_hex!)};
+      return createFragmentLink({type: 5, ...host, secret: bytesFromHex(input.secret_hex!)});
     case 6:
-      return {type: 6, ...host, shortName: input.short_name!};
+      return createFragmentLink({type: 6, ...host, shortName: input.short_name!});
     case 7:
-      return {type: 7, ...host, shortName: input.short_name!};
+      return createFragmentLink({type: 7, ...host, shortName: input.short_name!});
     default:
       throw new Error(`Unknown test vector type ${input.type}`);
   }
 }
 
 describe('v1 fragment link codec', () => {
+  it('validates link construction and gives a missing host one representation', () => {
+    expect(() => createFragmentLink({type: 1, username: 'a'})).toThrowError(expect.objectContaining({kind: 'invalid_username'}));
+    expect(() => createFragmentLink({type: 2, username: 'alice', messageId: BigInt(0)})).toThrowError(expect.objectContaining({kind: 'invalid_id'}));
+    expect(() => createFragmentLink({type: 3, channelId: BigInt('9223372036854775808'), messageId: BigInt(1)}))
+      .toThrowError(expect.objectContaining({kind: 'invalid_id'}));
+    expect(() => createFragmentLink({type: 5, secret: new Uint8Array(31)})).toThrowError(expect.objectContaining({kind: 'invalid_secret'}));
+    expect(() => createFragmentLink({type: 6, shortName: 'not valid'})).toThrowError(expect.objectContaining({kind: 'invalid_text'}));
+    const emptyHost = createFragmentLink({type: 1, host: '', username: 'alice'});
+    const undefinedHost = createFragmentLink({type: 1, host: undefined, username: 'alice'});
+    expect(emptyHost).toEqual({type: 1, username: 'alice'});
+    expect(Object.prototype.hasOwnProperty.call(emptyHost, 'host')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(undefinedHost, 'host')).toBe(false);
+  });
+
+  it('keeps the link variant when adding a host', () => {
+    const hosted = withFragmentLinkHost(createFragmentLink({type: 1, username: 'alice'}), 'chat.example');
+    const profileType: 1 = hosted.type;
+
+    expect(profileType).toBe(1);
+    expect(hosted.host).toBe('chat.example');
+  });
+
+  it('does not let raw link data satisfy the encoder type', () => {
+    if(false) {
+      // @ts-expect-error fragment links must come from the validating constructor
+      const rawLink: FragmentLink = {type: 1, username: 'alice'};
+      encodeFragmentLink(rawLink);
+    }
+  });
+
   it.each(vectors.valid)('decodes $name and reproduces its canonical code', (vector) => {
     const link = linkFromInput(vector.input);
 
@@ -123,7 +155,7 @@ describe('v1 fragment link codec', () => {
 
   it('dispatches an explicit exact-default-host link only in the default profile', async() => {
     const dispatch = vi.fn();
-    const fragment = encodeFragmentLink({type: 1, host: 'web.teagram.io', username: 'alice'});
+    const fragment = encodeFragmentLink(createFragmentLink({type: 1, host: 'web.teagram.io', username: 'alice'}));
 
     expect(isDispatchableFragment(fragment, true)).toBe(true);
     expect(isDispatchableFragment(fragment, false)).toBe(false);
@@ -133,7 +165,7 @@ describe('v1 fragment link codec', () => {
 
   it('dispatches a default-server type-5 invite but keeps it out of generic validation', async() => {
     const dispatch = vi.fn();
-    const invite = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    const invite = encodeFragmentLink(createFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)}));
 
     await expect(dispatchDefaultServerFragmentLink(invite, dispatch, true)).resolves.toBe(true);
     expect(dispatch).toHaveBeenCalledWith(decodeFragmentLink(invite));

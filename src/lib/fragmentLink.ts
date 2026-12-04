@@ -8,14 +8,20 @@ const MAX_USERNAME_BYTES = 22;
 const MAX_SHORT_NAME_BYTES = 43;
 const MAX_SHORT_NAME_LENGTH = 64;
 
-export type FragmentLink =
-  | {type: 1, host?: string, username: string}
-  | {type: 2, host?: string, username: string, messageId: bigint}
-  | {type: 3, host?: string, channelId: bigint, messageId: bigint}
-  | {type: 4, host?: string, hash: Uint8Array}
-  | {type: 5, host?: string, secret: Uint8Array}
-  | {type: 6, host?: string, shortName: string}
-  | {type: 7, host?: string, shortName: string};
+export type FragmentLinkInput =
+  | {type: 1, host?: string | null, username: string}
+  | {type: 2, host?: string | null, username: string, messageId: bigint}
+  | {type: 3, host?: string | null, channelId: bigint, messageId: bigint}
+  | {type: 4, host?: string | null, hash: Uint8Array}
+  | {type: 5, host?: string | null, secret: Uint8Array}
+  | {type: 6, host?: string | null, shortName: string}
+  | {type: 7, host?: string | null, shortName: string};
+
+declare const fragmentLinkBrand: unique symbol;
+type FragmentLinkBrand = {readonly [fragmentLinkBrand]: true};
+type ValidatedFragmentLink<T extends FragmentLinkInput> = T extends FragmentLinkInput ?
+  Readonly<Omit<T, 'host'> & {host?: string}> & FragmentLinkBrand : never;
+export type FragmentLink = ValidatedFragmentLink<FragmentLinkInput>;
 
 declare const inviteSecretBrand: unique symbol;
 export type InviteSecret = string & {readonly [inviteSecretBrand]: true};
@@ -117,11 +123,11 @@ function encodeShortName(shortName: string) {
   return encodeText(shortName, 'short_name');
 }
 
-function fieldsForLink(link: FragmentLink) {
+function fieldsForLink(link: FragmentLinkInput) {
   const fields: Uint8Array[] = [];
   let header = (VERSION << 6) | link.type;
 
-  if(link.host !== undefined && link.host !== '') {
+  if(link.host !== undefined && link.host !== null && link.host !== '') {
     const host = normalizeHost(link.host);
     if(host === DEFAULT_LINK_HOST) fail('non_canonical', 'host');
     fields.push(encodeText(host, 'host'));
@@ -162,6 +168,18 @@ function fieldsForLink(link: FragmentLink) {
     for(const byte of field) bytes.push(byte);
   });
   return new Uint8Array(bytes);
+}
+
+export function createFragmentLink<T extends FragmentLinkInput>(link: T): ValidatedFragmentLink<T> {
+  fieldsForLink(link);
+  const {host, ...fields} = link;
+  const normalizedHost = host === undefined || host === null || host === '' ? undefined : normalizeHost(host);
+  const normalizedLink = normalizedHost === undefined ? fields : {...fields, host: normalizedHost};
+  return normalizedLink as unknown as ValidatedFragmentLink<T>;
+}
+
+export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T & {host: string}> {
+  return createFragmentLink({...link, host});
 }
 
 export function encodeFragmentLink(link: FragmentLink) {
@@ -314,7 +332,7 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
     host = normalizeHost(decodeText(fields[fieldIndex++], 'host'));
   }
 
-  let link: FragmentLink;
+  let link: FragmentLinkInput;
   switch(type) {
     case 1:
       link = {type: 1, ...(host === undefined ? {} : {host}), username: decodeUsername(fields[fieldIndex])};
@@ -353,8 +371,9 @@ export function decodeFragmentLink(fragment: string): FragmentLink {
   }
 
   if(link.type === 4 && link.hash.length === 0) fail('empty_field', 'hash');
-  if(encodeFragmentLink(link) !== fragment) fail('non_canonical', 'fragment');
-  return link;
+  const validatedLink = createFragmentLink(link);
+  if(encodeFragmentLink(validatedLink) !== fragment) fail('non_canonical', 'fragment');
+  return validatedLink;
 }
 
 export function decodeV1InviteSecret(fragment: string): InviteSecret | undefined {
