@@ -1165,6 +1165,59 @@ describe('private username sign-in card', () => {
     expect(JSON.stringify(mocks.invokeApi.mock.calls[2][1])).not.toContain(secret);
   });
 
+  it('restores open invite registration from a retained invite after a malformed v1 link', async() => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const fragment = encodeFragmentLink({
+      type: 5,
+      secret: Uint8Array.from({length: 32}, (_, index) => index)
+    });
+    history.replaceState(history.state, '', `/?debug=1${fragment}`);
+    captureV1InviteSecret();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    mocks.decodeV1InviteSecret.mockReturnValueOnce(secret).mockReturnValueOnce(undefined);
+
+    mount();
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
+
+    (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Sign in') as HTMLButtonElement).click();
+    expect(document.querySelector('input[aria-label="Invite link or code"]')).toBeNull();
+    expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true);
+
+    expect(restorePrivateUsernameV1InviteFragment('#~RQmalformed')).toBe(true);
+    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button')).some((button) => button.textContent === 'Create account')).toBe(true));
+  });
+
+  it('ignores an older invite decode while a newer v1 invite is loading', async() => {
+    const firstSecret = 'a'.repeat(64);
+    const secondSecret = 'b'.repeat(64);
+    let resolveFirst!: (links: {decodeV1InviteSecret: typeof mocks.decodeV1InviteSecret}) => void;
+    let resolveSecond!: (links: {decodeV1InviteSecret: typeof mocks.decodeV1InviteSecret}) => void;
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    mocks.loadFragmentLinks
+    .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+    .mockReturnValueOnce(new Promise((resolve) => { resolveSecond = resolve; }));
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+
+    mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    restorePrivateUsernameV1InviteFragment('#~RQfirst');
+    restorePrivateUsernameV1InviteFragment('#~RQsecond');
+    await vi.waitFor(() => expect(mocks.loadFragmentLinks).toHaveBeenCalledTimes(2));
+
+    resolveFirst({decodeV1InviteSecret: vi.fn().mockReturnValue(firstSecret)});
+    await flushAuthFlow();
+    const interimState = {
+      invite: document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value,
+      displayNameVisible: !!document.querySelector('input[aria-label="Display name"]')
+    };
+
+    resolveSecond({decodeV1InviteSecret: vi.fn().mockReturnValue(secondSecret)});
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secondSecret));
+    expect(interimState).toEqual({invite: undefined, displayNameVisible: false});
+  });
+
   it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {
     let rejectRequest!: (error: unknown) => void;
     mocks.invokeApi.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRequest = reject; }));

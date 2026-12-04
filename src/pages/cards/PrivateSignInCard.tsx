@@ -104,6 +104,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   let v1InviteLoadPending = !!pendingV1InviteFragment && getRuntimeServerId() === 'default';
   let registrationConfigLoaded = false;
   let configuredRegistrationMode: PrivateUsernameRegistrationMode = 'closed';
+  let v1InviteDecodeRequest = 0;
+
+  function getEffectiveRegistrationMode() {
+    return v1InviteSecretFromLink() && configuredRegistrationMode !== 'closed' ? 'invite' : configuredRegistrationMode;
+  }
 
   async function requestTermsAcceptance(terms: HelpTermsOfService): Promise<boolean> {
     const termsId = terms.id?.data;
@@ -887,16 +892,19 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   async function loadV1InviteFragment(fragment: string) {
+    const request = ++v1InviteDecodeRequest;
     if(getRuntimeServerId() !== 'default') return;
     v1InviteLoadPending = true;
     if(registrationConfigLoaded) setRegistrationMode('closed');
     v1InviteLoadFailed = false;
     try {
       const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+      if(request !== v1InviteDecodeRequest) return;
       pendingV1InviteFragment = undefined;
       if(!fragmentLinks) return;
 
       const secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
 
       setV1InviteSecretFromLink(secret);
@@ -907,13 +915,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         startRegistration();
       }
     } catch(error) {
-      log.error('loading private username invite failed', error);
-      v1InviteLoadFailed = true;
+      if(request === v1InviteDecodeRequest) {
+        log.error('loading private username invite failed', error);
+        v1InviteLoadFailed = true;
+      }
     } finally {
-      v1InviteLoadPending = false;
-      if(registrationConfigLoaded && !v1InviteSecretFromLink()) {
-        setRegistrationMode(configuredRegistrationMode);
-        if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
+      if(request === v1InviteDecodeRequest) {
+        v1InviteLoadPending = false;
+        if(registrationConfigLoaded) {
+          setRegistrationMode(getEffectiveRegistrationMode());
+          if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
+        }
       }
     }
   }
@@ -1035,7 +1047,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
       setRegistrationMode(v1InviteLoadPending ? 'closed' :
-        v1InviteSecretFromLink() && configuredRegistrationMode !== 'closed' ? 'invite' : configuredRegistrationMode);
+        getEffectiveRegistrationMode());
       setTurnstileSiteKey(config.turnstile?.site_key);
       updateSignInValidity();
       updateRegistrationValidity();
@@ -1074,6 +1086,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   onCleanup(() => {
     cancelled = true;
+    ++v1InviteDecodeRequest;
     serverSelectionAbortController?.abort();
     turnstile.cancel();
     activeIdentifier = '';
