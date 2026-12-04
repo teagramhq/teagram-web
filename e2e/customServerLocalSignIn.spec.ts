@@ -2526,6 +2526,10 @@ test('opens a hosted invite only after consent and signs up on its named server'
     await auth.getByRole('textbox', {name: 'Password', exact: true}).fill(SERVER_PASSWORD);
     await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
     await auth.getByRole('button', {name: 'Create account'}).click();
+    // The server returns its sign-up terms before auth.signUp, so sign-up waits for this acceptance.
+    const terms = target.getByRole('dialog', {name: 'Terms of service'});
+    await expect(terms).toBeVisible({timeout: 30_000});
+    await terms.getByRole('button', {name: 'Accept'}).click();
     await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
     await target.screenshot({path: testInfo.outputPath('hosted-invite-real-server-signup.png')});
 
@@ -2593,7 +2597,8 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
     const trafficBeforeInvite = guestFlow.backendTraffic.length;
     await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
-    const addAccountDialog = page.getByRole('dialog', {name: 'New account'});
+    // This confirmation is a plain popup without a dialog role.
+    const addAccountDialog = page.locator('.popup-confirmation').filter({hasText: 'New account'});
     await expect(addAccountDialog.getByRole('button', {name: 'Add account', exact: true})).toBeVisible({timeout: 30_000});
     expect(guestFlow.backendTraffic).toHaveLength(trafficBeforeInvite);
     const sourceCalls = await page.evaluate(() => (window as any).__hostedInviteAuthCalls || []);
@@ -2632,6 +2637,10 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     await auth.getByRole('textbox', {name: 'Password', exact: true}).fill(SERVER_PASSWORD);
     await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
     await auth.getByRole('button', {name: 'Create account'}).click();
+    // The server returns its sign-up terms before auth.signUp, so sign-up waits for this acceptance.
+    const terms = target.getByRole('dialog', {name: 'Terms of service'});
+    await expect(terms).toBeVisible({timeout: 30_000});
+    await terms.getByRole('button', {name: 'Accept'}).click();
     await expect(target.locator('#page-chats')).toBeVisible({timeout: 60_000});
 
     const accountAuthCalls = await target.evaluate(() => (window as any).__hostedInviteAuthCalls as Array<{
