@@ -1,8 +1,16 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 
-const loggerMocks = vi.hoisted(() => ({error: vi.fn()}));
+const loggerMocks = vi.hoisted(() => ({
+  error: vi.fn(),
+  logger: vi.fn()
+}));
 
-vi.mock('@lib/logger', () => ({logger: () => ({error: loggerMocks.error})}));
+vi.mock('@lib/logger', () => ({
+  logger: (...args: unknown[]) => {
+    loggerMocks.logger(...args);
+    return {error: loggerMocks.error};
+  }
+}));
 
 const HANDOFF_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const HANDOFF_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
@@ -13,6 +21,7 @@ let captureListeners: Array<{type: string, listener: EventListenerOrEventListene
 beforeEach(() => {
   vi.resetModules();
   loggerMocks.error.mockReset();
+  loggerMocks.logger.mockReset();
   initialUrl = window.location.href;
   captureListeners = [];
   delete (window as any).__teagramCapturedPrivateUsernameInvite;
@@ -183,6 +192,7 @@ test('waits for the custom profile to be ready before requesting a cross-server 
   expect(window.name).toMatch(/^teagram-v1-invite:/);
   await capture.startPrivateUsernameInviteHandoff();
   expect(captureHandoff).toHaveBeenCalledOnce();
+  expect(loggerMocks.logger).not.toHaveBeenCalled();
 
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
 });
