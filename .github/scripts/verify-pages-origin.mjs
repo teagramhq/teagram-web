@@ -140,6 +140,9 @@ async function retiredVersionPathFailure({protocol, host, ip, sourceCommit, requ
 }
 
 function errorLabel(error) {
+  if(error?.code === 'ERR_DEPLOYMENT_ASSET_RESPONSE' && typeof error?.message === 'string') {
+    return error.message;
+  }
   if(typeof error?.code === 'string') return error.code;
   return typeof error?.message === 'string' ? error.message : String(error);
 }
@@ -206,6 +209,7 @@ async function verifyPinnedPagesIps({
         })
       });
     } catch(error) {
+      if(typeof error?.code !== 'string') throw error;
       failures.push('asset verification failed at ' + ip + ': ' + errorLabel(error));
       continue;
     }
@@ -296,6 +300,7 @@ export async function verifyPagesOrigin({
               });
               publicVerified = true;
             } catch(error) {
+              if(typeof error?.code !== 'string') throw error;
               if(error?.code === 'ERR_PAGES_VERIFICATION_DEADLINE') throw error;
               publicFailure = errorLabel(error);
             }

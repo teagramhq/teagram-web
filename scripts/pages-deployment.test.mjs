@@ -252,6 +252,42 @@ describe('verifyPagesOrigin', () => {
     ]);
   });
 
+  it('fails when the public Pages hostname serves a stale asset but every pinned IP matches', async() => {
+    const artifact = deploymentAssetTree();
+    const assetRequests = [];
+    const stalePath = 'PrivateSignInCard-fixture.js';
+    let time = 0;
+    await expect(verifyPagesOrigin({
+      origin: 'pages',
+      sourceCommit,
+      assetManifest: artifact.manifest,
+      request: async(options) => options.path.startsWith(VERSION_PATH)
+        ? {status: 200, body: `${sourceCommit}\n`}
+        : {status: 404, body: ''},
+      requestAsset: async(options) => {
+        assetRequests.push(options);
+        const path = new URL(options.path, 'https://' + PAGES_HOST).pathname.slice(1) || 'index.html';
+        if(!options.ip && path === stalePath) {
+          return {
+            status: 200,
+            bytes: Buffer.from('from another public Pages build'),
+            contentType: 'application/javascript'
+          };
+        }
+        return servedAsset(options, artifact);
+      },
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 1,
+      pollIntervalMs: 1
+    })).rejects.toThrow(
+      `version and asset check timed out for ${sourceCommit} (public Pages origin check failed: ` +
+      `[deployment-assets] served asset ${stalePath} differs from the published artifact)`
+    );
+
+    expect(new Set(assetRequests.filter(({ip}) => ip).map(({ip}) => ip))).toEqual(new Set(PAGES_IPS));
+  });
+
   it('fails when any pinned Pages IP has a stale source marker', async() => {
     const artifact = deploymentAssetTree();
     const requests = [];
@@ -373,6 +409,27 @@ describe('verifyPagesOrigin', () => {
       now: () => 0,
       timeoutMs: 1000
     })).rejects.toThrow('unexpected verifier bug');
+  });
+
+  it('preserves unexpected errors from Pages asset requests', async() => {
+    const artifact = deploymentAssetTree();
+    const requests = [];
+    await expect(verifyPagesOrigin({
+      origin: 'pages',
+      sourceCommit,
+      assetManifest: artifact.manifest,
+      request: async(options) => {
+        requests.push(options);
+        return options.path.startsWith(VERSION_PATH)
+          ? {status: 200, body: `${sourceCommit}\n`}
+          : {status: 404, body: ''};
+      },
+      requestAsset: async() => { throw new Error('unexpected asset request implementation failure'); },
+      now: () => 0,
+      timeoutMs: 1000
+    })).rejects.toThrow('unexpected asset request implementation failure');
+
+    expect(requests.every(({ip}) => ip === undefined)).toBe(true);
   });
 
   it('rejects a matching response that arrives after the verification deadline', async() => {

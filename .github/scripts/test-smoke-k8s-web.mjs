@@ -56,6 +56,9 @@ async function withOrigin(root, callback, options = {}) {
     let body;
     if(path === 'mtproto-target.json' && options.targetBody !== undefined) {
       body = options.targetBody;
+    } else if(options.missingAssetPaths?.has(path)) {
+      response.writeHead(404).end();
+      return;
     } else if(options.staleAssetPaths?.has(path)) {
       body = 'from another build';
     } else if(existsSync(join(root, path))) {
@@ -141,6 +144,27 @@ test('rejects a referenced hashed JSON asset missing from the published artifact
   });
 });
 
+test('verifies a stale font referenced by an index-linked stylesheet', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    const fontPath = 'assets/fonts/interface-abcdef.woff2';
+    writeFileSync(join(root, 'index.html'),
+      '<link rel="modulepreload" href="/runtime.js"><link rel="stylesheet" href="/styles.css">' +
+      '<script type="module" src="/app.js"></script>');
+    writeFileSync(join(root, 'styles.css'), '@font-face{src:url("/' + fontPath + '") format("woff2")}');
+    mkdirSync(join(root, 'assets/fonts'), {recursive: true});
+    writeFileSync(join(root, fontPath), 'font from current artifact');
+    const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest});
+    assert(manifest.files.some((file) => file.path === fontPath));
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /served asset assets\/fonts\/interface-abcdef\.woff2 differs from the published artifact/);
+    }, {staleAssetPaths: new Set([fontPath])});
+  });
+});
+
 test('allows the optional runtime deployment config to be absent from the artifact', () => {
   const artifact = createArtifact();
   try {
@@ -185,6 +209,16 @@ test('rejects a stale PrivateSignInCard chunk even when the artifact manifest ma
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /served asset PrivateSignInCard-fixture\.js differs from the published artifact/);
     }, {staleAssetPaths: new Set(['PrivateSignInCard-fixture.js'])});
+  });
+});
+
+test('rejects a published asset that returns HTTP 404', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /served asset app\.js returned HTTP 404/);
+    }, {missingAssetPaths: new Set(['app.js'])});
   });
 });
 

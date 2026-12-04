@@ -21,6 +21,12 @@ function fail(message) {
   throw new Error('[deployment-assets] ' + message);
 }
 
+function failAssetResponse(message) {
+  const error = new Error('[deployment-assets] ' + message);
+  error.code = 'ERR_DEPLOYMENT_ASSET_RESPONSE';
+  throw error;
+}
+
 function compareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -92,7 +98,7 @@ function isRequiredHashedAsset(path) {
 async function readPublishedSizeBody(response, filePath, expectedSize) {
   const declaredSize = Number(response.headers.get('content-length'));
   if(Number.isFinite(declaredSize) && declaredSize > expectedSize) {
-    fail('served asset ' + filePath + ' is larger than the published artifact');
+    failAssetResponse('served asset ' + filePath + ' is larger than the published artifact');
   }
 
   const reader = response.body?.getReader();
@@ -106,7 +112,7 @@ async function readPublishedSizeBody(response, filePath, expectedSize) {
     size += value.byteLength;
     if(size > expectedSize) {
       await reader.cancel();
-      fail('served asset ' + filePath + ' is larger than the published artifact');
+      failAssetResponse('served asset ' + filePath + ' is larger than the published artifact');
     }
     chunks.push(Buffer.from(value));
   }
@@ -217,6 +223,24 @@ export function createDeploymentAssetManifest({
     });
   };
 
+  const scannedStylesheets = new Set();
+  const scanStylesheet = (path) => {
+    if(scannedStylesheets.has(path)) return;
+    scannedStylesheets.add(path);
+    const stylesheet = readFileSync(filesByPath.get(path).absolutePath, 'utf8');
+    for(const cssMatch of stylesheet.matchAll(CSS_URL_PATTERN)) {
+      const resourcePath = assetPath(cssMatch[2], path);
+      if(!resourcePath) continue;
+      if(!filesByPath.has(resourcePath)) {
+        if(isRequiredHashedAsset(resourcePath)) {
+          fail('referenced artifact asset is missing: ' + resourcePath);
+        }
+        continue;
+      }
+      addAsset(resourcePath, 'stylesheet-resource');
+    }
+  };
+
   const indexFile = filesByPath.get('index.html');
   if(!indexFile) fail('artifact root has no index.html');
   const html = readFileSync(indexFile.absolutePath, 'utf8');
@@ -245,6 +269,7 @@ export function createDeploymentAssetManifest({
     if(path) {
       addAsset(path, relations.includes('stylesheet') ? 'stylesheet' : 'modulepreload');
       if(path.endsWith('.js')) appScripts.push(path);
+      if(relations.includes('stylesheet')) scanStylesheet(path);
     }
   }
 
@@ -280,20 +305,7 @@ export function createDeploymentAssetManifest({
       }
       addAsset(referencedPath, 'application-module');
       if(referencedPath.endsWith('.js')) pendingScripts.push(referencedPath);
-      if(referencedPath.endsWith('.css')) {
-        const stylesheet = readFileSync(filesByPath.get(referencedPath).absolutePath, 'utf8');
-        for(const cssMatch of stylesheet.matchAll(CSS_URL_PATTERN)) {
-          const resourcePath = assetPath(cssMatch[2], referencedPath);
-          if(!resourcePath) continue;
-          if(!filesByPath.has(resourcePath)) {
-            if(isRequiredHashedAsset(resourcePath)) {
-              fail('referenced artifact asset is missing: ' + resourcePath);
-            }
-            continue;
-          }
-          addAsset(resourcePath, 'stylesheet-resource');
-        }
-      }
+      if(referencedPath.endsWith('.css')) scanStylesheet(referencedPath);
     }
   }
   if(privateSignInImports === 0) fail('artifact has no PrivateSignInCard module reference');
@@ -383,20 +395,20 @@ export async function verifyDeploymentAssetManifest({
         }
 
         if(response?.status !== 200) {
-          fail('served asset ' + file.path + ' returned HTTP ' + (response?.status ?? 'unknown'));
+          failAssetResponse('served asset ' + file.path + ' returned HTTP ' + (response?.status ?? 'unknown'));
         }
         const bytes = Buffer.isBuffer(response.bytes)
           ? response.bytes
           : typeof response.body === 'string'
             ? Buffer.from(response.body)
             : null;
-        if(!bytes) fail('served asset ' + file.path + ' has no response body');
+        if(!bytes) failAssetResponse('served asset ' + file.path + ' has no response body');
         if(file.path.endsWith('.js') && typeof response.contentType === 'string' &&
           !response.contentType.toLowerCase().includes('javascript')) {
-          fail('served JavaScript asset ' + file.path + ' has an invalid content type');
+          failAssetResponse('served JavaScript asset ' + file.path + ' has an invalid content type');
         }
         if(bytes.length !== file.size || sha256(bytes) !== file.sha256) {
-          fail('served asset ' + file.path + ' differs from the published artifact');
+          failAssetResponse('served asset ' + file.path + ' differs from the published artifact');
         }
         verified[index] = file.path;
       } catch(error) {
