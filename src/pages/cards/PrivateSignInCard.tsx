@@ -101,6 +101,14 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   let acceptedTermsId: string | undefined;
   let v1InviteLoadFailed = false;
   let v1InviteLoadPromise = Promise.resolve();
+  let v1InviteLoadPending = !!pendingV1InviteFragment && getRuntimeServerId() === 'default';
+  let registrationConfigLoaded = false;
+  let configuredRegistrationMode: PrivateUsernameRegistrationMode = 'closed';
+  let v1InviteDecodeRequest = 0;
+
+  function getEffectiveRegistrationMode() {
+    return v1InviteSecretFromLink() && configuredRegistrationMode !== 'closed' ? 'invite' : configuredRegistrationMode;
+  }
 
   async function requestTermsAcceptance(terms: HelpTermsOfService): Promise<boolean> {
     const termsId = terms.id?.data;
@@ -872,6 +880,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   function startRegistration() {
     if(registrationMode() === 'closed' || submitting() || guestSubmitting()) return;
+    if(registrationMode() === 'invite') restoreRetainedV1InviteSecret();
     setCreatingAccount(true);
     setError(undefined);
     setGuestFloodWait(undefined);
@@ -883,26 +892,49 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     updateRegistrationValidity();
   }
 
+  function restoreRetainedV1InviteSecret() {
+    const retainedSecret = v1InviteSecretFromLink();
+    if(retainedSecret) inviteSecretField.setValueSilently(retainedSecret);
+  }
+
   async function loadV1InviteFragment(fragment: string) {
+    const request = ++v1InviteDecodeRequest;
     if(getRuntimeServerId() !== 'default') return;
+    v1InviteLoadPending = true;
+    if(registrationConfigLoaded) setRegistrationMode('closed');
     v1InviteLoadFailed = false;
     try {
       const fragmentLinks = await loadFragmentLinks(fragment, getRuntimeServerId() === 'default');
+      if(request !== v1InviteDecodeRequest) return;
       pendingV1InviteFragment = undefined;
       if(!fragmentLinks) return;
 
       const secret = fragmentLinks.decodeV1InviteSecret(fragment);
+      if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
 
       setV1InviteSecretFromLink(secret);
       inviteSecretField.setValueSilently(secret);
-      if(registrationMode() === 'invite') {
+      if(registrationConfigLoaded && configuredRegistrationMode !== 'closed') {
+        setRegistrationMode('invite');
         setInviteSecretFromLinkShown(true);
         startRegistration();
       }
     } catch(error) {
-      log.error('loading private username invite failed', error);
-      v1InviteLoadFailed = true;
+      if(request === v1InviteDecodeRequest) {
+        log.error('loading private username invite failed', error);
+        v1InviteLoadFailed = true;
+      }
+    } finally {
+      if(request === v1InviteDecodeRequest) {
+        v1InviteLoadPending = false;
+        if(registrationConfigLoaded) {
+          const effectiveMode = getEffectiveRegistrationMode();
+          setRegistrationMode(effectiveMode);
+          if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
+          if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
+        }
+      }
     }
   }
 
@@ -1016,18 +1048,21 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
+      registrationConfigLoaded = true;
       setUsernameAppConfig(config);
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
       displayNameField.setLengthLimits(config.display_name_max_length);
       const mode = config.registration_mode;
-      setRegistrationMode(mode === 'open' || mode === 'invite' ? mode : 'closed');
+      configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
+      setRegistrationMode(v1InviteLoadPending ? 'closed' :
+        getEffectiveRegistrationMode());
       setTurnstileSiteKey(config.turnstile?.site_key);
       updateSignInValidity();
       updateRegistrationValidity();
-      if(resumeRegistration && mode !== 'open' && mode !== 'invite') {
+      if(resumeRegistration && registrationMode() === 'closed' && !v1InviteLoadPending) {
         showError('registrationClosed');
       } else {
-        const shouldStartInviteRegistration = mode === 'invite' && !!inviteSecretFromLink();
+        const shouldStartInviteRegistration = !v1InviteLoadPending && registrationMode() === 'invite' && !!inviteSecretFromLink();
         if(shouldStartInviteRegistration) {
           inviteSecretField.setValueSilently(inviteSecretFromLink());
           setInviteSecretFromLinkShown(true);
@@ -1059,6 +1094,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   onCleanup(() => {
     cancelled = true;
+    ++v1InviteDecodeRequest;
     serverSelectionAbortController?.abort();
     turnstile.cancel();
     activeIdentifier = '';
