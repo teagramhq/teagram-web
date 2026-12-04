@@ -220,8 +220,8 @@ export function createFragmentLink<T extends FragmentLinkInput>(link: T, overrid
   return validatedLink as unknown as ValidatedFragmentLink<T>;
 }
 
-export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T & {host: string}> {
-  return createFragmentLink(link, {host}) as unknown as ValidatedFragmentLink<T & {host: string}>;
+export function withFragmentLinkHost<T extends FragmentLinkInput>(link: T, host: string): ValidatedFragmentLink<T> {
+  return createFragmentLink(link, {host});
 }
 
 export function encodeFragmentLink(link: FragmentLink) {
