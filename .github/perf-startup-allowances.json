@@ -13,5 +13,10 @@
     "bytes": 2811,
     "reason": "Web performance CI measured 2,811 B of cold-start JavaScript and CSS growth versus 5ff5ef50; the decoder, sign-up and handoff remain on demand",
     "issue": "MAIN-4811"
+  },
+  {
+    "bytes": 1087,
+    "reason": "Web performance CI measured 1,087 B of cold-start JavaScript and CSS growth; the early type-5 capture/reset and server-kind guard preserve MAIN-4861's pre-startup secret handling while decode, confirmation and auth stay deferred",
+    "issue": "MAIN-4861"
   }
 ]
