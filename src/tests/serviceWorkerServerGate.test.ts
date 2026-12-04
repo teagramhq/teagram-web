@@ -113,17 +113,12 @@ describe('service worker server gate', () => {
     expect(connectedWindows.has(client.id)).toBe(true);
     connectedWindows.clear();
 
-    activeServer.id = 'server-b';
     (serviceWorker.serviceMessagePort.invokeVoid as any).mockClear();
     const hello = await getHelloHandler();
-    hello({serverId: 'server-a'}, client);
+    hello({serverId: 'server-b'}, client);
 
     expect(connectedWindows.has(client.id)).toBe(false);
-    expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith(
-      'hello',
-      {serverId: 'server-b'},
-      client
-    );
+    expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
   });
 
   it('broadcasts only to windows recorded as connected', () => {

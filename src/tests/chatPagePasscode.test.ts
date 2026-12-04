@@ -1,4 +1,4 @@
-import {expect, it, vi} from 'vitest';
+import {afterEach, expect, it, vi} from 'vitest';
 
 const state = vi.hoisted(() => ({
   events: [] as string[],
@@ -6,13 +6,17 @@ const state = vi.hoisted(() => ({
   rejectServiceToggle: undefined as boolean | undefined,
   mainToggleErrors: [] as (string | undefined)[],
   passcodeData: undefined as any,
-  settings: {} as any
+  settings: {passcode: {enabled: false}} as any,
+  coldRestart: false
 }));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
   rootScope: {
     dispatchEvent: (_event: string, value: boolean) => { state.events.push(`event:${value}`); },
-    managers: {appStateManager: {getState: async() => ({settings: state.settings})}}
+    managers: {appStateManager: {getState: async() => {
+      if(state.coldRestart) throw new Error('worker managers are unavailable before unlock');
+      return {settings: state.settings};
+    }}}
   },
   apiManagerProxy: {
     invokeVoid: async(type: string, payload?: any) => { state.events.push(`${type}:${payload}`); },
@@ -39,7 +43,7 @@ vi.mock('@lib/passcode/utils', () => ({createEncryptionArtifactsForPasscode: asy
   verificationHash: new Uint8Array(), verificationSalt: new Uint8Array(), encryptionSalt: new Uint8Array(), encryptionKey: {}
 }), deriveEncryptionKey: async() => ({})}));
 vi.mock('@lib/commonStateStorage', () => ({default: {
-  get: async(key: string) => key === 'passcode' ? state.passcodeData : undefined,
+  get: async(key: string) => key === 'passcode' ? state.passcodeData : state.settings,
   set: async(values: any) => {
     state.events.push('save-passcode');
     if(values.passcode) {
@@ -47,7 +51,10 @@ vi.mock('@lib/commonStateStorage', () => ({default: {
       state.passcodeData = values.passcode;
     }
   },
-  setDurably: async() => { state.events.push('save-settings-durable'); },
+  setDurably: async(values: any) => {
+    state.events.push('save-settings-durable');
+    if(values.settings) state.settings = values.settings;
+  },
   delete: async() => {
     state.events.push('delete-passcode');
     state.passcodeData = undefined;
@@ -56,14 +63,18 @@ vi.mock('@lib/commonStateStorage', () => ({default: {
 vi.mock('@lib/files/cacheStorage', () => ({default: {
   temporarilyToggle: () => {}, clearEncryptableStorages: async() => {}, resetOpenEncryptableCacheStorages: () => {}
 }}));
-vi.mock('@stores/appSettings', () => ({useAppSettings: () => [undefined, async(_category: string, _key: string, value: boolean) => {
+vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, async(_category: string, _key: string, value: boolean) => {
   state.events.push(`setting:${value}`);
+  if(state.coldRestart) throw new Error('worker managers are unavailable before unlock');
   state.settings.passcode ??= {};
   state.settings.passcode.enabled = value;
-}]}));
+}], setAppSettingsSilent: (settings: any) => {
+  state.settings = settings;
+  state.events.push('set-settings-silent');
+}}));
 vi.mock('@lib/accounts/accountController', () => ({default: {
   get: async() => ({}),
-  updateStorageForLegacy: async() => {}
+  updateStorageForLegacy: async(value: any) => { state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`); }
 }}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {save: () => {}}}));
 vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {
@@ -73,6 +84,10 @@ vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default
 import {usePasscodeActions} from '@lib/passcode/actions';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
+
+afterEach(() => {
+  state.coldRestart = false;
+});
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
   state.events.length = 0;
@@ -90,11 +105,26 @@ it('unblocks snapshots if preparation fails before passcode persistence', async(
 
 it('clears snapshots before making a local passcode persistent', async() => {
   state.events.length = 0;
-  await usePasscodeActions().enablePasscode('a passcode');
-  expect(state.events.indexOf('preparePasscodeSnapshots')).toBeGreaterThanOrEqual(0);
-  expect(state.events.indexOf('preparePasscodeSnapshots')).toBeLessThan(state.events.indexOf('save-passcode'));
-  expect(state.events.indexOf('passcode-recovery:true')).toBeLessThan(state.events.indexOf('main-toggle:true'));
-  expect(state.events.indexOf('save-settings-durable')).toBeLessThan(state.events.indexOf('passcode-recovery:false'));
+  state.settings = {passcode: {enabled: false}};
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const resolveDeferred = DeferredIsUsingPasscode.resolveDeferred;
+  const deferredSpy = vi.spyOn(DeferredIsUsingPasscode, 'resolveDeferred').mockImplementation((value) => {
+    state.events.push(`deferred:${value}`);
+    resolveDeferred.call(DeferredIsUsingPasscode, value);
+  });
+
+  try {
+    await usePasscodeActions().enablePasscode('a passcode');
+    expect(state.events.indexOf('preparePasscodeSnapshots')).toBeGreaterThanOrEqual(0);
+    expect(state.events.indexOf('preparePasscodeSnapshots')).toBeLessThan(state.events.indexOf('save-passcode'));
+    expect(state.events.indexOf('passcode-recovery:true')).toBeLessThan(state.events.indexOf('main-toggle:true'));
+    expect(state.events.indexOf('save-settings-durable')).toBeLessThan(state.events.indexOf('passcode-recovery:false'));
+    expect(state.events.indexOf('deferred:true')).toBeLessThan(state.events.indexOf('legacy-cleanup:null'));
+    expect(state.events.indexOf('legacy-cleanup:null')).toBeLessThan(state.events.indexOf('passcode-recovery:false'));
+  } finally {
+    deferredSpy.mockRestore();
+  }
 });
 
 it('does not resume snapshots until passcode metadata has been removed', async() => {
@@ -165,6 +195,7 @@ it('keeps passcode enable locked and rejects when storage recovery fails', async
 
 it('retries a persisted passcode recovery before unlocking', async() => {
   state.events.length = 0;
+  state.coldRestart = true;
   state.mainToggleErrors = [];
   state.rejectServiceToggle = undefined;
   state.passcodeData = {
@@ -173,7 +204,7 @@ it('retries a persisted passcode recovery before unlocking', async() => {
     encryptionSalt: new Uint8Array(),
     recoveryPending: true
   };
-  state.settings = {};
+  state.settings = {passcode: {enabled: false}};
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 
@@ -182,10 +213,14 @@ it('retries a persisted passcode recovery before unlocking', async() => {
   expect(state.events).toContain('main-toggle:true');
   expect(state.events).toContain('service-toggle:true');
   expect(state.events.indexOf('main-toggle:true')).toBeLessThan(state.events.indexOf('service-toggle:true'));
-  expect(state.events.indexOf('setting:true')).toBeLessThan(state.events.indexOf('save-settings-durable'));
+  expect(state.events).not.toContain('setting:true');
+  expect(state.events.indexOf('save-settings-durable')).toBeLessThan(state.events.indexOf('legacy-cleanup:null'));
+  expect(state.events.indexOf('legacy-cleanup:null')).toBeLessThan(state.events.lastIndexOf('save-passcode'));
   expect(state.events.indexOf('save-settings-durable')).toBeLessThan(state.events.lastIndexOf('save-passcode'));
+  expect(state.settings.passcode.enabled).toBe(true);
   expect(state.passcodeData.recoveryPending).toBe(false);
   expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
+  state.coldRestart = false;
 });
 
 it('keeps startup locked and the recovery marker when migration retry fails', async() => {

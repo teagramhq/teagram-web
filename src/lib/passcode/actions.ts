@@ -1,6 +1,7 @@
 import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
-import {useAppSettings} from '@stores/appSettings';
+import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
+import {SETTINGS_INIT} from '@config/state';
 
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage from '@lib/commonStateStorage';
@@ -186,6 +187,9 @@ export function usePasscodeActions() {
       const state = await rootScope.managers.appStateManager.getState();
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
       await commonStateStorage.setDurably({settings: state.settings});
+      EncryptionKeyStore.save(encryptionKey);
+      DeferredIsUsingPasscode.resolveDeferred(true);
+      await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
       await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
     } catch(error) {
       const lockErrors = await lockForPasscodeRecovery();
@@ -201,13 +205,7 @@ export function usePasscodeActions() {
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
 
-    // The session storage should first get encrypted in the mtproto worker, then we can use start using the encrypted proxy here
-    DeferredIsUsingPasscode.resolveDeferred(true);
-    EncryptionKeyStore.save(encryptionKey);
-
     await enableCacheStorages();
-
-    await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
   }
 
   async function isMyPasscode(passcode: string) {
@@ -304,11 +302,11 @@ export function usePasscodeActions() {
         await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
         await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
 
-        const [, setAppSettings] = useAppSettings();
-        await setAppSettings('passcode', 'enabled', true);
-        const state = await rootScope.managers.appStateManager.getState();
-        if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
-        await commonStateStorage.setDurably({settings: state.settings});
+        const settings = await commonStateStorage.get('settings', false) || SETTINGS_INIT;
+        const recoveredSettings = {...settings, passcode: {...settings.passcode, enabled: true}};
+        await commonStateStorage.setDurably({settings: recoveredSettings});
+        setAppSettingsSilent(recoveredSettings);
+        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
         await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
 
         EncryptionKeyStore.save(encryptionKey);
