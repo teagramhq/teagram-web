@@ -1105,7 +1105,16 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   await page.keyboard.press('Enter');
   await page.getByText('Revoke link', {exact: true}).last().click();
   await page.getByRole('button', {name: 'Revoke link'}).last().click();
-  await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
+  try {
+    await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
+  } catch(error) {
+    console.log('REVOKEDIAG', JSON.stringify(await page.evaluate(() => ({
+      popups: Array.from(document.querySelectorAll('.popup')).map((popup) => popup.className + ' | ' + (popup as HTMLElement).innerText.slice(0, 120)),
+      toasts: Array.from(document.querySelectorAll('[class*="toast"]')).map((toast) => toast.className + ' | ' + (toast as HTMLElement).innerText.slice(0, 160)),
+      rows: Array.from(document.querySelectorAll('[aria-haspopup="menu"]')).map((row) => (row as HTMLElement).innerText.slice(0, 80) + ' disabled=' + row.classList.contains('is-disabled'))
+    }))));
+    throw error;
+  }
   await captureInviteState(page, testInfo, 'invite-friends-revoke-failed');
 });
 

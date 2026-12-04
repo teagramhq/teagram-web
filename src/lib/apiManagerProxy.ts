@@ -1208,7 +1208,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
       const blob = await get(originalUrl);
       const urls = await this.invoke('createProxyWorkerURLs', {originalUrl, blob, type});
-      const usableUrls = await Promise.all(
+      // The private CSP has no `blob:` in connect-src, so probing a pool URL with fetch would be
+      // blocked and reported as a violation on every load. The private pool uses the minted URLs as is.
+      const usableUrls = isPrivateMtprotoTarget() ? urls.slice(1) : await Promise.all(
         urls.slice(1).map((url) => usableWorkerURL(
           url,
           blob,
