@@ -23,7 +23,10 @@ vi.mock('@lib/files/cacheStorage', () => ({default: {
   temporarilyToggle: () => {}, clearEncryptableStorages: async() => {}, resetOpenEncryptableCacheStorages: () => {}
 }}));
 vi.mock('@stores/appSettings', () => ({useAppSettings: () => [undefined, async() => {}]}));
-vi.mock('@lib/accounts/accountController', () => ({default: {updateStorageForLegacy: async() => {}}}));
+vi.mock('@lib/accounts/accountController', () => ({default: {
+  get: async() => ({}),
+  updateStorageForLegacy: async() => {}
+}}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {save: () => {}}}));
 
 import {usePasscodeActions} from '@lib/passcode/actions';

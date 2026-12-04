@@ -860,6 +860,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
     termsDialogReturnFocusTarget = guestSignUpButton;
     await createGuest();
+    if(!cancelled && termsDeclined()) guestSignUpButton.focus();
   }
 
   async function startAutomaticGuest() {

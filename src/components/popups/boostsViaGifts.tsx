@@ -629,7 +629,7 @@ export default async function showBoostsViaGiftsPopup(
 
     // after mount: `decode()` on an image still being moved into the tree rejects as "broken"
     onMount(() => {
-      renderImageFromUrl(img, `assets/img/premiumboostsstar${window.devicePixelRatio > 1 ? '@2x' : ''}.png`);
+      renderImageFromUrl(img, `/assets/img/premiumboostsstar${window.devicePixelRatio > 1 ? '@2x' : ''}.png`);
     });
 
     const createGiveawayStoreInput = async(): Promise<InputStorePaymentPurpose> => {

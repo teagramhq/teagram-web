@@ -211,11 +211,11 @@ export const SimpleConfirmationPopup = {
         }
       };
 
-      document.body.addEventListener('focusin', keepFocusInside);
-      document.body.addEventListener('keydown', onKeyDown);
+      document.body.addEventListener('focusin', keepFocusInside, true);
+      popup.addEventListener('keydown', onKeyDown, true);
       onCleanup(() => {
-        document.body.removeEventListener('focusin', keepFocusInside);
-        document.body.removeEventListener('keydown', onKeyDown);
+        document.body.removeEventListener('focusin', keepFocusInside, true);
+        popup.removeEventListener('keydown', onKeyDown, true);
       });
       void doubleRaf().then(() => {
         if(!popup.classList.contains('active')) return;

@@ -660,7 +660,7 @@ test('keeps non-terms focus traps on their description', async({page}, testInfo)
   await openSelectedServer(page, testInfo);
 
   await page.evaluate(async() => {
-    const popupModulePath = '/src/components/popups/simpleConfirmation.ts';
+    const popupModulePath = '/src/components/popups/simpleConfirmation.tsx';
     const {SimpleConfirmationPopup} = await import(popupModulePath);
     const popup = new SimpleConfirmationPopup({
       titleLangKey: 'Confirm',

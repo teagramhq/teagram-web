@@ -2034,7 +2034,10 @@ test('updates the regular peer gift button without blocking peer setup on its pr
     isBot: vi.fn(async() => false),
     canPinMessage: vi.fn(async() => false)
   };
-  const appMessagesManager = {isAnonymousSending: vi.fn(async() => false)};
+  const appMessagesManager = {
+    isAnonymousSending: vi.fn(async() => false),
+    isStreamedMessageDraftStoppable: vi.fn(async() => false)
+  };
   const getProfileByPeerId = vi.fn(async() => ({cached: true, result: Promise.resolve({})}));
   const getProfile = vi.fn(async() => ({pFlags: {display_gifts_button: true}}));
   const getGlobalPrivacySettings = vi.fn(async() => ({pFlags: {display_gifts_button: false}}));
