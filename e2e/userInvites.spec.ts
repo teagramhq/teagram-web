@@ -753,12 +753,10 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
         await page.getByRole('button', {name: 'Confirm and use this server'}).click();
       }
 
-      if(!failBootProbe) {
-        await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
-        await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
-        await expect(page).toHaveURL(/noServiceWorker=1$/);
-        expect(await page.evaluate(() => location.hash)).toBe('');
-      }
+      await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
+      await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
+      await expect(page).toHaveURL(/noServiceWorker=1$/);
+      expect(await page.evaluate(() => location.hash)).toBe('');
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
       if(failBootProbe) {
         await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
