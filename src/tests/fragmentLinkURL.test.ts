@@ -1,5 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@/lib/fragmentLinkBuild';
+import type {FragmentLinkInput} from '@/lib/fragmentLink';
+
+function linkWithInheritedUsername(): FragmentLinkInput {
+  return Object.assign(Object.create({get username() { return 'alice'; }}), {type: 1}) as FragmentLinkInput;
+}
 
 describe('v1 fragment link URL builder', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -10,6 +15,10 @@ describe('v1 fragment link URL builder', () => {
       .resolves.toBe('https://web.teagram.io/#~QgQBw6TXAQ');
     await expect(buildFragmentLinkURL({type: 3, channelId: BigInt(123456789), messageId: BigInt(42)}))
       .resolves.toBe('https://web.teagram.io/#~QwQHW80VKg');
+  });
+
+  it('builds the default-server URL from a link with an inherited username', async() => {
+    await expect(buildFragmentLinkURL(linkWithInheritedUsername())).resolves.toBe('https://web.teagram.io/#~QQHDpNc');
   });
 
   it('keeps discussion reply targets in the v1 fragment with no query data', async() => {
@@ -24,6 +33,14 @@ describe('v1 fragment link URL builder', () => {
 
     const url = await buildFragmentLinkURL({type: 1, username: 'alice'});
     expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
+  });
+
+  it('builds a hosted URL from a link with an inherited username', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'chat.example.org');
+
+    await expect(buildFragmentLinkURL(linkWithInheritedUsername()))
+      .resolves.toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
   });
 
   it('rejects a missing custom host asynchronously', async() => {

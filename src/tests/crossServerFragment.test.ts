@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
-import {decodeFragmentLink, encodeFragmentLink} from '@/lib/fragmentLink';
+import {decodeFragmentLink} from '@/lib/fragmentLink';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM} from '@config/serverHost';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 import {
   isCrossServerProfileSearch,
   shouldUnregisterServiceWorkersForMode

@@ -87,10 +87,10 @@ export async function openFragmentLink(fragment: string, isDefaultServer: boolea
 }
 
 export type FragmentRouteHost = {
-  fragmentLinksStartupReady: boolean,
-  pendingStartupFragmentLink?: string,
-  pendingStartupFragmentRouteId?: number,
-  latestFragmentRouteId?: number
+  phase: 'starting' | 'ready',
+  sequence: number,
+  routeId?: number,
+  pending?: {fragment: string, routeId: number}
 };
 
 // Decides when a fragment that arrived through the address bar may open: a cold-start profile or message link
@@ -103,7 +103,8 @@ export function routeFragmentHash(
   alreadyCaptured: boolean,
   reportFailure: (error: unknown) => void
 ) {
-  if(host.latestFragmentRouteId !== routeId) return;
+  if(host.routeId !== routeId) return;
+  host.pending = undefined;
   try {
     const link = decodeFragmentLink(fragment);
     if(link.host && link.host !== DEFAULT_SERVER_HOST && (link.type !== 5 || isDefaultServer || link.host !== getActiveServerHost())) {
@@ -115,9 +116,8 @@ export function routeFragmentHash(
     log.error('fragment route decoding failed', error);
     return;
   }
-  if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || !host.fragmentLinksStartupReady)) {
-    host.pendingStartupFragmentLink = fragment;
-    host.pendingStartupFragmentRouteId = routeId;
+  if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || host.phase !== 'ready')) {
+    host.pending = {fragment, routeId};
     return;
   }
 
@@ -125,20 +125,18 @@ export function routeFragmentHash(
   if(!isPrivateUsernameV1InviteFragment(fragment)) return opening;
 
   return Promise.resolve(opening).finally(() => {
-    if(host.latestFragmentRouteId === routeId) host.latestFragmentRouteId = undefined;
+    if(host.routeId === routeId) host.routeId = undefined;
   });
 }
 
 export function resumePendingFragment(host: FragmentRouteHost, replay: () => void) {
-  if(!host.fragmentLinksStartupReady || !rootScope.myId) return;
+  if(host.phase !== 'ready' || !rootScope.myId) return;
 
-  const fragment = host.pendingStartupFragmentLink;
-  const routeId = host.pendingStartupFragmentRouteId;
-  host.pendingStartupFragmentLink = undefined;
-  host.pendingStartupFragmentRouteId = undefined;
-  if(!fragment || routeId === undefined || host.latestFragmentRouteId !== routeId) return;
+  const pending = host.pending;
+  host.pending = undefined;
+  if(!pending || pending.routeId !== host.routeId) return;
 
-  if(location.hash !== fragment) appNavigationController.overrideHash(fragment);
+  if(location.hash !== pending.fragment) appNavigationController.overrideHash(pending.fragment);
   replay();
 }
 

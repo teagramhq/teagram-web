@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
-import {encodeFragmentLink} from '@/lib/fragmentLink';
 import {createBootCrossServerRouter} from '@/lib/crossServerFragmentBoot';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 describe('cross-server profile boot', () => {
   afterEach(() => {

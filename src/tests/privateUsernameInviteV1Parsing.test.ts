@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {parsePrivateUsernameInvite, parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameAuth';
-import {encodeFragmentLink} from '@/lib/fragmentLink';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 describe('private username v1 invite parsing', () => {
   it('decodes a pasted default-server v1 invite link to its secret', async() => {

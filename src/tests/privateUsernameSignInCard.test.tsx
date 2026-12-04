@@ -180,7 +180,7 @@ import {decodeV1InviteSecret} from '@/lib/fragmentLink';
 const captureV1InviteSecret = () => {
   capturePrivateUsernameInviteSecretFromFragment();
 };
-import {encodeFragmentLink} from '@/lib/fragmentLink';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 import {
   SERVER_CHOICE_KEY,
   SERVER_LOGIN_USERNAME_KEY,

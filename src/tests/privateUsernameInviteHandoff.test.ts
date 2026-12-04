@@ -3,7 +3,8 @@ import {
   capturePrivateUsernameInviteAccountHandoff,
   preparePrivateUsernameInviteAccountHandoff
 } from '@helpers/privateUsernameInviteHandoff';
-import {decodeFragmentLink, decodeV1InviteSecret, encodeFragmentLink, toHex} from '@/lib/fragmentLink';
+import {decodeFragmentLink, decodeV1InviteSecret, toHex} from '@/lib/fragmentLink';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 const SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 const INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';

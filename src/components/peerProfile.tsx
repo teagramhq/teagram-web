@@ -66,7 +66,7 @@ import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
-import type {FragmentLink} from '@lib/fragmentLink';
+import type {FragmentLinkInput} from '@lib/fragmentLink';
 
 keepMe(ripple);
 
@@ -989,7 +989,7 @@ PeerProfile.Link = () => {
   const context = useContext(PeerProfileContext);
   const {i18n, I18n, toast, toastNew, showMyQrCodePopup} = useHotReloadGuard();
 
-  const toFill = createMemo<Partial<{url: string, link: FragmentLink, also: JSX.Element, isPrivate: boolean}>>(() => {
+  const toFill = createMemo<Partial<{url: string, link: FragmentLinkInput, also: JSX.Element, isPrivate: boolean}>>(() => {
     if(context.peerId.isUser()) {
       return;
     }
@@ -998,7 +998,7 @@ PeerProfile.Link = () => {
     if(context.isTopic) {
       const threadId = getServerMessageId(context.threadId);
       const username = usernames[0];
-      const link: FragmentLink = username ?
+      const link: FragmentLinkInput = username ?
         {type: 2, username, messageId: BigInt(threadId)} :
         {type: 3, channelId: BigInt(context.peerId.toChatId()), messageId: BigInt(threadId)};
       return {link, isPrivate: !username};
@@ -1019,7 +1019,7 @@ PeerProfile.Link = () => {
     }
   });
 
-  const buildUrl = (link: FragmentLink) => buildFragmentLinkURLOrReport(() => link, () => toastNew({langPackKey: 'Error.AnError'}));
+  const buildUrl = (link: FragmentLinkInput) => buildFragmentLinkURLOrReport(() => link, () => toastNew({langPackKey: 'Error.AnError'}));
 
   // Built links come from a lazily loaded encoder, so the row shows them once it arrives.
   const [builtUrl] = createResource(() => toFill()?.link, buildUrl);
