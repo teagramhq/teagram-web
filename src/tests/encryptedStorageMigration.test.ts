@@ -155,6 +155,16 @@ test('passcode metadata writes reject when IndexedDB persistence fails', async()
   })).rejects.toBe(writeFailure);
 });
 
+test('durable settings writes reject when IndexedDB persistence fails', async() => {
+  const {default: commonStateStorage} = await import('@lib/commonStateStorage');
+  await commonStateStorage.get('settings', false);
+
+  const writeFailure = new Error('settings write failed');
+  vi.spyOn(IDBStorage.prototype, 'save').mockRejectedValue(writeFailure);
+
+  await expect(commonStateStorage.setDurably({settings: {} as any})).rejects.toBe(writeFailure);
+});
+
 test('passcode enable preserves plaintext if the encrypted session store is unreadable', async() => {
   const db = getCommonDatabaseState();
   const encryptedStore = new IDBStorage(db, 'localStorage__encrypted');

@@ -66,6 +66,7 @@ export default class AppStorage<
   private getThrottled: () => void;
 
   private keysToSet: Set<keyof Storage>;
+  private keysToRejectOnSaveError: Set<keyof Storage>;
   private saveThrottled: () => void;
   private saveDeferred: CancellablePromise<void>;
 
@@ -86,6 +87,7 @@ export default class AppStorage<
     this.cache = {};
     this.getPromises = new Map();
     this.keysToSet = new Set();
+    this.keysToRejectOnSaveError = new Set();
     this.saveDeferred = deferredPromise();
     this.keysToDelete = new Set();
     this.deleteDeferred = deferredPromise();
@@ -171,6 +173,9 @@ export default class AppStorage<
       const keys = Array.from(set.values()) as string[];
       set.clear();
 
+      const shouldRejectOnSaveError = keys.some((key) => this.keysToRejectOnSaveError.has(key as keyof Storage));
+      keys.forEach((key) => this.keysToRejectOnSaveError.delete(key as keyof Storage));
+
       const values = keys.map((key) => this.cache[key]);
       try {
         // console.log('setItem: will set', key/* , value */);
@@ -197,7 +202,7 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
+        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
         } else {
@@ -433,6 +438,15 @@ export default class AppStorage<
     }
 
     return canUseStorage && setSomething ? this.saveDeferred : Promise.resolve();
+  }
+
+  public setDurably(obj: Partial<Storage>) {
+    if(!this.useStorage || this.savingFreezed) {
+      return Promise.reject(new Error('Durable storage is unavailable.'));
+    }
+
+    Object.keys(obj).forEach((key) => this.keysToRejectOnSaveError.add(key as keyof Storage));
+    return this.set(obj);
   }
 
   public delete(key: keyof Storage, saveLocal = false) {

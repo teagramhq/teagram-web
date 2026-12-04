@@ -25,6 +25,10 @@ export type PasscodeStorageValue = {
    * Used to randomize the encryption per user
    */
   encryptionSalt: Uint8Array;
+  /**
+   * Startup must require the passcode and retry encryption until a cross-worker transition commits
+   */
+  recoveryPending?: boolean;
 };
 
 type AppStorageValue = {
@@ -46,8 +50,11 @@ class CommonStateStorage extends AppStorage<AppStorageValue, CommonDatabase> {
 
 const commonStateStorage = new CommonStateStorage();
 
-commonStateStorage.get('settings', false).then((settings) => {
-  DeferredIsUsingPasscode.resolveDeferred(settings?.passcode?.enabled || false);
+Promise.all([
+  commonStateStorage.get('settings', false),
+  commonStateStorage.get('passcode', false)
+]).then(([settings, passcode]) => {
+  DeferredIsUsingPasscode.resolveDeferred(!!settings?.passcode?.enabled || !!passcode?.recoveryPending);
 }).catch((error) => {
   console.error('failed to load passcode state; storage access remains blocked', error);
 });

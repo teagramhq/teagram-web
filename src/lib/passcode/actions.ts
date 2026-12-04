@@ -5,6 +5,7 @@ import {useAppSettings} from '@stores/appSettings';
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
+import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController';
 import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
@@ -40,6 +41,23 @@ export function usePasscodeActions() {
     ]);
   }
 
+  async function lockForPasscodeRecovery() {
+    const errors: unknown[] = [];
+    try {
+      await apiManagerProxy.invoke('toggleLockOthers', true);
+    } catch(error) {
+      errors.push(error);
+    }
+
+    try {
+      await PasscodeLockScreenController.lock();
+    } catch(error) {
+      errors.push(error);
+    }
+
+    return errors;
+  }
+
   async function enablePasscode(passcode: string) {
     return withPasscodeSnapshotLock(() => enablePasscodeLocked(passcode));
   }
@@ -50,12 +68,12 @@ export function usePasscodeActions() {
 
     passcode = ''; // forget
 
+    const passcodeData = {verificationHash, verificationSalt, encryptionSalt, recoveryPending: true};
+
     const snapshotGuard = blockSnapshotReads();
     try {
       await apiManagerProxy.invoke('preparePasscodeSnapshots', snapshotGuard);
-      await commonStateStorage.set({
-        passcode: {verificationHash, verificationSalt, encryptionSalt}
-      });
+      await commonStateStorage.set({passcode: passcodeData});
     } catch(error) {
       try {
         await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
@@ -117,6 +135,7 @@ export function usePasscodeActions() {
         EncryptionKeyStore.save(encryptionKey);
 
         if(recoveryErrors.length) {
+          recoveryErrors.push(...await lockForPasscodeRecovery());
           DeferredIsUsingPasscode.resetDeferred();
 
           const recoveryFailure = new Error('Passcode enable recovery failed');
@@ -162,7 +181,23 @@ export function usePasscodeActions() {
     }
 
     const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', true);
+    try {
+      await setAppSettings('passcode', 'enabled', true);
+      const state = await rootScope.managers.appStateManager.getState();
+      if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
+      await commonStateStorage.setDurably({settings: state.settings});
+      await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
+    } catch(error) {
+      const lockErrors = await lockForPasscodeRecovery();
+
+      EncryptionKeyStore.save(encryptionKey);
+      DeferredIsUsingPasscode.resetDeferred();
+
+      const recoveryFailure = new Error('Passcode recovery state could not be committed; startup recovery remains enabled');
+      (recoveryFailure as any).cause = error;
+      if(lockErrors.length) (recoveryFailure as any).lockErrors = lockErrors;
+      throw recoveryFailure;
+    }
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
 
@@ -264,10 +299,37 @@ export function usePasscodeActions() {
     const encryptionKey = await deriveEncryptionKey(passcode, passcodeData.encryptionSalt);
     passcode = ''; // forget;
 
-    EncryptionKeyStore.save(encryptionKey);
-    await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
-    // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
-    await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+    if(passcodeData.recoveryPending) {
+      try {
+        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
+        await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+
+        const [, setAppSettings] = useAppSettings();
+        await setAppSettings('passcode', 'enabled', true);
+        const state = await rootScope.managers.appStateManager.getState();
+        if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
+        await commonStateStorage.setDurably({settings: state.settings});
+        await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
+
+        EncryptionKeyStore.save(encryptionKey);
+        DeferredIsUsingPasscode.resolveDeferred(true);
+      } catch(error) {
+        const lockErrors = await lockForPasscodeRecovery();
+
+        EncryptionKeyStore.save(encryptionKey);
+        DeferredIsUsingPasscode.resetDeferred();
+
+        const recoveryFailure = new Error('Passcode startup recovery did not finish');
+        (recoveryFailure as any).cause = error;
+        if(lockErrors.length) (recoveryFailure as any).lockErrors = lockErrors;
+        throw recoveryFailure;
+      }
+    } else {
+      EncryptionKeyStore.save(encryptionKey);
+      await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
+      // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
+      await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+    }
 
     apiManagerProxy.invokeVoid('toggleLockOthers', false);
   }
