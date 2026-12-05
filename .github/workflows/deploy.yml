@@ -487,9 +487,9 @@ jobs:
           fi
 
           if [[ "$WEB_ORIGIN" == pages ]]; then
-            proxy_access="$(kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram || true)"
+            proxy_access="$(kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram || true)"
             if [[ "$proxy_access" != yes ]]; then
-              echo '::error::kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram failed; expected yes'
+              echo '::error::kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram failed; expected yes'
               exit 1
             fi
           elif [[ "$WEB_ORIGIN" != k3s ]]; then
@@ -520,7 +520,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$WEB_ORIGIN" == pages ]]; then
-            smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/'
+            smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/'
             verify_route=fallback
             verify_label=fallback
           else

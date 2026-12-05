@@ -23,7 +23,7 @@ run_case() {
   if [[ "$case_name" == fallback_* ]]; then
     verification_route=fallback
     verification_label=fallback
-    smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/'
+    smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/'
   fi
   if [[ "$expected_failure" == jq-* ]]; then
     run_deploy=(timeout --kill-after=2s 12s bash)
@@ -231,7 +231,7 @@ SH
   if [[ "$case_name" == fallback_* ]]; then
     grep -Fqx "proxy --address 127.0.0.1 --port 18080 --accept-hosts ^127\\.0\\.0\\.1$" "$log" ||
       fail "$case_name did not start a loopback-only Kubernetes API proxy"
-    grep -Fq "/api/v1/namespaces/teagram/services/teagram-web/proxy/healthz?deploy=$deploy_sha" "$log" ||
+    grep -Fq "/api/v1/namespaces/teagram/services/teagram-web:http/proxy/healthz?deploy=$deploy_sha" "$log" ||
       fail "$case_name did not probe fallback health through the service proxy API"
     if grep -Fq 'port-forward' "$log"; then
       fail "$case_name used pod port-forward instead of the service proxy route"
