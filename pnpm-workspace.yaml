@@ -34,10 +34,9 @@ overrides:
   seroval@<=1.6.7: ^1.6.8
   seroval@>=0.12.0 <=1.6.0: ^1.6.1
   seroval@>=1.4.1 <=1.6.7: ^1.6.8
-  'cross-spawn@>=7.0.0 <7.1.0': 7.1.0
-  # typed-scss-modules 8 calls glob 7's minimatch 3 API; keep the patched 3.x API.
-  'glob@7.2.3>minimatch': 3.1.4
-  'minimatch@<11.0.8': 11.0.8
+  'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
+  'glob@<14.0.6': 14.0.6
+  'minimatch@<11.0.10': 11.0.10
   'typed-scss-modules>esbuild': 0.28.2
 
 allowBuilds:
@@ -101,3 +100,4 @@ minimumReleaseAgeExclude:
 # and src/tests/instantViewMathBudget.test.ts checks the shipped build for it.
 patchedDependencies:
   temml: patches/temml.patch
+  typed-scss-modules@8.1.1: patches/typed-scss-modules@8.1.1.patch
