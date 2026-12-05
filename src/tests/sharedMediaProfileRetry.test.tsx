@@ -71,10 +71,13 @@ vi.mock('@components/solidJsTabs/tabs', () => ({
 vi.mock('@components/button', () => ({default: () => document.createElement('button')}));
 vi.mock('@components/buttonIcon', () => ({default: () => document.createElement('button')}));
 vi.mock('@lib/langPack', () => ({
-  default: {IntlElement: class {
-    public element = document.createElement('span');
-    public compareAndUpdate() {}
-  }},
+  default: {
+    format: (key: string) => key,
+    IntlElement: class {
+      public element = document.createElement('span');
+      public compareAndUpdate() {}
+    }
+  },
   i18n: (key: string) => document.createTextNode(key)
 }));
 vi.mock('@components/buttonCorner', () => ({default: () => document.createElement('button')}));

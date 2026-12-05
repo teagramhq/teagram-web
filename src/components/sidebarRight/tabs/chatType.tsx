@@ -196,7 +196,7 @@ const ChatType: Component = () => {
     );
     publicContainer.append(publicSection, usernamesSection);
 
-    const applyBtn = ButtonCorner({icon: 'check', className: 'is-visible'});
+    const applyBtn = ButtonCorner({icon: 'check', className: 'is-visible', ariaLabel: 'Save'});
     tab.content.append(applyBtn);
 
     const getUsername = () => privacySignal[0]() === 'public' ? linkInputField.getValue() : '';
@@ -354,6 +354,8 @@ const ChatType: Component = () => {
               openUserPermissionsTab(tab.slider, chatId, participant, true);
             }
           });
+          // * keeps its @ in front inside a right-to-left sentence
+          anchor.dir = 'ltr';
           anchor.append('@' + guardBotUsername);
           nodes.push(' ', i18n('GuardBotManagedBy', [anchor]));
         }

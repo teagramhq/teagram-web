@@ -76,7 +76,7 @@ export default function showStarGiftValuePopup(options: {
               {paymentsWrapCurrencyAmount(value.last_sale_price, value.currency)}
             </span>
             <TableButton>
-              {diff > 0 ? '+' : ''}{Math.round(diff)}%
+              <span dir="ltr">{diff > 0 ? '+' : ''}{Math.round(diff)}%</span>
             </TableButton>
           </>
         ])
@@ -120,7 +120,7 @@ export default function showStarGiftValuePopup(options: {
     });
 
     return (
-      <PopupElement class={styles.popup} closable show={show()} old>
+      <PopupElement class={styles.popup} closable show={show()} old containerProps={{'aria-label': i18n('StarGiftValue').textContent}}>
         <PopupElement.Header floating>
           <PopupElement.CloseButton />
         </PopupElement.Header>
@@ -134,7 +134,7 @@ export default function showStarGiftValuePopup(options: {
             extraOptions={{play: true, loop: false}}
           />
 
-          <div class={/* @once */ styles.value}>
+          <div class={/* @once */ styles.value} dir="auto">
             {paymentsWrapCurrencyAmount(value.value, value.currency)}
           </div>
 

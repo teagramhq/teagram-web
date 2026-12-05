@@ -14,6 +14,7 @@ import {ColoredBrushType} from '@components/mediaEditor/context';
 import {FontKey} from '@components/mediaEditor/types';
 import type {BotConnectionReview} from '@appManagers/appBusinessManager';
 import type {UnconfirmedAuthorization} from '@appManagers/appAccountManager';
+import type {ContactsSortMode} from '@appManagers/utils/users/sortContacts';
 
 // Factory tinted ("Dark") collapses onto the first base-color preset (blue) so the accent picker
 // can omit a separate "default" swatch — resetting to factory now reaches the same state the user
@@ -96,6 +97,7 @@ export type StateSettings = {
   background?: Background, // ! DEPRECATED
   themes: AppTheme[],
   theme: AppTheme['name'],
+  increaseContrast: boolean,
   // Last explicitly-picked theme variant on each side. The burger-menu Dark-Mode toggle uses
   // these so toggling away and back returns to the same variant (e.g. tinted ↔ classic ↔ tinted)
   // instead of always flipping to the legacy night/classic pair. Updated in themeController on
@@ -103,6 +105,12 @@ export type StateSettings = {
   lastThemeNames: {
     dark: Extract<AppTheme['name'], 'night' | 'tinted'>,
     light: Extract<AppTheme['name'], 'day' | 'light'>
+  },
+  // Empty-column tip cards (@components/chatTips): which tip is showing, and whether the deck is
+  // collapsed to the "select a chat" pill. macOS keeps the same collapse in FastSettings.emptyTips.
+  chatTips: {
+    index: number,
+    hidden: boolean
   },
   notifications: {
     sound: boolean,
@@ -176,10 +184,10 @@ export type StateSettings = {
     microphoneId: string,
     cameraId: string,
     micVolume: number,
-    // Whether to apply the browser's `noiseSuppression` constraint when
-    // requesting a microphone stream. Skipped if the browser doesn't
-    // advertise support (`IS_NOISE_SUPPRESSION_SUPPORTED`). Default true
-    // matches tdesktop / the legacy behavior before this flag existed.
+    // The call settings' "Noise suppression" switch: RNNoise on the
+    // microphone where the browser can run it (calls/noiseSuppression),
+    // otherwise the browser's own `noiseSuppression` constraint. On by
+    // default, as the browser's suppression was before the switch existed.
     noiseSuppression: boolean
   },
   // What the composer's recording button captures when the input is empty.
@@ -188,6 +196,9 @@ export type StateSettings = {
   // clicking the button itself (when input is empty), matches the per-client
   // toggle in tdesktop / iOS / Android.
   recordingMediaType: 'voice' | 'video',
+  // The order the contacts tab lists them in, kept between visits the way Android and iOS keep it
+  // (tdesktop opens its contacts by last seen every time)
+  contactsSortMode: ContactsSortMode,
   // My QR-code popup: remembers the user's last picked chat-theme + brightness
   // so reopens land back where they left off. `nightMode` falls back to the
   // global theme's brightness when unset; `selectedThemeId` empty = the
@@ -222,6 +233,8 @@ export type State = {
   }>,
   // filters?: FiltersStorage['filters'], // ! DEPRECATED
   filtersArr?: FiltersStorage['filtersArr'],
+  // * `messages.dialogFilters.tags_enabled` - undefined until the server has been asked
+  filtersTagsEnabled?: boolean,
   maxSeenMsgId: number,
   stateCreatedTime: number,
   recentEmoji: string[],
@@ -234,6 +247,8 @@ export type State = {
     }
   },
   recentSearch: PeerId[],
+  /** Peers whose chat was left behind — closed outright, or switched away from. Newest first. */
+  recentlyClosedChats: PeerId[],
   version: typeof STATE_VERSION,
   build: typeof BUILD,
   authState: AuthState,
@@ -257,6 +272,8 @@ export type State = {
   },
   accountContentSettings: CacheSomething<AccountContentSettings>,
   unconfirmedAuthorizations: UnconfirmedAuthorization[],
+  /** When the session this client runs on was created — see FRESH_AUTHORIZATION_PERIOD */
+  currentAuthorizationDate: number,
 
 
   // playbackParams?: StateSettings['playbackParams'], // ! MIGRATED TO SETTINGS
@@ -490,9 +507,14 @@ export const SETTINGS_INIT: StateSettings = {
     makeDefaultAppTheme('light')
   ],
   theme: 'system',
+  increaseContrast: false,
   lastThemeNames: {
     dark: 'night',
     light: 'day'
+  },
+  chatTips: {
+    index: 0,
+    hidden: false
   },
   notifications: {
     sound: false,
@@ -506,6 +528,7 @@ export const SETTINGS_INIT: StateSettings = {
   liteMode: {
     all: false,
     animations: false,
+    motion: false,
     blur: false,
     chat: false,
     chat_background: false,
@@ -580,6 +603,7 @@ export const SETTINGS_INIT: StateSettings = {
     noiseSuppression: true
   },
   recordingMediaType: 'voice',
+  contactsSortMode: 'online',
   qrCode: {
     selectedThemeId: ''
   }
@@ -603,6 +627,7 @@ export const STATE_INIT: State = {
   emojiVariants: {},
   topPeersCache: {},
   recentSearch: [],
+  recentlyClosedChats: [],
   version: STATE_VERSION,
   build: BUILD,
   authState: {
@@ -620,7 +645,8 @@ export const STATE_INIT: State = {
   birthdayContactsDismissedDayKey: undefined,
   dontShowPaidMessageWarningFor: [],
   accountContentSettings: {} as any,
-  unconfirmedAuthorizations: []
+  unconfirmedAuthorizations: [],
+  currentAuthorizationDate: 0
 };
 
 export const COMMON_STATE_INIT: CommonState = {

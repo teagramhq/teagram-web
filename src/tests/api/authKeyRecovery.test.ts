@@ -237,7 +237,7 @@ describe('unknown auth-key recovery', () => {
     expect(get).toHaveBeenNthCalledWith(2, 'account1');
     expect(get).toHaveBeenNthCalledWith(3, 'account1');
     expect(auth).toHaveBeenCalledOnce();
-    expect(auth).toHaveBeenCalledWith(2, false, true);
+    expect(auth).toHaveBeenCalledWith(2, true);
     expect(accountData).toMatchObject({
       dc2_auth_key: REPLACEMENT_KEY,
       dc2_server_salt: 'cccccccccccccccc',
@@ -617,7 +617,7 @@ describe('unknown auth-key recovery', () => {
     await expect((manager as any).getOrCreatePermanentAuthKey(1, 2)).resolves.toBe(permanent);
 
     expect(auth).toHaveBeenCalledOnce();
-    expect(auth).toHaveBeenCalledWith(2, false, true);
+    expect(auth).toHaveBeenCalledWith(2, true);
     expect(writeAuthKeyData).toHaveBeenCalledOnce();
   });
 });

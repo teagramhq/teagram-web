@@ -72,6 +72,11 @@ vi.hoisted(() => {
     public takeRecords(): IntersectionObserverEntry[] { return []; }
   }
 
+  const observerWindow = typeof window === 'undefined' ? globalThis : window;
+  Object.defineProperty(observerWindow, 'IntersectionObserver', {
+    configurable: true,
+    value: IntersectionObserverMock
+  });
   Object.defineProperty(globalThis, 'IntersectionObserver', {
     configurable: true,
     value: IntersectionObserverMock
@@ -128,7 +133,7 @@ describe('Community dialog projection counts', () => {
   });
 
   test('keeps a pending peer pinned in a custom filter', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const sortedList = await createRealSortedList();
     const peerId = (100 as ChatId).toPeerId(true);
     vi.spyOn(sortedList, 'createItemForKey').mockImplementation(async(key) => ({
@@ -150,7 +155,7 @@ describe('Community dialog projection counts', () => {
   });
 
   test('cancels a queued peer hidden by a community projection', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const sortedList = await createRealSortedList();
     const peerId = (100 as ChatId).toPeerId(true);
     const create = vi.spyOn(sortedList, 'createItemForKey');
@@ -171,7 +176,7 @@ describe('Community dialog projection counts', () => {
   });
 
   test('cancels an in-flight peer before waiting for its collapsed community row', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const sortedList = await createRealSortedList();
     const peerId = (100 as ChatId).toPeerId(true);
     const laterPeerId = (101 as ChatId).toPeerId(true);

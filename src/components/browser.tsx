@@ -109,7 +109,7 @@ function BrowserHeaderTab(props: {
       value += (index - 2) * -40;
     }
 
-    return `translateX(${value}px)`;
+    return `translateX(calc(${value}px * var(--reflect)))`;
   });
 
   return (
@@ -127,7 +127,7 @@ function BrowserHeaderTab(props: {
       }}
       onClick={() => actions.select(props.page)}
     >
-      <BrowserHeaderButton class={styles.BrowserHeaderTabIcon}>
+      <BrowserHeaderButton class={styles.BrowserHeaderTabIcon} aria-label={props.page.title}>
         <span class={styles.BrowserHeaderTabIconInner}>{props.page.icon}</span>
         <IconTsx
           icon="more"
@@ -245,6 +245,7 @@ function BrowserHeader(props: {
   return (
     <div class={styles.BrowserHeader}>
       <BrowserHeaderButton
+        aria-label={I18n.format(needBackButton() ? 'AccDescr.Back' : 'Close', true)}
         onClick={() => {
           if(needBackButton()) {
             state.page.onBackClick();
@@ -265,7 +266,7 @@ function BrowserHeader(props: {
           <div
             class={styles.BrowserHeaderSelector}
             style={{
-              transform: `translateX(${state.index * 40 + 7 + (state.index >= 1 ? 16 : 0)}px)`,
+              transform: `translateX(calc(${state.index * 40 + 7 + (state.index >= 1 ? 16 : 0)}px * var(--reflect)))`,
               width: state.page.titleWidth() + 16 * 2 + 34 + 'px'
             }}
           >
@@ -287,6 +288,7 @@ function BrowserHeader(props: {
           </Animated>
           <BrowserHeaderButton
             class={classNames(styles.BrowserHeaderTabIcon, styles.BrowserHeaderNewButton)}
+            aria-label={I18n.format('MiniApps.OpenApp', true)}
             onClick={() => openCatalogueInAppBrowser()}
           >
             <span class={styles.BrowserHeaderTabIconInner}><IconTsx icon="plus" /></span>
@@ -302,6 +304,7 @@ function BrowserHeader(props: {
       <Show when={state.canCollapse}>
         <BrowserHeaderButton
           icon={state.collapsed ? 'app_expand' : 'app_shrink'}
+          aria-label={I18n.format(state.collapsed ? 'InAppBrowser.Restore' : 'InAppBrowser.Minimize', true)}
           onClick={() => actions.toggleCollapsed()}
         />
       </Show>
@@ -639,6 +642,11 @@ export function openInAppBrowser(page?: BrowserPageProps) {
       </BrowserContext.Provider>
     );
   });
+}
+
+/** Takes the in-app browser down with every page in it, the way its own close button does. */
+export function closeInAppBrowser() {
+  lastContext?.[1].destroy();
 }
 
 export async function openWebAppInAppBrowser(options: WebAppLaunchOptions) {

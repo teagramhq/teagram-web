@@ -1170,7 +1170,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     const mismatch = page.getByRole('dialog', {name: 'Server identity changed'});
     await expect(mismatch).toBeVisible();
     await page.setViewportSize({width: 1280, height: 800});
-    const mismatchContainer = mismatch.locator('.popup-container');
+    const mismatchContainer = mismatch;
     const mismatchHeader = mismatch.locator('.popup-header');
     const mismatchBody = mismatch.locator('.popup-body > .scrollable-y');
     const mismatchContinue = mismatch.getByRole('button', {name: 'Continue to confirmation'});

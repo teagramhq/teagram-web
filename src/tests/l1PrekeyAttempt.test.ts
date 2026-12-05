@@ -2,7 +2,19 @@ import {constants, createCipheriv, createDecipheriv, createHash, generateKeyPair
 import {mkdtemp, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
+
+vi.mock('@lib/mtproto/transports/controller', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@lib/mtproto/transports/controller')>();
+  return {
+    ...original,
+    default: {
+      ...original.default,
+      pingTransports: vi.fn().mockResolvedValue({https: false, websocket: true})
+    }
+  };
+});
+
 import '@lib/crypto/crypto.worker';
 import cryptoWorker from '@lib/crypto/cryptoMessagePort';
 import {TLDeserialization, TLSerialization} from '@lib/mtproto/tl_utils';

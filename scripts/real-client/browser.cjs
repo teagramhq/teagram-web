@@ -1720,7 +1720,7 @@ async function installFixtureNotificationCapture(page) {
 
 async function waitForUsernameField(page, name) {
   currentStage = `${name}_username_field`;
-  const username = page.getByRole('textbox', {name: 'Username', exact: true});
+  const username = page.getByRole('textbox', {name: /^Username(?:\s*\(.*\))?$/});
   if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);
   await username.waitFor({state: 'visible', timeout: 30_000}).catch(async() => {
     if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);
@@ -7231,7 +7231,7 @@ async function main(dependencies = {}) {
     currentStage = 'alice_new_group_menu';
     await alice.page.locator('#new-menu').click();
     await captureState(alice.page, runtime.screenshotDirectory, 'alice-new-group-menu', capturedScreenshots);
-    await alice.page.getByText('New Group', {exact: true}).click();
+    await alice.page.getByRole('menuitem', {name: 'New Group', exact: true}).click();
     const memberSelector = '.add-members-container';
     await alice.page.locator(memberSelector).waitFor({state: 'visible', timeout: 15_000}).catch(() => failStage('alice_add_members_screen'));
     const selectedBobPeerId = await selectUniquePeer(

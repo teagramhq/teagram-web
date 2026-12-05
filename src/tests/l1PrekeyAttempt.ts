@@ -472,7 +472,9 @@ export async function runDiagnosticAttempt(input: DiagnosticInput, options: Harn
       media: false,
       transport
     };
-    return authorizer.sendReqPQ(activeAuth);
+    const request = authorizer.sendReqPQ(activeAuth);
+    authNonce = activeAuth.nonce as Uint8Array;
+    return request;
   };
   const attemptResult = sendAttempt().then(
     () => ({kind: 'complete' as const}),
