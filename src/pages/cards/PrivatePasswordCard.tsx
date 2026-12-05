@@ -7,7 +7,7 @@ import MediaHeader from '@components/mediaHeader';
 import {toastNew} from '@components/toast';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import cancelEvent from '@helpers/dom/cancelEvent';
-import focusWhenConnected from '@helpers/dom/focusWhenConnected';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 import htmlToSpan from '@helpers/dom/htmlToSpan';
 import replaceContent from '@helpers/dom/replaceContent';
 import mediaSizes from '@helpers/mediaSizes';
@@ -218,7 +218,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
 
     getState();
 
-    cancelFocus = focusWhenConnected(passwordInput);
+    cancelFocus = focusWhenSettled(passwordInput);
   });
 
   onCleanup(() => {

@@ -364,6 +364,7 @@ describe('private artifact target comparison', () => {
 
   it('uses workflow-revision pool code while testing the reviewed private target', () => {
     const workflow = readFileSync(join(repositoryRoot, '.github/workflows/ci.yml'), 'utf8');
+    const scripts = JSON.parse(readFileSync(join(repositoryRoot, 'package.json'), 'utf8')).scripts;
     const poolScriptCheckoutStep = workflow.split('      - name: Check out workflow revision for web checks\n')[1]?.split('\n      - name: ')[0];
     const testStep = workflow.split('      - name: Run independent web checks in a three-worker pool\n')[1]?.split('\n      - name: ')[0];
     const buildStep = workflow.split('      - name: Build and audit production bundle\n')[1]?.split('\n      - name: ')[0];
@@ -379,6 +380,7 @@ describe('private artifact target comparison', () => {
     expect(testStep).toContain('run: bash .ci-workflow/.github/scripts/run-test-web-pool.sh checks');
     expect(testStep).not.toContain('MTPROTO_');
     expect(workflow).toContain('run: pnpm run generate-changelog');
+    expect(scripts['check-bundle']).toBe('node scripts/check-bundle-mangling.mjs');
     expect(buildStep).toContain('MTPROTO_TARGET_MODE: ${{ steps.target.outputs.mode }}');
     expect(buildStep).toContain('MTPROTO_PRIVATE_ENDPOINT: ${{ steps.target.outputs.endpoint }}');
     expect(buildStep).toContain('MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE: ${{ steps.target.outputs.key_file }}');

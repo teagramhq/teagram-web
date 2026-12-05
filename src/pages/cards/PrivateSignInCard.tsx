@@ -22,7 +22,7 @@ import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import formatDuration from '@helpers/formatDuration';
-import focusWhenConnected from '@helpers/dom/focusWhenConnected';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 import type {HelpTermsOfService, User} from '@layer';
 import type {MTAppConfig} from '@/appConfig';
 import {createCurrentGuestAccountLifecycle} from '@lib/guestAccountLifecycle';
@@ -893,6 +893,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
     termsDialogReturnFocusTarget = guestSignUpButton;
     await createGuest();
+    if(!cancelled && termsDeclined()) guestSignUpButton.focus();
   }
 
   async function startAutomaticGuest() {
@@ -1128,7 +1129,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     initializeConnectedServer();
     if(!IS_TOUCH_SUPPORTED) {
       const serverInput = serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : undefined;
-      cancelFocus = focusWhenConnected(serverInput ?? usernameInput, () => !cancelled);
+      cancelFocus = focusWhenSettled(serverInput ?? usernameInput, () => !cancelled);
     }
   });
 

@@ -42,7 +42,10 @@ it keeps the fallback current, checks it through its own local route, and logs
 The Pages job uses the same selected image pin. It verifies the Pages
 configuration and deployment branch policy, publishes the pinned image's web
 root with the required static routes, and confirms the selected source commit
-is served. It logs `pages=verified sha=<source-commit>` in `k3s` mode or
+and referenced app assets are served byte for byte from the selected artifact.
+It checks all four pinned GitHub Pages IPs and, when Pages is selected as the
+public origin, the public Pages hostname. It logs
+`pages=verified sha=<source-commit>` in `k3s` mode or
 `rollout=verified sha=<source-commit>` in `pages` mode, so each successful run
 contains exactly one `rollout=verified` line.
 

@@ -117,6 +117,12 @@ export function routeFragmentHash(
     log.error('fragment route decoding failed', error);
     return;
   }
+  if(isDefaultServer && isPrivateUsernameV1InviteFragment(fragment) && !rootScope.myId) {
+    restorePrivateUsernameV1InviteFragment(fragment);
+    if(location.hash === fragment) appNavigationController.overrideHash('');
+    if(host.routeId === routeId) host.routeId = undefined;
+    return;
+  }
   if(!isPrivateUsernameV1InviteFragment(fragment) && (!rootScope.myId || host.phase !== 'ready')) {
     host.pending = {fragment, routeId};
     return;

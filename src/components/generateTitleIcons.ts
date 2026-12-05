@@ -7,9 +7,8 @@ import rootScope from '@lib/rootScope';
 import generateFakeIcon from '@components/generateFakeIcon';
 import generatePremiumIcon from '@components/generatePremiumIcon';
 import generateVerifiedIcon from '@components/generateVerifiedIcon';
-import PopupElement from '@components/popups';
-import PopupPremium from '@components/popups/premium';
-import PopupStarGiftInfo from '@components/popups/starGiftInfo';
+import showPremiumPopup from '@components/popups/premium';
+import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import {openEmojiStatusPickerSafely} from '@components/sidebarLeft/emojiStatus';
 import {wrapAdaptiveCustomEmoji} from '@components/wrappers/customEmojiSimple';
 import {handleStickerError} from '@components/wrappers/sticker';
@@ -72,7 +71,7 @@ export default async function generateTitleIcons({
             if(busy) return;
             busy = true;
             const gift = await rootScope.managers.appGiftsManager.getGiftBySlug(emojiStatus.slug);
-            PopupElement.createPopup(PopupStarGiftInfo, {gift});
+            showStarGiftInfoPopup({gift});
             busy = false;
           }
         });
@@ -89,7 +88,7 @@ export default async function generateTitleIcons({
         premiumIcon.classList.add('clickable');
         const detach = attachClickEvent(premiumIcon, (e) => {
           e.stopPropagation();
-          PopupPremium.show({
+          showPremiumPopup({
             peerId
           });
         });

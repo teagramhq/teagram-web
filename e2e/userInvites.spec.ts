@@ -126,6 +126,8 @@ const screenshotSizes: Record<string, {width: number, height: number}> = {
   'invite-registration-account-switch-failed': {width: 800, height: 600},
   'invite-registration-prefilled': {width: 520, height: 1061},
   'v1-invite-signup-prefilled': {width: 520, height: 1061},
+  'v1-invite-open-registration-prefilled': {width: 520, height: 1061},
+  'v1-invite-open-registration-restored': {width: 520, height: 1061},
   'invite-registration-prefilled-mobile': {width: 360, height: 761},
   'invite-registration-ready': {width: 520, height: 1061},
   'v1-invite-signup-ready': {width: 520, height: 1061},
@@ -659,13 +661,13 @@ test('popup sandbox renders the blocked account-tab retry prompt', async({page},
   await confirmation.getByRole('button', {name: 'Cancel'}).click();
 });
 
-for(const {priorServerChoice, noWorker, failBootProbe} of [
+for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
   {priorServerChoice: 'none', noWorker: true, failBootProbe: false},
   {priorServerChoice: 'custom', noWorker: true, failBootProbe: false},
   {priorServerChoice: 'custom', noWorker: false, failBootProbe: false},
-  {priorServerChoice: 'default', noWorker: false, failBootProbe: true}
+  {priorServerChoice: 'default', noWorker: false, failBootProbe: true, registrationMode: 'open'}
 ] as const) {
-  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}`, async({page}, testInfo) => {
+  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}${registrationMode ? ' in open registration' : ''}`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
     const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
@@ -686,7 +688,8 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
       await page.context().grantPermissions(['local-network-access'], {origin: 'https://web.teagram.io'});
       await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
         allowedRequestOrigins: ['https://web.teagram.io'],
-        allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/']
+        allowedWebSocketEndpoints: ['wss://server.teagram.io/apiws', 'wss://web.teagram.io/'],
+        ...(registrationMode ? {registrationMode} : {})
       });
       if(failBootProbe) {
         await page.addInitScript((endpoint) => {
@@ -778,6 +781,21 @@ for(const {priorServerChoice, noWorker, failBootProbe} of [
       await expect(page).toHaveURL(/noServiceWorker=1$/);
       expect(await page.evaluate(() => location.hash)).toBe('');
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');
+      if(registrationMode === 'open') {
+        const registration = page.locator('#auth-pages');
+        await captureInviteState(page, testInfo, 'v1-invite-open-registration-prefilled');
+        await registration.getByRole('button', {name: 'Sign in'}).click();
+        await expect(registration.getByText('Sign in with your username', {exact: true})).toBeVisible();
+        await page.waitForTimeout(1_000);
+        await registration.getByRole('button', {name: 'Create account', exact: true}).click();
+        await expect(inviteField).toHaveValue(inviteSecret);
+        await captureInviteState(page, testInfo, 'v1-invite-open-registration-restored');
+        const calls = await page.evaluate(() => (window as any).__registrationCalls as Array<{
+          method: string,
+          params?: Record<string, unknown>
+        }>);
+        expect(calls.some((call) => call.method === 'help.getAppConfig' && call.params?.registration_mode === 'open')).toBe(true);
+      }
       if(failBootProbe) {
         await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
       }
@@ -1096,13 +1114,38 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   await expect(page.getByText('Nobody will be able to create an account with this link.', {exact: false})).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-friends-revoke-confirmation');
   await page.getByRole('button', {name: 'Cancel'}).last().click();
+  // the cancelled confirmation stays in the DOM while it hides, and its button also reads "Revoke link"
+  await expect(page.getByText('Nobody will be able to create an account with this link.', {exact: false})).toHaveCount(0);
 
-  await page.evaluate(() => ((window as any).__registrationMockOptions.revokeInviteError = 'NETWORK'));
+  await page.evaluate(() => {
+    (window as any).__registrationMockOptions.revokeInviteError = 'NETWORK';
+    const trail: string[] = [];
+    (window as any).__revokeTrail = trail;
+    const started = performance.now();
+    const stamp = () => Math.round(performance.now() - started);
+    const describe = (node: EventTarget | null) => node instanceof HTMLElement ? `${node.tagName}.${node.className}[${(node.innerText || '').slice(0, 30).replace(/\n/g, ' ')}]` : String(node);
+    new MutationObserver((records) => records.forEach((record) => {
+      record.addedNodes.forEach((node) => trail.push(`${stamp()} +${describe(node)}`));
+      record.removedNodes.forEach((node) => trail.push(`${stamp()} -${describe(node)}`));
+    })).observe(document.body, {childList: true, subtree: true});
+    document.addEventListener('click', (event) => trail.push(`${stamp()} click ${describe(event.target)}`), true);
+    document.addEventListener('keydown', (event) => trail.push(`${stamp()} key ${event.key} ${describe(event.target)}`), true);
+  });
   await pendingRow.focus();
   await page.keyboard.press('Enter');
   await page.getByText('Revoke link', {exact: true}).last().click();
   await page.getByRole('button', {name: 'Revoke link'}).last().click();
-  await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
+  try {
+    await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
+  } catch(error) {
+    console.log('REVOKETRAIL', JSON.stringify(await page.evaluate(() => (window as any).__revokeTrail)).slice(0, 6000));
+    console.log('REVOKEDIAG', JSON.stringify(await page.evaluate(() => ({
+      popups: Array.from(document.querySelectorAll('.popup')).map((popup) => popup.className + ' | ' + (popup as HTMLElement).innerText.slice(0, 120)),
+      toasts: Array.from(document.querySelectorAll('[class*="toast"]')).map((toast) => toast.className + ' | ' + (toast as HTMLElement).innerText.slice(0, 160)),
+      rows: Array.from(document.querySelectorAll('[aria-haspopup="menu"]')).map((row) => (row as HTMLElement).innerText.slice(0, 80) + ' disabled=' + row.classList.contains('is-disabled'))
+    }))));
+    throw error;
+  }
   await captureInviteState(page, testInfo, 'invite-friends-revoke-failed');
 });
 

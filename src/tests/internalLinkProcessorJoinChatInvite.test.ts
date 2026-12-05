@@ -2,12 +2,11 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   createPayment: vi.fn(),
-  createPopup: vi.fn()
+  showJoinChatInvitePopup: vi.fn()
 }));
 
-vi.mock('@components/popups', () => ({default: {createPopup: mocks.createPopup}}));
-vi.mock('@components/popups/joinChatInvite', () => ({default: class PopupJoinChatInvite {}}));
-vi.mock('@components/popups/payment', () => ({default: {create: mocks.createPayment}}));
+vi.mock('@components/popups/joinChatInvite', () => ({default: mocks.showJoinChatInvitePopup}));
+vi.mock('@components/popups/payment', () => ({createPaymentPopup: mocks.createPayment}));
 
 import {INTERNAL_LINK_TYPE, type InternalLink} from '@/lib/internalLink';
 import {openChatInvitePopup} from '@/lib/openChatInvitePopup';
@@ -32,7 +31,7 @@ describe('openChatInvitePopup', () => {
   beforeEach(() => {
     mocks.createPayment.mockReset().mockResolvedValue(paymentPopup);
     paymentPopup.addEventListener.mockReset();
-    mocks.createPopup.mockReset();
+    mocks.showJoinChatInvitePopup.mockReset();
   });
 
   it('keeps v1 subscription invites on the confirmation path', async() => {
@@ -44,7 +43,7 @@ describe('openChatInvitePopup', () => {
     await openChatInvitePopup(link, paidInvite, true, vi.fn());
 
     expect(mocks.createPayment).not.toHaveBeenCalled();
-    expect(mocks.createPopup).toHaveBeenCalledWith(expect.any(Function), 'AQID', paidInvite, true);
+    expect(mocks.showJoinChatInvitePopup).toHaveBeenCalledWith('AQID', paidInvite, true);
   });
 
   it('opens payment for generic subscription invites', async() => {
@@ -61,7 +60,7 @@ describe('openChatInvitePopup', () => {
       chatInvite: paidInvite,
       noPaymentForm: true
     });
-    expect(mocks.createPopup).not.toHaveBeenCalled();
+    expect(mocks.showJoinChatInvitePopup).not.toHaveBeenCalled();
 
     const onFinish = paymentPopup.addEventListener.mock.calls[0][1];
     onFinish('paid');
