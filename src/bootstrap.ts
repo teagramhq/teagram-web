@@ -847,32 +847,36 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     return;
   }
 
+  let resolved: Awaited<ReturnType<typeof resolveServerProfile>>;
   try {
-    const resolved = await resolveServerProfile(profile.host);
-    if(resolved.pinState === 'mismatch') {
-      await reject('server-identity-mismatch', '', {discovered: resolved.server, pin: resolved.pin!, id: resolved.id});
-      return;
-    }
-    if(resolved.id !== profile.id || !pinMatches(resolved.server, profile.pin)) {
-      const mismatch = !pinMatches(resolved.server, profile.pin) ?
-        {discovered: resolved.server, pin: profile.pin, id: profile.id} : undefined;
-      await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} changed.`, mismatch);
-      return;
-    }
-    if(!await probeWebSocket(resolved.server.target.endpoint)) {
-      await reject('server-identity-unavailable', `Could not connect to ${profile.host}.`);
-      return;
-    }
-
-    setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
-    setConnectPolicy(profile.host, resolved.server.target, true);
-    setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
-    await startPrivateUsernameInviteHandoff();
-    await import('./index');
+    resolved = await resolveServerProfile(profile.host);
   } catch(error) {
     console.error('Could not restore the reserved account server profile', error);
-    await reject('server-identity-unavailable', `Could not verify ${profile.host}.`);
+    const {card} = showPanel('Could not connect to this server');
+    addError(card, serverDiscoveryErrorMessage(profile.host, error));
+    return;
   }
+  if(resolved.pinState === 'mismatch') {
+    await reject('server-identity-mismatch', '', {discovered: resolved.server, pin: resolved.pin!, id: resolved.id});
+    return;
+  }
+  if(resolved.id !== profile.id || !pinMatches(resolved.server, profile.pin)) {
+    const mismatch = !pinMatches(resolved.server, profile.pin) ?
+      {discovered: resolved.server, pin: profile.pin, id: profile.id} : undefined;
+    await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} changed.`, mismatch);
+    return;
+  }
+  if(!await probeWebSocket(resolved.server.target.endpoint)) {
+    const {card} = showPanel('Could not connect to this server');
+    addError(card, websocketConnectionFailureMessage(profile.host));
+    return;
+  }
+
+  setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
+  setConnectPolicy(profile.host, resolved.server.target, true);
+  setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
+  await startPrivateUsernameInviteHandoff();
+  await import('./index');
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {

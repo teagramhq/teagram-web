@@ -35,7 +35,7 @@ vi.mock('@config/serverSelection', () => ({
   resolveServerProfile: handoffMocks.resolveProfile,
   setServerSelectionAction: vi.fn(),
   storeSavedServerTarget: vi.fn(),
-  websocketConnectionFailureMessage: vi.fn(),
+  websocketConnectionFailureMessage: vi.fn((host: string) => `${host} is unreachable`),
   writeServerPin: vi.fn()
 }));
 vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
@@ -141,6 +141,81 @@ describe('bootstrap private username invite account handoff', () => {
     expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe(profileId);
     expect(localStorage.getItem('server-choice')).toBe('other.example');
     expect(sessionStorage.getItem('private-invite-account-profile')).toBeNull();
+  });
+
+  it('does not terminally reject the invite when discovery is temporarily unavailable', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'b'.repeat(64)
+    };
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=3');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: `custom-${'a'.repeat(64)}`,
+      pin: profilePin
+    }));
+    handoffMocks.resolveProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Could not reach chat.example');
+  });
+
+  it('does not terminally reject the invite when the confirmed server WebSocket is unavailable', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'b'.repeat(64)
+    };
+    const profileId = `custom-${'a'.repeat(64)}`;
+    const discovered = {
+      host: 'chat.example',
+      id: profileId,
+      target: {mode: 'private', endpoint: profilePin.endpoint},
+      pin: profilePin,
+      guestSignUpEnabled: false
+    };
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=3');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: profileId,
+      pin: profilePin
+    }));
+    handoffMocks.resolveProfile.mockResolvedValue({id: profileId, pinState: 'match', server: discovered, pin: profilePin});
+    handoffMocks.pinMatches.mockReturnValue(true);
+    class FailedWebSocket extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('error')));
+      }
+
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal('WebSocket', FailedWebSocket);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('chat.example is unreachable');
   });
 
   it('rejects a deferred invite when a configured server no longer matches its pin', async() => {
