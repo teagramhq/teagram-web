@@ -99,7 +99,7 @@ trap 'rollback_on_error 143' TERM
 if [[ "$verification_route" == public ]]; then
   [[ "$verification_label" == rollout ]] || fail 'the public route must use the rollout verification label'
 else
-  [[ "$verification_label" == fallback && "$smoke_url" == 'http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/' ]] ||
+  [[ "$verification_label" == fallback && "$smoke_url" == 'http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/' ]] ||
     fail 'the fallback route must use its local service URL and fallback verification label'
 fi
 [[ "$require_single_cloudflared" == true || "$require_single_cloudflared" == false ]] ||

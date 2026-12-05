@@ -601,7 +601,7 @@ case "$*" in
       exit 1
     fi
     ;;
-  'auth can-i get services/teagram-web --subresource=proxy -n teagram')
+  'auth can-i get services/teagram-web:http --subresource=proxy -n teagram')
     proxy_access="${TEST_PROXY_ACCESS:-yes}"
     printf '%s\n' "$proxy_access"
     if [[ "$proxy_access" == no ]]; then
@@ -664,7 +664,7 @@ auth can-i get secrets -n web-failover
 auth can-i get secrets/web-failover-token -n web-failover
 auth can-i create pods -n teagram
 auth can-i create pods -n web-failover
-auth can-i get services/teagram-web --subresource=proxy -n teagram
+auth can-i get services/teagram-web:http --subresource=proxy -n teagram
 auth can-i get pods -n teagram
 auth can-i create pods --subresource=portforward -n teagram
 EOF
@@ -764,7 +764,7 @@ EOF
   if run_identity_guard "$tmp/proxy-failure.log" TEST_WEB_ORIGIN=pages TEST_PROXY_ACCESS=no; then
     fail 'the deploy identity guard accepted a denied service proxy permission'
   fi
-  grep -Fq '::error::kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram failed' "$tmp/proxy-failure.log" ||
+  grep -Fq '::error::kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram failed' "$tmp/proxy-failure.log" ||
     fail 'a denied service proxy permission must name the failed check'
 
   if run_identity_guard "$tmp/pod-read-failure.log" TEST_POD_READ_ACCESS=yes; then
@@ -982,7 +982,7 @@ check_contract() {
     "$identity_guard_run" == *'kubectl auth can-i create pods -n teagram'* &&
     "$identity_guard_run" == *'kubectl auth can-i create pods -n web-failover'* &&
     "$identity_guard_run" == *'if [[ "$WEB_ORIGIN" == pages ]]'* &&
-    "$identity_guard_run" == *'kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram'* &&
+    "$identity_guard_run" == *'kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram'* &&
     "$identity_guard_run" == *'kubectl auth can-i get pods -n teagram'* &&
     "$identity_guard_run" == *'kubectl auth can-i create pods --subresource=portforward -n teagram'* ]] ||
     fail 'production must run the complete deploy identity and permission guard from the workflow revision'
@@ -1057,7 +1057,7 @@ check_contract() {
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.REQUIRE_SINGLE_CLOUDFLARED][0]')" == true ]] ||
     fail 'production must require exactly one ready k3s tunnel connector'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.WEB_ORIGIN][0]')" == '${{ needs.check-published-image-pin.outputs.origin }}' &&
-    "$deploy_run" == *"smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/'"* &&
+    "$deploy_run" == *"smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/'"* &&
     "$deploy_run" == *'verify_route=fallback'* &&
     "$deploy_run" == *"smoke_url='https://web.teagram.io/'"* &&
     "$deploy_run" == *'verify_label=rollout'* ]] ||
