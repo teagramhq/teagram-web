@@ -17,19 +17,25 @@ run_case() {
   local case_name="$1" expected_failure="$2" expected_result="${3:-failure}"
   local verification_route=public verification_label=rollout smoke_url='http://127.0.0.1:18080/'
   local log="$tmp/$case_name.log" output="$tmp/$case_name.output"
+  local asset_manifest_path="$tmp/deployment-assets.json"
   local bin="$tmp/$case_name-bin" manifest="$tmp/$case_name.yaml"
+  local asset_smoke_timeout_seconds=600
   local script_status=0
   local -a run_deploy=(bash)
   if [[ "$case_name" == fallback_* ]]; then
     verification_route=fallback
     verification_label=fallback
-    smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/'
+    smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/'
   fi
   if [[ "$expected_failure" == jq-* ]]; then
     run_deploy=(timeout --kill-after=2s 12s bash)
   fi
+  if [[ "$expected_failure" == smoke-timeout ]]; then
+    asset_smoke_timeout_seconds=1
+  fi
   mkdir -p "$bin" "$tmp/$case_name-runner-temp"
   printf 'image: %s\n' "$deploy_image" >"$manifest"
+  printf '{}\n' >"$asset_manifest_path"
 
   cat >"$bin/kubectl" <<'SH'
 #!/usr/bin/env bash
@@ -167,6 +173,10 @@ SH
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'node %s\n' "$*" >>"$KUBECTL_LOG"
+if [[ "${TEST_FAILURE:-}" == smoke-timeout ]]; then
+  printf '%s\n' "$$" >"$SMOKE_PID_FILE"
+  exec "$REAL_SLEEP" 2
+fi
 if [[ "${TEST_FAILURE:-}" == fallback-ready ]]; then
   exit 0
 fi
@@ -185,8 +195,11 @@ SH
     REAL_JQ="$real_jq" REAL_SLEEP="$real_sleep" \
     JQ_PID_FILE="$tmp/$case_name-jq-pid" \
     KUBECTL_PID_FILE="$tmp/$case_name-kubectl-pid" \
+    SMOKE_PID_FILE="$tmp/$case_name-smoke-pid" \
     OLD_IMAGE="$old_image" DEPLOY_IMAGE="$deploy_image" TEST_FAILURE="$expected_failure" \
     VERIFY_ROUTE="$verification_route" VERIFY_LABEL="$verification_label" \
+    ASSET_SMOKE_TIMEOUT_SECONDS="$asset_smoke_timeout_seconds" \
+    EXPECTED_ASSET_MANIFEST_PATH="$asset_manifest_path" \
     "${run_deploy[@]}" "$deploy_script" "$manifest" "$deploy_sha" "$artifact_digest" "$deploy_image" \
       "$smoke_url" >"$output" 2>&1; then
     script_status=0
@@ -210,6 +223,23 @@ SH
     fail "TERM must exit with status 143 after rollback; got $script_status"
   fi
 
+  if [[ "$expected_failure" == smoke-timeout ]]; then
+    [[ "$script_status" == 124 ]] || fail "$case_name did not preserve the asset smoke timeout status (exit $script_status)"
+    grep -Fq "node .github/scripts/smoke-k8s-web.mjs $smoke_url $deploy_sha $artifact_digest $asset_manifest_path" "$log" ||
+      fail "$case_name did not start the asset smoke before timing out"
+    if grep -Fq 'rollout=verified sha=' "$output"; then
+      fail "$case_name printed the verification marker after the asset smoke timed out"
+    fi
+    local smoke_pid process_state
+    read -r smoke_pid <"$tmp/$case_name-smoke-pid"
+    process_state="$(ps -o stat= -p "$smoke_pid" || true)"
+    process_state="${process_state//[[:space:]]/}"
+    if [[ -n "$process_state" && "$process_state" != Z* ]]; then
+      kill -KILL "$smoke_pid" 2>/dev/null || true
+      fail "$case_name left the stalled asset smoke process running"
+    fi
+  fi
+
   if [[ "$expected_failure" == jq-* ]]; then
     grep -Fqx "jq:stall=$expected_failure" "$log" || fail "$case_name did not exercise the stalled filter"
     local jq_pid kubectl_pid pid process_state live_diagnostic=false
@@ -231,7 +261,7 @@ SH
   if [[ "$case_name" == fallback_* ]]; then
     grep -Fqx "proxy --address 127.0.0.1 --port 18080 --accept-hosts ^127\\.0\\.0\\.1$" "$log" ||
       fail "$case_name did not start a loopback-only Kubernetes API proxy"
-    grep -Fq "/api/v1/namespaces/teagram/services/teagram-web/proxy/healthz?deploy=$deploy_sha" "$log" ||
+    grep -Fq "/api/v1/namespaces/teagram/services/teagram-web:http/proxy/healthz?deploy=$deploy_sha" "$log" ||
       fail "$case_name did not probe fallback health through the service proxy API"
     if grep -Fq 'port-forward' "$log"; then
       fail "$case_name used pod port-forward instead of the service proxy route"
@@ -253,7 +283,7 @@ SH
       if grep -Fq 'rollout=verified sha=' "$output"; then
         fail "$case_name printed the public rollout marker for a fallback probe"
       fi
-      grep -Fqx "node .github/scripts/smoke-k8s-web.mjs $smoke_url $deploy_sha $artifact_digest" "$log" ||
+      grep -Fqx "node .github/scripts/smoke-k8s-web.mjs $smoke_url $deploy_sha $artifact_digest $asset_manifest_path" "$log" ||
         fail "$case_name did not run the deployment smoke against the fallback service"
       if grep -Fq 'rollout undo deployment/teagram-web' "$log"; then
         fail "$case_name rolled back after a successful fallback smoke"
@@ -349,6 +379,7 @@ run_case rollout rollout
 run_case diagnostics diagnostics
 run_case events events
 run_case timeout timeout
+run_case smoke-timeout smoke-timeout
 run_case fallback_ready fallback-ready success
 run_case fallback_probe fallback-probe
 

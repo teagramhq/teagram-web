@@ -151,6 +151,31 @@ describe('deployment artifact verification', () => {
     expect(result.manifest.sourceCommit).toBe(expectedCommit);
   });
 
+  it('audits a redeployed artifact against the target from its selected source revision', () => {
+    const selectedSource = temporaryDirectory();
+    mkdirSync(join(selectedSource, 'ci'), {recursive: true});
+    const selectedEndpoint = 'wss://previous-target.example.test/apiws';
+    const selectedTarget = {...reviewedTarget, MTPROTO_PRIVATE_ENDPOINT: selectedEndpoint};
+    writeFileSync(join(selectedSource, 'ci/private-mtproto-target.json'), JSON.stringify(selectedTarget, null, 2));
+    cpSync(
+      join(repositoryRoot, reviewedTarget.MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE),
+      join(selectedSource, reviewedTarget.MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE)
+    );
+
+    const directory = artifactCopy();
+    writeFileSync(join(directory, 'index.html'), readFileSync(join(directory, 'index.html'), 'utf8')
+    .replace(privateContentSecurityPolicy(target.endpoint), privateContentSecurityPolicy(selectedEndpoint)));
+    writeFileSync(join(directory, 'index.js'), readFileSync(join(directory, 'index.js'), 'utf8')
+    .replace(JSON.stringify(target.endpoint), JSON.stringify(selectedEndpoint)));
+    updateManifest(directory, {endpoint: selectedEndpoint, updateDigest: true});
+
+    const result = verifyDeploymentArtifact({directory, expectedCommit, rootDirectory: selectedSource});
+    expect(result.target.endpoint).toBe(selectedEndpoint);
+    expect(result.manifest.endpoint).toBe(selectedEndpoint);
+    expect(() => verifyDeploymentArtifact({directory, expectedCommit, rootDirectory: repositoryRoot}))
+    .toThrow(/manifest does not match the validated target/i);
+  });
+
   it('rejects an absent or stock-mode manifest', () => {
     const directory = artifactCopy();
     const manifestPath = join(directory, 'mtproto-target.json');

@@ -42,7 +42,10 @@ it keeps the fallback current, checks it through its own local route, and logs
 The Pages job uses the same selected image pin. It verifies the Pages
 configuration and deployment branch policy, publishes the pinned image's web
 root with the required static routes, and confirms the selected source commit
-is served. It logs `pages=verified sha=<source-commit>` in `k3s` mode or
+and referenced app assets are served byte for byte from the selected artifact.
+It checks all four pinned GitHub Pages IPs and, when Pages is selected as the
+public origin, the public Pages hostname. It logs
+`pages=verified sha=<source-commit>` in `k3s` mode or
 `rollout=verified sha=<source-commit>` in `pages` mode, so each successful run
 contains exactly one `rollout=verified` line.
 
@@ -76,10 +79,21 @@ change history.
 The deployment starts with `WRITES_ENABLED=false`. It reads and validates the
 configured DNS record at startup and before every write. `FAILBACK_ENABLED`
 starts false and can be switched independently after the Pages certificate has
-been verified. The probe checks `mtproto-target.json` directly at the supplied
-Pages IP with SNI and Host `web.teagram.io` and full TLS verification. Logs use
-structured `level=alert` entries and Kubernetes Warning Events for a denied
-write or exhausted change cap; the metrics Service exposes probe status,
+been verified. The probe dials the secret-configured Pages IP directly and
+leaves SNI and HTTP Host set to `web.teagram.io`. Go's built-in verifier checks
+one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
+callback replaces it with full X.509 validation against the image's system
+roots, validity period, and server-auth usage. It checks `web.teagram.io` first,
+then the exact configured `pages-target` value; either name must pass all those
+checks. This hostname fallback allows GitHub Pages' `*.github.io` certificate,
+but it does not relax chain, expiry, or server-auth checks and accepts no third
+name. The trust boundary is the configured Pages IP and hostname pair plus the
+image's root CA bundle. A compromised configuration Secret or trusted CA is
+outside the monitor's protection. This probe checks the Pages origin, not
+Cloudflare's edge certificate. After TLS, it still requires HTTP 200 and a
+valid `mtproto-target.json` deployment identity.
+Logs use structured `level=alert` entries and Kubernetes Warning Events for a
+denied write or exhausted change cap; the metrics Service exposes probe status,
 current origin, change count, and the safety lock on port 9090.
 
 If startup reports `pending_state_unsubmitted`, the ConfigMap contains a

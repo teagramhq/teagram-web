@@ -1,7 +1,9 @@
 import http from 'node:http';
 import https from 'node:https';
+import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 import {RETIRED_VERSION_URLS} from './pages-paths.mjs';
 
 export const PAGES_HOST = 'web.teagram.io';
@@ -18,12 +20,21 @@ export const PAGES_IPS = [
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const CERTIFICATE_NOT_READY = 'ERR_TLS_CERT_ALTNAME_INVALID';
+const MAX_PAGE_ASSET_BYTES = 25000000;
 
 function fail(message) {
   throw new Error(`[pages] ${message}`);
 }
 
-export function requestText({protocol, host, ip, port, path, timeoutMs, maxResponseBytes = 4096}) {
+export function requestBytes({
+  protocol,
+  host,
+  ip,
+  port,
+  path,
+  timeoutMs,
+  maxResponseBytes = MAX_PAGE_ASSET_BYTES
+}) {
   if(!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return Promise.reject(Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'}));
   }
@@ -69,7 +80,8 @@ export function requestText({protocol, host, ip, port, path, timeoutMs, maxRespo
       });
       response.on('end', () => finish(resolveResponse, {
         status: response.statusCode,
-        body: Buffer.concat(chunks).toString('utf8')
+        bytes: Buffer.concat(chunks),
+        contentType: response.headers['content-type'] || ''
       }));
       response.on('aborted', () => finish(rejectResponse, Object.assign(
         new Error('response ended before the message completed'), {code: 'ECONNRESET'}
@@ -85,6 +97,17 @@ export function requestText({protocol, host, ip, port, path, timeoutMs, maxRespo
     });
     request.on('error', (error) => finish(rejectResponse, error));
   });
+}
+
+export async function requestText(options) {
+  const response = await requestBytes({
+    ...options,
+    maxResponseBytes: options.maxResponseBytes ?? 4096
+  });
+  return {
+    status: response.status,
+    body: response.bytes.toString('utf8')
+  };
 }
 
 function isCertificateNotReady(error) {
@@ -117,12 +140,23 @@ async function retiredVersionPathFailure({protocol, host, ip, sourceCommit, requ
 }
 
 function errorLabel(error) {
+  if(error?.code === 'ERR_DEPLOYMENT_ASSET_RESPONSE' && typeof error?.message === 'string') {
+    return error.message;
+  }
   if(typeof error?.code === 'string') return error.code;
   return typeof error?.message === 'string' ? error.message : String(error);
 }
 
-async function verifyPinnedPagesIps({sourceCommit, request, timeoutMs, allowHttpFallback}) {
-  let lastFailure = 'no response';
+async function verifyPinnedPagesIps({
+  sourceCommit,
+  assetManifest,
+  request,
+  requestAsset,
+  timeoutMs,
+  allowHttpFallback
+}) {
+  const routes = [];
+  const failures = [];
 
   for(const ip of PAGES_IPS) {
     let protocol = 'https:';
@@ -133,7 +167,7 @@ async function verifyPinnedPagesIps({sourceCommit, request, timeoutMs, allowHttp
       });
     } catch(error) {
       if(!allowHttpFallback || !isCertificateNotReady(error)) {
-        lastFailure = `${errorLabel(error)} at ${ip}`;
+        failures.push(errorLabel(error) + ' at ' + ip);
         continue;
       }
       protocol = 'http:';
@@ -142,30 +176,57 @@ async function verifyPinnedPagesIps({sourceCommit, request, timeoutMs, allowHttp
           protocol, host: PAGES_HOST, ip, path: requestPath(sourceCommit), timeoutMs
         });
       } catch(fallbackError) {
-        lastFailure = `${errorLabel(fallbackError)} at ${ip}`;
+        failures.push(errorLabel(fallbackError) + ' at ' + ip);
         continue;
       }
     }
 
     if(!responseMatches(response, sourceCommit)) {
-      lastFailure = `HTTP ${response?.status ?? 'unknown'} at ${ip}`;
+      failures.push('HTTP ' + (response?.status ?? 'unknown') + ' at ' + ip);
       continue;
     }
 
     const routeFailure = await retiredVersionPathFailure({
       protocol, host: PAGES_HOST, ip, sourceCommit, request, timeoutMs
     });
-    if(!routeFailure) return {result: {transport: protocol.slice(0, -1), ip}, failure: null};
-    lastFailure = `${routeFailure} at ${ip}`;
+    if(routeFailure) {
+      failures.push(routeFailure + ' at ' + ip);
+      continue;
+    }
+
+    try {
+      await verifyDeploymentAssetManifest({
+        manifest: assetManifest,
+        sourceCommit,
+        baseUrl: protocol + '//' + PAGES_HOST + '/',
+        requestAsset: ({path}) => requestAsset({
+          protocol,
+          host: PAGES_HOST,
+          ip,
+          path,
+          timeoutMs,
+          maxResponseBytes: MAX_PAGE_ASSET_BYTES
+        })
+      });
+    } catch(error) {
+      if(typeof error?.code !== 'string') throw error;
+      failures.push('asset verification failed at ' + ip + ': ' + errorLabel(error));
+      continue;
+    }
+
+    routes.push({transport: protocol.slice(0, -1), ip});
   }
 
-  return {result: null, failure: lastFailure};
+  if(failures.length > 0) return {result: null, failure: failures.join('; ')};
+  return {result: {routes}, failure: null};
 }
 
 export async function verifyPagesOrigin({
   origin,
   sourceCommit,
   request = requestText,
+  requestAsset = requestBytes,
+  assetManifest,
   sleep = (duration) => new Promise((resolveSleep) => setTimeout(resolveSleep, duration)),
   now = () => Date.now(),
   timeoutMs = 10 * 60 * 1000,
@@ -176,6 +237,7 @@ export async function verifyPagesOrigin({
   if(typeof sourceCommit !== 'string' || !COMMIT_PATTERN.test(sourceCommit)) {
     fail('source commit must be a full 40-character SHA');
   }
+  if(!assetManifest) fail('published asset manifest is required');
   if(!Number.isFinite(timeoutMs) || timeoutMs < 0) fail('timeout must be a non-negative number');
   if(!Number.isFinite(pollIntervalMs) || pollIntervalMs <= 0) fail('poll interval must be a positive number');
 
@@ -195,52 +257,81 @@ export async function verifyPagesOrigin({
     if(now() >= deadline) throw deadlineError();
     return response;
   };
+  const requestAssetWithinDeadline = async(options) => {
+    const remainingMs = deadline - now();
+    if(remainingMs <= 0) throw deadlineError();
+    const response = await requestAsset({
+      ...options,
+      timeoutMs: Math.min(options.timeoutMs ?? requestTimeoutMs, remainingMs)
+    });
+    if(now() >= deadline) throw deadlineError();
+    return response;
+  };
 
   do {
+    let publicVerified = origin === 'k3s';
+    let publicFailure = '';
     if(origin === 'pages') {
       try {
         const response = await requestWithinDeadline({
           protocol: 'https:', host: PAGES_HOST, path, timeoutMs: requestTimeoutMs
         });
-        if(responseMatches(response, sourceCommit)) {
+        if(!responseMatches(response, sourceCommit)) {
+          publicFailure = 'HTTP ' + (response?.status ?? 'unknown');
+        } else {
           const routeFailure = await retiredVersionPathFailure({
             protocol: 'https:', host: PAGES_HOST, sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs
           });
           if(routeFailure) {
-            lastResult = routeFailure;
+            publicFailure = routeFailure;
           } else {
-            const pinned = await verifyPinnedPagesIps({
-              sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs, allowHttpFallback: false
-            });
-            if(pinned.result) {
-              if(now() >= deadline) throw deadlineError();
-              return pinned.result;
+            try {
+              await verifyDeploymentAssetManifest({
+                manifest: assetManifest,
+                sourceCommit,
+                baseUrl: 'https://' + PAGES_HOST + '/',
+                requestAsset: ({path: assetRequestPath}) => requestAssetWithinDeadline({
+                  protocol: 'https:',
+                  host: PAGES_HOST,
+                  path: assetRequestPath,
+                  timeoutMs: requestTimeoutMs,
+                  maxResponseBytes: MAX_PAGE_ASSET_BYTES
+                })
+              });
+              publicVerified = true;
+            } catch(error) {
+              if(typeof error?.code !== 'string') throw error;
+              if(error?.code === 'ERR_PAGES_VERIFICATION_DEADLINE') throw error;
+              publicFailure = errorLabel(error);
             }
-            lastResult = `direct Pages IP check failed: ${pinned.failure}`;
           }
-        } else {
-          lastResult = `HTTP ${response.status ?? 'unknown'}`;
         }
       } catch(error) {
         if(typeof error?.code !== 'string') throw error;
-        lastResult = errorLabel(error);
+        publicFailure = errorLabel(error);
       }
-    } else {
-      const pinned = await verifyPinnedPagesIps({
-        sourceCommit, request: requestWithinDeadline, timeoutMs: requestTimeoutMs, allowHttpFallback: true
-      });
-      if(pinned.result) {
-        if(now() >= deadline) throw deadlineError();
-        return pinned.result;
-      }
-      lastResult = pinned.failure;
     }
+
+    const pinned = await verifyPinnedPagesIps({
+      sourceCommit,
+      assetManifest,
+      request: requestWithinDeadline,
+      requestAsset: requestAssetWithinDeadline,
+      timeoutMs: requestTimeoutMs,
+      allowHttpFallback: origin === 'k3s'
+    });
+    if(pinned.result && publicVerified) {
+      if(now() >= deadline) throw deadlineError();
+      return pinned.result;
+    }
+    if(!pinned.result) lastResult = 'direct Pages origin check failed: ' + pinned.failure;
+    else lastResult = 'public Pages origin check failed: ' + publicFailure;
 
     if(now() >= deadline) break;
     await sleep(Math.min(pollIntervalMs, deadline - now()));
   } while(now() < deadline);
 
-  fail(`version check timed out for ${sourceCommit} (${lastResult})`);
+  fail('version and asset check timed out for ' + sourceCommit + ' (' + lastResult + ')');
 }
 
 function option(args, name, fallback) {
@@ -253,15 +344,31 @@ function option(args, name, fallback) {
 
 async function main() {
   const args = process.argv.slice(2);
-  if(args[0] !== 'verify') fail('usage: verify-pages-origin.mjs verify --origin <k3s|pages> --commit <sha>');
+  if(args[0] !== 'verify') {
+    fail('usage: verify-pages-origin.mjs verify --origin <k3s|pages> --commit <sha> --asset-manifest <file>');
+  }
   const origin = option(args, '--origin');
   const sourceCommit = option(args, '--commit');
+  const assetManifestPath = resolve(option(args, '--asset-manifest'));
   const timeoutSeconds = Number(option(args, '--timeout-seconds', '600'));
   if(!Number.isFinite(timeoutSeconds) || timeoutSeconds < 0) fail('--timeout-seconds must be non-negative');
+  const manifestStat = lstatSync(assetManifestPath);
+  if(!manifestStat.isFile() || manifestStat.isSymbolicLink()) {
+    fail('asset manifest must be a regular, non-symlink file');
+  }
+  let assetManifest;
+  try {
+    assetManifest = JSON.parse(readFileSync(assetManifestPath, 'utf8'));
+  } catch {
+    fail('asset manifest is invalid JSON');
+  }
 
-  const result = await verifyPagesOrigin({origin, sourceCommit, timeoutMs: timeoutSeconds * 1000});
-  console.log(`pages_origin_transport=${result.transport}${result.ip ? ` ip=${result.ip}` : ''}`);
-  console.log(origin === 'pages' ? `rollout=verified sha=${sourceCommit}` : `pages=verified sha=${sourceCommit}`);
+  const result = await verifyPagesOrigin({
+    origin, sourceCommit, assetManifest, timeoutMs: timeoutSeconds * 1000
+  });
+  console.log('pages_origin_routes=verified count=' + result.routes.length + ' ips=' +
+    result.routes.map((route) => route.ip + ':' + route.transport).join(','));
+  console.log(origin === 'pages' ? 'rollout=verified sha=' + sourceCommit : 'pages=verified sha=' + sourceCommit);
 }
 
 const invokedScript = process.argv[1] && resolve(process.argv[1]);

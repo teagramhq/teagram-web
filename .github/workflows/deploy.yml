@@ -336,10 +336,10 @@ jobs:
             printf 'image_digest=%s\n' "$image_digest"
           } > "$GITHUB_OUTPUT"
 
-      - name: Check out the published source commit
+      - name: Check out the deployment workflow revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ steps.refresh.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -351,21 +351,13 @@ jobs:
           run-id: ${{ steps.refresh.outputs.run_id }}
           github-token: ${{ github.token }}
 
-      - name: Verify the source commit and image pin
+      - name: Verify the selected source commit and image pin
         id: pin
         env:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
           IMAGE_DIGEST: ${{ steps.refresh.outputs.image_digest }}
         run: |
           set -euo pipefail
-          actual_sha="$(git rev-parse HEAD)" || {
-            echo '::error::could not read the checked out source commit'
-            exit 1
-          }
-          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
-            echo "::error::checked out source commit $actual_sha does not match publication SHA $DEPLOY_SHA"
-            exit 1
-          }
           pin="$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json"
           [[ -f "$pin" && ! -L "$pin" ]] || {
             echo '::error::downloaded image pin must be a regular, non-symlink file'
@@ -378,21 +370,68 @@ jobs:
               echo '::error::downloaded image pin metadata does not match the selected source and image digest'
               exit 1
             }
-          printf 'artifact_digest=%s\n' "$(jq -r '.artifactDigest' "$pin")" >> "$GITHUB_OUTPUT"
+          {
+            printf 'artifact_digest='
+            jq -er '.artifactDigest' "$pin"
+            printf 'artifact_digest_hex='
+            jq -er '.artifactDigest | sub("^sha256:"; "")' "$pin"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Download the published private web artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: private-mtproto-${{ steps.refresh.outputs.sha }}-${{ steps.pin.outputs.artifact_digest_hex }}
+          path: ${{ runner.temp }}/published-web-artifact
+          run-id: ${{ steps.refresh.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.18.0
+
+      - name: Build the selected web asset manifest
+        env:
+          DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
+          ARTIFACT_DIGEST: ${{ steps.pin.outputs.artifact_digest }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/deployment-assets.mjs manifest \
+            --dist "$RUNNER_TEMP/published-web-artifact" \
+            --commit "$DEPLOY_SHA" \
+            --artifact-digest "$ARTIFACT_DIGEST" > "$RUNNER_TEMP/deployment-assets.json"
+
+      - name: Check out selected source for deployment rendering
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.refresh.outputs.sha }}
+          path: selected-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify selected source checkout
+        env:
+          DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source_directory="$GITHUB_WORKSPACE/selected-source"
+          actual_sha="$(git -C "$source_directory" rev-parse HEAD)" || {
+            echo '::error::could not read the selected rendering source commit'
+            exit 1
+          }
+          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
+            echo "::error::selected rendering source $actual_sha does not match publication SHA $DEPLOY_SHA"
+            exit 1
+          }
 
       - name: Render the production web overlay
         env:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
         run: |
           set -euo pipefail
-          python3 deploy/k8s/render.py \
+          python3 "$GITHUB_WORKSPACE/selected-source/deploy/k8s/render.py" \
             --pin "$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json" \
             --source-commit "$DEPLOY_SHA" > "$RUNNER_TEMP/teagram-web-prod.yaml"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 24.18.0
 
       - name: Install kubectl for the production k3s version
         env:
@@ -487,9 +526,9 @@ jobs:
           fi
 
           if [[ "$WEB_ORIGIN" == pages ]]; then
-            proxy_access="$(kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram || true)"
+            proxy_access="$(kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram || true)"
             if [[ "$proxy_access" != yes ]]; then
-              echo '::error::kubectl auth can-i get services/teagram-web --subresource=proxy -n teagram failed; expected yes'
+              echo '::error::kubectl auth can-i get services/teagram-web:http --subresource=proxy -n teagram failed; expected yes'
               exit 1
             fi
           elif [[ "$WEB_ORIGIN" != k3s ]]; then
@@ -515,12 +554,13 @@ jobs:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
           ARTIFACT_DIGEST: ${{ steps.pin.outputs.artifact_digest }}
           DEPLOY_IMAGE: ghcr.io/teagramhq/teagram-web@sha256:${{ steps.refresh.outputs.image_digest }}
+          EXPECTED_ASSET_MANIFEST_PATH: ${{ runner.temp }}/deployment-assets.json
           REQUIRE_SINGLE_CLOUDFLARED: 'true'
           WEB_ORIGIN: ${{ needs.check-published-image-pin.outputs.origin }}
         run: |
           set -euo pipefail
           if [[ "$WEB_ORIGIN" == pages ]]; then
-            smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web/proxy/'
+            smoke_url='http://127.0.0.1:18080/api/v1/namespaces/teagram/services/teagram-web:http/proxy/'
             verify_route=fallback
             verify_label=fallback
           else
@@ -550,6 +590,8 @@ jobs:
     outputs:
       attempt: ${{ steps.archive.outputs.attempt }}
       artifact_id: ${{ steps.pages_upload.outputs.artifact_id }}
+      asset_manifest: ${{ steps.archive.outputs.asset_manifest }}
+      artifact_digest: ${{ steps.pin.outputs.artifact_digest }}
     permissions:
       contents: read
       actions: read
@@ -576,12 +618,35 @@ jobs:
         with:
           node-version: 24.18.0
 
-      - name: Check out the selected published source commit
+      - name: Check out the deployment workflow revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out the selected publication source for the artifact audit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ needs.deploy-web.outputs.sha }}
+          path: selected-source
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Verify selected artifact-audit source checkout
+        env:
+          DEPLOY_SHA: ${{ needs.deploy-web.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source_directory="$GITHUB_WORKSPACE/selected-source"
+          actual_sha="$(git -C "$source_directory" rev-parse HEAD)" || {
+            echo '::error::could not read the selected artifact-audit source commit'
+            exit 1
+          }
+          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
+            echo "::error::artifact-audit source $actual_sha does not match publication SHA $DEPLOY_SHA"
+            exit 1
+          }
 
       - name: Download the selected web image pin
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -598,11 +663,6 @@ jobs:
           IMAGE_DIGEST: ${{ needs.deploy-web.outputs.image_digest }}
         run: |
           set -euo pipefail
-          actual_sha="$(git rev-parse HEAD)"
-          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
-            echo '::error::checked out source does not match the selected published commit'
-            exit 1
-          }
           pin="$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json"
           [[ -f "$pin" && ! -L "$pin" ]] || {
             echo '::error::downloaded image pin must be a regular, non-symlink file'
@@ -688,7 +748,7 @@ jobs:
         run: |
           set -euo pipefail
           verification_log="$RUNNER_TEMP/audited-artifact-verification.log"
-          if ! node scripts/verify-deployment-artifact.mjs \
+          if ! node "$GITHUB_WORKSPACE/selected-source/scripts/verify-deployment-artifact.mjs" \
             --dist "$RUNNER_TEMP/pages-image-html" --commit "$DEPLOY_SHA" \
             > "$verification_log" 2>&1; then
             echo '::error::the pinned image web root failed audited artifact verification'
@@ -720,6 +780,9 @@ jobs:
 
       - name: Verify hidden resources in the Pages archive
         id: archive
+        env:
+          DEPLOY_SHA: ${{ needs.deploy-web.outputs.sha }}
+          ARTIFACT_DIGEST: ${{ steps.pin.outputs.artifact_digest }}
         run: |
           set -euo pipefail
           expected="$RUNNER_TEMP/pages-well-known-paths.txt"
@@ -749,7 +812,15 @@ jobs:
           }
           printf 'pages_archive_well_known=verified files=%s retired_version_paths=omitted\n' \
             "$(wc -l < "$expected" | tr -d ' ')"
-          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          node .github/scripts/deployment-assets.mjs manifest \
+            --dist "$RUNNER_TEMP/pages-site" \
+            --commit "$DEPLOY_SHA" \
+            --artifact-digest "$ARTIFACT_DIGEST" > "$RUNNER_TEMP/pages-asset-manifest.json"
+          {
+            printf 'asset_manifest='
+            jq -c . "$RUNNER_TEMP/pages-asset-manifest.json"
+            printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+          } >> "$GITHUB_OUTPUT"
 
   deploy-pages:
     name: 'deploy: web (pages)'
@@ -776,6 +847,9 @@ jobs:
           FALLBACK_ATTEMPT: ${{ needs.deploy-web.outputs.attempt }}
           PAGES_ATTEMPT: ${{ needs.build-pages-site.outputs.attempt }}
           PAGES_ARTIFACT_ID: ${{ needs.build-pages-site.outputs.artifact_id }}
+          ASSET_MANIFEST: ${{ needs.build-pages-site.outputs.asset_manifest }}
+          DEPLOY_SHA: ${{ needs.deploy-web.outputs.sha }}
+          ARTIFACT_DIGEST: ${{ needs.build-pages-site.outputs.artifact_digest }}
         run: |
           set -euo pipefail
           [[ "$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]] || {
@@ -794,11 +868,21 @@ jobs:
             echo '::error::the Pages upload did not return a valid artifact ID'
             exit 1
           }
+          [[ -n "$ASSET_MANIFEST" ]] || {
+            echo '::error::the Pages asset manifest is missing'
+            exit 1
+          }
+          jq -e --arg sha "$DEPLOY_SHA" --arg digest "$ARTIFACT_DIGEST" \
+            '.sourceCommit == $sha and .artifactDigest == $digest and (.files | type == "array" and length > 0)' \
+            <<<"$ASSET_MANIFEST" >/dev/null || {
+              echo '::error::the Pages asset manifest does not match the selected source'
+              exit 1
+            }
 
       - name: Check out the workflow revision for artifact lookup
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -814,19 +898,20 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Check out the selected source commit for origin verification
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Set up Node.js for origin verification
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          ref: ${{ needs.deploy-web.outputs.sha }}
-          fetch-depth: 1
-          persist-credentials: false
+          node-version: 24.18.0
 
       - name: Verify the selected public origin
         env:
           WEB_ORIGIN: ${{ needs.check-published-image-pin.outputs.origin }}
           DEPLOY_SHA: ${{ needs.deploy-web.outputs.sha }}
+          ASSET_MANIFEST: ${{ needs.build-pages-site.outputs.asset_manifest }}
         run: |
+          printf '%s\n' "$ASSET_MANIFEST" > "$RUNNER_TEMP/pages-asset-manifest.json"
           node .github/scripts/verify-pages-origin.mjs verify \
             --origin "$WEB_ORIGIN" \
             --commit "$DEPLOY_SHA" \
+            --asset-manifest "$RUNNER_TEMP/pages-asset-manifest.json" \
             --timeout-seconds 600
