@@ -23,7 +23,6 @@ import rootScope from '@lib/rootScope';
 import Row from '@components/rowTsx';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import Button from '@components/buttonTsx';
-import attachPlainMessageEditor from '@components/chat/inputEditor/plainField';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import {PremiumGiftBubble} from '@components/chat/bubbles/premiumGift';
 import {formatMonthsDuration} from '@helpers/date';
@@ -809,6 +808,7 @@ function ChosenGiftPage(props: {
   peerName: string
   chosenGift: GiftOption
   disallowedGifts?: DisallowedGifts
+  attachPlainMessageEditor: typeof import('@components/chat/inputEditor/plainField').default
   onBack: () => void
   onClose: () => void
 }) {
@@ -961,7 +961,7 @@ function ChosenGiftPage(props: {
               instanceRef={(input) => {
                 input.input.setAttribute('aria-label', I18n.format('StarGiftMessagePlaceholder', true))
                 // The message travels as text plus entities and holds one line.
-                const editor = attachPlainMessageEditor(input.input);
+                const editor = props.attachPlainMessageEditor(input.input);
                 onCleanup(() => editor.destroy());
                 input.input.addEventListener('input', () => {
                   const value = getRichValueWithCaret(input.input, true)
@@ -1142,6 +1142,8 @@ export default async function showSendGiftPopup(options: {
     return;
   }
 
+  const {default: attachPlainMessageEditor} = await import('@components/chat/inputEditor/plainField');
+
   const [chosenGift, setChosenGift] = createSignal<GiftOption>();
   if(resaleParams) {
     const selectedGift = giftOptions.find((it) => it.raw.id === resaleParams.giftId && it.isResale);
@@ -1213,6 +1215,7 @@ export default async function showSendGiftPopup(options: {
             peerName={peer._ === 'user' ? peer.first_name : peer.title}
             chosenGift={chosenGift()}
             disallowedGifts={disallowedGifts}
+            attachPlainMessageEditor={attachPlainMessageEditor}
             onBack={() => setCurrentPage(0)}
             onClose={() => setShow(false)}
           />

@@ -1,4 +1,4 @@
-import RichMessageInput, {RichMessageInputController} from '@components/richMessageInput';
+import type {RichMessageInputController, RichMessageInputOptions} from '@components/richMessageInput';
 import type {RichMediaUploadServices} from '@components/richMessageInput/media';
 import createAiEditorContext from '@components/chat/inputState/createAiEditorContext';
 import type {MyDocument} from '@appManagers/appDocsManager';
@@ -6,14 +6,13 @@ import getDocumentInput from '@appManagers/utils/docs/getDocumentInput';
 import type {MyDraftMessage} from '@appManagers/appDraftsManager';
 import type {AppMessagesManager, MessageSendingParams, MyMessage, SuggestedPostPayload} from '@appManagers/appMessagesManager';
 import type Chat from '@components/chat/chat';
+import showForwardPopup from '@components/popups/forward';
 import {AppImManager, APP_TABS} from '@lib/appImManager';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import Modes from '@config/modes';
 import ChatRecording from '@components/chat/recording/chatRecording';
 import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import emoticonsDropdown, {EmoticonsDropdown} from '@components/emoticonsDropdown';
-import showForwardPopup from '@components/popups/forward';
-import showNewMediaPopup, {getCurrentNewMediaPopup} from '@components/popups/newMedia';
 import {toast, toastNew} from '@components/toast';
 import {
   MessageEntity,
@@ -35,7 +34,6 @@ import {
 } from '@layer';
 import StickersHelper from '@components/chat/stickersHelper';
 import ChatInputPlate from '@components/chat/controlPlate';
-import showSendGiftPopup from '@components/popups/sendGift';
 import ButtonIcon from '@components/buttonIcon';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import ListenerSetter from '@helpers/listenerSetter';
@@ -64,7 +62,7 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import cancelSelection from '@helpers/dom/cancelSelection';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import isInputEmpty from '@helpers/dom/isInputEmpty';
-import isSendShortcutPressed from '@helpers/dom/isSendShortcutPressed';
+import isSendShortcutPressed, {leaveSendShortcut} from '@helpers/dom/isSendShortcutPressed';
 import placeCaretAtEnd from '@helpers/dom/placeCaretAtEnd';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import classifyInputKeyup from '@helpers/dom/classifyInputKeyup';
@@ -111,7 +109,7 @@ import filterAsync from '@helpers/array/filterAsync';
 import InputFieldAnimated from '@components/inputFieldAnimated';
 import getStickerEffectThumb from '@appManagers/utils/stickers/getStickerEffectThumb';
 import {STICKERS_POPUP_KIND} from '@components/popups/stickers';
-import PopupElementTsx from '@components/popups/indexTsx';
+import PopupElementTsx, {isUnderModalPopup} from '@components/popups/indexTsx';
 import overlayCounter from '@helpers/overlayCounter';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import wrapReply from '@components/wrappers/reply';
@@ -163,7 +161,6 @@ import splitStringByLength from '@helpers/string/splitStringByLength';
 import PaidMessagesInterceptor, {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
 import focusInput from '@helpers/dom/focusInput';
-import showChecklistPopup from '@components/popups/checklist';
 import assumeType from '@helpers/assumeType';
 import {formatFullSentTime} from '@helpers/date';
 import useStars from '@stores/stars';
@@ -183,12 +180,10 @@ import {createAutoDeleteIcon} from '@components/autoDeleteIcon';
 import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import {LocalTextWithEntities, LocalTextWithOptionalEntities} from '@types';
 import createChatInputState, {ChatInputState} from './inputState';
-import {ChatInputEditor, ChatInputEditorInputEvent, ChatInputRichMessage} from './inputEditor';
+import type {ChatInputEditor, ChatInputEditorInputEvent, ChatInputRichMessage} from './inputEditor';
 import {getChatInputEditor} from './inputEditor/registry';
-import canSafelyEditRichMessage from './inputEditor/richMessageEditability';
-import {getAttachRichMediaTarget, RichMediaItemInsertAction} from '@components/chat/inputEditor/mediaPaste';
-import {entitiesFittingPlainMessage} from '@components/chat/inputEditor/model';
-import {richMessageToPlainMessage} from '@lib/richMessage';
+import {getAttachRichMediaTarget} from '@components/chat/inputEditor/mediaPaste';
+import type {RichMediaItemInsertAction} from '@components/chat/inputEditor/mediaPaste';
 import {canShowAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
 import type {RichMessageAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
 import {getRichMessageMediaRequiredRight} from '@helpers/files/richMessageMediaInsertPolicy';
@@ -202,7 +197,6 @@ import resolveEphemeralCommand, {
 import generatePremiumIcon from '@components/generatePremiumIcon';
 import deriveEditorDraftContent from '@components/chat/inputEditor/draftContent';
 import captureInputContent from '@components/chat/inputEditor/captureInputContent';
-import getRichMessagePostingChoice from '@components/chat/inputEditor/richMessagePostingChoice';
 
 const HOT_CHAT_INPUTS = import.meta.hot ? [] as ChatInput[] : null;
 let botCommandsListId = 0;
@@ -277,7 +271,9 @@ type WatchDownloadProgressArgs<T> = {
 
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
-  public get messageInputField() {return this.richMessageInput?.field;}
+  private richMessageInputLoad: Promise<void>;
+  private inputField: InputFieldAnimated;
+  public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
   private get messageInputEditor() {return this.richMessageInput?.editor;}
   private get messageInputExpanded() {return this.richMessageInput?.expanded;}
 
@@ -320,9 +316,48 @@ export default class ChatInput {
   }
 
   private mountMessageInput() {
-    runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(RichMessageInput, {
+    this.newMessageWrapper = document.createElement('div');
+    this.newMessageWrapper.className = 'new-message-wrapper rows-wrapper-row';
+    this.inputMessageContainer = document.createElement('div');
+    this.inputMessageContainer.className = 'input-message-container';
+    this.inputField = new InputFieldAnimated({placeholder: 'Message', name: 'message', withLinebreaks: true});
+    this.inputField.input.tabIndex = 0;
+    this.inputField.input.classList.replace('input-field-input', 'input-message-input');
+    this.inputField.onChangeHeight = (height) => {
+      this.messageInputNaturalHeight = height;
+      this.notifyChatInputHeight();
+    };
+    this.inputField.setMaxHeight(mediaSizes.isMobile ? 160 : windowSize.height <= 480 ? Math.max(36, windowSize.height - 32 - 160) : 440);
+    this.inputMessageContainer.append(this.inputField.heightWrapper, this.inputField.placeholder);
+    this.newMessageWrapper.append(this.inputMessageContainer);
+    this.messageInput = this.inputField.input;
+    this.chatInput.classList.add('rich-message-input');
+    this.listenerSetter.add(this.messageInput)('input', this.onMessageInput);
+    this.listenerSetter.add(this.messageInput)('keydown', (event: KeyboardEvent) => {
+      if(event.defaultPrevented || event.key !== 'Enter') return;
+      if(isUnderModalPopup(this.messageInput)) {
+        leaveSendShortcut(event);
+        return;
+      }
+      if(!isSendShortcutPressed(event)) return;
+      cancelEvent(event);
+      void this.sendMessage();
+    });
+    this.listenerSetter.add(this.messageInput)('focusin', () => {void this.ensureRichMessageInput();});
+    this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
+    this.listenerSetter.add(this.chat)('setPeer', () => {
+      if(this.chat.peerId) void this.ensureRichMessageInput();
+    });
+    if(this.chat.peerId) void this.ensureRichMessageInput();
+  }
+
+  private createRichMessageInputOptions(): RichMessageInputOptions {
+    return {
       layoutElement: this.chatInput,
       expandable: this.className === 'chat-input-main' && !this.chat.isPreview,
+      fieldInstance: this.inputField,
+      row: this.newMessageWrapper,
+      content: this.inputMessageContainer,
       captureContext: () => this.captureMessageInputContext(),
       media: this.createMediaServices(),
       ai: this.getAiEditorContext(),
@@ -348,7 +383,6 @@ export default class ChatInput {
         };
       },
       onSubmit: () => {void this.sendMessage();},
-      onInput: this.onMessageInput,
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
       onExpandedChange: (expanded) => {
         if(!expanded) return;
@@ -357,9 +391,38 @@ export default class ChatInput {
       },
       onReadOnlyClick: () => toastNew({langPackKey: this.chat.isTemporaryThread ? 'WaitForTopicCreation' : POSTING_NOT_ALLOWED_MAP.send_plain}),
       onChooseMedia: (selection, action) => {void this.onAttachClick(false, true, true, selection, false, action);},
-      ref: (field) => {this.richMessageInput = field; this.messageInput = field.input;}
-    }), this.middlewareHelper.get()));
+      ref: (field) => {this.richMessageInput = field;}
+    };
   }
+
+  private ensureRichMessageInput() {
+    if(this.richMessageInput) return Promise.resolve();
+    if(this.richMessageInputLoad) return this.richMessageInputLoad;
+
+    this.richMessageInputLoad = import('@components/richMessageInput').then(({default: RichMessageInput}) => {
+      if(!this.middlewareHelper.get()()) return;
+      const {value, entities, caretPos} = getRichValueWithCaret(this.inputField.input, true, true);
+      const hadFocus = this.messageInput.ownerDocument.activeElement === this.messageInput;
+      runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(
+        RichMessageInput,
+        this.createRichMessageInputOptions()
+      ), this.middlewareHelper.get()));
+      if(value || entities?.length) this.messageInputField.setValueSilently({text: value, entities});
+      if(hadFocus) {
+        if(caretPos >= 0) this.messageInputEditor?.replaceTextRange(caretPos, caretPos, '');
+        else this.messageInputEditor?.focusAtEnd();
+      }
+      this.onMessageInput(undefined, true);
+      this.richMessageInput?.mountAccessories(this.messageInputAccessoriesBefore, this.messageInputAccessoriesAfter);
+    }).catch((error) => {
+      this.richMessageInputLoad = undefined;
+      console.error('Failed to load the rich message composer', error);
+    });
+    return this.richMessageInputLoad;
+  }
+
+  private messageInputAccessoriesBefore: Node[] = [];
+  private messageInputAccessoriesAfter: Node[] = [];
 
   public setMessageInputExpanded(expanded: boolean, animate = false) {this.richMessageInput?.setExpanded(expanded, animate);}
   public captureRichMediaPasteTarget(event: ClipboardEvent | DragEvent) {return this.richMessageInput?.captureMediaTarget(event);}
@@ -1237,8 +1300,6 @@ export default class ChatInput {
     }
 
     this.mountMessageInput();
-    this.newMessageWrapper = this.richMessageInput.row;
-    this.inputMessageContainer = this.richMessageInput.content;
 
     if(REPLY_IN_TOPIC) {
       this.replyInTopicOverlay = document.createElement('div');
@@ -1252,7 +1313,8 @@ export default class ChatInput {
       noRipple: true,
       ariaLabel: 'Chat.Menu.SendGift'
     });
-    attachClickEvent(this.btnSendGift, () => {
+    attachClickEvent(this.btnSendGift, async() => {
+      const {default: showSendGiftPopup} = await import('@components/popups/sendGift');
       showSendGiftPopup({peerId: this.chat.peerId});
     }, {listenerSetter: this.listenerSetter});
 
@@ -1288,7 +1350,16 @@ export default class ChatInput {
       // what only the expanded editor offers takes the editor's own star, which follows
       // rich_message_posting like its toolbar; the rest show it without Premium
       if(richMessage) {
-        label.append(this.richMessageInput.toolbar.createPremiumIndicator());
+        const indicator = generatePremiumIcon();
+        indicator.classList.add('message-input-editor-premium-star');
+        const update = async() => {
+          const state = await this.managers.appMessagesManager.getRichMessagePostingState();
+          indicator.hidden = !(state.mode === 'premium' && !state.allowed);
+        };
+        void update();
+        this.listenerSetter.add(rootScope)('premium_toggle', update);
+        this.listenerSetter.add(rootScope)('app_config', update);
+        label.append(indicator);
         return label;
       }
       const indicator = generatePremiumIcon();
@@ -1384,7 +1455,7 @@ export default class ChatInput {
       icon: 'location',
       richMessageAction: 'location',
       textElement: createAttachPremiumLabel('AttachLocation'),
-      onClick: () => void this.richMessageInput.showMap(attachMenuEditorSelection),
+      onClick: () => void this.richMessageInput?.showMap(attachMenuEditorSelection),
       // a map is a rich message's block: none in a plain field
       verify: () => (
         !this.editMsgId &&
@@ -1484,6 +1555,7 @@ export default class ChatInput {
           return;
         }
 
+        const {default: showChecklistPopup} = await import('@components/popups/checklist');
         showChecklistPopup({chat: this.chat});
       },
       verify: () => !this.editMsgId && !this.chat.isMonoforum && !this.ephemeralComposer && !this.isWelcomeComposer
@@ -1580,7 +1652,8 @@ export default class ChatInput {
     this.fileInput.multiple = true;
     this.fileInput.style.display = 'none';
 
-    this.richMessageInput.mountAccessories([this.botCommandsToggle, this.attachMenu].filter(Boolean), [
+    this.messageInputAccessoriesBefore = [this.botCommandsToggle, this.attachMenu].filter(Boolean);
+    this.messageInputAccessoriesAfter = [
       this.btnScheduled,
       this.btnToggleReplyMarkup,
       this.btnSuggestPost,
@@ -1588,7 +1661,8 @@ export default class ChatInput {
       this.btnSendGift,
       this.btnToggleEmoticons,
       this.fileInput
-    ].filter(Boolean));
+    ].filter(Boolean);
+    this.richMessageInput?.mountAccessories(this.messageInputAccessoriesBefore, this.messageInputAccessoriesAfter);
 
     if(this.replyElements?.container) this.rowsWrapper.append(this.replyElements.container);
     this.autocompleteHelperController = new AutocompleteHelperController();
@@ -1836,7 +1910,8 @@ export default class ChatInput {
     }, {listenerSetter: this.listenerSetter});
 
     this.giftControlBtn = this.createButtonIcon('gift hide', {ariaLabel: 'Chat.Menu.SendGift'});
-    attachClickEvent(this.giftControlBtn, () => {
+    attachClickEvent(this.giftControlBtn, async() => {
+      const {default: showSendGiftPopup} = await import('@components/popups/sendGift');
       showSendGiftPopup({peerId: this.chat.peerId});
     }, {listenerSetter: this.listenerSetter});
 
@@ -2009,13 +2084,14 @@ export default class ChatInput {
     this.fileSelectionPromise?.resolve(files);
     if(!files.length) return;
 
-    const newMediaPopup = getCurrentNewMediaPopup();
     if(selection) {
-      void this.richMessageInput.insertMedia(files, selection, action, this.willAttachType === 'document');
-    } else if(newMediaPopup) {
-      newMediaPopup.addFiles(files);
+      void this.richMessageInput?.insertMedia(files, selection, action, this.willAttachType === 'document');
     } else {
-      showNewMediaPopup(this.chat, files, this.willAttachType, undefined, undefined, ephemeralSnapshot);
+      void import('@components/popups/newMedia').then(({default: showNewMediaPopup, getCurrentNewMediaPopup}) => {
+        const newMediaPopup = getCurrentNewMediaPopup();
+        if(newMediaPopup) newMediaPopup.addFiles(files);
+        else showNewMediaPopup(this.chat, files, this.willAttachType, undefined, undefined, ephemeralSnapshot);
+      });
     }
   }
 
@@ -2073,10 +2149,10 @@ export default class ChatInput {
     if(
       !richMediaInsertSelection &&
       this.messageInputExpanded &&
-      this.messageInputEditor &&
+      editor &&
       !!(documents || photos || videos || audios)
     ) {
-      richMediaInsertSelection = this.messageInputEditor.captureSelection();
+      richMediaInsertSelection = editor.captureSelection();
     }
 
     if(
@@ -2665,7 +2741,8 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
-    this.richMessageInput?.destroy();
+    if(this.richMessageInput) this.richMessageInput.destroy();
+    else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
     this.placeholderParamsMiddlewareHelper.destroy();
     appNavigationController.removeItem(this.inputHelperNavigationItem);
@@ -2717,9 +2794,9 @@ export default class ChatInput {
 
     const middleware = this.getMiddleware();
     const generation = this.inputValueGeneration;
-    // the field settles on the schema rich posting calls for first: an editor replaced while the
-    // draft is fetched would drop it as stale, and an untouched rich draft would be converted
-    await this.richMessageInput?.richReady;
+    // If the editor is already loading, let its schema settle before fetching or applying a draft.
+    if(this.richMessageInputLoad) await this.richMessageInputLoad;
+    if(this.richMessageInput) await this.richMessageInput.richReady;
     if(!middleware() || generation !== this.inputValueGeneration) return false;
     const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
     const isCurrent = () => middleware() && generation === this.inputValueGeneration && contentIsCurrent(this.messageInputEditor);
@@ -2780,18 +2857,24 @@ export default class ChatInput {
 
     // as Android has it: where rich text may not be written, a rich draft is not shown, and it stays
     // on the server until something of the field's own replaces it
+    if(draft.rich_message && !this.messageInputEditor && this.inputField) {
+      await this.ensureRichMessageInput?.();
+      await this.richMessageInput?.richReady;
+      if(!isCurrent()) return false;
+    }
+
     if(draft.rich_message && this.richMessageInput && !this.richMessageInput.canWriteRich) {
       this.suppressDraftSyncForUnsupportedRichMessage = true;
       return false;
     }
 
-    if(draft.rich_message && (
-      !this.messageInputEditor ||
-      !canSafelyEditRichMessage(draft.rich_message)
-    )) {
-      toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
-      this.suppressDraftSyncForUnsupportedRichMessage = !!draft.rich_message;
-      return false;
+    if(draft.rich_message) {
+      const {default: canSafelyEditRichMessage} = await import('./inputEditor/richMessageEditability');
+      if(!this.messageInputEditor || !canSafelyEditRichMessage(draft.rich_message)) {
+        toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
+        this.suppressDraftSyncForUnsupportedRichMessage = true;
+        return false;
+      }
     }
 
     if(fromUpdate) {
@@ -3397,8 +3480,9 @@ export default class ChatInput {
   }
 
   private setMessageInputEditable(editable: boolean) {
-    if(this.messageInputEditor) {
-      this.messageInputEditor.setEditable(editable);
+    const editor = this.messageInputEditor;
+    if(editor) {
+      editor.setEditable(editable);
     } else if(this.messageInput) {
       this.messageInput.contentEditable = `${editable}`;
     }
@@ -3849,8 +3933,9 @@ export default class ChatInput {
     message: Message.message | DraftMessage.draftMessage = this.processingDraftMessage || this.editMessage
   ) {
     const editMedia = this.editMessage?.media;
+    const editor = this.messageInputEditor;
     const canUseNativeRichMessage = !this.editMessage || !editMedia || editMedia._ === 'messageMediaWebPage';
-    if(canUseNativeRichMessage && this.messageInputEditor?.getMode() === 'rich' && !this.messageInputEditor.isEmpty()) {
+    if(canUseNativeRichMessage && editor?.getMode() === 'rich' && !editor.isEmpty()) {
       const hadWebPage = !!(this.lastUrl || this.willSendWebPage || this.getWebPagePromise);
       this.lastUrl = '';
       this.getWebPagePromise = undefined;
@@ -3966,6 +4051,15 @@ export default class ChatInput {
       return;
     }
 
+    if(!this.messageInputEditor) {
+      const load = this.inputField && this.ensureRichMessageInput();
+      if(!load) return;
+      void load.then(() => {
+        if(this.messageInputEditor) this.insertAtCaret(insertText, insertEntity, isHelper, replaceText);
+      });
+      return;
+    }
+
     RichInputHandler.getInstance().makeFocused(this.messageInput);
 
     const {value: fullValue, caretPos} = getRichValueWithCaret(this.messageInput);
@@ -3976,16 +4070,18 @@ export default class ChatInput {
 
     const matchIndex = matches ? matches.index + (matches[0].length - matches[2].length) : prefix.length;
 
+    const editor = this.messageInputEditor;
+    if(!editor) return;
     if(isHelper && caretPos !== -1) {
       const replaceFrom = replaceText === undefined ? matchIndex : Math.max(0, pos - replaceText.length);
-      this.messageInputEditor.replaceTextRange(
+      editor.replaceTextRange(
         replaceFrom,
         pos,
         insertText,
         insertEntity ? [insertEntity] : undefined
       );
     } else {
-      this.messageInputEditor.replaceSelection(insertText, insertEntity ? [insertEntity] : undefined);
+      editor.replaceSelection(insertText, insertEntity ? [insertEntity] : undefined);
     }
   }
 
@@ -4840,6 +4936,7 @@ export default class ChatInput {
         undefined
     );
     if(richMessage) {
+      const {default: getRichMessagePostingChoice} = await import('@components/chat/inputEditor/richMessagePostingChoice');
       const postingChoice = await getRichMessagePostingChoice(rootScope.managers);
       if(postingChoice === 'cancel') return false;
       if(postingChoice === 'plain') {
@@ -4854,6 +4951,10 @@ export default class ChatInput {
           return false;
         }
 
+        const [{richMessageToPlainMessage}, {entitiesFittingPlainMessage}] = await Promise.all([
+          import('@lib/richMessage'),
+          import('@components/chat/inputEditor/model')
+        ]);
         const plain = richMessageToPlainMessage(richMessage.output);
         value = plain.text;
         entities = entitiesFittingPlainMessage(plain.entities);
@@ -5039,15 +5140,16 @@ export default class ChatInput {
     const {value, entities} = getRichValueWithCaret(this.messageInputField.input, true, false);
     const message = this.editMessage;
     const canUseRichMessage = !message.media || message.media._ === 'messageMediaWebPage';
-    const editorHasContent = !this.messageInputEditor.isEmpty();
-    if(this.messageInputEditor.hasPendingRichMediaUploads()) {
+    const editor = this.messageInputEditor;
+    const editorHasContent = !!editor && !editor.isEmpty();
+    if(editor?.hasPendingRichMediaUploads()) {
       toastNew({langPackKey: 'RichMessage.Error.MediaUploading'});
       return;
     }
-    if(editorHasContent) await this.messageInputEditor.resolveAutoCodeLanguages();
+    if(editorHasContent) await editor.resolveAutoCodeLanguages();
     if(!isCurrent()) return;
     const legacyValue = editorHasContent ?
-      this.messageInputEditor.getLegacyValueIfLossless() :
+      editor.getLegacyValueIfLossless() :
       undefined;
     let editValue = value;
     let editEntities = entities;
@@ -5059,7 +5161,7 @@ export default class ChatInput {
       return;
     }
     const richMessage = editorHasContent && canUseRichMessage && !legacyValue ?
-      this.messageInputEditor.getRichMessage() :
+      editor.getRichMessage() :
       undefined;
     if(richMessage) {
       try {
@@ -5231,9 +5333,14 @@ export default class ChatInput {
           if(!fullRichMessage) throw new Error('RICH_MESSAGE_EMPTY');
           richMessage = fullRichMessage;
         }
-        if(richMessage && !canSafelyEditRichMessage(richMessage)) {
-          toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
-          return;
+        if(richMessage) {
+          if(!this.messageInputEditor && this.inputField) await this.ensureRichMessageInput();
+          if(!isCurrent()) return;
+          const {default: canSafelyEditRichMessage} = await import('./inputEditor/richMessageEditability');
+          if(!canSafelyEditRichMessage(richMessage)) {
+            toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
+            return;
+          }
         }
         const previewMessage = richMessage ? {...message, rich_message: richMessage} : message;
         const replyFragment = await wrapMessageForReply({message: previewMessage, usingMids: [message.mid]});
@@ -5737,13 +5844,23 @@ export default class ChatInput {
     value ||= '';
     this.appliedInputDraft = undefined;
 
+    if(richMessage && !this.messageInputEditor && this.inputField) {
+      const middleware = this.getMiddleware();
+      const generation = this.inputValueGeneration;
+      const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
+      const load = this.ensureRichMessageInput();
+      void load.then(async() => {
+        await this.richMessageInput?.richReady;
+        if(!middleware() || generation !== this.inputValueGeneration || !contentIsCurrent(this.messageInputEditor)) return;
+        this.setInputValue(value, clear, focus, draftMessage, richMessage);
+      });
+      return true;
+    }
+
     let richMessageSet = false;
-    if(richMessage && this.messageInputEditor) {
-      if(!canSafelyEditRichMessage(richMessage)) {
-        toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
-        return false;
-      }
-      richMessageSet = this.messageInputEditor.setRichMessage(richMessage);
+    const editor = this.messageInputEditor;
+    if(richMessage && editor) {
+      richMessageSet = editor.setRichMessage(richMessage);
       if(!richMessageSet) {
         toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
         return false;
@@ -6070,6 +6187,7 @@ export default class ChatInput {
       },
       onEditFinish: async(result) => {
         finished = true;
+        const {default: showNewMediaPopup} = await import('@components/popups/newMedia');
         showNewMediaPopup(this.chat, [
           {
             file: new File([mediaBlob], payload.fileName, {type: mediaBlob.type}),

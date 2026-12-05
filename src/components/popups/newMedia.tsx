@@ -56,7 +56,6 @@ import ButtonMenuToggle from '@components/buttonMenuToggle';
 import Button from '@components/buttonTsx';
 import ButtonElement from '@components/button';
 import InputFieldAnimated from '@components/inputFieldAnimated';
-import InputFieldMessage from '@components/inputFieldMessage';
 import IMAGE_MIME_TYPES_SUPPORTED from '@environment/imageMimeTypesSupport';
 import VIDEO_MIME_TYPES_SUPPORTED from '@environment/videoMimeTypesSupport';
 import {IS_MOV_SUPPORTED} from '@environment/videoSupport';
@@ -203,6 +202,7 @@ export default function showNewMediaPopup(
   ephemeralSnapshot?: MessageSendingParams,
   richMessageInsert?: RichMessageMediaInsertOptions
 ) {
+  const inputFieldMessagePromise = import('@components/inputFieldMessage');
   let context: PopupContextValue;
 
   const [show, setShow] = createSignal(false); // opens once the files have rendered
@@ -309,13 +309,16 @@ export default function showNewMediaPopup(
       group: true
     };
 
-    const captionMaxLength = await context.managers.apiManager.getLimit('caption');
+    const [inputFieldMessage, captionMaxLength, canSend] = await Promise.all([
+      inputFieldMessagePromise,
+      context.managers.apiManager.getLimit('caption'),
+      canSendNewMedia({
+        ...chat.getMessageSendingParams(),
+        onlyVisible: true
+      })
+    ]);
     captionLengthMax = captionMaxLength;
-
-    const canSend = await canSendNewMedia({
-      ...chat.getMessageSendingParams(),
-      onlyVisible: true
-    });
+    const InputFieldMessage = inputFieldMessage.default;
 
     const canSendPhotos = canSend.send_photos;
     const canSendVideos = canSend.send_videos;

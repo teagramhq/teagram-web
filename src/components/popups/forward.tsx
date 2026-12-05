@@ -15,7 +15,6 @@ import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
 import classNames from '@helpers/string/classNames';
-import InputFieldMessage from '@components/inputFieldMessage';
 import PopupElement from '@components/popups/indexTsx';
 import InputFieldAnimated from '@components/inputFieldAnimated';
 import ChatInput from '@components/chat/input';
@@ -117,6 +116,7 @@ export default async function showForwardPopup(
   }
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await rootScope.managers.apiManager.getConfig();
+  const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();

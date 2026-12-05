@@ -224,6 +224,23 @@ function setupSending() {
   };
 }
 
+test('sends plain text typed before the rich editor attaches', async() => {
+  const input = document.createElement('div');
+  input.textContent = 'Typed before editor load';
+  const sending = setupSending();
+  try {
+    const result = await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      inputField: {input} as unknown as Parameters<typeof ChatInput.sendMessageWithForward>[0]['inputField']
+    });
+    expect(result && result.value).toBe('Typed before editor load');
+    expect(sending.sendText).toHaveBeenCalledTimes(1);
+    expect(sending.sendText.mock.calls[0][0].text).toBe('Typed before editor load');
+  } finally {
+    sending.restore();
+  }
+});
+
 test.each([false, true])('does not read a changed rich document after waiting for code detection (changed=%s)', async(changed) => {
   const pending = deferredPromise<void>();
   const input = document.createElement('div');

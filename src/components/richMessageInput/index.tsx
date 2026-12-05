@@ -34,6 +34,9 @@ type Selection = ReturnType<ChatInputEditor['captureSelection']>;
 
 export type RichMessageInputOptions = Pick<EditorToolbarOptions, 'canInsertMap' | 'getPremiumRequired' | 'subscribeCapabilities'> & {
   field?: InputFieldOptions,
+  fieldInstance?: InputFieldAnimated,
+  row?: HTMLDivElement,
+  content?: HTMLDivElement,
   expandable?: boolean,
   /**
    * Whether rich text may be written now; checked again on every `subscribeCapabilities` update.
@@ -69,8 +72,8 @@ if(import.meta.hot) {
 
 export class RichMessageInputController {
   public readonly element: HTMLDivElement;
-  public readonly row = document.createElement('div');
-  public readonly content = document.createElement('div');
+  public readonly row: HTMLDivElement;
+  public readonly content: HTMLDivElement;
   public readonly field: InputFieldAnimated;
   public readonly input: HTMLElement;
   public readonly toolbar: EditorToolbar;
@@ -100,6 +103,8 @@ export class RichMessageInputController {
   private pendingFileSelection: {selection: Selection, action?: RichMediaItemInsertAction, isCurrent: () => boolean};
 
   constructor(private options: RichMessageInputOptions = {}) {
+    this.row = options.row || document.createElement('div');
+    this.content = options.content || document.createElement('div');
     this.row.className = 'new-message-wrapper rows-wrapper-row';
     this.content.className = 'input-message-container';
     if(options.layoutElement) {
@@ -112,7 +117,7 @@ export class RichMessageInputController {
       this.layout = this.element;
       this.element.append(this.row);
     }
-    this.field = new InputFieldAnimated({placeholder: 'Message', name: 'message', withLinebreaks: true, ...options.field});
+    this.field = options.fieldInstance || new InputFieldAnimated({placeholder: 'Message', name: 'message', withLinebreaks: true, ...options.field});
     this.input = this.field.input;
     this.input.tabIndex = options.tabIndex ?? 0;
     this.input.classList.replace('input-field-input', 'input-message-input');

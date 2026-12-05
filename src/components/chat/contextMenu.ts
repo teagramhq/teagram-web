@@ -70,7 +70,6 @@ import detectLanguageForTranslation from '@helpers/detectLanguageForTranslation'
 import {getMessageSourceText} from '@stores/peerLanguage';
 import {showAdReport, showMessageReport} from '@components/popups/reportAd';
 import showAboutAdPopup from '@components/popups/aboutAd';
-import attachPlainMessageEditor from '@components/chat/inputEditor/plainField';
 import deepEqual from '@helpers/object/deepEqual';
 import showStarReactionPopup from '@components/popups/starReaction';
 import getUniqueCustomEmojisFromMessage from '@appManagers/utils/messages/getUniqueCustomEmojisFromMessage';
@@ -78,7 +77,6 @@ import getPeerTitle from '@components/wrappers/getPeerTitle';
 import {getFullDate} from '@helpers/date/getFullDate';
 import {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import {MySponsoredPeer} from '@appManagers/appChatsManager';
-import showChecklistPopup from '@components/popups/checklist';
 import createSubmenuTrigger, {CreateSubmenuArgs} from '@components/createSubmenuTrigger';
 import noop from '@helpers/noop';
 import {isSensitive} from '@helpers/restrictions';
@@ -1528,7 +1526,8 @@ export default class ChatContextMenu {
         icon: 'edit',
         text: 'ChecklistEditItem',
         verify: () => canEdit,
-        onClick: () => {
+        onClick: async() => {
+          const {default: showChecklistPopup} = await import('@components/popups/checklist');
           showChecklistPopup({
             chat: this.chat,
             editMessage: message,
@@ -2116,9 +2115,10 @@ export default class ChatContextMenu {
     }
   };
 
-  private onEditClick = () => {
+  private onEditClick = async() => {
     const message = this.getMessageWithText();
     if(message._ === 'message' && message.media?._ === 'messageMediaToDo') {
+      const {default: showChecklistPopup} = await import('@components/popups/checklist');
       showChecklistPopup({
         chat: this.chat,
         editMessage: message as any
@@ -2162,6 +2162,7 @@ export default class ChatContextMenu {
       canHaveFormatting: ['bold', 'italic', 'link']
     });
 
+    const {default: attachPlainMessageEditor} = await import('@components/chat/inputEditor/plainField');
     const editor = attachPlainMessageEditor(inputField.input);
     if(factCheck) {
       inputField.setValueSilently(factCheck.text);
@@ -2283,6 +2284,7 @@ export default class ChatContextMenu {
       return;
     }
 
+    const {default: showChecklistPopup} = await import('@components/popups/checklist');
     showChecklistPopup({
       chat: this.chat,
       editMessage: this.message as any,
