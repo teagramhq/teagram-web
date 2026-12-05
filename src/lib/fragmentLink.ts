@@ -426,25 +426,31 @@ export function decodeV1InviteSecret(fragment: string): InviteSecret | undefined
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 
 // The decoded v1 invite secret, held in memory only until the sign-up or account flow takes it.
-let v1InviteSecretFromFragment: InviteSecret | undefined;
+export type PrivateUsernameV1Invite = {secret: InviteSecret, host?: string};
+let v1InviteFromFragment: PrivateUsernameV1Invite | undefined;
 
-export function takePrivateUsernameV1InviteSecretFromFragment(): InviteSecret | undefined {
-  const inviteValue = v1InviteSecretFromFragment;
-  v1InviteSecretFromFragment = undefined;
-  return inviteValue;
+export function takePrivateUsernameV1InviteFromFragment(): PrivateUsernameV1Invite | undefined {
+  const invite = v1InviteFromFragment;
+  v1InviteFromFragment = undefined;
+  return invite;
 }
 
-export function restorePrivateUsernameV1InviteSecretForRetry(secret: InviteSecret) {
+export function takePrivateUsernameV1InviteSecretFromFragment(): InviteSecret | undefined {
+  return takePrivateUsernameV1InviteFromFragment()?.secret;
+}
+
+export function restorePrivateUsernameV1InviteSecretForRetry(secret: InviteSecret, host?: string) {
   if(!INVITE_SECRET_PATTERN.test(secret)) return false;
-  v1InviteSecretFromFragment = secret.toLowerCase() as InviteSecret;
+  v1InviteFromFragment = {secret: secret.toLowerCase() as InviteSecret, ...(host ? {host} : {})};
   return true;
 }
 
 // Decodes a stashed v1 invite code into the in-memory secret the sign-up flow reads.
 export function resolvePrivateUsernameV1InviteSecret(fragment: string) {
   try {
-    const secret = decodeV1InviteSecret(fragment);
-    return !!secret && restorePrivateUsernameV1InviteSecretForRetry(secret);
+    const link = decodeFragmentLink(fragment);
+    if(link.type !== 5) return false;
+    return restorePrivateUsernameV1InviteSecretForRetry(toHex(link.secret) as InviteSecret, link.host);
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;

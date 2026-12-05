@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
     if(fragment === '#~QQHDpNc') return {type: 1 as const, username: 'alice'};
     return {type: 1 as const, username: 'alice'};
   }),
+  toHex: vi.fn(() => 'a'.repeat(64)),
   decoderChecked: vi.fn((fragment: string, isDefaultServer: boolean) =>
     fragment === '#~QQHDpNc' && isDefaultServer)
 }));
@@ -25,7 +26,8 @@ vi.mock('@lib/fragmentLink', () => {
     FragmentLinkError,
     decodeFragmentLink: mocks.decode,
     isDispatchableFragment: mocks.decoderChecked,
-    decodeV1InviteSecret: mocks.decodedSecret
+    decodeV1InviteSecret: mocks.decodedSecret,
+    toHex: mocks.toHex
   };
 });
 
@@ -64,10 +66,8 @@ describe('fragment opener loading', () => {
     expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
   });
 
-  it.each([
-    '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f',
-    '#~A'
-  ])('rejects hosted type-5 and wrong-version fragments before loading either chunk: %s', async(fragment) => {
+  it('rejects wrong-version fragments before loading either chunk', async() => {
+    const fragment = '#~A';
     const request = vi.fn();
     vi.stubGlobal('fetch', request);
 
@@ -158,5 +158,15 @@ describe('fragment opener loading', () => {
     mocks.decodedSecret.mockImplementationOnce(() => { throw failure; });
 
     await expect(parsePrivateUsernameInviteSecret('#~QQHDpNc')).rejects.toBe(failure);
+  });
+
+  it('allows a hosted type-5 invite through startup validation and lazy routing', async() => {
+    const fragment = '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+
+    await expect(loadFragmentLinks(fragment, true)).resolves.toHaveProperty('openFragmentHash');
+    await expect(validateFragmentLink(fragment, true)).resolves.toBe(true);
+    await expect(parsePrivateUsernameInviteSecret(fragment)).resolves.toBe('a'.repeat(64));
+
+    expect(mocks.decode).toHaveBeenCalledWith(fragment);
   });
 });

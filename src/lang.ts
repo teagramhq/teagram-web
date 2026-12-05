@@ -4721,6 +4721,7 @@ const lang = {
   'Teagram.Registration.InvalidUsername': 'Choose a valid username.',
   'Teagram.Registration.InvalidDisplayName': 'Enter a display name.',
   'Teagram.Registration.InvalidInvite': 'This invite can\'t be used. Ask whoever invited you for a new one.',
+  'Teagram.Registration.InviteHostMismatch': 'This invite is for %s; use that server instead.',
   'Teagram.Registration.Closed': 'Account creation is closed on this server.',
   'Teagram.Registration.Network': 'Unable to create your account. Try again.',
   'Teagram.Registration.PasswordNetwork': 'Unable to set your password. Try again.',

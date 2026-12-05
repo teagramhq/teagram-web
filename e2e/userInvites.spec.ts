@@ -273,7 +273,6 @@ test('cold startup asks before contacting a hosted profile server and clears the
 });
 
 for(const [kind, fragment] of [
-  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
   ['wrong-version', '#~A']
 ] as const) {
   test(`cold startup rejects ${kind} fragments without server traffic`, async({page}, testInfo) => {
@@ -289,7 +288,6 @@ test('configured startup allows only the same-origin decoder request for malform
 
 for(const [kind, fragment] of [
   ['malformed type-5 prefix', '#~RQ'],
-  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
   ['wrong-version', '#~A']
 ] as const) {
   test(`configured startup uses the normal start for rejected ${kind} fragments`, async({page}, testInfo) => {
@@ -484,10 +482,10 @@ test('an existing user can retry an invite after a failure and blocked session s
   ).join('\n'))).not.toContain(inviteSecret);
 });
 
-test('hosted invites and wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
+test('wrong-version fragments do not request decoder chunks in a cold browser document', async({browser}, testInfo) => {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const fixtureURL = new URL('/__fragment-link-loader-test', appOrigin);
-  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A']) {
+  for(const fragment of ['#~A']) {
     const page = await browser.newPage();
     await page.route(fixtureURL.toString(), (route) => route.fulfill({
       status: 200,
@@ -534,7 +532,7 @@ test('hosted invites and wrong-version fragments do not request decoder chunks i
   }
 });
 
-test('rejected v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
+test('invalid v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const appPort = new URL(appOrigin).port;
   const serverOriginURL = new URL(appOrigin);
@@ -542,7 +540,7 @@ test('rejected v1 fragments stop cold startup before saved-server discovery or t
   const serverOrigin = serverOriginURL.origin;
   const savedServerHost = 'invite-saved-server.invalid';
 
-  for(const fragment of ['#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', '#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
+  for(const fragment of ['#~A', '#~Q!?tgWebAuthToken=must-not-be-imported']) {
     const page = await browser.newPage();
     const discoveryRequests: string[] = [];
     const websocketRequests: string[] = [];
@@ -874,7 +872,6 @@ test('a v1 invite arriving while deployment config loads is captured before serv
 });
 
 for(const [kind, fragment] of [
-  ['hosted type-5', '#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'],
   ['malformed type-5 prefix', '#~RQ']
 ] as const) {
   test(`an unconfigured web.teagram.io keeps a rejected ${kind} link on the normal server selection start`, async({page}, testInfo) => {

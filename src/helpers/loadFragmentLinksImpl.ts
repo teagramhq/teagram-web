@@ -13,7 +13,7 @@ export async function loadFragmentLinksImpl(fragment?: string, isDefaultServer?:
       throw error;
     }
     if(link.type === 5) {
-      if(link.host || !isDefaultServer) return;
+      if(!link.host && !isDefaultServer) return;
       return retry(() => import('@lib/fragmentLinks'));
     }
     if(link.host && link.host !== DEFAULT_SERVER_HOST) {
