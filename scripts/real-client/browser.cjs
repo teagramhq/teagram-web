@@ -6709,7 +6709,7 @@ async function runChannelScenario(alice, bob, runtimeConfig, capturedScreenshots
   await captureState(alice.page, runtimeConfig.screenshotDirectory, 'alice-channel-menu', capturedScreenshots);
 
   setPageActionStep(alice.page, 'alice_channel_new');
-  await alice.page.getByText('New Channel', {exact: true}).click().catch(() => failStage('alice_channel_new'));
+  await alice.page.getByRole('menuitem', {name: 'New Channel', exact: true}).click().catch(() => failStage('alice_channel_new'));
   const channelForm = alice.page.locator(channelFormSelector);
   setPageScenarioStep(alice.page, 'alice_channel_name_form');
   await channelForm.waitFor({state: 'visible', timeout: 15_000}).catch(() => failStage('alice_channel_name_form'));

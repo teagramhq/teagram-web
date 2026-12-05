@@ -503,6 +503,13 @@ test('date jump submits from the date picker instead of the duplicate chat-toolb
   assert.match(dateJump, /page\.locator\('\.popup-date-picker'\)\.getByRole\('button', \{name: 'Jump to Date'\}\)\.click\(\)/);
 });
 
+test('contacts navigation clicks its interactive menu item', () => {
+  const openContacts = performanceScale.match(/async function openContacts\([\s\S]*?(?=\nasync function searchContacts)/)?.[0];
+
+  assert.ok(openContacts, 'the contacts scenario helper must be present');
+  assert.match(openContacts, /toolsMenu\.getByRole\('menuitem', \{name: 'Contacts', exact: true\}\)\.click\(\)/);
+});
+
 test('full trace diagnostics use one paired pass while walk gates keep nine measured samples', () => {
   assert.match(performanceScale, /const TRACE_DIAGNOSTIC_REPEATS = 1/);
   assert.match(performanceScale, /for\(let repeat = 0; repeat < TRACE_DIAGNOSTIC_REPEATS; \+\+repeat\)/);
