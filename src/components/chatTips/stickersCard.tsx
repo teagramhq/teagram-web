@@ -10,7 +10,6 @@ import {useAppSettings} from '@stores/appSettings';
 import {StateSettings} from '@config/state';
 
 import showStickersPopup from '@components/popups/stickers';
-import {AppStickersTab} from '@components/solidJsTabs/tabs';
 import {StickerTsx} from '@components/wrappers/sticker';
 
 import TipCard, {openSettingsTab, TipCardButton, useTipReady} from '@components/chatTips/tipCard';
@@ -59,9 +58,10 @@ export default function StickersTipCard() {
       title={i18n('Stickers.SuggestStickers')}
       buttons={buttons()}
       contentTitle={i18n('Stickers.Trending')}
-      description={i18n('ChatTips.Stickers.Description', [
-        anchorCallback(() => openSettingsTab(appSidebarLeft, AppStickersTab))
-      ])}
+      description={i18n('ChatTips.Stickers.Description', [anchorCallback(async() => {
+        const {AppStickersTab} = await import('@components/solidJsTabs/tabs');
+        openSettingsTab(appSidebarLeft, AppStickersTab);
+      })])}
     >
       <div class={styles.stickerSets}>
         <For each={featured()}>{(set) => <TrendingStickerSet set={set} />}</For>

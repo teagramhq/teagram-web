@@ -1,4 +1,4 @@
-import {Component, createEffect, createSignal, createUniqueId, For, onCleanup, Show} from 'solid-js';
+import {Component, createEffect, createSignal, createUniqueId, For, lazy, onCleanup, Show} from 'solid-js';
 import {Dynamic, Portal, render} from 'solid-js/web';
 
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
@@ -16,10 +16,8 @@ import animationIntersector from '@components/animationIntersector';
 import Button from '@components/buttonTsx';
 import Scrollable from '@components/scrollable2';
 
-import AppearanceTipCard from '@components/chatTips/appearanceCard';
-import ChatsTipCard from '@components/chatTips/chatsCard';
-import StickersTipCard from '@components/chatTips/stickersCard';
 import {TipSlotProvider} from '@components/chatTips/tipCard';
+import VisitedTipCard from '@components/chatTips/visitedTipCard';
 import styles from '@components/chatTips/chatTips.module.scss';
 
 /**
@@ -40,7 +38,11 @@ import styles from '@components/chatTips/chatTips.module.scss';
 
 // Order follows macOS' `WidgetController.viewDidLoad` — Appearance, Stickers, then Recent Peers.
 // (Its App Icon widget in between has no tweb equivalent.)
-const TIPS: Component[] = [AppearanceTipCard, StickersTipCard, ChatsTipCard];
+const TIPS: Component[] = [
+  lazy(() => import('@components/chatTips/appearanceCard')),
+  lazy(() => import('@components/chatTips/stickersCard')),
+  lazy(() => import('@components/chatTips/chatsCard'))
+];
 
 /** How far a waiting card sits to the side, in px. macOS slides its widgets by 50. */
 const SLIDE = 50;
@@ -184,14 +186,10 @@ function ChatTipsDeck() {
       >
         <div class={styles.placeholder} />
         <div ref={carousel} id={carouselId} class={classNames(styles.carousel, folded() && styles.carouselHidden)}>
-          {/* All three cards stay mounted and cross-fade in place, the way macOS keeps its
-              widget controllers alive and only swaps which view sits in the hierarchy. That is
-              what stops the content flashing: each card loads once, when the tips first
-              appear, so stepping to it shows finished content instead of rebuilding it. Every
-              card is the same fixed size, so they can simply stack.
-              It also rules out a whole class of bug — nothing mounts or unmounts on a step, so
-              a transition that never finishes (a page that isn't compositing never fires
-              `transitionend`) can't leave a dead card on top swallowing clicks. */}
+          {/* Cards load the first time they are visited, then stay mounted and cross-fade in
+              place. Returning to a card keeps its content ready without loading all three cards
+              and their dependencies with the first one. Every card is the same fixed size, so
+              they can simply stack. */}
           <div class={styles.stage}>
             <For each={TIPS}>{(Tip, i) => (
               // A waiting card is only faded, so `inert` is what takes it out of the tab order
@@ -204,7 +202,7 @@ function ChatTipsDeck() {
                 inert={Modes.a11y && i() !== index()}
               >
                 <TipSlotProvider value={{ready: () => onTipReady(i()), titleId: titleIds[i()]}}>
-                  <Dynamic component={Tip} />
+                  <VisitedTipCard component={Tip} active={i() === index()} />
                 </TipSlotProvider>
               </div>
             )}</For>

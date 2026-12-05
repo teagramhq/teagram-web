@@ -11,7 +11,6 @@ import {useAppSettings} from '@stores/appSettings';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import ChatThemesPicker from '@components/chatThemesPicker';
-import {AppGeneralSettingsTab} from '@components/solidJsTabs/tabs';
 
 import TipCard, {openSettingsTab, TipCardButton, useTipReady} from '@components/chatTips/tipCard';
 import styles from '@components/chatTips/chatTips.module.scss';
@@ -84,9 +83,10 @@ export default function AppearanceTipCard() {
       title={i18n('ChatTips.Appearance')}
       buttons={buttons()}
       contentTitle={i18n('ColorTheme')}
-      description={i18n('ChatTips.Appearance.Description', [
-        anchorCallback(() => openSettingsTab(appSidebarLeft, AppGeneralSettingsTab))
-      ])}
+      description={i18n('ChatTips.Appearance.Description', [anchorCallback(async() => {
+        const {AppGeneralSettingsTab} = await import('@components/solidJsTabs/tabs');
+        openSettingsTab(appSidebarLeft, AppGeneralSettingsTab);
+      })])}
     >
       <ChatThemesPicker
         class={styles.themes}
