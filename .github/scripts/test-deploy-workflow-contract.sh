@@ -942,11 +942,15 @@ check_contract() {
   [[ "$(query '.jobs.deploy-web.permissions | to_entries | map(select(.value != "read")) | length')" == 0 ]] ||
     fail 'production deployment must not request write token permissions'
 
-  local checkout_count download_count uses
+  local checkout_count download_count uses selected_source_ref selected_source_path
   checkout_count="$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')"
-  [[ "$checkout_count" == 1 ]] || fail 'deployment must check out only the workflow revision for its scripts'
-  [[ "$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
-    fail 'deployment checkout must use the workflow revision that contains its verifier'
+  [[ "$checkout_count" == 2 ]] || fail 'deployment must check out both the workflow scripts and selected rendering source'
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Check out the deployment workflow revision") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
+    fail 'deployment scripts must come from the workflow revision that contains their verifier'
+  selected_source_ref="$(query '[.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering") | .with.ref][0]')"
+  selected_source_path="$(query '[.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering") | .with.path][0]')"
+  [[ "$selected_source_ref" == '${{ steps.refresh.outputs.sha }}' && "$selected_source_path" == selected-source ]] ||
+    fail 'deployment rendering must check out the selected publication source into its own path'
   [[ "$(query '[.jobs.deploy-web.steps[1].id][0]')" == refresh ]] ||
     fail 'deployment must refresh its target after the current-attempt guard and concurrency slot'
   download_count="$(query '[.jobs.deploy-web.steps[] | select((.uses // "" | test("^actions/download-artifact@")) and .with.name == "${{ steps.refresh.outputs.artifact_name }}" and .with."run-id" == "${{ steps.refresh.outputs.run_id }}" and .with."github-token" == "${{ github.token }}")] | length')"
@@ -1009,10 +1013,24 @@ check_contract() {
   [[ "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification")] | length')" == 0 ]] ||
     fail 'Pages origin verification must not replace its workflow checkout with an older publication source'
 
-  local deploy_run asset_manifest_run asset_download_name publisher_prefix target_run refresh_run
+  local deploy_run asset_manifest_run asset_download_name render_run render_guard_run publisher_prefix target_run refresh_run
   deploy_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .run][0]')"
   asset_manifest_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Build the selected web asset manifest") | .run][0]')"
   asset_download_name="$(query '[.jobs.deploy-web.steps[] | select(.name == "Download the published private web artifact") | .with.name][0]')"
+  render_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Render the production web overlay") | .run][0]')"
+  render_guard_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify selected source checkout") | .run][0]')"
+  [[ "$render_run" == *'python3 "$GITHUB_WORKSPACE/selected-source/deploy/k8s/render.py"'* &&
+    "$render_guard_run" == *'git -C "$source_directory" rev-parse HEAD'* &&
+    "$render_guard_run" == *'"$actual_sha" == "$DEPLOY_SHA"'* ]] ||
+    fail 'the production overlay must be rendered from the selected publication source after verifying its SHA'
+  local selected_checkout_index render_guard_index render_index
+  selected_checkout_index="$(query '.jobs.deploy-web.steps | to_entries | .[] | select(.value.name == "Check out selected source for deployment rendering") | .key')"
+  render_guard_index="$(query '.jobs.deploy-web.steps | to_entries | .[] | select(.value.name == "Verify selected source checkout") | .key')"
+  render_index="$(query '.jobs.deploy-web.steps | to_entries | .[] | select(.value.name == "Render the production web overlay") | .key')"
+  [[ "$selected_checkout_index" =~ ^[0-9]+$ && "$render_guard_index" =~ ^[0-9]+$ && "$render_index" =~ ^[0-9]+$ ]] ||
+    fail 'selected rendering source checkout and verification steps must be present'
+  (( selected_checkout_index < render_guard_index && render_guard_index < render_index )) ||
+    fail 'the selected rendering source must be checked and verified before rendering the deployment overlay'
   [[ "$deploy_run" == *'.github/scripts/deploy-k8s-web.sh'* ]] ||
     fail 'production must use the shared rollback-safe k3s deployment script'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Download the published private web artifact") | .uses][0]')" == \
@@ -1258,6 +1276,11 @@ self_test() {
     '(.jobs.deploy-web.steps[] | select(.name == "Join the tailnet") | ."continue-on-error") = true'
     '(.jobs.deploy-web.steps[] | select(.name == "Verify deploy kubeconfig identity and permissions") | .if) = false'
     'del(.jobs.deploy-web.steps[] | select(.name == "Verify deploy kubeconfig identity and permissions"))'
+    'del(.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering"))'
+    '(.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering") | .with.ref) = "${{ github.workflow_sha }}"'
+    '(.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering") | .with.path) = "wrong-source"'
+    '(.jobs.deploy-web.steps[] | select(.name == "Render the production web overlay") | .run) |= sub("selected-source/deploy/k8s/render.py"; "deploy/k8s/render.py")'
+    'del(.jobs.deploy-web.steps[] | select(.name == "Verify selected source checkout"))'
     '(.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .if) = "always()"'
     '.permissions.contents = "write"'
   )

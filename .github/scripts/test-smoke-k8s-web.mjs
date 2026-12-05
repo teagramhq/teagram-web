@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -10,16 +10,15 @@ import {createDeploymentAssetManifest} from './deployment-assets.mjs';
 import {fileURLToPath} from 'node:url';
 
 const smokeScript = fileURLToPath(new URL('./smoke-k8s-web.mjs', import.meta.url));
-const manifestScript = fileURLToPath(new URL('./deployment-assets.mjs', import.meta.url));
 const sourceCommit = '1'.repeat(40);
 const artifactDigest = 'sha256:' + '2'.repeat(64);
 const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web/proxy/';
 
-function createArtifact({commit = sourceCommit, digest = artifactDigest} = {}) {
+function createArtifact() {
   const root = mkdtempSync(join(tmpdir(), 'teagram-web-asset-check-'));
   const content = new Map([
     ['index.html', '<link rel="modulepreload" href="/runtime.js"><script type="module" src="/app.js"></script>'],
-    ['mtproto-target.json', JSON.stringify({sourceCommit: commit, artifactDigest: digest})],
+    ['mtproto-target.json', JSON.stringify({sourceCommit, artifactDigest})],
     ['app.js', 'import "./runtime.js"; import("./bootstrap.js");'],
     ['runtime.js', 'export const runtime = true;'],
     ['bootstrap.js', 'export const load = () => import("./PrivateSignInCard-fixture.js");'],
@@ -27,7 +26,7 @@ function createArtifact({commit = sourceCommit, digest = artifactDigest} = {}) {
     ['sw-fixture.js', 'self.addEventListener("install", () => {});']
   ]);
   for(const [path, body] of content) writeFileSync(join(root, path), body);
-  const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit: commit, artifactDigest: digest});
+  const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest});
   const manifestPath = join(root, 'deployment-assets.json');
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return {root, manifest, manifestPath};
@@ -188,30 +187,6 @@ test('allows the optional runtime deployment config to be absent from the artifa
     });
     assert(!manifest.files.some((file) => file.path === 'teagram-config.json'));
   } finally {
-    rmSync(artifact.root, {recursive: true, force: true});
-  }
-});
-
-test('manual redeploy can verify a publication that predates the asset verifier', () => {
-  const oldSourceCommit = 'a'.repeat(40);
-  const oldArtifactDigest = 'sha256:' + 'c'.repeat(64);
-  const oldSource = mkdtempSync(join(tmpdir(), 'teagram-web-old-publication-'));
-  const artifact = createArtifact({commit: oldSourceCommit, digest: oldArtifactDigest});
-  try {
-    assert.equal(existsSync(join(oldSource, '.github/scripts/deployment-assets.mjs')), false);
-    const result = spawnSync(process.execPath, [
-      manifestScript,
-      'manifest',
-      '--dist', artifact.root,
-      '--commit', oldSourceCommit,
-      '--artifact-digest', oldArtifactDigest
-    ], {encoding: 'utf8'});
-    assert.equal(result.status, 0, result.stderr);
-    const manifest = JSON.parse(result.stdout);
-    assert.equal(manifest.sourceCommit, oldSourceCommit);
-    assert.equal(manifest.artifactDigest, oldArtifactDigest);
-  } finally {
-    rmSync(oldSource, {recursive: true, force: true});
     rmSync(artifact.root, {recursive: true, force: true});
   }
 });

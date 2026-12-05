@@ -401,12 +401,35 @@ jobs:
             --commit "$DEPLOY_SHA" \
             --artifact-digest "$ARTIFACT_DIGEST" > "$RUNNER_TEMP/deployment-assets.json"
 
+      - name: Check out selected source for deployment rendering
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.refresh.outputs.sha }}
+          path: selected-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify selected source checkout
+        env:
+          DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
+        run: |
+          set -euo pipefail
+          source_directory="$GITHUB_WORKSPACE/selected-source"
+          actual_sha="$(git -C "$source_directory" rev-parse HEAD)" || {
+            echo '::error::could not read the selected rendering source commit'
+            exit 1
+          }
+          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
+            echo "::error::selected rendering source $actual_sha does not match publication SHA $DEPLOY_SHA"
+            exit 1
+          }
+
       - name: Render the production web overlay
         env:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
         run: |
           set -euo pipefail
-          python3 deploy/k8s/render.py \
+          python3 "$GITHUB_WORKSPACE/selected-source/deploy/k8s/render.py" \
             --pin "$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json" \
             --source-commit "$DEPLOY_SHA" > "$RUNNER_TEMP/teagram-web-prod.yaml"
 
