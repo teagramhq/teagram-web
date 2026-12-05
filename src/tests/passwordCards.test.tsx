@@ -87,7 +87,10 @@ vi.mock('@components/passwordInputField', () => ({
   }
 }));
 
-vi.mock('@components/popups/simpleConfirmation', () => ({SimpleConfirmationPopup: {show: mocks.showConfirmation}}));
+vi.mock('@components/popups/simpleConfirmation', () => ({
+  default: mocks.showConfirmation,
+  SimpleConfirmationPopup: {show: mocks.showConfirmation}
+}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@/pages/privateUsernameInviteFlow', () => ({handleSignedInInviteLink: mocks.handleSignedInInviteLink}));
 vi.mock('@components/wrappers/wrapDuration', () => ({wrapFormattedDuration: vi.fn()}));
@@ -278,7 +281,7 @@ describe('password cards', () => {
   it.each([
     ['private', mount, markPrivateUsernameLogin] as const,
     ['standard', mountStandard, () => {}] as const
-  ])('explains unavailable recovery on the %s password card without resetting the account', async(_card, mountCard, setup) => {
+  ])('explains unavailable recovery on the %s password card', async(_card, mountCard, setup) => {
     setup();
     await mountCard();
     mocks.requestRecovery.mockRejectedValue({type: 'PASSWORD_RECOVERY_NA'});
@@ -286,15 +289,30 @@ describe('password cards', () => {
 
     expect(onForgotPassword).toBeTypeOf('function');
     onForgotPassword!();
-    await vi.waitFor(() => expect(mocks.showConfirmation).toHaveBeenCalledOnce());
-
-    expect(mocks.showConfirmation).toHaveBeenCalledWith({
-      titleLangKey: 'Teagram.PasswordRecovery.Title',
-      descriptionLangKey: 'Teagram.PasswordRecovery.Unavailable',
-      button: {langKey: 'OK', isCancel: true}
-    });
-    expect(mocks.deleteAccount).not.toHaveBeenCalled();
-    expect(mocks.navigate).not.toHaveBeenCalled();
+    if(_card === 'standard') {
+      await vi.waitFor(() => expect(mocks.showConfirmation).toHaveBeenCalledTimes(2));
+      expect(mocks.showConfirmation).toHaveBeenNthCalledWith(1, {
+        titleLangKey: 'Login.ResetPassword.Title',
+        descriptionLangKey: 'Login.ResetPassword.NoEmailText',
+        button: {langKey: 'Login.ResetPassword.ResetAccount', isDanger: true}
+      });
+      expect(mocks.showConfirmation).toHaveBeenNthCalledWith(2, {
+        titleLangKey: 'Login.ResetAccount.Title',
+        descriptionLangKey: 'Login.ResetAccount.Text',
+        button: {langKey: 'Login.ResetPassword.ResetAccount', isDanger: true}
+      });
+      expect(mocks.deleteAccount).toHaveBeenCalledWith('Forgot password');
+      expect(mocks.navigate).toHaveBeenCalledWith({name: 'signIn'});
+    } else {
+      await vi.waitFor(() => expect(mocks.showConfirmation).toHaveBeenCalledOnce());
+      expect(mocks.showConfirmation).toHaveBeenCalledWith({
+        titleLangKey: 'Teagram.PasswordRecovery.Title',
+        descriptionLangKey: 'Teagram.PasswordRecovery.Unavailable',
+        button: {langKey: 'OK', isCancel: true}
+      });
+      expect(mocks.deleteAccount).not.toHaveBeenCalled();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+    }
     expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 

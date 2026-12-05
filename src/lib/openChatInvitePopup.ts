@@ -1,6 +1,5 @@
-import PopupElement from '@components/popups';
-import PopupJoinChatInvite from '@components/popups/joinChatInvite';
-import PopupPayment from '@components/popups/payment';
+import showJoinChatInvitePopup from '@components/popups/joinChatInvite';
+import {createPaymentPopup} from '@components/popups/payment';
 import {InternalLink} from '@lib/internalLink';
 import type {ChatInvite, InputInvoice} from '@layer';
 
@@ -16,7 +15,7 @@ export async function openChatInvitePopup(
       hash: link.invite
     };
 
-    const popup = await PopupPayment.create({
+    const popup = await createPaymentPopup({
       inputInvoice,
       chatInvite,
       noPaymentForm: true
@@ -31,5 +30,5 @@ export async function openChatInvitePopup(
     return popup;
   }
 
-  return PopupElement.createPopup(PopupJoinChatInvite, link.invite, chatInvite, confirmOnly);
+  return showJoinChatInvitePopup(link.invite, chatInvite, confirmOnly);
 }
