@@ -507,7 +507,8 @@ test('contacts navigation clicks its interactive menu item', () => {
   const openContacts = performanceScale.match(/async function openContacts\([\s\S]*?(?=\nasync function searchContacts)/)?.[0];
 
   assert.ok(openContacts, 'the contacts scenario helper must be present');
-  assert.match(openContacts, /toolsMenu\.locator\('\.btn-menu-item'\)\.filter\(\{hasText: \/\^Contacts\$\/\}\)\.click\(\)/);
+  assert.match(openContacts, /const contactsText = toolsMenu\.getByText\('Contacts', \{exact: true\}\)/);
+  assert.match(openContacts, /await contactsText\.locator\('xpath=\.\.'\)\.click\(\)/);
 });
 
 test('full trace diagnostics use one paired pass while walk gates keep nine measured samples', () => {

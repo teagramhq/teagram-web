@@ -7976,6 +7976,7 @@ describe('real client poll answer media setup', () => {
             menu.className = 'btn-menu';
             const item = document.createElement('div');
             item.className = 'btn-menu-item';
+            item.setAttribute('role', 'menuitem');
             const itemText = document.createElement('span');
             itemText.className = 'btn-menu-item-text';
             itemText.textContent = 'Add Link';

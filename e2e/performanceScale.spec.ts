@@ -1362,7 +1362,8 @@ async function openContacts(page: Page, requests: {value: number}, variant: Vari
     await expect(toolsButton).toHaveClass(/menu-open/, {timeout: 10_000});
     const toolsMenu = page.locator('.btn-menu.active');
     await expect(toolsMenu).toBeVisible({timeout: 10_000});
-    await toolsMenu.locator('.btn-menu-item').filter({hasText: /^Contacts$/}).click();
+    const contactsText = toolsMenu.getByText('Contacts', {exact: true});
+    await contactsText.locator('xpath=..').click();
     try {
       await expect(page.locator('#contacts-container')).toBeVisible({timeout: 10_000});
       await expect(page.locator('#contacts-container .chatlist-chat').first()).toBeVisible({timeout: 60_000});
