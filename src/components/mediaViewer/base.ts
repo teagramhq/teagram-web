@@ -2572,17 +2572,17 @@ export default class AppMediaViewerBase<
       target = target.querySelector('img, video') || target;
     } */
 
-    const supportsStreaming: boolean = !!(isDocument && media.supportsStreaming);
+    const supportsStreaming: boolean = !!(isDocument && apiManagerProxy.isDocumentStreamingAvailable(media as MyDocument));
     const preloader = isLiveStream ? undefined : supportsStreaming ? this.preloaderStreamable : this.preloader;
 
     const getCacheContext = (type = size?.type) => {
       if(isLiveStream) return {url: getRtmpStreamUrl(media)};
       if(isHlsStream) {
         return getHlsStreamCacheContext(media as MyDocument, apiManagerProxy.isServiceWorkerOnline(), () =>
-          this.managers.thumbsStorage.getCacheContext(media, type)
+          apiManagerProxy.getCacheContext(media as any, type)
         );
       }
-      return this.managers.thumbsStorage.getCacheContext(media, type);
+      return apiManagerProxy.getCacheContext(media as any, type);
     };
 
     let setMoverPromise: Promise<void>;

@@ -1381,7 +1381,7 @@ test('private artifact boots a configured default server without blocking discov
 
 test('private artifact preserves a v1 invite through default-server sign-in and create account', async({browser}, testInfo) => {
   test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires Chromium host resolution');
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const outputDirectory = process.env.TEAGRAM_PRIVATE_ARTIFACT_DIR || 'dist';
   const manifest = JSON.parse(readFileSync(resolve(outputDirectory, 'mtproto-target.json'), 'utf8')) as {mode: string};
   if(manifest.mode !== 'private') throw new Error('private artifact browser test requires a private build');
@@ -1434,6 +1434,24 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
   const context = await browser.newContext({ignoreHTTPSErrors: true});
   const page = await context.newPage();
   try {
+    await context.addInitScript((appOrigin) => {
+      if(location.origin !== appOrigin || !('SharedWorker' in window)) return;
+
+      const originalSharedWorker = window.SharedWorker;
+      const sharedWorkerUrlKey = '__invite_test_shared_private_worker_url';
+      window.addEventListener('pagehide', () => localStorage.removeItem(sharedWorkerUrlKey), {once: true});
+      window.SharedWorker = new Proxy(originalSharedWorker, {
+        construct(target, args) {
+          const workerUrl = new URL(args[0].toString(), location.href);
+          if(workerUrl.protocol === 'blob:') {
+            const sharedWorkerUrl = localStorage.getItem(sharedWorkerUrlKey);
+            if(sharedWorkerUrl) args[0] = sharedWorkerUrl;
+            else localStorage.setItem(sharedWorkerUrlKey, workerUrl.href);
+          }
+          return Reflect.construct(target, args);
+        }
+      });
+    }, appOrigin);
     await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
       registrationMode: 'invite',
       appConfigDelayMs: 57,
@@ -1507,31 +1525,13 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     const auth = page.locator('#auth-pages');
     const inviteField = auth.locator('input[aria-label="Invite link or code"]');
     const signInHeading = page.getByText('Sign in with your username', {exact: true});
-    const startState = await Promise.race([
-      inviteField.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signup'),
-      signInHeading.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signin')
-    ]);
+    await expect(inviteField).toBeVisible({timeout: 60_000});
 
     const openInviteSignUp = async() => {
       const createAccount = auth.getByRole('button', {name: 'Create account', exact: true});
-      await expect(createAccount).toBeVisible();
-      await page.waitForTimeout(1_000);
-      if(await inviteField.isVisible().catch(() => false)) {
-        const actualSecret = await inviteField.inputValue({timeout: 5_000});
-        expect(actualSecret).toBe(inviteSecret);
-        return;
-      }
       await createAccount.click({timeout: 5_000});
-      await expect(inviteField).toBeVisible({timeout: 10_000});
-      const actualSecret = await inviteField.inputValue({timeout: 5_000});
-      expect(actualSecret).toBe(inviteSecret);
+      await expect(inviteField).toHaveValue(inviteSecret, {timeout: 10_000});
     };
-    if(startState === 'signup') {
-      await expect(inviteField).toHaveValue(inviteSecret);
-    } else {
-      await openInviteSignUp();
-    }
-
     await expect(inviteField).toHaveValue(inviteSecret);
     expect(await page.evaluate(() => sessionStorage.getItem('__invite-test-document-count'))).toBe('1');
     expect(await page.evaluate(() => Boolean((window as any).__inviteNativeServiceWorkerController?.()))).toBe(true);
@@ -1544,6 +1544,44 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     await auth.getByRole('button', {name: 'Sign in', exact: true}).click();
     await expect(signInHeading).toBeVisible();
     await openInviteSignUp();
+
+    await page.setViewportSize({width: 1280, height: 1200});
+    const restoredSignupScreenshot = testInfo.outputPath('restored-v1-invite-signup.png');
+    await page.screenshot({path: restoredSignupScreenshot, animations: 'disabled', fullPage: true});
+    await testInfo.attach('Restored v1 invite sign-up (same state as U1)', {
+      path: restoredSignupScreenshot,
+      contentType: 'image/png'
+    });
+
+    const sharedWorkerDocumentId = 'invite-shared-tab-stream-probe';
+    const streamingStateBeforeSecondTab = await page.evaluate(async(doc) => {
+      const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+      return {
+        supportsStreaming: saved.supportsStreaming,
+        url: (window as any).apiManagerProxy.getCacheContext(saved).url
+      };
+    }, streamingDocument(sharedWorkerDocumentId));
+    expect(streamingStateBeforeSecondTab.supportsStreaming).toBe(true);
+    expect(new URL(streamingStateBeforeSecondTab.url, appOrigin + '/').pathname).toMatch(/^\/stream\//);
+
+    const secondControlledTab = await context.newPage();
+    try {
+      await secondControlledTab.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(secondControlledTab.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(true);
+      await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.getOpenTabsCount())).toBeGreaterThan(1);
+
+      const streamingStateAfterSecondTab = await page.evaluate(async(id) => {
+        const saved = await (window as any).rootScope.managers.appDocsManager.getDoc(id);
+        return {
+          supportsStreaming: saved?.supportsStreaming,
+          url: saved && (window as any).apiManagerProxy.getCacheContext(saved).url
+        };
+      }, sharedWorkerDocumentId);
+      expect(streamingStateAfterSecondTab).toEqual(streamingStateBeforeSecondTab);
+    } finally {
+      await secondControlledTab.close();
+    }
 
     expect(await page.evaluate(() => location.hash)).toBe('');
     expect(await page.evaluate(() => (window as any).__registrationCalls.some((call: {method: string}) => call.method === 'help.getAppConfig'))).toBe(true);
@@ -1579,6 +1617,31 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     expect(storedValues).not.toContain(fragment.slice(1));
     await expect.poll(() => cardResponses.some((response) => response.fromServiceWorker)).toBe(true);
 
+    const recoveryInvitePage = await context.newPage();
+    const recoveryInviteCdpSession = await context.newCDPSession(recoveryInvitePage);
+    try {
+      await recoveryInviteCdpSession.send('Network.enable');
+      await recoveryInviteCdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await recoveryInvitePage.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(recoveryInvitePage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await recoveryInvitePage.waitForFunction(() => {
+        const registration = (window as any).apiManagerProxy?.serviceWorkerRegistration as ServiceWorkerRegistration | undefined;
+        return !!registration?.active && !navigator.serviceWorker.controller;
+      }, undefined, {timeout: 10_000});
+
+      const recoveryInviteReload = observeDocumentReload(recoveryInvitePage, 10_000);
+      await recoveryInvitePage.evaluate((inviteFragment) => {
+        history.pushState(history.state, '', `${location.pathname}${location.search}${inviteFragment}`);
+      }, fragment);
+      await expect(recoveryInvitePage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]'))
+        .toHaveValue(inviteSecret, {timeout: 10_000});
+      expect(await recoveryInvitePage.evaluate(() => (window as any).__teagramPrivateUsernameInvitePending)).toBeFalsy();
+      expect(await recoveryInviteReload).toBeUndefined();
+    } finally {
+      await recoveryInviteCdpSession.detach();
+      await recoveryInvitePage.close();
+    }
+
     const uncontrolledPage = await context.newPage();
     const cdpSession = await context.newCDPSession(uncontrolledPage);
     try {
@@ -1595,6 +1658,31 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       const reloadReason = observeDocumentReload(uncontrolledPage, 10_000);
       expect(await reloadReason).toBeUndefined();
       await expect(uncontrolledPage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
+
+      const uncontrolledVideo = await uncontrolledPage.evaluate(async(doc) => {
+        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+        return {
+          supportsStreaming: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
+          url: (window as any).apiManagerProxy.getCacheContext(saved).url ||
+            `${(window as any).apiManagerProxy.isDocumentStreamingAvailable(saved) ? 'stream' : 'document'}/__invite-uncontrolled-stream-probe`
+        };
+      }, streamingDocument('invite-uncontrolled-stream-probe'));
+      expect(uncontrolledVideo.supportsStreaming).toBe(false);
+      const uncontrolledVideoPath = new URL(uncontrolledVideo.url, appOrigin + '/').pathname;
+      expect(uncontrolledVideoPath).not.toMatch(/^\/(?:stream|hls|hls_stream)\//);
+      const uncontrolledVideoRequest = uncontrolledPage.waitForRequest(
+        (request) => new URL(request.url()).pathname === uncontrolledVideoPath,
+        {timeout: 4_000}
+      );
+      await uncontrolledPage.evaluate((url) => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.src = url;
+        document.body.append(video);
+        video.load();
+      }, uncontrolledVideo.url);
+      const requestedUncontrolledVideo = await uncontrolledVideoRequest;
+      expect(new URL(requestedUncontrolledVideo.url()).pathname).not.toMatch(/^\/stream\//);
     } finally {
       await cdpSession.detach();
       await uncontrolledPage.close();
@@ -1619,9 +1707,9 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       const videoDetails = await hardReloadPage.evaluate(async(doc) => {
         const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
         return {
-          supportsStreaming: saved.supportsStreaming,
+          supportsStreaming: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
           url: (window as any).apiManagerProxy.getCacheContext(saved).url ||
-            `${saved.supportsStreaming ? 'stream' : 'document'}/__invite-hard-reload-stream-probe`
+            `${(window as any).apiManagerProxy.isDocumentStreamingAvailable(saved) ? 'stream' : 'document'}/__invite-hard-reload-stream-probe`
         };
       }, streamingDocument('invite-hard-reload-stream-probe'));
       const expectedVideoPath = new URL(videoDetails.url, appOrigin + '/').pathname;

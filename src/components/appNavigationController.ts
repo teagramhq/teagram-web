@@ -597,7 +597,7 @@ export class AppNavigationController {
     window.focus();
   }
 
-  public navigateToUrl(url: string) {
+  public navigateToUrl(url: string, shouldNavigate: () => boolean = () => true) {
     if(USE_NAVIGATION_API) {
       navigation.removeEventListener('navigate', this.onNavigate);
     } else {
@@ -605,7 +605,7 @@ export class AppNavigationController {
     }
 
     setTimeout(() => {
-      location.href = url;
+      if(shouldNavigate()) location.href = url;
     }, 100);
   }
 }

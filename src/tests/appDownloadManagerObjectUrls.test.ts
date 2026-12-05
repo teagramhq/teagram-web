@@ -1,10 +1,12 @@
 const mocks = vi.hoisted(() => ({
-  getCacheContext: vi.fn()
+  getCacheContext: vi.fn(),
+  isServiceWorkerOnline: vi.fn()
 }));
 
 vi.mock('@lib/apiManagerProxy', () => ({
   default: {
-    getCacheContext: mocks.getCacheContext
+    getCacheContext: mocks.getCacheContext,
+    isServiceWorkerOnline: mocks.isServiceWorkerOnline
   }
 }));
 
@@ -73,5 +75,17 @@ describe('AppDownloadManager object URL cache', () => {
 
     expect(second).toBe(first);
     expect(downloadMediaURL).toHaveBeenCalledOnce();
+  });
+
+  it('downloads a streamable document when this tab has no service worker controller', async() => {
+    const media = {...makeDocument('uncontrolled-stream'), supportsStreaming: true} as Document.document;
+    const downloadMediaURL = vi.fn().mockResolvedValue('blob:test/downloaded');
+    const manager = makeManager(downloadMediaURL);
+    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: undefined});
+    mocks.isServiceWorkerOnline.mockReturnValue(false);
+
+    await expect(manager.downloadMediaURL({media})).resolves.toBe('blob:test/downloaded');
+
+    expect(downloadMediaURL).toHaveBeenCalledWith({media, forceDownload: true});
   });
 });
