@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {MTProtoTarget} from '@config/mtprotoTarget';
 import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
 
 const handoffMocks = vi.hoisted(() => ({
@@ -6,7 +7,8 @@ const handoffMocks = vi.hoisted(() => ({
   reject: vi.fn(),
   fetchConfig: vi.fn(async() => undefined),
   resolveProfile: vi.fn(),
-  pinMatches: vi.fn()
+  pinMatches: vi.fn(),
+  importApp: vi.fn()
 }));
 
 vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: handoffMocks.fetchConfig}));
@@ -48,7 +50,10 @@ vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));
 vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn()}));
 vi.mock('@components/serverEndpointDetails', () => ({createServerEndpointBlock: vi.fn()}));
-vi.mock('../index', () => ({}));
+vi.mock('../index', () => {
+  handoffMocks.importApp();
+  return {};
+});
 
 describe('bootstrap private username invite account handoff', () => {
   afterEach(() => {
@@ -59,6 +64,7 @@ describe('bootstrap private username invite account handoff', () => {
     handoffMocks.fetchConfig.mockResolvedValue(undefined);
     handoffMocks.resolveProfile.mockReset();
     handoffMocks.pinMatches.mockReset();
+    handoffMocks.importApp.mockReset();
     vi.unstubAllGlobals();
     localStorage.clear();
     sessionStorage.clear();
@@ -69,6 +75,25 @@ describe('bootstrap private username invite account handoff', () => {
     delete (window as any).__TEAGRAM_ACTIVE_SERVER_ID__;
     delete (window as any).__TEAGRAM_ACTIVE_MTPROTO_TARGET__;
     delete (window as any).__TEAGRAM_ACTIVE_SERVER_PIN__;
+  });
+
+  it('starts the handoff for a pinless default profile on its matching fixed-target host', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const host = MTProtoTarget.mode === 'private' ? new URL(MTProtoTarget.endpoint).hostname : location.hostname;
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({transferId, host, id: 'default'}));
+    handoffMocks.capture.mockResolvedValue(true);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).toHaveBeenCalledOnce();
+    expect(handoffMocks.capture.mock.calls[0][2]).toBe(host);
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(host);
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe('default');
+    expect(handoffMocks.importApp).toHaveBeenCalledOnce();
   });
 
   it('uses the confirmed profile in a reserved account tab despite a different saved server choice', async() => {

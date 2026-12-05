@@ -19,6 +19,7 @@ export function getReservedInviteAccountProfileRejection(
         message: `This account tab was opened for ${profile.host}, but this build is configured for ${host}.`
       };
     }
+    return;
   }
 
   if(!profile.pin) {
