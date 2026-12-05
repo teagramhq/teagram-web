@@ -1,4 +1,4 @@
-import {toastNew} from '@components/toast';
+import {toast, toastNew} from '@components/toast';
 import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
@@ -103,11 +103,11 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   if(result !== 'added') {
     if(source === 'v1') {
       if(handoffRejection === 'server-identity-mismatch') {
-        toastNew({langPackKey: 'Teagram.Invite.IdentityMismatch'});
+        toast('The server identity changed. The invite was discarded for your safety.');
       } else if(handoffRejection === 'server-identity-unavailable') {
-        toastNew({langPackKey: 'Teagram.Invite.TargetUnavailable', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
+        toastNew({langPackKey: 'Teagram.Registration.InviteHostMismatch', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
       } else if(handoffRejection === 'invite-for-other-server') {
-        toastNew({langPackKey: 'Teagram.Invite.DifferentServer', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
+        toastNew({langPackKey: 'Teagram.Registration.InviteHostMismatch', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
       } else {
         const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost);
         toastNew({langPackKey: retryStored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});

@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
     options.onConfirmClick?.();
   }),
   addAccount: vi.fn(async(_event: undefined, _forceSameTab: boolean, _hash?: string, _handoff?: unknown) => 'added'),
+  toast: vi.fn(),
   toastNew: vi.fn(),
   logError: vi.fn(),
   prepareInviteHandoff: vi.fn((_secret: string, _source?: Window, _options?: InviteHandoffOptions) => ({
@@ -19,7 +20,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {getTotalAccounts: m
 vi.mock('@lib/apiManagerProxy', () => ({default: {hasSomeonePremium: mocks.hasSomeonePremium}}));
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/sidebarLeft', () => ({default: {addAccount: mocks.addAccount}}));
-vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toastNew}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/privateUsernameInviteHandoff')>(),
@@ -63,6 +64,7 @@ describe('v1 signup invite flow', () => {
     mocks.prepareInviteHandoff.mockClear();
     mocks.addAccount.mockClear();
     mocks.addAccount.mockResolvedValue('added');
+    mocks.toast.mockReset();
     mocks.toastNew.mockReset();
     mocks.logError.mockReset();
   });
@@ -137,8 +139,8 @@ describe('v1 signup invite flow', () => {
   });
 
   it.each([
-    ['server-identity-unavailable', 'Teagram.Invite.TargetUnavailable'],
-    ['invite-for-other-server', 'Teagram.Invite.DifferentServer']
+    ['server-identity-unavailable', 'Teagram.Registration.InviteHostMismatch'],
+    ['invite-for-other-server', 'Teagram.Registration.InviteHostMismatch']
   ] as const)('shows a non-retryable message when the add-account handoff is rejected with %s', async(reason, langPackKey) => {
     const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
     const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
@@ -164,6 +166,38 @@ describe('v1 signup invite flow', () => {
 
       expect(mocks.toastNew).toHaveBeenCalledTimes(1);
       expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey, langPackArguments: ['chat.example']});
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+      if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+    }
+  });
+
+  it('keeps the identity-change message for a pinned-server mismatch', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    mocks.prepareInviteHandoff.mockImplementationOnce((_secret, _source, options) => ({
+      transferTo: vi.fn(async() => {
+        options?.onIdentityMismatch?.();
+        return false;
+      }),
+      cancel: vi.fn()
+    }));
+    mocks.addAccount.mockImplementationOnce(async(_event, _forceSameTab, _hash, handoff) => {
+      const transferTo = (handoff as {transferTo: (url: URL) => Promise<boolean>}).transferTo;
+      await transferTo(new URL('/?account=2', window.location.origin));
+      return 'handoff-failed';
+    });
+
+    try {
+      await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
+
+      expect(mocks.toast).toHaveBeenCalledWith('The server identity changed. The invite was discarded for your safety.');
+      expect(mocks.toastNew).not.toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.Retry'});
     } finally {
       if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
       else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
