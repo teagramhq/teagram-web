@@ -13,5 +13,10 @@
     "bytes": 2811,
     "reason": "Web performance CI measured 2,811 B of cold-start JavaScript and CSS growth versus 5ff5ef50; the decoder, sign-up and handoff remain on demand",
     "issue": "MAIN-4811"
+  },
+  {
+    "bytes": 4,
+    "reason": "Using the active service worker during invite startup adds 4 B to the chat-list bundle and avoids reloading after clearing the v1 fragment; sized to measured need for MAIN-4890",
+    "issue": "MAIN-4890"
   }
 ]
