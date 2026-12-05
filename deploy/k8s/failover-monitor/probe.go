@@ -19,7 +19,7 @@ type deploymentVersion struct {
 }
 
 func probePages(ctx context.Context, config Config) error {
-	client := newProbeClient(nil, directPageDialContext(config, "443"))
+	client := newProbeClient(nil, directPageDialContext(config, "443"), config.PagesTarget)
 	return probeWithClient(ctx, client)
 }
 
@@ -30,7 +30,7 @@ func directPageDialContext(config Config, port string) func(context.Context, str
 	}
 }
 
-func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, string, string) (net.Conn, error)) *http.Client {
+func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, string, string) (net.Conn, error), pagesTarget string) *http.Client {
 	transport := &http.Transport{
 		Proxy:               nil,
 		DisableKeepAlives:   true,
@@ -38,7 +38,12 @@ func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, stri
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			ServerName: recordName,
-			RootCAs:    roots,
+			// The default verifier accepts one DNS name. The callback verifies the chain,
+			// validity, and both allowed names.
+			InsecureSkipVerify: true,
+			VerifyConnection: func(state tls.ConnectionState) error {
+				return verifyPagesCertificate(state.PeerCertificates, roots, pagesTarget)
+			},
 		},
 		DialContext: dialContext,
 	}
@@ -49,6 +54,37 @@ func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, stri
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+func verifyPagesCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, pagesTarget string) error {
+	if len(peerCertificates) == 0 {
+		return safeDiagnostic("tls_verification_failed")
+	}
+	intermediates := x509.NewCertPool()
+	for _, certificate := range peerCertificates[1:] {
+		intermediates.AddCert(certificate)
+	}
+
+	var lastError error
+	for _, dnsName := range []string{recordName, pagesTarget} {
+		if dnsName == "" {
+			continue
+		}
+		_, err := peerCertificates[0].Verify(x509.VerifyOptions{
+			Roots:         roots,
+			Intermediates: intermediates,
+			DNSName:       dnsName,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		})
+		if err == nil {
+			return nil
+		}
+		lastError = err
+	}
+	if lastError == nil {
+		return safeDiagnostic("tls_verification_failed")
+	}
+	return safeDiagnosticWrap("tls_verification_failed", fmt.Errorf("Pages certificate is not trusted for either allowed hostname: %w", lastError))
 }
 
 func probeWithClient(ctx context.Context, client *http.Client) error {

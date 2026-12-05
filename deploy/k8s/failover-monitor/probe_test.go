@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/json"
 	"math/big"
 	"net"
 	"net/http"
@@ -18,71 +17,180 @@ import (
 	"time"
 )
 
-func TestDirectProbeUsesHostnameAndRejectsUntrustedCertificate(t *testing.T) {
-	certificate, roots := directProbeTestCertificate(t)
-	var sawHost atomic.Bool
-	var sawServerName atomic.Bool
-	server := httptest.NewUnstartedServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		sawHost.Store(request.Host == recordName)
-		sawServerName.Store(request.TLS != nil && request.TLS.ServerName == recordName)
-		response.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(response).Encode(deploymentVersion{
-			SourceCommit:   "0123456789abcdef0123456789abcdef01234567",
-			ArtifactDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+const validProbeVersionResponse = `{"sourceCommit":"0123456789abcdef0123456789abcdef01234567","artifactDigest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+
+func TestPagesProbeAcceptsCertificateForEitherPagesHostname(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		dnsNames []string
+	}{
+		{name: "GitHub Pages wildcard", dnsNames: []string{"*.github.io"}},
+		{name: "custom domain", dnsNames: []string{recordName}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := testConfig()
+			config.PagesTarget = "teagramhq.github.io"
+			certificate, roots := probeTestCertificate(t, test.dnsNames, time.Now().Add(time.Hour), false, true)
+
+			var sawHost atomic.Bool
+			var sawServerName atomic.Bool
+			port := startProbeTestServer(t, certificate, http.StatusOK, validProbeVersionResponse, func(request *http.Request) {
+				sawHost.Store(request.Host == recordName)
+				sawServerName.Store(request.TLS != nil && request.TLS.ServerName == recordName)
+			})
+			client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+
+			if err := probeWithClient(context.Background(), client); err != nil {
+				t.Fatalf("verified Pages probe failed: %v", err)
+			}
+			if !sawHost.Load() || !sawServerName.Load() {
+				t.Fatalf("probe host=%t SNI=%t, want both to use %s", sawHost.Load(), sawServerName.Load(), recordName)
+			}
 		})
+	}
+}
+
+func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		dnsNames         []string
+		notAfter         time.Time
+		selfSigned       bool
+		trustedRoot      bool
+		wantFailureCause string
+	}{
+		{
+			name:             "expired",
+			dnsNames:         []string{recordName},
+			notAfter:         time.Now().Add(-time.Hour),
+			trustedRoot:      true,
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
+			name:             "self-signed",
+			dnsNames:         []string{recordName},
+			notAfter:         time.Now().Add(time.Hour),
+			selfSigned:       true,
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
+			name:             "untrusted issuer",
+			dnsNames:         []string{recordName},
+			notAfter:         time.Now().Add(time.Hour),
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
+			name:             "neither allowed hostname",
+			dnsNames:         []string{"wrong.example.test"},
+			notAfter:         time.Now().Add(time.Hour),
+			trustedRoot:      true,
+			wantFailureCause: "tls_verification_failed",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			config := testConfig()
+			config.PagesTarget = "teagramhq.github.io"
+			certificate, roots := probeTestCertificate(t, test.dnsNames, test.notAfter, test.selfSigned, test.trustedRoot)
+			port := startProbeTestServer(t, certificate, http.StatusOK, validProbeVersionResponse, nil)
+			client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+
+			err := probeWithClient(context.Background(), client)
+			if err == nil {
+				t.Fatal("probe accepted an invalid certificate")
+			}
+			if got := safeFailureCause(err); got != test.wantFailureCause {
+				t.Fatalf("certificate failure cause = %q, want %q", got, test.wantFailureCause)
+			}
+		})
+	}
+}
+
+func TestPagesProbeStillRejectsAnUnexpectedVersionResponse(t *testing.T) {
+	config := testConfig()
+	certificate, roots := probeTestCertificate(t, []string{recordName}, time.Now().Add(time.Hour), false, true)
+	port := startProbeTestServer(t, certificate, http.StatusOK, `{}`, nil)
+	client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+
+	err := probeWithClient(context.Background(), client)
+	if got := safeFailureCause(err); got != "pages_version_identity_invalid" {
+		t.Fatalf("unexpected version response cause = %q, want pages_version_identity_invalid", got)
+	}
+}
+
+func startProbeTestServer(t *testing.T, certificate tls.Certificate, status int, body string, observe func(*http.Request)) string {
+	t.Helper()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if observe != nil {
+			observe(request)
+		}
+		response.Header().Set("Content-Type", "application/json")
+		response.WriteHeader(status)
+		if _, err := response.Write([]byte(body)); err != nil {
+			t.Errorf("write probe response: %v", err)
+		}
 	}))
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}}
 	server.StartTLS()
-	defer server.Close()
+	t.Cleanup(server.Close)
 
 	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := testConfig()
-	client := newProbeClient(roots, directPageDialContext(config, port))
-	if err := probeWithClient(context.Background(), client); err != nil {
-		t.Fatalf("verified Pages probe failed: %v", err)
-	}
-	if !sawHost.Load() || !sawServerName.Load() {
-		t.Fatalf("probe host=%t SNI=%t, want both to use %s", sawHost.Load(), sawServerName.Load(), recordName)
-	}
-
-	untrustedClient := newProbeClient(x509.NewCertPool(), directPageDialContext(config, port))
-	if err := probeWithClient(context.Background(), untrustedClient); err == nil {
-		t.Fatal("probe accepted a certificate outside the configured trust roots")
-	} else if got := safeFailureCause(err); got != "tls_verification_failed" {
-		t.Fatalf("untrusted certificate cause = %q, want tls_verification_failed", got)
-	}
+	return port
 }
 
-func directProbeTestCertificate(t *testing.T) (tls.Certificate, *x509.CertPool) {
+func probeTestCertificate(t *testing.T, dnsNames []string, notAfter time.Time, selfSigned, trustedRoot bool) (tls.Certificate, *x509.CertPool) {
 	t.Helper()
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	template := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: recordName},
-		DNSNames:              []string{recordName},
-		NotBefore:             time.Now().Add(-time.Minute),
-		NotAfter:              time.Now().Add(time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+	leafTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: dnsNames[0]},
+		DNSNames:              dnsNames,
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		IsCA:                  true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	certificate := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: privateKey}
-	parsed, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	var certificateDER []byte
 	roots := x509.NewCertPool()
-	roots.AddCert(parsed)
+	if selfSigned {
+		certificateDER, err = x509.CreateCertificate(rand.Reader, leafTemplate, leafTemplate, &leafKey.PublicKey, leafKey)
+	} else {
+		rootKey, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if keyErr != nil {
+			t.Fatal(keyErr)
+		}
+		rootTemplate := &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               pkix.Name{CommonName: "Probe test root"},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(24 * time.Hour),
+			KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+			BasicConstraintsValid: true,
+			IsCA:                  true,
+		}
+		rootDER, rootErr := x509.CreateCertificate(rand.Reader, rootTemplate, rootTemplate, &rootKey.PublicKey, rootKey)
+		if rootErr != nil {
+			t.Fatal(rootErr)
+		}
+		if trustedRoot {
+			root, parseErr := x509.ParseCertificate(rootDER)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			roots.AddCert(root)
+		}
+		certificateDER, err = x509.CreateCertificate(rand.Reader, leafTemplate, rootTemplate, &leafKey.PublicKey, rootKey)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate := tls.Certificate{Certificate: [][]byte{certificateDER}, PrivateKey: leafKey}
 	return certificate, roots
 }

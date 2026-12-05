@@ -77,10 +77,13 @@ The deployment starts with `WRITES_ENABLED=false`. It reads and validates the
 configured DNS record at startup and before every write. `FAILBACK_ENABLED`
 starts false and can be switched independently after the Pages certificate has
 been verified. The probe checks `mtproto-target.json` directly at the supplied
-Pages IP with SNI and Host `web.teagram.io` and full TLS verification. Logs use
-structured `level=alert` entries and Kubernetes Warning Events for a denied
-write or exhausted change cap; the metrics Service exposes probe status,
-current origin, change count, and the safety lock on port 9090.
+Pages IP with SNI and Host `web.teagram.io`. It verifies the certificate chain,
+trust and validity, and accepts a hostname match for either `web.teagram.io` or
+the configured `pages-target` host, including GitHub Pages' `*.github.io`
+certificate. It still validates the HTTP status and deployment identity in the
+response. Logs use structured `level=alert` entries and Kubernetes Warning
+Events for a denied write or exhausted change cap; the metrics Service exposes
+probe status, current origin, change count, and the safety lock on port 9090.
 
 If startup reports `pending_state_unsubmitted`, the ConfigMap contains a
 transition intent without a persisted PATCH confirmation. After a pod restart,
