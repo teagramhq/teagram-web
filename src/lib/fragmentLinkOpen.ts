@@ -6,7 +6,6 @@ import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
 import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
-import {handleSignedInInviteLink, handleSignedInInviteLinks} from '@/pages/privateUsernameInviteFlow';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
@@ -55,13 +54,15 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
       if(invite.type !== 5) return;
       if(invite.host && invite.host !== DEFAULT_SERVER_HOST && invite.host !== getActiveServerHost()) return;
       const secret = toHex(invite.secret) as InviteSecret;
-      return handleSignedInInviteLink(secret, 'v1', invite.host)
-      .catch((error) => {
-        log.error('handling v1 invite failed', error);
-        const restored = invite.host ?
-          restorePrivateUsernameV1InviteSecretForRetry(secret, invite.host) :
-          restorePrivateUsernameV1InviteSecretForRetry(secret);
-        toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      return import('@/pages/privateUsernameInviteFlow').then(({handleSignedInInviteLink}) => {
+        const opening = handleSignedInInviteLink(secret, 'v1', invite.host);
+        return opening.catch((error) => {
+          log.error('handling v1 invite failed', error);
+          const restored = invite.host ?
+            restorePrivateUsernameV1InviteSecretForRetry(secret, invite.host) :
+            restorePrivateUsernameV1InviteSecretForRetry(secret);
+          toastNew({langPackKey: restored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+        });
       });
     }
     case 6:
@@ -175,7 +176,8 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
         return;
       }
 
-      handleSignedInInviteLinks()
+      void import('@/pages/privateUsernameInviteFlow')
+      .then(({handleSignedInInviteLinks}) => handleSignedInInviteLinks())
       .catch((error) => {
         log.error('handling captured v1 invite failed', error);
         toastNew({langPackKey: 'Teagram.Invite.Retry'});

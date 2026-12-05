@@ -18,7 +18,6 @@ import {
   getServerProfileId,
   isServerSelectionOrigin,
   normalizeServerHost,
-  pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
   storeSavedServerTarget,
@@ -829,76 +828,25 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
 }
 
 async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
-  setServerSelectionPolicy();
-  const startAccountTab = async() => {
-    const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
-    if(persistProfileForAccountTab) accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
-    await startPrivateUsernameInviteHandoff();
-    await import('./index');
-  };
-  const reject = async(reason: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server', message: string, mismatch?: {
-    discovered: DiscoveredServer,
-    pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
-    id: string
-  }) => {
-    await rejectPendingPrivateUsernameInviteHandoff(reason);
-    if(mismatch) {
-      showServerIdentityChanged(mismatch.discovered, mismatch.pin, mismatch.id, {allowForget: false, allowChooseAnother: false});
-    } else {
-      const {card} = showPanel('Could not verify this server profile');
-      addError(card, message);
-    }
-  };
-
-  const {getReservedInviteAccountProfileRejection} = await import('@helpers/privateUsernameInviteAccountHandoff');
-  const profileRejection = getReservedInviteAccountProfileRejection(profile, buildTarget, pageHost);
-  if(profileRejection) {
-    await reject(profileRejection.reason, profileRejection.message);
-    return;
-  }
-
-  if(profile.id === 'default' && !profile.pin && buildTarget) {
-    const host = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
-    setActiveContext('default', host, buildTarget);
-    setConnectPolicy(host, buildTarget, true);
-    await startAccountTab();
-    return;
-  }
-
-  if(!profile.pin) {
-    await reject('server-identity-unavailable', `The confirmed profile for ${profile.host} is no longer available.`);
-    return;
-  }
-
-  let resolved: Awaited<ReturnType<typeof resolveServerProfile>>;
-  try {
-    resolved = await resolveServerProfile(profile.host);
-  } catch(error) {
-    console.error('Could not restore the reserved account server profile', error);
-    const {card} = showPanel('Could not connect to this server');
-    addError(card, serverDiscoveryErrorMessage(profile.host, error));
-    return;
-  }
-  if(resolved.pinState === 'mismatch') {
-    await reject('server-identity-mismatch', '', {discovered: resolved.server, pin: resolved.pin!, id: resolved.id});
-    return;
-  }
-  if(resolved.id !== profile.id || !pinMatches(resolved.server, profile.pin)) {
-    const mismatch = !pinMatches(resolved.server, profile.pin) ?
-      {discovered: resolved.server, pin: profile.pin, id: profile.id} : undefined;
-    await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} changed.`, mismatch);
-    return;
-  }
-  if(!await probeWebSocket(resolved.server.target.endpoint)) {
-    const {card} = showPanel('Could not connect to this server');
-    addError(card, websocketConnectionFailureMessage(profile.host));
-    return;
-  }
-
-  setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
-  setConnectPolicy(profile.host, resolved.server.target, true);
-  setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
-  await startAccountTab();
+  const {bootReservedInviteAccountProfile: boot} = await import('./bootstrapPrivateUsernameInviteAccount');
+  await boot(profile, persistProfileForAccountTab, {
+    buildTarget,
+    pageHost,
+    setServerSelectionPolicy,
+    setActiveContext,
+    setConnectPolicy,
+    setServerSelectionAction,
+    createServerSelectionAction,
+    probeWebSocket,
+    showPanel,
+    addError,
+    serverDiscoveryErrorMessage,
+    showServerIdentityChanged: (discovered, pin, id) =>
+      showServerIdentityChanged(discovered, pin, id, {allowForget: false, allowChooseAnother: false}),
+    startPrivateUsernameInviteHandoff,
+    rejectPendingPrivateUsernameInviteHandoff,
+    importApp: () => import('./index')
+  });
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {
