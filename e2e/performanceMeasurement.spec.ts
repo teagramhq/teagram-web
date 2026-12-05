@@ -382,6 +382,21 @@ test('records the first visible chat-list row when the observer starts before pe
   expect(await page.evaluate(() => (window as any).__teagramPerf.firstVisibleChatListBoundary.source)).toBe('live');
 });
 
+test('records a live chat-list row directly under the chats container', async({page}) => {
+  await page.setContent('<div id="page-chats"><div id="chatlist-container"></div></div>');
+  await page.evaluate(() => {
+    (window as any).__teagramPerf = {started: performance.now()};
+    const row = document.createElement('a');
+    row.className = 'chatlist-chat';
+    row.style.cssText = 'display:block;width:20px;height:20px';
+    document.getElementById('chatlist-container')?.append(row);
+  });
+  await page.evaluate(observeFirstVisibleChatList);
+
+  await page.waitForFunction(() => !!(window as any).__teagramPerf.firstVisibleChatListBoundary, undefined, {timeout: 1_000});
+  expect(await page.evaluate(() => (window as any).__teagramPerf.firstVisibleChatListBoundary.source)).toBe('live');
+});
+
 test('arms worker recording and starts the window before queued worker messages run', async({page}) => {
   const measurement = await import('./performanceMeasurement') as any;
   expect(typeof measurement.beginMeasurement).toBe('function');

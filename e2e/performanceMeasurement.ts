@@ -80,8 +80,11 @@ export function observeFirstVisibleChatList() {
   const recordFirstVisibleRow = () => {
     if(perf.firstVisibleChatListBoundary) return;
     const snapshotRow = document.querySelector<HTMLElement>('.chat-page-snapshot .chatlist-chat');
-    const liveRow = document.querySelector<HTMLElement>('#page-chats #folders-container .chatlist-chat');
-    const source = isVisible(snapshotRow) ? 'snapshot' : isVisible(liveRow) ? 'live' : undefined;
+    const liveRows = document.querySelectorAll<HTMLElement>(
+      '#page-chats #folders-container .chatlist-chat, #page-chats #chatlist-container .chatlist-chat'
+    );
+    const liveRow = [...liveRows].find((row) => !row.closest('.chat-page-snapshot') && isVisible(row));
+    const source = isVisible(snapshotRow) ? 'snapshot' : liveRow ? 'live' : undefined;
     if(source) {
       perf.firstVisibleChatListBoundary = {ms: performance.now() - perf.started, source};
       return;

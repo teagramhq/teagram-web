@@ -1008,7 +1008,9 @@ async function waitForChatList(page: Page): Promise<FirstVisibleChatListBoundary
   const firstVisible = await waitForFirstVisibleChatList(page);
   const timeout = 120_000;
   await expect(page.locator('.chat-page-snapshot')).toHaveCount(0, {timeout});
-  await expect(page.locator('#page-chats #folders-container .chatlist-chat').first()).toBeVisible({timeout});
+  await expect(page.locator(
+    '#page-chats #folders-container .chatlist-chat:visible, #page-chats #chatlist-container .chatlist-chat:visible'
+  ).first()).toBeVisible({timeout});
   return firstVisible;
 }
 
