@@ -483,26 +483,48 @@ test('auto-creates one guest from runtime config without a picker and restores i
   const overlaps = (first: {x: number, y: number, width: number, height: number}, second: {x: number, y: number, width: number, height: number}) =>
     first.x < second.x + second.width && first.x + first.width > second.x &&
     first.y < second.y + second.height && first.y + first.height > second.y;
+  const readLayoutBoxes = async() => page.evaluate(async() => {
+    await document.fonts.ready;
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const overlay = document.querySelector('.chatlist-overlay');
+    const guestBanner = overlay?.querySelector('[role="status"]');
+    const notificationRow = [...(overlay?.querySelectorAll('.row') || [])]
+      .find((element) => element.textContent?.includes('Never miss a message'));
+    const notificationSuggestion = notificationRow?.closest('div[class*="suggestionContainer"]');
+    const tabs = overlay?.querySelector('#folders-tabs');
+    const box = (element: Element | null | undefined) => {
+      if(!element) return null;
+      const {x, y, width, height} = element.getBoundingClientRect();
+      return {x, y, width, height};
+    };
+    return [box(guestBanner), box(notificationSuggestion), box(tabs)] as const;
+  });
   for(const theme of ['day', 'night'] as const) {
     await applyScreenshotTheme(page, theme);
     for(const width of [375, 1280]) {
       await page.setViewportSize({width, height: 900});
+      let previousSignature: string | null = null;
+      let sampledBoxes: Awaited<ReturnType<typeof readLayoutBoxes>> | null = null;
       await expect.poll(async() => {
-        const [guestBox, notificationBox, tabsBox] = await Promise.all([
-          demoGuestBanner.boundingBox(),
-          notificationSuggestion.boundingBox(),
-          filterTabs.boundingBox()
-        ]);
-        return !!guestBox && !!notificationBox && !!tabsBox &&
-          !overlaps(guestBox, notificationBox) &&
-          guestBox.y + guestBox.height <= tabsBox.y &&
-          notificationBox.y + notificationBox.height <= tabsBox.y;
+        const boxes = await readLayoutBoxes();
+        const [guestBox, notificationBox, tabsBox] = boxes;
+        if(!guestBox || !notificationBox || !tabsBox ||
+          overlaps(guestBox, notificationBox) ||
+          guestBox.y + guestBox.height > tabsBox.y ||
+          notificationBox.y + notificationBox.height > tabsBox.y) {
+          previousSignature = null;
+          return false;
+        }
+        const signature = JSON.stringify(boxes);
+        if(signature !== previousSignature) {
+          previousSignature = signature;
+          return false;
+        }
+        sampledBoxes = boxes;
+        return true;
       }).toBe(true);
-      const [guestBox, notificationBox, tabsBox] = await Promise.all([
-        demoGuestBanner.boundingBox(),
-        notificationSuggestion.boundingBox(),
-        filterTabs.boundingBox()
-      ]);
+      if(!sampledBoxes) throw new Error('Expected a stable, non-overlapping sidebar layout');
+      const [guestBox, notificationBox, tabsBox] = sampledBoxes;
       if(!guestBox || !notificationBox || !tabsBox) {
         throw new Error('Expected the guest banner, notification banner, and filter tabs to have layout boxes');
       }

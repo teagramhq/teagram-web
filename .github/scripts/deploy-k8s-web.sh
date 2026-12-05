@@ -12,11 +12,13 @@ deploy_sha=$2
 artifact_digest=$3
 deploy_image=$4
 smoke_url=$5
+asset_manifest_path="$EXPECTED_ASSET_MANIFEST_PATH"
 verification_route=${VERIFY_ROUTE:-public}
 verification_label=${VERIFY_LABEL:-rollout}
 namespace=teagram
 deployment=teagram-web
 rollout_timeout=${ROLLOUT_TIMEOUT:-180s}
+asset_smoke_timeout_seconds=${ASSET_SMOKE_TIMEOUT_SECONDS:-600}
 require_single_cloudflared=${REQUIRE_SINGLE_CLOUDFLARED:-false}
 deployment_started=false
 previous_revision=
@@ -88,6 +90,8 @@ trap 'rollback_on_error 143' TERM
 [[ "$deploy_image" =~ ^ghcr\.io/teagramhq/teagram-web(:[A-Za-z0-9_.-]+|@sha256:[0-9a-f]{64})$ ]] ||
   fail 'image reference is invalid'
 [[ "$smoke_url" =~ ^https?://[^[:space:]]+$ ]] || fail 'smoke URL is invalid'
+[[ -n "$asset_manifest_path" && -f "$asset_manifest_path" && ! -L "$asset_manifest_path" ]] ||
+  fail 'published asset manifest must be a regular, non-symlink file'
 [[ "$verification_route" == public || "$verification_route" == fallback ]] ||
   fail 'VERIFY_ROUTE must be public or fallback'
 [[ "$verification_label" == rollout || "$verification_label" == fallback ]] ||
@@ -100,6 +104,10 @@ else
 fi
 [[ "$require_single_cloudflared" == true || "$require_single_cloudflared" == false ]] ||
   fail 'REQUIRE_SINGLE_CLOUDFLARED must be true or false'
+[[ "$asset_smoke_timeout_seconds" =~ ^[1-9][0-9]{0,2}$ ]] ||
+  fail 'ASSET_SMOKE_TIMEOUT_SECONDS must be an integer from 1 to 600'
+(( asset_smoke_timeout_seconds <= 600 )) ||
+  fail 'ASSET_SMOKE_TIMEOUT_SECONDS must be an integer from 1 to 600'
 
 for command in kubectl jq node timeout; do
   command -v "$command" >/dev/null 2>&1 || fail "required command is missing: $command"
@@ -200,7 +208,8 @@ if [[ "$verification_route" == fallback ]]; then
   fi
 fi
 
-node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest"
+timeout --kill-after=5s "${asset_smoke_timeout_seconds}s" \
+  node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"
 
 trap - ERR INT TERM
 printf '%s=verified sha=%s\n' "$verification_label" "$deploy_sha"
