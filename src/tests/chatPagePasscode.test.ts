@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   passcodeData: undefined as any,
   settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
+  managerSettings: {passcode: {enabled: false}} as any,
   coldRestart: false
 }));
 
@@ -20,6 +21,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     }}}
   },
   apiManagerProxy: {
+    get hasSentAllStates() { return !state.coldRestart; },
     invokeVoid: async(type: string, payload?: any) => { state.events.push(`${type}:${payload}`); },
     invoke: async(type: string, payload?: any) => {
       state.events.push(type);
@@ -73,6 +75,8 @@ vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, as
   if(state.coldRestart) throw new Error('worker managers are unavailable before unlock');
   state.settings.passcode ??= {};
   state.settings.passcode.enabled = value;
+  state.managerSettings.passcode.enabled = value;
+  state.events.push(`manager-settings:${value}`);
 }], setAppSettingsSilent: (settings: any) => {
   state.settings = settings;
   state.events.push('set-settings-silent');
@@ -247,6 +251,38 @@ it('keeps startup locked and the recovery marker when migration retry fails', as
   expect(state.events).not.toContain('setting:true');
   expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
   state.mainToggleErrors = [];
+});
+
+it('syncs recovered settings into the live app state manager', async() => {
+  const previousSettings = state.settings;
+  const previousManagerSettings = state.managerSettings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = false;
+  state.managerSettings = {passcode: {enabled: false}};
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    await usePasscodeActions().unlockWithPasscode('a passcode');
+
+    expect(state.managerSettings.passcode.enabled).toBe(true);
+    expect(state.events).toContain('manager-settings:true');
+    expect(state.events.indexOf('manager-settings:true')).toBeLessThan(state.events.lastIndexOf('save-passcode'));
+    expect(state.passcodeData.recoveryPending).toBe(false);
+  } finally {
+    state.settings = previousSettings;
+    state.managerSettings = previousManagerSettings;
+    state.passcodeData = previousPasscodeData;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
 });
 
 it('uses defaults when no settings row exists during recovery', async() => {

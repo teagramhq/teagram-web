@@ -227,6 +227,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
   public newVersion: string;
   public oldVersion: string;
+  public hasSentAllStates = false;
 
   private tabState: TabState;
   private allTabStates: TabState[];
@@ -1456,7 +1457,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
       promises.push(promise);
     }
 
-    return Promise.all(promises);
+    return Promise.all(promises).then((results) => {
+      this.hasSentAllStates = true;
+      return results;
+    });
   }
 
   public invokeCrypto<Method extends keyof CryptoMethods>(method: Method, ...args: Parameters<CryptoMethods[typeof method]>) {

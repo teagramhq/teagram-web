@@ -307,6 +307,10 @@ export function usePasscodeActions() {
         const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
         await commonStateStorage.setDurably({settings: recoveredSettings});
         setAppSettingsSilent(recoveredSettings);
+        if(apiManagerProxy.hasSentAllStates) {
+          const [, setAppSettings] = useAppSettings();
+          await setAppSettings('passcode', 'enabled', true);
+        }
         await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
         await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
 
