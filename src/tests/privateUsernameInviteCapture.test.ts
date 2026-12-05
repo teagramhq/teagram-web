@@ -78,6 +78,29 @@ test('keeps a captured invite in module memory without exposing it on window', a
   expect((window as any).__teagramCapturePrivateUsernameInviteFragment).toBeUndefined();
 });
 
+test('keeps the confirmed server profile bound to its account slot across reloads', async() => {
+  window.history.replaceState(window.history.state, '', '/?account=2');
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  const profile = {
+    host: 'chat.example',
+    id: `custom-${'a'.repeat(64)}`,
+    pin: {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'a'.repeat(64)
+    }
+  };
+
+  capture.storePrivateUsernameInviteAccountProfileContext(profile);
+
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
+  window.history.replaceState(window.history.state, '', '/?account=3');
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toBeUndefined();
+  window.history.replaceState(window.history.state, '', '/?account=2');
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
+});
+
 test('captures a v1 invite before starting the app bootstrap', async() => {
   const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', `/?keep=1${fragment}`);

@@ -1,4 +1,9 @@
-import {DEFAULT_SERVER_HOST, PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY, normalizeServerHost} from '@config/serverHost';
+import {
+  DEFAULT_SERVER_HOST,
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY,
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY,
+  normalizeServerHost
+} from '@config/serverHost';
 
 export const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 // Version 1, type 5 (invite), with or without a host: the first two code characters.
@@ -17,6 +22,34 @@ export type PrivateUsernameInviteAccountProfileContext = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function parseAccountProfileContext(value: unknown): PrivateUsernameInviteAccountProfileContext | undefined {
+  if(!isRecord(value) || typeof value.host !== 'string' || typeof value.id !== 'string') return;
+  let host: string;
+  try {
+    host = normalizeServerHost(value.host);
+  } catch{
+    return;
+  }
+  if(host !== value.host || value.id !== 'default' && !/^custom-[a-f\d]{64}$/i.test(value.id) ||
+    value.id !== 'default' && host === DEFAULT_SERVER_HOST) return;
+
+  let pin: PrivateUsernameInviteAccountProfileContext['pin'];
+  if(value.pin !== undefined) {
+    if(!isRecord(value.pin) || value.pin.host !== host || typeof value.pin.endpoint !== 'string' ||
+      value.pin.endpoint.length > 2048 || typeof value.pin.dc_id !== 'number' || !Number.isInteger(value.pin.dc_id) ||
+      typeof value.pin.key_fingerprint !== 'string' || !/^[a-f\d]{64}$/i.test(value.pin.key_fingerprint)) return;
+    pin = {
+      host,
+      endpoint: value.pin.endpoint,
+      dc_id: value.pin.dc_id,
+      key_fingerprint: value.pin.key_fingerprint.toLowerCase()
+    };
+  }
+  if(value.id !== 'default' && !pin) return;
+
+  return {host, id: value.id, ...(pin ? {pin} : {})};
 }
 
 async function logHandoffError(message: string, error: unknown) {
@@ -161,30 +194,39 @@ export function takePrivateUsernameInviteAccountProfileContext(): PrivateUsernam
     const value: unknown = JSON.parse(stored);
     if(!isRecord(value) || typeof value.transferId !== 'string' ||
       !ACCOUNT_PROFILE_TRANSFER_ID_PATTERN.test(value.transferId) ||
-      value.transferId !== window.name.slice(HANDOFF_NAME_PREFIX.length) || typeof value.host !== 'string' ||
-      typeof value.id !== 'string') return;
-    const host = normalizeServerHost(value.host);
-    if(host !== value.host || value.id !== 'default' && !/^custom-[a-f\d]{64}$/i.test(value.id) ||
-      value.id !== 'default' && host === DEFAULT_SERVER_HOST) return;
-
-    let pin: PrivateUsernameInviteAccountProfileContext['pin'];
-    if(value.pin !== undefined) {
-      if(!isRecord(value.pin) || value.pin.host !== host || typeof value.pin.endpoint !== 'string' ||
-        value.pin.endpoint.length > 2048 || typeof value.pin.dc_id !== 'number' || !Number.isInteger(value.pin.dc_id) ||
-        typeof value.pin.key_fingerprint !== 'string' || !/^[a-f\d]{64}$/i.test(value.pin.key_fingerprint)) return;
-      pin = {
-        host,
-        endpoint: value.pin.endpoint,
-        dc_id: value.pin.dc_id,
-        key_fingerprint: value.pin.key_fingerprint.toLowerCase()
-      };
-    }
-    if(value.id !== 'default' && !pin) return;
-
-    return {host, id: value.id, ...(pin ? {pin} : {})};
+      value.transferId !== window.name.slice(HANDOFF_NAME_PREFIX.length)) return;
+    return parseAccountProfileContext(value);
   } catch{
     return;
   }
+}
+
+export function readPrivateUsernameInviteAccountProfileContext(): PrivateUsernameInviteAccountProfileContext | undefined {
+  const account = new URLSearchParams(location.search).get('account');
+  if(!account) return;
+
+  let stored: string | null;
+  try {
+    stored = sessionStorage.getItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY);
+  } catch{
+    return;
+  }
+  if(!stored || stored.length > 4096) return;
+
+  try {
+    const value: unknown = JSON.parse(stored);
+    if(!isRecord(value) || value.account !== account) return;
+    return parseAccountProfileContext(value);
+  } catch{
+    return;
+  }
+}
+
+export function storePrivateUsernameInviteAccountProfileContext(profile: PrivateUsernameInviteAccountProfileContext) {
+  const account = new URLSearchParams(location.search).get('account');
+  const validatedProfile = parseAccountProfileContext(profile);
+  if(!account || !validatedProfile) throw new Error('Could not retain the verified invite server for this account tab');
+  sessionStorage.setItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY, JSON.stringify({account, ...validatedProfile}));
 }
 
 export function clearCapturedPrivateUsernameInvite(fragment: string) {

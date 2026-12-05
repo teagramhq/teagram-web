@@ -41,8 +41,10 @@ import {
   getCapturedPrivateUsernameInvite,
   hasPrivateUsernameInviteAccountHandoff,
   hasDeferredPrivateUsernameInviteAccountHandoff,
+  readPrivateUsernameInviteAccountProfileContext,
   rejectPendingPrivateUsernameInviteHandoff,
   startPrivateUsernameInviteHandoff,
+  storePrivateUsernameInviteAccountProfileContext,
   takePrivateUsernameInviteAccountProfileContext
 } from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/capturePrivateUsernameInvite';
@@ -814,8 +816,13 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest, beforeApp);
 }
 
-async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext) {
+async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
   setServerSelectionPolicy();
+  const startAccountTab = async() => {
+    if(persistProfileForAccountTab) storePrivateUsernameInviteAccountProfileContext(profile);
+    await startPrivateUsernameInviteHandoff();
+    await import('./index');
+  };
   const reject = async(reason: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server', message: string, mismatch?: {
     discovered: DiscoveredServer,
     pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
@@ -840,8 +847,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     const host = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
     setActiveContext('default', host, buildTarget);
     setConnectPolicy(host, buildTarget, true);
-    await startPrivateUsernameInviteHandoff();
-    await import('./index');
+    await startAccountTab();
     return;
   }
 
@@ -878,8 +884,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
   setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
   setConnectPolicy(profile.host, resolved.server.target, true);
   setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
-  await startPrivateUsernameInviteHandoff();
-  await import('./index');
+  await startAccountTab();
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {
@@ -1083,7 +1088,13 @@ async function boot() {
       addError(card, 'The account tab could not confirm which server to use.');
       return;
     }
-    await bootReservedInviteAccountProfile(profile);
+    await bootReservedInviteAccountProfile(profile, true);
+    return;
+  }
+
+  const accountProfile = readPrivateUsernameInviteAccountProfileContext();
+  if(accountProfile) {
+    await bootReservedInviteAccountProfile(accountProfile);
     return;
   }
 

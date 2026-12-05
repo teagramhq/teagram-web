@@ -15,6 +15,7 @@ vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: handof
 vi.mock('@config/serverHost', () => ({
   CROSS_SERVER_PROFILE_CONTEXT_KEY: 'cross-server-profile',
   DEFAULT_SERVER_HOST: 'web.teagram.io',
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY: 'private-invite-account-profile-context',
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY: 'private-invite-account-profile',
   normalizeServerHost: (host: string) => host,
   hasCrossServerProfileContext: () => false
@@ -276,7 +277,9 @@ describe('bootstrap private username invite account handoff', () => {
       getCapturedPrivateUsernameInvite: (): undefined => undefined,
       hasDeferredPrivateUsernameInviteAccountHandoff: () => true,
       hasPrivateUsernameInviteAccountHandoff: () => false,
+      readPrivateUsernameInviteAccountProfileContext: (): undefined => undefined,
       rejectPendingPrivateUsernameInviteHandoff: handoffMocks.reject,
+      storePrivateUsernameInviteAccountProfileContext: vi.fn(),
       startPrivateUsernameInviteHandoff: vi.fn(),
       takePrivateUsernameInviteAccountProfileContext: (): undefined => undefined
     }));

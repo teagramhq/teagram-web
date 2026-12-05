@@ -425,6 +425,55 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   expect(targetErrors).toEqual([]);
 });
 
+test('keeps a hosted invite account on its verified server after reload', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  await setupCustomRegistrationPage(page, testInfo);
+  const sourceAuth = page.locator('#auth-pages');
+  await sourceAuth.locator('input[aria-label="Username"]').fill('second_server_user');
+  await sourceAuth.locator('input[aria-label="Display name"]').fill('Source Account');
+  await sourceAuth.locator('input[aria-label="Password"]').fill(PASSWORD);
+  await sourceAuth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
+  await sourceAuth.locator('input[aria-label="Invite link or code"]').fill(INVITE_SECRET);
+  await sourceAuth.getByRole('button', {name: 'Create account'}).click();
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username), {timeout: 30_000})
+    .toBe('second_server_user');
+
+  const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
+  await page.evaluate((inviteFragment) => {
+    history.pushState(history.state, '', `${location.pathname}${location.search}${inviteFragment}`);
+  }, fragment);
+  await expect(page.getByText(`This invite link creates a new account on ${SERVER_HOST}.`, {exact: false})).toBeVisible({timeout: 30_000});
+  const targetPagePromise = page.context().waitForEvent('page');
+  await page.getByRole('button', {name: 'Add account'}).click();
+  const target = await targetPagePromise;
+  const targetErrors: string[] = [];
+  target.on('pageerror', (error) => targetErrors.push(error.message));
+
+  const registration = target.locator('#auth-pages');
+  await expect(registration.locator('input[aria-label="Invite link or code"]')).toHaveValue(INVITE_SECRET, {timeout: 60_000});
+  await expect(target).toHaveURL(/account=2/);
+  expect(await target.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(SERVER_HOST);
+  await registration.locator('input[aria-label="Username"]').fill('second_server_user');
+  await registration.locator('input[aria-label="Display name"]').fill('Hosted Invite');
+  await registration.locator('input[aria-label="Password"]').fill(PASSWORD);
+  await registration.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
+  await registration.getByRole('button', {name: 'Create account'}).click();
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  const accountProfile = await target.evaluate(() => sessionStorage.getItem('teagram.private-invite-account-profile-context.v1'));
+  expect(accountProfile).toContain(SERVER_HOST);
+  expect(accountProfile).not.toContain(INVITE_SECRET);
+
+  await page.evaluate(() => localStorage.setItem('teagram.server-choice.v1', 'different-server.example.test'));
+  await target.reload({waitUntil: 'domcontentloaded'});
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect.poll(() => target.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(SERVER_HOST);
+  expect(new URL(target.url()).searchParams.get('account')).toBe('2');
+  expect(await target.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username)).toBe('second_server_user');
+  expect(targetErrors).toEqual([]);
+});
+
 test('shows a retryable transfer error for a hosted invite handoff failure', async({page}, testInfo) => {
   test.setTimeout(120_000);
   const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
