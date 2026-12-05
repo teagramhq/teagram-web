@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const activeServer = vi.hoisted(() => ({id: 'server-a'}));
+const windowClients = vi.hoisted(() => ({value: [] as any[]}));
 
 vi.mock('@config/serverContext', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@config/serverContext')>();
@@ -10,7 +11,7 @@ vi.mock('@config/serverContext', async(importOriginal) => {
 vi.mock('@environment/ctx', () => ({default: globalThis.self}));
 vi.mock('@helpers/context', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@helpers/context')>();
-  return {...actual, getWindowClients: async(): Promise<any[]> => []};
+  return {...actual, getWindowClients: async(): Promise<any[]> => windowClients.value};
 });
 vi.mock('@helpers/listenMessagePort', () => ({default: vi.fn()}));
 vi.mock('@lib/serviceWorker/clearOldCache', () => ({watchCacheStoragesLifetime: vi.fn()}));
@@ -40,7 +41,7 @@ type MessageListener = {
 type WorkerContext = {
   listeners: Map<string, MessageListener[]>,
   addEventListener: (type: string, callback: (event: any) => void, options?: boolean | AddEventListenerOptions) => void,
-  clients: {matchAll: () => Promise<[]>},
+  clients: {matchAll: () => Promise<any[]>},
   caches: {delete: () => Promise<boolean>},
   skipWaiting: () => Promise<void>,
   [key: string]: any
@@ -74,6 +75,7 @@ describe('service worker server gate', () => {
   beforeEach(async() => {
     vi.resetModules();
     activeServer.id = 'server-a';
+    windowClients.value = [];
     workerContext = {
       listeners: new Map(),
       addEventListener(type, callback, options) {
@@ -81,7 +83,7 @@ describe('service worker server gate', () => {
         listeners.push({callback, options});
         this.listeners.set(type, listeners);
       },
-      clients: {matchAll: async() => []},
+      clients: {matchAll: async() => windowClients.value},
       caches: {delete: async() => true},
       skipWaiting: async() => undefined,
       setInterval: globalThis.setInterval.bind(globalThis),
@@ -121,20 +123,27 @@ describe('service worker server gate', () => {
     expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
   });
 
-  it('broadcasts only to windows recorded as connected', () => {
+  it('broadcasts only to windows recorded as connected', async() => {
     const connected = {id: 'connected-window'};
     const unconnected = {id: 'unconnected-window'};
+    windowClients.value = [unconnected];
     const connectedWindows = (workerContext as any).connectedWindows as Map<string, unknown>;
     connectedWindows.set(connected.id, connected);
     (serviceWorker.serviceMessagePort.invokeVoid as any).mockClear();
 
-    (serviceWorker.invokeVoidAll as any)('pushClick', {id: 'notification'});
+    await (serviceWorker.invokeVoidAll as any)('pushClick', {id: 'notification'});
+    await Promise.resolve();
 
     expect(serviceWorker.serviceMessagePort.invokeVoid).toHaveBeenCalledTimes(1);
     expect(serviceWorker.serviceMessagePort.invokeVoid).toHaveBeenCalledWith(
       'pushClick',
       {id: 'notification'},
       connected
+    );
+    expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith(
+      'pushClick',
+      {id: 'notification'},
+      unconnected
     );
   });
 });
