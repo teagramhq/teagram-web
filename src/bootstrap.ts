@@ -1,7 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {CROSS_SERVER_PROFILE_CONTEXT_KEY, hasCrossServerProfileContext} from '@config/serverHost';
-import type {CrossServerProfileContext} from '@lib/crossServerFragment';
+import {hasCrossServerProfileContext} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -1001,42 +1000,6 @@ function isDefaultServerChoice(choice: string) {
   }
 }
 
-async function bootCrossServerProfile(context: CrossServerProfileContext) {
-  const {host} = context;
-  const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
-  await boot(context, {
-    showPanel,
-    createButton,
-    addError,
-    setPolicy: setServerSelectionPolicy,
-    async restore() {
-      try {
-        const profile = await resolveServerProfile(host);
-        if(profile.pinState === 'mismatch') {
-          void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
-          return false;
-        }
-        if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
-          setActiveContext(profile.id, host, profile.server.target, profile.server);
-          setConnectPolicy(host, profile.server.target, true);
-          setServerSelectionAction(createServerSelectionAction({phase: 'connected', host, locked: true}, host));
-          await startPrivateUsernameInviteHandoff();
-          await import('./index');
-          return true;
-        }
-      } catch(error) {
-        console.error('Could not restore the linked server profile', error);
-      }
-      return false;
-    },
-    async startSelection(onSelected) {
-      const action = createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
-      await startSelectionApp(action);
-      return action.select;
-    }
-  });
-}
-
 export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boolean) {
   setServerSelectionAction(undefined);
   if(deferredPrivateInviteAccountHandoff) {
@@ -1067,19 +1030,23 @@ async function boot() {
   }
 
   if(hasCrossServerProfileContext()) {
-    const {
-      clearCrossServerProfileFragment,
-      readCrossServerProfileContext: readValidatedCrossServerProfileContext
-    } = await import('@lib/crossServerFragment');
-    const crossServerContext = readValidatedCrossServerProfileContext();
-    if(crossServerContext) {
-      runtime.__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__ = clearCrossServerProfileFragment;
-      await bootCrossServerProfile(crossServerContext);
-      return;
-    }
-    try {
-      sessionStorage.removeItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
-    } catch{}
+    const {bootCrossServerProfileContext: boot} = await import('./bootstrapCrossServerProfile');
+    if(await boot({
+      showPanel,
+      createButton,
+      addError,
+      setServerSelectionPolicy,
+      resolveServerProfile,
+      probeWebSocket,
+      setActiveContext,
+      setConnectPolicy,
+      setServerSelectionAction,
+      createServerSelectionAction,
+      startPrivateUsernameInviteHandoff,
+      rejectPendingPrivateUsernameInviteHandoff,
+      importApp: () => import('./index'),
+      startSelectionApp
+    })) return;
   }
 
   const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
