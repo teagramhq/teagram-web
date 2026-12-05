@@ -76,14 +76,22 @@ change history.
 The deployment starts with `WRITES_ENABLED=false`. It reads and validates the
 configured DNS record at startup and before every write. `FAILBACK_ENABLED`
 starts false and can be switched independently after the Pages certificate has
-been verified. The probe checks `mtproto-target.json` directly at the supplied
-Pages IP with SNI and Host `web.teagram.io`. It verifies the certificate chain,
-trust and validity, and accepts a hostname match for either `web.teagram.io` or
-the configured `pages-target` host, including GitHub Pages' `*.github.io`
-certificate. It still validates the HTTP status and deployment identity in the
-response. Logs use structured `level=alert` entries and Kubernetes Warning
-Events for a denied write or exhausted change cap; the metrics Service exposes
-probe status, current origin, change count, and the safety lock on port 9090.
+been verified. The probe dials the secret-configured Pages IP directly and
+leaves SNI and HTTP Host set to `web.teagram.io`. Go's built-in verifier checks
+one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
+callback replaces it with full X.509 validation against the image's system
+roots, validity period, and server-auth usage. It checks `web.teagram.io` first,
+then the exact configured `pages-target` value; either name must pass all those
+checks. This hostname fallback allows GitHub Pages' `*.github.io` certificate,
+but it does not relax chain, expiry, or server-auth checks and accepts no third
+name. The trust boundary is the configured Pages IP and hostname pair plus the
+image's root CA bundle. A compromised configuration Secret or trusted CA is
+outside the monitor's protection. This probe checks the Pages origin, not
+Cloudflare's edge certificate. After TLS, it still requires HTTP 200 and a
+valid `mtproto-target.json` deployment identity.
+Logs use structured `level=alert` entries and Kubernetes Warning Events for a
+denied write or exhausted change cap; the metrics Service exposes probe status,
+current origin, change count, and the safety lock on port 9090.
 
 If startup reports `pending_state_unsubmitted`, the ConfigMap contains a
 transition intent without a persisted PATCH confirmation. After a pod restart,

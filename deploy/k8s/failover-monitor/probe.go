@@ -38,8 +38,8 @@ func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, stri
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			ServerName: recordName,
-			// The default verifier accepts one DNS name. The callback verifies the chain,
-			// validity, and both allowed names.
+			// Go's default verifier accepts one DNS name. This callback runs full x509.Verify
+			// checks for the explicit Pages names, including trust, validity, and server auth.
 			InsecureSkipVerify: true,
 			VerifyConnection: func(state tls.ConnectionState) error {
 				return verifyPagesCertificate(state.PeerCertificates, roots, pagesTarget)
