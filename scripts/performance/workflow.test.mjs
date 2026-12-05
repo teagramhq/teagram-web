@@ -634,10 +634,12 @@ test('chat-list metrics wait for the snapshot to be replaced by live rows', () =
   assert.match(performanceScale, /observeFirstVisibleChatList\.toString\(\)/, 'first-visible timing must be observed from document startup');
   const firstPaintWait = waitForChatList.indexOf('await waitForFirstVisibleChatList(page)');
   const snapshotWait = waitForChatList.indexOf("page.locator('.chat-page-snapshot')");
-  const liveRowsWait = waitForChatList.indexOf("page.locator('#page-chats #folders-container .chatlist-chat')");
+  const liveRowsWait = waitForChatList.indexOf('#page-chats #folders-container .chatlist-chat:visible');
+  const fallbackLiveRowsWait = waitForChatList.indexOf('#page-chats #chatlist-container .chatlist-chat:visible');
   assert.ok(firstPaintWait >= 0 && firstPaintWait < snapshotWait, 'first paint must be recorded before waiting for replacement');
   assert.ok(snapshotWait >= 0, 'snapshot rows must be absent before sampling');
   assert.ok(liveRowsWait > snapshotWait, 'live rows must be visible after the snapshot is gone');
+  assert.ok(fallbackLiveRowsWait > snapshotWait, 'the chat list fallback must also be visible after the snapshot is gone');
   assert.match(waitForChatList.slice(snapshotWait), /toHaveCount\(0/);
   assert.match(waitForChatList.slice(liveRowsWait), /toBeVisible/);
   assert.match(performanceScale, /ms: boundary\.firstVisibleChatListMs \?\? boundary\.ms/);

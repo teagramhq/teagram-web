@@ -240,8 +240,8 @@ export default function ChatThemesPicker(props: ChatThemesPickerProps) {
           middleware,
           play: false,
           group: 'none'
-        }).then(({render}) => render).then((player) => {
-          k.player = player as LottiePlayer;
+        }).then((result) => result?.render).then((player) => {
+          if(player) k.player = player as LottiePlayer;
         });
       }
 
