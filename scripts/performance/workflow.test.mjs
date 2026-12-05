@@ -979,6 +979,15 @@ test('100x chat-open resets history without changing adjacent scenario sequencin
   assert.match(runVariant, /resetToChatList\(page, origin\)/);
 });
 
+test('performance builds prepare browser state independently for each variant', () => {
+  const beforeAll = performanceScale.match(/test\.beforeAll\(async\(\{browser\}\) => \{[\s\S]*?\n\}\);/)?.[0];
+  const variantSetup = beforeAll?.match(/for\(const \[variant, origin\] of variants\) \{([\s\S]*?)\n    \}/)?.[1];
+
+  assert.ok(beforeAll && variantSetup, 'each performance variant must be prepared in the setup loop');
+  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin\)/);
+  assert.doesNotMatch(beforeAll, /const signedIn = await prepareVariant\(browser, 'head'/);
+});
+
 test('summary records zero server time when a chat-open gate issued no getHistory', () => {
   const result = runSummaryWithArtifacts({
     mutateReport(report) {
