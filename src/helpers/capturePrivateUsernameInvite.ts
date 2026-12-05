@@ -3,15 +3,21 @@ export const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
-const HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
+export const PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
 const HISTORY_CAPTURE_INSTALLED_KEY = '__teagramPrivateUsernameInviteHistoryCaptureInstalled';
+
+export type PrivateUsernameInviteAccountProfileContext = {
+  host: string,
+  id: string,
+  pin?: {host: string, endpoint: string, dc_id: number, key_fingerprint: string}
+};
 
 const runtime = window as any;
 const historyRuntime = history as any;
 let capturedInviteFragment: string | undefined;
 const capturedInviteFragmentListeners = new Set<(fragment: string) => void>();
 
-function storeCapturedInviteFragment(fragment: string) {
+export function capturePrivateUsernameInviteFragment(fragment: string) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
 
   capturedInviteFragment = fragment;
@@ -54,12 +60,12 @@ if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
     if(url == null) {
       nativeMethod(state, unused, url);
       nativeReplaceState(history.state, '', destination.href);
-      storeCapturedInviteFragment(fragment);
+      capturePrivateUsernameInviteFragment(fragment);
       return;
     }
 
     nativeMethod(state, unused, destination.href);
-    storeCapturedInviteFragment(fragment);
+    capturePrivateUsernameInviteFragment(fragment);
   };
 
   history.pushState = ((state: unknown, unused: string, url?: string | URL | null) =>
@@ -74,23 +80,40 @@ if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
     const url = new URL(location.href);
     url.hash = '';
     nativeReplaceState(history.state, '', url.href);
-    storeCapturedInviteFragment(currentFragment);
+    capturePrivateUsernameInviteFragment(currentFragment);
   };
   window.addEventListener('hashchange', captureCurrentFragment);
   window.addEventListener('popstate', captureCurrentFragment);
   historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY] = true;
 }
 
-const privateInviteHandoffPending = window.name.startsWith(HANDOFF_NAME_PREFIX);
-export const privateInviteHandoff = privateInviteHandoffPending ?
-  import('@helpers/privateUsernameInviteHandoff')
-  .then(({capturePrivateUsernameInviteAccountHandoff}) => capturePrivateUsernameInviteAccountHandoff((fragment) => {
-    capturedInviteFragment = fragment;
-    runtime.__teagramPrivateUsernameInvitePending = true;
-    capturedInviteFragmentListeners.forEach((listener) => listener(fragment));
-  }))
-  .catch(() => false) :
-  Promise.resolve(false);
+const privateInviteHandoffPending = window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX);
+const crossServerProfilePending = new URLSearchParams(location.search).get('__tg_cross_server_profile') === '1';
+
+export function clearCapturedPrivateUsernameInvite(fragment: string) {
+  if(capturedInviteFragment !== fragment) return false;
+  capturedInviteFragment = undefined;
+  delete runtime.__teagramPrivateUsernameInvitePending;
+  return true;
+}
+
+runtime.__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__ = clearCapturedPrivateUsernameInvite;
+runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = (reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server') =>
+  import('@helpers/privateUsernameInviteAccountHandoff')
+  .then(({rejectPendingPrivateUsernameInviteHandoff}) => rejectPendingPrivateUsernameInviteHandoff(reason))
+  .catch((error) => {
+    console.error('could not load private username invite handoff rejection', error);
+    return false;
+  });
+
+export const privateInviteHandoff = privateInviteHandoffPending && !crossServerProfilePending &&
+  !new URLSearchParams(location.search).has('account') ?
+  import('@helpers/privateUsernameInviteAccountHandoff')
+  .then(({startPrivateUsernameInviteHandoff}) => startPrivateUsernameInviteHandoff())
+  .catch((error) => {
+    console.error('could not load private username invite handoff', error);
+    return false;
+  }) : Promise.resolve(false);
 
 if(hasInviteFragment || hasStoredInviteSecret || privateInviteHandoffPending) {
   runtime.__teagramPrivateUsernameInvitePending = true;

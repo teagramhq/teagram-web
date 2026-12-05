@@ -1,6 +1,7 @@
 type RuntimeGlobal = typeof globalThis & {
   __TEAGRAM_ACTIVE_SERVER_ID__?: string,
   __TEAGRAM_ACTIVE_SERVER_HOST__?: string,
+  __TEAGRAM_ACTIVE_SERVER_PIN__?: {host: string, endpoint: string, dc_id: number, key_fingerprint: string},
   __TEAGRAM_ACTIVE_MTPROTO_TARGET__?: unknown,
   __TEAGRAM_ACTIVE_GUEST_SIGN_UP__?: unknown,
   __TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__?: unknown,
@@ -72,6 +73,10 @@ export function getRuntimeServerId() {
 
 export function getActiveServerHost() {
   return runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_HOST__;
+}
+
+export function getActiveServerPin() {
+  return runtimeGlobal.__TEAGRAM_ACTIVE_SERVER_PIN__;
 }
 
 export function isActiveGuestSignUpEnabled() {

@@ -5,6 +5,7 @@ import {
   V1_INVITE_PREFIX,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
+import {getRuntimeServerId} from '@config/serverContext';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -31,6 +32,10 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
 
   if(!V1_INVITE_PREFIX.test(fragment)) return;
   if(!fromBootstrap) clearFragment();
+  if(!isInviteForActiveServerKind(fragment)) {
+    if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
+    return;
+  }
   v1InviteFragment = fragment;
 }
 
@@ -43,11 +48,29 @@ export function takePrivateUsernameV1InviteFragment() {
 
 export function restorePrivateUsernameV1InviteFragment(fragment: string, afterRestore?: () => void) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
+  if(!isInviteForActiveServerKind(fragment)) return false;
   v1InviteFragment = fragment;
   (window as any).__teagramPrivateUsernameInvitePending = true;
   afterRestore?.();
   v1InviteFragmentListeners.forEach((listener) => listener(fragment));
   return true;
+}
+
+export function clearPrivateUsernameV1InviteFragment(fragment: string) {
+  if(v1InviteFragment !== fragment) return false;
+  v1InviteFragment = undefined;
+  if(!inviteSecretFromFragment && !getCapturedPrivateUsernameInvite()) {
+    let hasStoredSecret = false;
+    try {
+      hasStoredSecret = !!window.sessionStorage.getItem(INVITE_SECRET_SESSION_KEY);
+    } catch{}
+    if(!hasStoredSecret) delete (window as any).__teagramPrivateUsernameInvitePending;
+  }
+  return true;
+}
+
+if(typeof window !== 'undefined') {
+  (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__ = clearPrivateUsernameV1InviteFragment;
 }
 
 export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: string) => void) {
@@ -58,11 +81,18 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
   if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
-  } else if(V1_INVITE_PREFIX.test(fragment)) {
+  } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
   }
 });
+
+function isInviteForActiveServerKind(fragment: string) {
+  // R is hostless and Z carries a host; exact host matching stays in the deferred decoder/auth flow.
+  const inviteHasHost = fragment.startsWith('#~Z');
+  const activeServerIsCustom = getRuntimeServerId() !== 'default';
+  return inviteHasHost === activeServerIsCustom;
+}
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {
   return V1_INVITE_PREFIX.test(fragment);

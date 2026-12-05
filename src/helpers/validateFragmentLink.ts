@@ -4,7 +4,7 @@ import {logger} from '@lib/logger';
 
 // Keep this guard local to validation so startup does not import the opener's dependency graph.
 // Default-server type-5 candidates go through the separate invite capture and validation path.
-export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-])|ZQ)/.test(fragment);
+export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z0-9_-]))/.test(fragment);
 
 const log = logger('BOOT');
 const loadDecoder = () => import('@lib/fragmentLink');
@@ -62,7 +62,7 @@ export async function validateFragmentLink(fragment: string, isDefaultServer: bo
     if(error instanceof FragmentLinkError) return false;
     throw error;
   }
-  if(link.type === 5) return false;
+  if(link.type === 5) return !!link.host && link.host !== DEFAULT_SERVER_HOST;
   if(link.host && link.host !== DEFAULT_SERVER_HOST) return true;
   return isDispatchableFragment(fragment, isDefaultServer);
 }
