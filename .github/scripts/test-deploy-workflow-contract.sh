@@ -944,16 +944,16 @@ check_contract() {
 
   local checkout_count download_count uses
   checkout_count="$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')"
-  [[ "$checkout_count" == 1 ]] || fail 'deployment must check out only the published source commit'
-  [[ "$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with.ref][0]')" == '${{ steps.refresh.outputs.sha }}' ]] ||
-    fail 'deployment checkout must use the refreshed published SHA'
+  [[ "$checkout_count" == 1 ]] || fail 'deployment must check out only the workflow revision for its scripts'
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.uses // "" | test("^actions/checkout@")) | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
+    fail 'deployment checkout must use the workflow revision that contains its verifier'
   [[ "$(query '[.jobs.deploy-web.steps[1].id][0]')" == refresh ]] ||
     fail 'deployment must refresh its target after the current-attempt guard and concurrency slot'
   download_count="$(query '[.jobs.deploy-web.steps[] | select((.uses // "" | test("^actions/download-artifact@")) and .with.name == "${{ steps.refresh.outputs.artifact_name }}" and .with."run-id" == "${{ steps.refresh.outputs.run_id }}" and .with."github-token" == "${{ github.token }}")] | length')"
   [[ "$download_count" == 1 ]] || fail 'image pin download must use the refreshed artifact name, run, and token'
-  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify the source commit and image pin") | .env.DEPLOY_SHA][0]')" == '${{ steps.refresh.outputs.sha }}' ]] ||
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify the selected source commit and image pin") | .env.DEPLOY_SHA][0]')" == '${{ steps.refresh.outputs.sha }}' ]] ||
     fail 'image pin verification must use the refreshed source SHA'
-  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify the source commit and image pin") | .env.IMAGE_DIGEST][0]')" == '${{ steps.refresh.outputs.image_digest }}' ]] ||
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Verify the selected source commit and image pin") | .env.IMAGE_DIGEST][0]')" == '${{ steps.refresh.outputs.image_digest }}' ]] ||
     fail 'image pin verification must use the refreshed image digest'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Install the deploy kubeconfig")] | length')" == 1 &&
     "$(query '[.jobs.deploy-web.steps[] | select(.name == "Install the deploy kubeconfig") | .id][0]')" == kubeconfig &&
@@ -1000,6 +1000,15 @@ check_contract() {
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Remove the deploy kubeconfig") | .if][0]')" == '${{ always() }}' ]] ||
     fail 'the deploy kubeconfig must be removed after every deployment attempt'
 
+  [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Check out the deployment workflow revision") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
+    fail 'production deploy scripts must come from the workflow revision, not the selected publication source'
+  [[ "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the deployment workflow revision") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
+    fail 'Pages build scripts must come from the workflow revision, not the selected publication source'
+  [[ "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
+    fail 'Pages origin verification must retain the workflow revision that contains its verifier'
+  [[ "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification")] | length')" == 0 ]] ||
+    fail 'Pages origin verification must not replace its workflow checkout with an older publication source'
+
   local deploy_run asset_manifest_run asset_download_name publisher_prefix target_run refresh_run
   deploy_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .run][0]')"
   asset_manifest_run="$(query '[.jobs.deploy-web.steps[] | select(.name == "Build the selected web asset manifest") | .run][0]')"
@@ -1019,6 +1028,10 @@ check_contract() {
   grep -Fq 'node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"' \
     .github/scripts/deploy-k8s-web.sh ||
     fail 'the rollout smoke must compare the selected artifact assets by byte hash'
+  grep -Fq 'asset_smoke_timeout_seconds=${ASSET_SMOKE_TIMEOUT_SECONDS:-600}' .github/scripts/deploy-k8s-web.sh &&
+    grep -Fq '(( asset_smoke_timeout_seconds <= 600 ))' .github/scripts/deploy-k8s-web.sh &&
+    grep -Fq 'timeout --kill-after=5s "${asset_smoke_timeout_seconds}s"' .github/scripts/deploy-k8s-web.sh ||
+    fail 'the asset smoke must have a bounded deadline that leaves time for rollback'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.REQUIRE_SINGLE_CLOUDFLARED][0]')" == true ]] ||
     fail 'production must require exactly one ready k3s tunnel connector'
   [[ "$(query '[.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .env.WEB_ORIGIN][0]')" == '${{ needs.check-published-image-pin.outputs.origin }}' &&
@@ -1113,15 +1126,11 @@ check_contract() {
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@"))] | length')" == 0 &&
     "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 0 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/deploy-pages@"))] | length')" == 1 &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')" == 2 &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .uses][0]')" == "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the selected published source commit") | .uses][0]')" &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification") | .uses][0]')" == "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the selected published source commit") | .uses][0]')" &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with.ref][0]')" == '${{ github.sha }}' &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification") | .with.ref][0]')" == '${{ needs.deploy-web.outputs.sha }}' &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')" == 1 &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .uses][0]')" == "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the deployment workflow revision") | .uses][0]')" &&
+    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with.ref][0]')" == '${{ github.workflow_sha }}' &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with."fetch-depth"][0]')" == 1 &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with."persist-credentials"][0]')" == false &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification") | .with."fetch-depth"][0]')" == 1 &&
-    "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification") | .with."persist-credentials"][0]')" == false &&
     "$pages_verify_run" == *'.github/scripts/verify-pages-origin.mjs verify'* &&
     "$pages_verify_run" == *'--origin "$WEB_ORIGIN"'* &&
     "$pages_verify_run" == *'--commit "$DEPLOY_SHA"'* &&
@@ -1131,7 +1140,7 @@ check_contract() {
     "$pages_deploy_attempt_guard_run" == *'.sourceCommit == $sha and .artifactDigest == $digest'* &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .env.ARTIFACT_DIGEST][0]')" == \
       '${{ needs.build-pages-site.outputs.artifact_digest }}' ]] ||
-    fail 'Pages must build and upload its artifact separately from deployment, check out its source for verification, then verify the selected public origin'
+    fail 'Pages must build and upload its artifact separately from deployment, retain the workflow revision for verification, then verify the selected public origin'
   [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .id][0]')" == pages_upload &&
     "$(query '.jobs.build-pages-site.outputs.artifact_id')" == '${{ steps.pages_upload.outputs.artifact_id }}' &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses == "./.github/actions/wait-pages-artifact")] | length')" == 1 &&
@@ -1139,7 +1148,7 @@ check_contract() {
     "$(query '[.jobs.deploy-pages.steps[] | select(.uses == "./.github/actions/wait-pages-artifact") | .with.artifact_name][0]')" == 'github-pages-${{ github.run_id }}-${{ github.run_attempt }}' &&
     "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Require a current-attempt pin, fallback, and Pages artifact") | .env.PAGES_ARTIFACT_ID][0]')" == '${{ needs.build-pages-site.outputs.artifact_id }}' ]] ||
     fail 'Pages deployment must wait for the uploaded current-attempt artifact ID and name before deploying'
-  local pages_settings_index pages_build_attempt_index pages_upload_index pages_archive_index pages_deploy_attempt_index pages_workflow_checkout_index pages_wait_artifact_index pages_source_checkout_index pages_deploy_index pages_verify_index
+  local pages_settings_index pages_build_attempt_index pages_upload_index pages_archive_index pages_deploy_attempt_index pages_workflow_checkout_index pages_wait_artifact_index pages_deploy_index pages_verify_index
   pages_settings_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify Pages settings and deployment policy") | .key')"
   pages_build_attempt_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin and fallback verification") | .key')"
   pages_upload_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.uses | test("^actions/upload-pages-artifact@")) | .key')"
@@ -1147,22 +1156,19 @@ check_contract() {
   pages_deploy_attempt_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Require a current-attempt pin, fallback, and Pages artifact") | .key')"
   pages_workflow_checkout_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Check out the workflow revision for artifact lookup") | .key')"
   pages_wait_artifact_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.uses == "./.github/actions/wait-pages-artifact") | .key')"
-  pages_source_checkout_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Check out the selected source commit for origin verification") | .key')"
   pages_deploy_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Deploy the Pages site") | .key')"
   pages_verify_index="$(query '.jobs.deploy-pages.steps | to_entries | .[] | select(.value.name == "Verify the selected public origin") | .key')"
   [[ "$pages_settings_index" =~ ^[0-9]+$ && "$pages_build_attempt_index" =~ ^[0-9]+$ && "$pages_upload_index" =~ ^[0-9]+$ &&
     "$pages_archive_index" =~ ^[0-9]+$ && "$pages_deploy_attempt_index" =~ ^[0-9]+$ &&
     "$pages_workflow_checkout_index" =~ ^[0-9]+$ &&
     "$pages_wait_artifact_index" =~ ^[0-9]+$ &&
-    "$pages_source_checkout_index" =~ ^[0-9]+$ &&
     "$pages_deploy_index" =~ ^[0-9]+$ && "$pages_verify_index" =~ ^[0-9]+$ ]] ||
-    fail 'Pages settings, upload, source checkout, artifact lookup, deployment, and origin verification steps must be present'
+    fail 'Pages settings, upload, workflow checkout, artifact lookup, deployment, and origin verification steps must be present'
   (( pages_build_attempt_index < pages_settings_index && pages_settings_index < pages_upload_index &&
     pages_upload_index < pages_archive_index && pages_deploy_attempt_index < pages_workflow_checkout_index &&
     pages_workflow_checkout_index < pages_wait_artifact_index &&
-    pages_wait_artifact_index < pages_deploy_index && pages_deploy_index < pages_source_checkout_index &&
-    pages_source_checkout_index < pages_verify_index )) ||
-    fail 'current-attempt and Pages settings gates must precede upload, which must finish in a separate job before artifact lookup and deployment, then check out its source for origin verification'
+    pages_wait_artifact_index < pages_deploy_index && pages_deploy_index < pages_verify_index )) ||
+    fail 'current-attempt and Pages settings gates must precede upload, which must finish in a separate job before artifact lookup and deployment, then verify with the workflow revision'
   local pages_upload_name pages_deploy_artifact_name expected_pages_artifact_name
   expected_pages_artifact_name='github-pages-${{ github.run_id }}-${{ github.run_attempt }}'
   pages_upload_name="$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/upload-pages-artifact@")) | .with.name][0]')"
@@ -1234,7 +1240,7 @@ self_test() {
     'del(.jobs.deploy-pages)'
     'del(.jobs.deploy-pages.steps[] | select(.uses // "" | test("^actions/checkout@")))'
     'del(.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup"))'
-    'del(.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification"))'
+    '(.jobs.build-pages-site.steps[] | select(.name == "Check out the deployment workflow revision") | .with.ref) = "${{ needs.deploy-web.outputs.sha }}"'
     'del(.jobs.deploy-pages.steps[] | select(.uses == "./.github/actions/wait-pages-artifact"))'
     '(.jobs.deploy-pages.steps[] | select(.uses == "./.github/actions/wait-pages-artifact") | .with.artifact_id) = "wrong"'
     '.jobs.deploy-pages.needs = ["check-published-image-pin"]'

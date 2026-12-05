@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, spawnSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
@@ -10,15 +10,16 @@ import {createDeploymentAssetManifest} from './deployment-assets.mjs';
 import {fileURLToPath} from 'node:url';
 
 const smokeScript = fileURLToPath(new URL('./smoke-k8s-web.mjs', import.meta.url));
+const manifestScript = fileURLToPath(new URL('./deployment-assets.mjs', import.meta.url));
 const sourceCommit = '1'.repeat(40);
 const artifactDigest = 'sha256:' + '2'.repeat(64);
 const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web/proxy/';
 
-function createArtifact() {
+function createArtifact({commit = sourceCommit, digest = artifactDigest} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'teagram-web-asset-check-'));
   const content = new Map([
     ['index.html', '<link rel="modulepreload" href="/runtime.js"><script type="module" src="/app.js"></script>'],
-    ['mtproto-target.json', JSON.stringify({sourceCommit, artifactDigest})],
+    ['mtproto-target.json', JSON.stringify({sourceCommit: commit, artifactDigest: digest})],
     ['app.js', 'import "./runtime.js"; import("./bootstrap.js");'],
     ['runtime.js', 'export const runtime = true;'],
     ['bootstrap.js', 'export const load = () => import("./PrivateSignInCard-fixture.js");'],
@@ -26,7 +27,7 @@ function createArtifact() {
     ['sw-fixture.js', 'self.addEventListener("install", () => {});']
   ]);
   for(const [path, body] of content) writeFileSync(join(root, path), body);
-  const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest});
+  const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit: commit, artifactDigest: digest});
   const manifestPath = join(root, 'deployment-assets.json');
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return {root, manifest, manifestPath};
@@ -59,8 +60,14 @@ async function withOrigin(root, callback, options = {}) {
     } else if(options.missingAssetPaths?.has(path)) {
       response.writeHead(404).end();
       return;
+    } else if(options.staleAssetUrls?.has(url.pathname + url.search)) {
+      body = 'from another build';
     } else if(options.staleAssetPaths?.has(path)) {
       body = 'from another build';
+    } else if(options.stalledAssetPaths?.has(path)) {
+      response.writeHead(200, {'content-type': 'application/javascript'});
+      response.flushHeaders();
+      return;
     } else if(existsSync(join(root, path))) {
       body = readFileSync(join(root, path));
     } else {
@@ -86,18 +93,22 @@ async function withOrigin(root, callback, options = {}) {
   } finally {
     const closed = once(server, 'close');
     server.close();
+    server.closeAllConnections();
     await closed;
   }
 }
 
-async function runSmoke(url, manifestPath) {
-  const child = spawn(process.execPath, [
+async function runSmoke(url, manifestPath, timeoutSeconds) {
+  const command = timeoutSeconds === undefined ? process.execPath : 'timeout';
+  const args = timeoutSeconds === undefined ? [] : ['--kill-after=1s', timeoutSeconds + 's', process.execPath];
+  args.push(
     smokeScript,
     url,
     sourceCommit,
     artifactDigest,
     manifestPath
-  ]);
+  );
+  const child = spawn(command, args);
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => stdout += chunk);
@@ -181,6 +192,30 @@ test('allows the optional runtime deployment config to be absent from the artifa
   }
 });
 
+test('manual redeploy can verify a publication that predates the asset verifier', () => {
+  const oldSourceCommit = 'a'.repeat(40);
+  const oldArtifactDigest = 'sha256:' + 'c'.repeat(64);
+  const oldSource = mkdtempSync(join(tmpdir(), 'teagram-web-old-publication-'));
+  const artifact = createArtifact({commit: oldSourceCommit, digest: oldArtifactDigest});
+  try {
+    assert.equal(existsSync(join(oldSource, '.github/scripts/deployment-assets.mjs')), false);
+    const result = spawnSync(process.execPath, [
+      manifestScript,
+      'manifest',
+      '--dist', artifact.root,
+      '--commit', oldSourceCommit,
+      '--artifact-digest', oldArtifactDigest
+    ], {encoding: 'utf8'});
+    assert.equal(result.status, 0, result.stderr);
+    const manifest = JSON.parse(result.stdout);
+    assert.equal(manifest.sourceCommit, oldSourceCommit);
+    assert.equal(manifest.artifactDigest, oldArtifactDigest);
+  } finally {
+    rmSync(oldSource, {recursive: true, force: true});
+    rmSync(artifact.root, {recursive: true, force: true});
+  }
+});
+
 test('rejects an artifact manifest that serves a different digest', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     const wrongManifest = JSON.stringify({sourceCommit, artifactDigest: 'sha256:' + '3'.repeat(64)});
@@ -212,6 +247,25 @@ test('rejects a stale PrivateSignInCard chunk even when the artifact manifest ma
   });
 });
 
+test('rejects bytes stale only at the browser asset URL with its original query string', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    const browserPath = 'PrivateSignInCard-fixture.js';
+    const browserQuery = '?cache=browser';
+    writeFileSync(join(root, 'app.js'), 'import("./' + browserPath + browserQuery + '");');
+    const manifest = createDeploymentAssetManifest({rootDirectory: root, sourceCommit, artifactDigest});
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    await withOrigin(root, async (url, requests) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /served asset PrivateSignInCard-fixture\.js\?cache=browser differs from the published artifact/);
+      assert(requests.includes(proxyPrefix + browserPath + browserQuery));
+      assert(!requests.includes(proxyPrefix + browserPath + '?deploy=' + sourceCommit));
+      assert.deepEqual(manifest.files.find((file) => file.path === browserPath).queries, [browserQuery]);
+    }, {staleAssetUrls: new Set([proxyPrefix + browserPath + browserQuery])});
+  });
+});
+
 test('rejects a published asset that returns HTTP 404', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     await withOrigin(root, async (url) => {
@@ -219,6 +273,17 @@ test('rejects a published asset that returns HTTP 404', async () => {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /served asset app\.js returned HTTP 404/);
     }, {missingAssetPaths: new Set(['app.js'])});
+  });
+});
+
+test('bounds the smoke when a referenced asset response stalls', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    const stalledPath = 'PrivateSignInCard-fixture.js';
+    await withOrigin(root, async (url, requests) => {
+      const result = await runSmoke(url, manifestPath, 3);
+      assert.equal(result.status, 124, result.stderr);
+      assert(requests.includes(proxyPrefix + stalledPath));
+    }, {stalledAssetPaths: new Set([stalledPath])});
   });
 });
 
@@ -232,7 +297,9 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert.equal(result.stderr, '');
       assert.equal(requests.length, manifest.files.length + 1);
       assert(requests.every((path) => path.startsWith(proxyPrefix)));
-      assert(requests.every((path) => path.includes('deploy=' + sourceCommit)));
+      assert(requests.includes(proxyPrefix + 'mtproto-target.json?deploy=' + sourceCommit));
+      assert(requests.includes(proxyPrefix + 'app.js'));
+      assert(!requests.includes(proxyPrefix + 'app.js?deploy=' + sourceCommit));
     });
   });
 });

@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
-const PRIVATE_SIGN_IN_CHUNK_PATTERN = /\b(PrivateSignInCard-[A-Za-z0-9_-]+\.js)\b/g;
+const PRIVATE_SIGN_IN_CHUNK_PATTERN = /\b(PrivateSignInCard-[A-Za-z0-9_-]+\.js(?:\?[^"'`\s)]*)?)/g;
 const APP_ASSET_REFERENCE_PATTERN = /["'`]([^"'`]+?\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)(?:[?#][^"'`]*)?)["'`]/gi;
 const HASHED_APP_ASSET_PATTERN = /-[A-Za-z0-9_-]{6,}\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)$/i;
 const OPTIONAL_DEPLOYMENT_CONFIG_PATH = 'teagram-config.json';
@@ -64,7 +64,7 @@ function readAttribute(attributes, name) {
   return match?.[2];
 }
 
-function assetPath(reference, importerPath) {
+function assetReference(reference, importerPath) {
   let url;
   try {
     const importerUrl = new URL('/' + (importerPath === 'index.html' ? '' : importerPath), ARTIFACT_ORIGIN);
@@ -84,7 +84,7 @@ function assetPath(reference, importerPath) {
   if(path.split('/').some((part) => part === '..' || part === '.')) {
     fail('artifact asset path escapes its root: ' + reference);
   }
-  return path;
+  return {path, search: url.search};
 }
 
 function sha256(bytes) {
@@ -153,6 +153,11 @@ function validateManifest(manifest) {
     if(typeof file.role !== 'string' || !file.role) {
       fail('asset manifest contains an invalid role for ' + file.path);
     }
+    if(!Array.isArray(file.queries) || file.queries.length === 0 ||
+      file.queries.some((query) => typeof query !== 'string' || (query && !query.startsWith('?')) || query.includes('#')) ||
+      new Set(file.queries).size !== file.queries.length) {
+      fail('asset manifest contains invalid browser queries for ' + file.path);
+    }
   }
 
   if(!manifest.files.some((file) => file.path === 'index.html' && file.role.split(',').includes('index'))) {
@@ -206,20 +211,22 @@ export function createDeploymentAssetManifest({
   }
 
   const selected = new Map();
-  const addAsset = (path, role) => {
+  const addAsset = (path, role, search = null) => {
     if(!path) return;
     const file = filesByPath.get(path);
     if(!file) fail('referenced artifact asset is missing: ' + path);
     const existing = selected.get(path);
     if(existing) {
       if(!existing.roles.includes(role)) existing.roles.push(role);
+      if(search !== null && !existing.queries.includes(search)) existing.queries.push(search);
       return;
     }
     selected.set(path, {
       path,
       sha256: file.sha256,
       size: file.size,
-      roles: [role]
+      roles: [role],
+      queries: [search ?? '']
     });
   };
 
@@ -229,15 +236,15 @@ export function createDeploymentAssetManifest({
     scannedStylesheets.add(path);
     const stylesheet = readFileSync(filesByPath.get(path).absolutePath, 'utf8');
     for(const cssMatch of stylesheet.matchAll(CSS_URL_PATTERN)) {
-      const resourcePath = assetPath(cssMatch[2], path);
-      if(!resourcePath) continue;
-      if(!filesByPath.has(resourcePath)) {
-        if(isRequiredHashedAsset(resourcePath)) {
-          fail('referenced artifact asset is missing: ' + resourcePath);
+      const resource = assetReference(cssMatch[2], path);
+      if(!resource) continue;
+      if(!filesByPath.has(resource.path)) {
+        if(isRequiredHashedAsset(resource.path)) {
+          fail('referenced artifact asset is missing: ' + resource.path);
         }
         continue;
       }
-      addAsset(resourcePath, 'stylesheet-resource');
+      addAsset(resource.path, 'stylesheet-resource', resource.search);
     }
   };
 
@@ -255,9 +262,9 @@ export function createDeploymentAssetManifest({
     if(source && /\.js(?:[?#]|$)/i.test(source)) appScripts.push(source);
   }
   if(appScripts.length !== 1) fail('index.html must reference exactly one module application bundle');
-  const appPath = assetPath(appScripts[0], 'index.html');
-  if(!appPath) fail('application entry bundle must be a local artifact asset');
-  addAsset(appPath, 'app');
+  const appReference = assetReference(appScripts[0], 'index.html');
+  if(!appReference) fail('application entry bundle must be a local artifact asset');
+  addAsset(appReference.path, 'app', appReference.search);
 
   for(const match of html.matchAll(/<link\b([^>]*)>/gi)) {
     const attributes = match[1];
@@ -265,17 +272,17 @@ export function createDeploymentAssetManifest({
     if(!relations.includes('modulepreload') && !relations.includes('stylesheet')) continue;
     const href = readAttribute(attributes, 'href');
     if(!href) continue;
-    const path = assetPath(href, 'index.html');
-    if(path) {
-      addAsset(path, relations.includes('stylesheet') ? 'stylesheet' : 'modulepreload');
-      if(path.endsWith('.js')) appScripts.push(path);
-      if(relations.includes('stylesheet')) scanStylesheet(path);
+    const reference = assetReference(href, 'index.html');
+    if(reference) {
+      addAsset(reference.path, relations.includes('stylesheet') ? 'stylesheet' : 'modulepreload', reference.search);
+      if(reference.path.endsWith('.js')) appScripts.push(href);
+      if(relations.includes('stylesheet')) scanStylesheet(reference.path);
     }
   }
 
   let privateSignInImports = 0;
   const pendingScripts = [...new Set(appScripts.map((reference) =>
-    reference.endsWith('.js') ? assetPath(reference, 'index.html') : null
+    reference.endsWith('.js') ? assetReference(reference, 'index.html')?.path : null
   ).filter(Boolean))];
   const visitedScripts = new Set();
   while(pendingScripts.length > 0) {
@@ -287,25 +294,25 @@ export function createDeploymentAssetManifest({
     const contents = readFileSync(file.absolutePath, 'utf8');
     const matches = [...contents.matchAll(PRIVATE_SIGN_IN_CHUNK_PATTERN)];
     for(const match of matches) {
-      const chunkPath = assetPath(match[1], file.path);
-      if(!chunkPath) fail('PrivateSignInCard import must be a local artifact asset');
-      addAsset(chunkPath, 'private-signin-chunk');
+      const chunkReference = assetReference(match[1], file.path);
+      if(!chunkReference) fail('PrivateSignInCard import must be a local artifact asset');
+      addAsset(chunkReference.path, 'private-signin-chunk', chunkReference.search);
       addAsset(file.path, 'private-signin-reference');
       privateSignInImports += 1;
     }
 
     for(const match of contents.matchAll(APP_ASSET_REFERENCE_PATTERN)) {
-      const referencedPath = assetPath(match[1], file.path);
-      if(!referencedPath) continue;
-      if(!filesByPath.has(referencedPath)) {
-        if(isRequiredHashedAsset(referencedPath)) {
-          fail('referenced artifact asset is missing: ' + referencedPath);
+      const reference = assetReference(match[1], file.path);
+      if(!reference) continue;
+      if(!filesByPath.has(reference.path)) {
+        if(isRequiredHashedAsset(reference.path)) {
+          fail('referenced artifact asset is missing: ' + reference.path);
         }
         continue;
       }
-      addAsset(referencedPath, 'application-module');
-      if(referencedPath.endsWith('.js')) pendingScripts.push(referencedPath);
-      if(referencedPath.endsWith('.css')) scanStylesheet(referencedPath);
+      addAsset(reference.path, 'application-module', reference.search);
+      if(reference.path.endsWith('.js')) pendingScripts.push(reference.path);
+      if(reference.path.endsWith('.css')) scanStylesheet(reference.path);
     }
   }
   if(privateSignInImports === 0) fail('artifact has no PrivateSignInCard module reference');
@@ -325,18 +332,19 @@ export function createDeploymentAssetManifest({
         path: file.path,
         sha256: file.sha256,
         size: file.size,
-        role: file.roles.sort().join(',')
+        role: file.roles.sort().join(','),
+        queries: file.queries.sort(compareText)
       }))
   };
   validateManifest(manifest);
   return manifest;
 }
 
-export function deploymentAssetRequestPath(baseUrl, filePath, sourceCommit) {
-  if(typeof sourceCommit !== 'string' || !COMMIT_PATTERN.test(sourceCommit)) {
-    fail('source commit must be a full 40-character SHA');
-  }
+export function deploymentAssetRequestPath(baseUrl, filePath, search = '') {
   if(typeof filePath !== 'string' || !filePath) fail('asset path is missing');
+  if(typeof search !== 'string' || (search && !search.startsWith('?')) || search.includes('#')) {
+    fail('asset query string is invalid');
+  }
 
   let base;
   try {
@@ -351,7 +359,7 @@ export function deploymentAssetRequestPath(baseUrl, filePath, sourceCommit) {
     ? ''
     : filePath.split('/').map((part) => encodeURIComponent(part)).join('/');
   const target = new URL(encodedPath, base.origin + base.pathname);
-  target.searchParams.set('deploy', sourceCommit);
+  target.search = search;
   return target.pathname + target.search;
 }
 
@@ -374,41 +382,44 @@ export async function verifyDeploymentAssetManifest({
       const index = nextIndex++;
       if(index >= manifest.files.length) return;
       const file = manifest.files[index];
-      const path = deploymentAssetRequestPath(baseUrl, file.path, sourceCommit);
-      let response;
       try {
-        if(requestAsset) {
-          response = await requestAsset({filePath: file.path, path, sourceCommit});
-        } else {
-          let url;
-          try {
-            url = new URL(path, baseUrl);
-          } catch {
-            fail('deployment asset URL is invalid: ' + file.path);
+        for(const search of file.queries) {
+          const path = deploymentAssetRequestPath(baseUrl, file.path, search);
+          const displayPath = file.path + search;
+          let response;
+          if(requestAsset) {
+            response = await requestAsset({filePath: file.path, path, sourceCommit, query: search});
+          } else {
+            let url;
+            try {
+              url = new URL(path, baseUrl);
+            } catch {
+              fail('deployment asset URL is invalid: ' + displayPath);
+            }
+            const fetched = await fetch(url, {cache: 'no-store', redirect: 'error'});
+            response = {
+              status: fetched.status,
+              bytes: await readPublishedSizeBody(fetched, displayPath, file.size),
+              contentType: fetched.headers.get('content-type') || ''
+            };
           }
-          const fetched = await fetch(url, {cache: 'no-store', redirect: 'error'});
-          response = {
-            status: fetched.status,
-            bytes: await readPublishedSizeBody(fetched, file.path, file.size),
-            contentType: fetched.headers.get('content-type') || ''
-          };
-        }
 
-        if(response?.status !== 200) {
-          failAssetResponse('served asset ' + file.path + ' returned HTTP ' + (response?.status ?? 'unknown'));
-        }
-        const bytes = Buffer.isBuffer(response.bytes)
-          ? response.bytes
-          : typeof response.body === 'string'
-            ? Buffer.from(response.body)
-            : null;
-        if(!bytes) failAssetResponse('served asset ' + file.path + ' has no response body');
-        if(file.path.endsWith('.js') && typeof response.contentType === 'string' &&
-          !response.contentType.toLowerCase().includes('javascript')) {
-          failAssetResponse('served JavaScript asset ' + file.path + ' has an invalid content type');
-        }
-        if(bytes.length !== file.size || sha256(bytes) !== file.sha256) {
-          failAssetResponse('served asset ' + file.path + ' differs from the published artifact');
+          if(response?.status !== 200) {
+            failAssetResponse('served asset ' + displayPath + ' returned HTTP ' + (response?.status ?? 'unknown'));
+          }
+          const bytes = Buffer.isBuffer(response.bytes)
+            ? response.bytes
+            : typeof response.body === 'string'
+              ? Buffer.from(response.body)
+              : null;
+          if(!bytes) failAssetResponse('served asset ' + displayPath + ' has no response body');
+          if(file.path.endsWith('.js') && typeof response.contentType === 'string' &&
+            !response.contentType.toLowerCase().includes('javascript')) {
+            failAssetResponse('served JavaScript asset ' + displayPath + ' has an invalid content type');
+          }
+          if(bytes.length !== file.size || sha256(bytes) !== file.sha256) {
+            failAssetResponse('served asset ' + displayPath + ' differs from the published artifact');
+          }
         }
         verified[index] = file.path;
       } catch(error) {

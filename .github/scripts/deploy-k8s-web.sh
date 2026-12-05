@@ -18,6 +18,7 @@ verification_label=${VERIFY_LABEL:-rollout}
 namespace=teagram
 deployment=teagram-web
 rollout_timeout=${ROLLOUT_TIMEOUT:-180s}
+asset_smoke_timeout_seconds=${ASSET_SMOKE_TIMEOUT_SECONDS:-600}
 require_single_cloudflared=${REQUIRE_SINGLE_CLOUDFLARED:-false}
 deployment_started=false
 previous_revision=
@@ -103,6 +104,10 @@ else
 fi
 [[ "$require_single_cloudflared" == true || "$require_single_cloudflared" == false ]] ||
   fail 'REQUIRE_SINGLE_CLOUDFLARED must be true or false'
+[[ "$asset_smoke_timeout_seconds" =~ ^[1-9][0-9]{0,2}$ ]] ||
+  fail 'ASSET_SMOKE_TIMEOUT_SECONDS must be an integer from 1 to 600'
+(( asset_smoke_timeout_seconds <= 600 )) ||
+  fail 'ASSET_SMOKE_TIMEOUT_SECONDS must be an integer from 1 to 600'
 
 for command in kubectl jq node timeout; do
   command -v "$command" >/dev/null 2>&1 || fail "required command is missing: $command"
@@ -203,7 +208,8 @@ if [[ "$verification_route" == fallback ]]; then
   fi
 fi
 
-node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"
+timeout --kill-after=5s "${asset_smoke_timeout_seconds}s" \
+  node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"
 
 trap - ERR INT TERM
 printf '%s=verified sha=%s\n' "$verification_label" "$deploy_sha"

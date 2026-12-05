@@ -336,10 +336,10 @@ jobs:
             printf 'image_digest=%s\n' "$image_digest"
           } > "$GITHUB_OUTPUT"
 
-      - name: Check out the published source commit
+      - name: Check out the deployment workflow revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ steps.refresh.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -351,21 +351,13 @@ jobs:
           run-id: ${{ steps.refresh.outputs.run_id }}
           github-token: ${{ github.token }}
 
-      - name: Verify the source commit and image pin
+      - name: Verify the selected source commit and image pin
         id: pin
         env:
           DEPLOY_SHA: ${{ steps.refresh.outputs.sha }}
           IMAGE_DIGEST: ${{ steps.refresh.outputs.image_digest }}
         run: |
           set -euo pipefail
-          actual_sha="$(git rev-parse HEAD)" || {
-            echo '::error::could not read the checked out source commit'
-            exit 1
-          }
-          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
-            echo "::error::checked out source commit $actual_sha does not match publication SHA $DEPLOY_SHA"
-            exit 1
-          }
           pin="$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json"
           [[ -f "$pin" && ! -L "$pin" ]] || {
             echo '::error::downloaded image pin must be a regular, non-symlink file'
@@ -603,10 +595,10 @@ jobs:
         with:
           node-version: 24.18.0
 
-      - name: Check out the selected published source commit
+      - name: Check out the deployment workflow revision
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ needs.deploy-web.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -625,11 +617,6 @@ jobs:
           IMAGE_DIGEST: ${{ needs.deploy-web.outputs.image_digest }}
         run: |
           set -euo pipefail
-          actual_sha="$(git rev-parse HEAD)"
-          [[ "$actual_sha" == "$DEPLOY_SHA" ]] || {
-            echo '::error::checked out source does not match the selected published commit'
-            exit 1
-          }
           pin="$RUNNER_TEMP/web-image-pin/teagram-web-image-pin.json"
           [[ -f "$pin" && ! -L "$pin" ]] || {
             echo '::error::downloaded image pin must be a regular, non-symlink file'
@@ -849,7 +836,7 @@ jobs:
       - name: Check out the workflow revision for artifact lookup
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -864,13 +851,6 @@ jobs:
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
         with:
           artifact_name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - name: Check out the selected source commit for origin verification
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ needs.deploy-web.outputs.sha }}
-          fetch-depth: 1
-          persist-credentials: false
 
       - name: Set up Node.js for origin verification
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
