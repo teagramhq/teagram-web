@@ -36,6 +36,7 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
+import {getReservedInviteAccountProfileRejection} from '@lib/reservedInviteAccountProfile';
 import {
   getCapturedPrivateUsernameInvite,
   hasPrivateUsernameInviteAccountHandoff,
@@ -815,7 +816,7 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
 
 async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext) {
   setServerSelectionPolicy();
-  const reject = async(reason: 'server-identity-mismatch' | 'server-identity-unavailable', message: string, mismatch?: {
+  const reject = async(reason: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server', message: string, mismatch?: {
     discovered: DiscoveredServer,
     pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
     id: string
@@ -829,12 +830,14 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     }
   };
 
+  const profileRejection = getReservedInviteAccountProfileRejection(profile, buildTarget, pageHost);
+  if(profileRejection) {
+    await reject(profileRejection.reason, profileRejection.message);
+    return;
+  }
+
   if(profile.id === 'default' && !profile.pin && buildTarget) {
     const host = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
-    if(host !== profile.host) {
-      await reject('server-identity-mismatch', `This account tab was opened for ${profile.host}, but this build is configured for ${host}.`);
-      return;
-    }
     setActiveContext('default', host, buildTarget);
     setConnectPolicy(host, buildTarget, true);
     await startPrivateUsernameInviteHandoff();
@@ -843,7 +846,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
   }
 
   if(!profile.pin) {
-    await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} is no longer available.`);
+    await reject('server-identity-unavailable', `The confirmed profile for ${profile.host} is no longer available.`);
     return;
   }
 

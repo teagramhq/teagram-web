@@ -1,4 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
+import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
 
 const handoffMocks = vi.hoisted(() => ({
   capture: vi.fn(),
@@ -216,6 +217,33 @@ describe('bootstrap private username invite account handoff', () => {
     expect(handoffMocks.reject).not.toHaveBeenCalled();
     expect(handoffMocks.capture).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('chat.example is unreachable');
+  });
+
+  it('rejects a reserved invite opened on a different configured build host as for another server', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: 'default'
+    }));
+    handoffMocks.reject.mockResolvedValue(true);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'invite-for-other-server');
+    expect(document.body.textContent).toContain('This account tab was opened for chat.example, but this build is configured for');
+    expect(document.querySelector('.server-picker button')).toBeNull();
+  });
+
+  it('classifies a pinless reserved profile as unavailable when no build target exists', () => {
+    expect(getReservedInviteAccountProfileRejection({host: 'web.teagram.io', id: 'default'}, undefined, 'web.teagram.io'))
+    .toEqual({
+      reason: 'server-identity-unavailable',
+      message: 'The confirmed profile for web.teagram.io is no longer available.'
+    });
   });
 
   it('rejects a deferred invite when a configured server no longer matches its pin', async() => {

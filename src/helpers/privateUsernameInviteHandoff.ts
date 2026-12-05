@@ -234,7 +234,7 @@ export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Windo
 
 export function rejectPrivateUsernameInviteAccountHandoff(
   targetWindow: Window = window,
-  reason?: 'server-identity-mismatch' | 'server-identity-unavailable'
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
 ) {
   const transferName = targetWindow.name;
   if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;

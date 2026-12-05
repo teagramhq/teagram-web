@@ -179,6 +179,7 @@ describe('v1 signup invite flow', () => {
 
       expect(mocks.toastNew).toHaveBeenCalledTimes(1);
       expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey, langPackArguments: ['chat.example']});
+      expect(mocks.toastNew).not.toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.Retry'});
     } finally {
       if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
       else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;

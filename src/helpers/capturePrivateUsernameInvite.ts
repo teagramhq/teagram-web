@@ -125,7 +125,7 @@ export async function startPrivateUsernameInviteHandoff() {
 }
 
 export async function rejectPendingPrivateUsernameInviteHandoff(
-  reason?: 'server-identity-mismatch' | 'server-identity-unavailable'
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
 ) {
   try {
     const {rejectPrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
@@ -195,7 +195,7 @@ export function clearCapturedPrivateUsernameInvite(fragment: string) {
 }
 
 runtime.__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__ = clearCapturedPrivateUsernameInvite;
-runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = (reason?: 'server-identity-mismatch' | 'server-identity-unavailable') =>
+runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = (reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server') =>
   rejectPendingPrivateUsernameInviteHandoff(reason);
 
 export const privateInviteHandoff = privateInviteHandoffPending && !crossServerProfilePending &&
