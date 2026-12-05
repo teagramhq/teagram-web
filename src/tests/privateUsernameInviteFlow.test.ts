@@ -9,7 +9,10 @@ const mocks = vi.hoisted(() => ({
   addAccount: vi.fn(async(_event: undefined, _forceSameTab: boolean, _hash?: string, _handoff?: unknown) => 'added'),
   toastNew: vi.fn(),
   logError: vi.fn(),
-  prepareInviteHandoff: vi.fn(() => ({transferTo: vi.fn(async() => true), cancel: vi.fn()}))
+  prepareInviteHandoff: vi.fn((_secret: string, _source?: Window, _options?: InviteHandoffOptions) => ({
+    transferTo: vi.fn(async() => true),
+    cancel: vi.fn()
+  }))
 }));
 
 vi.mock('@lib/accounts/accountController', () => ({default: {getTotalAccounts: mocks.getTotalAccounts}}));
@@ -34,6 +37,13 @@ import {
   takePrivateUsernameV1InviteFragment
 } from '@/pages/privateUsernameInvite';
 import {decodeV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} from '@/lib/fragmentLink';
+
+type InviteHandoffOptions = {
+  targetHost?: string,
+  onIdentityMismatch?: () => void,
+  onInviteForOtherServer?: () => void,
+  onTargetUnavailable?: () => void
+};
 
 const V1_INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const V1_INVITE_SECRET = decodeV1InviteSecret(V1_INVITE_FRAGMENT)!;
@@ -62,7 +72,11 @@ describe('v1 signup invite flow', () => {
 
     await handleSignedInInviteLink(secret, 'v1');
 
-    expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret);
+    expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret, window, expect.objectContaining({
+      onIdentityMismatch: expect.any(Function),
+      onInviteForOtherServer: expect.any(Function),
+      onTargetUnavailable: expect.any(Function)
+    }));
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(window.location.hash).toBe('');
@@ -78,7 +92,12 @@ describe('v1 signup invite flow', () => {
     try {
       await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
 
-      expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(V1_INVITE_SECRET, window, {targetHost: 'chat.example'});
+      expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(V1_INVITE_SECRET, window, expect.objectContaining({
+        targetHost: 'chat.example',
+        onIdentityMismatch: expect.any(Function),
+        onInviteForOtherServer: expect.any(Function),
+        onTargetUnavailable: expect.any(Function)
+      }));
       expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
     } finally {
       if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
@@ -103,7 +122,48 @@ describe('v1 signup invite flow', () => {
       await handleSignedInInviteLinks();
 
       expect(mocks.addAccount).toHaveBeenCalledTimes(2);
-      expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(2, V1_INVITE_SECRET, window, {targetHost: 'chat.example'});
+      expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(2, V1_INVITE_SECRET, window, expect.objectContaining({
+        targetHost: 'chat.example',
+        onIdentityMismatch: expect.any(Function),
+        onInviteForOtherServer: expect.any(Function),
+        onTargetUnavailable: expect.any(Function)
+      }));
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+      if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+    }
+  });
+
+  it.each([
+    ['server-identity-unavailable', 'Teagram.Invite.TargetUnavailable'],
+    ['invite-for-other-server', 'Teagram.Invite.DifferentServer']
+  ] as const)('shows a non-retryable message when the add-account handoff is rejected with %s', async(reason, langPackKey) => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    mocks.prepareInviteHandoff.mockImplementationOnce((_secret, _source, options) => ({
+      transferTo: vi.fn(async() => {
+        if(reason === 'server-identity-unavailable') options?.onTargetUnavailable?.();
+        else options?.onInviteForOtherServer?.();
+        return false;
+      }),
+      cancel: vi.fn()
+    }));
+    mocks.addAccount.mockImplementationOnce(async(_event, _forceSameTab, _hash, handoff) => {
+      const transferTo = (handoff as {transferTo: (url: URL) => Promise<boolean>}).transferTo;
+      await transferTo(new URL('/?account=2', window.location.origin));
+      return 'handoff-failed';
+    });
+
+    try {
+      await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
+
+      expect(mocks.toastNew).toHaveBeenCalledTimes(1);
+      expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey, langPackArguments: ['chat.example']});
     } finally {
       if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
       else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
@@ -155,7 +215,11 @@ describe('v1 signup invite flow', () => {
       descriptionLangKey: 'Teagram.Invite.PopupBlocked',
       onConfirmClick: expect.any(Function)
     }));
-    expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(3, secret);
+    expect(mocks.prepareInviteHandoff).toHaveBeenNthCalledWith(3, secret, window, expect.objectContaining({
+      onIdentityMismatch: expect.any(Function),
+      onInviteForOtherServer: expect.any(Function),
+      onTargetUnavailable: expect.any(Function)
+    }));
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, handoff);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(takePrivateUsernameV1InviteSecretFromFragment()).toBeUndefined();
@@ -177,7 +241,11 @@ describe('v1 signup invite flow', () => {
 
     await handleCapturedSignedInInviteLinks(fragment);
 
-    expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret);
+    expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret, window, expect.objectContaining({
+      onIdentityMismatch: expect.any(Function),
+      onInviteForOtherServer: expect.any(Function),
+      onTargetUnavailable: expect.any(Function)
+    }));
     expect(mocks.addAccount).toHaveBeenCalledWith(undefined, false, undefined, expect.any(Object));
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   });

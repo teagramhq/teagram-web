@@ -2,6 +2,7 @@ import {toastNew} from '@components/toast';
 import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {logger} from '@lib/logger';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
@@ -31,6 +32,13 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   const restoreInviteForRetry = () => source === 'v1' ?
     restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost) :
     restorePrivateUsernameInviteSecretForRetry(inviteSecret);
+  let handoffRejection: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server' | undefined;
+  const createInviteHandoff = () => preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {
+    ...(inviteHost ? {targetHost: inviteHost} : {}),
+    onIdentityMismatch: () => { handoffRejection = 'server-identity-mismatch'; },
+    onInviteForOtherServer: () => { handoffRejection = 'invite-for-other-server'; },
+    onTargetUnavailable: () => { handoffRejection = 'server-identity-unavailable'; }
+  });
   const showInviteRetryMessage = () => {
     toastNew({langPackKey: restoreInviteForRetry() ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
   };
@@ -54,9 +62,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
       descriptionLangArgs: [getActiveServerHost()],
       button: {langKey: 'Teagram.Invite.AddAccount'},
       onConfirmClick: source === 'v1' ? () => {
-        inviteHandoff = inviteHost ?
-          preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {targetHost: inviteHost}) :
-          preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
+        inviteHandoff = createInviteHandoff();
       } : undefined
     });
     while(source === 'v1' && !inviteHandoff) {
@@ -66,9 +72,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
         descriptionLangArgs: [getActiveServerHost()],
         button: {langKey: 'Teagram.Invite.AddAccount'},
         onConfirmClick: () => {
-          inviteHandoff = inviteHost ?
-            preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {targetHost: inviteHost}) :
-            preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret);
+          inviteHandoff = createInviteHandoff();
         }
       });
     }
@@ -98,8 +102,16 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
   }
   if(result !== 'added') {
     if(source === 'v1') {
-      const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost);
-      toastNew({langPackKey: retryStored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      if(handoffRejection === 'server-identity-mismatch') {
+        toastNew({langPackKey: 'Teagram.Invite.IdentityMismatch'});
+      } else if(handoffRejection === 'server-identity-unavailable') {
+        toastNew({langPackKey: 'Teagram.Invite.TargetUnavailable', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
+      } else if(handoffRejection === 'invite-for-other-server') {
+        toastNew({langPackKey: 'Teagram.Invite.DifferentServer', langPackArguments: [inviteHost || DEFAULT_SERVER_HOST]});
+      } else {
+        const retryStored = restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost);
+        toastNew({langPackKey: retryStored ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
+      }
     } else if(result === 'max') {
       const retryStored = restoreInviteForRetry();
       toastNew({langPackKey: retryStored ? 'Error.AnError' : 'Teagram.Invite.RetryUnavailable'});
