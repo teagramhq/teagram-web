@@ -9,6 +9,7 @@ import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
+import {setupRegistrationMocks} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
 const CROSS_SERVER_HOST = 'cross-server.example.test';
@@ -1347,6 +1348,187 @@ test('private artifact boots a configured default server without blocking discov
     .toBe(`connect-src 'self' ${websocketEndpoint} https://api.telegram.org;`);
     expect(cspViolations).toEqual([]);
     expect(await page.evaluate(() => (window as any).__cspViolations)).toEqual([]);
+  } finally {
+    await context.close();
+    await edgeProxy.close();
+  }
+});
+
+test('private artifact preserves a v1 invite through default-server sign-in and create account', async({browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires Chromium host resolution');
+  test.setTimeout(60_000);
+  const outputDirectory = process.env.TEAGRAM_PRIVATE_ARTIFACT_DIR || 'dist';
+  const manifest = JSON.parse(readFileSync(resolve(outputDirectory, 'mtproto-target.json'), 'utf8')) as {mode: string};
+  if(manifest.mode !== 'private') throw new Error('private artifact browser test requires a private build');
+
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const appBaseUrl = new URL(testInfo.project.use.baseURL as string);
+  const appPort = Number(appBaseUrl.port);
+  const appOrigin = `https://${APP_HOST}`;
+  const websocketEndpoint = `wss://${DEFAULT_DISCOVERY_HOST}/apiws`;
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const discovery = {
+    version: 1,
+    mtproto: {
+      endpoint: `${DEFAULT_DISCOVERY_HOST}:443`,
+      dc_id: 2,
+      rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
+    },
+    websocket: {endpoint: websocketEndpoint}
+  };
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort,
+    appProxyHost: 'localhost',
+    appProxyHosts: [APP_HOST],
+    cspForAppResponse: (url) => url.pathname === '/',
+    directoryPrefix: 'teagram-private-artifact-v1-invite-',
+    hostnames: [APP_HOST, DEFAULT_DISCOVERY_HOST],
+    onDiscovery: (host, url, response) => {
+      if(host !== DEFAULT_DISCOVERY_HOST) return false;
+      response.writeHead(200, {
+        'access-control-allow-origin': '*',
+        'content-type': 'application/json'
+      });
+      response.end(JSON.stringify(discovery));
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      const host = request.headers.host?.replace(/:\d+$/, '');
+      if((host !== DEFAULT_DISCOVERY_HOST || request.url !== '/apiws') &&
+        (host !== APP_HOST || request.url !== '/')) {
+        socket.destroy();
+        return;
+      }
+      webSocketServer.handleUpgrade(request, socket, head, (client) => {
+        client.on('error', () => {});
+      });
+    }
+  });
+
+  const context = await browser.newContext({ignoreHTTPSErrors: true});
+  const page = await context.newPage();
+  try {
+    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+      registrationMode: 'invite',
+      appConfigDelayMs: 57,
+      allowedRequestOrigins: [appOrigin, `https://${DEFAULT_DISCOVERY_HOST}`],
+      allowedWebSocketEndpoints: [websocketEndpoint, `wss://${APP_HOST}/`]
+    });
+    await context.route('**/teagram-config.json', (route) => route.fulfill({
+      status: 404,
+      contentType: 'text/plain',
+      body: 'not configured'
+    }));
+
+    const cardResponses: Array<{fromServiceWorker: boolean}> = [];
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if(url.origin === appOrigin && response.request().resourceType() === 'script') {
+        if(/\/PrivateSignInCard-[^/]+\.js$/.test(url.pathname)) {
+          cardResponses.push({fromServiceWorker: response.fromServiceWorker()});
+        }
+      }
+    });
+
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    const serverAddress = page.getByRole('textbox', {name: 'Server address'});
+    await serverAddress.waitFor({state: 'visible', timeout: 60_000});
+    const currentChoice = await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'));
+    if(currentChoice !== APP_HOST) {
+      await serverAddress.fill(APP_HOST);
+      await page.getByRole('button', {name: 'Create account', exact: true}).click();
+      const confirmServer = page.getByRole('button', {name: 'Confirm', exact: true});
+      await confirmServer.waitFor({state: 'visible', timeout: 60_000});
+      await Promise.all([
+        page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 60_000}),
+        confirmServer.click()
+      ]);
+      await page.waitForFunction((host) => localStorage.getItem('teagram.server-choice.v1') === host, APP_HOST, {timeout: 60_000});
+    }
+    await expect.poll(() => page.evaluate(() => {
+      const controller = navigator.serviceWorker?.controller;
+      return !!controller && new URL(controller.scriptURL).searchParams.get('__tg_server') === 'default';
+    }).catch(() => false), {timeout: 60_000}).toBe(true);
+    await page.goto('about:blank');
+    await context.addInitScript(() => {
+      const container = navigator.serviceWorker;
+      const controllerGetter = Object.getOwnPropertyDescriptor(ServiceWorkerContainer.prototype, 'controller')?.get;
+      const navigationCountKey = '__invite-test-document-count';
+      const documentCount = Number(sessionStorage.getItem(navigationCountKey) || 0) + 1;
+      sessionStorage.setItem(navigationCountKey, String(documentCount));
+      // Keep the real worker serving cached chunks while exercising the app's no-controller recovery branch.
+      Object.defineProperty(container, 'controller', {configurable: true, get: () => null});
+      (window as any).__inviteDocumentStart = {
+        fragmentPresent: !!location.hash,
+        serviceWorkerController: !!container.controller,
+        activeWorkerControlsClient: !!controllerGetter?.call(container),
+        documentCount
+      };
+      if(documentCount === 1) {
+        sessionStorage.setItem('__invite-test-first-document', JSON.stringify((window as any).__inviteDocumentStart));
+      }
+      (window as any).__inviteNativeServiceWorkerController = () => controllerGetter?.call(container) || null;
+    });
+    cardResponses.length = 0;
+    await page.goto(`${appOrigin}/${fragment}`, {waitUntil: 'domcontentloaded'});
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('__invite-test-first-document') || 'null'))).toMatchObject({
+      fragmentPresent: true,
+      serviceWorkerController: false,
+      activeWorkerControlsClient: true,
+      documentCount: 1
+    });
+
+    const auth = page.locator('#auth-pages');
+    const inviteField = auth.locator('input[aria-label="Invite link or code"]');
+    const signInHeading = page.getByText('Sign in with your username', {exact: true});
+    const startState = await Promise.race([
+      inviteField.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signup'),
+      signInHeading.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signin')
+    ]).catch(() => 'timeout');
+    expect(startState).not.toBe('timeout');
+
+    const openInviteSignUp = async() => {
+      const createAccount = auth.getByRole('button', {name: 'Create account', exact: true});
+      await expect(createAccount).toBeVisible();
+      await page.waitForTimeout(1_000);
+      if(await inviteField.isVisible().catch(() => false)) {
+        const actualSecret = await inviteField.inputValue({timeout: 5_000});
+        expect(actualSecret).toBe(inviteSecret);
+        return;
+      }
+      await createAccount.click({timeout: 5_000});
+      await expect(inviteField).toBeVisible({timeout: 10_000});
+      const actualSecret = await inviteField.inputValue({timeout: 5_000});
+      expect(actualSecret).toBe(inviteSecret);
+    };
+    if(startState === 'signup') {
+      await expect(inviteField).toHaveValue(inviteSecret);
+    } else {
+      await openInviteSignUp();
+    }
+
+    await page.waitForTimeout(5_500);
+    await expect(inviteField).toHaveValue(inviteSecret);
+    expect(await page.evaluate(() => sessionStorage.getItem('__invite-test-document-count'))).toBe('1');
+    expect(await page.evaluate(() => Boolean((window as any).__inviteNativeServiceWorkerController?.()))).toBe(true);
+
+    await expect.poll(() => page.evaluate(() => {
+      const calls = (window as any).__registrationCalls as Array<{method: string, params?: Record<string, unknown>}> | undefined;
+      return calls?.some((call) => call.method === 'help.getAppConfig' && call.params?.registration_mode === 'invite') || false;
+    })).toBe(true);
+
+    await auth.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await expect(signInHeading).toBeVisible();
+    await openInviteSignUp();
+
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(await page.evaluate(() => (window as any).__registrationCalls.some((call: {method: string}) => call.method === 'help.getAppConfig'))).toBe(true);
+    const storedValues = await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
+      Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
+    ).join('\n'));
+    expect(storedValues).not.toContain(inviteSecret);
+    expect(cardResponses.some((response) => response.fromServiceWorker)).toBe(true);
   } finally {
     await context.close();
     await edgeProxy.close();

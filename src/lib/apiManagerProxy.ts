@@ -1002,6 +1002,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
       const swfix = +url.searchParams.get(FIX_KEY) || 0;
       const serverId = getActiveServerId();
       let activeController = navigator.serviceWorker.controller;
+      if(!activeController && registration.active && this.isServiceWorkerForServer(registration.active, serverId)) {
+        activeController = registration.active;
+      }
       if(registration.active && (!activeController || !this.isServiceWorkerForServer(activeController, serverId))) {
         activeController = await this.waitForServiceWorkerController(serverId);
       }
