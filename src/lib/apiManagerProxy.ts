@@ -983,6 +983,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
     //   return;
     // }
 
+    this.rejectServiceWorkerAttachment();
+    const pendingV1Invite = (window as any).__teagramPrivateUsernameInvitePending;
     navigator.serviceWorker.register(
       // * doesn't work
       // new URL('../../../sw.ts', import.meta.url),
@@ -1001,12 +1003,15 @@ class ApiManagerProxy extends MTProtoMessagePort {
       const FIX_KEY = 'swfix';
       const swfix = +url.searchParams.get(FIX_KEY) || 0;
       const serverId = getActiveServerId();
-      let activeController = navigator.serviceWorker.controller || registration.active;
-      if(registration.active && !this.isServiceWorkerForServer(activeController!, serverId)) {
+      let activeController = navigator.serviceWorker.controller;
+      if(registration.active && (!activeController || !this.isServiceWorkerForServer(activeController, serverId))) {
         activeController = await this.waitForServiceWorkerController(serverId);
       }
 
       if(registration.active && !activeController) {
+        this.log.warn('service worker is active but this page is not controlled');
+        if(pendingV1Invite) return;
+
         if(swfix >= 3) {
           throw new Error('no controller');
         }
@@ -1028,10 +1033,12 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.log('SW statechange', e);
       });
 
-      const controller = navigator.serviceWorker.controller || registration.installing || registration.waiting || registration.active;
-      void this.attachServiceWorker(controller).then((attached) => {
-        if(attached && import.meta.env.VITE_MTPROTO_SW) this.onWorkerFirstMessage(controller);
-      });
+      const controller = navigator.serviceWorker.controller;
+      if(controller) {
+        void this.attachServiceWorker(controller).then((attached) => {
+          if(attached && import.meta.env.VITE_MTPROTO_SW) this.onWorkerFirstMessage(controller);
+        });
+      }
     }).catch((err) => {
       this.log.error('SW registration failed!', err);
 

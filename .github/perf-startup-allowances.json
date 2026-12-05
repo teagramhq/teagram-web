@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 4,
-    "reason": "Using the active service worker during invite startup adds 4 B to the chat-list bundle and avoids reloading after clearing the v1 fragment; sized to measured need for MAIN-4890",
+    "bytes": 142,
+    "reason": "Keep streaming disabled until the page has a controlling service worker and preserve a pending v1 invite on uncontrolled startup; the chat-list bundle grows 142 B versus 504f22f",
     "issue": "MAIN-4890"
   }
 ]

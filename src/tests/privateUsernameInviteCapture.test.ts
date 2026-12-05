@@ -84,8 +84,10 @@ test('captures a v1 invite before starting the app bootstrap', async() => {
 
   const {takePrivateUsernameV1InviteFragment} = await import('@/pages/privateUsernameInvite');
 
+  expect((window as any).__teagramPrivateUsernameInvitePending).toBe(true);
   expect(takePrivateUsernameV1InviteFragment()).toBe(fragment);
   expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
 
   vi.doUnmock('@/bootstrap');
 });

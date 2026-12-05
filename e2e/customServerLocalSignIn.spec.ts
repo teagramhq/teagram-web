@@ -1452,13 +1452,12 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     }).catch(() => false), {timeout: 60_000}).toBe(true);
     await page.goto('about:blank');
     await context.addInitScript(() => {
+      if(new URL(location.href).searchParams.has('__invite-test-real-controller')) return;
       const container = navigator.serviceWorker;
       const controllerGetter = Object.getOwnPropertyDescriptor(ServiceWorkerContainer.prototype, 'controller')?.get;
       const navigationCountKey = '__invite-test-document-count';
       const documentCount = Number(sessionStorage.getItem(navigationCountKey) || 0) + 1;
       sessionStorage.setItem(navigationCountKey, String(documentCount));
-      // Keep the real worker serving cached chunks while exercising the app's no-controller recovery branch.
-      Object.defineProperty(container, 'controller', {configurable: true, get: () => null});
       (window as any).__inviteDocumentStart = {
         fragmentPresent: !!location.hash,
         serviceWorkerController: !!container.controller,
@@ -1474,7 +1473,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     await page.goto(`${appOrigin}/${fragment}`, {waitUntil: 'domcontentloaded'});
     expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('__invite-test-first-document') || 'null'))).toMatchObject({
       fragmentPresent: true,
-      serviceWorkerController: false,
+      serviceWorkerController: true,
       activeWorkerControlsClient: true,
       documentCount: 1
     });
@@ -1485,8 +1484,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     const startState = await Promise.race([
       inviteField.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signup'),
       signInHeading.waitFor({state: 'visible', timeout: 60_000}).then(() => 'signin')
-    ]).catch(() => 'timeout');
-    expect(startState).not.toBe('timeout');
+    ]);
 
     const openInviteSignUp = async() => {
       const createAccount = auth.getByRole('button', {name: 'Create account', exact: true});
@@ -1508,7 +1506,6 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await openInviteSignUp();
     }
 
-    await page.waitForTimeout(5_500);
     await expect(inviteField).toHaveValue(inviteSecret);
     expect(await page.evaluate(() => sessionStorage.getItem('__invite-test-document-count'))).toBe('1');
     expect(await page.evaluate(() => Boolean((window as any).__inviteNativeServiceWorkerController?.()))).toBe(true);
@@ -1524,11 +1521,133 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
 
     expect(await page.evaluate(() => location.hash)).toBe('');
     expect(await page.evaluate(() => (window as any).__registrationCalls.some((call: {method: string}) => call.method === 'help.getAppConfig'))).toBe(true);
-    const storedValues = await page.evaluate(() => [localStorage, sessionStorage].map((storage) =>
-      Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || '')).join('\n')
-    ).join('\n'));
+    const storedValues = await page.evaluate(async() => {
+      const values: unknown[] = [localStorage, sessionStorage].flatMap((storage) =>
+        Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || ''))
+      );
+      const databases = await indexedDB.databases();
+      for(const database of databases) {
+        if(!database.name) continue;
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open(database.name!);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          const stores = Array.from(db.objectStoreNames);
+          for(const store of stores) {
+            const records = await new Promise<unknown[]>((resolve, reject) => {
+              const request = db.transaction(store, 'readonly').objectStore(store).getAll();
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            values.push(...records);
+          }
+        } finally {
+          db.close();
+        }
+      }
+      return values.map((value) => typeof value === 'string' ? value : JSON.stringify(value) || '').join('\n');
+    });
     expect(storedValues).not.toContain(inviteSecret);
-    expect(cardResponses.some((response) => response.fromServiceWorker)).toBe(true);
+    expect(storedValues).not.toContain(fragment.slice(1));
+    await expect.poll(() => cardResponses.some((response) => response.fromServiceWorker)).toBe(true);
+
+    const uncontrolledPage = await context.newPage();
+    const cdpSession = await context.newCDPSession(uncontrolledPage);
+    try {
+      await cdpSession.send('Network.enable');
+      await cdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await uncontrolledPage.goto(`${appOrigin}/?__invite-test-real-controller=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+      const workerState = await uncontrolledPage.evaluate(async() => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        return {
+          controlled: !!navigator.serviceWorker.controller,
+          activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
+        };
+      });
+      expect(workerState).toEqual({controlled: false, activeServerId: 'default'});
+
+      const inviteReloadObservationWindowMs = 6_000;
+      const reloadReason = new Promise<string | undefined>((resolve) => {
+        let timer: ReturnType<typeof setTimeout>;
+        const onReload = () => {
+          clearTimeout(timer);
+          resolve(new URL(uncontrolledPage.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
+        };
+        timer = setTimeout(() => {
+          uncontrolledPage.off('domcontentloaded', onReload);
+          resolve(undefined);
+        }, inviteReloadObservationWindowMs);
+        uncontrolledPage.once('domcontentloaded', onReload);
+      });
+      expect(await reloadReason).toBeUndefined();
+      await expect(uncontrolledPage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
+    } finally {
+      await cdpSession.detach();
+      await uncontrolledPage.close();
+    }
+
+    const hardReloadPage = await context.newPage();
+    const hardReloadCdpSession = await context.newCDPSession(hardReloadPage);
+    try {
+      await hardReloadPage.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(hardReloadPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect.poll(() => hardReloadPage.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+      await hardReloadCdpSession.send('Network.enable');
+      await hardReloadCdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await hardReloadPage.reload({waitUntil: 'domcontentloaded'});
+
+      const noControllerState = await hardReloadPage.evaluate(async() => {
+        const registration = await navigator.serviceWorker.getRegistration();
+        return {
+          controlled: !!navigator.serviceWorker.controller,
+          activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
+        };
+      });
+      expect(noControllerState).toEqual({controlled: false, activeServerId: 'default'});
+
+      const recoveryReloadWindowMs = 6_000;
+      const recoveryReload = new Promise<string | undefined>((resolve) => {
+        let timer: ReturnType<typeof setTimeout>;
+        const onReload = () => {
+          clearTimeout(timer);
+          resolve(new URL(hardReloadPage.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
+        };
+        timer = setTimeout(() => {
+          hardReloadPage.off('domcontentloaded', onReload);
+          resolve(undefined);
+        }, recoveryReloadWindowMs);
+        hardReloadPage.once('domcontentloaded', onReload);
+      });
+
+      await hardReloadPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
+      const videoDetails = await hardReloadPage.evaluate(async(doc) => {
+        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+        return {
+          supportsStreaming: saved.supportsStreaming,
+          url: (window as any).apiManagerProxy.getCacheContext(saved).url ||
+            `${saved.supportsStreaming ? 'stream' : 'document'}/__invite-hard-reload-stream-probe`
+        };
+      }, streamingDocument('invite-hard-reload-stream-probe'));
+      const expectedVideoPath = new URL(videoDetails.url, appOrigin + '/').pathname;
+      const videoRequest = hardReloadPage.waitForRequest((request) => new URL(request.url()).pathname === expectedVideoPath, {timeout: 4_000});
+      await hardReloadPage.evaluate((url) => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.src = url;
+        document.body.append(video);
+        video.load();
+      }, videoDetails.url);
+      const requestedVideo = await videoRequest;
+      expect(new URL(requestedVideo.url()).pathname).not.toMatch(/^\/stream\//);
+      expect(videoDetails.supportsStreaming).toBe(false);
+      expect(await recoveryReload).toBe('service-worker recovery');
+    } finally {
+      await hardReloadCdpSession.detach();
+      await hardReloadPage.close();
+    }
   } finally {
     await context.close();
     await edgeProxy.close();
