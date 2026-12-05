@@ -80,7 +80,7 @@ test('keeps a captured invite in module memory without exposing it on window', a
 
 test('keeps the confirmed server profile bound to its account slot across reloads', async() => {
   window.history.replaceState(window.history.state, '', '/?account=2');
-  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
   const profile = {
     host: 'chat.example',
     id: `custom-${'a'.repeat(64)}`,
@@ -242,7 +242,7 @@ test('waits for the custom profile to be ready before requesting a cross-server 
     capturePrivateUsernameInviteAccountHandoff: captureHandoff
   }));
 
-  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
 
   expect(captureHandoff).not.toHaveBeenCalled();
   expect(window.name).toMatch(/^teagram-v1-invite:/);
@@ -260,7 +260,7 @@ test('logs a failure to load the invite handoff when startup begins', async() =>
   vi.doMock('@helpers/privateUsernameInviteHandoff', () => { throw handoffError; });
 
   try {
-    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
 
     await expect(capture.startPrivateUsernameInviteHandoff()).resolves.toBe(false);
     expect(loggerMocks.error).toHaveBeenCalledOnce();
@@ -280,12 +280,27 @@ test('logs a failure to reject a pending invite handoff', async() => {
   }));
 
   try {
-    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
 
     await expect(capture.rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch')).resolves.toBe(false);
     expect(loggerMocks.error).toHaveBeenCalledWith('could not reject pending private username invite handoff', handoffError);
   } finally {
     vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+  }
+});
+
+test('does not load account handoff code during ordinary startup', async() => {
+  window.history.replaceState(window.history.state, '', '/');
+  window.name = '';
+  vi.doMock('@/helpers/privateUsernameInviteAccountHandoff', () => {
+    throw new Error('account handoff chunk should stay unloaded');
+  });
+
+  try {
+    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    await expect(capture.privateInviteHandoff).resolves.toBe(false);
+  } finally {
+    vi.doUnmock('@/helpers/privateUsernameInviteAccountHandoff');
   }
 });
 

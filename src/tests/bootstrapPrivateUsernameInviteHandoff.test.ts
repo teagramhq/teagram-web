@@ -117,7 +117,7 @@ describe('bootstrap private username invite account handoff', () => {
       id: profileId,
       pin: profilePin
     }));
-    const captureBootstrap = await import('@helpers/capturePrivateUsernameInvite');
+    const captureBootstrap = await import('@helpers/privateUsernameInviteAccountHandoff');
     expect(captureBootstrap.hasPrivateUsernameInviteAccountHandoff()).toBe(true);
     expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext()).toEqual({
       host: 'chat.example',
@@ -273,17 +273,16 @@ describe('bootstrap private username invite account handoff', () => {
   });
 
   it('rejects a deferred invite when a configured server no longer matches its pin', async() => {
-    vi.doMock('@helpers/capturePrivateUsernameInvite', () => ({
-      getCapturedPrivateUsernameInvite: (): undefined => undefined,
-      hasDeferredPrivateUsernameInviteAccountHandoff: () => true,
-      hasPrivateUsernameInviteAccountHandoff: () => false,
-      readPrivateUsernameInviteAccountProfileContext: (): undefined => undefined,
-      rejectPendingPrivateUsernameInviteHandoff: handoffMocks.reject,
-      storePrivateUsernameInviteAccountProfileContext: vi.fn(),
-      startPrivateUsernameInviteHandoff: vi.fn(),
-      takePrivateUsernameInviteAccountProfileContext: (): undefined => undefined
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)};
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: `custom-${'a'.repeat(64)}`,
+      pin: profilePin
     }));
-    handoffMocks.fetchConfig.mockResolvedValue({server: 'chat.example', autoGuest: false} as never);
     handoffMocks.resolveProfile.mockResolvedValue({
       id: `custom-${'a'.repeat(64)}`,
       pinState: 'mismatch',
@@ -296,10 +295,11 @@ describe('bootstrap private username invite account handoff', () => {
       const {startBootstrap} = await import('@/bootstrap');
       await startBootstrap();
 
-      expect(handoffMocks.reject).toHaveBeenCalledWith('server-identity-mismatch');
+      expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-mismatch');
       expect(handoffMocks.capture).not.toHaveBeenCalled();
     } finally {
-      vi.doUnmock('@helpers/capturePrivateUsernameInvite');
+      window.name = '';
+      history.replaceState(history.state, '', '/');
     }
   });
 

@@ -37,18 +37,8 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getReservedInviteAccountProfileRejection} from '@lib/reservedInviteAccountProfile';
-import {
-  getCapturedPrivateUsernameInvite,
-  hasPrivateUsernameInviteAccountHandoff,
-  hasDeferredPrivateUsernameInviteAccountHandoff,
-  readPrivateUsernameInviteAccountProfileContext,
-  rejectPendingPrivateUsernameInviteHandoff,
-  startPrivateUsernameInviteHandoff,
-  storePrivateUsernameInviteAccountProfileContext,
-  takePrivateUsernameInviteAccountProfileContext
-} from '@helpers/capturePrivateUsernameInvite';
-import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -59,6 +49,28 @@ let keepDefaultInviteInDocument = false;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
+
+function hasPrivateUsernameInviteAccountHandoff() {
+  return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) && new URLSearchParams(location.search).has('account');
+}
+
+function hasDeferredPrivateUsernameInviteAccountHandoff() {
+  const params = new URLSearchParams(location.search);
+  return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) &&
+    params.get('__tg_cross_server_profile') !== '1' && params.has('account');
+}
+
+async function startPrivateUsernameInviteHandoff() {
+  const {startPrivateUsernameInviteHandoff: start} = await import('@helpers/privateUsernameInviteAccountHandoff');
+  return start();
+}
+
+async function rejectPendingPrivateUsernameInviteHandoff(
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
+) {
+  const {rejectPendingPrivateUsernameInviteHandoff: reject} = await import('@helpers/privateUsernameInviteAccountHandoff');
+  return reject(reason);
+}
 
 type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void};
 let crossServerRouter: CrossServerRouter | undefined;
@@ -819,7 +831,8 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
 async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
   setServerSelectionPolicy();
   const startAccountTab = async() => {
-    if(persistProfileForAccountTab) storePrivateUsernameInviteAccountProfileContext(profile);
+    const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
+    if(persistProfileForAccountTab) accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
     await startPrivateUsernameInviteHandoff();
     await import('./index');
   };
@@ -837,6 +850,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     }
   };
 
+  const {getReservedInviteAccountProfileRejection} = await import('@helpers/privateUsernameInviteAccountHandoff');
   const profileRejection = getReservedInviteAccountProfileRejection(profile, buildTarget, pageHost);
   if(profileRejection) {
     await reject(profileRejection.reason, profileRejection.message);
@@ -1081,6 +1095,7 @@ export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boo
 
 async function boot() {
   if(hasPrivateUsernameInviteAccountHandoff()) {
+    const {takePrivateUsernameInviteAccountProfileContext} = await import('@helpers/privateUsernameInviteAccountHandoff');
     const profile = takePrivateUsernameInviteAccountProfileContext();
     if(!profile) {
       await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
@@ -1092,7 +1107,8 @@ async function boot() {
     return;
   }
 
-  const accountProfile = readPrivateUsernameInviteAccountProfileContext();
+  const accountProfile = new URLSearchParams(location.search).has('account') ?
+    (await import('@helpers/privateUsernameInviteAccountHandoff')).readPrivateUsernameInviteAccountProfileContext() : undefined;
   if(accountProfile) {
     await bootReservedInviteAccountProfile(accountProfile);
     return;
