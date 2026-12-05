@@ -1332,7 +1332,7 @@ async function jumpToFixtureDate(
     return true;
   }, {month: expectedMonth, day: targetDate.getDate()});
   expect(selected).toBe(true);
-  await page.getByRole('button', {name: 'Jump to Date'}).click();
+  await page.locator('.popup-date-picker').getByRole('button', {name: 'Jump to Date'}).click();
   await page.waitForFunction((oldMids) => {
     const old = new Set(oldMids);
     return [...document.querySelectorAll<HTMLElement>('.bubbles .bubble[data-mid]')].some((bubble) => !old.has(Number(bubble.dataset.mid)));

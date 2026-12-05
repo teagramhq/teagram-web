@@ -496,6 +496,13 @@ test('base and head both require date-jump and 2,000-message scroll-back samples
   assert.match(performanceScale, /for\(let round = 0; round < PERFORMANCE_REPEATS; \+\+round\)/);
 });
 
+test('date jump submits from the date picker instead of the duplicate chat-toolbar control', () => {
+  const dateJump = performanceScale.match(/async function jumpToFixtureDate\([\s\S]*?(?=\nasync function openContacts)/)?.[0];
+
+  assert.ok(dateJump, 'the fixture date-jump helper must be present');
+  assert.match(dateJump, /page\.locator\('\.popup-date-picker'\)\.getByRole\('button', \{name: 'Jump to Date'\}\)\.click\(\)/);
+});
+
 test('full trace diagnostics use one paired pass while walk gates keep nine measured samples', () => {
   assert.match(performanceScale, /const TRACE_DIAGNOSTIC_REPEATS = 1/);
   assert.match(performanceScale, /for\(let repeat = 0; repeat < TRACE_DIAGNOSTIC_REPEATS; \+\+repeat\)/);

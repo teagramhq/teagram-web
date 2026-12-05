@@ -7231,7 +7231,7 @@ async function main(dependencies = {}) {
     currentStage = 'alice_new_group_menu';
     await alice.page.locator('#new-menu').click();
     await captureState(alice.page, runtime.screenshotDirectory, 'alice-new-group-menu', capturedScreenshots);
-    await alice.page.getByRole('menuitem', {name: 'New Group'}).click();
+    await alice.page.getByRole('menuitem', {name: 'New Group', exact: true}).click();
     const memberSelector = '.add-members-container';
     await alice.page.locator(memberSelector).waitFor({state: 'visible', timeout: 15_000}).catch(() => failStage('alice_add_members_screen'));
     const selectedBobPeerId = await selectUniquePeer(
