@@ -158,7 +158,7 @@ async function switchTheme(page: import('@playwright/test').Page, theme: 'day' |
 
 async function openInviteSettings(page: import('@playwright/test').Page) {
   await page.locator('.sidebar-tools-button').click();
-  await page.getByText('Settings', {exact: true}).last().click();
+  await page.getByRole('menuitem', {name: 'Settings', exact: true}).click();
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();
   await expect(inviteRow).toBeVisible();
   await inviteRow.click({force: true});
@@ -353,7 +353,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
 
   await page.locator('.sidebar-tools-button').click();
-  const settingsMenuItem = page.getByText('Settings', {exact: true}).last();
+  const settingsMenuItem = page.getByRole('menuitem', {name: 'Settings', exact: true});
   await expect(settingsMenuItem).toBeVisible();
   await settingsMenuItem.click();
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();
@@ -1079,7 +1079,7 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   const creatingButton = page.getByRole('button', {name: 'Creating link…'});
   await expect(creatingButton).toBeDisabled();
   await captureInviteState(page, testInfo, 'invite-friends-creating');
-  const copyButton = page.getByRole('button', {name: 'Copy link'});
+  const copyButton = page.getByRole('button', {name: 'Copy link', exact: true});
   const createdPopup = page.locator('.popup').filter({has: copyButton});
   const closeConfirmation = page.locator('.popup-confirmation');
   await expect(copyButton).toBeVisible({timeout: 10_000});
@@ -1109,7 +1109,7 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   await page.setViewportSize({width: 360, height: 738});
   const pendingRow = page.getByRole('button', {name: /Not used yet/}).first();
   await pendingRow.click({button: 'right'});
-  const revokeMenuItem = page.getByText('Revoke link', {exact: true}).last();
+  const revokeMenuItem = page.getByRole('menuitem', {name: 'Revoke link', exact: true});
   await expect(revokeMenuItem).toBeVisible();
   await captureInviteState(page, testInfo, 'invite-friends-row-menu');
   await revokeMenuItem.click();
@@ -1136,8 +1136,8 @@ test('invite settings handles loading, quota, keyboard revoke, and failures', as
   });
   await pendingRow.focus();
   await page.keyboard.press('Enter');
-  await page.getByText('Revoke link', {exact: true}).last().click();
-  await page.getByRole('button', {name: 'Revoke link'}).last().click();
+  await page.getByRole('menuitem', {name: 'Revoke link', exact: true}).click();
+  await page.getByRole('button', {name: 'Revoke link', exact: true}).last().click();
   try {
     await expect(page.getByText('Couldn\'t revoke the link. Check your connection and try again.', {exact: true})).toBeVisible();
   } catch(error) {
@@ -1294,6 +1294,6 @@ test('settings hides invite management when the server has not enabled invites',
   await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
 
   await page.locator('.sidebar-tools-button').click();
-  await page.getByText('Settings', {exact: true}).last().click();
+  await page.getByRole('menuitem', {name: 'Settings', exact: true}).click();
   await expect(page.getByText('Invite friends', {exact: true})).toHaveCount(0);
 });

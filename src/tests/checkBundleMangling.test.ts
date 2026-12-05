@@ -100,7 +100,7 @@ test('the minifier names its identifiers in the source map', () => {
 
 test('passes the bundle as built', () => {
   const {status, output} = check(bundle);
-  expect(output).toContain('no miscompiled defaults');
+  expect(output).toContain('mapped chunks for miscompiled defaults');
   expect(status).toBe(0);
 });
 

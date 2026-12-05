@@ -47,7 +47,7 @@ vi.mock('@lib/rootScope', () => ({
   default: {addEventListener: vi.fn(), managers: {}}
 }));
 vi.mock('@lib/appImManager', () => ({default: {}}));
-vi.mock('@environment/userAgent', () => ({IS_MOBILE: false, IS_SAFARI: false}));
+vi.mock('@environment/userAgent', () => ({IS_MOBILE: false, IS_SAFARI: false, IS_FIREFOX: false}));
 vi.mock('@lib/apiManagerProxy', () => ({
   default: {
     getReaction: mocks.getReaction,
@@ -66,7 +66,10 @@ vi.mock('@lib/appDownloadManager', () => ({default: {downloadMediaURL: vi.fn()}}
 vi.mock('@lib/customEmoji/element', () => ({default: {create: vi.fn()}}));
 vi.mock('@lib/richTextProcessor/wrapEmojiText', () => ({default: (text: string) => text}));
 vi.mock('@lib/richTextProcessor/fixEmoji', () => ({default: (text: string) => text, cleanEmoji: (text: string) => text}));
-vi.mock('@lib/langPack', () => ({i18n: () => document.createElement('span')}));
+vi.mock('@lib/langPack', () => ({
+  default: {format: (key: string) => key},
+  i18n: () => document.createElement('span')
+}));
 vi.mock('@helpers/dom/anchorCallback', () => ({default: vi.fn()}));
 vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
 vi.mock('@helpers/middleware', () => ({getMiddleware: vi.fn()}));

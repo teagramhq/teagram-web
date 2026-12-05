@@ -259,7 +259,7 @@ function DeviceFrame(props: {
 
   return (
     <div class={classNames('device-frame', props.feature.videoPosition !== 'top' && 'bottom')}>
-      <img class="device-frame-image" src="assets/img/android-device.svg" alt="" />
+      <img class="device-frame-image" src="/assets/img/android-device.svg" alt="" />
       <div class="device-frame-poster" ref={poster} />
       <Show when={!loaded()}>
         <div class="shimmer" />

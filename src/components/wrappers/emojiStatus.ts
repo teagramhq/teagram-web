@@ -53,13 +53,12 @@ export default async function wrapEmojiStatus({
     });
 
     if(sticker?.render) {
-      loadPromises.push(sticker.render);
+      loadPromises.push(sticker.render.catch(ignoreCancelled));
     }
 
     // * wrapSticker starts the load itself and only offers it through `render`. With no
     // * lazyLoadQueue to own it - a queue ignores a cancelled load for us - nothing else here
     // * holds that promise, so a middleware dying mid-load would leave it unhandled.
-    sticker?.render?.catch(ignoreCancelled);
 
     const loaded = Promise.all(loadPromises);
     if(!middleware()) {

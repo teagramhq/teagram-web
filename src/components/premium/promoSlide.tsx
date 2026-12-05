@@ -152,7 +152,7 @@ function HeaderImage(props: {data: PremiumPromoData}) {
   if(!emojiStatusId) {
     return (
       <div class="popup-premium-header-image-container">
-        <img class="popup-premium-header-image" src={`${maybe2x('assets/img/premium-star')}.png`} alt="" />
+        <img class="popup-premium-header-image" src={`${maybe2x('/assets/img/premium-star')}.png`} alt="" />
       </div>
     );
   }

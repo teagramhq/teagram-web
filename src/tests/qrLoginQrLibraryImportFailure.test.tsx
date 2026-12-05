@@ -22,6 +22,7 @@ vi.mock('@/pages/authFlow', () => ({
   })
 }));
 vi.mock('@config/mtprotoTarget', () => ({isPrivateMtprotoTarget: () => false}));
+vi.mock('@lib/apiManagerProxy', () => ({default: new Proxy({}, {get: () => vi.fn()})}));
 vi.mock('@lib/accounts/accountController', () => ({default: {getUserIds: mocks.getUserIds}}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => 1}));
 vi.mock('@lib/rootScope', () => ({default: {
@@ -55,7 +56,7 @@ vi.mock('@helpers/bytes/bytesToBase64', () => ({default: vi.fn()}));
 vi.mock('@helpers/fixBase64String', () => ({default: vi.fn()}));
 vi.mock('@helpers/qrCode/paintQrCode', () => ({paintQrCode: vi.fn()}));
 vi.mock('@helpers/schedulers/pause', () => ({default: vi.fn()}));
-vi.mock('@config/app', () => ({default: {id: 1, hash: 'test'}}));
+vi.mock('@config/app', () => ({default: {id: 1, hash: 'test', domains: []}}));
 vi.mock('@/pages/AuthCard', () => ({default: (props: any) => <div>{props.header}{props.children}</div>}));
 vi.mock('@/pages/authFlow.module.scss', () => ({default: {
   pageSignQR: 'page-sign-qr', qrDescription: 'qr-description', qrDescriptionItem: 'qr-description-item',

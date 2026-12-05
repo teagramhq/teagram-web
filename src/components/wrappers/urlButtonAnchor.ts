@@ -1,4 +1,5 @@
 import htmlToDocumentFragment from '@helpers/dom/htmlToDocumentFragment';
+import setAnchorClickHandler from '@helpers/dom/setAnchorClickHandler';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
 
 /** Marks the link a link button is: a bubble underlines its links, a button is not underlined. */
@@ -32,5 +33,7 @@ export function copyUrlButtonAnchor(anchor: HTMLAnchorElement, element: HTMLElem
     if(!names.includes(name)) element.removeAttribute(name);
   });
   names.forEach((name) => element.setAttribute(name, anchor.getAttribute(name)));
+  element.onclick = null;
+  setAnchorClickHandler(element, anchor.dataset.clickHandler);
   copiedAttributes.set(element, names);
 }

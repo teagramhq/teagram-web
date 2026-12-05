@@ -177,15 +177,12 @@ export const SimpleConfirmationPopup = {
       const popup = bodyElement.closest<HTMLElement>('.popup');
       if(!popup) return;
       const descriptionElement = popup.querySelector<HTMLElement>('.popup-description');
-      popup.setAttribute('role', 'dialog');
-      popup.setAttribute('aria-modal', 'true');
       popup.tabIndex = -1;
       if(termsDialog) descriptionElement?.classList.add('terms-content');
       descriptionElement && (descriptionElement.tabIndex = 0);
       const title = popup.querySelector<HTMLElement>('.popup-title');
       if(title) {
         title.id = `simple-confirmation-title-${++serverConfirmationId}`;
-        popup.setAttribute('aria-labelledby', title.id);
       }
 
       const keepFocusInside = (event: FocusEvent) => {

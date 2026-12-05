@@ -26,7 +26,7 @@ beforeEach(() => {
 
 function wrapHiddenLink(url: string, text = 'such') {
   const entities: MessageEntity[] = [{_: 'messageEntityTextUrl', offset: 0, length: text.length, url}];
-  return wrapRichText(text, {entities}).querySelector('a.anchor-url');
+  return wrapRichText(text, {entities}).querySelector<HTMLAnchorElement>('a.anchor-url')!;
 }
 
 describe('isWhitelistedUrl', () => {
@@ -70,18 +70,20 @@ describe('a hidden link', () => {
     'https://core.telegram.org/api',
     'https://telegram.org@evil.com/blog'
   ])('to %s still asks', (url) => {
-    expect(wrapHiddenLink(url).getAttribute('onclick')).toBe('showMaskedAlert(this)');
+    const anchor = wrapHiddenLink(url);
+    expect(anchor.dataset.clickHandler).toBe('showMaskedAlert');
+    expect(anchor.onclick).toBeTypeOf('function');
   });
 
   test('asks while the app config has not come yet', () => {
     setAppStateSilent('appConfig', undefined);
-    expect(wrapHiddenLink('https://telegram.org/blog').getAttribute('onclick')).toBe('showMaskedAlert(this)');
+    expect(wrapHiddenLink('https://telegram.org/blog').dataset.clickHandler).toBe('showMaskedAlert');
   });
 
   // `autologin_domains` names where the click signs the user in, not hosts that may hide behind text
   test('to an autologin host that is not whitelisted still asks', () => {
     setAppStateSilent('appConfig', {whitelisted_domains: WHITELISTED_DOMAINS, autologin_domains: ['instantview.telegram.org']});
-    expect(wrapHiddenLink('https://instantview.telegram.org/').getAttribute('onclick')).toBe('showMaskedAlert(this)');
+    expect(wrapHiddenLink('https://instantview.telegram.org/').dataset.clickHandler).toBe('showMaskedAlert');
   });
 });
 

@@ -146,8 +146,8 @@ describe('Tiptap chat input editor: CustomEmoji', () => {
     const tiptap = (editor as TiptapEditorInternals).editor;
     const customEmoji = editor.input.querySelector<HTMLElement>('[data-doc-id="123456789"]');
     vi.spyOn(tiptap.view, 'posAtCoords')
-    .mockReturnValue({inside: -1, pos: 4})
-    .mockReturnValueOnce({inside: 2, pos: 2});
+    .mockReturnValue({affinity: 0, inside: -1, pos: 4})
+    .mockReturnValueOnce({affinity: 0, inside: 2, pos: 2});
     const handleDOMEvents = tiptap.view.someProp('handleDOMEvents');
     const mousedown = new MouseEvent('mousedown', {
       button: 0,
@@ -188,7 +188,7 @@ describe('Tiptap chat input editor: CustomEmoji', () => {
     }]);
     const tiptap = (editor as TiptapEditorInternals).editor;
     const customEmoji = editor.input.querySelector<HTMLElement>('[data-doc-id="123456789"]');
-    vi.spyOn(tiptap.view, 'posAtCoords').mockReturnValue({inside: 2, pos: 3});
+    vi.spyOn(tiptap.view, 'posAtCoords').mockReturnValue({affinity: 0, inside: 2, pos: 3});
     const handleDOMEvents = tiptap.view.someProp('handleDOMEvents');
     const shiftClick = () => {
       const mousedown = new MouseEvent('mousedown', {

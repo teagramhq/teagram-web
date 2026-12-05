@@ -47,6 +47,7 @@ describe('rich-message streaming actions', () => {
       },
       appPeersManager: {
         getInputPeerById: () => inputPeer,
+        isBroadcast: () => false,
         isBotforum: () => true,
         isForum: () => false,
         isMonoforum: () => false,

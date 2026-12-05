@@ -141,7 +141,7 @@ describe('Tiptap chat input editor: Clipboard', () => {
     editor.setTextWithEntities('First line\nSecond line');
     tiptap.commands.setTextSelection(tiptap.state.doc.content.size);
     const liveSelection = editor.captureSelection();
-    vi.spyOn(tiptap.view, 'posAtCoords').mockReturnValue({inside: 0, pos: 3});
+    vi.spyOn(tiptap.view, 'posAtCoords').mockReturnValue({affinity: 0, inside: 0, pos: 3});
 
     expect(editor.captureSelectionAtPoint(100, 200)).toEqual({from: 3, to: 3});
     expect(editor.captureSelection()).toEqual(liveSelection);

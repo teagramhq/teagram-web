@@ -1928,8 +1928,9 @@ test.beforeAll(async({browser}) => {
       ['base', baseOrigin!],
       ['head', headOrigin!]
     ] : [['head', headOrigin!]];
-    const [[firstVariant, firstOrigin]] = variants;
-    const signedIn = await prepareVariant(browser, firstVariant, firstOrigin);
+    // Seed the shared browser state from the head so a build migration runs before both variants
+    // share it. A base-seeded state can make the head clear its cached dialogs and snapshot.
+    const signedIn = await prepareVariant(browser, 'head', headOrigin!);
     for(const [variant, origin] of variants) {
       preparedVariants[scale][variant] = withOrigin(signedIn, variant, origin);
     }

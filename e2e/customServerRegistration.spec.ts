@@ -260,13 +260,13 @@ test('registers on a second server after a failed host selection', async({page},
     await page.getByText('Settings', {exact: true}).isVisible().catch(() => false)
   ).toBe(true);
   expect(pageErrors).toEqual([]);
-  const settingsMenuItem = page.getByText('Settings', {exact: true});
+  const settingsMenuItem = page.getByRole('menuitem', {name: 'Settings', exact: true});
   await expect(settingsMenuItem).toBeVisible();
   await page.screenshot({path: testInfo.outputPath('main-menu.png')});
 
   await settingsMenuItem.click();
 
-  const generalSettings = page.getByText('General Settings', {exact: true});
+  const generalSettings = page.getByRole('button', {name: 'General Settings', exact: true});
   await expect(generalSettings).toBeVisible();
   await page.screenshot({path: testInfo.outputPath('settings-home.png')});
   await generalSettings.click({force: true});
