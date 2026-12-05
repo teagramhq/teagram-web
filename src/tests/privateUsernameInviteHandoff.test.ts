@@ -180,7 +180,7 @@ describe('v1 invite account handoff', () => {
     expect(received).not.toHaveBeenCalled();
     expect(opener.postMessage).toHaveBeenLastCalledWith({
       type: 'invite-secret-rejected',
-      reason: 'server-identity-mismatch',
+      reason: 'invite-for-other-server',
       transferId
     }, ORIGIN);
   });
@@ -231,6 +231,26 @@ describe('v1 invite account handoff', () => {
     expect(onTargetUnavailable).toHaveBeenCalledOnce();
   });
 
+  it('reports a wrong-server invite separately from an identity change', async() => {
+    const child = new EventTarget() as any;
+    child.location = {origin: ORIGIN, replace: vi.fn()};
+    child.close = vi.fn();
+    child.postMessage = vi.fn();
+    vi.stubGlobal('open', vi.fn((_url: string, target: string) => {
+      child.name = target;
+      return child;
+    }));
+
+    const onInviteForOtherServer = vi.fn();
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET, window, {timeoutMs: 1000, onInviteForOtherServer});
+    const transfer = handoff!.transferTo(new URL('/?account=2', ORIGIN));
+    const transferId = child.name.slice('teagram-v1-invite:'.length);
+    window.dispatchEvent(message({type: 'invite-secret-rejected', reason: 'invite-for-other-server', transferId}, ORIGIN, child));
+
+    await expect(transfer).resolves.toBe(false);
+    expect(onInviteForOtherServer).toHaveBeenCalledOnce();
+  });
+
   it('rejects a handed-off invite whose host differs from the confirmed profile', async() => {
     const transferId = '123e4567-e89b-12d3-a456-426614174000';
     const rejectionError = new Error('postMessage failed');
@@ -251,7 +271,7 @@ describe('v1 invite account handoff', () => {
 
     await expect(capture).resolves.toBe(false);
     expect(receive).not.toHaveBeenCalled();
-    expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-rejected', reason: 'server-identity-mismatch', transferId}, ORIGIN);
+    expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-rejected', reason: 'invite-for-other-server', transferId}, ORIGIN);
     expect(loggerMocks.error).toHaveBeenCalledWith('could not reject an invite from a different server', rejectionError);
     expect(child.name).toBe('');
   });

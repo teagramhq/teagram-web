@@ -10,7 +10,7 @@ const TRANSFER_TIMEOUT_MS = 15_000;
 type InviteHandoffMessage = {
   type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
   transferId: string,
-  reason?: 'server-identity-mismatch' | 'server-identity-unavailable',
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server',
   fragment?: string
 };
 
@@ -26,6 +26,7 @@ type PrivateUsernameInviteAccountHandoffOptions = {
   targetHost?: string,
   timeoutMs?: number,
   onIdentityMismatch?: () => void,
+  onInviteForOtherServer?: () => void,
   onTargetUnavailable?: () => void
 };
 
@@ -80,6 +81,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
     if(event.data.type === 'invite-secret-rejected') {
       try {
         if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
+        if(event.data.reason === 'invite-for-other-server') options.onInviteForOtherServer?.();
         if(event.data.reason === 'server-identity-unavailable') options.onTargetUnavailable?.();
       } finally {
         finish(false);
@@ -173,7 +175,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
       try {
         opener.postMessage({
           type: 'invite-secret-rejected',
-          reason: 'server-identity-mismatch',
+          reason: 'invite-for-other-server',
           transferId
         } satisfies InviteHandoffMessage, targetOrigin);
       } catch(error) {

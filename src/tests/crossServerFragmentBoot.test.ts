@@ -387,10 +387,46 @@ describe('cross-server profile boot', () => {
       .find((button) => button.textContent === 'Confirm and open')!.click();
       await routing;
 
-      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('server identity'))).toBe(true));
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.includes('chat.example'))).toBe(true));
+      expect(ui.errors.some((message) => /open it on/i.test(message))).toBe(true);
       expect(Array.from(document.querySelectorAll('button'))
       .some((button) => button.textContent === 'Try again')).toBe(false);
       expect(targetWindow.close).toHaveBeenCalledOnce();
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('explains that a rejected invite belongs to another server without offering retry', async() => {
+    const ui = createPanelUi();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare.mockImplementation((_secret: string, _source: Window, options: {onInviteForOtherServer?: () => void}) => ({
+      transferTo: vi.fn(async() => {
+        options.onInviteForOtherServer?.();
+        return false;
+      }),
+      cancel: vi.fn()
+    }));
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await routing;
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.includes('chat.example'))).toBe(true));
+      expect(ui.errors.some((message) => /different server/i.test(message))).toBe(true);
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(false);
     } finally {
       router.dispose();
     }
