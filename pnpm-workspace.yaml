@@ -2,6 +2,10 @@ allowBuilds:
   '@parcel/watcher@2.6.0': true
   'cpu-features@0.0.10': true
   'esbuild@0.28.2': true
+  # typed-scss-modules pulls esbuild 0.17 only to bundle an optional config file we
+  # do not have, so its native binary never runs and never needs building
+  'esbuild@0.17.19': false
+  'esbuild@0.27.4': true
   'ssh2@1.17.0': true
 minimumReleaseAgeExclude:
   - 'baseline-browser-mapping@2.11.0'
@@ -56,5 +60,7 @@ overrides:
   seroval@>=0.12.0 <=1.6.0: ^1.6.1
   seroval@>=1.4.1 <=1.6.7: ^1.6.8
   'cross-spawn@>=7.0.0 <7.1.0': 7.1.0
+  # typed-scss-modules 8 calls glob 7's minimatch 3 API; keep the patched 3.x API.
+  'glob@7.2.3>minimatch': 3.1.4
   'minimatch@<11.0.8': 11.0.8
   'typed-scss-modules>esbuild': 0.28.2

@@ -44,7 +44,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private log: Logger;
 
-  private loadingDataPromise: Promise<unknown>;
+  private loadingDataPromise: Promise<StoredData>;
   private saveQueue: Promise<void> = Promise.resolve();
 
   private constructor(private db: T, private encryptedStoreName: T['stores'][number]['encryptedName']) {
@@ -65,10 +65,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return `${dbName}**${storeName}`;
   }
 
-  private static async encrypt(data: StoredData): Promise<Uint8Array | null> {
+  private static async encrypt(data: StoredData, encryptionKey?: CryptoKey): Promise<Uint8Array | null> {
     if(!Object.keys(data).length) return null;
 
-    const key = await EncryptionKeyStore.get();
+    const key = encryptionKey ?? await EncryptionKeyStore.get();
     const dataAsBuffer = convertToUint8Array(JSON.stringify(data));
 
     const result = await cryptoMessagePort.invokeCryptoNew({
@@ -99,12 +99,29 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return JSON.parse(decoded);
   }
 
-  public loadEncrypted() {
-    (async() => {
-      this.loadingDataPromise = this.loadFromIDB();
-      await this.loadingDataPromise;
-      this.loadingDataPromise = undefined;
-    })();
+  public loadEncrypted(): Promise<StoredData> {
+    if(this.data !== undefined) return Promise.resolve(this.data);
+    if(this.loadingDataPromise) return this.loadingDataPromise;
+
+    const loadingDataPromise = this.loadFromIDB();
+    this.loadingDataPromise = loadingDataPromise;
+    loadingDataPromise.then(
+      () => {
+        if(this.loadingDataPromise === loadingDataPromise) this.loadingDataPromise = undefined;
+      },
+      () => {
+        if(this.loadingDataPromise === loadingDataPromise) this.loadingDataPromise = undefined;
+      }
+    );
+
+    return loadingDataPromise;
+  }
+
+  /**
+   * Unlike `loadEncrypted`, will not re-read the store when the data is already in memory
+   */
+  public async ensureLoaded() {
+    await this.loadEncrypted();
   }
 
   public async loadDecrypted(data: StoredData) {
@@ -116,11 +133,25 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
+  /**
+   * Folds data that was left in the unencrypted store into this one. \
+   * The already encrypted values win, they are the newer ones
+   */
+  public async mergeDecrypted(data: StoredData) {
+    await this.ensureLoaded();
+
+    await this.queueOperation(async() => {
+      this.log('merging decrypted');
+      this.data = {...data, ...this.data};
+      await this.saveToIDB();
+    });
+  }
+
   private waitToLoad() {
     if(this.loadingDataPromise) return this.loadingDataPromise;
   }
 
-  private saveToIDB = async() => {
+  private saveToIDB = async(encryptionKey?: CryptoKey) => {
     await this.waitToLoad();
 
     const data = {...this.data};
@@ -129,16 +160,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const startTime = performance.now();
 
 
-    const encryptedData = await EncryptedStorageLayer.encrypt(data);
+    const encryptedData = await EncryptedStorageLayer.encrypt(data, encryptionKey);
     const encryptedDataSize = encryptedData?.length || 0;
 
     const encryptionTime = performance.now();
 
-    if(encryptedData) {
-      await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-    } else {
-      await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
-    }
+    if(encryptedData) await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
+    else await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
 
     dirtyEntries.forEach((version, entryName) => {
       if(this.dirtyEntries.get(entryName) === version) this.dirtyEntries.delete(entryName);
@@ -185,13 +213,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private async loadFromIDB() {
-    try {
-      this.data = await this.readFromIDB();
-    } catch(error) {
-      if(error) this.log(error);
-      this.data = {};
-    }
-
+    this.data = await this.readFromIDB();
     return this.data;
   }
 
@@ -219,13 +241,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  public async reEncrypt() {
-    await this.flush();
+  public async reEncrypt(encryptionKey?: CryptoKey) {
+    await this.flush(encryptionKey);
   }
 
-  public async flush() {
+  public async flush(encryptionKey?: CryptoKey) {
     (this.saveToIDBThrottled as any).clear();
-    await this.queueSaveToIDB();
+    await this.queueOperation(() => this.saveToIDB(encryptionKey));
   }
 
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {
