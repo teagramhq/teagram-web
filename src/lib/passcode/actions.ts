@@ -311,11 +311,11 @@ export function usePasscodeActions() {
           const [, setAppSettings] = useAppSettings();
           await setAppSettings('passcode', 'enabled', true);
         }
-        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
-        await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
-
         EncryptionKeyStore.save(encryptionKey);
         DeferredIsUsingPasscode.resolveDeferred(true);
+        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+        await enableCacheStorages();
+        await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
       } catch(error) {
         const lockErrors = await lockForPasscodeRecovery();
 

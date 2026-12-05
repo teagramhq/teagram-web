@@ -5,6 +5,8 @@ const state = vi.hoisted(() => ({
   rejectPrepare: false,
   rejectServiceToggle: undefined as boolean | undefined,
   mainToggleErrors: [] as (string | undefined)[],
+  legacyCleanupErrors: [] as (string | undefined)[],
+  waitForLegacyPasscode: false,
   passcodeData: undefined as any,
   settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
@@ -25,6 +27,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     invokeVoid: async(type: string, payload?: any) => { state.events.push(`${type}:${payload}`); },
     invoke: async(type: string, payload?: any) => {
       state.events.push(type);
+      if(type === 'toggleCacheStorage') state.events.push(`main-cache:${payload}`);
       if(type === 'toggleLockOthers') state.events.push(`toggleLockOthers:${payload}`);
       if(type === 'toggleUsingPasscode') {
         state.events.push(`main-toggle:${payload.isUsingPasscode}`);
@@ -35,6 +38,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     },
     serviceMessagePort: {invoke: async(type: string, payload?: any) => {
       state.events.push(`service:${type}`);
+      if(type === 'toggleCacheStorage') state.events.push(`service-cache:${payload}`);
       if(type === 'toggleUsingPasscode') {
         state.events.push(`service-toggle:${payload.isUsingPasscode}`);
         if(payload.isUsingPasscode === state.rejectServiceToggle) throw new Error('service migration failed');
@@ -68,7 +72,8 @@ vi.mock('@lib/commonStateStorage', () => ({default: {
   }
 }}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {
-  temporarilyToggle: () => {}, clearEncryptableStorages: async() => {}, resetOpenEncryptableCacheStorages: () => {}
+  temporarilyToggle: (enabled: boolean) => { state.events.push(`page-cache:${enabled}`); },
+  clearEncryptableStorages: async() => {}, resetOpenEncryptableCacheStorages: () => {}
 }}));
 vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, async(_category: string, _key: string, value: boolean) => {
   state.events.push(`setting:${value}`);
@@ -81,11 +86,22 @@ vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, as
   state.settings = settings;
   state.events.push('set-settings-silent');
 }}));
-vi.mock('@lib/accounts/accountController', () => ({default: {
-  get: async() => ({}),
-  updateStorageForLegacy: async(value: any) => { state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`); }
-}}));
-vi.mock('@lib/passcode/keyStore', () => ({default: {save: () => {}}}));
+vi.mock('@lib/accounts/accountController', async() => {
+  const DeferredIsUsingPasscode = (await import('@lib/passcode/deferredIsUsingPasscode')).default;
+  return {default: {
+    get: async() => ({}),
+    updateStorageForLegacy: async(value: any) => {
+      state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`);
+      if(value === null && state.waitForLegacyPasscode) {
+        await DeferredIsUsingPasscode.isUsingPasscode();
+        state.events.push('legacy-cleanup-unblocked');
+      }
+      const error = state.legacyCleanupErrors.shift();
+      if(error) throw new Error(error);
+    }
+  }};
+});
+vi.mock('@lib/passcode/keyStore', () => ({default: {save: (key: unknown) => { state.events.push(`key:${key === null ? 'clear' : 'set'}`); }}}));
 vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {
   lock: async() => { state.events.push('lock-screen'); }
 }}));
@@ -96,6 +112,8 @@ import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/
 
 afterEach(() => {
   state.coldRestart = false;
+  state.legacyCleanupErrors = [];
+  state.waitForLegacyPasscode = false;
 });
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -279,6 +297,82 @@ it('syncs recovered settings into the live app state manager', async() => {
   } finally {
     state.settings = previousSettings;
     state.managerSettings = previousManagerSettings;
+    state.passcodeData = previousPasscodeData;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+});
+
+it('retries recovery in the same tab after legacy cleanup fails', async() => {
+  const previousSettings = state.settings;
+  const previousManagerSettings = state.managerSettings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = false;
+  state.waitForLegacyPasscode = true;
+  state.legacyCleanupErrors = ['first legacy cleanup failed'];
+  state.settings = {passcode: {enabled: false}};
+  state.managerSettings = {passcode: {enabled: false}};
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+  const resolveDeferred = DeferredIsUsingPasscode.resolveDeferred;
+  const deferredSpy = vi.spyOn(DeferredIsUsingPasscode, 'resolveDeferred').mockImplementation((value) => {
+    state.events.push(`deferred:${value}`);
+    resolveDeferred.call(DeferredIsUsingPasscode, value);
+  });
+
+  try {
+    await expect(usePasscodeActions().unlockWithPasscode('a passcode')).rejects.toThrow('Passcode startup recovery did not finish');
+    expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+    expect(state.passcodeData.recoveryPending).toBe(true);
+
+    await expect(usePasscodeActions().unlockWithPasscode('a passcode')).resolves.toBeUndefined();
+
+    expect(state.events).toContain('legacy-cleanup-unblocked');
+    expect(state.events.indexOf('key:set')).toBeLessThan(state.events.lastIndexOf('legacy-cleanup:null'));
+    expect(state.events.indexOf('deferred:true')).toBeLessThan(state.events.lastIndexOf('legacy-cleanup:null'));
+    expect(state.passcodeData.recoveryPending).toBe(false);
+    expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
+  } finally {
+    deferredSpy.mockRestore();
+    state.settings = previousSettings;
+    state.managerSettings = previousManagerSettings;
+    state.passcodeData = previousPasscodeData;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+});
+
+it('re-enables page and worker caches when recovery completes', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = false;
+  state.settings = {passcode: {enabled: false}};
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    await usePasscodeActions().unlockWithPasscode('a passcode');
+
+    expect(state.events).toContain('page-cache:true');
+    expect(state.events).toContain('main-cache:true');
+    expect(state.events).toContain('service-cache:true');
+    expect(state.events.indexOf('service-cache:true')).toBeLessThan(state.events.lastIndexOf('passcode-recovery:false'));
+  } finally {
+    state.settings = previousSettings;
     state.passcodeData = previousPasscodeData;
     DeferredIsUsingPasscode.resetDeferred();
     DeferredIsUsingPasscode.resolveDeferred(false);
