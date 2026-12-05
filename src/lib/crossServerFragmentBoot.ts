@@ -29,6 +29,20 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   }
 
   let activeConfirmationShell: HTMLElement | undefined;
+  let retryRoute: (fragment: string) => void = () => {};
+  const pendingTransferFailures: Array<{fragment: string, identityRejected: boolean}> = [];
+
+  function showPendingTransferFailures() {
+    if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
+    const failures = pendingTransferFailures.splice(0);
+    const {card} = showPanel('Could not open this server');
+    failures.forEach(({fragment, identityRejected}) => {
+      addError(card, identityRejected ?
+        'The server identity changed. The invite was discarded for your safety.' :
+        'The invite could not be transferred. It is still available; try again.');
+      if(!identityRejected) card.append(createButton('Try again', () => retryRoute(fragment)));
+    });
+  }
 
   function confirm(host: string, signal: AbortSignal, isCurrent: () => boolean, link: FragmentLink) {
     return new Promise<{confirmed: boolean, context?: RouteContext, dispose: () => void}>((resolve) => {
@@ -51,6 +65,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         if(activeConfirmationShell === shell) activeConfirmationShell = undefined;
         if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5};
         shell.remove();
+        showPendingTransferFailures();
         resolve({
           confirmed,
           ...(context ? {context} : {}),
@@ -81,8 +96,6 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       if(signal.aborted) onAbort();
     });
   }
-
-  let retryRoute: (fragment: string) => void = () => {};
 
   function open(link: FragmentLink, context: RouteContext, signal: AbortSignal, fragment: string) {
     if(signal.aborted || !link.host) return;
@@ -117,12 +130,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           } catch(error) {
             console.error('could not close the failed invite tab', error);
           }
-          if(activeConfirmationShell?.isConnected) return;
-          const {card} = showPanel('Could not open this server');
-          addError(card, identityRejected ?
-            'The server identity changed. The invite was discarded for your safety.' :
-            'The invite could not be transferred. It is still available; try again.');
-          if(!identityRejected) card.append(createButton('Try again', () => retryRoute(fragment)));
+          pendingTransferFailures.push({fragment, identityRejected});
+          showPendingTransferFailures();
         };
         const finishTransfer = (transferred: boolean) => {
           if(transferred) clearSourceHash(fragment);

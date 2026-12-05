@@ -228,7 +228,7 @@ describe('cross-server profile boot', () => {
     }
   });
 
-  it('does not replace a newer consent dialog when an earlier invite transfer fails late', async() => {
+  it('defers an earlier transfer failure until the newer consent dialog closes', async() => {
     const ui = createPanelUi();
     const targetWindows = [0, 1].map(() => ({
       sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
@@ -267,6 +267,14 @@ describe('cross-server profile boot', () => {
       expect(newerConsent?.isConnected).toBe(true);
       expect(ui.showPanel.mock.calls.map(([title]) => title)).not.toContain('Could not open this server');
       expect(targetWindows[0].close).toHaveBeenCalledOnce();
+
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(secondRouting).resolves.toBe(false);
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('try again'))).toBe(true));
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(true);
     } finally {
       router.dispose();
     }
