@@ -72,7 +72,7 @@ import getMediaViewerClipPath from '@components/mediaViewer/clipPath';
 import getMediaViewerSnapshotSize from '@components/mediaViewer/snapshotSize';
 import shouldSnapshotImage from '@components/mediaViewer/shouldSnapshotImage';
 import getMediaViewerDocumentSize from '@components/mediaViewer/documentSize';
-import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
+import {getHlsStreamCacheContext} from '@appManagers/utils/docs/getDocumentURL';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
 import assumeType from '@helpers/assumeType';
 import {createRoot, createResource, createEffect, createMemo} from 'solid-js';
@@ -2577,7 +2577,11 @@ export default class AppMediaViewerBase<
 
     const getCacheContext = (type = size?.type) => {
       if(isLiveStream) return {url: getRtmpStreamUrl(media)};
-      if(isHlsStream && apiManagerProxy.isServiceWorkerOnline()) return {url: getDocumentURL(media as MyDocument, {supportsHlsStreaming: true})};
+      if(isHlsStream) {
+        return getHlsStreamCacheContext(media as MyDocument, apiManagerProxy.isServiceWorkerOnline(), () =>
+          this.managers.thumbsStorage.getCacheContext(media, type)
+        );
+      }
       return this.managers.thumbsStorage.getCacheContext(media, type);
     };
 

@@ -13,5 +13,10 @@
     "bytes": 2811,
     "reason": "Web performance CI measured 2,811 B of cold-start JavaScript and CSS growth versus 5ff5ef50; the decoder, sign-up and handoff remain on demand",
     "issue": "MAIN-4811"
+  },
+  {
+    "bytes": 300,
+    "reason": "Performance CI measured 300 B chat-list growth versus 504f22f for service-worker control gating, HLS fallback, and v1 invite recovery",
+    "issue": "MAIN-4890"
   }
 ]
