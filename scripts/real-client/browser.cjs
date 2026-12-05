@@ -1720,7 +1720,7 @@ async function installFixtureNotificationCapture(page) {
 
 async function waitForUsernameField(page, name) {
   currentStage = `${name}_username_field`;
-  const username = page.getByRole('textbox', {name: 'Username', exact: true});
+  const username = page.getByRole('textbox', {name: /^Username(?:\s*\(.*\))?$/});
   if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);
   await username.waitFor({state: 'visible', timeout: 30_000}).catch(async() => {
     if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);

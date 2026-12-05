@@ -176,8 +176,9 @@ export const SimpleConfirmationPopup = {
       if(!focusTrap || !bodyElement) return;
       const popup = bodyElement.closest<HTMLElement>('.popup');
       if(!popup) return;
+      const dialog = popup.querySelector<HTMLElement>('.popup-container') || popup;
       const descriptionElement = popup.querySelector<HTMLElement>('.popup-description');
-      popup.tabIndex = -1;
+      dialog.tabIndex = -1;
       if(termsDialog) descriptionElement?.classList.add('terms-content');
       descriptionElement && (descriptionElement.tabIndex = 0);
       const title = popup.querySelector<HTMLElement>('.popup-title');
@@ -221,7 +222,7 @@ export const SimpleConfirmationPopup = {
       });
       void doubleRaf().then(() => {
         if(!popup.classList.contains('active')) return;
-        if(termsDialog) popup.focus();
+        if(termsDialog) dialog.focus();
         else descriptionElement?.focus();
       });
     };

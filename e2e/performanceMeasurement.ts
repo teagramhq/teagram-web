@@ -60,7 +60,10 @@ export type FirstVisibleChatListBoundary = {
 
 export function observeFirstVisibleChatList() {
   const perf = (window as any).__teagramPerf;
-  if(!Number.isFinite(perf?.started)) return;
+  if(!Number.isFinite(perf?.started)) {
+    requestAnimationFrame(() => observeFirstVisibleChatList());
+    return;
+  }
 
   const isVisible = (row: HTMLElement | null) => {
     if(!row) return false;

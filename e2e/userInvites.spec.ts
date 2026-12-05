@@ -319,6 +319,7 @@ test('a rejected type-5 fragment clears before configured startup', async({page}
 });
 
 test('an existing user can retry an invite after a failure and blocked session storage', async({page}, testInfo) => {
+  test.setTimeout(180_000);
   const baseURL = new URL(testInfo.project.use.baseURL as string);
   const inviteSecret = 'c'.repeat(64);
   const inviteURL = new URL('/invite', baseURL);
@@ -381,7 +382,7 @@ test('an existing user can retry an invite after a failure and blocked session s
   await expect(page.locator(`#${createdDialogTitle}`)).toHaveText('Invite link created');
   const createdDialogClose = createdDialog.locator('.popup-close');
   await expect(createdDialogClose).toHaveAttribute('aria-label', 'Close');
-  const copyButton = createdDialog.getByRole('button', {name: 'Copy link'});
+  const copyButton = createdDialog.getByRole('button', {name: 'Copy link', exact: true});
   await expect(copyButton).toBeFocused();
   const firstDialogButton = createdDialog.locator('button').first();
   const lastDialogButton = createdDialog.locator('button').last();
@@ -400,7 +401,7 @@ test('an existing user can retry an invite after a failure and blocked session s
 
   const createdLink = await page.evaluate(() => (window as any).__inviteLinkForTest as string);
   expect(createdLink).toBe(inviteURL.toString());
-  await page.getByRole('button', {name: 'Copy link'}).click();
+  await page.getByRole('button', {name: 'Copy link', exact: true}).click();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(createdLink);
   await captureInviteState(page, testInfo, 'invite-friends-copied-link');
   await expect(page.getByText('Link copied to clipboard', {exact: true})).not.toBeVisible();

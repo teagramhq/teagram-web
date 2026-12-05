@@ -762,7 +762,7 @@ describe('Tiptap table chrome regressions', () => {
 
     const cell = input.querySelector<HTMLTableCellElement>('td')!;
     const frame = input.querySelector<HTMLElement>('.chat-input-table-active-cell-frame')!;
-    cell.dispatchEvent(pointerEvent('mousedown', {pointerId: 70}));
+    cell.dispatchEvent(pointerEvent('pointerdown', {pointerId: 70}));
     await flushTableChrome();
     expect(frame.hidden).toBe(false);
 
@@ -771,7 +771,7 @@ describe('Tiptap table chrome regressions', () => {
     expect(tiptap.state.selection.eq(selection)).toBe(true);
     expect(frame.hidden).toBe(true);
 
-    cell.dispatchEvent(pointerEvent('mousedown', {pointerId: 72}));
+    cell.dispatchEvent(pointerEvent('pointerdown', {pointerId: 72}));
     await flushTableChrome();
     expect(tiptap.state.selection.eq(selection)).toBe(true);
     expect(frame.hidden).toBe(false);
@@ -868,7 +868,7 @@ describe('Tiptap table chrome regressions', () => {
     const frame = input.querySelector<HTMLElement>('.chat-input-table-active-cell-frame')!;
     expect(frame.style.left).toBe('16px');
 
-    cells[1].dispatchEvent(pointerEvent('mousedown', {pointerId: 73}));
+    cells[1].dispatchEvent(pointerEvent('pointerdown', {pointerId: 73}));
 
     expect(tiptap.state.selection.from).toBe(positions[0] + 2);
     expect(frame.style.left).toBe('96px');

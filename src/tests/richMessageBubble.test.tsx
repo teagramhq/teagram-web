@@ -92,11 +92,11 @@ function message(): Message.message {
   };
 }
 
-function richMessage(part = true): RichMessage {
+function richMessage(part = true, text = 'answer'): RichMessage {
   return {
     _: 'richMessage',
     pFlags: part ? {part: true} : {},
-    blocks: [{_: 'pageBlockParagraph', text: {_: 'textPlain', text: 'answer'}}],
+    blocks: [{_: 'pageBlockParagraph', text: {_: 'textPlain', text}}],
     photos: [],
     documents: []
   };
@@ -200,7 +200,7 @@ describe('RichMessageBubble Read More lifecycle', () => {
 
     expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
     await vi.waitFor(() => expect(richMessageMocks.readPage()?.pFlags.part).toBeUndefined());
-    expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
+    expect(richMessageMocks.openInstantView).toHaveBeenCalledTimes(1);
 
     dispose();
     host.remove();
@@ -234,8 +234,9 @@ describe('RichMessageBubble Read More lifecycle', () => {
   });
 
   test('drops the cached full page when the source revision advances', async() => {
-    const first = richMessage(false);
-    const second = richMessage(false);
+    const restoreIntersectionObserver = withFakeIntersectionObserver();
+    const first = richMessage(false, 'first source');
+    const second = richMessage(false, 'second source');
     richMessageMocks.getRichMessage
     .mockResolvedValueOnce(first)
     .mockResolvedValueOnce(second);
@@ -253,19 +254,24 @@ describe('RichMessageBubble Read More lifecycle', () => {
       />
     ), host);
 
-    await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(first.blocks));
-    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('button')).toBeNull();
-    expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
+    try {
+      expect(richMessageMocks.getRichMessage).not.toHaveBeenCalled();
+      FakeIntersectionObserver.instances[0].enter();
+      await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(first.blocks));
+      expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('button')).toBeNull();
+      expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
 
-    // A newer revision must hydrate again; the cached page contains the old source.
-    setSourceRevision(2);
-    await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(second.blocks));
-    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
-    expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
-
-    dispose();
-    host.remove();
+      // A newer revision must hydrate again; the cached page contains the old source.
+      setSourceRevision(2);
+      await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(second.blocks));
+      expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
+      expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      host.remove();
+      restoreIntersectionObserver();
+    }
   });
 
   test('does not publish async page or queued layout work after disposal', async() => {

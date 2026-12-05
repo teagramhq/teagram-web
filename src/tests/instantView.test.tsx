@@ -906,23 +906,30 @@ describe('Instant View buttons (layer 229)', () => {
   });
 
   test('a link button inside the text opens its link from a press beside the label', async() => {
-    renderBlocks([{
-      _: 'pageBlockParagraph',
-      text: {_: 'textButton', text: text('Site'), type: {_: 'inlineButtonTypeUrl', url: 'https://telegram.org'}}
-    }]);
+    const previousHandler = (window as any).showMaskedAlert;
+    const showMaskedAlert = vi.fn((_element: HTMLElement, event: Event) => event.preventDefault());
+    (window as any).showMaskedAlert = showMaskedAlert;
+    try {
+      renderBlocks([{
+        _: 'pageBlockParagraph',
+        text: {_: 'textButton', text: text('Site'), type: {_: 'inlineButtonTypeUrl', url: 'https://telegram.org'}}
+      }]);
 
-    const button = container.querySelector<HTMLElement>('[data-rich-button]');
-    const link = button.querySelector('a');
-    // the app's handler for a masked link (its inline onclick) is not there in a test
-    link.removeAttribute('onclick');
-    const opened = vi.fn((e: Event) => e.preventDefault());
-    link.addEventListener('click', opened);
+      const button = container.querySelector<HTMLElement>('[data-rich-button]');
+      const link = button.querySelector('a');
+      const opened = vi.fn((e: Event) => e.preventDefault());
+      link.addEventListener('click', opened);
 
-    // the padding and the ripple over the label are the button's own, not the link's
-    simulateClickEvent(button);
-    await flush();
-    expect(opened).toHaveBeenCalledTimes(1);
-    expect(mocks.getRichPageButtonHandler).not.toHaveBeenCalled();
+      // The padding and ripple are the button's own, not the link's.
+      simulateClickEvent(button);
+      await flush();
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(showMaskedAlert).toHaveBeenCalledTimes(1);
+      expect(mocks.getRichPageButtonHandler).not.toHaveBeenCalled();
+    } finally {
+      if(previousHandler === undefined) delete (window as any).showMaskedAlert;
+      else (window as any).showMaskedAlert = previousHandler;
+    }
   });
 
   test('inside a message a callback button answers through that message', async() => {

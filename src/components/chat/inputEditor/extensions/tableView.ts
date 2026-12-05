@@ -472,6 +472,10 @@ class ChatTableView extends TableView {
     );
     if(target && tableBlock?.contains(target)) {
       this.tableInteractionActive = true;
+      const element = target instanceof Element ? target : target.parentElement;
+      const cell = element?.closest<HTMLTableCellElement>('td, th');
+      this.pointerTargetCell = cell && this.table.contains(cell) ? cell : undefined;
+      this.refreshChrome();
       return;
     }
     if(

@@ -1,4 +1,5 @@
 import type {Node as ProseMirrorNode} from '@tiptap/pm/model';
+import {redoDepth, undoDepth} from '@tiptap/pm/history';
 import {
   AllSelection,
   NodeSelection,
@@ -19,6 +20,12 @@ type TableSelectionSnapshot = {
   tablePos: number,
   tableSize: number
 };
+
+type RedoSelectionSnapshot =
+  | {kind: 'node', from: number, node: ProseMirrorNode}
+  | {kind: 'table', selection: TableSelectionSnapshot};
+
+const redoSelectionByView = new WeakMap<object, {doc: ProseMirrorNode, selection: RedoSelectionSnapshot}>();
 
 // Keep ordinary keyboard input granular like the native chat composer. IME
 // composition and commands that dispatch one transaction remain atomic.
@@ -54,11 +61,14 @@ function findCellPosition(
 
 function restoreTableSelection(
   transaction: Transaction,
-  snapshot: TableSelectionSnapshot
+  snapshot: TableSelectionSnapshot,
+  isRedo = false
 ) {
-  const tablePos = transaction.mapping.map(snapshot.tablePos, 1);
-  const tableEnd = transaction.mapping.map(snapshot.tablePos + snapshot.tableSize, -1);
-  if(tableEnd <= tablePos) return;
+  const tablePos = transaction.mapping.map(snapshot.tablePos, isRedo ? -1 : 1);
+  if(!isRedo) {
+    const tableEnd = transaction.mapping.map(snapshot.tablePos + snapshot.tableSize, -1);
+    if(tableEnd <= tablePos) return;
+  }
   const table = transaction.doc.nodeAt(tablePos);
   if(!table || table.type.spec.tableRole !== 'table') return;
 
@@ -78,10 +88,30 @@ function restoreTableSelection(
   );
 }
 
+function restoreNodeSelection(
+  transaction: Transaction,
+  snapshot: Extract<RedoSelectionSnapshot, {kind: 'node'}>
+) {
+  const from = transaction.mapping.map(snapshot.from, -1);
+  const node = transaction.doc.nodeAt(from);
+  return node?.type === snapshot.node.type && NodeSelection.isSelectable(node) ?
+    NodeSelection.create(transaction.doc, from) :
+    undefined;
+}
+
 export default function runHistoryCommandPreservingSelection(
   view: Pick<EditorView, 'dispatch' | 'focus' | 'state'>,
   command: Command
 ) {
+  const stateBefore = view.state;
+  const viewKey = view as object;
+  let redoSnapshot = redoSelectionByView.get(viewKey);
+  if(redoSnapshot?.doc !== stateBefore.doc) {
+    redoSelectionByView.delete(viewKey);
+    redoSnapshot = undefined;
+  }
+  const undoDepthBefore = undoDepth(stateBefore);
+  const redoDepthBefore = redoDepth(stateBefore);
   const currentSelection = view.state.selection;
   const tableSelection = currentSelection instanceof CellSelection ?
     captureTableSelection(currentSelection) :
@@ -93,6 +123,10 @@ export default function runHistoryCommandPreservingSelection(
     view as EditorView
   );
   if(!handled || !transaction) return false;
+
+  const stateAfter = stateBefore.apply(transaction);
+  const isUndo = undoDepth(stateAfter) < undoDepthBefore;
+  const isRedo = redoDepth(stateAfter) < redoDepthBefore;
 
   let selection = transaction.selection;
   if(currentSelection instanceof AllSelection) {
@@ -116,8 +150,28 @@ export default function runHistoryCommandPreservingSelection(
   if(tableSelection && !(selection instanceof CellSelection)) {
     selection = restoreTableSelection(transaction, tableSelection) || selection;
   }
+  if(isRedo && redoSnapshot) {
+    if(redoSnapshot.selection.kind === 'node') {
+      selection = restoreNodeSelection(transaction, redoSnapshot.selection) || selection;
+    } else {
+      selection = restoreTableSelection(transaction, redoSnapshot.selection.selection, true) || selection;
+    }
+  }
   transaction.setSelection(selection);
   view.dispatch(transaction);
+  if(isUndo) {
+    const selection = currentSelection instanceof NodeSelection ? {
+      kind: 'node' as const,
+      from: currentSelection.from,
+      node: currentSelection.node
+    } : tableSelection ? {
+      kind: 'table' as const,
+      selection: tableSelection
+    } : undefined;
+    if(selection) redoSelectionByView.set(viewKey, {doc: view.state.doc, selection});
+  } else if(isRedo && redoSnapshot) {
+    redoSelectionByView.delete(viewKey);
+  }
   view.focus();
   return true;
 }
