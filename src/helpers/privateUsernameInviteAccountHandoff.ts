@@ -51,15 +51,6 @@ function parseAccountProfileContext(value: unknown): PrivateUsernameInviteAccoun
   return {host, id: value.id, ...(pin ? {pin} : {})};
 }
 
-async function logHandoffError(message: string, error: unknown) {
-  try {
-    const {logger} = await import('@lib/logger');
-    logger('BOOT').error(message, error);
-  } catch(loggerError) {
-    console.error(message, error, loggerError);
-  }
-}
-
 export async function startPrivateUsernameInviteHandoff() {
   if(!privateInviteHandoffPending) return false;
   try {
@@ -67,7 +58,7 @@ export async function startPrivateUsernameInviteHandoff() {
     const activeHost = (runtime as {__TEAGRAM_ACTIVE_SERVER_HOST__?: string}).__TEAGRAM_ACTIVE_SERVER_HOST__;
     return await capturePrivateUsernameInviteAccountHandoff(capturePrivateUsernameInviteFragment, window, activeHost);
   } catch(error) {
-    await logHandoffError('could not start private username invite handoff', error);
+    console.error('could not start private username invite handoff', error);
     return false;
   }
 }
@@ -79,7 +70,7 @@ export async function rejectPendingPrivateUsernameInviteHandoff(
     const {rejectPrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
     return rejectPrivateUsernameInviteAccountHandoff(window, reason);
   } catch(error) {
-    await logHandoffError('could not reject pending private username invite handoff', error);
+    console.error('could not reject pending private username invite handoff', error);
     return false;
   }
 }

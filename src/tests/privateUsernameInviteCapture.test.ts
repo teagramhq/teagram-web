@@ -1,18 +1,6 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 import {createFragmentLink, encodeFragmentLink} from '@/lib/fragmentLink';
 
-const loggerMocks = vi.hoisted(() => ({
-  error: vi.fn(),
-  logger: vi.fn()
-}));
-
-vi.mock('@lib/logger', () => ({
-  logger: (...args: unknown[]) => {
-    loggerMocks.logger(...args);
-    return {error: loggerMocks.error};
-  }
-}));
-
 const HANDOFF_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const HANDOFF_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 
@@ -21,8 +9,6 @@ let captureListeners: Array<{type: string, listener: EventListenerOrEventListene
 
 beforeEach(() => {
   vi.resetModules();
-  loggerMocks.error.mockReset();
-  loggerMocks.logger.mockReset();
   initialUrl = window.location.href;
   captureListeners = [];
   delete (window as any).__teagramCapturedPrivateUsernameInvite;
@@ -248,12 +234,12 @@ test('waits for the custom profile to be ready before requesting a cross-server 
   expect(window.name).toMatch(/^teagram-v1-invite:/);
   await capture.startPrivateUsernameInviteHandoff();
   expect(captureHandoff).toHaveBeenCalledOnce();
-  expect(loggerMocks.logger).not.toHaveBeenCalled();
 
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
 });
 
 test('logs a failure to load the invite handoff when startup begins', async() => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
   window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
   const handoffError = new Error('handoff module unavailable');
@@ -263,15 +249,16 @@ test('logs a failure to load the invite handoff when startup begins', async() =>
     const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
 
     await expect(capture.startPrivateUsernameInviteHandoff()).resolves.toBe(false);
-    expect(loggerMocks.error).toHaveBeenCalledOnce();
-    expect(loggerMocks.error.mock.calls[0][0]).toBe('could not start private username invite handoff');
-    expect(loggerMocks.error.mock.calls[0][1]).toHaveProperty('cause', handoffError);
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls[0][0]).toBe('could not start private username invite handoff');
+    expect(consoleError.mock.calls[0][1]).toHaveProperty('cause', handoffError);
   } finally {
     vi.doUnmock('@helpers/privateUsernameInviteHandoff');
   }
 });
 
 test('logs a failure to reject a pending invite handoff', async() => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
   window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
   window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
   const handoffError = new Error('handoff rejection failed');
@@ -283,7 +270,7 @@ test('logs a failure to reject a pending invite handoff', async() => {
     const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
 
     await expect(capture.rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch')).resolves.toBe(false);
-    expect(loggerMocks.error).toHaveBeenCalledWith('could not reject pending private username invite handoff', handoffError);
+    expect(consoleError).toHaveBeenCalledWith('could not reject pending private username invite handoff', handoffError);
   } finally {
     vi.doUnmock('@helpers/privateUsernameInviteHandoff');
   }

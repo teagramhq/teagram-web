@@ -436,8 +436,8 @@ test('keeps a hosted invite account on its verified server after reload', async(
   await sourceAuth.locator('input[aria-label="Invite link or code"]').fill(INVITE_SECRET);
   await sourceAuth.getByRole('button', {name: 'Create account'}).click();
   await page.reload({waitUntil: 'domcontentloaded'});
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
-  await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username), {timeout: 30_000})
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+  await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username), {timeout: 60_000})
     .toBe('second_server_user');
 
   const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);

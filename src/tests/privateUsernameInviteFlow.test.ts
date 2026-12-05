@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   addAccount: vi.fn(async(_event: undefined, _forceSameTab: boolean, _hash?: string, _handoff?: unknown) => 'added'),
   toast: vi.fn(),
   toastNew: vi.fn(),
-  logError: vi.fn(),
   prepareInviteHandoff: vi.fn((_secret: string, _source?: Window, _options?: InviteHandoffOptions) => ({
     transferTo: vi.fn(async() => true),
     cancel: vi.fn()
@@ -21,7 +20,6 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {hasSomeonePremium: mocks.hasSo
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/sidebarLeft', () => ({default: {addAccount: mocks.addAccount}}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toastNew}));
-vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/privateUsernameInviteHandoff')>(),
   preparePrivateUsernameInviteAccountHandoff: mocks.prepareInviteHandoff
@@ -68,7 +66,6 @@ describe('v1 signup invite flow', () => {
     mocks.addAccount.mockResolvedValue('added');
     mocks.toast.mockReset();
     mocks.toastNew.mockReset();
-    mocks.logError.mockReset();
   });
 
   it('opens a new account slot with the v1 invite handed off without putting it in the URL', async() => {
@@ -310,12 +307,13 @@ describe('v1 signup invite flow', () => {
   });
 
   it('logs invite handoff failures before showing the retry toast', async() => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const error = new Error('invite handoff failed');
     mocks.addAccount.mockRejectedValueOnce(error);
 
     await handleCapturedSignedInInviteLinks('#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f');
 
-    expect(mocks.logError).toHaveBeenCalledWith('handling signed-in invite link failed', error);
+    expect(consoleError).toHaveBeenCalledWith('handling signed-in invite link failed', error);
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.Retry'});
   });
 });

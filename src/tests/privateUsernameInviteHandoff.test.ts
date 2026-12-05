@@ -1,9 +1,5 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const loggerMocks = vi.hoisted(() => ({error: vi.fn()}));
-
-vi.mock('@lib/logger', () => ({logger: () => ({error: loggerMocks.error})}));
-
 import {
   capturePrivateUsernameInviteAccountHandoff,
   preparePrivateUsernameInviteAccountHandoff
@@ -288,6 +284,7 @@ describe('v1 invite account handoff', () => {
   });
 
   it('rejects a handed-off invite whose host differs from the confirmed profile', async() => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const transferId = '123e4567-e89b-12d3-a456-426614174000';
     const rejectionError = new Error('postMessage failed');
     const opener = {postMessage: vi.fn((data: {type: string}) => {
@@ -308,7 +305,7 @@ describe('v1 invite account handoff', () => {
     await expect(capture).resolves.toBe(false);
     expect(receive).not.toHaveBeenCalled();
     expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-rejected', reason: 'invite-for-other-server', transferId}, ORIGIN);
-    expect(loggerMocks.error).toHaveBeenCalledWith('could not reject an invite from a different server', rejectionError);
+    expect(consoleError).toHaveBeenCalledWith('could not reject an invite from a different server', rejectionError);
     expect(child.name).toBe('');
   });
 

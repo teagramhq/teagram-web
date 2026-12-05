@@ -4,7 +4,6 @@ import {
   DEFAULT_SERVER_HOST,
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY
 } from '@config/serverHost';
-import {logger} from '@lib/logger';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
@@ -17,8 +16,6 @@ type InviteHandoffMessage = {
   reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server',
   fragment?: string
 };
-
-const log = logger('PrivateUsernameInviteHandoff');
 
 export type PrivateUsernameInviteAccountHandoff = {
   transferTo: (url: URL) => Promise<boolean>,
@@ -131,11 +128,11 @@ export function preparePrivateUsernameInviteAccountHandoff(
         }
         targetWindow.location.replace(url.href);
       } catch(error) {
-        log.error('could not carry the confirmed server profile into the account tab', error);
+        console.error('could not carry the confirmed server profile into the account tab', error);
         try {
           targetWindow.close();
         } catch(closeError) {
-          log.error('could not close the account tab after profile handoff failed', closeError);
+          console.error('could not close the account tab after profile handoff failed', closeError);
         }
         finish(false);
       }
@@ -200,7 +197,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
           transferId
         } satisfies InviteHandoffMessage, targetOrigin);
       } catch(error) {
-        log.error('could not reject an invite from a different server', error);
+        console.error('could not reject an invite from a different server', error);
       } finally {
         targetWindow.name = '';
         finish(false);

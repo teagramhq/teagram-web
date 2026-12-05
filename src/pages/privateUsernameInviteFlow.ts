@@ -4,7 +4,6 @@ import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost, getActiveServerPin, getRuntimeServerId} from '@config/serverContext';
-import {logger} from '@lib/logger';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
 import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
@@ -17,7 +16,10 @@ import {
 } from '@/pages/privateUsernameInvite';
 
 type InviteSource = 'legacy' | 'v1';
-const log = logger('PrivateUsernameInviteFlow');
+
+function logInviteError(message: string, error: unknown) {
+  console.error(message, error);
+}
 
 export function handleSignedInInviteLink(inviteSecret: InviteSecret, source: 'v1', inviteHost?: string): Promise<void>;
 export function handleSignedInInviteLink(inviteSecret: string, source?: 'legacy'): Promise<void>;
@@ -85,7 +87,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
       });
     }
   } catch(error) {
-    log.error('confirming private username invite failed', error);
+    logInviteError('confirming private username invite failed', error);
     inviteHandoff?.cancel();
     if(!restoreInviteForRetry()) toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
     return;
@@ -139,12 +141,12 @@ export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragmen
   if(invite) {
     if(invite.host ? invite.host !== getActiveServerHost() : getRuntimeServerId() !== 'default') return;
     await handleSignedInInviteLink(invite.secret, 'v1', invite.host).catch((error) => {
-      log.error('handling signed-in invite link failed', error);
+      logInviteError('handling signed-in invite link failed', error);
       toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(invite!.secret, invite!.host) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
     });
   } else if(legacySecret) {
     await handleSignedInInviteLink(legacySecret).catch((error) => {
-      log.error('handling signed-in invite link failed', error);
+      logInviteError('handling signed-in invite link failed', error);
       toastNew({langPackKey: restorePrivateUsernameInviteSecretForRetry(legacySecret) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
     });
   }
@@ -157,7 +159,7 @@ export async function handleCapturedSignedInInviteLinks(capturedV1InviteFragment
   try {
     await handleSignedInInviteLinks(inviteSecret, v1InviteFragment);
   } catch(error) {
-    log.error('handling captured private username invite failed', error);
+    logInviteError('handling captured private username invite failed', error);
     if(v1InviteFragment) {
       restorePrivateUsernameV1InviteFragment(v1InviteFragment);
       toastNew({langPackKey: 'Teagram.Invite.Retry'});
