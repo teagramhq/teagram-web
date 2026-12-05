@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 2333,
-    "reason": "Web performance CI measured 2,333 B of cold-start JavaScript and CSS growth; early hosted-v1 capture, server-kind checks and the deferred account-slot handoff preserve MAIN-4861's pre-startup secret handling, and handoff-error logging stays lazy",
+    "bytes": 2360,
+    "reason": "Web performance CI run 47452911821 measured 2,360 B of cold-start JavaScript and CSS growth; deferred account-slot startup now also binds the handoff to a verified server identity or rejects it when none is configured",
     "issue": "MAIN-4861"
   }
 ]
