@@ -1127,12 +1127,15 @@ async function boot() {
 
   if(!buildTarget) {
     setServerSelectionAction(undefined);
+    // A deferred invite cannot be authenticated to a server without a deployment target.
+    if(deferredPrivateInviteAccountHandoff) await rejectPendingPrivateUsernameInviteHandoff();
     await import('./index');
     return;
   }
   const endpointHost = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
   setActiveContext('default', endpointHost, buildTarget);
   setConnectPolicy(endpointHost, buildTarget);
+  if(deferredPrivateInviteAccountHandoff) await startPrivateUsernameInviteHandoff();
   await import('./index');
 }
 

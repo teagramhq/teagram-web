@@ -272,6 +272,50 @@ describe('cross-server profile boot', () => {
     }
   });
 
+  it('reports an earlier transfer failure after a newer consent dialog is cancelled', async() => {
+    const ui = createPanelUi();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    let resolveTransfer: ((transferred: boolean) => void) | undefined;
+    handoffMocks.prepare.mockReturnValue({
+      transferTo: vi.fn(() => new Promise<boolean>((resolve) => { resolveTransfer = resolve; })),
+      cancel: vi.fn()
+    });
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+    history.replaceState(history.state, '', `/${HOSTED_INVITE}`);
+
+    try {
+      const firstRouting = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await firstRouting;
+
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const secondRouting = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Cancel')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(secondRouting).resolves.toBe(false);
+
+      resolveTransfer!(false);
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('try again'))).toBe(true));
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(true);
+      expect(targetWindow.close).toHaveBeenCalledOnce();
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('discards a captured invite when the confirmed server rejects its identity', async() => {
     const capture = await captureHostedInvite();
     const ui = createPanelUi();

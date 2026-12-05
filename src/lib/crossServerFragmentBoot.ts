@@ -10,7 +10,7 @@ export type CrossServerBootPanel = {
   addError: (card: HTMLElement, message: string) => void
 };
 
-type RouteContext = {targetWindow: Window, used: boolean, invite: boolean, generation: number};
+type RouteContext = {targetWindow: Window, used: boolean, invite: boolean};
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
 export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
@@ -28,17 +28,17 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     }
   }
 
-  let confirmationGeneration = 0;
+  let activeConfirmationShell: HTMLElement | undefined;
 
   function confirm(host: string, signal: AbortSignal, isCurrent: () => boolean, link: FragmentLink) {
     return new Promise<{confirmed: boolean, context?: RouteContext, dispose: () => void}>((resolve) => {
-      const generation = ++confirmationGeneration;
       let settled = false;
       let context: RouteContext | undefined;
       const {shell, card} = showPanel(
         'Open link on another server',
         'This is a different server. Your current account stays signed in in this tab; signing in there is separate.'
       );
+      activeConfirmationShell = shell;
       const server = document.createElement('p');
       server.textContent = host;
       server.dir = 'ltr';
@@ -48,7 +48,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         if(settled) return;
         settled = true;
         signal.removeEventListener('abort', onAbort);
-        if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5, generation};
+        if(activeConfirmationShell === shell) activeConfirmationShell = undefined;
+        if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5};
         shell.remove();
         resolve({
           confirmed,
@@ -116,7 +117,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           } catch(error) {
             console.error('could not close the failed invite tab', error);
           }
-          if(context.generation !== confirmationGeneration) return;
+          if(activeConfirmationShell?.isConnected) return;
           const {card} = showPanel('Could not open this server');
           addError(card, identityRejected ?
             'The server identity changed. The invite was discarded for your safety.' :
