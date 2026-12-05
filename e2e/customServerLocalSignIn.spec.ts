@@ -1568,6 +1568,9 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
         };
       });
       expect(workerState).toEqual({controlled: false, activeServerId: 'default'});
+      await uncontrolledPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
+      await expect.poll(() => uncontrolledPage.evaluate(() => Boolean((window as any).apiManagerProxy.serviceWorkerRegistration))).toBe(true);
+      expect(await uncontrolledPage.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(false);
 
       const inviteReloadObservationWindowMs = 6_000;
       const reloadReason = new Promise<string | undefined>((resolve) => {

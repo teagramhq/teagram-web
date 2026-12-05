@@ -975,7 +975,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   public isServiceWorkerOnline() {
-    return !!this.serviceWorkerRegistration;
+    return !!this.lastServiceWorker && navigator.serviceWorker.controller === this.lastServiceWorker;
   }
 
   private _registerServiceWorker() {

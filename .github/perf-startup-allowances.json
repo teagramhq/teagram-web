@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 142,
-    "reason": "Keep streaming disabled until the page has a controlling service worker and preserve a pending v1 invite on uncontrolled startup; the chat-list bundle grows 142 B versus 504f22f",
+    "bytes": 195,
+    "reason": "Keep streaming and HLS routes disabled until a matching controller is attached, while preserving pending v1 invites; measured chat-list growth is 195 B versus 504f22f",
     "issue": "MAIN-4890"
   }
 ]

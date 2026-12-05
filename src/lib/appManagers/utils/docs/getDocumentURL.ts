@@ -37,3 +37,17 @@ export default function getDocumentURL(
     })
   );
 }
+
+export async function getHlsStreamCacheContext<T extends {url?: string}>(
+  doc: Document.document,
+  serviceWorkerOnline: boolean,
+  fallback: () => T | Promise<T>
+): Promise<T | {url: string}> {
+  if(serviceWorkerOnline) {
+    return {
+      url: getDocumentURL(doc, {supportsHlsStreaming: true})
+    };
+  }
+
+  return fallback();
+}
