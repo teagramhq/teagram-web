@@ -1010,7 +1010,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
       if(registration.active && !activeController) {
         this.log.warn('service worker is active but this page is not controlled');
-        if(pendingV1Invite) return;
+        if(pendingV1Invite) {
+          this.log.warn('skipping controller recovery while a v1 invite is pending');
+          return;
+        }
 
         if(swfix >= 3) {
           throw new Error('no controller');

@@ -472,6 +472,31 @@ function streamingDocument(id: string) {
   };
 }
 
+async function readWorkerState(page: Page) {
+  return page.evaluate(async() => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return {
+      controlled: !!navigator.serviceWorker.controller,
+      activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
+    };
+  });
+}
+
+function observeDocumentReload(page: Page, windowMs: number) {
+  return new Promise<string | undefined>((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onReload = () => {
+      clearTimeout(timer);
+      resolve(new URL(page.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
+    };
+    timer = setTimeout(() => {
+      page.off('domcontentloaded', onReload);
+      resolve(undefined);
+    }, windowMs);
+    page.once('domcontentloaded', onReload);
+  });
+}
+
 test('closes a TLS listener with an active HTTPS response', async() => {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-custom-server-cleanup-'));
   let privateKeyPath: string | undefined;
@@ -1477,6 +1502,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       activeWorkerControlsClient: true,
       documentCount: 1
     });
+    await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy?.isServiceWorkerOnline() ?? false), {timeout: 30_000}).toBe(true);
 
     const auth = page.locator('#auth-pages');
     const inviteField = auth.locator('input[aria-label="Invite link or code"]');
@@ -1560,31 +1586,13 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await cdpSession.send('Network.setBypassServiceWorker', {bypass: true});
       await uncontrolledPage.goto(`${appOrigin}/?__invite-test-real-controller=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
-      const workerState = await uncontrolledPage.evaluate(async() => {
-        const registration = await navigator.serviceWorker.getRegistration();
-        return {
-          controlled: !!navigator.serviceWorker.controller,
-          activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
-        };
-      });
+      const workerState = await readWorkerState(uncontrolledPage);
       expect(workerState).toEqual({controlled: false, activeServerId: 'default'});
       await uncontrolledPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
       await expect.poll(() => uncontrolledPage.evaluate(() => Boolean((window as any).apiManagerProxy.serviceWorkerRegistration))).toBe(true);
       expect(await uncontrolledPage.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(false);
 
-      const inviteReloadObservationWindowMs = 6_000;
-      const reloadReason = new Promise<string | undefined>((resolve) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const onReload = () => {
-          clearTimeout(timer);
-          resolve(new URL(uncontrolledPage.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
-        };
-        timer = setTimeout(() => {
-          uncontrolledPage.off('domcontentloaded', onReload);
-          resolve(undefined);
-        }, inviteReloadObservationWindowMs);
-        uncontrolledPage.once('domcontentloaded', onReload);
-      });
+      const reloadReason = observeDocumentReload(uncontrolledPage, 10_000);
       expect(await reloadReason).toBeUndefined();
       await expect(uncontrolledPage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
     } finally {
@@ -1602,28 +1610,10 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await hardReloadCdpSession.send('Network.setBypassServiceWorker', {bypass: true});
       await hardReloadPage.reload({waitUntil: 'domcontentloaded'});
 
-      const noControllerState = await hardReloadPage.evaluate(async() => {
-        const registration = await navigator.serviceWorker.getRegistration();
-        return {
-          controlled: !!navigator.serviceWorker.controller,
-          activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
-        };
-      });
+      const noControllerState = await readWorkerState(hardReloadPage);
       expect(noControllerState).toEqual({controlled: false, activeServerId: 'default'});
 
-      const recoveryReloadWindowMs = 6_000;
-      const recoveryReload = new Promise<string | undefined>((resolve) => {
-        let timer: ReturnType<typeof setTimeout>;
-        const onReload = () => {
-          clearTimeout(timer);
-          resolve(new URL(hardReloadPage.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
-        };
-        timer = setTimeout(() => {
-          hardReloadPage.off('domcontentloaded', onReload);
-          resolve(undefined);
-        }, recoveryReloadWindowMs);
-        hardReloadPage.once('domcontentloaded', onReload);
-      });
+      const recoveryReload = observeDocumentReload(hardReloadPage, 10_000);
 
       await hardReloadPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
       const videoDetails = await hardReloadPage.evaluate(async(doc) => {

@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 300,
-    "reason": "Performance CI measured 300 B chat-list growth versus 504f22f for service-worker control gating, HLS fallback, and v1 invite recovery",
+    "bytes": 376,
+    "reason": "Performance CI measured 300 B growth; 76 B of pending-invite recovery diagnostics brings chat-list growth to 376 B versus 504f22f",
     "issue": "MAIN-4890"
   }
 ]
