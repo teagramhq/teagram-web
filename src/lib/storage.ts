@@ -366,6 +366,16 @@ export default class AppStorage<
     } */
   }
 
+  /** Read the persisted value without the cache or the ordinary non-sensitive error fallback. */
+  public async getStrict<T extends keyof Storage>(key: T): Promise<Storage[T]> {
+    if(!this.useStorage) throw new Error('Storage is unavailable.');
+
+    const storage = await this.getStorage();
+    const [value] = await storage.get<Storage[T]>([key as string]);
+    this.cache[key] = value;
+    return value;
+  }
+
   public async getAll(): Promise<any[]> {
     const storage = await this.getStorage();
     return storage.getAll().catch(() => [] as any[]);

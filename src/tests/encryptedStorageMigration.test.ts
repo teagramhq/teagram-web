@@ -106,6 +106,30 @@ test('mergeDecrypted preserves ciphertext when the encrypted-store read rejects'
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(ciphertext));
 });
 
+test('strict reads distinguish a missing row from a storage read failure', async() => {
+  const db = {
+    name: `strict-storage-read-${++databaseId}`,
+    version: 1,
+    stores: [{name: 'session'}]
+  } as any;
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'session');
+
+  await expect(storage.getStrict('settings')).resolves.toBeUndefined();
+
+  const readFailure = new Error('IndexedDB read failed');
+  const read = vi.spyOn(IDBStorage.prototype, 'get').mockRejectedValue(readFailure);
+  await expect(storage.getStrict('settings')).rejects.toBe(readFailure);
+
+  const unavailableStorage = new AppStorage<Record<string, unknown>, any>({
+    name: `strict-storage-unavailable-${++databaseId}`,
+    version: 1,
+    stores: [{name: 'session'}]
+  } as any, 'session');
+  await expect(unavailableStorage.get('settings', false)).resolves.toBeUndefined();
+  await expect(unavailableStorage.getStrict('settings')).rejects.toThrow('Storage is unavailable.');
+  read.mockRestore();
+});
+
 test('passcode change preflight rejects an unreadable encrypted store', async() => {
   const db = makeDatabase();
   const encryptedStore = new IDBStorage(db, 'webapp__encrypted');

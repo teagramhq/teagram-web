@@ -1,6 +1,7 @@
 import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
+import {SETTINGS_INIT} from '@config/state';
 
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage from '@lib/commonStateStorage';
@@ -301,9 +302,9 @@ export function usePasscodeActions() {
         await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
         await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
 
-        const settings = await commonStateStorage.get('settings', false);
-        if(!settings) throw new Error('Passcode settings are unavailable for durable persistence');
-        const recoveredSettings = {...settings, passcode: {...settings.passcode, enabled: true}};
+        const settings = await commonStateStorage.getStrict('settings');
+        const currentSettings = settings === undefined ? SETTINGS_INIT : settings;
+        const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
         await commonStateStorage.setDurably({settings: recoveredSettings});
         setAppSettingsSilent(recoveredSettings);
         await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage

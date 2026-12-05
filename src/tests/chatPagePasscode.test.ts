@@ -6,6 +6,7 @@ const state = vi.hoisted(() => ({
   rejectServiceToggle: undefined as boolean | undefined,
   mainToggleErrors: [] as (string | undefined)[],
   passcodeData: undefined as any,
+  settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
   coldRestart: false
 }));
@@ -44,6 +45,10 @@ vi.mock('@lib/passcode/utils', () => ({createEncryptionArtifactsForPasscode: asy
 }), deriveEncryptionKey: async() => ({})}));
 vi.mock('@lib/commonStateStorage', () => ({default: {
   get: async(key: string) => key === 'passcode' ? state.passcodeData : state.settings,
+  getStrict: async(key: string) => {
+    if(key === 'settings' && state.settingsReadError) throw state.settingsReadError;
+    return key === 'passcode' ? state.passcodeData : state.settings;
+  },
   set: async(values: any) => {
     state.events.push('save-passcode');
     if(values.passcode) {
@@ -244,7 +249,7 @@ it('keeps startup locked and the recovery marker when migration retry fails', as
   state.mainToggleErrors = [];
 });
 
-it('does not replace unavailable settings with defaults during recovery', async() => {
+it('uses defaults when no settings row exists during recovery', async() => {
   const previousSettings = state.settings;
   const previousPasscodeData = state.passcodeData;
   state.events.length = 0;
@@ -260,15 +265,47 @@ it('does not replace unavailable settings with defaults during recovery', async(
   DeferredIsUsingPasscode.resolveDeferred(true);
 
   try {
-    const recoveryFailed = await usePasscodeActions().unlockWithPasscode('a passcode').then(() => false, () => true);
+    await usePasscodeActions().unlockWithPasscode('a passcode');
+
+    expect(state.events).toContain('save-settings-durable');
+    expect(state.settings.passcode.enabled).toBe(true);
+    expect(state.passcodeData.recoveryPending).toBe(false);
+    expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
+  } finally {
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+});
+
+it('keeps startup locked when the settings read fails during recovery', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  const previousReadError = state.settingsReadError;
+  state.events.length = 0;
+  state.coldRestart = true;
+  state.settingsReadError = new Error('settings read failed');
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    await expect(usePasscodeActions().unlockWithPasscode('a passcode')).rejects.toThrow('Passcode startup recovery did not finish');
+
     expect(state.events).not.toContain('save-settings-durable');
     expect(state.events).not.toContain('set-settings-silent');
     expect(state.passcodeData.recoveryPending).toBe(true);
     expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
-    expect(recoveryFailed).toBe(true);
   } finally {
     state.settings = previousSettings;
     state.passcodeData = previousPasscodeData;
+    state.settingsReadError = previousReadError;
     DeferredIsUsingPasscode.resetDeferred();
     DeferredIsUsingPasscode.resolveDeferred(false);
   }
