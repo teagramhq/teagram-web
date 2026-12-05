@@ -484,8 +484,10 @@ async function setupGuestSignupFlow(options: {
       await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
       await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-      await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
-      await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+      const username = auth.getByRole('textbox', {name: 'Username'});
+      await expect(username).toBeVisible({timeout: 30_000});
+      await expect(username).toBeEnabled({timeout: 60_000});
+      await username.fill(SERVER_USER);
       await auth.getByRole('button', {name: 'Next', exact: true}).click();
       const password = auth.locator('input[name="notsearch_password"]');
       await expect(password).toBeVisible({timeout: 30_000});
