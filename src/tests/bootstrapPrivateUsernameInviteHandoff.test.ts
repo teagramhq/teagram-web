@@ -6,6 +6,8 @@ const handoffMocks = vi.hoisted(() => ({
   capture: vi.fn(),
   reject: vi.fn(),
   fetchConfig: vi.fn(async() => undefined),
+  isServerSelectionOrigin: vi.fn(() => false),
+  getSavedServerTarget: vi.fn(),
   resolveProfile: vi.fn(),
   pinMatches: vi.fn(),
   importApp: vi.fn()
@@ -17,6 +19,7 @@ vi.mock('@config/serverHost', () => ({
   DEFAULT_SERVER_HOST: 'web.teagram.io',
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY: 'private-invite-account-profile-context',
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY: 'private-invite-account-profile',
+  hasPrivateUsernameInviteAccountProfileContext: () => !!sessionStorage.getItem('private-invite-account-profile-context'),
   normalizeServerHost: (host: string) => host,
   hasCrossServerProfileContext: () => false
 }));
@@ -31,9 +34,9 @@ vi.mock('@config/serverSelection', () => ({
   formatSPKIFingerprint: vi.fn(),
   getServerConnectSources: () => ['https:', 'wss:'],
   getServerPin: vi.fn(),
-  getSavedServerTarget: vi.fn(),
+  getSavedServerTarget: handoffMocks.getSavedServerTarget,
   getServerProfileId: vi.fn(),
-  isServerSelectionOrigin: () => false,
+  isServerSelectionOrigin: handoffMocks.isServerSelectionOrigin,
   normalizeServerHost: vi.fn(),
   pinMatches: handoffMocks.pinMatches,
   resolveServerProfile: handoffMocks.resolveProfile,
@@ -63,6 +66,9 @@ describe('bootstrap private username invite account handoff', () => {
     handoffMocks.reject.mockReset();
     handoffMocks.fetchConfig.mockReset();
     handoffMocks.fetchConfig.mockResolvedValue(undefined);
+    handoffMocks.isServerSelectionOrigin.mockReset();
+    handoffMocks.isServerSelectionOrigin.mockReturnValue(false);
+    handoffMocks.getSavedServerTarget.mockReset();
     handoffMocks.resolveProfile.mockReset();
     handoffMocks.pinMatches.mockReset();
     handoffMocks.importApp.mockReset();
@@ -97,7 +103,7 @@ describe('bootstrap private username invite account handoff', () => {
     expect(handoffMocks.importApp).toHaveBeenCalledOnce();
   });
 
-  it('uses the confirmed profile in a reserved account tab despite a different saved server choice', async() => {
+  it('keeps the confirmed server when switching to account one despite a different saved choice', async() => {
     localStorage.clear();
     sessionStorage.clear();
     const transferId = '12345678-1234-1234-1234-123456789abc';
@@ -168,6 +174,44 @@ describe('bootstrap private username invite account handoff', () => {
     expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe(profileId);
     expect(localStorage.getItem('server-choice')).toBe('other.example');
     expect(sessionStorage.getItem('private-invite-account-profile')).toBeNull();
+
+    handoffMocks.isServerSelectionOrigin.mockReturnValue(true);
+    handoffMocks.getSavedServerTarget.mockReturnValue({
+      host: 'other.example',
+      id: `custom-${'c'.repeat(64)}`,
+      target: {mode: 'private', endpoint: 'wss://other.example/apiws'},
+      pin: {host: 'other.example', endpoint: 'wss://other.example/apiws', dc_id: 1, key_fingerprint: 'c'.repeat(64)}
+    });
+    sessionStorage.setItem('teagram.server-ready.v1', 'other.example');
+    history.replaceState(history.state, '', '/');
+    window.name = '';
+    vi.resetModules();
+    handoffMocks.resolveProfile.mockClear();
+
+    const {startBootstrap: startAfterSwitch} = await import('@/bootstrap');
+    await startAfterSwitch();
+
+    expect(handoffMocks.resolveProfile).toHaveBeenCalledWith('chat.example');
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe('chat.example');
+    expect(localStorage.getItem('server-choice')).toBe('other.example');
+  });
+
+  it('does not load invite handoff code for a cold secondary-account tab without invite state', async() => {
+    history.replaceState(history.state, '', '/?account=2');
+    let accountHandoffModuleLoaded = false;
+    vi.doMock('@helpers/privateUsernameInviteAccountHandoff', () => {
+      accountHandoffModuleLoaded = true;
+      return {readPrivateUsernameInviteAccountProfileContext: vi.fn(() => undefined)};
+    });
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      await startBootstrap();
+
+      expect(accountHandoffModuleLoaded).toBe(false);
+    } finally {
+      vi.doUnmock('@helpers/privateUsernameInviteAccountHandoff');
+    }
   });
 
   it('does not terminally reject the invite when discovery is temporarily unavailable', async() => {

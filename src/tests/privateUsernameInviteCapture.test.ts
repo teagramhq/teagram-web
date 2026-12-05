@@ -64,7 +64,7 @@ test('keeps a captured invite in module memory without exposing it on window', a
   expect((window as any).__teagramCapturePrivateUsernameInviteFragment).toBeUndefined();
 });
 
-test('keeps the confirmed server profile bound to its account slot across reloads', async() => {
+test('keeps the confirmed server profile bound to the tab across account switches', async() => {
   window.history.replaceState(window.history.state, '', '/?account=2');
   const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
   const profile = {
@@ -82,8 +82,8 @@ test('keeps the confirmed server profile bound to its account slot across reload
 
   expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
   window.history.replaceState(window.history.state, '', '/?account=3');
-  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toBeUndefined();
-  window.history.replaceState(window.history.state, '', '/?account=2');
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
+  window.history.replaceState(window.history.state, '', '/');
   expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
 });
 

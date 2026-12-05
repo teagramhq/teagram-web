@@ -15,6 +15,14 @@ export function hasCrossServerProfileContext() {
   }
 }
 
+export function hasPrivateUsernameInviteAccountProfileContext() {
+  try {
+    return !!sessionStorage.getItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY);
+  } catch{
+    return false;
+  }
+}
+
 export function normalizeServerHost(input: string) {
   const value = input.trim();
   const separator = value.lastIndexOf(':');

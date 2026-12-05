@@ -108,9 +108,6 @@ export function takePrivateUsernameInviteAccountProfileContext(): PrivateUsernam
 }
 
 export function readPrivateUsernameInviteAccountProfileContext(): PrivateUsernameInviteAccountProfileContext | undefined {
-  const account = new URLSearchParams(location.search).get('account');
-  if(!account) return;
-
   let stored: string | null;
   try {
     stored = sessionStorage.getItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY);
@@ -121,7 +118,7 @@ export function readPrivateUsernameInviteAccountProfileContext(): PrivateUsernam
 
   try {
     const value: unknown = JSON.parse(stored);
-    if(!isRecord(value) || value.account !== account) return;
+    if(!isRecord(value)) return;
     return parseAccountProfileContext(value);
   } catch{
     return;
@@ -129,8 +126,7 @@ export function readPrivateUsernameInviteAccountProfileContext(): PrivateUsernam
 }
 
 export function storePrivateUsernameInviteAccountProfileContext(profile: PrivateUsernameInviteAccountProfileContext) {
-  const account = new URLSearchParams(location.search).get('account');
   const validatedProfile = parseAccountProfileContext(profile);
-  if(!account || !validatedProfile) throw new Error('Could not retain the verified invite server for this account tab');
-  sessionStorage.setItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY, JSON.stringify({account, ...validatedProfile}));
+  if(!validatedProfile) throw new Error('Could not retain the verified invite server for this account tab');
+  sessionStorage.setItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY, JSON.stringify(validatedProfile));
 }

@@ -1,6 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {hasCrossServerProfileContext} from '@config/serverHost';
+import {hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -1021,7 +1021,7 @@ async function boot() {
     return;
   }
 
-  const accountProfile = new URLSearchParams(location.search).has('account') ?
+  const accountProfile = hasPrivateUsernameInviteAccountProfileContext() ?
     (await import('@helpers/privateUsernameInviteAccountHandoff')).readPrivateUsernameInviteAccountProfileContext() : undefined;
   if(accountProfile) {
     await bootReservedInviteAccountProfile(accountProfile);
