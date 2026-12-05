@@ -182,6 +182,7 @@
 		&.record-video .btn-send-icon-record-video,
 		&.edit .btn-send-icon-edit,
 		&.schedule .btn-send-icon-schedule,
+    &.stop .btn-send-icon-stop,
     &.forward .btn-send-icon-forward {
 			visibility: visible !important;
       animation: grow-icon .4s forwards ease-in-out !important;
@@ -1426,7 +1427,7 @@
   position: absolute;
 	background-color: var(--surface-color) !important;
 	border-radius: 50%;
-	color: var(--secondary-text-color);
+	color: var(--primary-text-color);
 	font-size: 1.5rem;
 	display: flex;
 	align-items: center;

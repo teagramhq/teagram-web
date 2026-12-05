@@ -233,7 +233,7 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
       } else {
         this.deleteDialogByKey(key);
       }
-      this.appDialogsManager.processContact?.(dialog.peerId);
+      this.appDialogsManager.processContact(dialog.peerId);
     });
 
     this.listenerSetter.add(rootScope)('dialog_unread', ({dialog}) => {
@@ -263,7 +263,7 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
         this.updateDialog(dialog);
       }
 
-      this.appDialogsManager.processContact?.(peerId);
+      this.appDialogsManager.processContact(peerId);
     });
 
     this.listenerSetter.add(rootScope)('filter_update', async(filter) => {
@@ -979,7 +979,7 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
     super.onScrolledBottom();
 
     if(this.hasReachedTheEnd) {
-      this.appDialogsManager.loadContacts?.();
+      this.appDialogsManager.loadContacts();
     }
   }
 
