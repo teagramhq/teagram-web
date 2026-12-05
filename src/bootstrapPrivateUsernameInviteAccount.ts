@@ -26,7 +26,12 @@ type Dependencies = {
   showPanel: (title: string, description?: string) => {card: HTMLElement},
   addError: (card: HTMLElement, message: string) => void,
   serverDiscoveryErrorMessage: (host: string, error: unknown) => string,
-  showServerIdentityChanged: (discovered: DiscoveredServer, pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>, id: string) => void,
+  showServerIdentityChanged: (
+    discovered: DiscoveredServer,
+    pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
+    id: string,
+    options?: {allowForget?: boolean, allowChooseAnother?: boolean}
+  ) => void,
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: InviteIdentityRejection) => Promise<unknown>,
   importApp: () => Promise<unknown>
@@ -72,7 +77,10 @@ export async function bootReservedInviteAccountProfile(
   }) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);
     if(mismatch) {
-      showServerIdentityChanged(mismatch.discovered, mismatch.pin, mismatch.id);
+      showServerIdentityChanged(mismatch.discovered, mismatch.pin, mismatch.id, {
+        allowForget: false,
+        allowChooseAnother: false
+      });
     } else {
       const {card} = showPanel('Could not verify this server profile');
       addError(card, message);

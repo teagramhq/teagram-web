@@ -844,8 +844,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     showPanel,
     addError,
     serverDiscoveryErrorMessage,
-    showServerIdentityChanged: (discovered, pin, id) =>
-      showServerIdentityChanged(discovered, pin, id, {allowForget: false, allowChooseAnother: false}),
+    showServerIdentityChanged,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp: () => import('./index')
