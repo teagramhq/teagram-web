@@ -243,3 +243,33 @@ it('keeps startup locked and the recovery marker when migration retry fails', as
   expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
   state.mainToggleErrors = [];
 });
+
+it('does not replace unavailable settings with defaults during recovery', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = true;
+  state.settings = undefined;
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    const recoveryFailed = await usePasscodeActions().unlockWithPasscode('a passcode').then(() => false, () => true);
+    expect(state.events).not.toContain('save-settings-durable');
+    expect(state.events).not.toContain('set-settings-silent');
+    expect(state.passcodeData.recoveryPending).toBe(true);
+    expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+    expect(recoveryFailed).toBe(true);
+  } finally {
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+});
