@@ -1,0 +1,315 @@
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {MTProtoTarget} from '@config/mtprotoTarget';
+import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
+
+const handoffMocks = vi.hoisted(() => ({
+  capture: vi.fn(),
+  reject: vi.fn(),
+  fetchConfig: vi.fn(async() => undefined),
+  resolveProfile: vi.fn(),
+  pinMatches: vi.fn(),
+  importApp: vi.fn()
+}));
+
+vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: handoffMocks.fetchConfig}));
+vi.mock('@config/serverHost', () => ({
+  CROSS_SERVER_PROFILE_CONTEXT_KEY: 'cross-server-profile',
+  DEFAULT_SERVER_HOST: 'web.teagram.io',
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY: 'private-invite-account-profile-context',
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY: 'private-invite-account-profile',
+  normalizeServerHost: (host: string) => host,
+  hasCrossServerProfileContext: () => false
+}));
+vi.mock('@config/serverSelection', () => ({
+  ACTIVE_SERVER_ID_KEY: 'active-server-id',
+  DEFAULT_SERVER_HOST: 'web.teagram.io',
+  SERVER_CHOICE_KEY: 'server-choice',
+  SERVER_TARGET_KEY: 'server-target',
+  cleanServerHost: vi.fn(),
+  forgetServer: vi.fn(),
+  formatServerKeyId: vi.fn(),
+  formatSPKIFingerprint: vi.fn(),
+  getServerConnectSources: () => ['https:', 'wss:'],
+  getServerPin: vi.fn(),
+  getSavedServerTarget: vi.fn(),
+  getServerProfileId: vi.fn(),
+  isServerSelectionOrigin: () => false,
+  normalizeServerHost: vi.fn(),
+  pinMatches: handoffMocks.pinMatches,
+  resolveServerProfile: handoffMocks.resolveProfile,
+  setServerSelectionAction: vi.fn(),
+  storeSavedServerTarget: vi.fn(),
+  websocketConnectionFailureMessage: vi.fn((host: string) => `${host} is unreachable`),
+  writeServerPin: vi.fn()
+}));
+vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
+  capturePrivateUsernameInviteAccountHandoff: handoffMocks.capture,
+  rejectPrivateUsernameInviteAccountHandoff: handoffMocks.reject,
+  isPrivateUsernameInviteAccountHandoffPending: () => false,
+  preparePrivateUsernameInviteAccountHandoff: vi.fn()
+}));
+vi.mock('@lib/langPack', () => ({i18n: () => ''}));
+vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn()}));
+vi.mock('@components/serverEndpointDetails', () => ({createServerEndpointBlock: vi.fn()}));
+vi.mock('../index', () => {
+  handoffMocks.importApp();
+  return {};
+});
+
+describe('bootstrap private username invite account handoff', () => {
+  afterEach(() => {
+    vi.resetModules();
+    handoffMocks.capture.mockReset();
+    handoffMocks.reject.mockReset();
+    handoffMocks.fetchConfig.mockReset();
+    handoffMocks.fetchConfig.mockResolvedValue(undefined);
+    handoffMocks.resolveProfile.mockReset();
+    handoffMocks.pinMatches.mockReset();
+    handoffMocks.importApp.mockReset();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    sessionStorage.clear();
+    window.name = '';
+    history.replaceState(history.state, '', '/');
+    document.head.querySelectorAll('[data-server-policy]').forEach((element) => element.remove());
+    delete (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__;
+    delete (window as any).__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete (window as any).__TEAGRAM_ACTIVE_MTPROTO_TARGET__;
+    delete (window as any).__TEAGRAM_ACTIVE_SERVER_PIN__;
+  });
+
+  it('starts the handoff for a pinless default profile on its matching fixed-target host', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const host = MTProtoTarget.mode === 'private' ? new URL(MTProtoTarget.endpoint).hostname : location.hostname;
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({transferId, host, id: 'default'}));
+    handoffMocks.capture.mockResolvedValue(true);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).toHaveBeenCalledOnce();
+    expect(handoffMocks.capture.mock.calls[0][2]).toBe(host);
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(host);
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe('default');
+    expect(handoffMocks.importApp).toHaveBeenCalledOnce();
+  });
+
+  it('uses the confirmed profile in a reserved account tab despite a different saved server choice', async() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'b'.repeat(64)
+    };
+    const profileId = `custom-${'a'.repeat(64)}`;
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=3');
+    localStorage.setItem('server-choice', 'other.example');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: profileId,
+      pin: profilePin
+    }));
+    const captureBootstrap = await import('@helpers/privateUsernameInviteAccountHandoff');
+    expect(captureBootstrap.hasPrivateUsernameInviteAccountHandoff()).toBe(true);
+    expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext()).toEqual({
+      host: 'chat.example',
+      id: profileId,
+      pin: profilePin
+    });
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: profileId,
+      pin: profilePin
+    }));
+    const discovered = {
+      host: 'chat.example',
+      id: profileId,
+      target: {mode: 'private', endpoint: profilePin.endpoint},
+      pin: profilePin,
+      guestSignUpEnabled: false
+    };
+    handoffMocks.resolveProfile.mockResolvedValue({id: profileId, pinState: 'match', server: discovered, pin: profilePin});
+    handoffMocks.pinMatches.mockReturnValue(true);
+    handoffMocks.capture.mockImplementation(async() => true);
+    handoffMocks.reject.mockImplementation(() => true);
+    class OpenWebSocket extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal('WebSocket', OpenWebSocket);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.resolveProfile).toHaveBeenCalledWith('chat.example');
+    expect(handoffMocks.pinMatches).toHaveBeenCalledWith(discovered, profilePin);
+    expect(handoffMocks.capture).toHaveBeenCalledOnce();
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture.mock.calls[0][2]).toBe('chat.example');
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe('chat.example');
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe(profileId);
+    expect(localStorage.getItem('server-choice')).toBe('other.example');
+    expect(sessionStorage.getItem('private-invite-account-profile')).toBeNull();
+  });
+
+  it('does not terminally reject the invite when discovery is temporarily unavailable', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'b'.repeat(64)
+    };
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=3');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: `custom-${'a'.repeat(64)}`,
+      pin: profilePin
+    }));
+    handoffMocks.resolveProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('Could not reach chat.example');
+  });
+
+  it('does not terminally reject the invite when the confirmed server WebSocket is unavailable', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'b'.repeat(64)
+    };
+    const profileId = `custom-${'a'.repeat(64)}`;
+    const discovered = {
+      host: 'chat.example',
+      id: profileId,
+      target: {mode: 'private', endpoint: profilePin.endpoint},
+      pin: profilePin,
+      guestSignUpEnabled: false
+    };
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=3');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: profileId,
+      pin: profilePin
+    }));
+    handoffMocks.resolveProfile.mockResolvedValue({id: profileId, pinState: 'match', server: discovered, pin: profilePin});
+    handoffMocks.pinMatches.mockReturnValue(true);
+    class FailedWebSocket extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('error')));
+      }
+
+      close() {
+        this.readyState = 3;
+      }
+    }
+    vi.stubGlobal('WebSocket', FailedWebSocket);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).not.toHaveBeenCalled();
+    expect(handoffMocks.capture).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('chat.example is unreachable');
+  });
+
+  it('rejects a reserved invite opened on a different configured build host as for another server', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: 'default'
+    }));
+    handoffMocks.reject.mockResolvedValue(true);
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'invite-for-other-server');
+    expect(document.body.textContent).toContain('This account tab was opened for chat.example, but this build is configured for');
+    expect(document.querySelector('.server-picker button')).toBeNull();
+  });
+
+  it('classifies a pinless reserved profile as unavailable when no build target exists', () => {
+    expect(getReservedInviteAccountProfileRejection({host: 'web.teagram.io', id: 'default'}, undefined, 'web.teagram.io'))
+    .toEqual({
+      reason: 'server-identity-unavailable',
+      message: 'The confirmed profile for web.teagram.io is no longer available.'
+    });
+  });
+
+  it('rejects a deferred invite when a configured server no longer matches its pin', async() => {
+    const transferId = '12345678-1234-1234-1234-123456789abc';
+    const profilePin = {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)};
+    window.name = `teagram-v1-invite:${transferId}`;
+    history.replaceState(history.state, '', '/?account=2');
+    sessionStorage.setItem('private-invite-account-profile', JSON.stringify({
+      transferId,
+      host: 'chat.example',
+      id: `custom-${'a'.repeat(64)}`,
+      pin: profilePin
+    }));
+    handoffMocks.resolveProfile.mockResolvedValue({
+      id: `custom-${'a'.repeat(64)}`,
+      pinState: 'mismatch',
+      pin: {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)},
+      server: {host: 'chat.example', id: `custom-${'a'.repeat(64)}`, target: {mode: 'private', endpoint: 'wss://chat.example/apiws'}}
+    });
+    handoffMocks.reject.mockResolvedValue(true);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      await startBootstrap();
+
+      expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-mismatch');
+      expect(handoffMocks.capture).not.toHaveBeenCalled();
+    } finally {
+      window.name = '';
+      history.replaceState(history.state, '', '/');
+    }
+  });
+
+  it('rejects a deferred invite with a non-retryable reason when no build target exists', async() => {
+    handoffMocks.reject.mockResolvedValue(true);
+
+    const {bootWithoutTarget} = await import('@/bootstrap');
+    await bootWithoutTarget(true);
+
+    expect(handoffMocks.reject).toHaveBeenCalledOnce();
+    expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-unavailable');
+  });
+});

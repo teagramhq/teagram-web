@@ -3,7 +3,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   normalizeServerHost: vi.fn((host: string) => host.toLowerCase()),
   isServerSelectionOrigin: vi.fn((host: string) => host === 'web.teagram.io'),
-  decodeFragmentLink: vi.fn((): {type: 1, host?: string, username: string} => ({type: 1, username: 'alice'})),
+  decodeFragmentLink: vi.fn((): {type: number, host?: string, username?: string, secret?: Uint8Array} => ({type: 1, username: 'alice'})),
   isDispatchableFragment: vi.fn(),
   logError: vi.fn()
 }));
@@ -77,12 +77,12 @@ describe('startup fragment validation', () => {
     expect(mocks.isDispatchableFragment).not.toHaveBeenCalled();
   });
 
-  it('rejects a hosted type-5 fragment before loading its decoder', async() => {
-    mocks.decodeFragmentLink.mockClear();
+  it('accepts a hosted type-5 invite for routing without dispatching it on this server', async() => {
+    mocks.decodeFragmentLink.mockClear().mockReturnValueOnce({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
     mocks.isDispatchableFragment.mockClear();
-    await expect(validateFragmentLink('#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', true)).resolves.toBe(false);
+    await expect(validateFragmentLink('#~ZQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f', true)).resolves.toBe(true);
 
-    expect(mocks.decodeFragmentLink).not.toHaveBeenCalled();
+    expect(mocks.decodeFragmentLink).toHaveBeenCalledOnce();
     expect(mocks.isDispatchableFragment).not.toHaveBeenCalled();
   });
 });

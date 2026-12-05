@@ -78,6 +78,32 @@ describe('open v1 fragment links', () => {
     await vi.waitFor(() => expect(reportFailure).toHaveBeenCalledWith(failure));
   });
 
+  it('routes a hosted v1 invite through host consent instead of the current server', () => {
+    const fragment = encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
+    const host: FragmentRouteHost = {phase: 'ready', sequence: 1, routeId: 1};
+
+    routeFragmentHash(host, fragment, 1, true, true, vi.fn());
+
+    expect(mocks.routeCrossServerFragment).toHaveBeenCalledWith(fragment);
+    expect(mocks.handleSignedInInviteLink).not.toHaveBeenCalled();
+  });
+
+  it('propagates a same-host invite processing failure to its caller', async() => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string};
+    const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+    const failure = new Error('invite handoff failed');
+    const fragment = encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
+    mocks.handleSignedInInviteLink.mockImplementationOnce(() => { throw failure; });
+
+    try {
+      await expect(openFragmentLink(fragment, false)).rejects.toBe(failure);
+    } finally {
+      if(previousHost === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
+    }
+  });
+
   it('holds a link that arrives before startup is ready and replays it after readiness', () => {
     const fragment = encodeFragmentLink({type: 1, username: 'alice'});
     const state = createStartupState();

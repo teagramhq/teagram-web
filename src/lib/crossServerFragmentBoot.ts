@@ -1,7 +1,8 @@
 import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
-import {decodeFragmentLink, encodeFragmentLink, FragmentLinkError, type FragmentLink} from '@lib/fragmentLink';
+import {decodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
+import {isPrivateUsernameInviteAccountHandoffPending, preparePrivateUsernameInviteAccountHandoff, rejectPrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 export type CrossServerBootPanel = {
   showPanel: (title: string, description?: string) => {shell: HTMLElement, card: HTMLElement},
@@ -9,20 +10,51 @@ export type CrossServerBootPanel = {
   addError: (card: HTMLElement, message: string) => void
 };
 
-type RouteContext = {targetWindow: Window, used: boolean};
+type RouteContext = {targetWindow: Window, used: boolean, invite: boolean};
+type TransferFailureReason = 'server-identity-mismatch' | 'invite-for-other-server' | 'server-identity-unavailable' | 'transfer-failed';
+type PendingTransferFailure =
+  | {host: string, reason: 'transfer-failed', fragment: string}
+  | {host: string, reason: Exclude<TransferFailureReason, 'transfer-failed'>};
+
+export function createPendingTransferFailure(fragment: string, host: string, reason: TransferFailureReason): PendingTransferFailure {
+  return reason === 'transfer-failed' ? {host, reason, fragment} : {host, reason};
+}
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
 export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
   const {showPanel, createButton, addError} = ui;
 
   function clearSourceHash(fragment: string) {
-    if(location.hash !== fragment) return;
-    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-    // The navigation controller lives in the app chunk, which registers this reset once it has loaded.
-    (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
+    if(location.hash === fragment) {
+      history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+      // The navigation controller lives in the app chunk, which registers this reset once it has loaded.
+      (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
+    }
+    if(fragment.startsWith('#~Z')) {
+      (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(fragment);
+      (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(fragment);
+    }
   }
 
-  function confirm(host: string, signal: AbortSignal, isCurrent: () => boolean) {
+  let activeConfirmationShell: HTMLElement | undefined;
+  let retryRoute: (fragment: string) => void = () => {};
+  const pendingTransferFailures: PendingTransferFailure[] = [];
+
+  function showPendingTransferFailures() {
+    if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
+    const failures = pendingTransferFailures.splice(0);
+    const {card} = showPanel('Could not open this server');
+    failures.forEach((failure) => {
+      addError(card, failure.reason === 'server-identity-mismatch' ?
+        'The server identity changed. The invite was discarded for your safety.' : failure.reason === 'server-identity-unavailable' ?
+          `This invite is for ${failure.host}. Open it on ${failure.host} to continue.` : failure.reason === 'invite-for-other-server' ?
+            `This invite is for a different server (${failure.host}), so it was not added here.` :
+            'The invite could not be transferred. It is still available; try again.');
+      if(failure.reason === 'transfer-failed') card.append(createButton('Try again', () => retryRoute(failure.fragment)));
+    });
+  }
+
+  function confirm(host: string, signal: AbortSignal, isCurrent: () => boolean, link: FragmentLink) {
     return new Promise<{confirmed: boolean, context?: RouteContext, dispose: () => void}>((resolve) => {
       let settled = false;
       let context: RouteContext | undefined;
@@ -30,6 +62,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         'Open link on another server',
         'This is a different server. Your current account stays signed in in this tab; signing in there is separate.'
       );
+      activeConfirmationShell = shell;
       const server = document.createElement('p');
       server.textContent = host;
       server.dir = 'ltr';
@@ -39,8 +72,10 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         if(settled) return;
         settled = true;
         signal.removeEventListener('abort', onAbort);
-        if(targetWindow) context = {targetWindow, used: false};
+        if(activeConfirmationShell === shell) activeConfirmationShell = undefined;
+        if(targetWindow) context = {targetWindow, used: false, invite: link.type === 5};
         shell.remove();
+        showPendingTransferFailures();
         resolve({
           confirmed,
           ...(context ? {context} : {}),
@@ -72,23 +107,64 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     });
   }
 
-  function open(link: FragmentLink, context: RouteContext, signal: AbortSignal) {
+  function open(link: FragmentLink, context: RouteContext, signal: AbortSignal, fragment: string) {
     if(signal.aborted || !link.host) return;
-    const localFragment = makeServerLocalFragment(link);
+    const localFragment = link.type === 5 ? '' : makeServerLocalFragment(link);
     const targetUrl = new URL(location.href);
     targetUrl.searchParams.delete('account');
     targetUrl.searchParams.delete('__tg_server');
     targetUrl.searchParams.delete('__tg_target');
     targetUrl.searchParams.set(CROSS_SERVER_PROFILE_QUERY_PARAM, '1');
     targetUrl.hash = localFragment;
+    let inviteHandoff: ReturnType<typeof preparePrivateUsernameInviteAccountHandoff>;
+    let identityRejected = false;
+    let inviteForOtherServer = false;
+    let targetUnavailable = false;
+    if(link.type === 5) {
+      inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
+        targetWindow: context.targetWindow,
+        targetHost: link.host,
+        timeoutMs: 300_000,
+        onIdentityMismatch: () => { identityRejected = true; },
+        onInviteForOtherServer: () => { inviteForOtherServer = true; },
+        onTargetUnavailable: () => { targetUnavailable = true; }
+      });
+      if(!inviteHandoff) throw new Error('The invite could not be prepared for the confirmed server.');
+    }
     try {
       context.targetWindow.sessionStorage.clear();
-      writeCrossServerProfileContext(context.targetWindow.sessionStorage, link.host, localFragment);
-      context.targetWindow.opener = null;
-      context.targetWindow.location.replace(targetUrl.href);
+      writeCrossServerProfileContext(context.targetWindow.sessionStorage, link.host, localFragment || undefined);
+      if(!context.invite) context.targetWindow.opener = null;
+      if(inviteHandoff) {
+        context.used = true;
+        const reportTransferFailure = () => {
+          const reason: TransferFailureReason = identityRejected ? 'server-identity-mismatch' :
+            targetUnavailable ? 'server-identity-unavailable' : inviteForOtherServer ? 'invite-for-other-server' : 'transfer-failed';
+          if(reason !== 'transfer-failed') clearSourceHash(fragment);
+          try {
+            context.targetWindow.close();
+          } catch(error) {
+            console.error('could not close the failed invite tab', error);
+          }
+          pendingTransferFailures.push(createPendingTransferFailure(fragment, link.host ?? defaultHost, reason));
+          showPendingTransferFailures();
+        };
+        const finishTransfer = (transferred: boolean) => {
+          if(transferred) clearSourceHash(fragment);
+          else reportTransferFailure();
+        };
+        void inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
+          console.error('invite account handoff failed', error);
+          finishTransfer(false);
+        });
+        return;
+      } else {
+        context.targetWindow.location.replace(targetUrl.href);
+      }
       context.used = true;
-      clearSourceHash(encodeFragmentLink(link));
+      clearSourceHash(fragment);
     } catch{
+      inviteHandoff?.cancel();
       throw new Error('The separate server tab could not be prepared. Check browser storage and pop-up settings.');
     }
   }
@@ -96,7 +172,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   const router = createCrossServerFragmentRouter({
     defaultHost,
     async decode(fragment) {
-      if(!/^#~(?!(?:[A-P]|[a-z0-9_-])|(?:R|Z)Q)/.test(fragment)) return;
+      if(!/^#~(?!(?:[A-P]|[a-z0-9_-]))/.test(fragment)) return;
       try {
         return decodeFragmentLink(fragment);
       } catch(error) {
@@ -107,9 +183,9 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     getHash: () => location.hash,
     confirm,
     resolveServer: async(host) => host,
-    open: async(link, host, context, signal) => {
+    open: async(link, host, context, signal, fragment) => {
       if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');
-      open(link, context, signal);
+      await open(link, context, signal, fragment);
     },
     onCancel: clearSourceHash,
     onError: () => {
@@ -117,6 +193,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       addError(card, 'The separate server tab could not be opened. Check browser storage and pop-up settings.');
     }
   });
+  retryRoute = (fragment) => { void router.route(fragment, true); };
   router.listen(window);
   return router;
 }
@@ -128,7 +205,7 @@ export async function routeHostedStartupFragment(
 ) {
   try {
     const link = decodeFragmentLink(fragment);
-    if(link.host && link.host !== defaultHost && link.type !== 5) await route(fragment);
+    if(link.host && link.host !== defaultHost) await route(fragment);
   } catch(error) {
     if(!(error instanceof FragmentLinkError)) throw error;
   }
@@ -162,5 +239,9 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
     }
     location.reload();
   });
-  void select(host, new AbortController().signal);
+  void select(host, new AbortController().signal).then(() => {
+    if(!readCrossServerProfileContext()?.ready && isPrivateUsernameInviteAccountHandoffPending()) {
+      rejectPrivateUsernameInviteAccountHandoff();
+    }
+  });
 }

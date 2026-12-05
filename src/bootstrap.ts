@@ -1,7 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {CROSS_SERVER_PROFILE_CONTEXT_KEY, hasCrossServerProfileContext} from '@config/serverHost';
-import type {CrossServerProfileContext} from '@lib/crossServerFragment';
+import {hasCrossServerProfileContext} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -18,6 +17,7 @@ import {
   getServerProfileId,
   isServerSelectionOrigin,
   normalizeServerHost,
+  pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
   storeSavedServerTarget,
@@ -36,7 +36,8 @@ import '@/scss/style.scss';
 import {putPreloader} from '@components/putPreloader';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -48,7 +49,29 @@ const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
 
-type CrossServerRouter = {route: (fragment: string) => Promise<boolean>, listen: (target?: Window) => () => void};
+function hasPrivateUsernameInviteAccountHandoff() {
+  return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) && new URLSearchParams(location.search).has('account');
+}
+
+function hasDeferredPrivateUsernameInviteAccountHandoff() {
+  const params = new URLSearchParams(location.search);
+  return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) &&
+    params.get('__tg_cross_server_profile') !== '1' && params.has('account');
+}
+
+async function startPrivateUsernameInviteHandoff() {
+  const {startPrivateUsernameInviteHandoff: start} = await import('@helpers/privateUsernameInviteAccountHandoff');
+  return start();
+}
+
+async function rejectPendingPrivateUsernameInviteHandoff(
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
+) {
+  const {rejectPendingPrivateUsernameInviteHandoff: reject} = await import('@helpers/privateUsernameInviteAccountHandoff');
+  return reject(reason);
+}
+
+type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void};
 let crossServerRouter: CrossServerRouter | undefined;
 let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
 
@@ -57,6 +80,7 @@ runtime.__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__ = routeCrossServerFragmentFromBo
 function setActiveContext(id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer, autoGuest = false) {
   runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id;
   runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+  runtime.__TEAGRAM_ACTIVE_SERVER_PIN__ = discovered?.pin;
   runtime.__TEAGRAM_ACTIVE_MTPROTO_TARGET__ = target;
   runtime.__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = discovered?.guestSignUpEnabled === true;
   runtime.__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = discovered?.turnstileSiteKey;
@@ -196,7 +220,8 @@ async function activateServer(
   rememberChoice: string,
   probeConnection = false,
   discovered?: DiscoveredServer,
-  autoGuest = false
+  autoGuest = false,
+  beforeApp?: () => Promise<unknown>
 ) {
   if(probeConnection && target.mode === 'private') {
     const connected = await probeWebSocket(target.endpoint);
@@ -229,6 +254,9 @@ async function activateServer(
 
   setActiveContext(id, host, target, discovered, autoGuest);
   document.querySelector('.server-picker')?.remove();
+  const receivePrivateInvite = beforeApp ||
+    (hasDeferredPrivateUsernameInviteAccountHandoff() ? startPrivateUsernameInviteHandoff : undefined);
+  await receivePrivateInvite?.();
   await import('./index');
 }
 
@@ -285,9 +313,9 @@ async function getCrossServerFragmentRouter() {
   }
 }
 
-async function routeCrossServerFragmentFromBootstrap(fragment: string) {
+async function routeCrossServerFragmentFromBootstrap(fragment: string, allowCaptured = getCapturedPrivateUsernameInvite() === fragment) {
   const router = await getCrossServerFragmentRouter();
-  return router.route(fragment);
+  return router.route(fragment, allowCaptured);
 }
 
 async function showServerPicker(initialError?: string) {
@@ -342,6 +370,7 @@ async function showServerPicker(initialError?: string) {
 
     const {server: discovered, pin, pinState, id} = profile;
     if(pinState === 'mismatch') {
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
       showServerIdentityChanged(discovered, pin!, id);
       return;
     }
@@ -642,6 +671,7 @@ function createServerSelectionAction(
 
     const {server: discovered, pin, pinState} = profile;
     if(pinState === 'mismatch') {
+      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
       blockedServer = discovered;
       blockedPin = pin;
       publish({phase: 'checking', host, changing, locked: true});
@@ -784,16 +814,42 @@ function showServerIdentityChanged(
   }
 }
 
-async function bootConfiguredServer(config: {server: string, autoGuest: boolean}) {
+async function bootConfiguredServer(config: {server: string, autoGuest: boolean}, beforeApp?: () => Promise<unknown>) {
   setConnectPolicy(config.server);
   const {server: discovered, pin, pinState, id} = await resolveServerProfile(config.server);
   if(pinState === 'mismatch') {
+    if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
     showServerIdentityChanged(discovered, pin!, id, {allowForget: false, allowChooseAnother: false});
     return;
   }
 
   if(pinState === 'first-use') await writeServerPin(discovered);
-  await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest);
+  await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest, beforeApp);
+}
+
+async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
+  const {bootReservedInviteAccountProfile: boot} = await import('./bootstrapPrivateUsernameInviteAccount');
+  await boot(profile, persistProfileForAccountTab, {
+    buildTarget,
+    pageHost,
+    pinMatches,
+    resolveServerProfile,
+    websocketConnectionFailureMessage,
+    setServerSelectionPolicy,
+    setActiveContext,
+    setConnectPolicy,
+    setServerSelectionAction,
+    createServerSelectionAction,
+    probeWebSocket,
+    showPanel,
+    addError,
+    serverDiscoveryErrorMessage,
+    showServerIdentityChanged: (discovered, pin, id) =>
+      showServerIdentityChanged(discovered, pin, id, {allowForget: false, allowChooseAnother: false}),
+    startPrivateUsernameInviteHandoff,
+    rejectPendingPrivateUsernameInviteHandoff,
+    importApp: () => import('./index')
+  });
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {
@@ -894,7 +950,7 @@ function showServerCheckShell(host: string) {
 
 // A new tab on a pinned, already active server connects in place. Reloading would give the
 // page a new client id and drop what the service worker holds for it, such as a share target.
-async function connectSavedServer(savedChoice: string) {
+async function connectSavedServer(savedChoice: string, beforeApp?: () => Promise<unknown>) {
   let host: string;
   let previousId: string;
   try {
@@ -931,6 +987,7 @@ async function connectSavedServer(savedChoice: string) {
   setActiveContext(id, host, target, discovered);
   setConnectPolicy(host, target, true);
   setServerSelectionAction(createServerSelectionAction({phase: 'connected', host}, host));
+  await beforeApp?.();
   await import('./index');
   return true;
 }
@@ -943,52 +1000,64 @@ function isDefaultServerChoice(choice: string) {
   }
 }
 
-async function bootCrossServerProfile(context: CrossServerProfileContext) {
-  const {host} = context;
-  const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
-  await boot(context, {
-    showPanel,
-    createButton,
-    addError,
-    setPolicy: setServerSelectionPolicy,
-    async restore() {
-      try {
-        const profile = await resolveServerProfile(host);
-        if(profile.pinState === 'match' && await probeWebSocket(profile.server.target.endpoint)) {
-          setActiveContext(profile.id, host, profile.server.target, profile.server);
-          setConnectPolicy(host, profile.server.target, true);
-          setServerSelectionAction(createServerSelectionAction({phase: 'connected', host, locked: true}, host));
-          await import('./index');
-          return true;
-        }
-      } catch(error) {
-        console.error('Could not restore the linked server profile', error);
-      }
-      return false;
-    },
-    async startSelection(onSelected) {
-      const action = createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
-      await startSelectionApp(action);
-      return action.select;
-    }
-  });
+export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boolean) {
+  setServerSelectionAction(undefined);
+  if(deferredPrivateInviteAccountHandoff) {
+    await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
+  }
+  await import('./index');
 }
 
 async function boot() {
-  if(hasCrossServerProfileContext()) {
-    const {
-      clearCrossServerProfileFragment,
-      readCrossServerProfileContext: readValidatedCrossServerProfileContext
-    } = await import('@lib/crossServerFragment');
-    const crossServerContext = readValidatedCrossServerProfileContext();
-    if(crossServerContext) {
-      runtime.__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__ = clearCrossServerProfileFragment;
-      await bootCrossServerProfile(crossServerContext);
+  if(hasPrivateUsernameInviteAccountHandoff()) {
+    const {takePrivateUsernameInviteAccountProfileContext} = await import('@helpers/privateUsernameInviteAccountHandoff');
+    const profile = takePrivateUsernameInviteAccountProfileContext();
+    if(!profile) {
+      await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
+      const {card} = showPanel('Could not verify the invite server');
+      addError(card, 'The account tab could not confirm which server to use.');
       return;
     }
+    await bootReservedInviteAccountProfile(profile, true);
+    return;
+  }
+
+  const accountProfile = new URLSearchParams(location.search).has('account') ?
+    (await import('@helpers/privateUsernameInviteAccountHandoff')).readPrivateUsernameInviteAccountProfileContext() : undefined;
+  if(accountProfile) {
+    await bootReservedInviteAccountProfile(accountProfile);
+    return;
+  }
+
+  if(hasCrossServerProfileContext()) {
+    const {bootCrossServerProfileContext: boot} = await import('./bootstrapCrossServerProfile');
+    if(await boot({
+      showPanel,
+      createButton,
+      addError,
+      setServerSelectionPolicy,
+      resolveServerProfile,
+      probeWebSocket,
+      setActiveContext,
+      setConnectPolicy,
+      setServerSelectionAction,
+      createServerSelectionAction,
+      startPrivateUsernameInviteHandoff,
+      rejectPendingPrivateUsernameInviteHandoff,
+      importApp: () => import('./index'),
+      startSelectionApp
+    })) return;
+  }
+
+  const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
+  if(deferredPrivateInviteAccountHandoff) {
+    let savedChoice = '';
     try {
-      sessionStorage.removeItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+      savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
     } catch{}
+    if(savedChoice && !isDefaultServerChoice(savedChoice)) {
+      if(await connectSavedServer(savedChoice, startPrivateUsernameInviteHandoff)) return;
+    }
   }
 
   const config = await fetchTeagramDeploymentConfig();
@@ -1005,14 +1074,17 @@ async function boot() {
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && location.hash === startupFragment) {
+    if(valid && !deferredPrivateInviteAccountHandoff &&
+      (location.hash === startupFragment || capturedFragment === startupFragment)) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
-      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, routeCrossServerFragmentFromBootstrap);
+      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
+        routeCrossServerFragmentFromBootstrap(fragment, fragment === capturedFragment)
+      );
     }
   }
 
   if(config) {
-    await bootConfiguredServer(config);
+    await bootConfiguredServer(config, deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined);
     return;
   }
 
@@ -1061,6 +1133,7 @@ async function boot() {
         if(changing) setServerSelectionPolicy();
         else setConnectPolicy(host, target, true);
         setServerSelectionAction(action);
+        if(hasDeferredPrivateUsernameInviteAccountHandoff()) await startPrivateUsernameInviteHandoff();
         await import('./index');
         if(restoreFocus) focusChangeServerButtonWhenMounted();
         return;
@@ -1069,7 +1142,10 @@ async function boot() {
 
     if(changeChoice) {
       try { sessionStorage.removeItem(SERVER_CHANGE_KEY); } catch{}
-    } else if(savedChoice && await connectSavedServer(savedChoice)) {
+    } else if(savedChoice && await connectSavedServer(
+      savedChoice,
+      deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined
+    )) {
       return;
     }
 
@@ -1091,13 +1167,13 @@ async function boot() {
   }
 
   if(!buildTarget) {
-    setServerSelectionAction(undefined);
-    await import('./index');
+    await bootWithoutTarget(deferredPrivateInviteAccountHandoff);
     return;
   }
   const endpointHost = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
   setActiveContext('default', endpointHost, buildTarget);
   setConnectPolicy(endpointHost, buildTarget);
+  if(deferredPrivateInviteAccountHandoff) await startPrivateUsernameInviteHandoff();
   await import('./index');
 }
 
