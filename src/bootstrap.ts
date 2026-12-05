@@ -18,6 +18,7 @@ import {
   getServerProfileId,
   isServerSelectionOrigin,
   normalizeServerHost,
+  pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
   storeSavedServerTarget,
@@ -37,10 +38,13 @@ import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {getBootShell, type BootShell} from '@config/bootShell';
 import {
   getCapturedPrivateUsernameInvite,
+  hasPrivateUsernameInviteAccountHandoff,
   hasDeferredPrivateUsernameInviteAccountHandoff,
   rejectPendingPrivateUsernameInviteHandoff,
-  startPrivateUsernameInviteHandoff
+  startPrivateUsernameInviteHandoff,
+  takePrivateUsernameInviteAccountProfileContext
 } from '@helpers/capturePrivateUsernameInvite';
+import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/capturePrivateUsernameInvite';
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
@@ -61,6 +65,7 @@ runtime.__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__ = routeCrossServerFragmentFromBo
 function setActiveContext(id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer, autoGuest = false) {
   runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id;
   runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+  runtime.__TEAGRAM_ACTIVE_SERVER_PIN__ = discovered?.pin;
   runtime.__TEAGRAM_ACTIVE_MTPROTO_TARGET__ = target;
   runtime.__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = discovered?.guestSignUpEnabled === true;
   runtime.__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = discovered?.turnstileSiteKey;
@@ -799,12 +804,75 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   setConnectPolicy(config.server);
   const {server: discovered, pin, pinState, id} = await resolveServerProfile(config.server);
   if(pinState === 'mismatch') {
+    if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
     showServerIdentityChanged(discovered, pin!, id, {allowForget: false, allowChooseAnother: false});
     return;
   }
 
   if(pinState === 'first-use') await writeServerPin(discovered);
   await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest, beforeApp);
+}
+
+async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext) {
+  setServerSelectionPolicy();
+  const reject = async(reason: 'server-identity-mismatch' | 'server-identity-unavailable', message: string, mismatch?: {
+    discovered: DiscoveredServer,
+    pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
+    id: string
+  }) => {
+    await rejectPendingPrivateUsernameInviteHandoff(reason);
+    if(mismatch) {
+      showServerIdentityChanged(mismatch.discovered, mismatch.pin, mismatch.id, {allowForget: false, allowChooseAnother: false});
+    } else {
+      const {card} = showPanel('Could not verify this server profile');
+      addError(card, message);
+    }
+  };
+
+  if(profile.id === 'default' && !profile.pin && buildTarget) {
+    const host = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
+    if(host !== profile.host) {
+      await reject('server-identity-mismatch', `This account tab was opened for ${profile.host}, but this build is configured for ${host}.`);
+      return;
+    }
+    setActiveContext('default', host, buildTarget);
+    setConnectPolicy(host, buildTarget, true);
+    await startPrivateUsernameInviteHandoff();
+    await import('./index');
+    return;
+  }
+
+  if(!profile.pin) {
+    await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} is no longer available.`);
+    return;
+  }
+
+  try {
+    const resolved = await resolveServerProfile(profile.host);
+    if(resolved.pinState === 'mismatch') {
+      await reject('server-identity-mismatch', '', {discovered: resolved.server, pin: resolved.pin!, id: resolved.id});
+      return;
+    }
+    if(resolved.id !== profile.id || !pinMatches(resolved.server, profile.pin)) {
+      const mismatch = !pinMatches(resolved.server, profile.pin) ?
+        {discovered: resolved.server, pin: profile.pin, id: profile.id} : undefined;
+      await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} changed.`, mismatch);
+      return;
+    }
+    if(!await probeWebSocket(resolved.server.target.endpoint)) {
+      await reject('server-identity-unavailable', `Could not connect to ${profile.host}.`);
+      return;
+    }
+
+    setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
+    setConnectPolicy(profile.host, resolved.server.target, true);
+    setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
+    await startPrivateUsernameInviteHandoff();
+    await import('./index');
+  } catch(error) {
+    console.error('Could not restore the reserved account server profile', error);
+    await reject('server-identity-unavailable', `Could not verify ${profile.host}.`);
+  }
 }
 
 function showFirstUseConfirmation(discovered: DiscoveredServer) {
@@ -1000,6 +1068,18 @@ export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boo
 }
 
 async function boot() {
+  if(hasPrivateUsernameInviteAccountHandoff()) {
+    const profile = takePrivateUsernameInviteAccountProfileContext();
+    if(!profile) {
+      await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
+      const {card} = showPanel('Could not verify the invite server');
+      addError(card, 'The account tab could not confirm which server to use.');
+      return;
+    }
+    await bootReservedInviteAccountProfile(profile);
+    return;
+  }
+
   if(hasCrossServerProfileContext()) {
     const {
       clearCrossServerProfileFragment,

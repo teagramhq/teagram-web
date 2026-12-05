@@ -10,12 +10,22 @@ import {
 } from '@helpers/privateUsernameInviteHandoff';
 import {decodeFragmentLink, decodeV1InviteSecret, toHex} from '@/lib/fragmentLink';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
-import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY} from '@config/serverHost';
 
 const SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 const INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const INVITE_SECRET = decodeV1InviteSecret(INVITE_FRAGMENT)!;
 const ORIGIN = window.location.origin;
+const ACCOUNT_PROFILE = {
+  host: 'chat.example',
+  id: `custom-${'a'.repeat(64)}`,
+  pin: {
+    host: 'chat.example',
+    endpoint: 'wss://chat.example/apiws',
+    dc_id: 1,
+    key_fingerprint: 'b'.repeat(64)
+  }
+};
 
 function message(data: unknown, origin: string, source: object) {
   return new MessageEvent('message', {data, origin, source: source as MessageEventSource});
@@ -71,6 +81,32 @@ describe('v1 invite account handoff', () => {
     expect(accountUrl.hash).toBe('');
     expect(accountUrl.searchParams.has('invite')).toBe(false);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  it('carries the confirmed server profile in the reserved account tab session', async() => {
+    const child = new EventTarget() as any;
+    const profileStorage = {removeItem: vi.fn(), setItem: vi.fn()};
+    child.sessionStorage = profileStorage;
+    child.location = {replace: vi.fn()};
+    child.close = vi.fn();
+    vi.stubGlobal('open', vi.fn((_url: string, target: string) => {
+      child.name = target;
+      return child;
+    }));
+
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET, window, {accountProfile: ACCOUNT_PROFILE, timeoutMs: 1});
+    const accountUrl = new URL('/?account=2', ORIGIN);
+    const transfer = handoff!.transferTo(accountUrl);
+
+    expect(profileStorage.removeItem).toHaveBeenCalledWith('teagram.cross-server-profile-context.v1');
+    expect(profileStorage.setItem).toHaveBeenCalledWith(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY, expect.any(String));
+    const [context] = profileStorage.setItem.mock.calls[0].slice(1).map((value: string) => JSON.parse(value));
+    expect(context).toEqual({
+      transferId: child.name.slice('teagram-v1-invite:'.length),
+      ...ACCOUNT_PROFILE
+    });
+    expect(child.location.replace).toHaveBeenCalledWith(accountUrl.href);
+    await expect(transfer).resolves.toBe(false);
   });
 
   it('requires the exact opener and origin before accepting the one-time secret', async() => {

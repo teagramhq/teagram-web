@@ -3,7 +3,7 @@ import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
-import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
+import {getActiveServerHost, getActiveServerPin, getRuntimeServerId} from '@config/serverContext';
 import {logger} from '@lib/logger';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
 import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
@@ -33,12 +33,20 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
     restorePrivateUsernameV1InviteSecretForRetry(inviteSecret as InviteSecret, inviteHost) :
     restorePrivateUsernameInviteSecretForRetry(inviteSecret);
   let handoffRejection: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server' | undefined;
-  const createInviteHandoff = () => preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {
-    ...(inviteHost ? {targetHost: inviteHost} : {}),
-    onIdentityMismatch: () => { handoffRejection = 'server-identity-mismatch'; },
-    onInviteForOtherServer: () => { handoffRejection = 'invite-for-other-server'; },
-    onTargetUnavailable: () => { handoffRejection = 'server-identity-unavailable'; }
-  });
+  const createInviteHandoff = () => {
+    const pin = getActiveServerPin();
+    return preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {
+      ...(inviteHost ? {targetHost: inviteHost} : {}),
+      accountProfile: {
+        host: getActiveServerHost() || DEFAULT_SERVER_HOST,
+        id: getRuntimeServerId(),
+        ...(pin ? {pin} : {})
+      },
+      onIdentityMismatch: () => { handoffRejection = 'server-identity-mismatch'; },
+      onInviteForOtherServer: () => { handoffRejection = 'invite-for-other-server'; },
+      onTargetUnavailable: () => { handoffRejection = 'server-identity-unavailable'; }
+    });
+  };
   const showInviteRetryMessage = () => {
     toastNew({langPackKey: restoreInviteForRetry() ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});
   };

@@ -11,7 +11,7 @@ vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
   rejectPrivateUsernameInviteAccountHandoff: handoffMocks.reject
 }));
 
-import {createBootCrossServerRouter} from '@/lib/crossServerFragmentBoot';
+import {createBootCrossServerRouter, createPendingTransferFailure} from '@/lib/crossServerFragmentBoot';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 const HOSTED_INVITE = encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32)});
@@ -64,6 +64,18 @@ describe('cross-server profile boot', () => {
     (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(HOSTED_INVITE);
     (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(HOSTED_INVITE);
     delete (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__;
+  });
+
+  it('stores invite fragments only for retryable transfer failures', () => {
+    expect(createPendingTransferFailure(HOSTED_INVITE, 'chat.example', 'server-identity-mismatch')).toEqual({
+      host: 'chat.example',
+      reason: 'server-identity-mismatch'
+    });
+    expect(createPendingTransferFailure(HOSTED_INVITE, 'chat.example', 'transfer-failed')).toEqual({
+      host: 'chat.example',
+      reason: 'transfer-failed',
+      fragment: HOSTED_INVITE
+    });
   });
 
   it('does not carry the source account number into the linked profile tab', async() => {
@@ -319,6 +331,59 @@ describe('cross-server profile boot', () => {
       expect(Array.from(document.querySelectorAll('button'))
       .some((button) => button.textContent === 'Try again')).toBe(true);
       expect(targetWindow.close).toHaveBeenCalledOnce();
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('discards an identity-rejected invite while a newer consent dialog is open', async() => {
+    const capture = await captureHostedInvite();
+    const ui = createPanelUi();
+    const targetWindows = [0, 1].map(() => ({
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window));
+    vi.spyOn(window, 'open').mockImplementation((..._args: Parameters<typeof window.open>) => targetWindows.shift() || null);
+    let rejectFirstTransfer: (() => void) | undefined;
+    handoffMocks.prepare
+    .mockImplementationOnce((_secret: string, _source: Window, options: {onIdentityMismatch?: () => void}) => ({
+      transferTo: vi.fn(() => new Promise<boolean>((resolve) => {
+        rejectFirstTransfer = () => {
+          options.onIdentityMismatch?.();
+          resolve(false);
+        };
+      })),
+      cancel: vi.fn()
+    }))
+    .mockReturnValueOnce({transferTo: vi.fn(async() => true), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+    history.replaceState(history.state, '', `/${HOSTED_INVITE}`);
+
+    try {
+      const firstRouting = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await firstRouting;
+
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const secondRouting = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull());
+
+      rejectFirstTransfer!();
+      await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBe(SECOND_HOSTED_INVITE));
+      expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull();
+
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(secondRouting).resolves.toBe(false);
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.includes('identity changed'))).toBe(true));
+      expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(false);
     } finally {
       router.dispose();
     }

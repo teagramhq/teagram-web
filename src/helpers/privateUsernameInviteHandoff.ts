@@ -1,5 +1,9 @@
 import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
-import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {
+  CROSS_SERVER_PROFILE_CONTEXT_KEY,
+  DEFAULT_SERVER_HOST,
+  PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY
+} from '@config/serverHost';
 import {logger} from '@lib/logger';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
@@ -21,9 +25,16 @@ export type PrivateUsernameInviteAccountHandoff = {
   cancel: () => void
 };
 
+export type PrivateUsernameInviteAccountProfile = {
+  host: string,
+  id: string,
+  pin?: {host: string, endpoint: string, dc_id: number, key_fingerprint: string}
+};
+
 type PrivateUsernameInviteAccountHandoffOptions = {
   targetWindow?: WindowProxy,
   targetHost?: string,
+  accountProfile?: PrivateUsernameInviteAccountProfile,
   timeoutMs?: number,
   onIdentityMismatch?: () => void,
   onInviteForOtherServer?: () => void,
@@ -111,11 +122,21 @@ export function preparePrivateUsernameInviteAccountHandoff(
       }
       timeoutId = sourceWindow.setTimeout(() => finish(false), options.timeoutMs ?? TRANSFER_TIMEOUT_MS);
       try {
+        if(url.searchParams.has('account') && options.accountProfile) {
+          targetWindow.sessionStorage.removeItem(CROSS_SERVER_PROFILE_CONTEXT_KEY);
+          targetWindow.sessionStorage.setItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY, JSON.stringify({
+            transferId,
+            ...options.accountProfile
+          }));
+        }
         targetWindow.location.replace(url.href);
-      } catch{
+      } catch(error) {
+        log.error('could not carry the confirmed server profile into the account tab', error);
         try {
           targetWindow.close();
-        } catch{}
+        } catch(closeError) {
+          log.error('could not close the account tab after profile handoff failed', closeError);
+        }
         finish(false);
       }
       return transferPromise;

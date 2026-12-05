@@ -3,6 +3,7 @@ export const DEFAULT_SERVER_HOST = 'web.teagram.io';
 
 export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
 export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
+export const PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY = 'teagram.private-invite-account-profile.v1';
 
 // Only whether a linked-server context exists; reading and validating it stays in the on-demand link chunk.
 export function hasCrossServerProfileContext() {

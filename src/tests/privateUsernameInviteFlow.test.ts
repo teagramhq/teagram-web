@@ -29,6 +29,7 @@ vi.mock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
 vi.mock('@config/serverContext', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverContext')>(),
   getActiveServerHost: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || 'server.teagram.io',
+  getActiveServerPin: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_PIN__,
   getRuntimeServerId: () => (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__ || 'default'
 }));
 
@@ -41,6 +42,7 @@ import {decodeV1InviteSecret, takePrivateUsernameV1InviteSecretFromFragment} fro
 
 type InviteHandoffOptions = {
   targetHost?: string,
+  accountProfile?: {host: string, id: string, pin?: unknown},
   onIdentityMismatch?: () => void,
   onInviteForOtherServer?: () => void,
   onTargetUnavailable?: () => void
@@ -75,6 +77,7 @@ describe('v1 signup invite flow', () => {
     await handleSignedInInviteLink(secret, 'v1');
 
     expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret, window, expect.objectContaining({
+      accountProfile: expect.objectContaining({host: 'server.teagram.io', id: 'default'}),
       onIdentityMismatch: expect.any(Function),
       onInviteForOtherServer: expect.any(Function),
       onTargetUnavailable: expect.any(Function)
@@ -85,17 +88,25 @@ describe('v1 signup invite flow', () => {
   });
 
   it('hands a hosted invite to the confirmed custom server', async() => {
-    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_HOST__?: string, __TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const runtime = globalThis as typeof globalThis & {
+      __TEAGRAM_ACTIVE_SERVER_HOST__?: string,
+      __TEAGRAM_ACTIVE_SERVER_ID__?: string,
+      __TEAGRAM_ACTIVE_SERVER_PIN__?: {host: string, endpoint: string, dc_id: number, key_fingerprint: string}
+    };
     const previousHost = runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
     const previousId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    const previousPin = runtime.__TEAGRAM_ACTIVE_SERVER_PIN__;
+    const pin = {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'b'.repeat(64)};
     runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
     runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+    runtime.__TEAGRAM_ACTIVE_SERVER_PIN__ = pin;
 
     try {
       await handleSignedInInviteLink(V1_INVITE_SECRET, 'v1', 'chat.example');
 
       expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(V1_INVITE_SECRET, window, expect.objectContaining({
         targetHost: 'chat.example',
+        accountProfile: {host: 'chat.example', id: runtime.__TEAGRAM_ACTIVE_SERVER_ID__, pin},
         onIdentityMismatch: expect.any(Function),
         onInviteForOtherServer: expect.any(Function),
         onTargetUnavailable: expect.any(Function)
@@ -106,6 +117,8 @@ describe('v1 signup invite flow', () => {
       else runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = previousHost;
       if(previousId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
       else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousId;
+      if(previousPin === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_PIN__;
+      else runtime.__TEAGRAM_ACTIVE_SERVER_PIN__ = previousPin;
     }
   });
 

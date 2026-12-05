@@ -11,6 +11,14 @@ export type CrossServerBootPanel = {
 };
 
 type RouteContext = {targetWindow: Window, used: boolean, invite: boolean};
+type TransferFailureReason = 'server-identity-mismatch' | 'invite-for-other-server' | 'server-identity-unavailable' | 'transfer-failed';
+type PendingTransferFailure =
+  | {host: string, reason: 'transfer-failed', fragment: string}
+  | {host: string, reason: Exclude<TransferFailureReason, 'transfer-failed'>};
+
+export function createPendingTransferFailure(fragment: string, host: string, reason: TransferFailureReason): PendingTransferFailure {
+  return reason === 'transfer-failed' ? {host, reason, fragment} : {host, reason};
+}
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
 export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
@@ -30,25 +38,19 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
 
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
-  const pendingTransferFailures: Array<{
-    fragment: string,
-    host: string,
-    identityRejected: boolean,
-    inviteForOtherServer: boolean,
-    targetUnavailable: boolean
-  }> = [];
+  const pendingTransferFailures: PendingTransferFailure[] = [];
 
   function showPendingTransferFailures() {
     if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
     const failures = pendingTransferFailures.splice(0);
     const {card} = showPanel('Could not open this server');
-    failures.forEach(({fragment, host, identityRejected, inviteForOtherServer, targetUnavailable}) => {
-      addError(card, identityRejected ?
-        'The server identity changed. The invite was discarded for your safety.' : targetUnavailable ?
-          `This invite is for ${host}. Open it on ${host} to continue.` : inviteForOtherServer ?
-            `This invite is for a different server (${host}), so it was not added here.` :
+    failures.forEach((failure) => {
+      addError(card, failure.reason === 'server-identity-mismatch' ?
+        'The server identity changed. The invite was discarded for your safety.' : failure.reason === 'server-identity-unavailable' ?
+          `This invite is for ${failure.host}. Open it on ${failure.host} to continue.` : failure.reason === 'invite-for-other-server' ?
+            `This invite is for a different server (${failure.host}), so it was not added here.` :
             'The invite could not be transferred. It is still available; try again.');
-      if(!identityRejected && !inviteForOtherServer && !targetUnavailable) card.append(createButton('Try again', () => retryRoute(fragment)));
+      if(failure.reason === 'transfer-failed') card.append(createButton('Try again', () => retryRoute(failure.fragment)));
     });
   }
 
@@ -136,19 +138,15 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       if(inviteHandoff) {
         context.used = true;
         const reportTransferFailure = () => {
-          if(identityRejected) clearSourceHash(fragment);
+          const reason: TransferFailureReason = identityRejected ? 'server-identity-mismatch' :
+            targetUnavailable ? 'server-identity-unavailable' : inviteForOtherServer ? 'invite-for-other-server' : 'transfer-failed';
+          if(reason !== 'transfer-failed') clearSourceHash(fragment);
           try {
             context.targetWindow.close();
           } catch(error) {
             console.error('could not close the failed invite tab', error);
           }
-          pendingTransferFailures.push({
-            fragment,
-            host: link.host ?? defaultHost,
-            identityRejected,
-            inviteForOtherServer,
-            targetUnavailable
-          });
+          pendingTransferFailures.push(createPendingTransferFailure(fragment, link.host ?? defaultHost, reason));
           showPendingTransferFailures();
         };
         const finishTransfer = (transferred: boolean) => {
