@@ -40,6 +40,8 @@ const IS_PRIVATE_MTPROTO_TARGET = isPrivateMtprotoTarget();
 
 const SignInCard = lazy(() => import('@/pages/cards/SignInCard'));
 const AuthCodeCard = lazy(() => import('@/pages/cards/AuthCodeCard'));
+const EmailSetupCard = lazy(() => import('@/pages/cards/EmailSetupCard'));
+const EmailSetupCodeCard = lazy(() => import('@/pages/cards/EmailSetupCodeCard'));
 const PasswordCard = lazy(() => import('@/pages/cards/PasswordCard'));
 const SignUpCard = lazy(() => import('@/pages/cards/SignUpCard'));
 const PrivateSignInCard = lazy(() => import('@/pages/cards/PrivateSignInCard'));
@@ -221,6 +223,12 @@ function CardsTransition(): JSX.Element {
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
           <PrivateSignInCard spec={{name: 'signIn'}} /> :
           <AuthCodeCard spec={spec} />}
+      </Match>
+      <Match when={matchCard('emailSetup')} keyed>
+        {(spec) => <EmailSetupCard spec={spec} />}
+      </Match>
+      <Match when={matchCard('emailSetupCode')} keyed>
+        {(spec) => <EmailSetupCodeCard spec={spec} />}
       </Match>
       <Match when={matchCard('password')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?

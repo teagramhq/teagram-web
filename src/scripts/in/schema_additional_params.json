@@ -423,6 +423,10 @@
         "type": "true"
       },
       {
+        "name": "ephemeral_anchored",
+        "type": "true"
+      },
+      {
         "name": "repayRequest",
         "type": "{id: number, messageCount: number}"
       }
@@ -842,6 +846,31 @@
       },
       {
         "name": "hidden",
+        "type": "true"
+      },
+      {
+        "name": "fromId",
+        "type": "PeerId"
+      },
+      {
+        "name": "used",
+        "type": "true"
+      }
+    ]
+  },
+  {
+    "predicate": "replyInlineMarkup",
+    "params": [
+      {
+        "name": "mid",
+        "type": "number"
+      },
+      {
+        "name": "hidden",
+        "type": "true"
+      },
+      {
+        "name": "used",
         "type": "true"
       },
       {
