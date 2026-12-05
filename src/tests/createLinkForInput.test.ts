@@ -1,3 +1,4 @@
+import '@/tests/mocks/chatInputIntegrationUi';
 import openCreateLinkPopupForInput from '@components/popups/createLinkForInput';
 import {registerChatInputEditor} from '@components/chat/inputEditor/registry';
 import type {ChatInputEditor} from '@components/chat/inputEditor/types';

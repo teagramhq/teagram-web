@@ -345,10 +345,6 @@ export default class ChatInput {
     });
     this.listenerSetter.add(this.messageInput)('focusin', () => {void this.ensureRichMessageInput();});
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
-    this.listenerSetter.add(this.chat)('setPeer', () => {
-      if(this.chat.peerId) void this.ensureRichMessageInput();
-    });
-    if(this.chat.peerId) void this.ensureRichMessageInput();
   }
 
   private createRichMessageInputOptions(): RichMessageInputOptions {
