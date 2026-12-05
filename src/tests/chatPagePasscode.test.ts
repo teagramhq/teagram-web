@@ -294,6 +294,8 @@ it('syncs recovered settings into the live app state manager', async() => {
     expect(state.events).toContain('manager-settings:true');
     expect(state.events.indexOf('manager-settings:true')).toBeLessThan(state.events.lastIndexOf('save-passcode'));
     expect(state.passcodeData.recoveryPending).toBe(false);
+    expect(state.events).toContain('event:true');
+    expect(state.events.indexOf('passcode-recovery:false')).toBeLessThan(state.events.indexOf('event:true'));
   } finally {
     state.settings = previousSettings;
     state.managerSettings = previousManagerSettings;

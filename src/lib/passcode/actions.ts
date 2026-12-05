@@ -327,6 +327,7 @@ export function usePasscodeActions() {
         if(lockErrors.length) (recoveryFailure as any).lockErrors = lockErrors;
         throw recoveryFailure;
       }
+      rootScope.dispatchEvent('toggle_using_passcode', true);
     } else {
       EncryptionKeyStore.save(encryptionKey);
       await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
