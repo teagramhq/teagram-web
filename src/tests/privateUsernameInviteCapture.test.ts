@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
+import {createFragmentLink, encodeFragmentLink} from '@/lib/fragmentLink';
 
 const HANDOFF_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const HANDOFF_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
@@ -61,6 +62,29 @@ test('keeps a captured invite in module memory without exposing it on window', a
   expect(capture.getCapturedPrivateUsernameInvite()).toBe(HANDOFF_FRAGMENT);
   expect(Object.getOwnPropertyNames(window).some((key) => (window as any)[key] === HANDOFF_FRAGMENT)).toBe(false);
   expect((window as any).__teagramCapturePrivateUsernameInviteFragment).toBeUndefined();
+});
+
+test('keeps the confirmed server profile bound to the tab across account switches', async() => {
+  window.history.replaceState(window.history.state, '', '/?account=2');
+  const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
+  const profile = {
+    host: 'chat.example',
+    id: `custom-${'a'.repeat(64)}`,
+    pin: {
+      host: 'chat.example',
+      endpoint: 'wss://chat.example/apiws',
+      dc_id: 1,
+      key_fingerprint: 'a'.repeat(64)
+    }
+  };
+
+  capture.storePrivateUsernameInviteAccountProfileContext(profile);
+
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
+  window.history.replaceState(window.history.state, '', '/?account=3');
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
+  window.history.replaceState(window.history.state, '', '/');
+  expect(capture.readPrivateUsernameInviteAccountProfileContext()).toEqual(profile);
 });
 
 test('captures a v1 invite before starting the app bootstrap', async() => {
@@ -164,6 +188,109 @@ test('holds app startup until the new-account invite handoff is captured', async
   window.name = '';
   vi.doUnmock('@/bootstrap');
   vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+});
+
+test('discards the running app copy when a captured hosted invite is cancelled', async() => {
+  const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+  const previousServerId = runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+  runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`;
+  window.history.replaceState(window.history.state, '', '/');
+
+  try {
+    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    const pageInvite = await import('@/pages/privateUsernameInvite');
+    const fragment = encodeFragmentLink(createFragmentLink({
+      type: 5,
+      host: 'chat.example',
+      secret: new Uint8Array(32)
+    }));
+    window.history.replaceState(window.history.state, '', `/${fragment}`);
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(fragment);
+    expect(pageInvite.takePrivateUsernameV1InviteFragment()).toBe(fragment);
+    pageInvite.restorePrivateUsernameV1InviteFragment(fragment);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+
+    (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__?.(fragment);
+    (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(fragment);
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(pageInvite.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+  } finally {
+    if(previousServerId === undefined) delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    else runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = previousServerId;
+  }
+});
+
+test('waits for the custom profile to be ready before requesting a cross-server invite', async() => {
+  window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
+  window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
+  const captureHandoff = vi.fn(async() => false);
+  vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
+    capturePrivateUsernameInviteAccountHandoff: captureHandoff
+  }));
+
+  const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
+
+  expect(captureHandoff).not.toHaveBeenCalled();
+  expect(window.name).toMatch(/^teagram-v1-invite:/);
+  await capture.startPrivateUsernameInviteHandoff();
+  expect(captureHandoff).toHaveBeenCalledOnce();
+
+  vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+});
+
+test('logs a failure to load the invite handoff when startup begins', async() => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
+  window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
+  const handoffError = new Error('handoff module unavailable');
+  vi.doMock('@helpers/privateUsernameInviteHandoff', () => { throw handoffError; });
+
+  try {
+    const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
+
+    await expect(capture.startPrivateUsernameInviteHandoff()).resolves.toBe(false);
+    expect(consoleError).toHaveBeenCalledOnce();
+    expect(consoleError.mock.calls[0][0]).toBe('could not start private username invite handoff');
+    expect(consoleError.mock.calls[0][1]).toHaveProperty('cause', handoffError);
+  } finally {
+    vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+  }
+});
+
+test('logs a failure to reject a pending invite handoff', async() => {
+  const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+  window.history.replaceState(window.history.state, '', '/?__tg_cross_server_profile=1');
+  window.name = 'teagram-v1-invite:5f0a2c7e-0000-4000-8000-000000000000';
+  const handoffError = new Error('handoff rejection failed');
+  vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
+    rejectPrivateUsernameInviteAccountHandoff: () => { throw handoffError; }
+  }));
+
+  try {
+    const capture = await import('@/helpers/privateUsernameInviteAccountHandoff');
+
+    await expect(capture.rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch')).resolves.toBe(false);
+    expect(consoleError).toHaveBeenCalledWith('could not reject pending private username invite handoff', handoffError);
+  } finally {
+    vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+  }
+});
+
+test('does not load account handoff code during ordinary startup', async() => {
+  window.history.replaceState(window.history.state, '', '/');
+  window.name = '';
+  vi.doMock('@/helpers/privateUsernameInviteAccountHandoff', () => {
+    throw new Error('account handoff chunk should stay unloaded');
+  });
+
+  try {
+    const capture = await import('@/helpers/capturePrivateUsernameInvite');
+    await expect(capture.privateInviteHandoff).resolves.toBe(false);
+  } finally {
+    vi.doUnmock('@/helpers/privateUsernameInviteAccountHandoff');
+  }
 });
 
 test('flags a stored invite retry for signed-in startup', async() => {

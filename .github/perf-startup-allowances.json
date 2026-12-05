@@ -15,6 +15,11 @@
     "issue": "MAIN-4811"
   },
   {
+    "bytes": 3900,
+    "reason": "Web performance CI measured 4,431 B against the updated base; linked-server bootstrap is now on demand and the allowance stays below the 4,000 B policy cap",
+    "issue": "MAIN-4861"
+  },
+  {
     "bytes": 376,
     "reason": "Performance CI measured 300 B growth; 76 B of pending-invite recovery diagnostics brings chat-list growth to 376 B versus 504f22f",
     "issue": "MAIN-4890"
