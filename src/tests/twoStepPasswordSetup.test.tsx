@@ -83,7 +83,11 @@ vi.mock('@components/popups', () => ({
     }
   }
 }));
-vi.mock('@components/popups/peer', () => ({default: class PopupPeer {}}));
+vi.mock('@components/popups/peer', () => ({default: (_className: string, options: any) => {
+  mocks.popupOptions = options;
+  mocks.createPopup(_className, options);
+  return {show: mocks.showPopup, hide: vi.fn()};
+}}));
 vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn(() => ({remove: vi.fn()}))}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@helpers/dom/cancelEvent', () => ({default: vi.fn()}));

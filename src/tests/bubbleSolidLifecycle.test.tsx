@@ -2034,7 +2034,10 @@ test('updates the regular peer gift button without blocking peer setup on its pr
     isBot: vi.fn(async() => false),
     canPinMessage: vi.fn(async() => false)
   };
-  const appMessagesManager = {isAnonymousSending: vi.fn(async() => false)};
+  const appMessagesManager = {
+    isAnonymousSending: vi.fn(async() => false),
+    isStreamedMessageDraftStoppable: vi.fn(async() => false)
+  };
   const getProfileByPeerId = vi.fn(async() => ({cached: true, result: Promise.resolve({})}));
   const getProfile = vi.fn(async() => ({pFlags: {display_gifts_button: true}}));
   const getGlobalPrivacySettings = vi.fn(async() => ({pFlags: {display_gifts_button: false}}));
@@ -3635,7 +3638,7 @@ test('preserves an unsupported source shell and retries it after a cancelled rep
   const fullMid = '10_100';
   const finalMessage = {
     ...message(),
-    reply_markup: {_: 'replyInlineMarkup', rows: []}
+    reply_markup: {_: 'replyInlineMarkup', pFlags: {}, rows: []}
   } as Message.message;
   const bubble = document.createElement('div');
   bubble.dataset.peerId = '' + peerId;

@@ -28,6 +28,8 @@ vi.mock('@components/buttonTsx', () => ({
 }));
 vi.mock('@components/icon', () => ({default: () => document.createElement('span')}));
 vi.mock('@components/popups', () => ({default: {createPopup: vi.fn()}}));
+vi.mock('@environment/webpSupport', () => ({default: false}));
+vi.mock('@lib/apiManagerProxy', () => ({default: new Proxy({}, {get: () => vi.fn()})}));
 vi.mock('@components/popups/avatar', () => ({default: {}}));
 vi.mock('@lib/customEmoji/renderer', () => ({CustomEmojiRendererElement: {create: vi.fn()}}));
 vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
