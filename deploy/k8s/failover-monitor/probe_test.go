@@ -54,6 +54,7 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 	for _, test := range []struct {
 		name             string
 		dnsNames         []string
+		pagesTarget      string
 		notAfter         time.Time
 		selfSigned       bool
 		trustedRoot      bool
@@ -67,8 +68,24 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 			wantFailureCause: "tls_verification_failed",
 		},
 		{
+			name:             "expired Pages-target wildcard",
+			dnsNames:         []string{"*.github.io"},
+			pagesTarget:      "teagramhq.github.io",
+			notAfter:         time.Now().Add(-time.Hour),
+			trustedRoot:      true,
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
 			name:             "self-signed",
 			dnsNames:         []string{recordName},
+			notAfter:         time.Now().Add(time.Hour),
+			selfSigned:       true,
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
+			name:             "self-signed Pages-target wildcard",
+			dnsNames:         []string{"*.github.io"},
+			pagesTarget:      "teagramhq.github.io",
 			notAfter:         time.Now().Add(time.Hour),
 			selfSigned:       true,
 			wantFailureCause: "tls_verification_failed",
@@ -80,8 +97,23 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 			wantFailureCause: "tls_verification_failed",
 		},
 		{
+			name:             "untrusted Pages-target wildcard issuer",
+			dnsNames:         []string{"*.github.io"},
+			pagesTarget:      "teagramhq.github.io",
+			notAfter:         time.Now().Add(time.Hour),
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
 			name:             "neither allowed hostname",
 			dnsNames:         []string{"wrong.example.test"},
+			notAfter:         time.Now().Add(time.Hour),
+			trustedRoot:      true,
+			wantFailureCause: "tls_verification_failed",
+		},
+		{
+			name:             "wildcard outside configured Pages target",
+			dnsNames:         []string{"*.github.io"},
+			pagesTarget:      "pages.example.test",
 			notAfter:         time.Now().Add(time.Hour),
 			trustedRoot:      true,
 			wantFailureCause: "tls_verification_failed",
@@ -90,6 +122,9 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig()
 			config.PagesTarget = "teagramhq.github.io"
+			if test.pagesTarget != "" {
+				config.PagesTarget = test.pagesTarget
+			}
 			certificate, roots := probeTestCertificate(t, test.dnsNames, test.notAfter, test.selfSigned, test.trustedRoot)
 			port := startProbeTestServer(t, certificate, http.StatusOK, validProbeVersionResponse, nil)
 			client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
