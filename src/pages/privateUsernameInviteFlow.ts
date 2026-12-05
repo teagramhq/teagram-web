@@ -38,8 +38,8 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
     (totalAccounts === MAX_ACCOUNTS_FREE && !hasSomeonePremium)
   ) {
     if(!restoreInviteForRetry()) toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
-    const {default: AccountsLimitPopup} = await import('@components/sidebarLeft/accountsLimitPopup');
-    new AccountsLimitPopup().show();
+    const {default: showAccountsLimitPopup} = await import('@components/sidebarLeft/accountsLimitPopup');
+    showAccountsLimitPopup();
     return;
   }
 

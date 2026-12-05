@@ -8,9 +8,16 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@components/popups', () => ({
   default: {createPopup: vi.fn()},
-  addCancelButton: vi.fn((buttons) => buttons)
+  addCancelButton: vi.fn((buttons: any[]) => buttons)
+}));
+vi.mock('@components/popups/indexTsx', () => ({
+  default: {},
+  addCancelButton: vi.fn((buttons) => buttons),
+  createPopup: vi.fn()
 }));
 vi.mock('@components/popups/peer', () => ({default: class PopupPeer {}}));
+vi.mock('@components/mediaHeader', () => ({default: {Sticker: (): null => null, Title: (): null => null, Subtitle: (): null => null}}));
+vi.mock('@helpers/middleware', () => ({getMiddleware: () => ({get: vi.fn(), destroy: vi.fn()})}));
 vi.mock('@lib/rootScope', () => ({
   default: {
     addEventListener: vi.fn(),
@@ -26,7 +33,7 @@ vi.mock('@components/avatarNew', () => ({avatarNew: vi.fn(), wrapPhotoToAvatar: 
 vi.mock('@components/generateTitleIcons', () => ({default: vi.fn()}));
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
 
-import PopupJoinChatInvite from '@/components/popups/joinChatInvite';
+import {importChatInvite} from '@/components/popups/joinChatInvite';
 
 describe('v1 join confirmation results', () => {
   beforeEach(() => {
@@ -44,7 +51,7 @@ describe('v1 join confirmation results', () => {
       peerId
     });
 
-    await PopupJoinChatInvite.import('invite-hash', 'Community', true);
+    await importChatInvite('invite-hash', 'Community', true);
 
     expect(mocks.open).toHaveBeenCalledWith({peerId});
     expect(mocks.openJoinChatWebView).not.toHaveBeenCalled();
@@ -54,7 +61,7 @@ describe('v1 join confirmation results', () => {
     const result = {_: 'chatInviteJoinWebView', botId: 7, queryId: 'query-id'};
     mocks.importChatInvite.mockResolvedValue(result);
 
-    await PopupJoinChatInvite.import('invite-hash', 'Community');
+    await importChatInvite('invite-hash', 'Community');
 
     expect(mocks.openJoinChatWebView).toHaveBeenCalledWith(result, 'Community');
   });
