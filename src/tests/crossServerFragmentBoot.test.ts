@@ -360,4 +360,39 @@ describe('cross-server profile boot', () => {
       router.dispose();
     }
   });
+
+  it('shows a non-retryable message when the target has no server identity', async() => {
+    const ui = createPanelUi();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare.mockImplementation((_secret: string, _source: Window, options: {onTargetUnavailable?: () => void}) => ({
+      transferTo: vi.fn(async() => {
+        options.onTargetUnavailable?.();
+        return false;
+      }),
+      cancel: vi.fn()
+    }));
+    const router = createBootCrossServerRouter('web.teagram.io', ui);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Confirm and open')).toBe(true));
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Confirm and open')!.click();
+      await routing;
+
+      await vi.waitFor(() => expect(ui.errors.some((message) => message.toLowerCase().includes('server identity'))).toBe(true));
+      expect(Array.from(document.querySelectorAll('button'))
+      .some((button) => button.textContent === 'Try again')).toBe(false);
+      expect(targetWindow.close).toHaveBeenCalledOnce();
+    } finally {
+      router.dispose();
+    }
+  });
 });

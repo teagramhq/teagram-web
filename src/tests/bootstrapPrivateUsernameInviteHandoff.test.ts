@@ -71,4 +71,14 @@ describe('bootstrap private username invite account handoff', () => {
     expect(handoffMocks.capture.mock.calls[0][2]).toBe((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__);
     expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(location.hostname);
   });
+
+  it('rejects a deferred invite with a non-retryable reason when no build target exists', async() => {
+    handoffMocks.reject.mockResolvedValue(true);
+
+    const {bootWithoutTarget} = await import('@/bootstrap');
+    await bootWithoutTarget(true);
+
+    expect(handoffMocks.reject).toHaveBeenCalledOnce();
+    expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-unavailable');
+  });
 });

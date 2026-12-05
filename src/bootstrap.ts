@@ -991,6 +991,14 @@ async function bootCrossServerProfile(context: CrossServerProfileContext) {
   });
 }
 
+export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boolean) {
+  setServerSelectionAction(undefined);
+  if(deferredPrivateInviteAccountHandoff) {
+    await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
+  }
+  await import('./index');
+}
+
 async function boot() {
   if(hasCrossServerProfileContext()) {
     const {
@@ -1126,10 +1134,7 @@ async function boot() {
   }
 
   if(!buildTarget) {
-    setServerSelectionAction(undefined);
-    // A deferred invite cannot be authenticated to a server without a deployment target.
-    if(deferredPrivateInviteAccountHandoff) await rejectPendingPrivateUsernameInviteHandoff();
-    await import('./index');
+    await bootWithoutTarget(deferredPrivateInviteAccountHandoff);
     return;
   }
   const endpointHost = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;

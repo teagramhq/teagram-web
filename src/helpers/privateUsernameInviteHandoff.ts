@@ -1,4 +1,5 @@
 import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, fromHex, type InviteSecret} from '@/lib/fragmentLink';
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {logger} from '@lib/logger';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
@@ -9,7 +10,7 @@ const TRANSFER_TIMEOUT_MS = 15_000;
 type InviteHandoffMessage = {
   type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
   transferId: string,
-  reason?: 'server-identity-mismatch',
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable',
   fragment?: string
 };
 
@@ -24,7 +25,8 @@ type PrivateUsernameInviteAccountHandoffOptions = {
   targetWindow?: WindowProxy,
   targetHost?: string,
   timeoutMs?: number,
-  onIdentityMismatch?: () => void
+  onIdentityMismatch?: () => void,
+  onTargetUnavailable?: () => void
 };
 
 export function preparePrivateUsernameInviteAccountHandoff(
@@ -78,6 +80,7 @@ export function preparePrivateUsernameInviteAccountHandoff(
     if(event.data.type === 'invite-secret-rejected') {
       try {
         if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
+        if(event.data.reason === 'server-identity-unavailable') options.onTargetUnavailable?.();
       } finally {
         finish(false);
       }
@@ -166,7 +169,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
       return;
     }
     if(invite.type !== 5) return;
-    if(expectedHost && invite.host !== expectedHost) {
+    if(expectedHost && (invite.host ?? DEFAULT_SERVER_HOST) !== expectedHost) {
       try {
         opener.postMessage({
           type: 'invite-secret-rejected',
@@ -208,7 +211,7 @@ export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Windo
 
 export function rejectPrivateUsernameInviteAccountHandoff(
   targetWindow: Window = window,
-  reason?: 'server-identity-mismatch'
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable'
 ) {
   const transferName = targetWindow.name;
   if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;

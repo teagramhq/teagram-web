@@ -30,17 +30,18 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
 
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
-  const pendingTransferFailures: Array<{fragment: string, identityRejected: boolean}> = [];
+  const pendingTransferFailures: Array<{fragment: string, identityRejected: boolean, targetUnavailable: boolean}> = [];
 
   function showPendingTransferFailures() {
     if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
     const failures = pendingTransferFailures.splice(0);
     const {card} = showPanel('Could not open this server');
-    failures.forEach(({fragment, identityRejected}) => {
+    failures.forEach(({fragment, identityRejected, targetUnavailable}) => {
       addError(card, identityRejected ?
-        'The server identity changed. The invite was discarded for your safety.' :
-        'The invite could not be transferred. It is still available; try again.');
-      if(!identityRejected) card.append(createButton('Try again', () => retryRoute(fragment)));
+        'The server identity changed. The invite was discarded for your safety.' : targetUnavailable ?
+          'This app has no configured server identity for the invite. Open it on a configured server.' :
+          'The invite could not be transferred. It is still available; try again.');
+      if(!identityRejected && !targetUnavailable) card.append(createButton('Try again', () => retryRoute(fragment)));
     });
   }
 
@@ -108,12 +109,14 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     targetUrl.hash = localFragment;
     let inviteHandoff: ReturnType<typeof preparePrivateUsernameInviteAccountHandoff>;
     let identityRejected = false;
+    let targetUnavailable = false;
     if(link.type === 5) {
       inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
         targetWindow: context.targetWindow,
         targetHost: link.host,
         timeoutMs: 300_000,
-        onIdentityMismatch: () => { identityRejected = true; }
+        onIdentityMismatch: () => { identityRejected = true; },
+        onTargetUnavailable: () => { targetUnavailable = true; }
       });
       if(!inviteHandoff) throw new Error('The invite could not be prepared for the confirmed server.');
     }
@@ -130,7 +133,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           } catch(error) {
             console.error('could not close the failed invite tab', error);
           }
-          pendingTransferFailures.push({fragment, identityRejected});
+          pendingTransferFailures.push({fragment, identityRejected, targetUnavailable});
           showPendingTransferFailures();
         };
         const finishTransfer = (transferred: boolean) => {

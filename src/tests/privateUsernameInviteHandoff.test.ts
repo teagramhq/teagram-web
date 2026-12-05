@@ -10,6 +10,7 @@ import {
 } from '@helpers/privateUsernameInviteHandoff';
 import {decodeFragmentLink, decodeV1InviteSecret, toHex} from '@/lib/fragmentLink';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 
 const SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
 const INVITE_FRAGMENT = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
@@ -140,6 +141,50 @@ describe('v1 invite account handoff', () => {
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   });
 
+  it('accepts a hostless v1 invite only when the expected host is the default server', async() => {
+    const transferId = '123e4567-e89b-12d3-a456-426614174000';
+    const opener = {postMessage: vi.fn()};
+    const child = new EventTarget() as Window & {name: string, opener: WindowProxy};
+    child.name = `teagram-v1-invite:${transferId}`;
+    child.opener = opener as unknown as WindowProxy;
+    Object.defineProperty(child, 'location', {value: {origin: ORIGIN}});
+    child.setTimeout = window.setTimeout.bind(window);
+    child.clearTimeout = window.clearTimeout.bind(window);
+    const received = vi.fn();
+    const capture = capturePrivateUsernameInviteAccountHandoff(received, child, DEFAULT_SERVER_HOST);
+    const fragment = encodeFragmentLink({type: 5, secret: new Uint8Array(32)});
+
+    child.dispatchEvent(message({type: 'invite-secret', transferId, fragment}, ORIGIN, opener));
+
+    await expect(capture).resolves.toBe(true);
+    expect(received).toHaveBeenCalledExactlyOnceWith(fragment);
+    expect(opener.postMessage).toHaveBeenLastCalledWith({type: 'invite-secret-received', transferId}, ORIGIN);
+  });
+
+  it('rejects a hostless v1 invite when the expected host is custom', async() => {
+    const transferId = '123e4567-e89b-12d3-a456-426614174000';
+    const opener = {postMessage: vi.fn()};
+    const child = new EventTarget() as Window & {name: string, opener: WindowProxy};
+    child.name = `teagram-v1-invite:${transferId}`;
+    child.opener = opener as unknown as WindowProxy;
+    Object.defineProperty(child, 'location', {value: {origin: ORIGIN}});
+    child.setTimeout = window.setTimeout.bind(window);
+    child.clearTimeout = window.clearTimeout.bind(window);
+    const received = vi.fn();
+    const capture = capturePrivateUsernameInviteAccountHandoff(received, child, 'chat.example');
+    const fragment = encodeFragmentLink({type: 5, secret: new Uint8Array(32)});
+
+    child.dispatchEvent(message({type: 'invite-secret', transferId, fragment}, ORIGIN, opener));
+
+    await expect(capture).resolves.toBe(false);
+    expect(received).not.toHaveBeenCalled();
+    expect(opener.postMessage).toHaveBeenLastCalledWith({
+      type: 'invite-secret-rejected',
+      reason: 'server-identity-mismatch',
+      transferId
+    }, ORIGIN);
+  });
+
   it('drops the secret when the target rejects its server identity', async() => {
     const child = new EventTarget() as any;
     child.location = {origin: ORIGIN, replace: vi.fn()};
@@ -164,6 +209,26 @@ describe('v1 invite account handoff', () => {
     expect(onIdentityMismatch).toHaveBeenCalledOnce();
     expect(child.postMessage).not.toHaveBeenCalled();
     expect(handoff!.cancel).toBeDefined();
+  });
+
+  it('reports an unavailable target identity to the source', async() => {
+    const child = new EventTarget() as any;
+    child.location = {origin: ORIGIN, replace: vi.fn()};
+    child.close = vi.fn();
+    child.postMessage = vi.fn();
+    vi.stubGlobal('open', vi.fn((_url: string, target: string) => {
+      child.name = target;
+      return child;
+    }));
+
+    const onTargetUnavailable = vi.fn();
+    const handoff = preparePrivateUsernameInviteAccountHandoff(INVITE_SECRET, window, {timeoutMs: 1000, onTargetUnavailable});
+    const transfer = handoff!.transferTo(new URL('/?account=2', ORIGIN));
+    const transferId = child.name.slice('teagram-v1-invite:'.length);
+    window.dispatchEvent(message({type: 'invite-secret-rejected', reason: 'server-identity-unavailable', transferId}, ORIGIN, child));
+
+    await expect(transfer).resolves.toBe(false);
+    expect(onTargetUnavailable).toHaveBeenCalledOnce();
   });
 
   it('rejects a handed-off invite whose host differs from the confirmed profile', async() => {
