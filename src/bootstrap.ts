@@ -18,6 +18,7 @@ import {
   getServerProfileId,
   isServerSelectionOrigin,
   normalizeServerHost,
+  pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
   storeSavedServerTarget,
@@ -832,6 +833,9 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
   await boot(profile, persistProfileForAccountTab, {
     buildTarget,
     pageHost,
+    pinMatches,
+    resolveServerProfile,
+    websocketConnectionFailureMessage,
     setServerSelectionPolicy,
     setActiveContext,
     setConnectPolicy,

@@ -1,8 +1,5 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {
-  pinMatches,
-  resolveServerProfile,
-  websocketConnectionFailureMessage,
   type DiscoveredServer,
   type ServerSelectionAction,
   type ServerSelectionState
@@ -17,6 +14,9 @@ type InviteIdentityRejection = 'server-identity-mismatch' | 'server-identity-una
 type Dependencies = {
   buildTarget?: MtprotoTarget,
   pageHost: string,
+  pinMatches: typeof import('@config/serverSelection').pinMatches,
+  resolveServerProfile: typeof import('@config/serverSelection').resolveServerProfile,
+  websocketConnectionFailureMessage: typeof import('@config/serverSelection').websocketConnectionFailureMessage,
   setServerSelectionPolicy: () => void,
   setActiveContext: (id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer) => void,
   setConnectPolicy: (host: string, target?: MtprotoTarget, enforceInCurrentDocument?: boolean) => void,
@@ -40,6 +40,9 @@ export async function bootReservedInviteAccountProfile(
   const {
     buildTarget,
     pageHost,
+    pinMatches,
+    resolveServerProfile,
+    websocketConnectionFailureMessage,
     setServerSelectionPolicy,
     setActiveContext,
     setConnectPolicy,
