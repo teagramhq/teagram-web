@@ -134,6 +134,29 @@ test('builds a manifest for index, app references, service worker, and PrivateSi
   }
 });
 
+test('scans query-bearing HTML entry and modulepreload scripts', () => {
+  const artifact = createArtifact();
+  try {
+    writeFileSync(join(artifact.root, 'index.html'),
+      '<link rel="modulepreload" href="/runtime.js?preload=1">' +
+      '<script type="module" src="/app.js?v=1"></script>');
+    writeFileSync(join(artifact.root, 'app.js'), 'import "./bootstrap.js";');
+    writeFileSync(join(artifact.root, 'runtime.js'), 'import "./preloaded-child.js";');
+    writeFileSync(join(artifact.root, 'preloaded-child.js'), 'export const value = true;');
+
+    const manifest = createDeploymentAssetManifest({rootDirectory: artifact.root, sourceCommit, artifactDigest});
+    const app = manifest.files.find((file) => file.path === 'app.js');
+    const runtime = manifest.files.find((file) => file.path === 'runtime.js');
+
+    assert.deepEqual(app.queries, ['?v=1']);
+    assert.deepEqual(runtime.queries, ['?preload=1']);
+    assert(manifest.files.some((file) => file.path === 'preloaded-child.js'));
+    assert(manifest.files.some((file) => file.path === 'PrivateSignInCard-fixture.js'));
+  } finally {
+    rmSync(artifact.root, {recursive: true, force: true});
+  }
+});
+
 test('rejects a referenced hashed app chunk missing from the published artifact', async () => {
   await withArtifact(async ({root}) => {
     writeFileSync(join(root, 'app.js'), 'import "./adminLogsResolver-abcdef123456.js";');

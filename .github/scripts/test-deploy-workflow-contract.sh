@@ -1008,6 +1008,10 @@ check_contract() {
     fail 'production deploy scripts must come from the workflow revision, not the selected publication source'
   [[ "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the deployment workflow revision") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
     fail 'Pages build scripts must come from the workflow revision, not the selected publication source'
+  [[ "$(query '[.jobs.build-pages-site.steps[] | select(.uses // "" | test("^actions/checkout@"))] | length')" == 2 &&
+    "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the selected publication source for the artifact audit") | .with.ref][0]')" == '${{ needs.deploy-web.outputs.sha }}' &&
+    "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Check out the selected publication source for the artifact audit") | .with.path][0]')" == 'selected-source' ]] ||
+    fail 'Pages artifact audit must check out the selected publication source into a separate path'
   [[ "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the workflow revision for artifact lookup") | .with.ref][0]')" == '${{ github.workflow_sha }}' ]] ||
     fail 'Pages origin verification must retain the workflow revision that contains its verifier'
   [[ "$(query '[.jobs.deploy-pages.steps[] | select(.name == "Check out the selected source commit for origin verification")] | length')" == 0 ]] ||
@@ -1063,7 +1067,7 @@ check_contract() {
   grep -Fq '"${smoke_url%/}/healthz?deploy=$deploy_sha"' .github/scripts/deploy-k8s-web.sh ||
     fail 'Pages mode must probe the fallback service health route through the API proxy'
 
-  local pages_build_attempt_guard_run pages_deploy_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_prepare_run pages_archive_run pages_verify_run
+  local pages_build_attempt_guard_run pages_deploy_attempt_guard_run pages_settings_run pages_pull_run pages_audit_run pages_audit_guard_run pages_prepare_run pages_archive_run pages_verify_run
   local test_pages_sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   local test_pages_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
   local test_pages_manifest='{"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifactDigest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":[{"path":"index.html"}]}'
@@ -1072,6 +1076,7 @@ check_contract() {
   pages_settings_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify Pages settings and deployment policy") | .run][0]')"
   pages_pull_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Pull and extract the pinned image web root") | .run][0]')"
   pages_audit_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify the pinned web root against the audited artifact") | .run][0]')"
+  pages_audit_guard_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify selected artifact-audit source checkout") | .run][0]')"
   pages_prepare_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
   pages_archive_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
   pages_verify_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run][0]')"
@@ -1119,10 +1124,21 @@ check_contract() {
     "$pages_pull_run" == *'com.teagram.private-artifact.digest'* &&
     "$pages_pull_run" == *'docker cp "$container_id:/usr/share/nginx/html/."'* ]] ||
     fail 'Pages must extract the web root from the selected audited image digest'
-  [[ "$pages_audit_run" == *'scripts/verify-deployment-artifact.mjs'* &&
+  [[ "$pages_audit_run" == *'"$GITHUB_WORKSPACE/selected-source/scripts/verify-deployment-artifact.mjs"'* &&
     "$pages_audit_run" == *'actual_digest'* &&
-    "$pages_audit_run" == *'actual_digest" == "$ARTIFACT_DIGEST"'* ]] ||
-    fail 'Pages must re-verify the image web root against the selected private artifact digest'
+    "$pages_audit_run" == *'actual_digest" == "$ARTIFACT_DIGEST"'* &&
+    "$pages_audit_guard_run" == *'git -C "$source_directory" rev-parse HEAD'* &&
+    "$pages_audit_guard_run" == *'"$actual_sha" == "$DEPLOY_SHA"'* &&
+    "$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify selected artifact-audit source checkout") | .env.DEPLOY_SHA][0]')" == '${{ needs.deploy-web.outputs.sha }}' ]] ||
+    fail 'Pages must audit the image using the SHA-verified selected publication source and artifact digest'
+  local pages_audit_checkout_index pages_audit_guard_index pages_audit_index
+  pages_audit_checkout_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Check out the selected publication source for the artifact audit") | .key')"
+  pages_audit_guard_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify selected artifact-audit source checkout") | .key')"
+  pages_audit_index="$(query '.jobs.build-pages-site.steps | to_entries | .[] | select(.value.name == "Verify the pinned web root against the audited artifact") | .key')"
+  [[ "$pages_audit_checkout_index" =~ ^[0-9]+$ && "$pages_audit_guard_index" =~ ^[0-9]+$ && "$pages_audit_index" =~ ^[0-9]+$ ]] ||
+    fail 'the selected Pages audit source checkout, SHA guard, and audit steps must be present'
+  (( pages_audit_checkout_index < pages_audit_guard_index && pages_audit_guard_index < pages_audit_index )) ||
+    fail 'Pages must verify the selected audit source SHA before auditing the pinned web root'
   [[ "$pages_prepare_run" == *'.github/scripts/prepare-pages-site.mjs prepare'* &&
     "$pages_prepare_run" == *'--source "$RUNNER_TEMP/pages-image-html"'* &&
     "$pages_prepare_run" == *'--output "$RUNNER_TEMP/pages-site"'* &&
@@ -1281,6 +1297,11 @@ self_test() {
     '(.jobs.deploy-web.steps[] | select(.name == "Check out selected source for deployment rendering") | .with.path) = "wrong-source"'
     '(.jobs.deploy-web.steps[] | select(.name == "Render the production web overlay") | .run) |= sub("selected-source/deploy/k8s/render.py"; "deploy/k8s/render.py")'
     'del(.jobs.deploy-web.steps[] | select(.name == "Verify selected source checkout"))'
+    'del(.jobs.build-pages-site.steps[] | select(.name == "Check out the selected publication source for the artifact audit"))'
+    '(.jobs.build-pages-site.steps[] | select(.name == "Check out the selected publication source for the artifact audit") | .with.ref) = "${{ github.workflow_sha }}"'
+    '(.jobs.build-pages-site.steps[] | select(.name == "Check out the selected publication source for the artifact audit") | .with.path) = "wrong-source"'
+    '(.jobs.build-pages-site.steps[] | select(.name == "Verify the pinned web root against the audited artifact") | .run) |= sub("selected-source/scripts/verify-deployment-artifact.mjs"; "scripts/verify-deployment-artifact.mjs")'
+    'del(.jobs.build-pages-site.steps[] | select(.name == "Verify selected artifact-audit source checkout"))'
     '(.jobs.deploy-web.steps[] | select(.name == "Deploy, verify the selected route, and roll back on failure") | .if) = "always()"'
     '.permissions.contents = "write"'
   )

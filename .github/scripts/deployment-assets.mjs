@@ -265,6 +265,7 @@ export function createDeploymentAssetManifest({
   const appReference = assetReference(appScripts[0], 'index.html');
   if(!appReference) fail('application entry bundle must be a local artifact asset');
   addAsset(appReference.path, 'app', appReference.search);
+  const pendingScripts = [appReference.path];
 
   for(const match of html.matchAll(/<link\b([^>]*)>/gi)) {
     const attributes = match[1];
@@ -275,15 +276,12 @@ export function createDeploymentAssetManifest({
     const reference = assetReference(href, 'index.html');
     if(reference) {
       addAsset(reference.path, relations.includes('stylesheet') ? 'stylesheet' : 'modulepreload', reference.search);
-      if(reference.path.endsWith('.js')) appScripts.push(href);
+      if(reference.path.endsWith('.js')) pendingScripts.push(reference.path);
       if(relations.includes('stylesheet')) scanStylesheet(reference.path);
     }
   }
 
   let privateSignInImports = 0;
-  const pendingScripts = [...new Set(appScripts.map((reference) =>
-    reference.endsWith('.js') ? assetReference(reference, 'index.html')?.path : null
-  ).filter(Boolean))];
   const visitedScripts = new Set();
   while(pendingScripts.length > 0) {
     const scriptPath = pendingScripts.shift();
