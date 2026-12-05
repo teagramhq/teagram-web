@@ -15,8 +15,8 @@
     "issue": "MAIN-4811"
   },
   {
-    "bytes": 2360,
-    "reason": "Web performance CI run 47452911821 measured 2,360 B of cold-start JavaScript and CSS growth; deferred account-slot startup now also binds the handoff to a verified server identity or rejects it when none is configured",
+    "bytes": 2422,
+    "reason": "Web performance CI run 47465716208 measured 2,422 B of cold-start JavaScript and CSS growth; deferred account-slot startup binds the invite to a verified server and reports a non-retryable failure when no target is configured",
     "issue": "MAIN-4861"
   }
 ]
