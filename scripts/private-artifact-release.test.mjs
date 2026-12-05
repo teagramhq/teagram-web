@@ -838,13 +838,31 @@ function createArtifactShell(directory, target = privateTarget) {
 }
 
 describe('private artifact fonts', () => {
+  it('reviews the upstream serif font assets for private artifacts', () => {
+    expect(PRIVATE_FONT_ASSETS).toHaveLength(43);
+    expect(PRIVATE_FONT_ASSETS).toEqual(expect.arrayContaining([
+      'Merriweather-Cyrillic.woff2',
+      'Merriweather-Italic-Cyrillic.woff2',
+      'Merriweather-Italic-Latin.woff2',
+      'Merriweather-Italic-LatinExt.woff2',
+      'Merriweather-Latin.woff2',
+      'Merriweather-LatinExt.woff2',
+      'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBh23Obv-KoE.woff2',
+      'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBh43Obv-KoEruM.woff2',
+      'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBhy3Obv-KoEruM.woff2',
+      'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5Jyh01uHN-poF.woff2',
+      'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5KSh01uHN-g.woff2',
+      'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5LSh01uHN-poF.woff2'
+    ]));
+  });
+
   it('copies the exact tracked allowlist and serves the requested font bytes with font MIME types', async() => {
     const directory = temporaryArtifact();
     const trackedFonts = execFileSync('git', ['ls-files', 'public/assets/fonts'], {
       cwd: repositoryRoot,
       encoding: 'utf8'
     }).trim().split('\n').map((file) => file.split('/').at(-1)).sort();
-    expect(PRIVATE_FONT_ASSETS).toHaveLength(31);
+    expect(PRIVATE_FONT_ASSETS).toHaveLength(43);
     expect([...PRIVATE_FONT_ASSETS].sort()).toEqual(trackedFonts);
 
     for(const name of PRIVATE_FONT_ASSETS) {

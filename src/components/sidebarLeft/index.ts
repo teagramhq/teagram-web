@@ -1,4 +1,4 @@
-import {createEffect, createRoot, createSignal, on} from 'solid-js';
+import {createEffect, createRoot, createSignal, createUniqueId, on} from 'solid-js';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {logger} from '@lib/logger';
@@ -30,7 +30,11 @@ import {hasWebVersionUpdate} from '@lib/webVersion';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import sessionStorage from '@lib/sessionStorage';
 import {scopeServerStorageKey} from '@config/serverContext';
+import Modes from '@config/modes';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
+import isLastInputPointer from '@helpers/dom/inputModality';
 import {attachClickEvent, CLICK_EVENT_NAME, simulateClickEvent} from '@helpers/dom/clickEvent';
+import ensureButtonSemantics from '@helpers/dom/ensureButtonSemantics';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import ButtonIcon from '@components/buttonIcon';
 import confirmationPopup from '@components/confirmationPopup';
@@ -38,6 +42,7 @@ import {replaceButtonIcon} from '@components/button';
 import noop from '@helpers/noop';
 import ripple from '@components/ripple';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
+import lastItem from '@helpers/array/lastItem';
 import ListenerSetter from '@helpers/listenerSetter';
 import formatNumber from '@helpers/number/formatNumber';
 import {AppManagers} from '@lib/managers';
@@ -58,7 +63,7 @@ import {AppPowerSavingTab} from '@components/solidJsTabs/tabs';
 import {AppMyStoriesTab} from '@components/solidJsTabs/tabs';
 import Icon from '@components/icon';
 import AppSelectPeers from '@components/appSelectPeers';
-import setBadgeContent from '@helpers/setBadgeContent';
+import setBadgeContent, {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
 import {MyDocument} from '@appManagers/appDocsManager';
 import getAttachMenuBotIcon from '@appManagers/utils/attachMenuBots/getAttachMenuBotIcon';
@@ -111,6 +116,7 @@ import useHasFoldersSidebar, {
 import isObject from '@helpers/object/isObject';
 import {useAppSettings} from '@stores/appSettings';
 import {useCollapsedCommunityDialogsKey} from '@stores/communities';
+import isCommunity from '@appManagers/utils/communities/isCommunity';
 import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
@@ -118,6 +124,8 @@ import type {SearchActions, SearchInitResult} from './searchLoading';
 
 export const LEFT_COLUMN_ACTIVE_CLASSNAME = 'is-left-column-shown';
 
+// * the key of the search chip that keeps the search inside the archive
+const ARCHIVE_SEARCH_KEY = 'archive';
 export class AppSidebarLeft extends SidebarSlider {
   private chatListContainer: HTMLElement;
   private buttonsContainer: HTMLElement;
@@ -141,6 +149,8 @@ export class AppSidebarLeft extends SidebarSlider {
   private set isSearchActive(value: boolean) {
     useIsLeftSearchActive()[1](value);
   }
+  // Tabbed into from another control, rather than clicked or summoned by Escape — see the back button.
+  private searchEnteredWithKeyboard: boolean;
   private searchTriggerWhenCollapsed: HTMLElement;
 
   private updateBtn: HTMLElement;
@@ -159,17 +169,21 @@ export class AppSidebarLeft extends SidebarSlider {
     this.managers = managers;
 
     this.chatListContainer = document.getElementById('chatlist-container');
-    this.inputSearch = new InputSearch({oldStyle: true});
-    (this.inputSearch.input as HTMLInputElement).placeholder = ' ';
+    // the placeholder up front names the field; without the keyboard layer the connection status sets it, as it always did
+    this.inputSearch = new InputSearch({oldStyle: true, placeholder: Modes.a11y ? 'Search' : undefined});
+    if(!Modes.a11y) (this.inputSearch.input as HTMLInputElement).placeholder = ' ';
     const sidebarHeader = this.sidebarEl.querySelector('.item-main .sidebar-header');
     sidebarHeader.append(this.inputSearch.container);
 
     this.backBtn = this.sidebarEl.querySelector('.sidebar-back-button') as HTMLButtonElement;
+    this.backBtn.setAttribute('aria-label', I18n.format('StarsRating.Back', true));
 
     this.toolsBtn = this.createToolsMenu();
     // .is-visible is owned by the Solid effect below (see "burger element
     // has two visual states") — don't seed it here.
     this.toolsBtn.classList.add('sidebar-tools-button');
+    this.toolsBtn.setAttribute('role', 'button');
+    if(Modes.a11y) this.toolsBtn.tabIndex = 0;
     this.totalNotificationsCount = createBadge('span', 20, 'primary');
     this.totalNotificationsCount.classList.add('sidebar-tools-button-notifications');
     this.toolsBtn.append(this.totalNotificationsCount);
@@ -200,9 +214,7 @@ export class AppSidebarLeft extends SidebarSlider {
          0);
 
       setAllNotificationsCount(count);
-      [this.totalNotificationsCount].forEach((el) => {
-        setBadgeContent(el, '' + (count || ''));
-      });
+      setBadgeCount(this.totalNotificationsCount, count);
     });
 
     this.backBtn.parentElement.insertBefore(this.toolsBtn, this.backBtn);
@@ -228,6 +240,10 @@ export class AppSidebarLeft extends SidebarSlider {
 
     sidebarHeader.nextElementSibling.append(this.updateBtn);
 
+    // Ahead of the listener below: the first focus of an open search says how it was entered.
+    this.inputSearch.input.addEventListener('focus', (e) => {
+      this.searchEnteredWithKeyboard ??= !!e.relatedTarget && !isLastInputPointer();
+    });
     bindSearchInputFocus(this.inputSearch.input, () => this.initSearch());
 
     this.archivedCount = createBadge('span', 24, 'gray');
@@ -242,10 +258,7 @@ export class AppSidebarLeft extends SidebarSlider {
         return;
       }
 
-      setBadgeContent(
-        this.archivedCount,
-        unreadCount ? '' + formatNumber(unreadCount, 1) : ''
-      );
+      setBadgeCount(this.archivedCount, unreadCount, formatNumber(unreadCount, 1));
     };
     rootScope.addEventListener('folder_unread', (folder) => {
       if(folder.id === FOLDER_ID_ARCHIVE) {
@@ -260,7 +273,7 @@ export class AppSidebarLeft extends SidebarSlider {
     });
 
     let statusMiddlewareHelper: MiddlewareHelper, fireOnNew: boolean;
-    const statusBtnIcon = ButtonIcon(' sidebar-emoji-status', {noRipple: true});
+    const statusBtnIcon = ButtonIcon(' sidebar-emoji-status', {noRipple: true, ariaLabel: 'SetAsEmojiStatus'});
 
     const lockButton = createLockButton();
 
@@ -385,7 +398,7 @@ export class AppSidebarLeft extends SidebarSlider {
 
     this.searchTriggerWhenCollapsed = document.createElement('div');
     this.searchTriggerWhenCollapsed.className = 'sidebar-header-search-trigger';
-    this.searchTriggerWhenCollapsed.append(ButtonIcon('search'));
+    this.searchTriggerWhenCollapsed.append(ButtonIcon('search', {ariaLabel: 'Search'}));
     this.searchTriggerWhenCollapsed.addEventListener('click', () => {
       this.initSearch().open();
     });
@@ -448,6 +461,12 @@ export class AppSidebarLeft extends SidebarSlider {
 
     addShortcutListener(['ctrl+f', 'alt+f', 'meta+f'], () => {
       if(appNavigationController.findItemByType('popup')) return;
+      // * from inside the archive the search stays in it
+      if(lastItem(this.getHistory()) instanceof AppArchivedTab) {
+        this.openArchiveSearch();
+        return;
+      }
+
       this.initSearch().open();
     });
 
@@ -496,6 +515,7 @@ export class AppSidebarLeft extends SidebarSlider {
     this.chatListContainer.parentElement.classList.toggle('fade', this.isCollapsed());
     this.chatListContainer.parentElement.classList.toggle('zoom-fade', !this.isCollapsed());
     appDialogsManager.xd.toggleAvatarUnreadBadges(this.isCollapsed(), undefined);
+    appDialogsManager.onChatListNarrowChange();
 
     const [hasFoldersSidebar] = useHasFoldersSidebar();
 
@@ -764,6 +784,7 @@ export class AppSidebarLeft extends SidebarSlider {
       direction: 'bottom-right',
       buttons: filteredButtons,
       container: mountTo,
+      buttonOptions: {ariaLabel: 'MultiAccount.More'},
       positionPadding,
       onOpenBefore: async() => {
         const emptyAttachMenuBots: AttachMenuBot[] = [];
@@ -1105,25 +1126,23 @@ export class AppSidebarLeft extends SidebarSlider {
       direction: 'top-left',
       buttons: this.createNewChatsMenuOptions(false),
       noIcon: true,
-      positionPadding: {bottom: 10},
-      // Runs before the shared toggle's short-lived cached-menu fast path, so
-      // a rapid close/reopen cannot leave the trigger announced as collapsed.
-      onOpenBefore: () => btnMenu.setAttribute('aria-expanded', 'true'),
-      onClose: () => btnMenu.setAttribute('aria-expanded', 'false')
+      buttonOptions: {ariaLabel: 'ChatAutomation.NewChats'},
+      positionPadding: {bottom: 10}
     });
     btnMenu.className = 'btn-new-menu btn-circle rp btn-corner z-depth-1 btn-menu-toggle animated-button-icon';
     btnMenu.tabIndex = 0;
     btnMenu.setAttribute('role', 'button');
-    btnMenu.setAttribute('aria-label', I18n.format('ChatAutomation.NewChats', true));
-    btnMenu.setAttribute('aria-expanded', 'false');
-    btnMenu.addEventListener('keydown', (e: KeyboardEvent) => {
-      if(e.key !== 'Enter' && e.key !== ' ') return;
+    // The keyboard layer activates it through attachClickEvent; without the layer it does so itself, as before.
+    if(!Modes.a11y) {
+      btnMenu.addEventListener('keydown', (e: KeyboardEvent) => {
+        if(e.key !== 'Enter' && e.key !== ' ') return;
 
-      cancelEvent(e);
-      // Use the same synthetic event as pointer activation. On touch-capable
-      // desktops the shared click helper listens to mousedown, not click.
-      simulateClickEvent(btnMenu);
-    });
+        cancelEvent(e);
+        // Use the same synthetic event as pointer activation. On touch-capable
+        // desktops the shared click helper listens to mousedown, not click.
+        simulateClickEvent(btnMenu);
+      });
+    }
     const icons: Icon[] = ['newchat_filled', 'close'];
     btnMenu.prepend(...icons.map((icon, idx) => Icon(icon, 'animated-button-icon-icon', 'animated-button-icon-icon-' + (idx === 0 ? 'first' : 'last'))));
     btnMenu.id = 'new-menu';
@@ -1307,7 +1326,30 @@ export class AppSidebarLeft extends SidebarSlider {
     let selectedCommunityId: ChatId;
     let selectedMinDate = 0;
     let selectedMaxDate = 0;
+    let selectedArchive = false;
+    // * a screen reader hears what the search is narrowed to along with the field
+    let describingIds: string[] = [];
+    const describePicked = () => {
+      const input = this.inputSearch.input;
+      const ids = pickedElements.map((element) => {
+        const title = element.querySelector('.selector-user-title');
+        if(title) title.id ||= createUniqueId();
+        return title?.id;
+      }).filter(Boolean);
+      const describedBy = (input.getAttribute('aria-describedby') || '')
+      .split(/\s+/)
+      .filter((id) => id && !describingIds.includes(id))
+      .concat(describingIds = ids);
+
+      if(describedBy.length) {
+        input.setAttribute('aria-describedby', describedBy.join(' '));
+      } else {
+        input.removeAttribute('aria-describedby');
+      }
+    };
+
     const updatePicked = () => {
+      describePicked();
       // (this.inputSearch.input as HTMLInputElement).placeholder = pickedElements.length ? 'Search' : 'Telegram Search';
       this.inputSearch.container.classList.toggle('is-picked-twice', pickedElements.length === 2);
       this.inputSearch.container.classList.toggle('is-picked', !!pickedElements.length);
@@ -1316,17 +1358,40 @@ export class AppSidebarLeft extends SidebarSlider {
         element.classList.add(idx === 0 ? 'is-first' : 'is-last');
       });
 
-      if(pickedElements.length) {
+      // * a search inside the archive can still be narrowed by chat type
+      if(pickedElements.some((element) => element.dataset.key !== ARCHIVE_SEARCH_KEY)) {
         pause(0).then(() => chatTypeMenu.props.hidden = true);
-
-        this.inputSearch.input.style.setProperty(
-          '--paddingLeft',
-          (pickedElements[pickedElements.length - 1].getBoundingClientRect().right - this.inputSearch.input.getBoundingClientRect().left) + 'px'
-        );
       } else {
         chatTypeMenu.props.hidden = false;
+      }
+
+      if(pickedElements.length) {
+        // * how far the last chip reaches into the field from its inline start (`padding-inline-start`)
+        const pickedRect = pickedElements[pickedElements.length - 1].getBoundingClientRect();
+        const inputRect = this.inputSearch.input.getBoundingClientRect();
+        this.inputSearch.input.style.setProperty(
+          '--paddingLeft',
+          (I18n.getIsRTL() ? inputRect.right - pickedRect.left : pickedRect.right - inputRect.left) + 'px'
+        );
+      } else {
         this.inputSearch.input.style.removeProperty('--paddingLeft');
       }
+    };
+
+    // * a chip is a button that takes its filter off, by keyboard too under the a11y layer
+    const pickEntity = (element: HTMLElement) => {
+      ensureButtonSemantics(element);
+      const removeLabel = document.createElement('span');
+      removeLabel.classList.add('sr-only');
+      removeLabel.append(i18n('Search.RemoveFilter'), ' ');
+      element.querySelector('.selector-user-title')?.before(removeLabel);
+      attachClickEvent(element, () => {
+        unselectEntity(element);
+      });
+
+      // * before the field, where it is drawn, for the focus order
+      this.inputSearch.input.before(element);
+      pickedElements.push(element);
     };
 
     const helperMiddlewareHelper = this.middlewareHelper.get().create();
@@ -1349,29 +1414,25 @@ export class AppSidebarLeft extends SidebarSlider {
         selectedCommunityId = undefined;
       }
 
-      target.addEventListener('click', () => {
-        unselectEntity(target);
-      });
-
-      this.inputSearch.container.append(target);
+      pickEntity(target);
       this.inputSearch.onChange(this.inputSearch.value = '');
-      pickedElements.push(target);
       updatePicked();
     });
 
     searchSuper.nav.parentElement.append(helper);
 
+    // * only a community: a forum or a monoforum is searched as the chat it is
     const getCommunityByPeerId = (peerId: PeerId) => {
-      return peerId.isAnyChat() ?
-        apiManagerProxy.getChat(peerId.toChatId()) :
-        undefined;
+      const chat = peerId.isAnyChat() ? apiManagerProxy.getChat(peerId.toChatId()) : undefined;
+      return isCommunity(chat) ? chat : undefined;
     };
     const renderEntity = (key: PeerId | string, title?: string | HTMLElement) => {
       const peerId = key.isPeerId() ? key.toPeerId() : undefined;
       const community = peerId && getCommunityByPeerId(peerId);
+      const isArchive = key === ARCHIVE_SEARCH_KEY;
       const rendered = AppSelectPeers.renderEntity({
         key,
-        title: title ?? community?.title,
+        title: title ?? (isArchive ? i18n('ArchiveSearchFilter') : community?.title),
         middleware: helperMiddlewareHelper.get(),
         avatarSize: 30,
         fallbackIcon: 'calendarfilter',
@@ -1382,6 +1443,9 @@ export class AppSidebarLeft extends SidebarSlider {
           peerId,
           peer: community as any
         });
+      } else if(isArchive) {
+        // * the archive row's own picture
+        rendered.avatar.set({icon: 'archive_filled', color: 'blue'});
       }
 
       return rendered.element;
@@ -1391,14 +1455,19 @@ export class AppSidebarLeft extends SidebarSlider {
       const key = target.dataset.key;
       if(key.indexOf('date_') === 0) {
         selectedMinDate = selectedMaxDate = 0;
+      } else if(key === ARCHIVE_SEARCH_KEY) {
+        selectedArchive = false;
       } else {
         selectedPeerId = ''.toPeerId();
         selectedCommunityId = undefined;
       }
 
+      // * a chip taken off by keyboard leaves the focus where the typing goes on
+      const hadFocus = target.contains(document.activeElement);
       target.middlewareHelper.destroy();
       target.remove();
       indexOfAndSplice(pickedElements, target);
+      if(hadFocus) this.inputSearch.input.focus({preventScroll: true});
 
       setTimeout(() => {
         updatePicked();
@@ -1454,13 +1523,14 @@ export class AppSidebarLeft extends SidebarSlider {
         'apps',
         'posts'
       ];
+      const hideGlobalOnlyTabs = !!selectedCommunityId || selectedArchive;
       for(const type of globalOnlyTabs) {
         searchSuper.mediaTabsMap
         .get(type)
-        ?.menuTab.classList.toggle('hide', !!selectedCommunityId);
+        ?.menuTab.classList.toggle('hide', hideGlobalOnlyTabs);
       }
       if(
-        selectedCommunityId &&
+        hideGlobalOnlyTabs &&
         globalOnlyTabs.includes(searchSuper.mediaTab.type)
       ) {
         searchSuper.selectTab(
@@ -1479,7 +1549,7 @@ export class AppSidebarLeft extends SidebarSlider {
       searchSuper.setQuery({
         peerId: selectedPeerId,
         communityId: selectedCommunityId,
-        folderId: selectedPeerId || selectedCommunityId ? undefined : 0,
+        folderId: selectedPeerId || selectedCommunityId ? undefined : (selectedArchive ? FOLDER_ID_ARCHIVE : 0),
         query: value,
         chatType,
         minDate: selectedMinDate,
@@ -1488,6 +1558,7 @@ export class AppSidebarLeft extends SidebarSlider {
       searchSuper.load(true);
 
       helperMiddlewareHelper.clean();
+      const helperMiddleware = helperMiddlewareHelper.get();
       onHelperLength(true);
 
       const middleware = searchSuper.middleware.get();
@@ -1503,7 +1574,8 @@ export class AppSidebarLeft extends SidebarSlider {
         promises.push(elements);
       }
 
-      if(!selectedPeerId && !selectedCommunityId && value.trim()) {
+      // * no chat chips next to the archive one: a chat would leave it nothing to narrow
+      if(!selectedPeerId && !selectedCommunityId && !selectedArchive && value.trim()) {
         const promise = Promise.all([
           this.managers.dialogsStorage.getDialogs({query: value}).then(({dialogs}) => dialogs.map((d) => d.peerId)),
           this.managers.appUsersManager.getContactsPeerIds(value, true)
@@ -1518,7 +1590,10 @@ export class AppSidebarLeft extends SidebarSlider {
       }
 
       Promise.all(promises)
-      .then((arrays) => updateSearchHelperResults(arrays, middleware, helper, appendToHelper))
+      .then((arrays) => {
+        if(!helperMiddleware()) return;
+        updateSearchHelperResults(arrays, middleware, helper, appendToHelper);
+      })
       .catch((error) => log.error('Failed to update search helper results', error));
     };
 
@@ -1552,6 +1627,7 @@ export class AppSidebarLeft extends SidebarSlider {
         el.remove();
       });
       pickedElements.length = 0;
+      describePicked();
 
       this.inputSearch.value = '';
       this.inputSearch.container.classList.remove('is-picked', 'is-picked-twice');
@@ -1648,6 +1724,25 @@ export class AppSidebarLeft extends SidebarSlider {
       this.isSearchActive = false;
       this.onSomethingOpenInsideChange();
 
+      // Whatever held focus is on its way out: the back button itself is being
+      // hidden, and closing with Escape blurs the search field without giving
+      // the focus to anything. Someone who Tabbed in would be left on the
+      // document with no place in the sidebar, so the focus moves to the
+      // control that takes the back button's place — once that control is
+      // actually there, since the classes that reveal it are set by an effect
+      // a frame or more from now. A search that was clicked into, or summoned by
+      // Escape from nowhere, goes back to nowhere, as it always did: ringing the
+      // menu button there answers a keyboard walk nobody took.
+      const enteredWithKeyboard = this.searchEnteredWithKeyboard;
+      this.searchEnteredWithKeyboard = undefined;
+      const claimed = (): boolean => {
+        const focused = document.activeElement;
+        // * the field holds its chips and clear button too
+        return !!focused && focused !== document.body && focused !== this.backBtn &&
+          !this.inputSearch.container.contains(focused) && !searchContainer.contains(focused);
+      };
+      if(Modes.a11y && enteredWithKeyboard && !claimed()) focusWhenSettled(this.toolsBtn, () => !claimed());
+
       chatTypeMenu.props.selected = 'all';
     }, {listenerSetter: searchListenerSetter});
 
@@ -1669,7 +1764,24 @@ export class AppSidebarLeft extends SidebarSlider {
     });
 
     const focusInput = () => {
+      // summoned (Escape, Ctrl+F, the collapsed trigger), not walked into
+      this.searchEnteredWithKeyboard ??= false;
       this.inputSearch.input.focus({preventScroll: true});
+    };
+
+    const openWithEntity = (key: PeerId | string) => {
+      // * opened from a control that goes away with the tab it was in: a keyboard user is given a place on close
+      this.searchEnteredWithKeyboard ??= !isLastInputPointer();
+      onFocus();
+      focusInput();
+
+      this.inputSearch.onChange(this.inputSearch.value = '');
+      pickEntity(renderEntity(key));
+      // * the chip is measured a frame later, but must not be painted over the placeholder before that
+      this.inputSearch.container.classList.add('is-picked');
+      fastRaf(() => {
+        updatePicked();
+      });
     };
 
     return {
@@ -1678,9 +1790,6 @@ export class AppSidebarLeft extends SidebarSlider {
         if(focus) focusInput();
       },
       openWithPeerId: (peerId: PeerId) => {
-        onFocus();
-        focusInput();
-
         selectedCommunityId = getCommunityByPeerId(peerId) ?
           peerId.toChatId() :
           undefined;
@@ -1688,19 +1797,11 @@ export class AppSidebarLeft extends SidebarSlider {
           ''.toPeerId() :
           peerId;
 
-        this.inputSearch.onChange(this.inputSearch.value = '');
-
-        const element = renderEntity(peerId);
-        this.inputSearch.container.append(element);
-
-        element.addEventListener('click', () => {
-          unselectEntity(element);
-        });
-
-        pickedElements.push(element);
-        fastRaf(() => {
-          updatePicked();
-        });
+        openWithEntity(peerId);
+      },
+      openWithArchive: () => {
+        selectedArchive = true;
+        openWithEntity(ARCHIVE_SEARCH_KEY);
       },
       close: () => {
         close();
@@ -1722,9 +1823,10 @@ export class AppSidebarLeft extends SidebarSlider {
 
       if(!this.searchSuper) return;
       const channelsTab = this.searchSuper.mediaTabs.find((tab) => tab.type === 'channels');
+      const {communityId, folderId} = this.searchSuper.searchContext;
       channelsTab.menuTab?.classList.toggle(
         'hide',
-        !hasChannels || !!this.searchSuper.searchContext.communityId
+        !hasChannels || !!communityId || folderId === FOLDER_ID_ARCHIVE
       );
     };
 
@@ -1779,6 +1881,14 @@ export class AppSidebarLeft extends SidebarSlider {
   public openArchiveTab() {
     this.closeTabsBefore(() => {
       this.createTab(AppArchivedTab).open();
+    });
+  }
+
+  // The search lives on the chat list, so the archive gives way to it.
+  public async openArchiveSearch() {
+    await pause(0);
+    this.closeTabsBefore(() => {
+      void this.initSearch().openWithArchive();
     });
   }
 

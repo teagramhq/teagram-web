@@ -13,7 +13,8 @@ const PRIVATE_TARGET = isPrivateMtprotoTarget();
 const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
 
 const Modes = {
-  test: !PRIVATE_TARGET && location.search.indexOf('test=1') > 0/*  || true */,
+  // Preview clients may use the test DCs without a URL toggle; private builds stay on their configured server.
+  test: !PRIVATE_TARGET && (location.search.indexOf('test=1') > 0 || !!import.meta.env.VITE_TEST_DC),
   debug: location.search.indexOf('debug=1') > 0,
   // Preview-only QA override: exercise the non-contact link gate even when
   // the server does not expose report_spam / block_contact for the peer.
@@ -46,7 +47,19 @@ const Modes = {
   // by `bash scripts/start-preview.sh --no-worker`.
   noWorker: location.search.indexOf('noWorker=1') > 0 || !!import.meta.env.VITE_NO_WORKER,
   multipleTransports: !PRIVATE_TARGET && !!(import.meta.env.VITE_MTPROTO_AUTO && import.meta.env.VITE_MTPROTO_HAS_HTTP && import.meta.env.VITE_MTPROTO_HAS_WS) && location.search.indexOf('noMultipleTransports=1') === -1,
-  noPfs: true || location.search.indexOf('noPfs=1') > 0
+  // Perfect Forward Secrecy: every networker talks over a temporary auth key
+  // bound to the stored permanent one (auth.bindTempAuthKey), replaced once it
+  // expires or the server forgets it. Off by default; ?pfs=1 turns it on (the
+  // worker sees it too — makeWorkerURL forwards query params).
+  pfs: !PRIVATE_TARGET && location.search.indexOf('pfs=1') > 0,
+  // The keyboard and screen-reader layer: focus traps, roving tab stops, focus
+  // rings, key routing, inert off-screen columns, pinch zoom. Off by default
+  // until it settles; ?a11y=1 turns it on. ARIA names and roles stay either way,
+  // since nobody without assistive technology can tell they are there.
+  a11y: location.search.indexOf('a11y=1') > 0,
+  // Lays the app out right to left in whatever language is loaded, to check a layout in RTL
+  // without switching to Arabic, Persian or Hebrew; the real switch follows the language.
+  rtl: location.search.indexOf('rtl=1') > 0
 };
 
 if(import.meta.env.VITE_MTPROTO_HAS_HTTP) {

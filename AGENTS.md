@@ -35,7 +35,7 @@ pnpm lint           # oxlint on the whole repo (config: .oxlintrc.json)
 pnpm lint:fix       # Same, with auto-fix
 ```
 
-Debug query params: `?test=1` (test DCs), `?debug=1` (verbose logging), `?noSharedWorker=1` (disable shared worker).
+Debug query params: `?test=1` (test DCs), `?debug=1` (verbose logging), `?noSharedWorker=1` (disable shared worker), `?pfs=1` (Perfect Forward Secrecy — temporary auth keys, `src/lib/mtproto/tempAuthKeys.ts`; off by default), `?a11y=1` (the keyboard and screen-reader layer — see "Accessibility"; off by default), `?rtl=1` (lays the app out right to left in whatever language is loaded — see "Right-to-left").
 
 ### Preview
 
@@ -44,6 +44,29 @@ plain `vite`) — it mints a fresh per-preview auth + picks a free port. Flags a
 details: see the script header. `.claude/launch.json` wires it into Claude
 Code's preview pane; other agents run the script directly and open the printed
 URL with their own browser tooling.
+
+**One preview per checkout, shared through leases.** An agent runs
+`bash scripts/start-preview.sh --detach` (outside Claude Code's Bash sandbox —
+inside it the script refuses, since no other process or port is visible there).
+When a preview of the same checkout — so of the same branch — already runs in
+the same mode, it hands back that preview's URL instead of starting a second
+one; either way it returns once the preview answers. Use the URL it prints, even
+if it is not the port you asked for. The caller holds a lease on what it got —
+inside Claude Code the session does; an agent whose shell lives for one command
+sets `TWEB_PREVIEW_HOLDER=<its name>` — and `--stop` (on `--port`, or on
+everything you hold) drops yours and stops the server only when nobody else
+holds it; `--list` shows what runs and for whom.
+**Never stop a preview any other way** — not by pid, port, `pkill vite` or a tmux
+session: another session may be using it. A separate preview (another account,
+a clean origin) takes its own `--id`.
+
+**Name it by the task.** Pass `--label '<a word or two>'` saying what the
+checkout works on — not the branch name, in the language you talk to the user
+in. Several previews run at once, and the label is how the user tells them
+apart: the tab title starts with it, and a badge in the preview's bottom-left
+corner lists every running preview by label, as does `/_previews` on any of
+them. The label belongs to the checkout (`tmp/preview-label`) and outlives a
+restart; pass it again to rename.
 
 ### Popup sandbox
 
@@ -84,6 +107,8 @@ Either way every `rootScope.managers` call is answered from
 - The panel's theme select switches between `system` and every shipped theme
   (`day` / `night` / `light` / `tinted`) and survives a reload — the mock
   managers discard settings writes, so it is kept in `localStorage` instead.
+  The direction select beside it (`ltr` / `rtl`) is kept the same way and lays
+  every story out right to left; `?rtl=1` in the URL does the same.
 - Going through 200+ stories takes more than one sitting, so each row has a
   checkbox for "I have looked at this one" and the list can be sliced by it —
   **All / Unchecked / Checked**, counted within whatever the search box is
@@ -92,8 +117,11 @@ Either way every `rootScope.managers` call is answered from
 - `window.popupSandbox` (`ready` / `show` / `hide` / `list` / `open` /
   `closePopups` / `calls` / `unhandled`) drives the same registry from a script;
   `calls` and `unhandled` follow the active data source.
-  `pnpm test:popups` runs `e2e/popupSandbox.spec.ts`, which opens every story in
-  headless Chromium and fails on one that throws or never becomes visible.
+  `pnpm test:popups` runs the `e2e/popupSandbox*.spec.ts` suites in headless
+  Chromium (~50 s): `popupSandbox.spec.ts` opens every story and fails on one
+  that throws, never becomes visible or never leaves — twice, with full and
+  with reduced animations; the others drive the composer's popups.
+  `pnpm test:popups:full` adds Firefox and WebKit (~3 min).
 - `src/tests/popupSandboxCoverage.test.ts` fails when a module under
   `components/popups/` can open a popup and no story imports it, so a new popup
   cannot land without one. It also fails when a story builds its popup out of a
@@ -330,6 +358,55 @@ consciously:
 `highlightText()` from `@helpers/dom/textHighlight`** (options and modes are
 documented in the file; styles in `scss/partials/_textHighlight.scss`).
 
+### Animation levels
+
+Interface animations have three levels (`liteMode.getAnimationLevel()`): **0**
+off, **1** reduced, **2** full. Reduced is "Interface Animations" on with
+"Motion Effects" off in Power Saving, or the OS reduce-motion preference under
+`?a11y=1` (`liteMode.isMotionHeldBySystem()`; level 0 stays the switch that
+turns everything off). It follows the platforms' Reduce Motion: control feedback
+(colour, toggle knob, checkbox tick, the press highlight — a ripple that does not
+spread, only fades), fades and spinners stay, and so does something growing or
+shrinking where it stands (a block entering or leaving the flow, a section
+expanding, a field following its content) — a fade at a size that changes at
+once opens a hole before it or leaves one after. Slides and zooms become
+crossfades; what travels (a position, a reorder, a flight to a new place),
+scrolling and the window's own layout (columns, sidebars) change at once, and
+changing digits are replaced in place rather than rolled; decorative effects
+(shake, shimmer, pops, hover zooms, looping waves) go. One shift is kept on
+purpose: the bubbles stepping aside for the selection checkboxes — short, the
+user's own doing, and worse as a jump.
+
+- **JS:** `isAvailable('animations')` is level 1 and up, `isAvailable('motion')`
+  level 2. Gate movement on `motion`, growth on `animations`. Code that waits
+  for a `transitionend` or `animationend` must be gated on the same level as the
+  CSS that fires it — an event that never comes leaves things stuck at level 1.
+- **SCSS:** the body carries `animation-level-0`, or every level up to the
+  current one, so `@include animation-level(1)` is reduced and full, `(2)` full
+  only, `(0)` off only, `animation-level-below(2)` off and reduced,
+  `animation-level-only(1)` reduced alone. A fade or a size goes under `(1)`,
+  movement under `(2)`. A transition list that does both is written once, with
+  `animation-level-transition(...)`, which hands reduced the part that does not
+  move (fades, colours, sizes and margins; transforms, positions, padding and
+  font size move); an icon swapped in a button uses `animation-level-icon-in` /
+  `-out`. The mixin does not touch the states: where a hidden state is an offset
+  or a scale, neutralise it below level 2 (`transform: none`), or hiding makes it
+  jump before it fades — but only where something else (`visibility`,
+  `pointer-events`, `display`) keeps the hidden element from being clicked; one
+  that `scale(0)` alone hides is better gone at once. In a `.module.scss` use
+  the `-global` mixins (`$global: true` for the transition one): a plain
+  `animation-level(...)` gets its body class hashed and never matches.
+- **Durations:** a fade has no distance for the eye to follow, so at level 1 it
+  is short — 150–200 ms, going quicker than coming. The shared timings
+  (`--transition-standard-*`, `--ripple-duration`) shorten themselves there
+  (`base.scss`), for the growth they time as well; a fade that stands for a
+  movement keeps to that range rather than inheriting the movement's length
+  (an ambient fade of its own, a background settling, may take longer).
+- **Shared pieces already follow the levels:** `TransitionSlider` (every type
+  crossfades at level 1), `fastSmoothScroll`, `smoothScrollBehavior()`,
+  `AnimationList` (keyframes without what moves, by `reducedKeyframes`),
+  `HeightTransition`, `crossfadeContent`, the popup and menu CSS.
+
 ### Settings tabs are indexed for search
 
 Settings has a search over every screen and row, and its index is **generated
@@ -387,9 +464,229 @@ import {Message, Chat, User, InputPeer} from '@layer';
   constants, search the codebase for an existing implementation and reuse or
   extend it. Every final review must explicitly check the completed change for
   duplicated code and remove any duplication found.
+- **Every final review also checks the change's performance** — above all
+  animations and anything that touches style or layout:
+  - A forced synchronous layout — reading `offsetWidth`, `clientWidth`,
+    `getBoundingClientRect()` or `getComputedStyle()` after a DOM write, or
+    `void el.offsetLeft` to restart a transition — is fine for a one-off heavy
+    animation: a popup opening, a page switching, once per user action. It is
+    not on a hot path — a chat-list row, an incoming update, the unread counter —
+    nor in an animation that stands in many places and fires often: there every
+    read goes before any write (`sequentialDom.measure` → `mutate`), and what
+    has to be styled before its transition waits a frame instead of reflowing.
+    Read only inside `measure(cb)` and write only inside `mutate(cb)`; their
+    promise says no more than "done" — code after `await measure()` is not
+    held to the read phase, and one more `await` puts it after the writes.
+  - Animate `transform` and `opacity`. A layout property (`width`, `height`,
+    `max-width`, `top`…) relays out on every frame — keep it to the one element
+    that needs it.
+  - What every row of a list wears is paid per row: mount the animation's DOM
+    only while it moves, and skip what is out of sight, in a hidden tab, or
+    with animations off (`liteMode`).
+  - Measure rather than guess: CDP `Performance.getMetrics` (`LayoutCount`,
+    `RecalcStyleCount` and their durations) around the change, with and without
+    it, and with many items changing at once. A cost that matters gets a
+    regression check (e.g. `e2e/dialogUnreadCounter.spec.ts` counts the
+    layouts read while the counts of many rows change).
+- **Every final review also checks the change in RTL** — mirrored, next to
+  LTR, as "Right-to-left (RTL)" below describes. A screen that only works
+  left to right is not finished.
 - **After every context compaction, reread this entire `AGENTS.md` before
   continuing work.** A compacted context or summary does not replace the
   canonical instructions in this file.
+- **Heavy test suites belong to the final review only — and only those the
+  change touches.** `test:a11y`, `test:focus`, the Playwright e2e configs and a
+  full `vitest run` take a minute or more each — never run them after every
+  small change. While iterating, check the change live in the preview, or run
+  the one test file that covers it (plus `tsc` when types changed). At the
+  final review (task wrap-up, or a review is asked for) run a suite only if it
+  can observe what changed: `test:popups` / `test:a11y` /
+  `test:focus` cover the popup sandbox and the sign-in screens, their `:app`
+  variants the signed-in client, `test:editor:e2e` the composer, `test:peek:app`
+  the hold-to-peek on photos (`components/mediaPeek`), `test:viewer:app` the
+  media viewer's paging (`components/mediaViewer`), `test:calls` the calls'
+  noise suppressor (`lib/calls/noiseSuppression`). A change none
+  of them exercises (chat-only styling, a manager fix) skips them. Report what
+  ran, and what was skipped and why.
+- **Heavy runs wait their turn on a shared machine.** Every Playwright run and a
+  full `vitest run` take their workers from one budget for the whole machine —
+  75% of the CPUs, shared by every checkout and worktree
+  (`scripts/test-queue.sh`) — so suites from parallel sessions run one after
+  another instead of starving each other into timeouts. A run may print
+  `[test-queue] … waits for its turn` and sit there: start suites in the
+  background, never kill a waiting run to retry it, and see who is ahead with
+  `bash scripts/test-queue.sh`. A Playwright run narrowed to some files or
+  tests gets at most 4 workers unless `--workers` says otherwise, so a few of
+  them share the machine; vitest on a few files does not queue at all.
+  `TWEB_TEST_QUEUE=0` runs without the queue; CI never queues.
+- **A code review goes to Codex first.** Asked to review a change, an agent
+  other than Codex does not review its own work: it hands the change, and what
+  it is for, to Codex (GPT) with `scripts/codex-review.sh`, then checks each
+  finding against the code before fixing or reporting it — the `codex-review`
+  skill (`.claude/skills/codex-review/SKILL.md`) has the steps. Only when Codex
+  is unavailable (the script exits 3: not installed, signed out, every model
+  refused) does the agent review the change itself, and its report says so.
+- **"Финализируй" (`/finalize`) means review, fix and commit.** It is the
+  explicit request to commit that the rule under "What NOT to Do" waits for,
+  and it covers only the change at hand: review it as above, fix what the review
+  confirms, run the tests the final review calls for, and commit it as one
+  commit of only that change — never pushed. A fix the code and the rules
+  already settle is made without asking; a question only the user can answer
+  holds the commit until they have answered and said to commit. The steps are in
+  `.claude/skills/finalize/SKILL.md`.
+
+## Accessibility (a11y) is part of every UI feature
+
+**Every new or changed interface must include accessibility in its design,
+implementation, and review.** Apply the requirements below to the affected flow
+before calling the feature complete.
+
+**The layer is off by default and on with `?a11y=1` (`Modes.a11y`)** until it
+settles. With the flag off the client must look and behave as it did before the
+layer; with it on, as described below. So every addition that someone without
+assistive technology can notice goes behind `Modes.a11y`, read at call or render
+time: tab stops, `.focus()` and focus restoration, focus traps, key handlers and
+key routing, `inert`, element swaps to `<button>`, reduced motion, and focus
+rings (scope CSS with `:where(.a11y)` / `:global(:where(.a11y))`, which keeps
+specificity). ARIA names, roles and `.sr-only` text stay on either way. The shared
+helpers (`createFocusTrap`, `buttonKeyDown`, `ensureButtonSemantics`,
+`attachTabList`, `attachPickerGrid`, `handleMenuKeyDown`,
+`updateScrollRegionFocusable`, `attachClickEvent`'s keyboard click) already check
+the flag, and a control that becomes a native `<button>` only with the layer is
+an `A11yButton` (`@components/a11yButton`; imperatively `Button(..., {asDiv:
+!Modes.a11y})`). The a11y and focus suites open their pages with `?a11y=1`, and a
+unit test of the layer imports `@/tests/helpers/a11yLayer`.
+
+- **Start with native semantics.** Use buttons for actions, links for navigation,
+  and native form controls where possible. Preserve label/control associations;
+  never nest interactive controls. Expose names, values, errors, and states
+  (disabled, expanded, selected, checked, loading) through native attributes or
+  appropriate ARIA. Reuse visible labels and localized strings from `lang.ts`;
+  give icon-only controls meaningful names and hide decorative icons from AT.
+- **Preserve established presentation and behavior.** Reuse native caret and
+  existing field-focus styling instead of adding a second outline. Avoid blanket
+  restyling, tab stops on layout wrappers, and live regions around long content.
+  Opt into focusable reading/scrolling regions deliberately; keep contrast
+  enhancements behind the user's setting. Check that keyboard guards preserve
+  existing editor shortcuts as well as protecting other focused controls.
+- **Reuse the shared interaction layer.** Search for existing button, row, input,
+  menu, tab, navigation, and focus helpers before adding behavior. Extend those
+  helpers when needed. Do not copy Enter/Space handlers into individual controls
+  or implement separate business logic for keyboard activation. Native buttons
+  already handle keyboard activation; custom widgets should share their
+  navigation logic. Global shortcuts must respect focused controls and editors.
+- **Make every action usable with a keyboard.** Keep a logical focus order and
+  visible focus indicators. Follow the relevant widget's arrow/Home/End behavior
+  through shared helpers; avoid positive `tabindex`. Inactive or hidden panels
+  must not leave controls in the tab order or accessibility tree; use the
+  existing visibility/`inert` mechanism, not `aria-hidden` alone.
+- **Handle focus across the full lifecycle.** Dialogs need appropriate initial
+  focus, modal containment, and restoration on close. Menus and dismissible
+  overlays need consistent Escape behavior, including nested overlays and an
+  opener that has been removed. Reuse the existing overlay/focus lifecycle.
+  For UI that can move into Document PiP, use the owning/active document for
+  creation, listeners, focus, and cleanup; support moving back to the main tab.
+- **Preserve visual accessibility.** Check text, controls, and focus contrast in
+  the shipped themes, support zoom and narrow layouts, avoid color-only cues,
+  and respect reduced-motion preferences.
+- **Verify the affected flow in the browser preview.** Exercise opening,
+  changing, submitting/cancelling, and closing with Tab/Shift+Tab, Enter/Space,
+  arrows, and Escape as applicable; check focus restoration and pointer/touch
+  behavior too. Run the relevant existing accessibility checks (in the final
+  review — see Agent Workflow) and add focused regression coverage for shared
+  or complex interaction changes. Include
+  responsive/PiP states when the feature supports them.
+- **Report what was actually verified.** Distinguish automated checks (including
+  Axe), fixture tests, authenticated UI checks, and screen-reader testing.
+  Check screen-reader names, roles, states, and announcements for affected
+  custom interactions when available, and explicitly record untested cases.
+  Passing Axe or source review alone does not establish full accessibility.
+
+## Right-to-left (RTL) is part of every UI feature
+
+Arabic, Persian, Hebrew and the other right-to-left languages lay the whole
+client out mirrored. **Every new or changed interface must work right to left**:
+design it, build it and check it that way before calling it done — the same as
+accessibility, never a follow-up. What mirrors and what does not follows the
+common bidirectional guidelines (Material Design's Bidirectionality, Apple's
+Right to left, the W3C's internationalization notes) — never another Telegram
+client, whose RTL support is incomplete.
+
+- **How the direction is set.** `I18n.applyDirection()` (`@lib/langPack`) puts
+  `dir`, `lang` and `.is-rtl` on `<html>` on every language apply, by the
+  server's word on the language (`langPackLanguage.rtl`, kept with the pack as
+  `rtl`), or by its code (`isRTLLangCode`) for a pack without it. A switch in Settings → Language flips the
+  running app without a reload, so nothing may decide the direction once, at
+  load or at construction: read `I18n.isRTL()` (a signal; `I18n.getIsRTL()`
+  outside a reactive scope) when laying out. `?rtl=1` forces RTL in any
+  language, `I18n.forceRTL(true | false | undefined)` flips it live from the
+  console, and the popup sandbox has a direction switch next to its theme.
+- **CSS is logical, not physical.** `margin-inline-*`, `padding-inline-*`,
+  `inset-inline-*`, `border-inline-*`, `text-align: start | end`, logical corner
+  radii (`border-start-start-radius` …). Physical `left` / `right` only for a
+  coordinate that is physical: a position JS measured, `left: 50%` centring,
+  full width. Movement along the line multiplies by `var(--reflect)` (`1` / `-1`):
+  `translateX(calc(100% * var(--reflect)))`, gradient angles
+  `calc(90deg * var(--reflect))`, a shimmer or loading sweep running from the
+  inline start; origins use `--transform-origin-inline-start` / `-end`. Where nothing logical exists (`background-position`, `clip-path`,
+  shadows), override under `.is-rtl &`. Never set a logical property and its
+  physical twin for the same side in one block: production's lightningcss
+  emits the lowered logical rule after the block with a higher specificity, and
+  the physical one silently loses in the build only (logical radii become
+  `:lang()` rules — one reason `<html lang>` must be right).
+- **Icons.** Glyphs that point along the line (arrows, back, send, reply,
+  forward, undo, list bullets) are listed in `src/iconsReverse.ts`; `Icon()` and
+  `<IconTsx>` give them `.icon-mirror`, which the stylesheet flips in RTL (with
+  `scale`, so it composes with a `transform` animation). A new directional icon
+  goes into that list; a glyph that points along the line in one place only (the
+  logo as a send plane) takes the class `icon-mirror` there — never a hand-made
+  `scaleX(-1)`.
+- **JS geometry and input.** `getBoundingClientRect()`, `clientX`, `offsetLeft`
+  and `style.left` are physical: mirror whatever is measured from "the start" of
+  a row, and prefer writing logical styles (`style.insetInlineStart`) or a CSS
+  variable the stylesheet applies logically. `scrollLeft` is `0` at the start
+  and negative toward the end in RTL. In a horizontal widget ArrowRight means
+  "previous" and ArrowLeft "next" (`getInlineArrowKeys()`); horizontal swipes
+  and drags (swipe-to-reply, swipe-back, tab swipes) flip their sign
+  (`handleTabSwipe` already does).
+- **Sequences page in reading order.** The media viewer, stories, the profile
+  photo carousel, slideshows and any other gallery or carousel put the next item
+  at the inline end — on the left in RTL: its arrow, the side a click goes on by,
+  ArrowLeft, a swipe to the right and the slide all point that way, and a
+  progress that counts steps (the stories strip) fills from the right. One
+  inside content of its own direction (a page's or a rich message's slideshow)
+  pages that way. Outgoing messages sit on the left.
+- **Text.** Content whose direction is unknown — names, messages, captions —
+  gets `dir="auto"` (`setDirection()` / `setInnerHTML()`); strings that are
+  always left to right — phone numbers, codes, card numbers, URLs, standalone
+  @usernames, signed amounts, code — get `dir="ltr"`; parts joined into one line
+  are isolated (`unicode-bidi: isolate`) so one RTL part does not reorder its
+  neighbours. A string an RTL pack lacks falls back to English, which `I18n`
+  puts in a left-to-right isolate inside its element (`untranslatedKeys`), the
+  spaces that join it to its neighbours left outside. The composer lays a draft
+  out in the direction it is sent in (`editorDocumentRtl`, the first block with
+  text), not the interface's.
+- **What is not mirrored.** Media playback — seek and progress bars, voice
+  waveforms, video timelines, play / rewind / forward — runs left to right: it
+  follows the tape, not the reading direction. Put the attribute `dir="ltr"` on
+  the control (icons inside a `[dir="ltr"]` island are not mirrored) and keep its
+  geometry physical. Media content, stickers, illustrations, avatars, QR codes,
+  maps, charts and graphs, clocks and anything that turns clockwise, check marks
+  and digits stay as they are. Value sliders (volume, sizes, colours) do mirror;
+  a native `<input type="range">` takes its arrow keys through
+  `onRangeInlineArrowKey` (WebKit steps a right-to-left range by the keys'
+  sides, not by its direction).
+- **Verify it.** Look at the change in the preview with `?rtl=1` (or flip
+  `I18n.forceRTL()` and back) side by side with LTR: layout, open/close and
+  slide animations, menus and tooltips opening toward the right side, scrolling
+  strips, keyboard and swipe directions. For an RTL language's own text, switch
+  the language to Arabic or Persian in Settings — on the preview's built bundle
+  (`?static=1`): the dev server lays the local English strings over the
+  server's pack. The direction switch
+  itself is covered by `src/tests/langDirection.test.ts`, and
+  `e2e/popupSandboxRtl.spec.ts` (part of `test:popups`) opens every popup story
+  in both directions and fails on a box that does not stand mirrored, and checks
+  that a value slider runs from the right.
 
 ## What NOT to Do
 
@@ -417,6 +714,67 @@ pnpm test src/tests/foo    # specific test file
 
 Vitest config: `threads: false`, `globals: true`, jsdom environment, setup in `src/tests/setup.ts`.
 
+Browser suites (Playwright):
+
+```bash
+pnpm test:popups   # every sandbox story opens and becomes visible, composer popups (~50 s)
+pnpm test:popups:full  # the same in Firefox and WebKit too (~3 min)
+pnpm test:editor:e2e  # the composer in its fixture page: cursor, clipboard, uploads, rich blocks (~40 s)
+pnpm test:editor:e2e:full  # the same in Firefox and WebKit too (~4 min)
+pnpm test:a11y     # Axe matrix, keyboard interop, contrast, media editor, stories (~2 min)
+pnpm test:a11y:full  # the same, with the story sweep in all four themes (~4 min; always on CI)
+pnpm test:focus    # keyboard focus is VISIBLE — sandbox stories + the sign-in screens (~50 s)
+pnpm test:focus:app  # the same, for the signed-in client (needs PLAYWRIGHT_BASE_URL)
+pnpm test:a11y:app   # Axe past the login screen (needs PLAYWRIGHT_BASE_URL)
+pnpm test:idle:app   # the profile sidebar goes idle once open (needs PLAYWRIGHT_BASE_URL)
+pnpm test:peek:app   # holding a photo peeks at it: chat, rich message, shared media (needs PLAYWRIGHT_BASE_URL)
+pnpm test:viewer:app # the media viewer: its place and header, a step pressed mid-step, paging right to left, a dead picture URL, a video's stand-in (needs PLAYWRIGHT_BASE_URL)
+pnpm test:calls      # the calls' noise suppressor: RNNoise in its AudioWorklet, in Chromium (~30 s)
+```
+
+`test:a11y` runs against a plain unauthenticated server, so everything past the
+login screen is outside it — the chat list, a conversation, the profile sidebar,
+settings. `test:a11y:app` is that half, and it needs an authorized preview for
+the same reason `test:focus:app` does.
+
+`test:a11y` runs in parallel and sweeps every popup story with Axe in one theme
+(`day`): roles, names and keyboard wiring do not change with the theme, only
+colour does. `test:a11y:full` (`A11Y_ALL_THEMES=1`, implied on CI) sweeps all
+four — run it after touching colours or theme variables. `A11Y_THEMES=night,tinted`
+picks themes, `A11Y_STORIES=a,b` picks stories, `A11Y_WORKERS` / `A11Y_STORY_PARTS`
+tune the split, and `--project=chromium` drops the other engines (~70 s).
+`test:popups` works the same way: parallel, the story sweep split into parts
+(`POPUPS_WORKERS` / `POPUP_STORY_PARTS`), Chromium unless `POPUPS_ALL_ENGINES=1`
+(`test:popups:full`, implied on CI). So does `test:focus`, on the popup suite's
+server and port (`playwright.focus.config.ts`, so the two run one after the
+other): a part per worker but one, which the sign-in sweep takes
+(`FOCUS_WORKERS` / `FOCUS_STORY_PARTS`, `FOCUS_STORIES=a,b` picks stories).
+`test:editor:e2e` too: parallel (`EDITOR_E2E_WORKERS`), Chromium unless
+`EDITOR_E2E_ALL_ENGINES=1` (`test:editor:e2e:full`, implied on CI); and since its
+every test opens the fixture by navigating, a Chromium worker keeps one page and
+navigates it again for each test (`samePage` in `e2e/workerContext.ts`) — a new
+document in a warm renderer, three times faster to open than a new page.
+Playwright suites run on `vite.e2e.config.ts` — the dev server without hot
+reload, so an edit made while a suite runs no longer reloads the page under it.
+
+`test:focus` answers a question the others cannot: not whether a control has a
+name and a role, but whether a person pressing Tab can *see* where they are. It
+photographs each control holding focus and again a moment after focus is
+dropped, and a pair of frames that do not differ is a control with no visible
+indicator. Reading computed styles instead does not work — a ring can live on a
+pseudo-element or a sibling, and an outline on an `opacity: 0` overlay is
+painted and invisible. It waits for nothing by the clock: each stop runs the
+transitions it set off to their end and waits for the control to hold still.
+Findings come with cropped before/after screenshots, so judge them by eye
+rather than trusting the heuristic. The signed-in half needs
+an authorized preview:
+
+```bash
+bash scripts/start-preview.sh --detach    # prints the URL, say http://localhost:9001
+PLAYWRIGHT_BASE_URL=http://localhost:9001 pnpm test:focus:app
+PLAYWRIGHT_BASE_URL=http://localhost:9001 pnpm test:a11y:app
+```
+
 ## Agents & shared tooling
 
 Skills and commands live **in the repo** as the single source; per-agent
@@ -435,7 +793,7 @@ integration only points at them:
 - **Tool-name mapping** — skill/command texts may name Claude Code tools.
   Substitute your agent's equivalent: "Agent tool" / "subagent" / `Explore`
   → spawn a sub-task or do the search inline; browser-pane `preview_start`
-  → run `bash scripts/start-preview.sh` and open the printed URL;
+  → run `bash scripts/start-preview.sh --detach` and open the printed URL;
   `AskUserQuestion` → ask in chat.
 - `.claude/launch.json` (preview servers) and `.claude/settings.local.json`
   (permissions) are Claude-Code-specific; the Codex counterpart is
@@ -452,11 +810,3 @@ for c in planner task refactor-popup-procedural; do
   ln -sfn "$(pwd)/.claude/commands/$c.md" ~/.codex/prompts/$c.md
 done
 ```
-
-<!-- rtk-instructions v2 -->
-## RTK — token-optimized commands
-
-Prefix every shell command with `rtk`, including each command inside `&&`
-chains: `rtk git add . && rtk git commit -m "msg"`. RTK applies a filter when it
-has one, otherwise passes through unchanged — so it is always safe.
-<!-- /rtk-instructions -->

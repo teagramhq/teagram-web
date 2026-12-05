@@ -42,6 +42,7 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
     threadId: appThreadId,
     pollOption: link.option,
     stack: link.stack,
-    mediaTimestamp: link.t && +link.t
+    mediaTimestamp: link.t && +link.t,
+    wholeAlbum: link.single === undefined
   });
 }

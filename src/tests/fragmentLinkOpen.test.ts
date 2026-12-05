@@ -206,6 +206,22 @@ describe('open v1 fragment links', () => {
     });
   });
 
+  it('passes the single-item album option from a fragment URL query', async() => {
+    const channelId = BigInt(42);
+    const messageId = BigInt(43);
+    const fragment = encodeFragmentLink({type: 3, channelId, messageId});
+    window.history.replaceState({}, '', `/?single#${fragment.slice(1)}`);
+
+    await openFragmentLink(fragment, true);
+
+    expect(mocks.processPrivatePostLink).toHaveBeenCalledWith({
+      _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+      channel: channelId.toString(),
+      post: messageId.toString(),
+      single: ''
+    });
+  });
+
   it('opens the discussion reply message encoded in the fragment, ignoring query data', async() => {
     const messageId = BigInt(42);
     const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
@@ -214,6 +230,24 @@ describe('open v1 fragment links', () => {
     await openFragmentHash(fragment, true);
 
     expect(mocks.resolveUsername).toHaveBeenCalledWith('alice');
-    expect(mocks.op).toHaveBeenCalledWith({peer: {_: 'user', id: 1}, lastMsgId: Number(messageId)});
+    expect(mocks.op).toHaveBeenCalledWith({
+      peer: {_: 'user', id: 1},
+      lastMsgId: Number(messageId),
+      wholeAlbum: true
+    });
+  });
+
+  it('opens one message from a fragment when the single query option is present', async() => {
+    const messageId = BigInt(42);
+    const fragment = encodeFragmentLink({type: 2, username: 'alice', messageId});
+    window.history.replaceState({}, '', `/?single#${fragment.slice(1)}`);
+
+    await openFragmentHash(fragment, true);
+
+    expect(mocks.op).toHaveBeenCalledWith({
+      peer: {_: 'user', id: 1},
+      lastMsgId: Number(messageId),
+      wholeAlbum: false
+    });
   });
 });

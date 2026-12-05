@@ -177,7 +177,7 @@ describe('unknown auth keys', () => {
     ]);
     expect(manager.logOut).not.toHaveBeenCalled();
     expect(auth).toHaveBeenCalledOnce();
-    expect(auth).toHaveBeenCalledWith(2, false, true);
+    expect(auth).toHaveBeenCalledWith(2, true);
     expect(readAccountData).toHaveBeenCalled();
     expect(writeAuthKeyData).toHaveBeenCalledTimes(2);
     expect(accountData).toEqual({dc2_auth_key: replacementKey, dc2_server_salt: replacementSalt});
@@ -387,15 +387,9 @@ describe('unknown auth keys', () => {
     (authorizer as any).transportType = 'websocket';
     (authorizer as any).getTransportTypePromise = Promise.resolve();
 
-    const temporaryAuth = {
-      authKey: new MTAuthKey(new Uint8Array(256).fill(0xdd), new Uint8Array(8).fill(1)),
-      serverSalt: new Uint8Array(8).fill(0x44),
-      expiresAt: Date.now() + 60_000
-    };
     const originalAuth = authorizer.auth.bind(authorizer);
-    const auth = vi.spyOn(authorizer, 'auth').mockImplementation((dcId, temp, force) => {
-      if(temp) return Promise.resolve(temporaryAuth as any);
-      return originalAuth(dcId, temp, force);
+    const auth = vi.spyOn(authorizer, 'auth').mockImplementation((dcId, force) => {
+      return originalAuth(dcId, force);
     });
     const exchangeKeys = [
       {key: firstReplacementKey, byte: 0xbb, salt: 0x22},
@@ -477,8 +471,8 @@ describe('unknown auth keys', () => {
     expect(transports.filter(({sentMethodIds}) => sentMethodIds.length).map(({sentMethodIds}) => sentMethodIds))
     .toEqual([[reqPqMethodId], [reqPqMethodId]]);
     expect(accountData.dc2_auth_key).toBe(secondReplacementKey);
-    expect(auth).toHaveBeenCalledWith(2, false, true);
-    expect(auth.mock.calls.filter(([, temp]) => !temp)).toHaveLength(2);
+    expect(auth).toHaveBeenNthCalledWith(1, 2, true);
+    expect(auth).toHaveBeenNthCalledWith(2, 2, true);
     expect(networkers).toHaveLength(2);
     expect(getAccount).toHaveBeenCalledTimes(2);
   });
