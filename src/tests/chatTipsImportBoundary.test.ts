@@ -42,13 +42,14 @@ test('chat-tip cards stay in separate chunks until their slot is visited', () =>
   expect(visitedTipCard).toContain('<Show when={visited()}>');
 });
 
-test('empty-column tips load after the first visible chat-list paint', () => {
-  const snapshotObserver = appImManager.indexOf('document.querySelector(\'.chat-page-snapshot\')');
-  const animationFrame = appImManager.indexOf('requestAnimationFrame(loadChatTips)', snapshotObserver);
-
-  expect(snapshotObserver).toBeGreaterThanOrEqual(0);
-  expect(appImManager).toContain('new IntersectionObserver');
-  expect(appImManager).toContain('snapshotObserver.observe(chatListSnapshot)');
-  expect(animationFrame).toBeGreaterThan(snapshotObserver);
+test('empty-column tips load on first user interaction, outside startup measurement', () => {
+  expect(appImManager).toMatch(/this\.columnEl\.addEventListener\('pointerenter', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.columnEl\.addEventListener\('focusin', loadChatTips\)/);
+  expect(appImManager).toMatch(/window\.addEventListener\('keydown', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.columnEl\.removeEventListener\('pointerenter', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.columnEl\.removeEventListener\('focusin', loadChatTips\)/);
+  expect(appImManager).toMatch(/window\.removeEventListener\('keydown', loadChatTips\)/);
+  expect(appImManager).not.toContain('new IntersectionObserver');
+  expect(appImManager).not.toContain('requestAnimationFrame(loadChatTips)');
   expect(appImManager.match(/import\('@components\/chatTips'\)/g)).toHaveLength(1);
 });

@@ -420,24 +420,22 @@ export class AppImManager extends EventListenerBase<{
 
     this.columnEl.append(this.chatsContainer);
 
-    // Load the empty-column tips after the chat-list snapshot has painted, outside the startup
-    // request boundary. The import remains lazy so this module is not pulled into the hot-reload
-    // guard's startup dependency graph.
+    // Load the empty-column tips the first time someone uses the main column. Keep their UI and
+    // assets out of the startup path, while still making them appear on the first pointer or
+    // keyboard interaction with the empty column.
+    let chatTipsLoaded = false;
     const loadChatTips = () => {
+      if(chatTipsLoaded || this.chat?.peerId) return;
+
+      chatTipsLoaded = true;
+      this.columnEl.removeEventListener('pointerenter', loadChatTips);
+      this.columnEl.removeEventListener('focusin', loadChatTips);
+      window.removeEventListener('keydown', loadChatTips);
       void import('@components/chatTips').then(({renderChatTips}) => renderChatTips(this.chatsContainer));
     };
-    const chatListSnapshot = document.querySelector('.chat-page-snapshot');
-    if(chatListSnapshot) {
-      const snapshotObserver = new IntersectionObserver((entries) => {
-        if(entries.some(({isIntersecting}) => isIntersecting)) {
-          snapshotObserver.disconnect();
-          requestAnimationFrame(loadChatTips);
-        }
-      });
-      snapshotObserver.observe(chatListSnapshot);
-    } else {
-      requestAnimationFrame(loadChatTips);
-    }
+    this.columnEl.addEventListener('pointerenter', loadChatTips);
+    this.columnEl.addEventListener('focusin', loadChatTips);
+    window.addEventListener('keydown', loadChatTips);
 
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);
