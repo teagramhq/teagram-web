@@ -12,9 +12,7 @@ test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/lib/appImManager.ts')).toBeUndefined();
 });
 
-test('startup support group keeps its boundary to the selected shared modules', () => {
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
-
+test('startup support helpers stay in their native chunks to preserve import cycles', () => {
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
@@ -29,15 +27,14 @@ test('startup support group keeps its boundary to the selected shared modules', 
     'src/lib/superMessagePort.ts',
     '\u0000vite/modulepreload-polyfill.js'
   ]) {
-    expect(groupFor(moduleId), moduleId).toBe('startup-support');
+    expect(groupFor(moduleId), moduleId).toBeUndefined();
   }
 
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
 });
 
-test('only the small contacts shell folds into the startup support chunk', () => {
-  expect(groupFor('src/components/sidebarLeft/tabs/contacts.tsx')).toBe('startup-support');
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
+test('contacts tab stays outside manual startup chunks', () => {
+  expect(groupFor('src/components/sidebarLeft/tabs/contacts.tsx')).toBeUndefined();
   expect(groupFor('src/components/sidebarLeft/tabs/contactsList.tsx')).toBeUndefined();
   expect(groupFor('src/components/contactsSelection.ts')).toBeUndefined();
 });
@@ -67,7 +64,7 @@ test('chat tips stay in a separate chunk without absorbing their dependency grap
     'src/components/rippleElement.tsx',
     '/repo/node_modules/.pnpm/big-integer@1.6.52/node_modules/big-integer/BigInteger.js'
   ]) {
-    expect(groupFor(moduleId), moduleId).toBe('startup-support');
+    expect(groupFor(moduleId), moduleId).toBeUndefined();
   }
 
   expect(groupFor('src/lib/calls/noiseSuppression/noiseSuppression.ts')).toBeUndefined();
