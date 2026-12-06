@@ -297,16 +297,29 @@ export class AppDownloadManager {
         cb = this.managers.apiFileManager.downloadMedia;
       }
 
+      const download = () => cb(options).then((url: string) => {
+        if(
+          type === 'url' &&
+          options.media._ === 'document' &&
+          options.media.supportsStreaming &&
+          !options.forceDownload &&
+          !apiManagerProxy.isServiceWorkerOnline() &&
+          !isObjectURL(url)
+        ) {
+          return cb({...options, forceDownload: true});
+        }
+
+        return url;
+      });
+
       if(promiseBefore) {
-        return promiseBefore.then(() => {
-          return cb(options);
-        }, () => {
+        return promiseBefore.then(download, () => {
           delete options.downloadId;
-          return cb(options);
+          return download();
         });
       }
 
-      return cb(options);
+      return download();
     }, type) as any;
   }
 

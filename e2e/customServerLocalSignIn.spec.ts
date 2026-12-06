@@ -1782,9 +1782,16 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       });
       const uncontrolledVideo = await uncontrolledPage.evaluate(async({doc, mediaBytes}) => {
         doc.mime_type = 'video/webm';
+        doc.size = mediaBytes.length;
         const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
         // Simulate streamable metadata shared from another tab after this tab loses control.
         saved.supportsStreaming = true;
+        const fileCacheName = (await caches.keys()).find((name) => name.endsWith('cachedFiles')) || 'cachedFiles';
+        const fileCache = await caches.open(fileCacheName);
+        await fileCache.put(`/document_${doc.id}`, new Response(new Uint8Array(mediaBytes), {
+          headers: {'content-type': doc.mime_type}
+        }));
+
         const proxy = (window as any).apiManagerProxy;
         const originalInvoke = proxy.invoke.bind(proxy);
         const downloadRequests: Array<{forceDownload?: boolean, mediaId?: string}> = [];
@@ -1792,8 +1799,6 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
           if(type === 'manager' && payload?.name === 'apiFileManager' && payload.method === 'downloadMediaURL') {
             const options = payload.args?.[0];
             downloadRequests.push({forceDownload: options?.forceDownload, mediaId: options?.media?.id});
-            if(!options?.forceDownload) return Promise.reject(new Error('uncontrolled stream was not forced to download'));
-            return Promise.resolve(URL.createObjectURL(new Blob([new Uint8Array(mediaBytes)], {type: 'video/webm'})));
           }
           return originalInvoke(type, payload, ...args);
         };
@@ -1828,7 +1833,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
           paused: video.paused,
           downloadRequests
         };
-      }, {doc: streamingDocument('invite-uncontrolled-stream-probe'), mediaBytes: fixtureVideo});
+      }, {doc: streamingDocument(sharedWorkerDocumentId), mediaBytes: fixtureVideo});
       expect(uncontrolledVideo.supportsStreaming).toBe(true);
       expect(uncontrolledVideo.streamingAvailable).toBe(false);
       expect(uncontrolledVideo.url).toMatch(/^blob:/);
@@ -1838,7 +1843,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       expect(uncontrolledVideo.paused).toBe(false);
       expect(uncontrolledVideo.downloadRequests).toEqual([{
         forceDownload: true,
-        mediaId: 'invite-uncontrolled-stream-probe'
+        mediaId: sharedWorkerDocumentId
       }]);
       expect(uncontrolledStreamingRequests).toEqual([]);
     } finally {

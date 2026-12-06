@@ -121,6 +121,30 @@ describe('AppDownloadManager object URL cache', () => {
     ]);
   });
 
+  it('retries an in-flight service-worker URL when this tab loses its controller', async() => {
+    const media = {...makeDocument('pending-controlled-stream'), supportsStreaming: true} as Document.document;
+    let resolveControlledLookup!: (url: string) => void;
+    const downloadMediaURL = vi.fn()
+    .mockImplementationOnce(() => new Promise<string>((resolve) => {
+      resolveControlledLookup = resolve;
+    }))
+    .mockResolvedValueOnce('blob:test/downloaded');
+    const manager = makeManager(downloadMediaURL);
+    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: undefined});
+    mocks.isServiceWorkerOnline.mockReturnValueOnce(true).mockReturnValue(false);
+
+    const controlled = manager.downloadMediaURL({media});
+    const uncontrolled = manager.downloadMediaURL({media});
+
+    resolveControlledLookup('stream/late');
+
+    await expect(controlled).resolves.toBe('blob:test/downloaded');
+    await expect(uncontrolled).resolves.toBe('blob:test/downloaded');
+    expect(downloadMediaURL).toHaveBeenCalledTimes(2);
+    expect(downloadMediaURL).toHaveBeenNthCalledWith(1, {media});
+    expect(downloadMediaURL).toHaveBeenNthCalledWith(2, {media, forceDownload: true});
+  });
+
   it('evicts a resolved service-worker URL after this tab loses its controller', async() => {
     const media = {...makeDocument('resolved-uncontrolled-stream'), supportsStreaming: true} as Document.document;
     const downloadMediaURL = vi.fn()
@@ -128,7 +152,7 @@ describe('AppDownloadManager object URL cache', () => {
     .mockResolvedValueOnce('blob:test/downloaded');
     const manager = makeManager(downloadMediaURL);
     mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: undefined});
-    mocks.isServiceWorkerOnline.mockReturnValueOnce(true).mockReturnValue(false);
+    mocks.isServiceWorkerOnline.mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
 
     await expect(manager.downloadMediaURL({media})).resolves.toBe('stream/previous');
     await expect(manager.downloadMediaURL({media})).resolves.toBe('blob:test/downloaded');
