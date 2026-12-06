@@ -234,11 +234,11 @@ class FakeCallInstance extends EventListenerBase<{
 
 let instance: FakeCallInstance;
 
-function open(options: {state?: CALL_STATE, signalBars?: number} = {}) {
+async function open(options: {state?: CALL_STATE, signalBars?: number} = {}) {
   instance = new FakeCallInstance();
   instance.connectionState = options.state ?? CALL_STATE.CONNECTED;
   instance.signalBars = options.signalBars;
-  showCallPopup(instance as any);
+  await showCallPopup(instance as any);
 }
 
 const panel = () => document.querySelector<HTMLElement>('[data-testid="call-panel"]');
@@ -263,8 +263,8 @@ afterEach(() => {
 });
 
 describe('call panel signal bars', () => {
-  it('puts the bars in front of the duration, counted in words', () => {
-    open({signalBars: 3});
+  it('puts the bars in front of the duration, counted in words', async() => {
+    await open({signalBars: 3});
 
     const subtitle = panel().querySelector('.call-subtitle');
     expect(subtitle.firstElementChild).toBe(bars());
@@ -278,8 +278,8 @@ describe('call panel signal bars', () => {
     expect(bars().getAttribute('aria-label')).toBe('Signal strength: 1 of 4');
   });
 
-  it('waits for the first count, and shows none while the call is not connected', () => {
-    open();
+  it('waits for the first count, and shows none while the call is not connected', async() => {
+    await open();
     expect(bars().hidden).toBe(true);
 
     instance.setSignalBars(4);
@@ -292,15 +292,15 @@ describe('call panel signal bars', () => {
     expect(bars().hidden).toBe(false);
   });
 
-  it('has none at all for a call that is still ringing', () => {
-    open({state: CALL_STATE.PENDING, signalBars: 2});
+  it('has none at all for a call that is still ringing', async() => {
+    await open({state: CALL_STATE.PENDING, signalBars: 2});
     expect(bars().hidden).toBe(true);
   });
 });
 
 describe('call panel weak network', () => {
-  it('raises the pill and the warm palette at no bars, and takes them back', () => {
-    open({signalBars: 2});
+  it('raises the pill and the warm palette at no bars, and takes them back', async() => {
+    await open({signalBars: 2});
     const notice = pill('Weak network signal');
 
     expect(notice.classList.contains('is-visible')).toBe(false);
@@ -316,16 +316,16 @@ describe('call panel weak network', () => {
     expect(announcements()).toEqual([]);
   });
 
-  it('stays quiet while the call is not connected', () => {
-    open({state: CALL_STATE.CONNECTING, signalBars: 0});
+  it('stays quiet while the call is not connected', async() => {
+    await open({state: CALL_STATE.CONNECTING, signalBars: 0});
     expect(pill('Weak network signal').classList.contains('is-visible')).toBe(false);
     expect(shownGradient()).not.toContain(WEAK_COLORS);
   });
 });
 
 describe('call panel notices about the other side', () => {
-  it('says when their battery is low, next to the microphone notice', () => {
-    open({signalBars: 4});
+  it('says when their battery is low, next to the microphone notice', async() => {
+    await open({signalBars: 4});
     const battery = pill('Anna\'s battery is low');
     const muted = pill('Anna\'s microphone is off');
     expect(battery.parentElement).toBe(muted.parentElement);
@@ -347,8 +347,8 @@ describe('call panel notices about the other side', () => {
     expect(announcements()).toEqual([]);
   });
 
-  it('keeps every pill away from assistive technology, which hears the status regions instead', () => {
-    open();
+  it('keeps every pill away from assistive technology, which hears the status regions instead', async() => {
+    await open();
     const pills = [...panel().querySelectorAll<HTMLElement>('.call-party-state')];
     expect(pills).toHaveLength(3);
     expect(pills.every((element) => element.getAttribute('aria-hidden') === 'true')).toBe(true);

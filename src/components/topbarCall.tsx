@@ -13,7 +13,7 @@ import callsController from '@lib/calls/callsController';
 import groupCallsController from '@lib/calls/groupCallsController';
 import rtmpCallsController, {RtmpCallInstance} from '@lib/calls/rtmpCallsController';
 import GroupCallInstance from '@lib/calls/groupCallInstance';
-import CallInstance from '@lib/calls/callInstance';
+import type CallInstance from '@lib/calls/callInstance';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {AppManagers} from '@lib/managers';
 import SetTransition from '@components/singleTransition';
@@ -61,11 +61,8 @@ const CLASS_NAME = 'topbar-call';
 
 type AnyInstance = GroupCallInstance | CallInstance | RtmpCallInstance;
 
-const KIND_CLASSES: Array<[name: string, ctor: new(...args: any[]) => AnyInstance]> = [
-  ['group-call', GroupCallInstance],
-  ['call', CallInstance],
-  ['rtmp', RtmpCallInstance]
-];
+const isCallInstance = (instance: AnyInstance): instance is CallInstance =>
+  'interlocutorUserId' in instance;
 
 const STATE_CLASSES: Array<[name: string, state: GROUP_CALL_STATE]> = [
   ['unmuted', GROUP_CALL_STATE.UNMUTED],
@@ -115,9 +112,9 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
   };
 
   const setKindClasses = (inst: AnyInstance | undefined) => {
-    for(const [name, ctor] of KIND_CLASSES) {
-      plate.container.classList.toggle(`is-${name}`, !!inst && inst instanceof ctor);
-    }
+    plate.container.classList.toggle('is-group-call', !!inst && inst instanceof GroupCallInstance);
+    plate.container.classList.toggle('is-call', !!inst && isCallInstance(inst));
+    plate.container.classList.toggle('is-rtmp', !!inst && inst instanceof RtmpCallInstance);
   };
 
   const setStateClass = (state: GROUP_CALL_STATE | undefined) => {
@@ -202,7 +199,7 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
   };
 
   const isConferenceMigration = (inst: AnyInstance | undefined) =>
-    inst instanceof CallInstance && migratingInstance() === inst;
+    !!inst && isCallInstance(inst) && migratingInstance() === inst;
 
   const updateInstance = (newInstance: AnyInstance | undefined) => {
     ensureWidgets();
@@ -219,7 +216,7 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
 
         if(newInstance instanceof GroupCallInstance) {
           currentDescription = groupCallDescription;
-        } else if(newInstance instanceof CallInstance) {
+        } else if(isCallInstance(newInstance)) {
           currentDescription = callDescription;
           instanceListenerSetter.add(newInstance)('muted', onState);
         } else if(newInstance instanceof RtmpCallInstance) {
@@ -249,7 +246,7 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
     // announce every second. CLOSED keeps the previous duration mounted during
     // the hide transition, so it remains non-live until the next instance.
     setStatusAnnouncementsEnabled(!(
-      inst instanceof CallInstance &&
+      isCallInstance(inst) &&
       (inst.connectionState === CALL_STATE.CONNECTED || inst.connectionState === CALL_STATE.CLOSED)
     ));
 
@@ -291,7 +288,7 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
         // Conference (chatId is NULL_PEER_ID) — stack participant avatars.
         refreshConferenceAvatars(inst);
       }
-    } else if(inst instanceof CallInstance) {
+    } else if(isCallInstance(inst)) {
       setAvatarPeers([inst.interlocutorUserId.toPeerId()]);
     } else if(inst instanceof RtmpCallInstance) {
       setAvatarPeers([inst.peerId]);
@@ -425,8 +422,11 @@ export default function createTopbarCall(managers: AppManagers): TopbarCallContr
       AppMediaViewerRtmp.closeActivePip();
     } else if(inst instanceof GroupCallInstance) {
       showGroupCallPopup();
-    } else if(inst instanceof CallInstance) {
-      showCallPopup(inst);
+    } else if(isCallInstance(inst)) {
+      void showCallPopup(inst).catch((err) => {
+        console.error('opening call popup failed', err);
+        toastNew({langPackKey: 'Error.AnError'});
+      });
     }
   };
 

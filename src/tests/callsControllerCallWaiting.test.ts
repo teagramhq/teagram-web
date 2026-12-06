@@ -131,7 +131,7 @@ vi.mock('@lib/rootScope', () => ({default: mocks.rootScope}));
 
 import CALL_STATE from '@lib/calls/callState';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
-import {CallsController} from '@lib/calls/callsController';
+import {CallsController} from '@lib/calls/callsControllerImpl';
 import {CALL_WAITING_RING_VOLUME} from '@lib/calls/constants';
 
 function makeController() {

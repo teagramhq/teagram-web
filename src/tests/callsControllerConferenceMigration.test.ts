@@ -193,7 +193,7 @@ vi.mock('@lib/rootScope', () => ({
 }));
 
 import CALL_STATE from '@lib/calls/callState';
-import {CallsController} from '@lib/calls/callsController';
+import {CallsController} from '@lib/calls/callsControllerImpl';
 import deferred from './helpers/deferred';
 
 

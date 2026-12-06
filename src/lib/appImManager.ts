@@ -952,7 +952,7 @@ export class AppImManager extends EventListenerBase<{
           });
         });
 
-        showCallPopup(instance, {
+        void showCallPopup(instance, {
           onClose: () => {
             const currentCall = callsController.currentCall;
             if(currentCall && currentCall !== instance && !instance.wasTryingToJoin) {
@@ -961,6 +961,9 @@ export class AppImManager extends EventListenerBase<{
               });
             }
           }
+        }).catch((err) => {
+          this.log.error('opening call popup failed', err);
+          toastNew({langPackKey: 'Error.AnError'});
         });
       });
 
@@ -991,12 +994,15 @@ export class AppImManager extends EventListenerBase<{
         // panel is gone — no top bar entry to come back to — so closing the
         // panel is the same answer the Decline button gives. Declining an
         // invitation that was already accepted or revoked is a no-op.
-        showCallPopup(instance, {
+        void showCallPopup(instance, {
           onClose: () => {
             void instance.hangUp().catch((err) => {
               this.log.error('declining a conference invitation from its popup failed', err);
             });
           }
+        }).catch((err) => {
+          this.log.error('opening conference invitation popup failed', err);
+          toastNew({langPackKey: 'Error.AnError'});
         });
       });
     }
@@ -2352,7 +2358,7 @@ export class AppImManager extends EventListenerBase<{
     // Loads while the confirmations and the call request go on.
     preloadNoiseSuppression();
     return this.callTransitions.run(async() => {
-      const call = callsController.getCallByUserId(userId);
+      const call = await callsController.getCallByUserId(userId);
       if(call) {
         return;
       }
@@ -2392,9 +2398,10 @@ export class AppImManager extends EventListenerBase<{
     });
   }
 
-  private discardCurrentCall(toPeerId: PeerId, toType: 'Live' | 'Voice' | 'Call' | 'Conference', ignoreGroupCall?: GroupCallInstance, ignoreCall?: CallInstance, ignoreLive?: RtmpCallInstance): Promise<void> {
+  private async discardCurrentCall(toPeerId: PeerId, toType: 'Live' | 'Voice' | 'Call' | 'Conference', ignoreGroupCall?: GroupCallInstance, ignoreCall?: CallInstance, ignoreLive?: RtmpCallInstance): Promise<void> {
     if(groupCallsController.groupCall && groupCallsController.groupCall !== ignoreGroupCall) return this.discardGroupCallConfirmation(toPeerId, toType);
-    else if(callsController.currentCall && callsController.currentCall !== ignoreCall) return this.discardCallConfirmation(toPeerId, toType);
+    const currentCall = await callsController.getCurrentCall();
+    if(currentCall && currentCall !== ignoreCall) return this.discardCallConfirmation(toPeerId, toType, currentCall);
     else if(rtmpCallsController.currentCall && rtmpCallsController.currentCall !== ignoreLive) return this.discardLiveConfirmation(toPeerId, toType);
     else return Promise.resolve();
   }
@@ -2445,8 +2452,8 @@ export class AppImManager extends EventListenerBase<{
     }
   }
 
-  private async discardCallConfirmation(toPeerId: PeerId, toType: Parameters<AppImManager['discardCurrentCall']>[1]) {
-    const currentCall = callsController.currentCall;
+  private async discardCallConfirmation(toPeerId: PeerId, toType: Parameters<AppImManager['discardCurrentCall']>[1], currentCall?: CallInstance) {
+    currentCall ??= await callsController.getCurrentCall();
     if(currentCall) {
       await this.discardAnyCallConfirmation(currentCall.interlocutorUserId.toPeerId(false), toPeerId, 'Call', toType);
 
@@ -2549,7 +2556,7 @@ export class AppImManager extends EventListenerBase<{
       toastNew({langPackKey: 'ConferenceCall.Unsupported'});
       return;
     }
-    if(groupCallsController.groupCall || callsController.currentCall || rtmpCallsController.currentCall) {
+    if(groupCallsController.groupCall || await callsController.getCurrentCall() || rtmpCallsController.currentCall) {
       try {
         await this.discardCurrentCall(NULL_PEER_ID, 'Conference');
       } catch(err) {
@@ -2663,7 +2670,7 @@ export class AppImManager extends EventListenerBase<{
     // call the user is currently in, so asking afterwards would leave someone
     // who cancels in no call at all.
     // Cancelling rejects, which is a no-op here.
-    if(groupCallsController.groupCall || callsController.currentCall || rtmpCallsController.currentCall) {
+    if(groupCallsController.groupCall || await callsController.getCurrentCall() || rtmpCallsController.currentCall) {
       try {
         await this.discardCurrentCall(NULL_PEER_ID, 'Conference');
       } catch(err) {
