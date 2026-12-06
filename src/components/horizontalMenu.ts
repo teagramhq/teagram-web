@@ -8,6 +8,7 @@ import ListenerSetter from '@helpers/listenerSetter';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import liteMode from '@helpers/liteMode';
 import {ScrollableContextValue} from '@components/scrollable2';
+import attachTabList from '@helpers/dom/tabList';
 
 type OnChangeArgs = {
   element: HTMLElement;
@@ -92,6 +93,9 @@ export async function selectTarget({
     animate = false;
   }
 
+  // with reduced animations the stripe steps to the tab, while the content still crossfades
+  const moveStripe = animate && liteMode.isAvailable('motion');
+
   if(target.classList.contains('active') || id === prevId) {
     return false;
   }
@@ -107,7 +111,7 @@ export async function selectTarget({
   }
 
   // a great stripe from Jolly Cobra
-  if(prevId !== -1 && animate) {
+  if(prevId !== -1 && moveStripe) {
     const selector = '.menu-horizontal-div-item-background';
     mutateCallback(() => {
       const indicator = target.querySelector(selector) as HTMLElement;
@@ -170,6 +174,9 @@ export function horizontalMenu(
   if(!tabs) {
     return _selectTab;
   }
+
+  const detachTabList = attachTabList(tabs, content);
+  listenerSetter?.addCleanup(detachTabList);
 
   const _selectTarget = (target: HTMLElement, id: number, animate = true) => {
     return selectTarget({

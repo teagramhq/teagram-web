@@ -63,6 +63,7 @@ describe('sidebar search loading', () => {
     const actions: SearchActions = {
       open,
       openWithPeerId: vi.fn(),
+      openWithArchive: vi.fn(),
       close: vi.fn()
     };
     const loadSearch = vi.fn(() => importPending.then(() => {
@@ -84,7 +85,7 @@ describe('sidebar search loading', () => {
     expect(replayedQuery).toHaveBeenCalledWith('album query');
   });
 
-  it.each(['open', 'openWithPeerId', 'close'] as const)(
+  it.each(['open', 'openWithPeerId', 'openWithArchive', 'close'] as const)(
     'reports a failed search import from %s', async(action) => {
       const error = new Error('chunk unavailable');
       const logError = vi.fn();
@@ -94,6 +95,7 @@ describe('sidebar search loading', () => {
 
       if(action === 'open') search.open(false);
       else if(action === 'openWithPeerId') search.openWithPeerId(1 as PeerId);
+      else if(action === 'openWithArchive') search.openWithArchive();
       else search.close();
 
       await vi.waitFor(() => expect(logError).toHaveBeenCalledWith(error));
@@ -111,6 +113,7 @@ describe('sidebar search loading', () => {
     const actions: SearchActions = {
       open,
       openWithPeerId: vi.fn(),
+      openWithArchive: vi.fn(),
       close: vi.fn()
     };
     const loadSearch = vi.fn()

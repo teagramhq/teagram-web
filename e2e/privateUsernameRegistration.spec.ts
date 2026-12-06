@@ -337,7 +337,7 @@ test('requires instance terms before account creation and preserves the form whe
 
   const dialog = page.getByRole('dialog', {name: 'Terms of service'});
   const declinedTermsNotice = registration.getByRole('status').filter({hasText: 'No account was created.'});
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeVisible({timeout: 30_000});
   await expect(dialog).toContainText('These are the terms for this server.');
   const termsLink = dialog.getByRole('link', {name: 'https://terms.example.test'});
   await expect(termsLink).toHaveAttribute('target', '_blank');

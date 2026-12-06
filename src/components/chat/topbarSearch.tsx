@@ -1,6 +1,7 @@
 import type {ReactionsContext} from '@appManagers/appReactionsManager';
 import type {RequestHistoryOptions} from '@appManagers/appMessagesManager';
 import {createEffect, createSignal, onCleanup, JSX, createMemo, onMount, on, untrack, batch, Accessor} from 'solid-js';
+import Modes from '@config/modes';
 import InputSearch from '@components/inputSearch';
 import {ButtonIconTsx} from '@components/buttonIconTsx';
 import classNames from '@helpers/string/classNames';
@@ -12,7 +13,7 @@ import {ChannelsChannelParticipants, Message, MessageReactions, Reaction, Reacti
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import placeCaretAtEnd from '@helpers/dom/placeCaretAtEnd';
 import {createLoadableList} from '@components/sidebarRight/tabs/statistics';
-import {Middleware, getMiddleware} from '@helpers/middleware';
+import {Middleware, MiddlewareHelper, getMiddleware} from '@helpers/middleware';
 import {NULL_PEER_ID} from '@appManagers/constants';
 import whichChild from '@helpers/dom/whichChild';
 import appImManager from '@lib/appImManager';
@@ -32,6 +33,8 @@ import {avatarNew} from '@components/avatarNew';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
+import attachTabList from '@helpers/dom/tabList';
+import ensureButtonSemantics from '@helpers/dom/ensureButtonSemantics';
 import AppSelectPeers from '@components/appSelectPeers';
 import PeerTitle from '@components/peerTitle';
 import ReactionsElement from '@components/chat/reactions';
@@ -52,6 +55,7 @@ import getHistoryStorageKey, {getHistoryStorageType} from '@appManagers/utils/me
 import {ScreenSize, useMediaSizes} from '@helpers/mediaSizes';
 import ButtonCorner from '@components/buttonCorner';
 import deferSideEffect from '@helpers/solid/deferSideEffect';
+import A11yButton from '@components/a11yButton';
 
 type SearchType = RequestHistoryOptions['hashtagType'];
 const SEARCH_TYPES: SearchType[] = ['this', 'my', 'public'];
@@ -59,6 +63,8 @@ const DEFAULT_SEARCH_TYPE: SearchType = undefined;
 
 type LoadOptions = {
   middleware: Middleware,
+  /** what the rendered rows live by: the list they go in, which outlives its search on screen */
+  rowsMiddleware: Middleware,
   peerId: PeerId,
   threadId: number,
   monoforumThreadId: PeerId,
@@ -68,7 +74,7 @@ type LoadOptions = {
   searchType?: SearchType
 };
 
-const renderHistoryResult = ({middleware, peerId, fromSavedDialog, messages, query, searchType/* , fromPeerId */}: LoadOptions & {fromSavedDialog: boolean, messages: (Message.message | Message.messageService)[]}) => {
+const renderHistoryResult = ({rowsMiddleware, peerId, fromSavedDialog, messages, query, searchType/* , fromPeerId */}: LoadOptions & {fromSavedDialog: boolean, messages: (Message.message | Message.messageService)[]}) => {
   const promises = messages.map(async(message) => {
     const fromPeerId = message.fromId;
     const loadPromises: Promise<any>[] = [];
@@ -81,7 +87,7 @@ const renderHistoryResult = ({middleware, peerId, fromSavedDialog, messages, que
       query,
       // noIcons: this.noIcons,
       wrapOptions: {
-        middleware
+        middleware: rowsMiddleware
       },
       loadPromises,
       threadId: fromSavedDialog ? ((message as Message.message).saved_peer_id ? getPeerId((message as Message.message).saved_peer_id) : rootScope.myId) : undefined,
@@ -170,7 +176,7 @@ const createSearchLoader = (options: LoadOptions) => {
 };
 
 const createParticipantsLoader = (options: LoadOptions) => {
-  const {middleware, peerId, query} = options;
+  const {middleware, rowsMiddleware, peerId, query} = options;
   let loading = false, offset = 0;
   const loadMore = async() => {
     if(loading) {
@@ -195,7 +201,7 @@ const createParticipantsLoader = (options: LoadOptions) => {
       const peer = apiManagerProxy.getPeer(peerId);
       const username = getPeerActiveUsernames(peer)[0];
       const size = 40;
-      const avatar = avatarNew({peerId, size, middleware});
+      const avatar = avatarNew({peerId, size, middleware: rowsMiddleware});
       const row = wrapSolidComponent(() => (
         <RowTsx clickable class="topbar-search-left-sender">
           <RowTsx.Title>
@@ -205,7 +211,7 @@ const createParticipantsLoader = (options: LoadOptions) => {
           </RowTsx.Title>
           <RowTsx.Media size="40">{avatar.node}</RowTsx.Media>
         </RowTsx>
-      ), middleware);
+      ), rowsMiddleware);
       await avatar.readyThumbPromise;
 
       return row;
@@ -248,7 +254,11 @@ function SearchFooter(props: {
       <div class="chat-search-footer-left">
         {props.pickDateBtn}
         {props.pickUserBtn}
-        <span class={classNames('chat-search-footer-count', props.count() === undefined && 'hide')}>
+        <span
+          class={classNames('chat-search-footer-count', props.count() === undefined && 'hide')}
+          role="status"
+          aria-live="polite"
+        >
           {
             props.count() === 0 ?
               i18n('NoResult') :
@@ -257,12 +267,15 @@ function SearchFooter(props: {
         </span>
       </div>
       <div class={classNames('chat-search-footer-right', !props.count() && 'hide')}>
-        <span
+        {/* a native button only with the keyboard layer: it brings the button's color and takes the focus on click */}
+        <A11yButton
+          as="span"
           class="chat-search-footer-type"
+          aria-pressed={Modes.a11y ? props.resultsShown() : undefined}
           onClick={() => props.onToggle()}
         >
           {i18n(props.resultsShown() ? 'SearchAsChat' : 'SearchAsList')}
-        </span>
+        </A11yButton>
       </div>
     </div>
   );
@@ -298,7 +311,12 @@ function SearchMobileButtons(props: {
   onArrowButtonClick: (direction: 'up' | 'down') => void
 }) {
   const makeButton = (icon: 'up' | 'down', onClick: () => void) => {
-    const btn = ButtonCorner({icon, className: 'bubbles-corner-button chat-secondary-button chat-search-go chat-search-go-' + icon});
+    const btn = ButtonCorner({
+      icon,
+      // `is-visible` only answers the keyboard layer's `.btn-corner` visibility; it also lifts the button
+      className: (Modes.a11y ? 'is-visible ' : '') + 'bubbles-corner-button chat-secondary-button chat-search-go chat-search-go-' + icon,
+      ariaLabel: icon === 'up' ? 'Chat.Search.PreviousResult' : 'Chat.Search.NextResult'
+    });
     const detach = attachClickEvent(btn, onClick);
     onCleanup(detach);
 
@@ -354,6 +372,14 @@ export default function TopbarSearch(props: {
   const [count, setCount] = createSignal<number>();
   const [totalCount, setTotalCount] = createSignal<number>();
   const [list, setList] = createSignal<{element: HTMLElement, type: 'messages' | 'senders'}>();
+  // * the rows of a list live as long as it is on screen: a new search leaves it there until its own
+  // * results are in, and then it fades out - rows torn down before that lose their layout in view
+  const listsRows = new Map<Element, MiddlewareHelper>();
+  const releaseListRows = (element: Element) => {
+    listsRows.get(element)?.destroy();
+    listsRows.delete(element);
+  };
+  onCleanup(() => listsRows.forEach((helper) => helper.destroy()));
   const [messages, setMessages] = createSignal<(Message.message | Message.messageService)[]>();
   const [sendersPeerIds, setSendersPeerIds] = createSignal<PeerId[]>();
   const [loadMore, setLoadMore] = createSignal<() => Promise<void>>();
@@ -564,6 +590,8 @@ export default function TopbarSearch(props: {
     fallbackIcon?: Icon,
     title?: HTMLElement,
     active?: Accessor<boolean>,
+    /** ARIA role for the entity element (e.g. 'tab' for the search-type strip). */
+    role?: string,
     onPromises?: (promises: Promise<any>[]) => void,
     onClick?: () => void,
   }) => {
@@ -577,13 +605,22 @@ export default function TopbarSearch(props: {
       meAsSaved: false
     }));
 
+    if(props.role) {
+      entity.element.setAttribute('role', props.role);
+    }
+
     if(props.active !== undefined) {
       createEffect(() => {
-        entity.element.classList.toggle('active', props.active());
+        const active = props.active();
+        entity.element.classList.toggle('active', active);
+        // Single-select strip: expose selection state to AT.
+        entity.element.setAttribute('aria-selected', '' + active);
       });
     }
 
     if(props.onClick) {
+      if(!props.role) ensureButtonSemantics(entity.element);
+
       const detach = attachClickEvent(entity.element, (e) => {
         cancelEvent(e);
         props.onClick();
@@ -610,6 +647,7 @@ export default function TopbarSearch(props: {
         peerId={peerId}
         title={title}
         {...(!_props.notList && {
+          role: 'tab',
           active: () => searchType() === _props.type,
           onClick: () => setSearchType((type) => type === _props.type ? DEFAULT_SEARCH_TYPE : _props.type)
         })}
@@ -688,12 +726,17 @@ export default function TopbarSearch(props: {
     return (
       <ButtonIconTsx
         icon={direction}
+        aria-label={I18n.format(direction === 'up' ? 'Chat.Search.PreviousResult' : 'Chat.Search.NextResult', true)}
         class={classNames(
           'input-search-part',
           'topbar-search-input-arrow',
           (!count() || (filteringSender() && !filterPeerId())) && 'hide'
         )}
         noRipple
+        // Safe to opt into the tab order: the only hidden state is the `hide`
+        // class above, which is `display: none !important`, so it leaves the DOM
+        // focus order entirely while hidden.
+        tabIndex={Modes.a11y ? 0 : undefined}
         onClick={() => {
           onArrowButtonClick(direction);
         }}
@@ -752,8 +795,18 @@ export default function TopbarSearch(props: {
     setSendersPeerIds();
     setTarget();
 
+    // * a list that never made it to the screen goes with its search, a shown one by `releaseListRows`
+    const rowsMiddlewareHelper = getMiddleware();
+    let shown = false;
+    onCleanup(() => {
+      if(!shown) {
+        rowsMiddlewareHelper.destroy();
+      }
+    });
+
     const loader = (isSender ? createParticipantsLoader : createSearchLoader)({
       middleware,
+      rowsMiddleware: rowsMiddlewareHelper.get(),
       peerId,
       threadId,
       monoforumThreadId: props.chat.monoforumThreadId,
@@ -799,6 +852,8 @@ export default function TopbarSearch(props: {
     const onLoad = (firstElement?: HTMLElement) => {
       if(first) {
         inputSearch.toggleLoading(false);
+        shown = true;
+        listsRows.set(ref, rowsMiddlewareHelper);
         setList({element: ref, type: isSender ? 'senders' : 'messages'});
         scrollableDiv.scrollTop = 0;
         first = false;
@@ -1210,6 +1265,7 @@ export default function TopbarSearch(props: {
     <ButtonIconTsx
       class={classNames(!isSmallScreen() && 'topbar-search-right-filter-button')}
       icon="newprivate"
+      aria-label={I18n.format('Search.Member', true)}
       ref={(element) => {
         const detach = attachClickEvent(element, (e) => {
           cancelEvent(e);
@@ -1225,6 +1281,7 @@ export default function TopbarSearch(props: {
   const pickDateBtn = props.onDatePick && (
     <ButtonIconTsx
       icon="calendar"
+      aria-label={I18n.format('JumpToDate', true)}
       onClick={() => {
         showDatePickerPopup({
           initDate: new Date(),
@@ -1245,7 +1302,7 @@ export default function TopbarSearch(props: {
       }}
     >
       {!isSmallScreen() && <div class="topbar-search-left-delimiter"></div>}
-      <Animated type="cross-fade">
+      <Animated type="cross-fade" onAfterExit={releaseListRows}>
         {list()?.element}
       </Animated>
     </Scrollable>
@@ -1264,7 +1321,7 @@ export default function TopbarSearch(props: {
   const searchTypesScrollable = (
     <Scrollable axis="x" ref={searchTypesScrollableDiv} class="topbar-search-left-reactions-scrollable">
       <div class="topbar-search-left-reactions-padding"></div>
-      <div class="topbar-search-left-search-types">
+      <div class="topbar-search-left-search-types" ref={(element) => onCleanup(attachTabList(element))}>
         {SEARCH_TYPES.map((type) => (<SearchTypeEntity type={type} />))}
       </div>
       <div class="topbar-search-left-reactions-padding"></div>
