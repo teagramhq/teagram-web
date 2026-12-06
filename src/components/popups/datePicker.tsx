@@ -14,7 +14,6 @@ import createMiddleware from '@helpers/solid/createMiddleware';
 import {Message, MessagesFilter} from '@layer';
 import {ScrollableContextValue} from '@components/scrollable2';
 import smoothScrollBehavior from '@helpers/dom/smoothScrollBehavior';
-import {getDatePickerNavigationScrollTop} from '@components/popups/datePickerNavigationScroll';
 
 const MILLIS_IN_MINUTE = 60 * 1000;
 
@@ -349,7 +348,7 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
       // Use the host element directly — Scrollable's setScrollPositionSilently
       // would suppress the scroll event we need to update reactive state.
       scrollableHostRef.scrollTo({
-        top: getDatePickerNavigationScrollTop(section, viewportHeight() || scrollableHostRef.clientHeight),
+        top: section.offset,
         behavior: smooth ? smoothScrollBehavior() : 'auto'
       });
     }
