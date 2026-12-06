@@ -5,7 +5,6 @@ import {toastNew} from '@components/toast';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 import {i18n, LangPackKey} from '@lib/langPack';
 import {useAppSettings} from '@stores/appSettings';
-import {changeCallDevice} from '@lib/calls/applyDeviceToActiveCall';
 import {CALL_DEVICE_SETTING_KEYS, CallDeviceKind} from '@lib/calls/callDeviceKind';
 
 const deviceOptions: Record<CallDeviceKind, {
@@ -65,7 +64,9 @@ export function useCallDeviceSettings() {
   };
 
   const change = (kind: CallDeviceKind, id: string): void => {
-    void changeCallDevice(kind, id).catch((error) => reportChangeError(kind, error));
+    void import('@lib/calls/applyDeviceToActiveCall')
+      .then(({changeCallDevice}) => changeCallDevice(kind, id))
+      .catch((error) => reportChangeError(kind, error));
   };
 
   const pick = (kind: CallDeviceKind): void => {
@@ -76,7 +77,9 @@ export function useCallDeviceSettings() {
       titleLangKey: config.titleLangKey,
       onPick: (id) => change(kind, id),
       onStaleCurrentId: () => {
-        void changeCallDevice(kind, '').catch((error) => {
+        void import('@lib/calls/applyDeviceToActiveCall')
+          .then(({changeCallDevice}) => changeCallDevice(kind, ''))
+          .catch((error) => {
           console.error(`reset ${kind} device failed`, error);
         });
       }

@@ -19,7 +19,6 @@ import {
 } from '@components/call/callDeviceSettings';
 import {IS_NOISE_SUPPRESSION_SUPPORTED} from '@lib/calls/p2P/utils';
 import {IS_RNNOISE_SUPPORTED, isCallNoiseSuppressionEnabled} from '@lib/calls/noiseSuppression/noiseSuppression';
-import {changeCallDevice} from '@lib/calls/applyDeviceToActiveCall';
 import type CallInstance from '@lib/calls/callInstance';
 import CALL_STATE from '@lib/calls/callState';
 import callsController from '@lib/calls/callsController';
@@ -143,11 +142,13 @@ export default function showCallSettingsPopup(options: CallSettingsPopupOptions)
       // transaction path of picker changes keeps an older failure from
       // rolling back a newer device choice, and the call decides whether it
       // has a microphone to swap — a muted one included.
-      void changeCallDevice('microphone', callDevices.deviceId('microphone')).catch((err) => {
-        setAppSettings('callDevices', 'noiseSuppression', previous);
-        console.error('apply noise suppression failed', err);
-        toastNew({langPackKey: 'ConferenceCall.Media.MicrophoneError'});
-      });
+      void import('@lib/calls/applyDeviceToActiveCall')
+        .then(({changeCallDevice}) => changeCallDevice('microphone', callDevices.deviceId('microphone')))
+        .catch((err) => {
+          setAppSettings('callDevices', 'noiseSuppression', previous);
+          console.error('apply noise suppression failed', err);
+          toastNew({langPackKey: 'ConferenceCall.Media.MicrophoneError'});
+        });
     };
 
     const onToggleMuteNewParticipants = (checked: boolean) => {
