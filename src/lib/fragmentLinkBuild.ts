@@ -1,6 +1,6 @@
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {logger} from '@lib/logger';
-import {createFragmentLink, encodeFragmentLink, withFragmentLinkHost, type FragmentLinkInput} from '@lib/fragmentLink';
+import {createFragmentLink, DEFAULT_LINK_HOST, encodeFragmentLink, withFragmentLinkHost, type FragmentLinkInput} from '@lib/fragmentLink';
 
 const log = logger('FragmentLinkURL');
 
@@ -9,7 +9,7 @@ export async function buildFragmentLinkURL(link: FragmentLinkInput) {
   const isDefaultServer = getRuntimeServerId() === 'default';
   const host = isDefaultServer ? undefined : getActiveServerHost();
   if(!isDefaultServer && !host) throw new Error('No server host');
-  const target = host ? withFragmentLinkHost(link, host) : createFragmentLink(link, {host: undefined});
+  const target = host && host !== DEFAULT_LINK_HOST ? withFragmentLinkHost(link, host) : createFragmentLink(link, {host: undefined});
   return `https://web.teagram.io/${encodeFragmentLink(target)}`;
 }
 
