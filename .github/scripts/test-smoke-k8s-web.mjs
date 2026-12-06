@@ -6,13 +6,14 @@ import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync}
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {test} from 'node:test';
-import {createDeploymentAssetManifest} from './deployment-assets.mjs';
+import {createDeploymentAssetManifest, deploymentAssetRequestPath} from './deployment-assets.mjs';
 import {fileURLToPath} from 'node:url';
 
 const smokeScript = fileURLToPath(new URL('./smoke-k8s-web.mjs', import.meta.url));
 const sourceCommit = '1'.repeat(40);
 const artifactDigest = 'sha256:' + '2'.repeat(64);
-const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web/proxy/';
+const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web:http/proxy/';
+const indexCheckPath = '.well-known/teagram-web/deployment-index.html';
 
 function createArtifact() {
   const root = mkdtempSync(join(tmpdir(), 'teagram-web-asset-check-'));
@@ -44,9 +45,11 @@ async function withArtifact(callback) {
 async function withOrigin(root, callback, options = {}) {
   const requests = [];
   const acceptedEncodings = [];
+  const acceptedTypes = [];
   const server = createServer((request, response) => {
     requests.push(request.url);
     acceptedEncodings.push(request.headers['accept-encoding'] || '');
+    acceptedTypes.push(request.headers.accept || '');
     const url = new URL(request.url || '/', 'http://127.0.0.1');
     if(!url.pathname.startsWith(proxyPrefix)) {
       response.writeHead(404).end();
@@ -55,32 +58,38 @@ async function withOrigin(root, callback, options = {}) {
 
     const relativePath = url.pathname.slice(proxyPrefix.length);
     const path = relativePath || 'index.html';
+    const artifactPath = path === indexCheckPath ? 'index.html' : path;
     let body;
-    if(path === 'mtproto-target.json' && options.targetBody !== undefined) {
+    if(artifactPath === 'mtproto-target.json' && options.targetBody !== undefined) {
       body = options.targetBody;
-    } else if(options.missingAssetPaths?.has(path)) {
+    } else if(options.missingAssetPaths?.has(artifactPath)) {
       response.writeHead(404).end();
       return;
     } else if(options.staleAssetUrls?.has(url.pathname + url.search)) {
       body = 'from another build';
-    } else if(options.staleAssetPaths?.has(path)) {
+    } else if(options.staleAssetPaths?.has(artifactPath)) {
       body = 'from another build';
-    } else if(options.stalledAssetPaths?.has(path)) {
+    } else if(options.stalledAssetPaths?.has(artifactPath)) {
       response.writeHead(200, {'content-type': 'application/javascript'});
       response.flushHeaders();
       return;
-    } else if(existsSync(join(root, path))) {
-      body = readFileSync(join(root, path));
+    } else if(existsSync(join(root, artifactPath))) {
+      body = readFileSync(join(root, artifactPath));
     } else {
       response.writeHead(404).end();
       return;
     }
 
-    const contentType = path.endsWith('.js')
+    const contentType = path === indexCheckPath
+      ? 'application/octet-stream'
+      : artifactPath.endsWith('.js')
       ? 'application/javascript'
-      : path.endsWith('.json')
+      : artifactPath.endsWith('.json')
         ? 'application/json'
         : 'text/html';
+    if(options.rewriteHtml && contentType === 'text/html') {
+      body = Buffer.from(body).toString('utf8').replaceAll('"/', '"' + proxyPrefix);
+    }
     response.writeHead(200, {'content-type': contentType});
     response.end(body);
   });
@@ -90,7 +99,7 @@ async function withOrigin(root, callback, options = {}) {
   assert(address && typeof address === 'object');
 
   try {
-    await callback('http://127.0.0.1:' + address.port + proxyPrefix, requests, acceptedEncodings);
+    await callback('http://127.0.0.1:' + address.port + proxyPrefix, requests, acceptedEncodings, acceptedTypes);
   } finally {
     const closed = once(server, 'close');
     server.close();
@@ -134,6 +143,15 @@ test('builds a manifest for index, app references, service worker, and PrivateSi
   } finally {
     rmSync(artifact.root, {recursive: true, force: true});
   }
+});
+
+test('uses the octet-stream index route only through the local Kubernetes service proxy', () => {
+  assert.equal(
+    deploymentAssetRequestPath('http://127.0.0.1:18080' + proxyPrefix, 'index.html'),
+    proxyPrefix + indexCheckPath
+  );
+  assert.equal(deploymentAssetRequestPath('http://127.0.0.1:8080/', 'index.html'), '/');
+  assert.equal(deploymentAssetRequestPath('https://web.example/', 'index.html'), '/');
 });
 
 test('scans query-bearing HTML entry and modulepreload scripts', () => {
@@ -298,9 +316,33 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert.equal(requests.length, manifest.files.length + 1);
       assert(requests.every((path) => path.startsWith(proxyPrefix)));
       assert(requests.includes(proxyPrefix + 'mtproto-target.json?deploy=' + sourceCommit));
+      assert(requests.includes(proxyPrefix + indexCheckPath));
+      assert(!requests.includes(proxyPrefix));
       assert(requests.includes(proxyPrefix + 'app.js'));
       assert(!requests.includes(proxyPrefix + 'app.js?deploy=' + sourceCommit));
     });
+  });
+});
+
+test('checks index bytes through the service proxy without HTML rewriting', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url, requests, _acceptedEncodings, acceptedTypes) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.equal(result.status, 0, result.stderr);
+      assert(requests.includes(proxyPrefix + indexCheckPath));
+      assert.equal(acceptedTypes[requests.indexOf(proxyPrefix + indexCheckPath)], 'application/octet-stream');
+      assert.equal(result.stderr, '');
+    }, {rewriteHtml: true});
+  });
+});
+
+test('rejects stale index bytes from the octet-stream service proxy route', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /served asset index\.html differs from the published artifact/);
+    }, {staleAssetPaths: new Set(['index.html'])});
   });
 });
 

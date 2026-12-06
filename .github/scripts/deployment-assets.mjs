@@ -15,10 +15,12 @@ const PRIVATE_SIGN_IN_CHUNK_PATTERN = /\b(PrivateSignInCard-[A-Za-z0-9_-]+\.js(?
 const APP_ASSET_REFERENCE_PATTERN = /["'`]([^"'`]+?\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)(?:[?#][^"'`]*)?)["'`]/gi;
 const HASHED_APP_ASSET_PATTERN = /-[A-Za-z0-9_-]{6,}\.(?:js|css|json|wasm|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico|mp3|mp4|webm)$/i;
 const OPTIONAL_DEPLOYMENT_CONFIG_PATH = 'teagram-config.json';
+const DEPLOYMENT_INDEX_CHECK_PATH = '.well-known/teagram-web/deployment-index.html';
 const CSS_URL_PATTERN = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
 const ARTIFACT_ORIGIN = 'https://artifact.invalid';
 const ASSET_VERIFICATION_WORKERS = 4;
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
+const KUBERNETES_SERVICE_PROXY_PATH = /^\/api\/v1\/namespaces\/[^/]+\/services\/[^/]+\/proxy\/?$/;
 
 function fail(message) {
   throw new Error('[deployment-assets] ' + message);
@@ -28,6 +30,11 @@ function failAssetResponse(message) {
   const error = new Error('[deployment-assets] ' + message);
   error.code = 'ERR_DEPLOYMENT_ASSET_RESPONSE';
   throw error;
+}
+
+function isLoopbackKubernetesServiceProxy(url) {
+  return url.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(url.hostname) &&
+    KUBERNETES_SERVICE_PROXY_PATH.test(url.pathname);
 }
 
 function compareText(left, right) {
@@ -393,7 +400,7 @@ export function deploymentAssetRequestPath(baseUrl, filePath, search = '') {
   if(!base.pathname.endsWith('/')) base.pathname += '/';
 
   const encodedPath = filePath === 'index.html'
-    ? ''
+    ? isLoopbackKubernetesServiceProxy(base) ? DEPLOYMENT_INDEX_CHECK_PATH : ''
     : filePath.split('/').map((part) => encodeURIComponent(part)).join('/');
   const target = new URL(encodedPath, base.origin + base.pathname);
   target.search = search;
@@ -410,6 +417,14 @@ export async function verifyDeploymentAssetManifest({
   if(sourceCommit !== manifest.sourceCommit) fail('asset manifest source commit does not match deployment');
   if(typeof baseUrl !== 'string' || !baseUrl) fail('deployment origin is missing');
   if(requestAsset !== undefined && typeof requestAsset !== 'function') fail('asset request handler is invalid');
+  let base;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    fail('deployment origin is invalid');
+  }
+  if(base.protocol !== 'http:' && base.protocol !== 'https:') fail('deployment origin must use HTTP or HTTPS');
+  const useIndexCheckRoute = isLoopbackKubernetesServiceProxy(base);
 
   const verified = new Array(manifest.files.length);
   let nextIndex = 0;
@@ -433,10 +448,21 @@ export async function verifyDeploymentAssetManifest({
             } catch {
               fail('deployment asset URL is invalid: ' + displayPath);
             }
-            const fetched = await fetchDeploymentResponse(url, {cache: 'no-store', redirect: 'error'});
+            const fetched = await fetchDeploymentResponse(url, {
+              cache: 'no-store',
+              redirect: 'error',
+              headers: useIndexCheckRoute && file.path === 'index.html'
+                ? {accept: 'application/octet-stream'}
+                : undefined
+            });
             if(fetched.status !== 200) {
               await fetched.body?.cancel().catch(() => {});
               failAssetResponse('served asset ' + displayPath + ' returned HTTP ' + fetched.status);
+            }
+            if(useIndexCheckRoute && file.path === 'index.html' && fetched.headers.get('content-type')
+              ?.split(';', 1)[0].trim().toLowerCase() !== 'application/octet-stream') {
+              await fetched.body?.cancel().catch(() => {});
+              failAssetResponse('served index.html does not use application/octet-stream');
             }
             response = {
               status: fetched.status,
