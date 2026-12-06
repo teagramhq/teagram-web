@@ -18,35 +18,58 @@ import (
 )
 
 const validProbeVersionResponse = `{"sourceCommit":"0123456789abcdef0123456789abcdef01234567","artifactDigest":"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`
+const testRecordName = "failover-test.teagram.io"
 
-func TestPagesProbeAcceptsCertificateForEitherPagesHostname(t *testing.T) {
+func TestPagesProbeUsesThePagesHostnameForAnIsolatedRecord(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		dnsNames []string
 	}{
 		{name: "GitHub Pages wildcard", dnsNames: []string{"*.github.io"}},
-		{name: "custom domain", dnsNames: []string{recordName}},
+		{name: "configured Pages domain", dnsNames: []string{productionRecordName}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := testConfig()
+			config := testOverlayConfig()
 			config.PagesTarget = "teagramhq.github.io"
+			if config.RecordName != testRecordName {
+				t.Fatalf("isolated DNS record name = %q, want %q", config.RecordName, testRecordName)
+			}
+			probeHostname, err := pagesProbeHostname(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if probeHostname != productionRecordName {
+				t.Fatalf("isolated probe hostname = %q, want %q", probeHostname, productionRecordName)
+			}
 			certificate, roots := probeTestCertificate(t, test.dnsNames, time.Now().Add(time.Hour), false, true, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 
 			var sawHost atomic.Bool
 			var sawServerName atomic.Bool
 			port := startProbeTestServer(t, certificate, http.StatusOK, validProbeVersionResponse, func(request *http.Request) {
-				sawHost.Store(request.Host == recordName)
-				sawServerName.Store(request.TLS != nil && request.TLS.ServerName == recordName)
+				sawHost.Store(request.Host == probeHostname)
+				sawServerName.Store(request.TLS != nil && request.TLS.ServerName == probeHostname)
 			})
-			client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+			client := newProbeClient(roots, directPageDialContext(config, port), probeHostname, config.PagesTarget)
 
-			if err := probeWithClient(context.Background(), client); err != nil {
+			if err := probeWithClient(context.Background(), client, probeHostname); err != nil {
 				t.Fatalf("verified Pages probe failed: %v", err)
 			}
 			if !sawHost.Load() || !sawServerName.Load() {
-				t.Fatalf("probe host=%t SNI=%t, want both to use %s", sawHost.Load(), sawServerName.Load(), recordName)
+				t.Fatalf("probe host=%t SNI=%t, want both to use %s", sawHost.Load(), sawServerName.Load(), probeHostname)
 			}
 		})
+	}
+}
+
+func TestPagesProbeKeepsTheConfiguredProductionHostname(t *testing.T) {
+	config := testConfig()
+	config.RecordName = "pages-custom.example.test"
+	probeHostname, err := pagesProbeHostname(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probeHostname != config.RecordName {
+		t.Fatalf("production probe hostname = %q, want configured record name %q", probeHostname, config.RecordName)
 	}
 }
 
@@ -63,7 +86,7 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 	}{
 		{
 			name:             "expired",
-			dnsNames:         []string{recordName},
+			dnsNames:         []string{productionRecordName},
 			notAfter:         time.Now().Add(-time.Hour),
 			trustedRoot:      true,
 			wantFailureCause: "tls_verification_failed",
@@ -78,7 +101,7 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 		},
 		{
 			name:             "self-signed",
-			dnsNames:         []string{recordName},
+			dnsNames:         []string{productionRecordName},
 			notAfter:         time.Now().Add(time.Hour),
 			selfSigned:       true,
 			wantFailureCause: "tls_verification_failed",
@@ -93,7 +116,7 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 		},
 		{
 			name:             "untrusted issuer",
-			dnsNames:         []string{recordName},
+			dnsNames:         []string{productionRecordName},
 			notAfter:         time.Now().Add(time.Hour),
 			wantFailureCause: "tls_verification_failed",
 		},
@@ -129,7 +152,7 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			config := testConfig()
+			config := testOverlayConfig()
 			config.PagesTarget = "teagramhq.github.io"
 			if test.pagesTarget != "" {
 				config.PagesTarget = test.pagesTarget
@@ -140,9 +163,13 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 			}
 			certificate, roots := probeTestCertificate(t, test.dnsNames, test.notAfter, test.selfSigned, test.trustedRoot, extKeyUsage)
 			port := startProbeTestServer(t, certificate, http.StatusOK, validProbeVersionResponse, nil)
-			client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+			probeHostname, err := pagesProbeHostname(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := newProbeClient(roots, directPageDialContext(config, port), probeHostname, config.PagesTarget)
 
-			err := probeWithClient(context.Background(), client)
+			err = probeWithClient(context.Background(), client, probeHostname)
 			if err == nil {
 				t.Fatal("probe accepted an invalid certificate")
 			}
@@ -154,12 +181,16 @@ func TestPagesProbeRejectsInvalidCertificates(t *testing.T) {
 }
 
 func TestPagesProbeStillRejectsAnUnexpectedVersionResponse(t *testing.T) {
-	config := testConfig()
-	certificate, roots := probeTestCertificate(t, []string{recordName}, time.Now().Add(time.Hour), false, true, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
+	config := testOverlayConfig()
+	probeHostname, err := pagesProbeHostname(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, roots := probeTestCertificate(t, []string{probeHostname}, time.Now().Add(time.Hour), false, true, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
 	port := startProbeTestServer(t, certificate, http.StatusOK, `{}`, nil)
-	client := newProbeClient(roots, directPageDialContext(config, port), config.PagesTarget)
+	client := newProbeClient(roots, directPageDialContext(config, port), probeHostname, config.PagesTarget)
 
-	err := probeWithClient(context.Background(), client)
+	err = probeWithClient(context.Background(), client, probeHostname)
 	if got := safeFailureCause(err); got != "pages_version_identity_invalid" {
 		t.Fatalf("unexpected version response cause = %q, want pages_version_identity_invalid", got)
 	}

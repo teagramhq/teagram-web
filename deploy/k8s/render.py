@@ -22,11 +22,11 @@ def fail(message):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Render a production Kubernetes overlay with its reviewed image pin."
+        description="Render a Kubernetes overlay with its reviewed image pin."
     )
     parser.add_argument("--pin", required=True, type=Path)
     parser.add_argument("--source-commit", required=True)
-    parser.add_argument("--overlay", choices=("prod", "failover"), default="prod")
+    parser.add_argument("--overlay", choices=("prod", "failover", "failover-test"), default="prod")
     args = parser.parse_args()
 
     if not SOURCE_COMMIT_PATTERN.fullmatch(args.source_commit):
@@ -60,7 +60,7 @@ def main():
     )
     if rendered.returncode != 0:
         sys.stderr.write(rendered.stderr)
-        fail("kubectl kustomize failed for the production overlay")
+        fail(f"kubectl kustomize failed for the {args.overlay} overlay")
 
     manifest, replacements = PLACEHOLDER_PATTERN.subn(
         lambda match: f"{match.group(1)}{pin['image']}", rendered.stdout

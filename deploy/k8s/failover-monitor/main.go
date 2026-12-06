@@ -24,7 +24,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	stateStore, err := NewKubernetesStateStore()
+	stateStore, err := NewKubernetesStateStore(config.Namespace)
 	if err != nil {
 		logger.Printf("level=alert event=state_client_unavailable reason=%q", alertReason(err))
 		os.Exit(1)
