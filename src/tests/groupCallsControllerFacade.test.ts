@@ -26,7 +26,7 @@ vi.mock('@lib/calls/groupCallsControllerImpl', () => ({default: mocks.controller
 
 import rootScope from '@lib/rootScope';
 import groupCallsController from '@lib/calls/groupCallsController';
-import type {GroupCall} from '@layer';
+import type {GroupCall, GroupCallParticipant} from '@layer';
 
 test('loads on a group call update and replays the event after attaching the implementation', async() => {
   groupCallsController.construct({} as Parameters<typeof groupCallsController.construct>[0]);
@@ -39,7 +39,10 @@ test('loads on a group call update and replays the event after attaching the imp
   rootScope.addEventListener('group_call_participant', unrelatedParticipantListener);
   rootScope.dispatchEvent('group_call_update', groupCall);
   expect(groupCallsController.hasPendingGroupCall).toBe(true);
-  const participantEvent = {groupCallId: 42, participant: {_:'groupCallParticipant'}};
+  const participantEvent = {
+    groupCallId: 42,
+    participant: {_:'groupCallParticipant'} as unknown as GroupCallParticipant
+  };
   rootScope.dispatchEvent('group_call_participant', participantEvent);
 
   await vi.waitFor(() => expect(mocks.controller.construct).toHaveBeenCalledOnce());
