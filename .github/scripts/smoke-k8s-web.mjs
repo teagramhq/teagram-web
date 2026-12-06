@@ -1,6 +1,6 @@
 import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {verifyDeploymentAssetManifest} from './deployment-assets.mjs';
+import {fetchDeploymentResponse, verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
 if(!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
@@ -39,7 +39,7 @@ if(assetManifest.sourceCommit !== expectedSourceCommit ||
 if(expectedSourceCommit !== undefined) {
   baseUrl.searchParams.set('deploy', expectedSourceCommit);
   const targetUrl = new URL('mtproto-target.json?deploy=' + expectedSourceCommit, baseUrl);
-  const targetResponse = await fetch(targetUrl, {cache: 'no-store', redirect: 'error'});
+  const targetResponse = await fetchDeploymentResponse(targetUrl, {cache: 'no-store', redirect: 'error'});
   if(!targetResponse.ok) {
     throw new Error('artifact manifest returned HTTP ' + targetResponse.status);
   }
