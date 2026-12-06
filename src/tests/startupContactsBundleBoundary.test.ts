@@ -1,8 +1,15 @@
 // @vitest-environment node
 import {build} from 'esbuild';
+import {readFileSync} from 'node:fs';
 import {relative, resolve} from 'node:path';
 
 const root = resolve(__dirname, '../..');
+const contactsTab = readFileSync(resolve(root, 'src/components/sidebarLeft/tabs/contacts.tsx'), 'utf8');
+
+test('sorting does not load the rich contacts list on hover or focus', () => {
+  expect(contactsTab).not.toMatch(/sortButton\.addEventListener\('(pointerenter|focusin)'/);
+  expect(contactsTab).toMatch(/attachClickEvent\(sortButton,[\s\S]*?setEnhanced\(true\)/);
+});
 
 test('contacts tab stays in the chat-list startup bundle', async() => {
   const result = await build({

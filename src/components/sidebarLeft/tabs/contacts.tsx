@@ -124,8 +124,6 @@ const Contacts: Component = () => {
     setAppSettings('contactsSortMode', sortMode() === 'online' ? 'name' : 'online');
     setEnhanced(true);
   }, {listenerSetter: tab.listenerSetter});
-  sortButton.addEventListener('pointerenter', () => setEnhanced(true));
-  sortButton.addEventListener('focusin', () => setEnhanced(true));
 
   onMount(() => {
     tab.container.id = 'contacts-container';
