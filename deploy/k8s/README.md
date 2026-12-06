@@ -113,6 +113,13 @@ namespace metadata, refuses a mismatched `MONITOR_NAMESPACE`, and refuses to
 start if record or state validation fails. The production overlay remains
 unchanged.
 
+The test monitor keeps `failover-test.teagram.io` as the Cloudflare DNS record
+name, but sends `web.teagram.io` as the HTTPS SNI and Host when it probes the
+Pages IP. This is the custom domain configured for the GitHub Pages site; the
+throwaway test name is used only for DNS. The production probe continues to
+use its configured record name. If the Pages custom domain changes, update the
+test probe hostname alongside `productionRecordName`.
+
 Before applying the overlay, create a proxied Cloudflare DNS record for
 `failover-test.teagram.io` that starts on the same Pages target as production,
 and add a Cloudflare Tunnel public-hostname route for
