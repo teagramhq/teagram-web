@@ -28,7 +28,7 @@ func TestStateStoreCreatesMissingRuntimeConfigMap(t *testing.T) {
 			response.WriteHeader(http.StatusNotFound)
 		case request.Method == http.MethodGet && request.URL.Path == statePath():
 			response.WriteHeader(http.StatusNotFound)
-		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+monitorNamespace+"/configmaps":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+productionNamespace+"/configmaps":
 			var resource struct {
 				Metadata map[string]string `json:"metadata"`
 				Data     map[string]string `json:"data"`
@@ -36,7 +36,7 @@ func TestStateStoreCreatesMissingRuntimeConfigMap(t *testing.T) {
 			if err := json.NewDecoder(request.Body).Decode(&resource); err != nil {
 				t.Errorf("ConfigMap create body was invalid: %v", err)
 			}
-			if resource.Metadata["namespace"] != monitorNamespace {
+			if resource.Metadata["namespace"] != productionNamespace {
 				t.Errorf("created ConfigMap namespace = %#v", resource.Metadata)
 			}
 			if resource.Metadata["name"] == stateInitializationMarker {
@@ -73,6 +73,49 @@ func TestStateStoreCreatesMissingRuntimeConfigMap(t *testing.T) {
 	}
 }
 
+func TestStateStoreUsesConfiguredNamespace(t *testing.T) {
+	namespace := "web-failover-test"
+	tokenPath := writeProjectedTestToken(t, "state-token")
+	var markerCreated bool
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != "Bearer state-token" {
+			t.Error("state request did not use the projected token")
+		}
+		switch {
+		case request.Method == http.MethodGet && request.URL.Path == statePathFor(namespace):
+			response.Header().Set("Content-Type", "application/json")
+			_, _ = response.Write([]byte(`{"metadata":{"resourceVersion":"7"},"data":{"state.json":"{\"target\":\"pages.example.test\",\"changes\":[]}"}}`))
+		case request.Method == http.MethodGet && request.URL.Path == stateInitializationMarkerPathFor(namespace):
+			response.WriteHeader(http.StatusNotFound)
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+namespace+"/configmaps":
+			var resource struct {
+				Metadata map[string]string `json:"metadata"`
+			}
+			if err := json.NewDecoder(request.Body).Decode(&resource); err != nil {
+				t.Errorf("initialization marker body was invalid: %v", err)
+			}
+			if resource.Metadata["namespace"] != namespace || resource.Metadata["name"] != stateInitializationMarker {
+				t.Errorf("initialization marker metadata = %#v", resource.Metadata)
+			}
+			markerCreated = true
+			response.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected state API request: %s %s", request.Method, request.URL.Path)
+			http.NotFound(response, request)
+		}
+	}))
+	defer server.Close()
+
+	store := &KubernetesStateStore{endpoint: server.URL, namespace: namespace, tokenPath: tokenPath, client: server.Client()}
+	state, status, err := store.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !markerCreated || status != stateLoadExisting || state.Target != "pages.example.test" {
+		t.Fatalf("Load did not use the isolated namespace: marker=%t status=%d state=%#v", markerCreated, status, state)
+	}
+}
+
 func TestControllerRecoversWhenFirstStateCreationFails(t *testing.T) {
 	tokenPath := writeProjectedTestToken(t, "state-token")
 	config := testConfig()
@@ -104,7 +147,7 @@ func TestControllerRecoversWhenFirstStateCreationFails(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(response).Encode(map[string]any{"metadata": map[string]string{"name": stateInitializationMarker}})
-		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+monitorNamespace+"/configmaps":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+productionNamespace+"/configmaps":
 			var resource struct {
 				Metadata map[string]string `json:"metadata"`
 				Data     map[string]string `json:"data"`
@@ -150,7 +193,7 @@ func TestControllerRecoversWhenFirstStateCreationFails(t *testing.T) {
 			_ = json.NewEncoder(response).Encode(map[string]any{
 				"metadata": map[string]string{"resourceVersion": strconv.Itoa(resourceVersion)},
 			})
-		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+monitorNamespace+"/events":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+productionNamespace+"/events":
 			response.WriteHeader(http.StatusCreated)
 		default:
 			t.Errorf("unexpected Kubernetes API request: %s %s", request.Method, request.URL.Path)
@@ -229,7 +272,7 @@ func TestControllerRestartWithMissingStateKeepsWritesLocked(t *testing.T) {
 				"metadata": map[string]string{"resourceVersion": strconv.Itoa(resourceVersion)},
 				"data":     data,
 			})
-		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+monitorNamespace+"/configmaps":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+productionNamespace+"/configmaps":
 			var resource struct {
 				Metadata map[string]string `json:"metadata"`
 				Data     map[string]string `json:"data"`
@@ -276,7 +319,7 @@ func TestControllerRestartWithMissingStateKeepsWritesLocked(t *testing.T) {
 			_ = json.NewEncoder(response).Encode(map[string]any{
 				"metadata": map[string]string{"resourceVersion": strconv.Itoa(resourceVersion)},
 			})
-		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+monitorNamespace+"/events":
+		case request.Method == http.MethodPost && request.URL.Path == "/api/v1/namespaces/"+productionNamespace+"/events":
 			var event struct {
 				Type    string `json:"type"`
 				Reason  string `json:"reason"`
