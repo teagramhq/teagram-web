@@ -170,7 +170,7 @@ export default class CacheStorageController implements FileStorage {
   }
 
   private getCacheKey(entryName: string) {
-    return new URL('/' + entryName, globalThis.location.href).href;
+    return new URL('/' + entryName, globalThis.location.origin + '/').href;
   }
 
   public delete(entryName: string) {
