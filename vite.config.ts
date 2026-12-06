@@ -335,7 +335,7 @@ const baseConfig = defineConfig({
             name: 'style',
             priority: 100,
             includeDependenciesRecursively: false,
-            test: /src[\\/](?:materialize\.scss|scss[\\/]style\.scss|pages[\\/]authFlow\.module\.scss|config[\\/]modes\.ts|components[\\/](?:autoHeight(?:\.module)?\.(?:scss|tsx)|chatThemesPicker\.tsx|chatTips[\\/].*|sidebarLeft[\\/]tabs[\\/]backgroundPreview\.tsx)|helpers[\\/](?:animation|eventListenerBase)\.ts|lib[\\/](?:logger\.ts|superMessagePort\.ts|richTextProcessor[\\/]mergeEntities\.ts))/
+            test: /src[\\/](?:materialize\.scss|scss[\\/]style\.scss|pages[\\/]authFlow\.module\.scss)/
           }]
         }
       }
