@@ -33,15 +33,26 @@ test('startup support group folds the shared startup modules', () => {
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
 });
 
-test('chat-tip chunks fold together without pulling unrelated components in', () => {
+test('startup chunks fold chat tips and shared initial utilities together', () => {
   for(const moduleId of [
     'src/components/chatTips/index.tsx',
     'src/components/chatTips/appearanceCard.tsx',
     'src/components/chatTips/visitedTipCard.tsx',
     'src/components/chatThemesPicker.tsx',
-    'src/components/sidebarLeft/tabs/backgroundPreview.tsx'
+    'src/components/sidebarLeft/tabs/backgroundPreview.tsx',
+    'src/helpers/themeController.ts',
+    'src/helpers/dom/customProperties.ts',
+    'src/helpers/dom/iconButtonLabel.ts',
+    'src/helpers/windowSize.ts',
+    'src/config/transitions.ts',
+    'src/config/font.ts',
+    'src/helpers/solid/createUnifiedSignal.ts',
+    'src/components/ripple.ts',
+    'src/components/rippleElement.tsx',
+    'src/lib/calls/noiseSuppression/noiseSuppression.ts',
+    '/repo/node_modules/.pnpm/big-integer@1.6.52/node_modules/big-integer/BigInteger.js'
   ]) {
-    expect(groupFor(moduleId), moduleId).toBe('chat-tips');
+    expect(groupFor(moduleId), moduleId).toBe('startup-support');
   }
 
   expect(groupFor('src/components/sidebarLeft/tabs/background.tsx')).toBeUndefined();
