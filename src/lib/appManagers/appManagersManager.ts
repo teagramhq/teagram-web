@@ -43,12 +43,16 @@ export class AppManagersManager {
   private threadedSharedWorkers: {[type in ThreadedWorkerType]?: ThreadedSharedWorker};
 
   private _isServiceWorkerOnline: boolean;
+  private serviceWorkerOnlineTabs: Set<MessageEventSource>;
+  private serviceWorkerOnlineListeners: Set<(online: boolean) => void>;
 
   private serviceMessagePort: ServiceMessagePort<true>;
   private _serviceMessagePort: MessagePort
 
   constructor() {
     this._isServiceWorkerOnline = CAN_USE_SERVICE_WORKER;
+    this.serviceWorkerOnlineTabs = new Set();
+    this.serviceWorkerOnlineListeners = new Set();
 
     this.threadedSharedWorkers = {};
     for(
@@ -223,8 +227,33 @@ export class AppManagersManager {
     return this._isServiceWorkerOnline;
   }
 
-  public set isServiceWorkerOnline(value) {
-    this._isServiceWorkerOnline = CAN_USE_SERVICE_WORKER ? value : false;
+  public setTabServiceWorkerOnline(source: MessageEventSource, online: boolean) {
+    if(online) {
+      this.serviceWorkerOnlineTabs.add(source);
+    } else {
+      this.serviceWorkerOnlineTabs.delete(source);
+    }
+
+    this.updateServiceWorkerOnlineState();
+  }
+
+  public removeServiceWorkerTab(source: MessageEventSource) {
+    if(this.serviceWorkerOnlineTabs.delete(source)) {
+      this.updateServiceWorkerOnlineState();
+    }
+  }
+
+  public addServiceWorkerOnlineListener(listener: (online: boolean) => void) {
+    this.serviceWorkerOnlineListeners.add(listener);
+    return () => this.serviceWorkerOnlineListeners.delete(listener);
+  }
+
+  private updateServiceWorkerOnlineState() {
+    const online = CAN_USE_SERVICE_WORKER && this.serviceWorkerOnlineTabs.size > 0;
+    if(online === this._isServiceWorkerOnline) return;
+
+    this._isServiceWorkerOnline = online;
+    this.serviceWorkerOnlineListeners.forEach((listener) => listener(online));
   }
 
   public getServiceMessagePort() {

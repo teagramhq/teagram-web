@@ -9,6 +9,7 @@ import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
+import {setupRegistrationMocks} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
 const CROSS_SERVER_HOST = 'cross-server.example.test';
@@ -546,6 +547,31 @@ function streamingDocument(id: string) {
       pFlags: {}
     }]
   };
+}
+
+async function readWorkerState(page: Page) {
+  return page.evaluate(async() => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    return {
+      controlled: !!navigator.serviceWorker.controller,
+      activeServerId: registration?.active ? new URL(registration.active.scriptURL).searchParams.get('__tg_server') : null
+    };
+  });
+}
+
+function observeDocumentReload(page: Page, windowMs: number) {
+  return new Promise<string | undefined>((resolve) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const onReload = () => {
+      clearTimeout(timer);
+      resolve(new URL(page.url()).searchParams.has('swfix') ? 'service-worker recovery' : 'document navigation');
+    };
+    timer = setTimeout(() => {
+      page.off('domcontentloaded', onReload);
+      resolve(undefined);
+    }, windowMs);
+    page.once('domcontentloaded', onReload);
+  });
 }
 
 test('closes a TLS listener with an active HTTPS response', async() => {
@@ -1424,6 +1450,461 @@ test('private artifact boots a configured default server without blocking discov
     .toBe(`connect-src 'self' ${websocketEndpoint} https://api.telegram.org;`);
     expect(cspViolations).toEqual([]);
     expect(await page.evaluate(() => (window as any).__cspViolations)).toEqual([]);
+  } finally {
+    await context.close();
+    await edgeProxy.close();
+  }
+});
+
+test('private artifact preserves a v1 invite through default-server sign-in and create account', async({browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires Chromium host resolution');
+  test.setTimeout(90_000);
+  const outputDirectory = process.env.TEAGRAM_PRIVATE_ARTIFACT_DIR || 'dist';
+  const manifest = JSON.parse(readFileSync(resolve(outputDirectory, 'mtproto-target.json'), 'utf8')) as {mode: string};
+  if(manifest.mode !== 'private') throw new Error('private artifact browser test requires a private build');
+
+  const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  const appBaseUrl = new URL(testInfo.project.use.baseURL as string);
+  const appPort = Number(appBaseUrl.port);
+  const appOrigin = `https://${APP_HOST}`;
+  const websocketEndpoint = `wss://${DEFAULT_DISCOVERY_HOST}/apiws`;
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const discovery = {
+    version: 1,
+    mtproto: {
+      endpoint: `${DEFAULT_DISCOVERY_HOST}:443`,
+      dc_id: 2,
+      rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
+    },
+    websocket: {endpoint: websocketEndpoint}
+  };
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort,
+    appProxyHost: 'localhost',
+    appProxyHosts: [APP_HOST],
+    cspForAppResponse: (url) => url.pathname === '/',
+    directoryPrefix: 'teagram-private-artifact-v1-invite-',
+    hostnames: [APP_HOST, DEFAULT_DISCOVERY_HOST],
+    onDiscovery: (host, url, response) => {
+      if(host !== DEFAULT_DISCOVERY_HOST) return false;
+      response.writeHead(200, {
+        'access-control-allow-origin': '*',
+        'content-type': 'application/json'
+      });
+      response.end(JSON.stringify(discovery));
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      const host = request.headers.host?.replace(/:\d+$/, '');
+      if((host !== DEFAULT_DISCOVERY_HOST || request.url !== '/apiws') &&
+        (host !== APP_HOST || request.url !== '/')) {
+        socket.destroy();
+        return;
+      }
+      webSocketServer.handleUpgrade(request, socket, head, (client) => {
+        client.on('error', () => {});
+      });
+    }
+  });
+
+  const context = await browser.newContext({ignoreHTTPSErrors: true});
+  const page = await context.newPage();
+  try {
+    await context.addInitScript((appOrigin) => {
+      if(location.origin !== appOrigin || !('SharedWorker' in window)) return;
+
+      const originalSharedWorker = window.SharedWorker;
+      const sharedWorkerUrlKey = '__invite_test_shared_private_worker_url';
+      window.addEventListener('pagehide', () => localStorage.removeItem(sharedWorkerUrlKey), {once: true});
+      window.SharedWorker = new Proxy(originalSharedWorker, {
+        construct(target, args) {
+          const workerUrl = new URL(args[0].toString(), location.href);
+          if(workerUrl.protocol === 'blob:') {
+            const sharedWorkerUrl = localStorage.getItem(sharedWorkerUrlKey);
+            if(sharedWorkerUrl) args[0] = sharedWorkerUrl;
+            else localStorage.setItem(sharedWorkerUrlKey, workerUrl.href);
+          }
+          return Reflect.construct(target, args);
+        }
+      });
+    }, appOrigin);
+    await setupRegistrationMocks(page, testInfo, 'invite', false, false, false, false, undefined, {
+      registrationMode: 'invite',
+      appConfigDelayMs: 57,
+      allowedRequestOrigins: [appOrigin, `https://${DEFAULT_DISCOVERY_HOST}`],
+      allowedWebSocketEndpoints: [websocketEndpoint, `wss://${APP_HOST}/`]
+    });
+    await context.route('**/teagram-config.json', (route) => route.fulfill({
+      status: 404,
+      contentType: 'text/plain',
+      body: 'not configured'
+    }));
+
+    const cardResponses: Array<{fromServiceWorker: boolean}> = [];
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if(url.origin === appOrigin && response.request().resourceType() === 'script') {
+        if(/\/PrivateSignInCard-[^/]+\.js$/.test(url.pathname)) {
+          cardResponses.push({fromServiceWorker: response.fromServiceWorker()});
+        }
+      }
+    });
+
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    const serverAddress = page.getByRole('textbox', {name: 'Server address'});
+    await serverAddress.waitFor({state: 'visible', timeout: 60_000});
+    const currentChoice = await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'));
+    if(currentChoice !== APP_HOST) {
+      await serverAddress.fill(APP_HOST);
+      await page.getByRole('button', {name: 'Create account', exact: true}).click();
+      const confirmServer = page.getByRole('button', {name: 'Confirm', exact: true});
+      await confirmServer.waitFor({state: 'visible', timeout: 60_000});
+      await Promise.all([
+        page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 60_000}),
+        confirmServer.click()
+      ]);
+      await page.waitForFunction((host) => localStorage.getItem('teagram.server-choice.v1') === host, APP_HOST, {timeout: 60_000});
+    }
+    await expect.poll(() => page.evaluate(() => {
+      const controller = navigator.serviceWorker?.controller;
+      return !!controller && new URL(controller.scriptURL).searchParams.get('__tg_server') === 'default';
+    }).catch(() => false), {timeout: 60_000}).toBe(true);
+    await page.goto('about:blank');
+    await context.addInitScript(() => {
+      if(new URL(location.href).searchParams.has('__invite-test-real-controller')) return;
+      const container = navigator.serviceWorker;
+      const controllerGetter = Object.getOwnPropertyDescriptor(ServiceWorkerContainer.prototype, 'controller')?.get;
+      const navigationCountKey = '__invite-test-document-count';
+      const documentCount = Number(sessionStorage.getItem(navigationCountKey) || 0) + 1;
+      sessionStorage.setItem(navigationCountKey, String(documentCount));
+      (window as any).__inviteDocumentStart = {
+        fragmentPresent: !!location.hash,
+        serviceWorkerController: !!container.controller,
+        activeWorkerControlsClient: !!controllerGetter?.call(container),
+        documentCount
+      };
+      if(documentCount === 1) {
+        sessionStorage.setItem('__invite-test-first-document', JSON.stringify((window as any).__inviteDocumentStart));
+      }
+      (window as any).__inviteNativeServiceWorkerController = () => controllerGetter?.call(container) || null;
+    });
+    cardResponses.length = 0;
+    await page.goto(`${appOrigin}/${fragment}`, {waitUntil: 'domcontentloaded'});
+    expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('__invite-test-first-document') || 'null'))).toMatchObject({
+      fragmentPresent: true,
+      serviceWorkerController: true,
+      activeWorkerControlsClient: true,
+      documentCount: 1
+    });
+    await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy?.isServiceWorkerOnline() ?? false), {timeout: 30_000}).toBe(true);
+
+    const auth = page.locator('#auth-pages');
+    const inviteField = auth.locator('input[aria-label="Invite link or code"]');
+    const inviteStatus = auth.locator('#registration-invite-secret-status');
+    const signInHeading = page.getByText('Sign in with your username', {exact: true});
+    await expect(inviteField).toBeVisible({timeout: 60_000});
+
+    const openInviteSignUp = async() => {
+      const createAccount = auth.getByRole('button', {name: 'Create account', exact: true});
+      await createAccount.click({timeout: 5_000});
+      await expect(inviteField).toHaveValue(inviteSecret, {timeout: 10_000});
+    };
+    await expect(inviteField).toHaveValue(inviteSecret);
+    await expect(inviteStatus).toHaveText('Filled in from your invite link.');
+    expect(await page.evaluate(() => sessionStorage.getItem('__invite-test-document-count'))).toBe('1');
+    expect(await page.evaluate(() => Boolean((window as any).__inviteNativeServiceWorkerController?.()))).toBe(true);
+
+    await page.setViewportSize({width: 1280, height: 1200});
+    const automaticSignupScreenshot = testInfo.outputPath('automatic-v1-invite-signup.png');
+    await page.screenshot({path: automaticSignupScreenshot, animations: 'disabled', fullPage: true});
+    await testInfo.attach('Automatic v1 invite sign-up (paired with U1 mockup)', {
+      path: automaticSignupScreenshot,
+      contentType: 'image/png'
+    });
+
+    await expect.poll(() => page.evaluate(() => {
+      const calls = (window as any).__registrationCalls as Array<{method: string, params?: Record<string, unknown>}> | undefined;
+      return calls?.some((call) => call.method === 'help.getAppConfig' && call.params?.registration_mode === 'invite') || false;
+    })).toBe(true);
+
+    await auth.getByRole('button', {name: 'Sign in', exact: true}).click();
+    await expect(signInHeading).toBeVisible();
+    await openInviteSignUp();
+    await expect(inviteStatus).toHaveText('Filled in from your invite link.');
+
+    const restoredSignupScreenshot = testInfo.outputPath('restored-v1-invite-signup.png');
+    await page.screenshot({path: restoredSignupScreenshot, animations: 'disabled', fullPage: true});
+    await testInfo.attach('Sign in → Create account restores the v1 invite sign-up state shown in U1', {
+      path: restoredSignupScreenshot,
+      contentType: 'image/png'
+    });
+
+    const sharedWorkerDocumentId = 'invite-shared-tab-stream-probe';
+    const streamingStateBeforeSecondTab = await page.evaluate(async(doc) => {
+      const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+      return {
+        supportsStreaming: saved.supportsStreaming,
+        url: (window as any).apiManagerProxy.getCacheContext(saved).url
+      };
+    }, streamingDocument(sharedWorkerDocumentId));
+    expect(streamingStateBeforeSecondTab.supportsStreaming).toBe(true);
+    expect(new URL(streamingStateBeforeSecondTab.url, appOrigin + '/').pathname).toMatch(/^\/stream\//);
+
+    const secondControlledTab = await context.newPage();
+    try {
+      await secondControlledTab.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(secondControlledTab.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(true);
+      await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.getOpenTabsCount())).toBeGreaterThan(1);
+
+      const streamingStateAfterSecondTab = await page.evaluate(async(id) => {
+        const saved = await (window as any).rootScope.managers.appDocsManager.getDoc(id);
+        return {
+          supportsStreaming: saved?.supportsStreaming,
+          url: saved && (window as any).apiManagerProxy.getCacheContext(saved).url
+        };
+      }, sharedWorkerDocumentId);
+      expect(streamingStateAfterSecondTab).toEqual(streamingStateBeforeSecondTab);
+    } finally {
+      await secondControlledTab.close();
+    }
+
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    expect(await page.evaluate(() => (window as any).__registrationCalls.some((call: {method: string}) => call.method === 'help.getAppConfig'))).toBe(true);
+    const storedValues = await page.evaluate(async() => {
+      const values: unknown[] = [localStorage, sessionStorage].flatMap((storage) =>
+        Array.from({length: storage.length}, (_, index) => storage.getItem(storage.key(index) || ''))
+      );
+      const databases = await indexedDB.databases();
+      for(const database of databases) {
+        if(!database.name) continue;
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const request = indexedDB.open(database.name!);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        try {
+          const stores = Array.from(db.objectStoreNames);
+          for(const store of stores) {
+            const records = await new Promise<unknown[]>((resolve, reject) => {
+              const request = db.transaction(store, 'readonly').objectStore(store).getAll();
+              request.onsuccess = () => resolve(request.result);
+              request.onerror = () => reject(request.error);
+            });
+            values.push(...records);
+          }
+        } finally {
+          db.close();
+        }
+      }
+      return values.map((value) => typeof value === 'string' ? value : JSON.stringify(value) || '').join('\n');
+    });
+    expect(storedValues).not.toContain(inviteSecret);
+    expect(storedValues).not.toContain(fragment.slice(1));
+    await expect.poll(() => cardResponses.some((response) => response.fromServiceWorker)).toBe(true);
+
+    const recoveryInvitePage = await context.newPage();
+    const recoveryInviteCdpSession = await context.newCDPSession(recoveryInvitePage);
+    try {
+      await recoveryInviteCdpSession.send('Network.enable');
+      await recoveryInviteCdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await recoveryInvitePage.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(recoveryInvitePage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await recoveryInvitePage.waitForFunction(() => {
+        const registration = (window as any).apiManagerProxy?.serviceWorkerRegistration as ServiceWorkerRegistration | undefined;
+        return !!registration?.active && !navigator.serviceWorker.controller;
+      }, undefined, {timeout: 10_000});
+
+      const recoveryInviteReload = observeDocumentReload(recoveryInvitePage, 10_000);
+      await recoveryInvitePage.evaluate((inviteFragment) => {
+        history.pushState(history.state, '', `${location.pathname}${location.search}${inviteFragment}`);
+      }, fragment);
+      await expect(recoveryInvitePage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]'))
+        .toHaveValue(inviteSecret, {timeout: 10_000});
+      expect(await recoveryInvitePage.evaluate(() => (window as any).__teagramPrivateUsernameInvitePending)).toBeFalsy();
+      expect(await recoveryInviteReload).toBeUndefined();
+    } finally {
+      await recoveryInviteCdpSession.detach();
+      await recoveryInvitePage.close();
+    }
+    const uncontrolledPage = await context.newPage();
+    const cdpSession = await context.newCDPSession(uncontrolledPage);
+    const uncontrolledStreamingRequests: string[] = [];
+    uncontrolledPage.on('request', (request) => {
+      const url = new URL(request.url());
+      if(url.origin === appOrigin && /^\/(?:stream|hls|hls_stream)\//.test(url.pathname)) {
+        uncontrolledStreamingRequests.push(url.pathname);
+      }
+    });
+    try {
+      await cdpSession.send('Network.enable');
+      await cdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await uncontrolledPage.goto(`${appOrigin}/?__invite-test-real-controller=1${fragment}`, {waitUntil: 'domcontentloaded'});
+
+      const workerState = await readWorkerState(uncontrolledPage);
+      expect(workerState).toEqual({controlled: false, activeServerId: 'default'});
+      await uncontrolledPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
+      await expect.poll(() => uncontrolledPage.evaluate(() => Boolean((window as any).apiManagerProxy.serviceWorkerRegistration))).toBe(true);
+      expect(await uncontrolledPage.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(false);
+
+      const reloadReason = observeDocumentReload(uncontrolledPage, 10_000);
+      expect(await reloadReason).toBeUndefined();
+      await expect(uncontrolledPage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
+
+      const fixtureVideo = await uncontrolledPage.evaluate(async() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 16;
+        const context = canvas.getContext('2d')!;
+        const stream = canvas.captureStream(10);
+        const recorder = new MediaRecorder(stream, {mimeType: 'video/webm;codecs=vp8'});
+        const chunks: Blob[] = [];
+        const recording = new Promise<Blob>((resolve, reject) => {
+          recorder.addEventListener('dataavailable', (event) => {
+            if(event.data.size) chunks.push(event.data);
+          });
+          recorder.addEventListener('error', (event) => reject(event.error));
+          recorder.addEventListener('stop', () => resolve(new Blob(chunks, {type: recorder.mimeType})), {once: true});
+        });
+        const drawFrame = () => {
+          context.fillStyle = context.fillStyle === 'red' ? 'blue' : 'red';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          if(recorder.state === 'recording') requestAnimationFrame(drawFrame);
+        };
+        recorder.start();
+        drawFrame();
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        recorder.stop();
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = await recording;
+        return Array.from(new Uint8Array(await blob.arrayBuffer()));
+      });
+      const forcedDownloadVideo = await uncontrolledPage.evaluate(async({doc, mediaBytes}) => {
+        doc.mime_type = 'video/webm';
+        doc.size = mediaBytes.length;
+        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+        saved.supportsStreaming = true;
+        const proxy = (window as any).apiManagerProxy;
+        const fileCacheName = (await caches.keys()).find((name) => name.endsWith('cachedFiles')) || 'cachedFiles';
+        const fileCache = await caches.open(fileCacheName);
+        const cacheKey = `/document_${doc.id}`;
+        await fileCache.put(cacheKey, new Response(new Uint8Array(mediaBytes), {
+          headers: {'content-type': doc.mime_type}
+        }));
+        const seededBytes = await (await fileCache.match(cacheKey))?.arrayBuffer();
+        if(!seededBytes || seededBytes.byteLength !== mediaBytes.length) {
+          throw new Error(`ApiFileManager cache seed mismatch: ${seededBytes?.byteLength} != ${mediaBytes.length}`);
+        }
+
+        const cachedFile = await Promise.race([
+          (window as any).rootScope.managers.apiFileManager.downloadMedia({media: saved, onlyCache: true}),
+          new Promise<Blob>((_, reject) => window.setTimeout(() => reject(new Error('ApiFileManager onlyCache probe did not settle')), 10_000))
+        ]);
+        if(cachedFile.size !== mediaBytes.length) throw new Error(`ApiFileManager cache size mismatch: ${cachedFile.size}`);
+
+        const originalInvoke = proxy.invoke.bind(proxy);
+        const downloadRequests: Array<{forceDownload?: boolean, mediaId?: string}> = [];
+        proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+          if(type === 'manager' && payload?.name === 'apiFileManager' && payload.method === 'downloadMediaURL') {
+            const options = payload.args?.[0];
+            downloadRequests.push({forceDownload: options?.forceDownload, mediaId: options?.media?.id});
+          }
+          return originalInvoke(type, payload, ...args);
+        };
+        (window as any).appDownloadManager.construct((window as any).rootScope.managers);
+        const url = await Promise.race([
+          (window as any).appDownloadManager.downloadMediaURL({media: saved}),
+          new Promise<string>((_, reject) => window.setTimeout(() => reject(new Error(
+            `download did not settle: ${JSON.stringify({downloadRequests, cacheKey, seededBytes: seededBytes.byteLength})}`
+          )), 10_000))
+        ]);
+        const video = document.createElement('video');
+        video.muted = true;
+        video.preload = 'auto';
+        const loaded = new Promise<void>((resolve, reject) => {
+          video.addEventListener('loadeddata', () => resolve(), {once: true});
+          video.addEventListener('error', () => reject(new Error(`fixture video failed to decode: ${video.error?.code}`)), {once: true});
+          window.setTimeout(() => reject(new Error('fixture video did not load')), 10_000);
+        });
+        video.src = url;
+        document.body.append(video);
+        video.load();
+        await loaded;
+        await video.play();
+        await new Promise<void>((resolve) => {
+          if(video.currentTime > 0 || video.ended) return resolve();
+          video.addEventListener('timeupdate', () => resolve(), {once: true});
+          window.setTimeout(resolve, 3_000);
+        });
+        return {
+          supportsStreaming: saved.supportsStreaming,
+          streamingAvailable: proxy.isDocumentStreamingAvailable(saved),
+          url,
+          currentSrc: video.currentSrc,
+          duration: video.duration,
+          currentTime: video.currentTime,
+          paused: video.paused,
+          downloadRequests
+        };
+      }, {doc: streamingDocument(sharedWorkerDocumentId), mediaBytes: fixtureVideo});
+      expect(forcedDownloadVideo.supportsStreaming).toBe(true);
+      expect(forcedDownloadVideo.streamingAvailable).toBe(false);
+      expect(forcedDownloadVideo.url).toMatch(/^blob:/);
+      expect(forcedDownloadVideo.currentSrc).toBe(forcedDownloadVideo.url);
+      expect(forcedDownloadVideo.duration).toBeGreaterThan(0);
+      expect(forcedDownloadVideo.currentTime).toBeGreaterThan(0);
+      expect(forcedDownloadVideo.paused).toBe(false);
+      expect(forcedDownloadVideo.downloadRequests).toEqual([{
+        forceDownload: true,
+        mediaId: sharedWorkerDocumentId
+      }]);
+      expect(uncontrolledStreamingRequests).toEqual([]);
+    } finally {
+      await cdpSession.detach();
+      await uncontrolledPage.close();
+    }
+
+    const hardReloadPage = await context.newPage();
+    const hardReloadCdpSession = await context.newCDPSession(hardReloadPage);
+    try {
+      await hardReloadPage.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await expect(hardReloadPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect.poll(() => hardReloadPage.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+      await hardReloadCdpSession.send('Network.enable');
+      await hardReloadCdpSession.send('Network.setBypassServiceWorker', {bypass: true});
+      await hardReloadPage.reload({waitUntil: 'domcontentloaded'});
+
+      const noControllerState = await readWorkerState(hardReloadPage);
+      expect(noControllerState).toEqual({controlled: false, activeServerId: 'default'});
+
+      const recoveryReload = observeDocumentReload(hardReloadPage, 10_000);
+
+      await hardReloadPage.waitForFunction(() => !!(window as any).rootScope?.managers?.appDocsManager, undefined, {timeout: 10_000});
+      const videoDetails = await hardReloadPage.evaluate(async(doc) => {
+        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+        return {
+          supportsStreaming: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
+          url: (window as any).apiManagerProxy.getCacheContext(saved).url ||
+            `${(window as any).apiManagerProxy.isDocumentStreamingAvailable(saved) ? 'stream' : 'document'}/__invite-hard-reload-stream-probe`
+        };
+      }, streamingDocument('invite-hard-reload-stream-probe'));
+      const expectedVideoPath = new URL(videoDetails.url, appOrigin + '/').pathname;
+      const videoRequest = hardReloadPage.waitForRequest((request) => new URL(request.url()).pathname === expectedVideoPath, {timeout: 4_000});
+      await hardReloadPage.evaluate((url) => {
+        const video = document.createElement('video');
+        video.muted = true;
+        video.src = url;
+        document.body.append(video);
+        video.load();
+      }, videoDetails.url);
+      const requestedVideo = await videoRequest;
+      expect(new URL(requestedVideo.url()).pathname).not.toMatch(/^\/stream\//);
+      expect(videoDetails.supportsStreaming).toBe(false);
+      expect(await recoveryReload).toBe('service-worker recovery');
+    } finally {
+      await hardReloadCdpSession.detach();
+      await hardReloadPage.close();
+    }
   } finally {
     await context.close();
     await edgeProxy.close();

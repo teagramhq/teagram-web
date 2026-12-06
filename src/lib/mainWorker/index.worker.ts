@@ -213,8 +213,8 @@ port.addMultipleEventsListeners({
     port.invokeExceptSource('event', payload, source);
   },
 
-  serviceWorkerOnline: (online) => {
-    appManagersManager.isServiceWorkerOnline = online;
+  serviceWorkerOnline: (online, source) => {
+    appManagersManager.setTabServiceWorkerOnline(source, online);
   },
 
   serviceWorkerPort: (payload, source, event) => {
@@ -595,6 +595,7 @@ const onTabConnect = (source: MessageEventSource) => {
 const onTabDisconnect = (source: MessageEventSource) => {
   objectUrlRegistry.releaseSource(source);
   appTabsManager.deleteTab(source);
+  appManagersManager.removeServiceWorkerTab(source);
   autoLockControls.removeTab(source);
 };
 

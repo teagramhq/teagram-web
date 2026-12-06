@@ -360,6 +360,63 @@ describe('AppNavigationController v1 fragment navigation', () => {
     }
   });
 
+  it('restores Navigation API handling when guarded navigation is cancelled', async() => {
+    const previousUrl = location.href;
+    const previousState = history.state;
+    const originalController = appNavigationController as any;
+    window.removeEventListener('hashchange', originalController.onHashChangeEvent);
+    const navigationApi = {
+      currentEntry: {index: 1},
+      navigate: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn()
+    };
+    vi.stubGlobal('navigation', navigationApi);
+    vi.resetModules();
+    const {default: controller} = await import('@components/appNavigationController');
+    const navigationController = controller as any;
+    const onHashChange = vi.fn();
+    navigationController.onHashChange = onHashChange;
+    const onNavigate = navigationController.onNavigate;
+    const overrideHash = vi.spyOn(controller, 'overrideHash').mockImplementation(() => {});
+    navigationApi.addEventListener.mockClear();
+    navigationApi.removeEventListener.mockClear();
+    vi.useFakeTimers();
+    let invitePending = false;
+
+    try {
+      navigationController.navigateToUrl('/recovery', () => !invitePending);
+      invitePending = true;
+
+      expect(navigationApi.removeEventListener).toHaveBeenCalledExactlyOnceWith('navigate', onNavigate);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(navigationApi.addEventListener).toHaveBeenCalledExactlyOnceWith('navigate', onNavigate);
+
+      const event = {
+        destination: {
+          index: 1,
+          url: `${location.origin}/#@later`,
+          sameDocument: true,
+          getState: () => 'another-controller'
+        },
+        navigationType: 'push',
+        intercept: vi.fn()
+      } as unknown as NavigationEvent;
+      navigationApi.addEventListener.mock.calls[0][1](event);
+
+      expect(overrideHash).toHaveBeenCalledExactlyOnceWith('#@later');
+      expect(onHashChange).toHaveBeenCalledExactlyOnceWith('#@later');
+      expect(location.href).toBe(previousUrl);
+    } finally {
+      vi.useRealTimers();
+      window.removeEventListener('hashchange', navigationController.onHashChangeEvent);
+      navigationApi.removeEventListener('navigate', onNavigate);
+      history.replaceState(previousState, '', previousUrl);
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it('pops only one navigation item for a normal fragment traversal', async() => {
     const previousUrl = location.href;
     const previousState = history.state;

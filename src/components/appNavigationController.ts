@@ -66,22 +66,12 @@ export class AppNavigationController {
     history.scrollRestoration = 'manual';
     window.addEventListener('hashchange', this.onHashChangeEvent);
 
-    if(USE_NAVIGATION_API) {
+    if(!USE_NAVIGATION_API) {
       // * push init state
-      // if(USE_NAVIGATION_API) {
-      //   this.debug && this.log('push');
-      //   history.pushState(this.id, '', new URL(location.href));
-      // }
-
-      navigation.addEventListener('navigate', this.onNavigate);
-    } else {
-      window.addEventListener('popstate', this.onPopState);
-
-      // * push init state
-      if(!USE_NAVIGATION_API/*  || true */) {
-        this.pushState();
-      }
+      this.pushState();
     }
+
+    this.addNavigationListener();
 
     // Follow the active app window so Esc / back-navigation keys keep working when the client is
     // popped into a Document PiP window (its key events fire on the PiP window, not the tab's).
@@ -90,6 +80,22 @@ export class AppNavigationController {
     if(IS_MOBILE_SAFARI) {
       const options = {passive: true};
       window.addEventListener('touchstart', this.onTouchStart, options);
+    }
+  }
+
+  private addNavigationListener() {
+    if(USE_NAVIGATION_API) {
+      navigation.addEventListener('navigate', this.onNavigate);
+    } else {
+      window.addEventListener('popstate', this.onPopState);
+    }
+  }
+
+  private removeNavigationListener() {
+    if(USE_NAVIGATION_API) {
+      navigation.removeEventListener('navigate', this.onNavigate);
+    } else {
+      window.removeEventListener('popstate', this.onPopState);
     }
   }
 
@@ -597,15 +603,15 @@ export class AppNavigationController {
     window.focus();
   }
 
-  public navigateToUrl(url: string) {
-    if(USE_NAVIGATION_API) {
-      navigation.removeEventListener('navigate', this.onNavigate);
-    } else {
-      window.removeEventListener('popstate', this.onPopState);
-    }
+  public navigateToUrl(url: string, shouldNavigate: () => boolean = () => true) {
+    this.removeNavigationListener();
 
     setTimeout(() => {
-      location.href = url;
+      if(shouldNavigate()) {
+        location.href = url;
+      } else {
+        this.addNavigationListener();
+      }
     }, 100);
   }
 }

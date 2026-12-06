@@ -497,7 +497,7 @@ export class AppMediaPlaybackController extends EventListenerBase<{
       // media.autoplay = true;
       // console.log('will set media url:', media, doc, doc.type, doc.url);
 
-      if(doc.supportsStreaming || (apiManagerProxy.getCacheContext(doc)).url) {
+      if(apiManagerProxy.isDocumentStreamingAvailable(doc) || (apiManagerProxy.getCacheContext(doc)).url) {
         this.onMediaDocumentLoad(media);
       } else {
         let set = this.waitingDocumentsForLoad[doc.id];
@@ -528,7 +528,7 @@ export class AppMediaPlaybackController extends EventListenerBase<{
     if(this.mediaDetails.get(media) !== details) {
       return;
     }
-    if(doc.type === 'audio' && doc.supportsStreaming && SHOULD_USE_SAFARI_FIX) {
+    if(doc.type === 'audio' && apiManagerProxy.isDocumentStreamingAvailable(doc) && SHOULD_USE_SAFARI_FIX) {
       this.handleSafariStreamable(media);
     }
 

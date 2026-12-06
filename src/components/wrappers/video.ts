@@ -95,7 +95,7 @@ export default async function wrapVideo({doc, altDoc, container, message, boxWid
   onGlobalMedia?: (media: HTMLMediaElement) => void,
   onLoad?: () => void
 }) {
-  const supportsStreaming = doc.supportsStreaming && !ignoreStreaming;
+  const supportsStreaming = apiManagerProxy.isDocumentStreamingAvailable(doc) && !ignoreStreaming;
   if(!supportsStreaming && altDoc && !onlyPreview && !IS_H265_SUPPORTED) {
     doc = altDoc;
     altDoc = undefined;
