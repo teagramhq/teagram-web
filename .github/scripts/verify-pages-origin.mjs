@@ -2,7 +2,6 @@ import http from 'node:http';
 import https from 'node:https';
 import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 import {RETIRED_VERSION_URLS} from './pages-paths.mjs';
 
@@ -89,10 +88,14 @@ export function requestBytes({
         bytes: Buffer.concat(chunks),
         contentType: response.headers['content-type'] || ''
       }));
-      response.on('aborted', () => finish(rejectResponse, Object.assign(
+      const rejectIncompleteResponse = () => finish(rejectResponse, Object.assign(
         new Error('response ended before the message completed'), {code: 'ECONNRESET'}
-      )));
+      ));
+      response.on('aborted', rejectIncompleteResponse);
       response.on('error', (error) => finish(rejectResponse, error));
+      response.on('close', () => {
+        if(!response.complete) rejectIncompleteResponse();
+      });
     });
     const timeoutError = Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'});
     deadlineTimer = setTimeout(() => {
@@ -364,10 +367,11 @@ async function main() {
   console.log(origin === 'pages' ? 'rollout=verified sha=' + sourceCommit : 'pages=verified sha=' + sourceCommit);
 }
 
-const invokedScript = process.argv[1] && resolve(process.argv[1]);
-if(invokedScript === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
+if(import.meta.main) {
+  process.exitCode = 1;
+  main().then(() => {
+    process.exitCode = 0;
+  }).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
   });
 }
