@@ -4,10 +4,10 @@ import {build} from 'esbuild';
 
 const root = resolve(__dirname, '../..');
 
-test('Tiptap and ProseMirror stay out of the chat-list startup bundle', async() => {
+test('editor and sticker-only folder-icon modules stay out of the chat-list startup bundle', async() => {
   const result = await build({
     absWorkingDir: root,
-    entryPoints: ['src/lib/appDialogsManager.ts'],
+    entryPoints: ['src/lib/appDialogsManager.ts', 'src/lib/appImManager.ts'],
     bundle: true,
     write: false,
     metafile: true,
@@ -37,4 +37,7 @@ test('Tiptap and ProseMirror stay out of the chat-list startup bundle', async() 
   )).sort();
 
   expect(editorImports).toEqual([]);
+
+  const startupInputs = Object.keys(result.metafile.inputs).map((file) => relative(root, resolve(root, file)));
+  expect(startupInputs).not.toContain('src/components/emojiDocumentIcon.tsx');
 });

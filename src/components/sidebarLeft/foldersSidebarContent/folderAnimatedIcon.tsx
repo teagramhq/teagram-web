@@ -1,7 +1,8 @@
-import EmojiDocumentIcon from '@components/emojiDocumentIcon';
 import type {AppManagers} from '@lib/managers';
 import wrapSingleEmoji from '@lib/richTextProcessor/wrapSingleEmoji';
-import {Match, onMount, Switch} from 'solid-js';
+import {lazy, Match, onMount, Suspense, Switch} from 'solid-js';
+
+const EmojiDocumentIcon = lazy(() => import('@components/emojiDocumentIcon'));
 
 
 export default function FolderAnimatedIcon(props: {
@@ -26,15 +27,17 @@ export default function FolderAnimatedIcon(props: {
     >
       <Match when={props.docId} keyed>
         {(docId) => (
-          <EmojiDocumentIcon
-            managers={props.managers}
-            docId={docId}
-            color={props.color}
-            size={props.size}
-            class={props.class}
-            dontAnimate={props.dontAnimate}
-            onFail={props.onFail}
-          />
+          <Suspense fallback={<div class={props.class}></div>}>
+            <EmojiDocumentIcon
+              managers={props.managers}
+              docId={docId}
+              color={props.color}
+              size={props.size}
+              class={props.class}
+              dontAnimate={props.dontAnimate}
+              onFail={props.onFail}
+            />
+          </Suspense>
         )}
       </Match>
       <Match when={props.emoji} keyed>
