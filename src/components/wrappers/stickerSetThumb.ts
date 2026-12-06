@@ -38,7 +38,7 @@ export default async function wrapStickerSetThumb({set, lazyLoadQueue, container
         const isLottie = downloadOptions.mimeType === 'application/x-tgsticker';
         if(isLottie) {
           return promise.then((blob) => {
-            lottieLoader.loadAnimationWorker({
+            return lottieLoader.loadAnimationWorker({
               container,
               loop: true,
               autoplay,
@@ -109,13 +109,13 @@ export default async function wrapStickerSetThumb({set, lazyLoadQueue, container
   }
 
   const doc = await getDocPromise;
-  if(!doc) {
+  if(!doc || !middleware()) {
     return;
   }
 
   const attribute = doc.attributes.find((a) => a._ === 'documentAttributeCustomEmoji') as DocumentAttribute.documentAttributeCustomEmoji
   // as thumb will be used first sticker
-  wrapSticker({
+  const {render} = await wrapSticker({
     doc,
     div: container,
     group: group,
@@ -126,4 +126,14 @@ export default async function wrapStickerSetThumb({set, lazyLoadQueue, container
     middleware,
     textColor: attribute?.pFlags?.text_color ? textColor || EMOJI_TEXT_COLOR : undefined
   }); // kostil
+
+  try {
+    await render;
+  } catch(error) {
+    // Cached static thumbnails load outside the lazy queue, so consume cancellation
+    // from the category they belong to while preserving failures from a live category.
+    if((error as ApiError)?.type !== 'MIDDLEWARE' || middleware()) {
+      throw error;
+    }
+  }
 }
