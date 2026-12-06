@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: web-failover-test
+resources:
+  - ../../failover
+patches:
+  - path: monitor-patch.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: web-failover-monitor
+  - target:
+      version: v1
+      kind: Namespace
+      name: web-failover
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: web-failover-test
+      - op: replace
+        path: /metadata/labels/app.kubernetes.io~1name
+        value: web-failover-test
+images:
+  - name: ghcr.io/teagramhq/teagram-web
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
