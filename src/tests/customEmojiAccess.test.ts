@@ -276,18 +276,14 @@ describe('custom emoji access without Premium', () => {
     const renderPromise = new Promise<void>((_resolve, reject) => {
       rejectRender = reject;
     });
-    const renderOutcome = renderPromise.then(
-      (): undefined => undefined,
-      (error: unknown): unknown => error
-    );
     const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
 
     const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    expect(handledRender).toBeInstanceOf(Promise);
     middlewareHelper.clean();
     const cancellation = {type: 'MIDDLEWARE'};
     rejectRender(cancellation);
 
-    expect(await renderOutcome).toBe(cancellation);
     await expect(handledRender).resolves.toBeUndefined();
   });
 
@@ -297,17 +293,13 @@ describe('custom emoji access without Premium', () => {
     const renderPromise = new Promise<void>((_resolve, reject) => {
       rejectRender = reject;
     });
-    const renderOutcome = renderPromise.then(
-      (): undefined => undefined,
-      (error: unknown): unknown => error
-    );
     const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
 
     const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    expect(handledRender).toBeInstanceOf(Promise);
     const failure = {type: 'MIDDLEWARE'};
     rejectRender(failure);
 
-    expect(await renderOutcome).toBe(failure);
     await expect(handledRender).rejects.toBe(failure);
   });
 
@@ -317,18 +309,14 @@ describe('custom emoji access without Premium', () => {
     const renderPromise = new Promise<void>((_resolve, reject) => {
       rejectRender = reject;
     });
-    const renderOutcome = renderPromise.then(
-      (): undefined => undefined,
-      (error: unknown): unknown => error
-    );
     const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
 
     const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    expect(handledRender).toBeInstanceOf(Promise);
     middlewareHelper.clean();
     const failure = new Error('emoji render failed');
     rejectRender(failure);
 
-    expect(await renderOutcome).toBe(failure);
     await expect(handledRender).rejects.toBe(failure);
   });
 
