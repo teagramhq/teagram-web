@@ -712,8 +712,8 @@ jobs:
           IMAGE_REF: ghcr.io/teagramhq/teagram-web:ci
         run: |
           set -euo pipefail
-          # Direct image import can close the Docker socket in GitHub Actions.
-          "$(go env GOPATH)/bin/k3d" image import "$IMAGE_REF" --cluster "$K3D_CLUSTER" --mode tools
+          # The direct mode can close the Docker socket in GitHub Actions.
+          "$(go env GOPATH)/bin/k3d" image import "$IMAGE_REF" --cluster "$K3D_CLUSTER" --mode tools-node
           kubectl create namespace teagram
           kubectl create serviceaccount teagram-web-deployer --namespace teagram
           kubectl apply --filename deploy/k8s/failover/access.yaml
