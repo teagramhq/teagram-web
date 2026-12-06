@@ -20,8 +20,8 @@
     "issue": "MAIN-4861"
   },
   {
-    "bytes": 1373,
-    "reason": "Performance CI at 7c7f27e measured 1,373 B chat-list growth over base 589d6c0; within the 4,000 B policy cap",
+    "bytes": 1661,
+    "reason": "Performance CI at 87359d5 measured 1,661 B chat-list growth over base 589d6c0; within the 4,000 B policy cap",
     "issue": "MAIN-4890"
   }
 ]
