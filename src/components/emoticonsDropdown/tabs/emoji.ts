@@ -365,6 +365,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
 
     const renderer = category.elements.renderer;
     const newChildren: HTMLElement[] = [];
+    let renderPromise: Promise<unknown> | undefined;
     if(renderer) {
       newChildren.push(renderer);
       const customEmojis: Parameters<CustomEmojiRendererElement['add']>[0]['addCustomEmojis'] = new Map();
@@ -388,7 +389,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
           return element;
         }));
 
-        renderer.add({
+        renderPromise = this.addToRenderer(renderer, {
           addCustomEmojis: customEmojis
         });
       } else {
@@ -418,7 +419,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
         customEmojis.set(customEmojiElement.docId, new Set([customEmojiElement]));
       });
 
-      /* const promise =  */renderer.add({
+      renderPromise = this.addToRenderer(renderer, {
         addCustomEmojis: customEmojis,
         onlyThumb: true
       });
@@ -437,6 +438,8 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
       // });
     }
 
+    return renderPromise;
+
     // if(!visible) {
     //   const customEmojis: Parameters<CustomEmojiRendererElement['add']>[0] = {};
     //   category.items.forEach((item) => {
@@ -452,6 +455,16 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
 
     //   renderer.add(customEmojis, EmoticonsDropdown.lazyLoadQueue);
     // }
+  }
+
+  private addToRenderer(renderer: CustomEmojiRendererElement, options: Parameters<CustomEmojiRendererElement['add']>[0]) {
+    const middleware = renderer.middlewareHelper.get();
+    return renderer.add(options)?.catch((error) => {
+      // Only a cancellation from this renderer's cleaned middleware belongs to teardown.
+      if((error as ApiError)?.type !== 'MIDDLEWARE' || middleware()) {
+        throw error;
+      }
+    });
   }
 
   private onCategoryVisibility = ({target, visible}: Pick<OnVisibilityChangeItem, 'target' | 'visible'>) => {
@@ -1020,8 +1033,14 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
     category.setCategoryItemsHeight(set.count);
     container.classList.remove('hide');
 
+    // getStickerSet isn't cancelled with the tab, so don't render into a disposed category.
+    const middleware = category.middlewareHelper.get();
     const promise = this.managers.appStickersManager.getStickerSet(getStickerSetInputById(set));
     promise.then(({documents}) => {
+      if(!middleware()) {
+        return;
+      }
+
       if(isGroupSet) {
         // must be marked free before the items render, or they'd come out locked
         documents.forEach((document) => this.freeCustomEmoji.add(document.id));
