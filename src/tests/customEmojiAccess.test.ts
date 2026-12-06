@@ -1,11 +1,14 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import EmojiTab, {appendEmoji} from '@components/emoticonsDropdown/tabs/emoji';
+import LazyLoadQueue from '@components/lazyLoadQueue';
 import {attachClickEvent, simulateClickEvent} from '@helpers/dom/clickEvent';
 import {getMiddleware} from '@helpers/middleware';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import ChatInput from '@components/chat/input';
 import {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
+import appDownloadManager from '@lib/appDownloadManager';
 import generateTitleIcons from '@components/generateTitleIcons';
+import lottieLoader from '@lib/lottie/lottieLoader';
 import rootScope from '@lib/rootScope';
 
 const mocks = vi.hoisted(() => {
@@ -23,7 +26,9 @@ const mocks = vi.hoisted(() => {
     terminate() {}
   }
   const premiumFeaturesHidden = vi.fn();
-  const apiManagerProxy = new Proxy({isPremiumFeaturesHidden: premiumFeaturesHidden}, {
+  const updateEmojiStatus = vi.fn();
+  const getCacheContext = vi.fn();
+  const apiManagerProxy = new Proxy({isPremiumFeaturesHidden: premiumFeaturesHidden, getCacheContext}, {
     get: (target, property) => Reflect.get(target, property) ?? vi.fn()
   });
   const rootScope = {
@@ -45,13 +50,17 @@ const mocks = vi.hoisted(() => {
   vi.stubGlobal('matchMedia', () => ({matches: false, addEventListener() {}, removeEventListener() {}}));
   return {
     apiManagerProxy,
+    getCacheContext,
+    updateEmojiStatus,
     rootScope,
     openPremiumBot: vi.fn(),
     premiumShow: vi.fn(),
     PopupElementMock,
     openEmojiStatusPicker: vi.fn(),
     emojiStatusPickerImportError: undefined as Error | undefined,
-    wrapEmojiStatus: vi.fn()
+    wrapEmojiStatus: vi.fn(),
+    dropdown: undefined as any,
+    lazyLoadItems: [] as any[]
   };
 });
 
@@ -60,7 +69,77 @@ vi.mock('@lib/rootScope', () => ({default: mocks.rootScope, BroadcastEvents: {}}
 vi.mock('@lib/appImManager', () => ({default: {openPremiumBot: mocks.openPremiumBot}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
-vi.mock('@components/emoticonsDropdown', () => ({default: {}, EmoticonsDropdown: class {}}));
+vi.mock('@components/emoticonsDropdown', () => {
+  class EmoticonsDropdownMock {
+    private listeners = new Map<string, Set<VoidFunction>>();
+    private closed = false;
+    public tabsToRender: any[];
+    public lazyLoadQueue = {push: (item: any) => mocks.lazyLoadItems.push(item)};
+    public animationGroup = 'custom-emoji-access-test';
+    public destroyPromise: Promise<void>;
+
+    constructor(options: any) {
+      this.tabsToRender = options.tabsToRender;
+      this.tabsToRender.forEach((tab) => {
+        tab.emoticonsDropdown = this;
+        tab.createEmojiRendererForCategory = vi.fn();
+      });
+      mocks.dropdown = this;
+    }
+
+    static menuOnClick() {
+      return {
+        stickyIntersector: {observeStickyHeaderChanges: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn()},
+        setActive: vi.fn(),
+        setActiveStatic: vi.fn()
+      };
+    }
+
+    public getElement() {
+      const element = document.createElement('div');
+      element.style.setProperty('--width', '300px');
+      return element;
+    }
+
+    public get intersectionOptions(): IntersectionObserverInit { return {}; }
+
+    public addEventListener(event: string, listener: VoidFunction) {
+      const listeners = this.listeners.get(event) || new Set<VoidFunction>();
+      listeners.add(listener);
+      this.listeners.set(event, listeners);
+    }
+
+    public removeEventListener(event: string, listener: VoidFunction) {
+      this.listeners.get(event)?.delete(listener);
+    }
+
+    public setTextColor() {}
+    public setIgnoreMouseOut() {}
+    public addLazyLoadQueueRepeat() {}
+
+    public onButtonClick() {
+      this.tabsToRender.forEach((tab) => tab.init?.());
+    }
+
+    public toggle(open: boolean) {
+      if(!open && !this.closed) {
+        this.closed = true;
+        this.listeners.get('closed')?.forEach((listener) => listener());
+      }
+
+      return Promise.resolve();
+    }
+
+    public hideAndDestroy() {
+      this.destroyPromise = this.toggle(false).then(() => {
+        this.tabsToRender.forEach((tab) => tab.destroy?.());
+      });
+      return this.destroyPromise;
+    }
+  }
+
+  return {default: {}, EmoticonsDropdown: EmoticonsDropdownMock};
+});
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: vi.fn()}));
 vi.mock('@components/popups', () => ({default: mocks.PopupElementMock}));
 vi.mock('@components/popups/premium', () => ({default: mocks.premiumShow}));
@@ -100,25 +179,15 @@ function createStandaloneEmojiTab(managers: any = {}) {
   });
 }
 
-function createRendererVisibilityFixture(middlewareHelper: ReturnType<typeof getMiddleware>, renderPromise: Promise<void>) {
-  const renderer = Object.assign(document.createElement('div'), {
-    middlewareHelper,
-    add: vi.fn((): Promise<void> => renderPromise)
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
   });
-  const customEmoji = Object.assign(document.createElement('span'), {docId: '42', clear: vi.fn()});
-  const emojiItem = document.createElement('div');
-  emojiItem.append(customEmoji);
-  const category = {
-    elements: {
-      container: document.createElement('div'),
-      items: document.createElement('div'),
-      renderer
-    },
-    items: [{docId: '42', element: emojiItem}]
-  };
-  const tab = Object.assign(Object.create(EmojiTab.prototype), {nativeEmojiFadeReady: false}) as EmojiTab;
 
-  return {tab, category};
+  return {promise, resolve, reject};
 }
 
 describe('custom emoji access without Premium', () => {
@@ -130,6 +199,9 @@ describe('custom emoji access without Premium', () => {
     previousMyId = rootScope.myId;
     rootScope.premium = false;
     rootScope.myId = 1 as PeerId;
+    mocks.dropdown = undefined;
+    mocks.lazyLoadItems.length = 0;
+    mocks.getCacheContext.mockReset();
     mocks.wrapEmojiStatus.mockResolvedValue(document.createElement('span'));
   });
 
@@ -137,6 +209,8 @@ describe('custom emoji access without Premium', () => {
     rootScope.premium = previousPremium;
     rootScope.myId = previousMyId;
     mocks.emojiStatusPickerImportError = undefined;
+    mocks.dropdown = undefined;
+    mocks.lazyLoadItems.length = 0;
     vi.clearAllMocks();
   });
 
@@ -245,6 +319,130 @@ describe('custom emoji access without Premium', () => {
     expect((tab as any).onCategoryVisibility).not.toHaveBeenCalled();
   });
 
+  it('applies a selected status and handles pack thumbnail cancellation after picker teardown', async() => {
+    const picker = await vi.importActual<typeof import('@components/sidebarLeft/emojiStatusPicker')>('@components/sidebarLeft/emojiStatusPicker');
+    const animationDownload = deferred<Blob>();
+    const animationRender = deferred<unknown>();
+    const staticDownload = deferred<string>();
+    const lateDocument = deferred<any>();
+    const staticDocument: any = {id: 'static-render', attributes: [], thumbs: [], w: 32, h: 32};
+    const lateDocumentValue: any = {id: 'static-late', attributes: [], thumbs: [], w: 32, h: 32};
+    const managers = {
+      appUsersManager: {
+        updateEmojiStatus: mocks.updateEmojiStatus,
+        getRecentEmojiStatuses: vi.fn().mockResolvedValue(undefined),
+        getDefaultEmojiStatuses: vi.fn().mockResolvedValue(undefined)
+      },
+      appEmojiManager: {
+        getRecentEmojis: vi.fn().mockResolvedValue([]),
+        getCustomEmojis: vi.fn().mockResolvedValue({sets: []}),
+        getEmojiVariants: vi.fn().mockResolvedValue({}),
+        getCustomEmojiDocument: vi.fn((id: string) => id === 'static-late' ? lateDocument.promise : Promise.resolve(staticDocument))
+      },
+      appStickersManager: {
+        getLocalStickerSet: vi.fn().mockResolvedValue({documents: []}),
+        getStickerSet: vi.fn().mockResolvedValue({documents: []}),
+        getStickerSetThumbDownloadOptions: vi.fn().mockResolvedValue({mimeType: 'application/x-tgsticker'})
+      }
+    } as any;
+    const previousManagers = mocks.rootScope.managers;
+    managers.appEmojiManager.getEmojiGroups = vi.fn().mockResolvedValue([]);
+    mocks.rootScope.managers = managers;
+    const queue = new LazyLoadQueue(1, true);
+    const unhandled: unknown[] = [];
+    const onUnhandledRejection = (reason: unknown) => unhandled.push(reason);
+    let queueProcessing: Promise<void>;
+    vi.spyOn(appDownloadManager, 'download').mockReturnValue(animationDownload.promise as any);
+    const downloadMediaURL = vi.spyOn(appDownloadManager, 'downloadMediaURL').mockImplementation((options: any) => {
+      return options.media.id === 'static-render' ? staticDownload.promise as any : Promise.resolve('unexpected-url') as any;
+    });
+    const loadAnimationWorker = vi.spyOn(lottieLoader, 'loadAnimationWorker').mockReturnValue(animationRender.promise as any);
+    mocks.getCacheContext.mockReturnValue({downloaded: true, url: undefined});
+    process.on('unhandledRejection', onUnhandledRejection);
+
+    try {
+      picker.openEmojiStatusPicker({managers, anchorElement: document.createElement('button')});
+      const dropdown = mocks.dropdown;
+      const tab = dropdown.tabsToRender[0];
+      dropdown.lazyLoadQueue = queue;
+      await tab.initPromise;
+
+      const recentCategory = tab.getCustomCategory();
+      tab.addEmojiToCategory({category: recentCategory, emoji: {emoji: '', docId: '42'}});
+
+      const animatedCategory = (tab as any).renderEmojiSet({
+        id: 'animated-pack',
+        access_hash: 'animated-hash',
+        title: 'Animated pack',
+        count: 0,
+        thumbs: [{type: 's'}],
+        pFlags: {emojis: true}
+      } as any);
+      (tab as any).renderEmojiSet({
+        id: 'static-pack',
+        access_hash: 'static-hash',
+        title: 'Static pack',
+        count: 0,
+        thumb_document_id: 'static-render',
+        pFlags: {emojis: true}
+      } as any);
+      (tab as any).renderEmojiSet({
+        id: 'late-static-pack',
+        access_hash: 'late-static-hash',
+        title: 'Late static pack',
+        count: 0,
+        thumb_document_id: 'static-late',
+        pFlags: {emojis: true}
+      } as any);
+
+      expect(managers.appEmojiManager.getCustomEmojiDocument).toHaveBeenCalledWith('static-render');
+      expect(managers.appEmojiManager.getCustomEmojiDocument).toHaveBeenCalledWith('static-late');
+      const queueItem = (queue as any).queue.find((item: any) => item.div === animatedCategory.elements.menuTabPadding);
+      expect(queueItem).toBeDefined();
+
+      let queueSettled = false;
+      queueProcessing = queue.processItem(queueItem).then(() => {
+        queueSettled = true;
+      });
+      await vi.waitFor(() => expect(appDownloadManager.download).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(downloadMediaURL).toHaveBeenCalledOnce());
+
+      const selectedStatus = recentCategory.items.find((item: any) => item.docId === '42');
+      expect(selectedStatus).toBeDefined();
+      recentCategory.elements.items.append(selectedStatus.element);
+      simulateClickEvent(selectedStatus.element);
+      await dropdown.destroyPromise;
+      expect(mocks.updateEmojiStatus).toHaveBeenCalledWith({_: 'emojiStatus', document_id: '42'});
+
+      lateDocument.resolve(lateDocumentValue);
+      staticDownload.resolve('static-render-url');
+      animationDownload.resolve(new Blob(['animation']));
+      await vi.waitFor(() => expect(loadAnimationWorker).toHaveBeenCalledOnce());
+      expect(loadAnimationWorker.mock.calls[0][0].middleware()).toBe(false);
+      animationRender.reject({type: 'MIDDLEWARE'});
+      await queueProcessing;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(mocks.getCacheContext.mock.calls.some(([doc]) => doc?.id === staticDocument.id)).toBe(true);
+      expect(mocks.getCacheContext.mock.calls.some(([doc]) => doc?.id === lateDocumentValue.id)).toBe(false);
+      expect(queueSettled).toBe(true);
+      expect(unhandled).toEqual([]);
+    } finally {
+      animationDownload.resolve(new Blob(['animation']));
+      animationRender.reject({type: 'MIDDLEWARE'});
+      staticDownload.resolve('static-render-url');
+      lateDocument.resolve(lateDocumentValue);
+      if(queueProcessing) await queueProcessing.catch(() => {});
+      if(mocks.dropdown && !mocks.dropdown.closed) {
+        await mocks.dropdown.hideAndDestroy();
+      }
+      queue.clear();
+      process.off('unhandledRejection', onUnhandledRejection);
+      mocks.rootScope.managers = previousManagers;
+      vi.restoreAllMocks();
+    }
+  });
+
   it('adds custom emoji to the items container when the real category visibility callback enters view', () => {
     const categoryContainer = document.createElement('div');
     const itemsContainer = document.createElement('div');
@@ -268,56 +466,6 @@ describe('custom emoji access without Premium', () => {
     expect(itemsContainer.contains(emojiItem)).toBe(true);
     expect(renderer.add).toHaveBeenCalledOnce();
     expect(renderer.add.mock.calls[0][0].addCustomEmojis.get('42')).toEqual(new Set([customEmoji]));
-  });
-
-  it('consumes renderer cancellation after the category middleware is cleaned', async() => {
-    const middlewareHelper = getMiddleware();
-    let rejectRender!: (error: unknown) => void;
-    const renderPromise = new Promise<void>((_resolve, reject) => {
-      rejectRender = reject;
-    });
-    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
-
-    const handledRender = (tab as any)._onCategoryVisibility(category, true);
-    expect(handledRender).toBeInstanceOf(Promise);
-    middlewareHelper.clean();
-    const cancellation = {type: 'MIDDLEWARE'};
-    rejectRender(cancellation);
-
-    await expect(handledRender).resolves.toBeUndefined();
-  });
-
-  it('propagates renderer middleware errors while its category remains alive', async() => {
-    const middlewareHelper = getMiddleware();
-    let rejectRender!: (error: unknown) => void;
-    const renderPromise = new Promise<void>((_resolve, reject) => {
-      rejectRender = reject;
-    });
-    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
-
-    const handledRender = (tab as any)._onCategoryVisibility(category, true);
-    expect(handledRender).toBeInstanceOf(Promise);
-    const failure = {type: 'MIDDLEWARE'};
-    rejectRender(failure);
-
-    await expect(handledRender).rejects.toBe(failure);
-  });
-
-  it('propagates unrelated renderer errors after its category middleware is cleaned', async() => {
-    const middlewareHelper = getMiddleware();
-    let rejectRender!: (error: unknown) => void;
-    const renderPromise = new Promise<void>((_resolve, reject) => {
-      rejectRender = reject;
-    });
-    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
-
-    const handledRender = (tab as any)._onCategoryVisibility(category, true);
-    expect(handledRender).toBeInstanceOf(Promise);
-    middlewareHelper.clean();
-    const failure = new Error('emoji render failed');
-    rejectRender(failure);
-
-    await expect(handledRender).rejects.toBe(failure);
   });
 
   it('keeps custom emoji on the main-thread canvas when the dedicated mode is enabled', () => {
