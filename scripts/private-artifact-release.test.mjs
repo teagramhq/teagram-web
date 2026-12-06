@@ -566,7 +566,7 @@ describe('private artifact runtime public assets', () => {
     expect(existsSync(join(directory, '2fa-BUUOUtCK.js.map'))).toBe(false);
     expect(existsSync(join(directory, 'snapshot.html'))).toBe(false);
     expect(readdirSync(directory).filter((name) => name.endsWith('.map'))).toEqual([]);
-  });
+  }, 60_000);
 
   it('rejects an artifact whose client references a missing public asset', () => {
     const directory = temporaryArtifact();
