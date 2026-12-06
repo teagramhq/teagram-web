@@ -220,11 +220,22 @@ export const SimpleConfirmationPopup = {
         document.body.removeEventListener('focusin', keepFocusInside, true);
         popup.removeEventListener('keydown', onKeyDown, true);
       });
-      void doubleRaf().then(() => {
+      const focusAfterOpen = () => {
         if(!popup.classList.contains('active')) return;
         if(termsDialog) dialog.focus();
         else descriptionElement?.focus();
-      });
+      };
+      if(popup.classList.contains('active')) {
+        void doubleRaf().then(focusAfterOpen);
+      } else {
+        const observer = new MutationObserver(() => {
+          if(!popup.classList.contains('active')) return;
+          observer.disconnect();
+          void doubleRaf().then(focusAfterOpen);
+        });
+        observer.observe(popup, {attributes: true, attributeFilter: ['class']});
+        onCleanup(() => observer.disconnect());
+      }
     };
 
     createPopup(() => (
