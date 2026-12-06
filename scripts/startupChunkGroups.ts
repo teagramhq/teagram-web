@@ -55,11 +55,11 @@ export const STARTUP_CHUNK_GROUPS = [{
 }, {
   name: 'startup-support',
   priority: 90,
-  includeDependenciesRecursively: true,
+  includeDependenciesRecursively: false,
   test: isStartupSupportModule
 }, {
   name: 'chat-tips',
   priority: 90,
-  includeDependenciesRecursively: true,
+  includeDependenciesRecursively: false,
   test: isChatTipModule
 }];

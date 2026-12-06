@@ -12,8 +12,8 @@ test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/lib/appImManager.ts')).toBeUndefined();
 });
 
-test('startup support group folds the shared startup modules', () => {
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(true);
+test('startup support group keeps its boundary to the selected shared modules', () => {
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
 
   for(const moduleId of [
     'src/config/modes.ts',
@@ -37,13 +37,13 @@ test('startup support group folds the shared startup modules', () => {
 
 test('only the small contacts shell folds into the startup support chunk', () => {
   expect(groupFor('src/components/sidebarLeft/tabs/contacts.tsx')).toBe('startup-support');
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(true);
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
   expect(groupFor('src/components/sidebarLeft/tabs/contactsList.tsx')).toBeUndefined();
   expect(groupFor('src/components/contactsSelection.ts')).toBeUndefined();
 });
 
-test('chat tips stay in a separate chunk while shared initial utilities fold together', () => {
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'chat-tips')?.includeDependenciesRecursively).toBe(true);
+test('chat tips stay in a separate chunk without absorbing their dependency graph', () => {
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'chat-tips')?.includeDependenciesRecursively).toBe(false);
 
   for(const moduleId of [
     'src/components/chatTips/index.tsx',
