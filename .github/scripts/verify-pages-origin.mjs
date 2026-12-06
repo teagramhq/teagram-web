@@ -21,7 +21,6 @@ export const PAGES_IPS = [
 ];
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
-const CERTIFICATE_NOT_READY = 'ERR_TLS_CERT_ALTNAME_INVALID';
 const MAX_PAGE_ASSET_BYTES = 25000000;
 
 function fail(message) {
@@ -117,10 +116,6 @@ export async function requestText(options) {
   };
 }
 
-function isCertificateNotReady(error) {
-  return error?.code === CERTIFICATE_NOT_READY;
-}
-
 function responseMatches(response, sourceCommit) {
   if(response?.status !== 200 || typeof response.body !== 'string') return false;
   return response.body.replace(/\r?\n$/, '') === sourceCommit;
@@ -160,14 +155,13 @@ async function verifyPinnedPagesIps({
   assetManifest,
   request,
   requestAsset,
-  timeoutMs,
-  allowHttpFallback
+  timeoutMs
 }) {
   const routes = [];
   const failures = [];
 
   for(const ip of PAGES_IPS) {
-    let protocol = 'https:';
+    const protocol = 'https:';
     let response;
     try {
       response = await request({
@@ -175,19 +169,8 @@ async function verifyPinnedPagesIps({
         servername: PAGES_TLS_HOST
       });
     } catch(error) {
-      if(!allowHttpFallback || !isCertificateNotReady(error)) {
-        failures.push(errorLabel(error) + ' at ' + ip);
-        continue;
-      }
-      protocol = 'http:';
-      try {
-        response = await request({
-          protocol, host: PAGES_HOST, ip, path: requestPath(sourceCommit), timeoutMs
-        });
-      } catch(fallbackError) {
-        failures.push(errorLabel(fallbackError) + ' at ' + ip);
-        continue;
-      }
+      failures.push(errorLabel(error) + ' at ' + ip);
+      continue;
     }
 
     if(!responseMatches(response, sourceCommit)) {
@@ -328,8 +311,7 @@ export async function verifyPagesOrigin({
       assetManifest,
       request: requestWithinDeadline,
       requestAsset: requestAssetWithinDeadline,
-      timeoutMs: requestTimeoutMs,
-      allowHttpFallback: origin === 'k3s'
+      timeoutMs: requestTimeoutMs
     });
     if(pinned.result && publicVerified) {
       if(now() >= deadline) throw deadlineError();

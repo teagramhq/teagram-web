@@ -202,11 +202,12 @@ describe('preparePagesSite', () => {
 });
 
 describe('verifyPagesOrigin', () => {
-  it('checks every pinned Pages IP and falls back to HTTP only for missing hostname certificates', async() => {
+  it('fails closed on a pinned Pages certificate mismatch in K3s mode', async() => {
     const artifact = deploymentAssetTree();
     const requests = [];
     const assetRequests = [];
-    const result = await verifyPagesOrigin({
+    let time = 0;
+    await expect(verifyPagesOrigin({
       origin: 'k3s',
       sourceCommit,
       assetManifest: artifact.manifest,
@@ -223,18 +224,17 @@ describe('verifyPagesOrigin', () => {
         assetRequests.push(options);
         return servedAsset(options, artifact);
       },
-      now: () => 0,
-      timeoutMs: 1000
-    });
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 5
+    })).rejects.toThrow(`direct Pages origin check failed: ERR_TLS_CERT_ALTNAME_INVALID at ${PAGES_IPS[0]}`);
 
-    expect(result).toEqual({routes: PAGES_IPS.map((ip) => ({transport: 'http', ip}))});
-    expect(requests.filter(({path}) => path.startsWith(VERSION_PATH)).map(({protocol, ip}) => [protocol, ip]))
-      .toEqual(PAGES_IPS.flatMap((ip) => [['https:', ip], ['http:', ip]]));
-    expect(assetRequests.map(({protocol, ip}) => [protocol, ip])).toEqual(
-      PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['http:', ip]))
-    );
-    expect(requests.filter(({path}) => RETIRED_VERSION_URLS.some((retired) => path.startsWith(retired))))
-      .toHaveLength(RETIRED_VERSION_URLS.length * PAGES_IPS.length);
+    expect(new Set(requests.map(({ip}) => ip))).toEqual(new Set(PAGES_IPS));
+    expect(requests.every(({protocol, host, servername}) =>
+      protocol === 'https:' && host === PAGES_HOST && servername === PAGES_TLS_HOST
+    )).toBe(true);
+    expect(assetRequests).toHaveLength(0);
   });
 
   it('compares public Pages assets and every pinned IP over HTTPS', async() => {
