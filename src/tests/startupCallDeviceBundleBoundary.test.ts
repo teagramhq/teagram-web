@@ -42,5 +42,6 @@ test('call settings, call engines and active-call UI stay out of chat-list start
   expect(startupInputs).not.toContain('src/lib/calls/groupCallInstance.ts');
   expect(startupInputs).not.toContain('src/lib/calls/groupCallConnectionInstance.ts');
   expect(startupInputs).not.toContain('src/lib/calls/conferenceInvitesControllerImpl.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/noiseSuppression/noiseSuppression.ts');
   expect(startupInputs).not.toContain('src/components/topbarCallImpl.tsx');
 });

@@ -6,13 +6,15 @@ const groupFor = (moduleId: string) => STARTUP_CHUNK_GROUPS.find(({test}) => tes
 test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/scss/style.scss')).toBe('style');
   expect(groupFor('src/pages/authFlow.module.scss')).toBe('style');
-  expect(groupFor('src/components/chatTips/chatTips.module.scss')).toBe('style');
+  expect(groupFor('src/components/chatTips/chatTips.module.scss')).toBeUndefined();
   expect(groupFor('src/components/autoHeight.module.scss')).toBe('style');
   expect(groupFor('src/components/popups/datePicker.tsx')).toBeUndefined();
   expect(groupFor('src/lib/appImManager.ts')).toBeUndefined();
 });
 
 test('startup support group folds the shared startup modules', () => {
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
+
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
@@ -33,13 +35,18 @@ test('startup support group folds the shared startup modules', () => {
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
 });
 
-test('startup chunks fold chat tips and shared initial utilities together', () => {
+test('chat tips stay in a separate chunk while shared initial utilities fold together', () => {
   for(const moduleId of [
     'src/components/chatTips/index.tsx',
     'src/components/chatTips/appearanceCard.tsx',
     'src/components/chatTips/visitedTipCard.tsx',
     'src/components/chatThemesPicker.tsx',
-    'src/components/sidebarLeft/tabs/backgroundPreview.tsx',
+    'src/components/sidebarLeft/tabs/backgroundPreview.tsx'
+  ]) {
+    expect(groupFor(moduleId), moduleId).toBe('chat-tips');
+  }
+
+  for(const moduleId of [
     'src/helpers/themeController.ts',
     'src/helpers/dom/customProperties.ts',
     'src/helpers/dom/iconButtonLabel.ts',
@@ -49,12 +56,12 @@ test('startup chunks fold chat tips and shared initial utilities together', () =
     'src/helpers/solid/createUnifiedSignal.ts',
     'src/components/ripple.ts',
     'src/components/rippleElement.tsx',
-    'src/lib/calls/noiseSuppression/noiseSuppression.ts',
     '/repo/node_modules/.pnpm/big-integer@1.6.52/node_modules/big-integer/BigInteger.js'
   ]) {
     expect(groupFor(moduleId), moduleId).toBe('startup-support');
   }
 
+  expect(groupFor('src/lib/calls/noiseSuppression/noiseSuppression.ts')).toBeUndefined();
   expect(groupFor('src/components/sidebarLeft/tabs/background.tsx')).toBeUndefined();
   expect(groupFor('src/components/call/settingsPopup.tsx')).toBeUndefined();
 });

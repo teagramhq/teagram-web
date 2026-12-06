@@ -15,6 +15,7 @@ const visitedTipCard = readFileSync(resolve(
   process.cwd(),
   'src/components/chatTips/visitedTipCard.tsx'
 ), 'utf8');
+const appImManager = readFileSync(resolve(process.cwd(), 'src/lib/appImManager.ts'), 'utf8');
 
 test('chat-tip cards stay in separate chunks until their slot is visited', () => {
   const eagerCardImports = source.match(
@@ -39,4 +40,9 @@ test('chat-tip cards stay in separate chunks until their slot is visited', () =>
   expect(visitedTipCard).toContain('createSignal(props.active)');
   expect(visitedTipCard).toContain('if(props.active) setVisited(true);');
   expect(visitedTipCard).toContain('<Show when={visited()}>');
+});
+
+test('empty-column tips wait until the first paint before loading', () => {
+  expect(appImManager.match(/import\('@components\/chatTips'\)/g)).toHaveLength(1);
+  expect(appImManager).toMatch(/doubleRaf\(\)\.then\(\(\) => import\('@components\/chatTips'\)/);
 });

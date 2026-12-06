@@ -87,7 +87,6 @@ import showConferenceJoinPopup from '@components/call/conferenceJoinPopup';
 import conferenceInvitesController from '@lib/calls/conferenceInvitesController';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
 import callsController from '@lib/calls/callsController';
-import {preloadNoiseSuppression} from '@lib/calls/noiseSuppression/noiseSuppression';
 import {groupCallToInput} from '@lib/calls/helpers/groupCallUpdates';
 import sameInputGroupCall from '@lib/calls/helpers/sameInputGroupCall';
 import getFilesFromEvent from '@helpers/files/getFilesFromEvent';
@@ -293,6 +292,12 @@ function getStatusWording(nodes: Iterable<Node>) {
   return keys.join();
 }
 
+const preloadNoiseSuppression = () => {
+  import('@lib/calls/noiseSuppression/noiseSuppression')
+  .then(({preloadNoiseSuppression: preload}) => preload())
+  .catch((err) => logger('IM').error('failed to load noise suppression', err));
+};
+
 export class AppImManager extends EventListenerBase<{
   chat_changing: (details: {from: Chat, to: Chat}) => void,
   peer_changed: (chat: Chat) => void,
@@ -417,7 +422,8 @@ export class AppImManager extends EventListenerBase<{
 
     // Tip cards for the empty column. Imported lazily so this module (which the SolidJS hot-reload
     // guard provider imports) isn't part of an import cycle with the components the cards use.
-    import('@components/chatTips').then(({renderChatTips}) => renderChatTips(this.chatsContainer));
+    doubleRaf().then(() => import('@components/chatTips'))
+    .then(({renderChatTips}) => renderChatTips(this.chatsContainer));
 
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);

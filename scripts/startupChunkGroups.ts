@@ -6,16 +6,22 @@ const isStyleModule = (id: string) => {
     'src/materialize.scss',
     'src/scss/style.scss',
     'src/pages/authFlow.module.scss',
-    'src/components/chatTips/chatTips.module.scss',
     'src/components/autoHeight.module.scss'
   ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
+};
+
+const isChatTipModule = (id: string) => {
+  const path = normalizeModuleId(id);
+  const isExactOrNestedPath = (suffix: string) => path === suffix || path.endsWith('/' + suffix);
+  return path.includes('src/components/chatTips/') && /\.tsx?$/.test(path) ||
+    isExactOrNestedPath('src/components/chatThemesPicker.tsx') ||
+    isExactOrNestedPath('src/components/sidebarLeft/tabs/backgroundPreview.tsx');
 };
 
 const isStartupSupportModule = (id: string) => {
   const path = normalizeModuleId(id);
   if(path.endsWith('vite/modulepreload-polyfill.js')) return true;
   if(path.includes('/node_modules/big-integer/')) return true;
-  if(path.includes('src/components/chatTips/') && /\.tsx?$/.test(path)) return true;
   return [
     'src/config/modes.ts',
     'src/config/debug.ts',
@@ -28,8 +34,6 @@ const isStartupSupportModule = (id: string) => {
     'src/lib/logger.ts',
     'src/lib/richTextProcessor/mergeEntities.ts',
     'src/lib/superMessagePort.ts',
-    'src/components/chatThemesPicker.tsx',
-    'src/components/sidebarLeft/tabs/backgroundPreview.tsx',
     'src/helpers/themeController.ts',
     'src/helpers/dom/customProperties.ts',
     'src/helpers/dom/iconButtonLabel.ts',
@@ -38,8 +42,7 @@ const isStartupSupportModule = (id: string) => {
     'src/config/font.ts',
     'src/helpers/solid/createUnifiedSignal.ts',
     'src/components/ripple.ts',
-    'src/components/rippleElement.tsx',
-    'src/lib/calls/noiseSuppression/noiseSuppression.ts'
+    'src/components/rippleElement.tsx'
   ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
 };
 
@@ -51,6 +54,11 @@ export const STARTUP_CHUNK_GROUPS = [{
 }, {
   name: 'startup-support',
   priority: 90,
-  includeDependenciesRecursively: true,
+  includeDependenciesRecursively: false,
   test: isStartupSupportModule
+}, {
+  name: 'chat-tips',
+  priority: 90,
+  includeDependenciesRecursively: false,
+  test: isChatTipModule
 }];
