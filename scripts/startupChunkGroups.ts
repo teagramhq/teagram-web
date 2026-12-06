@@ -54,7 +54,7 @@ export const STARTUP_CHUNK_GROUPS = [{
 }, {
   name: 'startup-support',
   priority: 90,
-  includeDependenciesRecursively: false,
+  includeDependenciesRecursively: true,
   test: isStartupSupportModule
 }, {
   name: 'chat-tips',

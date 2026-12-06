@@ -13,7 +13,7 @@ test('startup stylesheet group contains no executable support modules', () => {
 });
 
 test('startup support group folds the shared startup modules', () => {
-  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(false);
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(true);
 
   for(const moduleId of [
     'src/config/modes.ts',
