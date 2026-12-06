@@ -117,6 +117,9 @@ const PopupControllerContext = createContext<PopupControllerContextValue>();
 export const usePopupController = () => useContext(PopupControllerContext);
 
 const DEFAULT_APPEND_TO = document.body;
+let popupStylesPromise: Promise<void>;
+const loadPopupStyles = (): Promise<void> =>
+  popupStylesPromise ??= import('@/scss/popups.scss').then((): void => undefined);
 // A fullscreen element wins, unless it is the popup's own part; otherwise each popup uses the realm
 // it captured at creation (see the Portal mount below). Only the fullscreen state is reactive here.
 const [fullScreenElement, setFullScreenElement] = createSignal<HTMLElement>(null);
@@ -175,6 +178,8 @@ const PopupElement = (props: {
 
   let focusTrap: FocusTrap;
   let previouslyFocusedEl: HTMLElement;
+  let popupStylesLoading = false;
+  let showRequest = 0;
 
   const register = (kind: PopupKind, element: JSX.Element) => {
     setStore(kind, element);
@@ -189,92 +194,99 @@ const PopupElement = (props: {
   };
 
   const show = () => {
-    if(shown() || destroyed()) return;
+    if(shown() || destroyed() || popupStylesLoading) return;
 
     const realmDocument = capturedRoot.ownerDocument || document;
     previouslyFocusedEl = realmDocument.activeElement as HTMLElement;
     tooltipController.closeAll();
-    setShown(true);
-    const navItem: NavigationItem = {
-      type: 'popup',
-      noBlurOnPop: Modes.a11y,
-      onPop: () => {
-        if(isConfirmationNeededOnClose) {
-          const result = isConfirmationNeededOnClose();
-          if(result) {
-            Promise.resolve(result).then(() => {
-              destroy();
-            }).catch(noop);
-            return false;
+    popupStylesLoading = true;
+    const request = ++showRequest;
+    loadPopupStyles().then(() => {
+      popupStylesLoading = false;
+      if(request !== showRequest || destroyed()) return;
+
+      setShown(true);
+      const navItem: NavigationItem = {
+        type: 'popup',
+        noBlurOnPop: Modes.a11y,
+        onPop: () => {
+          if(isConfirmationNeededOnClose) {
+            const result = isConfirmationNeededOnClose();
+            if(result) {
+              Promise.resolve(result).then(() => {
+                destroy();
+              }).catch(noop);
+              return false;
+            }
           }
-        }
-        return destroy();
-      }
-    };
-    setNavigationItem(navItem);
-    appNavigationController.pushItem(navItem);
-
-    if(!Modes.a11y) blurActiveElement();
-    else if(!withoutOverlay) previouslyFocusedEl?.blur?.();
-
-    if(!withoutOverlay) {
-      overlayCounter.isOverlayActive = true;
-      // except the popup's own content: with the offscreen worker frame cache its
-      // stickers can load and start playing BEFORE this sweep runs - pausing them
-      // here would freeze them forever (nothing re-plays until popup close)
-      animationIntersector.checkAnimations2(true, props.animationGroup);
-    }
-
-    // Add keyboard event listener
-    setTimeout(() => {
-      const element = popupElement();
-      if(!element || !element.classList.contains('active')) return;
-
-      const container = element.querySelector<HTMLElement>('.popup-container');
-      if(container) {
-        const titleEl = container.querySelector<HTMLElement>('.popup-title, [data-popup-title], h1, h2');
-        if(titleEl && !container.hasAttribute('aria-label') && !container.hasAttribute('aria-labelledby')) {
-          if(!titleEl.id) titleEl.id = 'popup-title-tsx-' + (++popupTitleIdSeed);
-          container.setAttribute('aria-labelledby', titleEl.id);
-        }
-
-        if(!withoutOverlay && Modes.a11y) {
-          focusTrap = createFocusTrap(
-            container,
-            () => PopupElement.POPUPS[PopupElement.POPUPS.length - 1] === value
-          );
-          const initialFocus = props.initialFocus?.();
-          focusTrap.activate(previouslyFocusedEl, initialFocus);
-          if(initialFocus && isTargetAnInput(initialFocus)) placeCaretAtEnd(initialFocus);
-        }
-      }
-
-      const handleKeydown = (e: KeyboardEvent) => {
-        const btnConfirm = value.btnConfirmOnEnter;
-        // closed already: its listener goes with its fade
-        if(destroyed() || (e.defaultPrevented && !isSendShortcutLeft(e)) || e.isComposing || e.repeat || !btnConfirm ||
-           (btnConfirm as HTMLButtonElement).disabled ||
-           PopupElement.POPUPS[PopupElement.POPUPS.length - 1] !== value) {
-          return;
-        }
-
-        const target = e.target as HTMLElement;
-        // Native buttons and composite controls own Enter themselves. The popup
-        // shortcut is for submitting from an input, never for overriding Cancel,
-        // a link, a combobox selection or a menu action.
-        if(Modes.a11y && (isKeyboardControl(target) || target.closest('[role="combobox"][aria-expanded="true"]') ||
-          !confirmShortcutIsSendShortcut && (target.tagName === 'TEXTAREA' || target.isContentEditable))) {
-          return;
-        }
-
-        if(confirmShortcutIsSendShortcut ? isSendShortcutPressed(e) : e.key === 'Enter') {
-          simulateClickEvent(btnConfirm);
-          cancelEvent(e);
+          return destroy();
         }
       };
+      setNavigationItem(navItem);
+      appNavigationController.pushItem(navItem);
 
-      middlewareHelper.get().onClean(bindActiveWindowListener((win) => win.document.body, 'keydown', handleKeydown));
-    }, 0);
+      if(!Modes.a11y) blurActiveElement();
+      else if(!withoutOverlay) previouslyFocusedEl?.blur?.();
+
+      if(!withoutOverlay) {
+        overlayCounter.isOverlayActive = true;
+        // except the popup's own content: with the offscreen worker frame cache its
+        // stickers can load and start playing BEFORE this sweep runs - pausing them
+        // here would freeze them forever (nothing re-plays until popup close)
+        animationIntersector.checkAnimations2(true, props.animationGroup);
+      }
+
+      // Add keyboard event listener
+      setTimeout(() => {
+        const element = popupElement();
+        if(!element || !element.classList.contains('active')) return;
+
+        const container = element.querySelector<HTMLElement>('.popup-container');
+        if(container) {
+          const titleEl = container.querySelector<HTMLElement>('.popup-title, [data-popup-title], h1, h2');
+          if(titleEl && !container.hasAttribute('aria-label') && !container.hasAttribute('aria-labelledby')) {
+            if(!titleEl.id) titleEl.id = 'popup-title-tsx-' + (++popupTitleIdSeed);
+            container.setAttribute('aria-labelledby', titleEl.id);
+          }
+
+          if(!withoutOverlay && Modes.a11y) {
+            focusTrap = createFocusTrap(
+              container,
+              () => PopupElement.POPUPS[PopupElement.POPUPS.length - 1] === value
+            );
+            const initialFocus = props.initialFocus?.();
+            focusTrap.activate(previouslyFocusedEl, initialFocus);
+            if(initialFocus && isTargetAnInput(initialFocus)) placeCaretAtEnd(initialFocus);
+          }
+        }
+
+        const handleKeydown = (e: KeyboardEvent) => {
+          const btnConfirm = value.btnConfirmOnEnter;
+          // closed already: its listener goes with its fade
+          if(destroyed() || (e.defaultPrevented && !isSendShortcutLeft(e)) || e.isComposing || e.repeat || !btnConfirm ||
+             (btnConfirm as HTMLButtonElement).disabled ||
+             PopupElement.POPUPS[PopupElement.POPUPS.length - 1] !== value) {
+            return;
+          }
+
+          const target = e.target as HTMLElement;
+          // Native buttons and composite controls own Enter themselves. The popup
+          // shortcut is for submitting from an input, never for overriding Cancel,
+          // a link, a combobox selection or a menu action.
+          if(Modes.a11y && (isKeyboardControl(target) || target.closest('[role="combobox"][aria-expanded="true"]') ||
+            !confirmShortcutIsSendShortcut && (target.tagName === 'TEXTAREA' || target.isContentEditable))) {
+            return;
+          }
+
+          if(confirmShortcutIsSendShortcut ? isSendShortcutPressed(e) : e.key === 'Enter') {
+            simulateClickEvent(btnConfirm);
+            cancelEvent(e);
+          }
+        };
+
+        middlewareHelper.get().onClean(bindActiveWindowListener((win) => win.document.body, 'keydown', handleKeydown));
+      }, 0);
+    });
   };
 
   const hide = () => {
@@ -282,6 +294,8 @@ const PopupElement = (props: {
 
     const navItem = navigationItem();
     if(!navItem) {
+      ++showRequest;
+      popupStylesLoading = false;
       destroy();
       return;
     }
@@ -398,6 +412,11 @@ const PopupElement = (props: {
         callback = show;
       } else if(shown()) {
         callback = hide;
+      } else if(popupStylesLoading) {
+        callback = () => {
+          ++showRequest;
+          popupStylesLoading = false;
+        };
       }
 
       if(callback) {
