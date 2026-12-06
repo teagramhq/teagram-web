@@ -85,7 +85,7 @@ import {getActiveServerId, getActiveServerQuery, shouldUnregisterServiceWorkersF
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
-import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, subscribeToPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import appNavigationController from '@components/appNavigationController';
 import {BroadcastChannelWrapper, createBroadcastChannelWrapper} from './broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
@@ -977,7 +977,11 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   public isServiceWorkerOnline() {
-    return !!this.serviceWorkerRegistration;
+    return !!this.lastServiceWorker && navigator.serviceWorker.controller === this.lastServiceWorker;
+  }
+
+  public isDocumentStreamingAvailable(doc: {supportsStreaming?: boolean}) {
+    return !!doc.supportsStreaming && this.isServiceWorkerOnline();
   }
 
   private _registerServiceWorker() {
@@ -985,6 +989,14 @@ class ApiManagerProxy extends MTProtoMessagePort {
     //   return;
     // }
 
+    this.rejectServiceWorkerAttachment();
+    let receivedV1InviteDuringRecovery = Boolean((window as any).__teagramPrivateUsernameInvitePending);
+    let waitingForRecoveryNavigationCheck = false;
+    const hasPendingV1Invite = () => receivedV1InviteDuringRecovery ||
+      Boolean((window as any).__teagramPrivateUsernameInvitePending);
+    const unsubscribeFromV1Invites = subscribeToPrivateUsernameV1InviteFragment(() => {
+      receivedV1InviteDuringRecovery = true;
+    });
     navigator.serviceWorker.register(
       // * doesn't work
       // new URL('../../../sw.ts', import.meta.url),
@@ -1009,14 +1021,35 @@ class ApiManagerProxy extends MTProtoMessagePort {
       }
 
       if(registration.active && !activeController) {
+        this.log.warn('service worker is active but this page is not controlled');
+        if(hasPendingV1Invite()) {
+          this.log.warn('skipping controller recovery while a v1 invite is pending');
+          return;
+        }
+
         if(swfix >= 3) {
           throw new Error('no controller');
         }
 
         // ! doubtful fix for hard refresh
         return registration.unregister().then(() => {
+          if(hasPendingV1Invite()) {
+            this.log.warn('skipping controller recovery while a v1 invite is pending');
+            return;
+          }
+
           url.searchParams.set(FIX_KEY, '' + (swfix + 1));
-          appNavigationController.navigateToUrl(url.toString());
+          appNavigationController.navigateToUrl(url.toString(), () => {
+            const invitePending = hasPendingV1Invite();
+            waitingForRecoveryNavigationCheck = false;
+            unsubscribeFromV1Invites();
+            if(invitePending) {
+              this.log.warn('skipping controller recovery while a v1 invite is pending');
+              return false;
+            }
+            return true;
+          });
+          waitingForRecoveryNavigationCheck = true;
         });
       }
 
@@ -1030,10 +1063,12 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.log('SW statechange', e);
       });
 
-      const controller = navigator.serviceWorker.controller || registration.installing || registration.waiting || registration.active;
-      void this.attachServiceWorker(controller).then((attached) => {
-        if(attached && import.meta.env.VITE_MTPROTO_SW) this.onWorkerFirstMessage(controller);
-      });
+      const controller = navigator.serviceWorker.controller;
+      if(controller) {
+        void this.attachServiceWorker(controller).then((attached) => {
+          if(attached && import.meta.env.VITE_MTPROTO_SW) this.onWorkerFirstMessage(controller);
+        });
+      }
     }).catch((err) => {
       this.log.error('SW registration failed!', err);
 
@@ -1042,6 +1077,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
       } else {
         this.invokeVoid('serviceWorkerOnline', false);
       }
+    }).finally(() => {
+      if(!waitingForRecoveryNavigationCheck) unsubscribeFromV1Invites();
     });
   }
 
@@ -1502,7 +1539,20 @@ class ApiManagerProxy extends MTProtoMessagePort {
     thumbSize: string = THUMB_TYPE_FULL,
     key = getThumbKey(media)
   ) {
-    return this.mirrors.thumbs[key]?.[thumbSize] || generateEmptyThumb(thumbSize);
+    const context = this.mirrors.thumbs[key]?.[thumbSize] || generateEmptyThumb(thumbSize);
+    const route = context.url?.split('/')[0];
+    if(
+      !this.isServiceWorkerOnline() &&
+      media._ === 'document' &&
+      (route === 'stream' || route === 'hls' || route === 'hls_stream')
+    ) {
+      return {
+        ...context,
+        url: undefined
+      };
+    }
+
+    return context;
   }
 
   public getStickerCachedThumb(docId: DocId, toneIndex: string | number) {

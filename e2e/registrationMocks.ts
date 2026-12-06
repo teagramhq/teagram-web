@@ -31,6 +31,7 @@ export async function setupRegistrationMocks(
     displayNameMaxLength?: number,
     takenUsername?: string,
     delayAuthResponse?: boolean,
+    appConfigDelayMs?: number,
     reservedUsername?: string,
     userInvitesEnabled?: boolean,
     inviteLink?: string,
@@ -185,7 +186,9 @@ export async function setupRegistrationMocks(
                   args: ['appConfig', config]
                 })).catch(() => {});
               }
-              return Promise.resolve(config);
+              return options.appConfigDelayMs ?
+                new Promise((resolve) => window.setTimeout(() => resolve(config), options.appConfigDelayMs)) :
+                Promise.resolve(config);
             }
 
             if(payload.method === 'invokeApi') {

@@ -3,7 +3,8 @@ import {resolve} from 'node:path';
 import {defineConfig, devices} from '@playwright/test';
 
 const PORT = 8102;
-const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {mode: string, endpoint: string};
+const outputDirectory = process.env.TEAGRAM_PRIVATE_ARTIFACT_DIR || 'dist';
+const manifest = JSON.parse(readFileSync(resolve(outputDirectory, 'mtproto-target.json'), 'utf8')) as {mode: string, endpoint: string};
 if(manifest.mode !== 'private') throw new Error('private artifact browser tests require a private build');
 const endpoint = new URL(manifest.endpoint);
 const targetPorts = new Set([443, Number(endpoint.port || 443)]);
@@ -38,7 +39,7 @@ export default defineConfig({
     {name: 'private-artifact-firefox', use: {...devices['Desktop Firefox']}}
   ],
   webServer: {
-    command: `corepack pnpm --config.verify-deps-before-run=false exec vite preview --port ${PORT} --strictPort`,
+    command: `corepack pnpm --config.verify-deps-before-run=false exec vite preview --outDir ${outputDirectory} --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}/`,
     reuseExistingServer: false,
     timeout: 120_000

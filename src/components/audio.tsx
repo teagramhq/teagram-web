@@ -31,6 +31,7 @@ import wrapSenderToPeer from '@components/wrappers/senderToPeer';
 import wrapSentTime from '@components/wrappers/sentTime';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import appDownloadManager from '@lib/appDownloadManager';
+import apiManagerProxy from '@lib/apiManagerProxy';
 import wrapPhoto from '@components/wrappers/photo';
 import safePlay from '@helpers/dom/safePlay';
 import Row from '@components/rowTsx';
@@ -380,7 +381,7 @@ async function wrapVoiceMessage(ctx: AudioRowContext): Promise<WrappedAudio> {
 
     !progress && progressLine.setMedia({
       media: audio,
-      streamable: doc.supportsStreaming,
+      streamable: apiManagerProxy.isDocumentStreamingAvailable(doc),
       duration: doc.duration
     });
 
@@ -453,7 +454,7 @@ async function wrapAudio(ctx: AudioRowContext): Promise<WrappedAudio> {
     const progressLine = new MediaProgressLine();
     progressLine.setMedia({
       media: ctx.element.audio,
-      streamable: doc.supportsStreaming,
+      streamable: apiManagerProxy.isDocumentStreamingAvailable(doc),
       duration: doc.duration
     });
 
@@ -887,7 +888,7 @@ export default async function createAudioElement(options: AudioElementOptions): 
       onDownloadInit(shouldPlay);
 
       if(!preloader) {
-        if(doc.supportsStreaming) {
+        if(apiManagerProxy.isDocumentStreamingAvailable(doc)) {
           setState('cornerDownload', true);
 
           let pauseListener: Listener;

@@ -1272,7 +1272,10 @@ describe('private username sign-in card', () => {
     expect(document.querySelector('input[aria-label="Invite link or code"]')).toBeNull();
 
     (Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
+    await vi.waitFor(() => {
+      expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret);
+      expect(document.getElementById('registration-invite-secret-status')?.textContent).toBe('Filled in from your invite link.');
+    });
   });
 
   it('ignores an older invite decode while a newer v1 invite is loading', async() => {

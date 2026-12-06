@@ -63,7 +63,8 @@ export type DownloadMediaOptions = {
   fileName?: string
   queueId?: number,
   onlyCache?: boolean,
-  downloadId?: string
+  downloadId?: string,
+  forceDownload?: boolean
 };
 
 type DownloadPromise = CancellablePromise<Blob>;
@@ -1062,7 +1063,7 @@ export class ApiFileManager extends AppManager {
     const {media, thumb} = options;
 
     const cacheContext = this.thumbsStorage.getCacheContext(media as any, thumb?.type);
-    if((thumb ? (cacheContext.downloaded >= ('size' in thumb ? thumb.size : 0)) : true) && cacheContext.url) {
+    if(!options.forceDownload && (thumb ? (cacheContext.downloaded >= ('size' in thumb ? thumb.size : 0)) : true) && cacheContext.url) {
       return Promise.resolve(cacheContext.url);
     }
 

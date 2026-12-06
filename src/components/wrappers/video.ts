@@ -100,7 +100,7 @@ export default async function wrapVideo({doc, altDoc, container, message, boxWid
   // * a stream shows the media viewer's loader (the ring with a square), not the chat's spinner
   streamablePreloader?: boolean
 }) {
-  const supportsStreaming = doc.supportsStreaming && !ignoreStreaming;
+  const supportsStreaming = apiManagerProxy.isDocumentStreamingAvailable(doc) && !ignoreStreaming;
   if(!supportsStreaming && altDoc && !onlyPreview && !IS_H265_SUPPORTED) {
     doc = altDoc;
     altDoc = undefined;

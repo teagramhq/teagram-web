@@ -79,7 +79,7 @@ import {getMediaSourceClip} from '@components/mediaViewer/clipPath';
 import getEffectiveCornerRadii from '@components/mediaViewer/cornerRadii';
 import snapshotRenderedMedia, {copyRenderedImage, RenderedMedia} from '@components/mediaViewer/snapshotRenderedMedia';
 import getMediaViewerDocumentSize from '@components/mediaViewer/documentSize';
-import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
+import {getHlsStreamCacheContext} from '@appManagers/utils/docs/getDocumentURL';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
 import assumeType from '@helpers/assumeType';
 import {createRoot, createResource, createEffect, createMemo} from 'solid-js';
@@ -2491,13 +2491,17 @@ export default class AppMediaViewerBase<
       target = target.querySelector('img, video') || target;
     } */
 
-    const supportsStreaming: boolean = !!(isDocument && media.supportsStreaming);
+    const supportsStreaming: boolean = !!(isDocument && apiManagerProxy.isDocumentStreamingAvailable(media as MyDocument));
     const preloader = isLiveStream ? undefined : supportsStreaming ? this.preloaderStreamable : this.preloader;
 
     const getCacheContext = (type = size?.type) => {
       if(isLiveStream) return {url: getRtmpStreamUrl(media)};
-      if(isHlsStream && apiManagerProxy.isServiceWorkerOnline()) return {url: getDocumentURL(media as MyDocument, {supportsHlsStreaming: true})};
-      return this.managers.thumbsStorage.getCacheContext(media, type);
+      if(isHlsStream) {
+        return getHlsStreamCacheContext(media as MyDocument, apiManagerProxy.isServiceWorkerOnline(), () =>
+          apiManagerProxy.getCacheContext(media as any, type)
+        );
+      }
+      return apiManagerProxy.getCacheContext(media as any, type);
     };
 
     let setMoverPromise: Promise<void>;
