@@ -15,6 +15,8 @@ func testConfig() Config {
 	return Config{
 		ZoneID:          strings.Repeat("a", 32),
 		RecordID:        strings.Repeat("b", 32),
+		RecordName:      productionRecordName,
+		Namespace:       productionNamespace,
 		PagesTarget:     "pages.example.test",
 		TunnelTarget:    "tunnel.example.test",
 		PagesIP:         "127.0.0.1",
@@ -23,8 +25,15 @@ func testConfig() Config {
 	}
 }
 
-func TestDryRunLogsFailoverAndFailbackDecisions(t *testing.T) {
+func testOverlayConfig() Config {
 	config := testConfig()
+	config.RecordName = "failover-test.teagram.io"
+	config.Namespace = "web-failover-test"
+	return config
+}
+
+func TestDryRunLogsFailoverAndFailbackDecisions(t *testing.T) {
+	config := testOverlayConfig()
 	var logs bytes.Buffer
 	controller, err := NewController(context.Background(), config, nil, nil, log.New(&logs, "", 0), NewMetrics())
 	if err != nil {
@@ -783,7 +792,7 @@ func TestRestartWithUnverifiedPendingIntentLocksAtOriginalTarget(t *testing.T) {
 func testRecord(config Config, target string) DNSRecord {
 	return DNSRecord{
 		ID:      config.RecordID,
-		Name:    recordName,
+		Name:    config.RecordName,
 		Type:    recordType,
 		Content: target,
 		Proxied: true,
@@ -914,4 +923,27 @@ func (store *memoryStateStore) Save(_ context.Context, state PersistentState) er
 		}
 	}
 	return nil
+}
+
+func TestTestInstanceRefusesProductionRecordID(t *testing.T) {
+	config := testOverlayConfig()
+	config.WritesEnabled = true
+	record := testRecord(config, config.PagesTarget)
+	record.Name = productionRecordName
+	client := &mutableRecordClient{record: record}
+	state := &memoryStateStore{state: PersistentState{Target: config.PagesTarget}}
+	var logs bytes.Buffer
+	controller, err := NewController(
+		context.Background(), config, client, state,
+		log.New(&logs, "", 0), NewMetrics(),
+	)
+	if err == nil || controller != nil {
+		t.Fatalf("test instance startup controller=%v error=%v, want refusal", controller, err)
+	}
+	if !strings.Contains(logs.String(), "event=production_record_refused") || !strings.Contains(logs.String(), "record writes are disabled") {
+		t.Fatalf("production record refusal was not clearly logged: %s", logs.String())
+	}
+	if len(client.patched) != 0 {
+		t.Fatalf("test instance patched the production record: %#v", client.patched)
+	}
 }

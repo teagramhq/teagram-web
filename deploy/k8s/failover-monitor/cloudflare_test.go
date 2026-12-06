@@ -30,7 +30,7 @@ func TestCloudflarePatchChangesOnlyTargetAndForcesProxy(t *testing.T) {
 			t.Errorf("patch fields = %s, want only content and proxied:true", mustJSON(fields))
 		}
 		response.Header().Set("Content-Type", "application/json")
-		_, _ = response.Write([]byte(`{"success":true,"result":{"id":"` + config.RecordID + `","name":"web.teagram.io","type":"CNAME","content":"tunnel.example.test","proxied":true}}`))
+		_, _ = response.Write([]byte(`{"success":true,"result":{"id":"` + config.RecordID + `","name":"` + config.RecordName + `","type":"CNAME","content":"tunnel.example.test","proxied":true}}`))
 	}))
 	defer server.Close()
 

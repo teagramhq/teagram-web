@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 )
+
+var errProductionRecord = errors.New("configured record ID resolves to the production record")
 
 type DNSRecord struct {
 	ID      string `json:"id"`
@@ -110,7 +113,15 @@ func validateRecord(record DNSRecord, config Config) (string, error) {
 	if record.ID != config.RecordID {
 		return "", fmt.Errorf("record ID did not match the configured record")
 	}
-	if !strings.EqualFold(strings.TrimSuffix(record.Name, "."), recordName) {
+	recordName, err := normalizeDNSName(record.Name)
+	if err != nil {
+		return "", fmt.Errorf("record name was invalid")
+	}
+	if recordName == productionRecordName && config.Namespace != productionNamespace {
+		return "", errProductionRecord
+	}
+	configuredRecordName, err := normalizeDNSName(config.RecordName)
+	if err != nil || recordName != configuredRecordName {
 		return "", fmt.Errorf("record name did not match the configured name")
 	}
 	if !strings.EqualFold(record.Type, recordType) {

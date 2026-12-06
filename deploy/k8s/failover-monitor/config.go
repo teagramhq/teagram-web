@@ -11,22 +11,23 @@ import (
 )
 
 const (
-	recordName       = "web.teagram.io"
-	recordType       = "CNAME"
-	versionPath      = "/mtproto-target.json"
-	monitorNamespace = "web-failover"
-	stateConfigMap   = "web-failover-state"
-	tokenFile        = "/run/credentials/cloudflare/token"
-	probeInterval    = 20 * time.Second
-	probeTimeout     = 8 * time.Second
-	failbackWindow   = 10 * time.Minute
-	changeWindow     = time.Hour
-	maxChanges       = 3
+	productionRecordName = "web.teagram.io"
+	productionNamespace  = "web-failover"
+	recordType           = "CNAME"
+	versionPath          = "/mtproto-target.json"
+	stateConfigMap       = "web-failover-state"
+	tokenFile            = "/run/credentials/cloudflare/token"
+	probeInterval        = 20 * time.Second
+	probeTimeout         = 8 * time.Second
+	failbackWindow       = 10 * time.Minute
+	changeWindow         = time.Hour
+	maxChanges           = 3
 )
 
 var (
 	cloudflareIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	dnsNamePattern      = regexp.MustCompile(`(?i)^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\.?$`)
+	namespacePattern    = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
 	commitPattern       = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	digestPattern       = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
@@ -34,6 +35,8 @@ var (
 type Config struct {
 	ZoneID          string
 	RecordID        string
+	RecordName      string
+	Namespace       string
 	PagesTarget     string
 	TunnelTarget    string
 	PagesIP         string
@@ -52,6 +55,8 @@ func loadConfig() (Config, error) {
 	if config.RecordID, err = requiredEnv("CLOUDFLARE_RECORD_ID"); err != nil {
 		return config, err
 	}
+	config.RecordName = optionalString("RECORD_NAME", productionRecordName)
+	config.Namespace = optionalString("MONITOR_NAMESPACE", productionNamespace)
 	if config.PagesTarget, err = requiredEnv("PAGES_TARGET"); err != nil {
 		return config, err
 	}
@@ -84,6 +89,16 @@ func (config Config) Validate() error {
 	if !cloudflareIDPattern.MatchString(config.RecordID) {
 		return fmt.Errorf("CLOUDFLARE_RECORD_ID must be a 32-character lowercase hexadecimal ID")
 	}
+	recordName, err := normalizeDNSName(config.RecordName)
+	if err != nil {
+		return fmt.Errorf("RECORD_NAME is invalid: %w", err)
+	}
+	if !namespacePattern.MatchString(config.Namespace) {
+		return fmt.Errorf("MONITOR_NAMESPACE must be a DNS label")
+	}
+	if recordName == productionRecordName && config.Namespace != productionNamespace {
+		return fmt.Errorf("RECORD_NAME cannot be web.teagram.io outside the production namespace web-failover")
+	}
 	pagesTarget, err := normalizeTarget(config.PagesTarget)
 	if err != nil {
 		return fmt.Errorf("PAGES_TARGET is invalid: %w", err)
@@ -109,11 +124,15 @@ func (config Config) Validate() error {
 }
 
 func normalizeTarget(target string) (string, error) {
-	target = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(target), "."))
-	if !dnsNamePattern.MatchString(target) {
+	return normalizeDNSName(strings.TrimSpace(target))
+}
+
+func normalizeDNSName(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if !dnsNamePattern.MatchString(name) {
 		return "", fmt.Errorf("expected a DNS name")
 	}
-	return target, nil
+	return name, nil
 }
 
 func requiredEnv(key string) (string, error) {
@@ -122,6 +141,14 @@ func requiredEnv(key string) (string, error) {
 		return "", fmt.Errorf("%s is required", key)
 	}
 	return value, nil
+}
+
+func optionalString(key, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	return value
 }
 
 func optionalBool(key string, fallback bool) (bool, error) {

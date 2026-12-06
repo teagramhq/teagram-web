@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -16,17 +17,18 @@ type AlertSink interface {
 }
 
 type Controller struct {
-	config       Config
-	recordClient RecordClient
-	stateStore   StateStore
-	logger       *log.Logger
-	metrics      *Metrics
-	alertSink    AlertSink
-	target       string
-	history      []time.Time
-	failures     int
-	healthySince time.Time
-	recordSafe   bool
+	config                  Config
+	recordClient            RecordClient
+	stateStore              StateStore
+	logger                  *log.Logger
+	metrics                 *Metrics
+	alertSink               AlertSink
+	target                  string
+	history                 []time.Time
+	failures                int
+	healthySince            time.Time
+	recordSafe              bool
+	productionRecordRefused bool
 	// pendingPatchRecovery records this process's pending intent and verified outcome.
 	// A readback can resolve ambiguous API results, while a restart stays fail-closed.
 	pendingPatchRecovery  *PendingTransition
@@ -74,6 +76,9 @@ func NewController(ctx context.Context, config Config, recordClient RecordClient
 		return finish()
 	}
 	controller.validateRecordState(ctx)
+	if controller.productionRecordRefused {
+		return nil, errProductionRecord
+	}
 	return finish()
 }
 
@@ -93,6 +98,11 @@ func (controller *Controller) validateRecordState(ctx context.Context) bool {
 	currentTarget, err := validateRecord(record, controller.config)
 	if err != nil {
 		controller.recordSafe = false
+		if errors.Is(err, errProductionRecord) {
+			controller.productionRecordRefused = true
+			controller.alert("production_record_refused", "configured record ID resolves to web.teagram.io outside the production namespace; record writes are disabled")
+			return false
+		}
 		controller.alert("record_invalid", "startup record validation refused the configured record")
 		return false
 	}
