@@ -107,8 +107,11 @@ The `failover-test` overlay runs a second monitor in `web-failover-test`, with
 its own service account, Role, state ConfigMap, and namespaced Secrets. It enables
 record writes and failback. Its configured record name is
 `failover-test.teagram.io`; the monitor rejects that name if it is configured
-as `web.teagram.io`, and it locks writes if the configured record ID resolves
-to the production record. The production overlay remains unchanged.
+as `web.teagram.io`, and refuses startup if the configured record ID resolves
+to the production record. It identifies the test instance from the pod's
+namespace metadata, refuses a mismatched `MONITOR_NAMESPACE`, and refuses to
+start if record or state validation fails. The production overlay remains
+unchanged.
 
 Before applying the overlay, create a proxied Cloudflare DNS record for
 `failover-test.teagram.io` that starts on the same Pages target as production,

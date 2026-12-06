@@ -117,7 +117,7 @@ func validateRecord(record DNSRecord, config Config) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("record name was invalid")
 	}
-	if recordName == productionRecordName && config.Namespace != productionNamespace {
+	if recordName == productionRecordName && config.isTestInstance() {
 		return "", errProductionRecord
 	}
 	configuredRecordName, err := normalizeDNSName(config.RecordName)

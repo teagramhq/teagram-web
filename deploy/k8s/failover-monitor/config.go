@@ -37,6 +37,7 @@ type Config struct {
 	RecordID        string
 	RecordName      string
 	Namespace       string
+	PodNamespace    string
 	PagesTarget     string
 	TunnelTarget    string
 	PagesIP         string
@@ -57,6 +58,7 @@ func loadConfig() (Config, error) {
 	}
 	config.RecordName = optionalString("RECORD_NAME", productionRecordName)
 	config.Namespace = optionalString("MONITOR_NAMESPACE", productionNamespace)
+	config.PodNamespace = optionalString("POD_NAMESPACE", "")
 	if config.PagesTarget, err = requiredEnv("PAGES_TARGET"); err != nil {
 		return config, err
 	}
@@ -96,8 +98,18 @@ func (config Config) Validate() error {
 	if !namespacePattern.MatchString(config.Namespace) {
 		return fmt.Errorf("MONITOR_NAMESPACE must be a DNS label")
 	}
-	if recordName == productionRecordName && config.Namespace != productionNamespace {
+	if config.PodNamespace != "" && !namespacePattern.MatchString(config.PodNamespace) {
+		return fmt.Errorf("POD_NAMESPACE must be a DNS label")
+	}
+	if config.isTestInstance() && recordName == productionRecordName {
 		return fmt.Errorf("RECORD_NAME cannot be web.teagram.io outside the production namespace web-failover")
+	}
+	if config.PodNamespace == "" {
+		if config.Namespace != productionNamespace {
+			return fmt.Errorf("POD_NAMESPACE is required outside the production namespace")
+		}
+	} else if config.Namespace != config.PodNamespace {
+		return fmt.Errorf("MONITOR_NAMESPACE must match the pod namespace")
 	}
 	pagesTarget, err := normalizeTarget(config.PagesTarget)
 	if err != nil {
@@ -121,6 +133,10 @@ func (config Config) Validate() error {
 		return fmt.Errorf("INITIAL_TARGET must match one of the two allowed targets")
 	}
 	return nil
+}
+
+func (config Config) isTestInstance() bool {
+	return config.PodNamespace != "" && config.PodNamespace != productionNamespace
 }
 
 func normalizeTarget(target string) (string, error) {

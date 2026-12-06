@@ -29,6 +29,7 @@ func testOverlayConfig() Config {
 	config := testConfig()
 	config.RecordName = "failover-test.teagram.io"
 	config.Namespace = "web-failover-test"
+	config.PodNamespace = "web-failover-test"
 	return config
 }
 
@@ -945,5 +946,42 @@ func TestTestInstanceRefusesProductionRecordID(t *testing.T) {
 	}
 	if len(client.patched) != 0 {
 		t.Fatalf("test instance patched the production record: %#v", client.patched)
+	}
+}
+
+func TestValidateRecordRejectsProductionRecordForTestPod(t *testing.T) {
+	config := testOverlayConfig()
+	config.Namespace = productionNamespace
+	record := testRecord(config, config.PagesTarget)
+	record.Name = productionRecordName
+	_, err := validateRecord(record, config)
+	if !errors.Is(err, errProductionRecord) {
+		t.Fatalf("test pod production record validation error = %v, want production record refusal", err)
+	}
+}
+
+func TestConfigRejectsSpoofedMonitorNamespaceForTestPod(t *testing.T) {
+	config := testOverlayConfig()
+	config.Namespace = productionNamespace
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "MONITOR_NAMESPACE must match the pod namespace") {
+		t.Fatalf("validation error = %v, want pod namespace mismatch refusal", err)
+	}
+}
+
+func TestTestInstanceRefusesStartupWhenStateLoadIsDenied(t *testing.T) {
+	config := testOverlayConfig()
+	config.WritesEnabled = true
+	state := &memoryStateStore{
+		state:      PersistentState{Target: config.PagesTarget},
+		loadErrors: []error{errors.New("forbidden")},
+	}
+	var logs bytes.Buffer
+	controller, err := NewController(
+		context.Background(), config,
+		&mutableRecordClient{record: testRecord(config, config.PagesTarget)},
+		state, log.New(&logs, "", 0), NewMetrics(),
+	)
+	if err == nil || controller != nil {
+		t.Fatalf("test instance startup controller=%v error=%v, want state authorization refusal", controller, err)
 	}
 }

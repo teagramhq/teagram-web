@@ -73,11 +73,17 @@ func NewController(ctx context.Context, config Config, recordClient RecordClient
 	}
 	if stateStore == nil {
 		controller.alert("state_store_missing", "persistent switch state is unavailable; record writes are disabled")
+		if config.isTestInstance() {
+			return nil, fmt.Errorf("test monitor state store is unavailable")
+		}
 		return finish()
 	}
 	controller.validateRecordState(ctx)
 	if controller.productionRecordRefused {
 		return nil, errProductionRecord
+	}
+	if config.isTestInstance() && !controller.recordSafe {
+		return nil, fmt.Errorf("test monitor startup validation failed; record writes are disabled")
 	}
 	return finish()
 }
@@ -100,7 +106,7 @@ func (controller *Controller) validateRecordState(ctx context.Context) bool {
 		controller.recordSafe = false
 		if errors.Is(err, errProductionRecord) {
 			controller.productionRecordRefused = true
-			controller.alert("production_record_refused", "configured record ID resolves to web.teagram.io outside the production namespace; record writes are disabled")
+			controller.alert("production_record_refused", "test monitor record ID resolves to web.teagram.io; record writes are disabled")
 			return false
 		}
 		controller.alert("record_invalid", "startup record validation refused the configured record")
