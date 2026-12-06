@@ -136,6 +136,10 @@ separate Secret mounted only in that namespace. Set `initial-target` to the
 Pages target. The test record and route must be available before starting the
 monitor.
 
+Create a new Cloudflare API token for this drill only, with Zone DNS Edit
+permission scoped to the `teagram.io` zone. Never reuse the production token.
+Save the drill token value in `./cloudflare-token` for the command below.
+
 Create the test namespace and its Secrets, then render and start only the test
 overlay. Use an audited pin and its source commit as for the other overlays:
 
@@ -204,6 +208,13 @@ the test Tunnel route, and the test Cloudflare record:
 
 ```sh
 kubectl delete namespace web-failover-test
+```
+
+Revoke the drill-only API token in the Cloudflare dashboard, then remove its
+local copy:
+
+```sh
+rm ./cloudflare-token
 ```
 
 The monitor logs and `/metrics` Service are available in the test namespace
