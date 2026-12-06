@@ -18,5 +18,10 @@
     "bytes": 3900,
     "reason": "Web performance CI measured 4,431 B against the updated base; linked-server bootstrap is now on demand and the allowance stays below the 4,000 B policy cap",
     "issue": "MAIN-4861"
+  },
+  {
+    "bytes": 282,
+    "reason": "Emoji picker teardown handling adds 282 B at the chat-list boundary; it prevents late sticker rendering and contains renderer and thumbnail cancellation after teardown",
+    "issue": "MAIN-4958"
   }
 ]
