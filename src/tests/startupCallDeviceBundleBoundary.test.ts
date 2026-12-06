@@ -4,10 +4,10 @@ import {relative, resolve} from 'node:path';
 
 const root = resolve(__dirname, '../..');
 
-test('active-call device plumbing stays out of the chat-list startup bundle', async() => {
+test('call settings UI and active-call device plumbing stay out of chat-list startup bundles', async() => {
   const result = await build({
     absWorkingDir: root,
-    entryPoints: ['src/lib/appDialogsManager.ts'],
+    entryPoints: ['src/lib/appImManager.ts', 'src/components/topbarCall.tsx'],
     bundle: true,
     write: false,
     metafile: true,
@@ -31,5 +31,7 @@ test('active-call device plumbing stays out of the chat-list startup bundle', as
   });
 
   const startupInputs = Object.keys(result.metafile.inputs).map((file) => relative(root, resolve(root, file)));
+  expect(startupInputs).not.toContain('src/components/call/settingsPopup.tsx');
+  expect(startupInputs).not.toContain('src/components/call/callDeviceSettings.tsx');
   expect(startupInputs).not.toContain('src/lib/calls/applyDeviceToActiveCall.ts');
 });

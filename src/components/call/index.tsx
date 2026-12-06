@@ -29,7 +29,6 @@ import PopupElement, {createPopup, PopupContext} from '@components/popups/indexT
 import CallButton from '@components/call/button';
 import CallDescriptionElement from '@components/call/description';
 import callVideoCanvasBlur from '@components/call/videoCanvasBlur';
-import showCallSettingsPopup from '@components/call/settingsPopup';
 import createCallNotice, {CallNotice} from '@components/call/notice';
 import createCallSignalBars from '@components/call/signalBars';
 import qualityStyles from '@components/call/callQuality.module.scss';
@@ -427,7 +426,12 @@ export default function showCallPopup(instance: AnyCallInstance, options: {
     if(!inviteInstance) {
       const btnSettings = ButtonIcon('settings_filled');
       attachClickEvent(btnSettings, () => {
-        showCallSettingsPopup({mode: 'p2p', instance: callInstance});
+        void import('@components/call/settingsPopup')
+          .then(({default: showCallSettingsPopup}) => showCallSettingsPopup({mode: 'p2p', instance: callInstance}))
+          .catch((err) => {
+            console.error('open call settings failed', err);
+            toastNew({langPackKey: 'Error.AnError'});
+          });
       }, {listenerSetter});
       headerActions.append(btnSettings);
 

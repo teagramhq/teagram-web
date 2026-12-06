@@ -31,7 +31,6 @@ import groupCallsController from '@lib/calls/groupCallsController';
 import {createEffect, createSignal, on, onCleanup, onMount, untrack, useContext} from 'solid-js';
 import FingerprintBadge from '@components/conferenceCall/fingerprintBadge';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
-import showCallSettingsPopup from '@components/call/settingsPopup';
 import {toastNew} from '@components/toast';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import {
@@ -531,6 +530,7 @@ export default function showGroupCallPopup() {
         // opening when the manager rejects the pseudo peer.
         const canManage = instance.e2e ? false :
           await managers.appChatsManager.hasRights(instance.chatId, 'manage_call');
+        const {default: showCallSettingsPopup} = await import('@components/call/settingsPopup');
         showCallSettingsPopup({mode: 'groupCall', instance, canManage});
       } catch(err) {
         console.error('open group call settings failed', err);
