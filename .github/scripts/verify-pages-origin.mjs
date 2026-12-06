@@ -7,6 +7,8 @@ import {verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 import {RETIRED_VERSION_URLS} from './pages-paths.mjs';
 
 export const PAGES_HOST = 'web.teagram.io';
+// GitHub serves the organization certificate; the Host header still selects the custom domain.
+export const PAGES_TLS_HOST = 'teagramhq.github.io';
 export const VERSION_PATH = '/.well-known/teagram-web/source-commit.txt';
 export {RETIRED_VERSION_URLS};
 // These are GitHub Pages' documented IPv4 targets. Pinned requests verify the
@@ -19,7 +21,6 @@ export const PAGES_IPS = [
 ];
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
-const CERTIFICATE_NOT_READY = 'ERR_TLS_CERT_ALTNAME_INVALID';
 const MAX_PAGE_ASSET_BYTES = 25000000;
 
 function fail(message) {
@@ -33,6 +34,7 @@ export function requestBytes({
   port,
   path,
   timeoutMs,
+  servername,
   maxResponseBytes = MAX_PAGE_ASSET_BYTES
 }) {
   if(!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -53,6 +55,10 @@ export function requestBytes({
       pragma: 'no-cache'
     }
   };
+  if(servername && protocol === 'https:') {
+    options.servername = servername;
+    options.headers.host = host;
+  }
   if(ip) {
     options.family = 4;
     options.lookup = (_hostname, _options, callback) => callback(null, ip, 4);
@@ -110,10 +116,6 @@ export async function requestText(options) {
   };
 }
 
-function isCertificateNotReady(error) {
-  return error?.code === CERTIFICATE_NOT_READY;
-}
-
 function responseMatches(response, sourceCommit) {
   if(response?.status !== 200 || typeof response.body !== 'string') return false;
   return response.body.replace(/\r?\n$/, '') === sourceCommit;
@@ -123,13 +125,14 @@ function requestPath(sourceCommit) {
   return `${VERSION_PATH}?deploy=${sourceCommit}`;
 }
 
-async function retiredVersionPathFailure({protocol, host, ip, sourceCommit, request, timeoutMs}) {
+async function retiredVersionPathFailure({protocol, host, ip, sourceCommit, request, timeoutMs, servername}) {
   for(const path of RETIRED_VERSION_URLS) {
     let response;
     try {
       response = await request({
         protocol, host, ip, path: `${path}?deploy=${sourceCommit}`, timeoutMs,
-        maxResponseBytes: 65536
+        maxResponseBytes: 65536,
+        ...(servername ? {servername} : {})
       });
     } catch(error) {
       return `${path}: ${errorLabel(error)}`;
@@ -152,33 +155,22 @@ async function verifyPinnedPagesIps({
   assetManifest,
   request,
   requestAsset,
-  timeoutMs,
-  allowHttpFallback
+  timeoutMs
 }) {
   const routes = [];
   const failures = [];
 
   for(const ip of PAGES_IPS) {
-    let protocol = 'https:';
+    const protocol = 'https:';
     let response;
     try {
       response = await request({
-        protocol, host: PAGES_HOST, ip, path: requestPath(sourceCommit), timeoutMs
+        protocol, host: PAGES_HOST, ip, path: requestPath(sourceCommit), timeoutMs,
+        servername: PAGES_TLS_HOST
       });
     } catch(error) {
-      if(!allowHttpFallback || !isCertificateNotReady(error)) {
-        failures.push(errorLabel(error) + ' at ' + ip);
-        continue;
-      }
-      protocol = 'http:';
-      try {
-        response = await request({
-          protocol, host: PAGES_HOST, ip, path: requestPath(sourceCommit), timeoutMs
-        });
-      } catch(fallbackError) {
-        failures.push(errorLabel(fallbackError) + ' at ' + ip);
-        continue;
-      }
+      failures.push(errorLabel(error) + ' at ' + ip);
+      continue;
     }
 
     if(!responseMatches(response, sourceCommit)) {
@@ -187,7 +179,8 @@ async function verifyPinnedPagesIps({
     }
 
     const routeFailure = await retiredVersionPathFailure({
-      protocol, host: PAGES_HOST, ip, sourceCommit, request, timeoutMs
+      protocol, host: PAGES_HOST, ip, sourceCommit, request, timeoutMs,
+      servername: protocol === 'https:' ? PAGES_TLS_HOST : undefined
     });
     if(routeFailure) {
       failures.push(routeFailure + ' at ' + ip);
@@ -205,7 +198,8 @@ async function verifyPinnedPagesIps({
           ip,
           path,
           timeoutMs,
-          maxResponseBytes: MAX_PAGE_ASSET_BYTES
+          maxResponseBytes: MAX_PAGE_ASSET_BYTES,
+          ...(protocol === 'https:' ? {servername: PAGES_TLS_HOST} : {})
         })
       });
     } catch(error) {
@@ -317,8 +311,7 @@ export async function verifyPagesOrigin({
       assetManifest,
       request: requestWithinDeadline,
       requestAsset: requestAssetWithinDeadline,
-      timeoutMs: requestTimeoutMs,
-      allowHttpFallback: origin === 'k3s'
+      timeoutMs: requestTimeoutMs
     });
     if(pinned.result && publicVerified) {
       if(now() >= deadline) throw deadlineError();
