@@ -80,7 +80,7 @@ export class AppDocsManager extends AppManager {
     this.requestingDocParts = {};
     this.altDocsByMainMediaDocument = {};
 
-    MTProtoMessagePort.getInstance<false>().addEventListener('serviceWorkerOnline', (online) => {
+    appManagersManager.addServiceWorkerOnlineListener((online) => {
       if(!online) {
         this.onServiceWorkerFail();
       }

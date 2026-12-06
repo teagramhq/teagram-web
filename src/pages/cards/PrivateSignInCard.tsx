@@ -920,7 +920,10 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   function restoreRetainedV1InviteSecret() {
     const retainedSecret = v1InviteSecretFromLink();
-    if(retainedSecret) inviteSecretField.setValueSilently(retainedSecret);
+    if(retainedSecret) {
+      inviteSecretField.setValueSilently(retainedSecret);
+      setInviteSecretFromLinkShown(true);
+    }
   }
 
   async function loadV1InviteFragment(fragment: string) {

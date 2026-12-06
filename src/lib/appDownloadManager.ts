@@ -262,10 +262,20 @@ export class AppDownloadManager {
 
   public downloadMedia(options: DownloadMediaOptions, type: DownloadType = 'blob', promiseBefore?: Promise<any>): DownloadBlob {
     const {fileName} = getDownloadMediaDetails(options);
+    const cachedUrlDownload = type === 'url' ? this.getDownload(fileName, type) as CachedDownloadUrl : undefined;
+    const forceDocumentDownload = type === 'url' && options.media._ === 'document' &&
+      options.media.supportsStreaming && !apiManagerProxy.isServiceWorkerOnline() &&
+      !apiManagerProxy.getCacheContext(options.media).url;
+
+    if(forceDocumentDownload) {
+      const cachedServiceWorkerUrl = cachedUrlDownload?.isFulfilled && cachedUrlDownload.resolvedObjectURL &&
+        !isObjectURL(cachedUrlDownload.resolvedObjectURL);
+      if(cachedServiceWorkerUrl) this.clearDownload(fileName, type);
+      options = {...options, forceDownload: true};
+    }
 
     if(type === 'url') {
-      const cached = this.getDownload(fileName, type) as CachedDownloadUrl;
-      const resolvedObjectURL = cached?.resolvedObjectURL;
+      const resolvedObjectURL = cachedUrlDownload?.resolvedObjectURL;
       if(
         isObjectURL(resolvedObjectURL) &&
         apiManagerProxy.getCacheContext(options.media as any, options.thumb?.type).url !== resolvedObjectURL
@@ -287,16 +297,29 @@ export class AppDownloadManager {
         cb = this.managers.apiFileManager.downloadMedia;
       }
 
+      const download = () => cb(options).then((url: string) => {
+        if(
+          type === 'url' &&
+          options.media._ === 'document' &&
+          options.media.supportsStreaming &&
+          !options.forceDownload &&
+          !apiManagerProxy.isServiceWorkerOnline() &&
+          !isObjectURL(url)
+        ) {
+          return cb({...options, forceDownload: true});
+        }
+
+        return url;
+      });
+
       if(promiseBefore) {
-        return promiseBefore.then(() => {
-          return cb(options);
-        }, () => {
+        return promiseBefore.then(download, () => {
           delete options.downloadId;
-          return cb(options);
+          return download();
         });
       }
 
-      return cb(options);
+      return download();
     }, type) as any;
   }
 
