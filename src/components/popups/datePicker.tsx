@@ -197,6 +197,7 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
 
     let scrollableContextRef: ScrollableContextValueOrUndefined;
     let scrollableHostRef: HTMLDivElement | undefined;
+    let viewportResizeObserver: ResizeObserver | undefined;
     let didInitialScroll = false;
 
     const minMonth = new Date(minDate);
@@ -649,11 +650,17 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
     };
 
     onMount(() => {
-      // Defer to after first layout so the scrollable has its real dimensions.
+      // The hidden popup initially measures its full content as the viewport. Track the host so
+      // the active popup's constrained height replaces that measurement before navigation uses it.
+      if(scrollableHostRef) {
+        viewportResizeObserver = new ResizeObserver(() => {
+          if(scrollableHostRef) setViewportHeight(scrollableHostRef.clientHeight);
+        });
+        viewportResizeObserver.observe(scrollableHostRef);
+      }
+
       queueMicrotask(() => {
-        if(scrollableContextRef) {
-          setViewportHeight(scrollableContextRef.clientSize);
-        }
+        if(scrollableHostRef) setViewportHeight(scrollableHostRef.clientHeight);
         if(!didInitialScroll && scrollableHostRef && monthSections[initialMonthIndex]) {
           didInitialScroll = true;
           scrollableHostRef.scrollTop = monthSections[initialMonthIndex].offset;
@@ -665,6 +672,7 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
     });
 
     onCleanup(() => {
+      viewportResizeObserver?.disconnect();
       listenerSetter.removeAll();
     });
 
