@@ -15,6 +15,8 @@ func testConfig() Config {
 	return Config{
 		ZoneID:          strings.Repeat("a", 32),
 		RecordID:        strings.Repeat("b", 32),
+		RecordName:      productionRecordName,
+		Namespace:       productionNamespace,
 		PagesTarget:     "pages.example.test",
 		TunnelTarget:    "tunnel.example.test",
 		PagesIP:         "127.0.0.1",
@@ -23,8 +25,16 @@ func testConfig() Config {
 	}
 }
 
-func TestDryRunLogsFailoverAndFailbackDecisions(t *testing.T) {
+func testOverlayConfig() Config {
 	config := testConfig()
+	config.RecordName = "failover-test.teagram.io"
+	config.Namespace = "web-failover-test"
+	config.PodNamespace = "web-failover-test"
+	return config
+}
+
+func TestDryRunLogsFailoverAndFailbackDecisions(t *testing.T) {
+	config := testOverlayConfig()
 	var logs bytes.Buffer
 	controller, err := NewController(context.Background(), config, nil, nil, log.New(&logs, "", 0), NewMetrics())
 	if err != nil {
@@ -58,6 +68,60 @@ func TestDryRunLogsFailoverAndFailbackDecisions(t *testing.T) {
 		t.Fatalf("simulated changes in the rolling hour = %d, want 2", got)
 	}
 	t.Logf("dry-run evidence: %s", logs.String())
+}
+
+func TestTestInstanceWritesFailoverAndFailbackAndPersistsState(t *testing.T) {
+	config := testOverlayConfig()
+	config.WritesEnabled = true
+	state := &memoryStateStore{state: PersistentState{Target: config.PagesTarget}}
+	client := &mutableRecordClient{record: testRecord(config, config.PagesTarget)}
+	controller, err := NewController(context.Background(), config, client, state, log.New(&bytes.Buffer{}, "", 0), NewMetrics())
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
+	controller.observe(context.Background(), start, fmt.Errorf("forced probe failure"))
+	controller.observe(context.Background(), start.Add(20*time.Second), fmt.Errorf("forced probe failure"))
+	controller.observe(context.Background(), start.Add(40*time.Second), fmt.Errorf("forced probe failure"))
+	if got := client.record.Content; got != config.TunnelTarget {
+		t.Fatalf("record target after failures = %q, want tunnel target %q", got, config.TunnelTarget)
+	}
+	if len(client.patched) != 1 || client.patched[0] != config.TunnelTarget {
+		t.Fatalf("record patches after failover = %#v, want only tunnel target", client.patched)
+	}
+	if state.state.Target != config.TunnelTarget || len(state.state.Changes) != 1 || state.state.Pending != nil {
+		t.Fatalf("persisted failover state = %#v, want tunnel target, one change, and no pending transition", state.state)
+	}
+	if !state.state.Changes[0].Equal(start.Add(40 * time.Second)) {
+		t.Fatalf("persisted failover change time = %s, want %s", state.state.Changes[0], start.Add(40*time.Second))
+	}
+
+	controller.observe(context.Background(), start.Add(time.Minute), nil)
+	controller.observe(context.Background(), start.Add(10*time.Minute+59*time.Second), nil)
+	if got := client.record.Content; got != config.TunnelTarget {
+		t.Fatalf("record target before healthy window elapsed = %q, want tunnel target", got)
+	}
+	if len(client.patched) != 1 {
+		t.Fatalf("record patches before healthy window elapsed = %#v, want only failover patch", client.patched)
+	}
+
+	controller.observe(context.Background(), start.Add(11*time.Minute), nil)
+	if got := client.record.Content; got != config.PagesTarget {
+		t.Fatalf("record target after healthy window = %q, want Pages target %q", got, config.PagesTarget)
+	}
+	if len(client.patched) != 2 || client.patched[0] != config.TunnelTarget || client.patched[1] != config.PagesTarget {
+		t.Fatalf("record patches after failback = %#v, want tunnel then Pages targets", client.patched)
+	}
+	if state.state.Target != config.PagesTarget || len(state.state.Changes) != 2 || state.state.Pending != nil {
+		t.Fatalf("persisted failback state = %#v, want Pages target, two changes, and no pending transition", state.state)
+	}
+	if !state.state.Changes[0].Equal(start.Add(40*time.Second)) || !state.state.Changes[1].Equal(start.Add(11*time.Minute)) {
+		t.Fatalf("persisted transition times = %#v, want failover and failback times", state.state.Changes)
+	}
+	if controller.SafetyLocked() {
+		t.Fatal("writes were locked after the test instance completed both transitions")
+	}
 }
 
 func TestProbeLogUsesSanitizedFailureCause(t *testing.T) {
@@ -783,7 +847,7 @@ func TestRestartWithUnverifiedPendingIntentLocksAtOriginalTarget(t *testing.T) {
 func testRecord(config Config, target string) DNSRecord {
 	return DNSRecord{
 		ID:      config.RecordID,
-		Name:    recordName,
+		Name:    config.RecordName,
 		Type:    recordType,
 		Content: target,
 		Proxied: true,
@@ -914,4 +978,64 @@ func (store *memoryStateStore) Save(_ context.Context, state PersistentState) er
 		}
 	}
 	return nil
+}
+
+func TestTestInstanceRefusesProductionRecordID(t *testing.T) {
+	config := testOverlayConfig()
+	config.WritesEnabled = true
+	record := testRecord(config, config.PagesTarget)
+	record.Name = productionRecordName
+	client := &mutableRecordClient{record: record}
+	state := &memoryStateStore{state: PersistentState{Target: config.PagesTarget}}
+	var logs bytes.Buffer
+	controller, err := NewController(
+		context.Background(), config, client, state,
+		log.New(&logs, "", 0), NewMetrics(),
+	)
+	if err == nil || controller != nil {
+		t.Fatalf("test instance startup controller=%v error=%v, want refusal", controller, err)
+	}
+	if !strings.Contains(logs.String(), "event=production_record_refused") || !strings.Contains(logs.String(), "record writes are disabled") {
+		t.Fatalf("production record refusal was not clearly logged: %s", logs.String())
+	}
+	if len(client.patched) != 0 {
+		t.Fatalf("test instance patched the production record: %#v", client.patched)
+	}
+}
+
+func TestValidateRecordRejectsProductionRecordForTestPod(t *testing.T) {
+	config := testOverlayConfig()
+	config.Namespace = productionNamespace
+	record := testRecord(config, config.PagesTarget)
+	record.Name = productionRecordName
+	_, err := validateRecord(record, config)
+	if !errors.Is(err, errProductionRecord) {
+		t.Fatalf("test pod production record validation error = %v, want production record refusal", err)
+	}
+}
+
+func TestConfigRejectsSpoofedMonitorNamespaceForTestPod(t *testing.T) {
+	config := testOverlayConfig()
+	config.Namespace = productionNamespace
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "MONITOR_NAMESPACE must match the pod namespace") {
+		t.Fatalf("validation error = %v, want pod namespace mismatch refusal", err)
+	}
+}
+
+func TestTestInstanceRefusesStartupWhenStateLoadIsDenied(t *testing.T) {
+	config := testOverlayConfig()
+	config.WritesEnabled = true
+	state := &memoryStateStore{
+		state:      PersistentState{Target: config.PagesTarget},
+		loadErrors: []error{errors.New("forbidden")},
+	}
+	var logs bytes.Buffer
+	controller, err := NewController(
+		context.Background(), config,
+		&mutableRecordClient{record: testRecord(config, config.PagesTarget)},
+		state, log.New(&logs, "", 0), NewMetrics(),
+	)
+	if err == nil || controller != nil {
+		t.Fatalf("test instance startup controller=%v error=%v, want state authorization refusal", controller, err)
+	}
 }

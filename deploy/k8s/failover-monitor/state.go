@@ -59,6 +59,7 @@ type StateStore interface {
 
 type KubernetesStateStore struct {
 	endpoint                    string
+	namespace                   string
 	tokenPath                   string
 	podName                     string
 	podUID                      string
@@ -67,7 +68,7 @@ type KubernetesStateStore struct {
 	client                      *http.Client
 }
 
-func NewKubernetesStateStore() (*KubernetesStateStore, error) {
+func NewKubernetesStateStore(namespace string) (*KubernetesStateStore, error) {
 	host := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST"))
 	if host == "" {
 		return nil, fmt.Errorf("KUBERNETES_SERVICE_HOST is required")
@@ -87,6 +88,7 @@ func NewKubernetesStateStore() (*KubernetesStateStore, error) {
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
 	return &KubernetesStateStore{
 		endpoint:  "https://" + net.JoinHostPort(host, port),
+		namespace: namespace,
 		tokenPath: serviceAccountTokenPath,
 		podName:   strings.TrimSpace(os.Getenv("POD_NAME")),
 		podUID:    strings.TrimSpace(os.Getenv("POD_UID")),
@@ -111,6 +113,7 @@ func (store *KubernetesStateStore) PublishWarning(ctx context.Context, key, mess
 	}
 	now := time.Now().UTC()
 	reason := eventReason(key)
+	namespace := store.namespaceName()
 	name := "web-failover-" + strings.ToLower(reason) + "-" + strconv.FormatInt(now.UnixNano(), 36)
 	body, err := json.Marshal(struct {
 		APIVersion string `json:"apiVersion"`
@@ -141,14 +144,14 @@ func (store *KubernetesStateStore) PublishWarning(ctx context.Context, key, mess
 		Metadata: struct {
 			Name      string `json:"name"`
 			Namespace string `json:"namespace"`
-		}{Name: name, Namespace: monitorNamespace},
+		}{Name: name, Namespace: namespace},
 		InvolvedObject: struct {
 			APIVersion string `json:"apiVersion"`
 			Kind       string `json:"kind"`
 			Name       string `json:"name"`
 			Namespace  string `json:"namespace"`
 			UID        string `json:"uid"`
-		}{APIVersion: "v1", Kind: "Pod", Name: store.podName, Namespace: monitorNamespace, UID: store.podUID},
+		}{APIVersion: "v1", Kind: "Pod", Name: store.podName, Namespace: namespace, UID: store.podUID},
 		Reason:  reason,
 		Message: message,
 		Source: struct {
@@ -162,7 +165,7 @@ func (store *KubernetesStateStore) PublishWarning(ctx context.Context, key, mess
 	if err != nil {
 		return fmt.Errorf("could not encode Kubernetes warning event")
 	}
-	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(monitorNamespace) + "/events"
+	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(namespace) + "/events"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return fmt.Errorf("could not construct Kubernetes warning event")
@@ -184,7 +187,7 @@ func (store *KubernetesStateStore) PublishWarning(ctx context.Context, key, mess
 
 func (store *KubernetesStateStore) Load(ctx context.Context) (PersistentState, stateLoadStatus, error) {
 	for attempt := 0; attempt < 3; attempt++ {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, store.endpoint+statePath(), nil)
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, store.endpoint+store.statePath(), nil)
 		if err != nil {
 			return PersistentState{}, stateLoadExisting, fmt.Errorf("could not construct state request")
 		}
@@ -246,7 +249,7 @@ func (store *KubernetesStateStore) stateInitializationMarkerExists(ctx context.C
 	if store.initializationMarkerEnsured {
 		return true, nil
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, store.endpoint+stateInitializationMarkerPath(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, store.endpoint+store.stateInitializationMarkerPath(), nil)
 	if err != nil {
 		return false, fmt.Errorf("could not construct state initialization marker request")
 	}
@@ -297,13 +300,13 @@ func (store *KubernetesStateStore) createStateInitializationMarker(ctx context.C
 	}{
 		APIVersion: "v1",
 		Kind:       "ConfigMap",
-		Metadata:   map[string]string{"name": stateInitializationMarker, "namespace": monitorNamespace},
+		Metadata:   map[string]string{"name": stateInitializationMarker, "namespace": store.namespaceName()},
 		Data:       map[string]string{"initialized": "true"},
 	})
 	if err != nil {
 		return fmt.Errorf("could not encode state initialization marker")
 	}
-	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(monitorNamespace) + "/configmaps"
+	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(store.namespaceName()) + "/configmaps"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return fmt.Errorf("could not construct state initialization marker request")
@@ -339,13 +342,13 @@ func (store *KubernetesStateStore) createStateConfigMap(ctx context.Context) (*h
 	}{
 		APIVersion: "v1",
 		Kind:       "ConfigMap",
-		Metadata:   map[string]string{"name": stateConfigMap, "namespace": monitorNamespace},
+		Metadata:   map[string]string{"name": stateConfigMap, "namespace": store.namespaceName()},
 		Data:       map[string]string{stateDataKey: string(initialState)},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("could not encode initial Kubernetes state resource")
 	}
-	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(monitorNamespace) + "/configmaps"
+	endpoint := store.endpoint + "/api/v1/namespaces/" + url.PathEscape(store.namespaceName()) + "/configmaps"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		return nil, fmt.Errorf("could not construct state creation request")
@@ -436,7 +439,7 @@ func (store *KubernetesStateStore) Save(ctx context.Context, state PersistentSta
 	if err != nil {
 		return fmt.Errorf("could not encode Kubernetes state resource")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodPatch, store.endpoint+statePath(), strings.NewReader(string(body)))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPatch, store.endpoint+store.statePath(), strings.NewReader(string(body)))
 	if err != nil {
 		return fmt.Errorf("could not construct state update")
 	}
@@ -465,11 +468,34 @@ func (store *KubernetesStateStore) Save(ctx context.Context, state PersistentSta
 }
 
 func statePath() string {
-	return "/api/v1/namespaces/" + monitorNamespace + "/configmaps/" + stateConfigMap
+	return statePathFor(productionNamespace)
 }
 
 func stateInitializationMarkerPath() string {
-	return "/api/v1/namespaces/" + monitorNamespace + "/configmaps/" + stateInitializationMarker
+	return stateInitializationMarkerPathFor(productionNamespace)
+}
+
+func (store *KubernetesStateStore) namespaceName() string {
+	if store.namespace == "" {
+		return productionNamespace
+	}
+	return store.namespace
+}
+
+func (store *KubernetesStateStore) statePath() string {
+	return statePathFor(store.namespaceName())
+}
+
+func (store *KubernetesStateStore) stateInitializationMarkerPath() string {
+	return stateInitializationMarkerPathFor(store.namespaceName())
+}
+
+func statePathFor(namespace string) string {
+	return "/api/v1/namespaces/" + namespace + "/configmaps/" + stateConfigMap
+}
+
+func stateInitializationMarkerPathFor(namespace string) string {
+	return "/api/v1/namespaces/" + namespace + "/configmaps/" + stateInitializationMarker
 }
 
 func eventReason(key string) string {

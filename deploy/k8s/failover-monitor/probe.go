@@ -19,8 +19,20 @@ type deploymentVersion struct {
 }
 
 func probePages(ctx context.Context, config Config) error {
-	client := newProbeClient(nil, directPageDialContext(config, "443"), config.PagesTarget)
-	return probeWithClient(ctx, client)
+	probeHostname, err := pagesProbeHostname(config)
+	if err != nil {
+		return safeDiagnostic("pages_probe_hostname_invalid")
+	}
+	client := newProbeClient(nil, directPageDialContext(config, "443"), probeHostname, config.PagesTarget)
+	return probeWithClient(ctx, client, probeHostname)
+}
+
+func pagesProbeHostname(config Config) (string, error) {
+	hostname := config.RecordName
+	if config.isTestInstance() {
+		hostname = productionRecordName
+	}
+	return normalizeDNSName(hostname)
 }
 
 func directPageDialContext(config Config, port string) func(context.Context, string, string) (net.Conn, error) {
@@ -30,19 +42,19 @@ func directPageDialContext(config Config, port string) func(context.Context, str
 	}
 }
 
-func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, string, string) (net.Conn, error), pagesTarget string) *http.Client {
+func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, string, string) (net.Conn, error), hostname, pagesTarget string) *http.Client {
 	transport := &http.Transport{
 		Proxy:               nil,
 		DisableKeepAlives:   true,
 		TLSHandshakeTimeout: 4 * time.Second,
 		TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
-			ServerName: recordName,
+			ServerName: hostname,
 			// Go's default verifier accepts one DNS name. This callback runs full x509.Verify
 			// checks for the explicit Pages names, including trust, validity, and server auth.
 			InsecureSkipVerify: true,
 			VerifyConnection: func(state tls.ConnectionState) error {
-				return verifyPagesCertificate(state.PeerCertificates, roots, pagesTarget)
+				return verifyPagesCertificate(state.PeerCertificates, roots, hostname, pagesTarget)
 			},
 		},
 		DialContext: dialContext,
@@ -56,7 +68,7 @@ func newProbeClient(roots *x509.CertPool, dialContext func(context.Context, stri
 	}
 }
 
-func verifyPagesCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, pagesTarget string) error {
+func verifyPagesCertificate(peerCertificates []*x509.Certificate, roots *x509.CertPool, hostname, pagesTarget string) error {
 	if len(peerCertificates) == 0 {
 		return safeDiagnostic("tls_verification_failed")
 	}
@@ -66,7 +78,7 @@ func verifyPagesCertificate(peerCertificates []*x509.Certificate, roots *x509.Ce
 	}
 
 	var lastError error
-	for _, dnsName := range []string{recordName, pagesTarget} {
+	for _, dnsName := range []string{hostname, pagesTarget} {
 		if dnsName == "" {
 			continue
 		}
@@ -87,8 +99,8 @@ func verifyPagesCertificate(peerCertificates []*x509.Certificate, roots *x509.Ce
 	return safeDiagnosticWrap("tls_verification_failed", fmt.Errorf("Pages certificate is not trusted for either allowed hostname: %w", lastError))
 }
 
-func probeWithClient(ctx context.Context, client *http.Client) error {
-	pageURL, err := url.Parse("https://" + recordName + versionPath)
+func probeWithClient(ctx context.Context, client *http.Client, hostname string) error {
+	pageURL, err := url.Parse("https://" + hostname + versionPath)
 	if err != nil {
 		return safeDiagnostic("pages_probe_url_invalid")
 	}
@@ -96,7 +108,7 @@ func probeWithClient(ctx context.Context, client *http.Client) error {
 	if err != nil {
 		return safeDiagnostic("pages_probe_request_invalid")
 	}
-	request.Host = recordName
+	request.Host = hostname
 	request.Header.Set("Accept", "application/json")
 
 	response, err := client.Do(request)

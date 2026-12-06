@@ -542,7 +542,7 @@ jobs:
           KUBERNETES_VERSION: 1.37.1
         run: bash .github/scripts/start-k3d-cluster.sh
 
-      - name: Render and validate production, failover, and CI overlays
+      - name: Render and validate production, failover, failover-test, and CI overlays
         env:
           KUBERNETES_VERSION: 1.37.1
         run: |
@@ -561,10 +561,14 @@ jobs:
             >"$RUNNER_TEMP/teagram-web-prod.yaml"
           python3 deploy/k8s/render.py --pin "$pin" --source-commit "$source_commit" \
             --overlay failover >"$RUNNER_TEMP/web-failover-prod.yaml"
+          python3 deploy/k8s/render.py --pin "$pin" --source-commit "$source_commit" \
+            --overlay failover-test >"$RUNNER_TEMP/web-failover-test-prod.yaml"
           grep -Fq "ghcr.io/teagramhq/teagram-web@sha256:$image_digest" \
             "$RUNNER_TEMP/teagram-web-prod.yaml"
           grep -Fq "ghcr.io/teagramhq/teagram-web@sha256:$image_digest" \
             "$RUNNER_TEMP/web-failover-prod.yaml"
+          grep -Fq "ghcr.io/teagramhq/teagram-web@sha256:$image_digest" \
+            "$RUNNER_TEMP/web-failover-test-prod.yaml"
           ci_manifest="$RUNNER_TEMP/teagram-web-ci.yaml"
           kubectl kustomize deploy/k8s/overlays/ci >"$ci_manifest"
           "$(go env GOPATH)/bin/kubeconform" \
@@ -584,9 +588,16 @@ jobs:
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$failover_manifest"
+          failover_test_manifest="$RUNNER_TEMP/web-failover-test-prod.yaml"
+          "$(go env GOPATH)/bin/kubeconform" \
+            -strict \
+            -summary \
+            -kubernetes-version "$KUBERNETES_VERSION" \
+            "$failover_test_manifest"
           kubectl apply --dry-run=client --validate=false -k deploy/k8s/overlays/ci
           kubectl apply --dry-run=client --validate=false -k deploy/k8s/overlays/prod
           kubectl apply --dry-run=client --validate=false -k deploy/k8s/overlays/failover
+          kubectl apply --dry-run=client --validate=false -k deploy/k8s/overlays/failover-test
 
       - name: Delete the throwaway Kubernetes API
         if: always()
@@ -701,35 +712,62 @@ jobs:
           IMAGE_REF: ghcr.io/teagramhq/teagram-web:ci
         run: |
           set -euo pipefail
-          "$(go env GOPATH)/bin/k3d" image import "$IMAGE_REF" --cluster "$K3D_CLUSTER" --mode direct
+          # The direct mode can close the Docker socket in GitHub Actions.
+          "$(go env GOPATH)/bin/k3d" image import "$IMAGE_REF" --cluster "$K3D_CLUSTER" --mode tools-node
           kubectl create namespace teagram
           kubectl create serviceaccount teagram-web-deployer --namespace teagram
           kubectl apply --filename deploy/k8s/failover/access.yaml
           kubectl create serviceaccount other-workload --namespace web-failover
+          kubectl create namespace web-failover-test
+          kubectl kustomize deploy/k8s/overlays/failover-test \
+            > "$RUNNER_TEMP/web-failover-test-ci.yaml"
+          kubectl apply --dry-run=server --filename "$RUNNER_TEMP/web-failover-test-ci.yaml"
+          kubectl apply --filename "$RUNNER_TEMP/web-failover-test-ci.yaml"
+          kubectl create serviceaccount other-workload --namespace web-failover-test
 
-          check_failover_access() {
-            local identity="$1" verb="$2" resource="$3" expected="$4" actual
-            actual="$(kubectl auth can-i "$verb" "$resource" --namespace web-failover --as="$identity" || true)"
+          check_monitor_access() {
+            local namespace="$1" identity="$2" verb="$3" resource="$4" expected="$5" actual
+            actual="$(kubectl auth can-i "$verb" "$resource" --namespace="$namespace" --as="$identity" || true)"
             [[ "$actual" == "$expected" ]] || {
               echo "::error::${identity} can-i ${verb} ${resource} returned ${actual}; expected ${expected}"
               exit 1
             }
           }
 
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor get secrets/web-failover-token yes
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor get secrets no
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor get secrets/other-secret no
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor get configmaps/web-failover-state yes
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor get configmaps/other-config no
-          check_failover_access system:serviceaccount:web-failover:web-failover-monitor create configmaps yes
-          check_failover_access system:serviceaccount:web-failover:default get secrets/web-failover-token no
-          check_failover_access system:serviceaccount:web-failover:default create configmaps no
-          check_failover_access system:serviceaccount:web-failover:other-workload get secrets/web-failover-token no
-          check_failover_access system:serviceaccount:web-failover:other-workload create configmaps no
-          check_failover_access system:serviceaccount:teagram:teagram-web-deployer get secrets/web-failover-token no
-          check_failover_access system:serviceaccount:teagram:teagram-web-deployer get secrets no
-          check_failover_access system:serviceaccount:teagram:teagram-web-deployer create pods no
-          check_failover_access system:serviceaccount:teagram:teagram-web-deployer create configmaps no
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor get secrets/web-failover-token yes
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor get secrets no
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor get secrets/other-secret no
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor get configmaps/web-failover-state yes
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor get configmaps/other-config no
+          check_monitor_access web-failover system:serviceaccount:web-failover:web-failover-monitor create configmaps yes
+          check_monitor_access web-failover system:serviceaccount:web-failover:default get secrets/web-failover-token no
+          check_monitor_access web-failover system:serviceaccount:web-failover:default create configmaps no
+          check_monitor_access web-failover system:serviceaccount:web-failover:other-workload get secrets/web-failover-token no
+          check_monitor_access web-failover system:serviceaccount:web-failover:other-workload create configmaps no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:web-failover-monitor get secrets/web-failover-token yes
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:web-failover-monitor get secrets no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:web-failover-monitor get configmaps/web-failover-state yes
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:web-failover-monitor get configmaps/other-config no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:web-failover-monitor create configmaps yes
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:default get secrets/web-failover-token no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:default create configmaps no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:other-workload get secrets/web-failover-token no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover-test:other-workload create configmaps no
+          check_monitor_access web-failover system:serviceaccount:web-failover-test:web-failover-monitor get secrets/web-failover-token no
+          check_monitor_access web-failover system:serviceaccount:web-failover-test:web-failover-monitor get configmaps/web-failover-state no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover:web-failover-monitor get secrets/web-failover-token no
+          check_monitor_access web-failover-test system:serviceaccount:web-failover:web-failover-monitor get configmaps/web-failover-state no
+          check_monitor_access teagram system:serviceaccount:web-failover-test:web-failover-monitor get secrets no
+          check_monitor_access teagram system:serviceaccount:web-failover-test:web-failover-monitor get configmaps no
+          check_monitor_access teagram system:serviceaccount:web-failover-test:web-failover-monitor create pods no
+          check_monitor_access web-failover system:serviceaccount:teagram:teagram-web-deployer get secrets/web-failover-token no
+          check_monitor_access web-failover system:serviceaccount:teagram:teagram-web-deployer get secrets no
+          check_monitor_access web-failover system:serviceaccount:teagram:teagram-web-deployer create pods no
+          check_monitor_access web-failover system:serviceaccount:teagram:teagram-web-deployer create configmaps no
+          check_monitor_access web-failover-test system:serviceaccount:teagram:teagram-web-deployer get secrets/web-failover-token no
+          check_monitor_access web-failover-test system:serviceaccount:teagram:teagram-web-deployer get secrets no
+          check_monitor_access web-failover-test system:serviceaccount:teagram:teagram-web-deployer create pods no
+          check_monitor_access web-failover-test system:serviceaccount:teagram:teagram-web-deployer create configmaps no
 
           kubectl kustomize deploy/k8s/overlays/ci > "$RUNNER_TEMP/teagram-web-ci.yaml"
           kubectl apply --dry-run=server --filename "$RUNNER_TEMP/teagram-web-ci.yaml"
@@ -749,6 +787,15 @@ jobs:
             --output=jsonpath='{.data.state\.json}')"
           [[ "$preserved_state" == '{"target":"tunnel.example.test","changes":["2026-11-28T00:00:00Z"]}' ]] || {
             echo '::error::reapplying the failover overlay changed runtime state'
+            exit 1
+          }
+          kubectl create configmap web-failover-state --namespace web-failover-test \
+            --from-literal=state.json='{"target":"tunnel.example.test","changes":["2026-11-28T00:00:00Z"]}'
+          kubectl apply --filename "$RUNNER_TEMP/web-failover-test-ci.yaml"
+          preserved_test_state="$(kubectl get configmap web-failover-state --namespace web-failover-test \
+            --output=jsonpath='{.data.state\.json}')"
+          [[ "$preserved_test_state" == '{"target":"tunnel.example.test","changes":["2026-11-28T00:00:00Z"]}' ]] || {
+            echo '::error::reapplying the test failover overlay changed runtime state'
             exit 1
           }
 
