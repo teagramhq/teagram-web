@@ -12,7 +12,9 @@ test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/lib/appImManager.ts')).toBeUndefined();
 });
 
-test('startup support helpers stay in their native chunks to preserve import cycles', () => {
+test('startup support group keeps the selected shared modules and their dependencies together', () => {
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(true);
+
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
@@ -27,7 +29,7 @@ test('startup support helpers stay in their native chunks to preserve import cyc
     'src/lib/superMessagePort.ts',
     '\u0000vite/modulepreload-polyfill.js'
   ]) {
-    expect(groupFor(moduleId), moduleId).toBeUndefined();
+    expect(groupFor(moduleId), moduleId).toBe('startup-support');
   }
 
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
@@ -64,7 +66,7 @@ test('chat tips stay in a separate chunk without absorbing their dependency grap
     'src/components/rippleElement.tsx',
     '/repo/node_modules/.pnpm/big-integer@1.6.52/node_modules/big-integer/BigInteger.js'
   ]) {
-    expect(groupFor(moduleId), moduleId).toBeUndefined();
+    expect(groupFor(moduleId), moduleId).toBe('startup-support');
   }
 
   expect(groupFor('src/lib/calls/noiseSuppression/noiseSuppression.ts')).toBeUndefined();

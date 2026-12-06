@@ -18,11 +18,44 @@ const isChatTipModule = (id: string) => {
     isExactOrNestedPath('src/components/sidebarLeft/tabs/backgroundPreview.tsx');
 };
 
+const isStartupSupportModule = (id: string) => {
+  const path = normalizeModuleId(id);
+  if(path.endsWith('vite/modulepreload-polyfill.js')) return true;
+  if(path.includes('/node_modules/big-integer/')) return true;
+  return [
+    'src/config/modes.ts',
+    'src/config/debug.ts',
+    'src/environment/userAgent.ts',
+    'src/components/animationIntersector.ts',
+    'src/components/autoHeight.tsx',
+    'src/helpers/animation.ts',
+    'src/helpers/eventListenerBase.ts',
+    'src/helpers/dom/isKeyboardControl.ts',
+    'src/lib/logger.ts',
+    'src/lib/richTextProcessor/mergeEntities.ts',
+    'src/lib/superMessagePort.ts',
+    'src/helpers/themeController.ts',
+    'src/helpers/dom/customProperties.ts',
+    'src/helpers/dom/iconButtonLabel.ts',
+    'src/helpers/windowSize.ts',
+    'src/config/transitions.ts',
+    'src/config/font.ts',
+    'src/helpers/solid/createUnifiedSignal.ts',
+    'src/components/ripple.ts',
+    'src/components/rippleElement.tsx'
+  ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
+};
+
 export const STARTUP_CHUNK_GROUPS = [{
   name: 'style',
   priority: 100,
   includeDependenciesRecursively: false,
   test: isStyleModule
+}, {
+  name: 'startup-support',
+  priority: 90,
+  includeDependenciesRecursively: true,
+  test: isStartupSupportModule
 }, {
   name: 'chat-tips',
   priority: 90,
