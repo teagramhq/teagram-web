@@ -42,13 +42,13 @@ test('chat-tip cards stay in separate chunks until their slot is visited', () =>
   expect(visitedTipCard).toContain('<Show when={visited()}>');
 });
 
-test('empty-column tips load on first user interaction, outside startup measurement', () => {
-  expect(appImManager).toMatch(/this\.columnEl\.addEventListener\('pointerenter', loadChatTips\)/);
-  expect(appImManager).toMatch(/this\.columnEl\.addEventListener\('focusin', loadChatTips\)/);
-  expect(appImManager).toMatch(/window\.addEventListener\('keydown', loadChatTips\)/);
-  expect(appImManager).toMatch(/this\.columnEl\.removeEventListener\('pointerenter', loadChatTips\)/);
-  expect(appImManager).toMatch(/this\.columnEl\.removeEventListener\('focusin', loadChatTips\)/);
-  expect(appImManager).toMatch(/window\.removeEventListener\('keydown', loadChatTips\)/);
+test('empty-column tips load on direct interaction with their container', () => {
+  expect(appImManager).toMatch(/this\.chatsContainer\.addEventListener\('click', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.chatsContainer\.addEventListener\('focusin', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.chatsContainer\.removeEventListener\('click', loadChatTips\)/);
+  expect(appImManager).toMatch(/this\.chatsContainer\.removeEventListener\('focusin', loadChatTips\)/);
+  expect(appImManager).not.toMatch(/this\.columnEl\.addEventListener\('(pointerenter|focusin)', loadChatTips\)/);
+  expect(appImManager).not.toMatch(/window\.addEventListener\('keydown', loadChatTips\)/);
   expect(appImManager).not.toContain('new IntersectionObserver');
   expect(appImManager).not.toContain('requestAnimationFrame(loadChatTips)');
   expect(appImManager.match(/import\('@components\/chatTips'\)/g)).toHaveLength(1);

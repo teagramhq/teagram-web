@@ -420,22 +420,19 @@ export class AppImManager extends EventListenerBase<{
 
     this.columnEl.append(this.chatsContainer);
 
-    // Load the empty-column tips the first time someone uses the main column. Keep their UI and
-    // assets out of the startup path, while still making them appear on the first pointer or
-    // keyboard interaction with the empty column.
+    // Load the empty-column tips when someone directly uses the empty column. Moving the pointer
+    // across it or typing elsewhere must not add work to chat-list interactions.
     let chatTipsLoaded = false;
     const loadChatTips = () => {
       if(chatTipsLoaded || this.chat?.peerId) return;
 
       chatTipsLoaded = true;
-      this.columnEl.removeEventListener('pointerenter', loadChatTips);
-      this.columnEl.removeEventListener('focusin', loadChatTips);
-      window.removeEventListener('keydown', loadChatTips);
+      this.chatsContainer.removeEventListener('click', loadChatTips);
+      this.chatsContainer.removeEventListener('focusin', loadChatTips);
       void import('@components/chatTips').then(({renderChatTips}) => renderChatTips(this.chatsContainer));
     };
-    this.columnEl.addEventListener('pointerenter', loadChatTips);
-    this.columnEl.addEventListener('focusin', loadChatTips);
-    window.addEventListener('keydown', loadChatTips);
+    this.chatsContainer.addEventListener('click', loadChatTips);
+    this.chatsContainer.addEventListener('focusin', loadChatTips);
 
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);
