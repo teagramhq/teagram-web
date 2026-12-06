@@ -1,8 +1,22 @@
 import {expect, test} from '@playwright/test';
 import {preparePopupSandbox} from './popupSandbox.helpers';
 
-test('date picker navigation changes the focused month with reduced motion', async({page}) => {
+test('date picker starts at its selected month after the hidden popup is constrained', async({page}) => {
   await preparePopupSandbox(page, false);
+  await page.addStyleTag({content: `
+    .popup-date-picker:not(.active) .date-picker-scrollable {
+      height: 100000px !important;
+      max-height: none !important;
+    }
+    .popup-date-picker.active .date-picker-scrollable {
+      height: 300px !important;
+      max-height: 300px !important;
+    }
+  `});
+  const popupStyleRequests: string[] = [];
+  page.on('request', (request) => {
+    if(request.url().includes('popups.scss')) popupStyleRequests.push(request.url());
+  });
   await page.evaluate(() => {
     const [, setAppSettings] = (window as any).useAppSettings();
     setAppSettings('liteMode', 'motion', true);
@@ -19,6 +33,7 @@ test('date picker navigation changes the focused month with reduced motion', asy
 
   const title = page.locator('.date-picker-month-title');
   await expect(title).toBeVisible();
+  expect(popupStyleRequests).toEqual([]);
   const currentMonth = (await title.textContent())?.trim();
   await page.locator('.date-picker-prev').click();
   await expect(title).not.toHaveText(currentMonth || '', {timeout: 5_000});

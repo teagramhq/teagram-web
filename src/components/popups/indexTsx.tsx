@@ -201,7 +201,8 @@ const PopupElement = (props: {
     tooltipController.closeAll();
     popupStylesLoading = true;
     const request = ++showRequest;
-    loadPopupStyles().then(() => {
+    const stylesReady = props.class?.split(/\s+/).includes('popup-date-picker') ? Promise.resolve() : loadPopupStyles();
+    stylesReady.then(() => {
       popupStylesLoading = false;
       if(request !== showRequest || destroyed()) return;
 

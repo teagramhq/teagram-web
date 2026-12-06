@@ -299,6 +299,26 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
       monthSections.findIndex((m) => m.key === monthKey(initDate))
     );
 
+    const updateViewport = () => {
+      const scrollableHost = scrollableHostRef;
+      if(!scrollableHost) return;
+
+      const height = scrollableHost.clientHeight;
+      setViewportHeight(height);
+
+      // The hidden popup can measure its content height as the viewport, which clamps the initial
+      // scroll position to zero. Wait until the popup has a real, scrollable viewport before
+      // marking the initial position as applied.
+      if(didInitialScroll || height <= 0 || scrollableHost.scrollHeight <= height) return;
+
+      const initialSection = monthSections[initialMonthIndex];
+      if(!initialSection) return;
+
+      didInitialScroll = true;
+      scrollableHost.scrollTop = initialSection.offset;
+      setScrollTop(scrollableHost.scrollTop);
+    };
+
     // Visible window (for virtualization).
     const visibleSections = createMemo(() => {
       const top = scrollTop();
@@ -653,22 +673,11 @@ export default function showDatePickerPopup(opts: DatePickerPopupOptions): void 
       // The hidden popup initially measures its full content as the viewport. Track the host so
       // the active popup's constrained height replaces that measurement before navigation uses it.
       if(scrollableHostRef) {
-        viewportResizeObserver = new ResizeObserver(() => {
-          if(scrollableHostRef) setViewportHeight(scrollableHostRef.clientHeight);
-        });
+        viewportResizeObserver = new ResizeObserver(updateViewport);
         viewportResizeObserver.observe(scrollableHostRef);
       }
 
-      queueMicrotask(() => {
-        if(scrollableHostRef) setViewportHeight(scrollableHostRef.clientHeight);
-        if(!didInitialScroll && scrollableHostRef && monthSections[initialMonthIndex]) {
-          didInitialScroll = true;
-          scrollableHostRef.scrollTop = monthSections[initialMonthIndex].offset;
-          // setScrollTop manually because scrollTop assignment may not fire onScroll
-          // synchronously in all browsers.
-          if(scrollableContextRef) setScrollTop(scrollableContextRef.scrollPosition);
-        }
-      });
+      queueMicrotask(updateViewport);
     });
 
     onCleanup(() => {
