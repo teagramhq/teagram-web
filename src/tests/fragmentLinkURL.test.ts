@@ -35,6 +35,13 @@ describe('v1 fragment link URL builder', () => {
     expect(url).toBe('https://web.teagram.io/#~YQsL89lf9Nd0cL6ssQHDpNc');
   });
 
+  it('omits the canonical link host for a custom server ID', async() => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'d'.repeat(64)}`);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'server.teagram.io');
+
+    await expect(buildFragmentLinkURL({type: 1, username: 'alice'})).resolves.toBe('https://web.teagram.io/#~QQHDpNc');
+  });
+
   it('builds a hosted URL from a link with an inherited username', async() => {
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'chat.example.org');

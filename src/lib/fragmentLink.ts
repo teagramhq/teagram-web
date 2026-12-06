@@ -1,7 +1,7 @@
 import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
 
 const VERSION = 1;
-const DEFAULT_LINK_HOST = 'server.teagram.io';
+export const DEFAULT_LINK_HOST = 'server.teagram.io';
 const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
 const MAX_ID = (BigInt(1) << BigInt(63)) - BigInt(1);
 const MAX_USERNAME_BYTES = 22;
