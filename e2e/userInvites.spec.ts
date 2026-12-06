@@ -982,6 +982,46 @@ test('a refused invite keeps the registration details and shows the shared error
   await captureInviteState(page, testInfo, 'invite-registration-refused');
 });
 
+test('captures enabled Next state before clicking', async({page}, testInfo) => {
+  await page.setContent('<button type="button">Next</button>');
+  await clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    page.getByRole('button', {name: 'Next', exact: true}),
+    'server-selection-next'
+  );
+
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  expect(state).toMatchObject({
+    action: 'server-selection-next',
+    before: {button: {present: true, disabled: false, ariaDisabled: false}}
+  });
+});
+
+test('continues auth action and logs attachment error name when state write fails', async({page}, testInfo) => {
+  await page.setContent('<button type="button" onclick="this.textContent=\'Clicked\'">Next</button>');
+  const outputPath = testInfo.outputPath;
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  testInfo.outputPath = () => { throw Object.assign(new Error('safe state path unavailable'), {name: 'SystemError'}); };
+  console.warn = (...args) => warnings.push(String(args[0]));
+
+  try {
+    await clickWithPrivateAuthDiagnostics(
+      page,
+      testInfo,
+      page.getByRole('button', {name: 'Next', exact: true}),
+      'server-selection-next'
+    );
+  } finally {
+    testInfo.outputPath = outputPath;
+    console.warn = originalWarn;
+  }
+
+  await expect(page.getByRole('button', {name: 'Clicked', exact: true})).toBeVisible();
+  expect(warnings).toContain('[private-auth-diagnostic] safe state attachment failed (SystemError)');
+});
+
 test('a malformed invite is rejected locally without sending it to the server', async({page}, testInfo) => {
   await page.setViewportSize({width: 520, height: 1061});
   await setupRegistrationMocks(page, testInfo, 'invite');

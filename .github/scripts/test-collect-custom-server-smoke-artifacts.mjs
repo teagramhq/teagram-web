@@ -13,11 +13,13 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
   const runnerTemp = mkdtempSync(join(tmpdir(), 'teagram-custom-server-diagnostics-test-'));
   try {
     const outputDirectory = join(runnerTemp, 'browser-results');
-    const serverSelectionAttachmentDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-guest-signup', 'attachments');
-    const registrationAttachmentDirectory = join(outputDirectory, 'userInvites.spec.ts-refused-invite', 'attachments');
-    mkdirSync(serverSelectionAttachmentDirectory, {recursive: true});
-    mkdirSync(registrationAttachmentDirectory, {recursive: true});
-    writeFileSync(join(serverSelectionAttachmentDirectory, 'safe-browser-state.json'), JSON.stringify({
+    const serverSelectionTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-guest-signup');
+    const enabledNextTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-enabled-next');
+    const registrationTestDirectory = join(outputDirectory, 'userInvites.spec.ts-refused-invite');
+    mkdirSync(serverSelectionTestDirectory, {recursive: true});
+    mkdirSync(enabledNextTestDirectory, {recursive: true});
+    mkdirSync(registrationTestDirectory, {recursive: true});
+    writeFileSync(join(serverSelectionTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'server-selection-next',
       before: {
         button: {present: true, disabled: true, ariaDisabled: true, label: 'Next'},
@@ -54,7 +56,7 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         validation: {username: {present: true, validity: 'accepted', invalid: false}}
       }
     }));
-    writeFileSync(join(registrationAttachmentDirectory, 'safe-browser-state.json'), JSON.stringify({
+    writeFileSync(join(registrationTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'registration-create-account',
       before: {
         button: {present: true, disabled: true, label: 'Create account'},
@@ -80,6 +82,20 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         validation: {username: {present: true, validity: 'valid'}}
       }
     }));
+    writeFileSync(join(enabledNextTestDirectory, 'safe-browser-state.json'), JSON.stringify({
+      action: 'server-selection-next',
+      before: {
+        button: {present: true, disabled: false, ariaDisabled: false},
+        appConfig: 'resolved',
+        serverProfile: 'custom',
+        serverSelection: {available: true, phase: 'selecting', changing: false, locked: false, retryable: false},
+        discovery: {tracked: true, started: 0, pending: 0, completed: 0, failed: 0},
+        validation: {
+          serverAddress: {present: true, invalid: false},
+          username: {present: true, validity: 'accepted', invalid: false, disabled: false}
+        }
+      }
+    }));
 
     const githubOutput = join(runnerTemp, 'github-output');
     execFileSync(process.execPath, [collectorPath], {
@@ -101,13 +117,16 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.ok(artifactPath, 'collector should stage diagnostics from the auth smoke');
 
     const browserState = JSON.parse(readFileSync(join(artifactPath, 'browser-state.json'), 'utf8'));
-    assert.equal(browserState.length, 2);
-    const serverSelectionState = browserState.find(({action}) => action === 'server-selection-next');
+    assert.equal(browserState.length, 3);
+    const serverSelectionState = browserState.find(({action, before}) => action === 'server-selection-next' && before.button.disabled === true);
     const registrationState = browserState.find(({action}) => action === 'registration-create-account');
+    const enabledNextState = browserState.find(({action, before}) => action === 'server-selection-next' && before.button.disabled === false);
     assert.ok(serverSelectionState);
     assert.ok(registrationState);
+    assert.ok(enabledNextState);
     assert.equal(serverSelectionState.before.button.disabled, true);
     assert.equal(serverSelectionState.before.button.ariaDisabled, true);
+    assert.equal(enabledNextState.before.button.disabled, false);
     assert.equal(serverSelectionState.before.appConfig, 'pending');
     assert.deepEqual(serverSelectionState.before.serverSelection, {
       available: true,

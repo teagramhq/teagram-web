@@ -12,11 +12,14 @@ export type DiscoveryDiagnostic = {
 };
 
 async function attachSafeBrowserState(testInfo: TestInfo, state: unknown) {
-  const path = testInfo.outputPath('safe-browser-state.json');
   try {
+    const path = testInfo.outputPath('safe-browser-state.json');
     writeFileSync(path, JSON.stringify(state) || '{}', {mode: 0o600});
     await testInfo.attach('safe-browser-state.json', {path, contentType: 'application/json'});
-  } catch{
+  } catch(error) {
+    const errorName = error instanceof Error &&
+      ['Error', 'TypeError', 'RangeError', 'SystemError', 'TimeoutError', 'AbortError'].includes(error.name) ? error.name : 'Error';
+    console.warn(`[private-auth-diagnostic] safe state attachment failed (${errorName})`);
     // Diagnostics are optional and must not prevent the original browser action.
   }
 }
@@ -133,9 +136,7 @@ export async function clickWithPrivateAuthDiagnostics(
 ) {
   const getDiscovery = () => typeof discovery === 'function' ? discovery() : discovery;
   const before = await readPrivateAuthSnapshot(page, action, getDiscovery());
-  if(before && 'button' in before && before.button?.disabled === true) {
-    await attachSafeBrowserState(testInfo, {action, before});
-  }
+  await attachSafeBrowserState(testInfo, {action, before});
   try {
     await locator.click();
   } catch(error) {
