@@ -11,6 +11,7 @@ vi.mock('@lib/apiManagerProxy', () => ({
 }));
 
 import {AppDownloadManager} from '@lib/appDownloadManager';
+import rootScope from '@lib/rootScope';
 import type {Document} from '@layer';
 
 const makeDocument = (id: DocId) => ({
@@ -87,5 +88,52 @@ describe('AppDownloadManager object URL cache', () => {
     await expect(manager.downloadMediaURL({media})).resolves.toBe('blob:test/downloaded');
 
     expect(downloadMediaURL).toHaveBeenCalledWith({media, forceDownload: true});
+  });
+
+  it('reuses an in-flight forced download when an uncontrolled tab requests the same document', async() => {
+    const media = {...makeDocument('pending-uncontrolled-stream'), supportsStreaming: true} as Document.document;
+    let resolveDownload!: (url: string) => void;
+    const downloadMediaURL = vi.fn(() => new Promise<string>((resolve) => {
+      resolveDownload = resolve;
+    }));
+    const manager = makeManager(downloadMediaURL);
+    manager.construct((manager as any).managers);
+    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: undefined});
+    mocks.isServiceWorkerOnline.mockReturnValue(false);
+
+    const first = manager.downloadMediaURL({media});
+    const second = manager.downloadMediaURL({media});
+
+    expect(second).toBe(first);
+    expect(downloadMediaURL).toHaveBeenCalledOnce();
+    expect(downloadMediaURL).toHaveBeenCalledWith({media, forceDownload: true});
+
+    const progressListener = vi.fn();
+    first.addNotifyListener(progressListener);
+    const progress = {done: 5, fileName: Object.keys((manager as any).downloads)[0], total: 10, offset: 0};
+    rootScope.dispatchEventSingle('download_progress', progress);
+    expect(progressListener).toHaveBeenCalledWith(progress);
+
+    resolveDownload('blob:test/downloaded');
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      'blob:test/downloaded',
+      'blob:test/downloaded'
+    ]);
+  });
+
+  it('evicts a resolved service-worker URL after this tab loses its controller', async() => {
+    const media = {...makeDocument('resolved-uncontrolled-stream'), supportsStreaming: true} as Document.document;
+    const downloadMediaURL = vi.fn()
+    .mockResolvedValueOnce('stream/previous')
+    .mockResolvedValueOnce('blob:test/downloaded');
+    const manager = makeManager(downloadMediaURL);
+    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: undefined});
+    mocks.isServiceWorkerOnline.mockReturnValueOnce(true).mockReturnValue(false);
+
+    await expect(manager.downloadMediaURL({media})).resolves.toBe('stream/previous');
+    await expect(manager.downloadMediaURL({media})).resolves.toBe('blob:test/downloaded');
+
+    expect(downloadMediaURL).toHaveBeenCalledTimes(2);
+    expect(downloadMediaURL).toHaveBeenLastCalledWith({media, forceDownload: true});
   });
 });

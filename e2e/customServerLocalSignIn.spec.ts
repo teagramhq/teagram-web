@@ -1601,6 +1601,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
 
     const auth = page.locator('#auth-pages');
     const inviteField = auth.locator('input[aria-label="Invite link or code"]');
+    const inviteStatus = auth.locator('#registration-invite-secret-status');
     const signInHeading = page.getByText('Sign in with your username', {exact: true});
     await expect(inviteField).toBeVisible({timeout: 60_000});
 
@@ -1610,8 +1611,17 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await expect(inviteField).toHaveValue(inviteSecret, {timeout: 10_000});
     };
     await expect(inviteField).toHaveValue(inviteSecret);
+    await expect(inviteStatus).toHaveText('Filled in from your invite link.');
     expect(await page.evaluate(() => sessionStorage.getItem('__invite-test-document-count'))).toBe('1');
     expect(await page.evaluate(() => Boolean((window as any).__inviteNativeServiceWorkerController?.()))).toBe(true);
+
+    await page.setViewportSize({width: 1280, height: 1200});
+    const automaticSignupScreenshot = testInfo.outputPath('automatic-v1-invite-signup.png');
+    await page.screenshot({path: automaticSignupScreenshot, animations: 'disabled', fullPage: true});
+    await testInfo.attach('Automatic v1 invite sign-up (paired with U1 mockup)', {
+      path: automaticSignupScreenshot,
+      contentType: 'image/png'
+    });
 
     await expect.poll(() => page.evaluate(() => {
       const calls = (window as any).__registrationCalls as Array<{method: string, params?: Record<string, unknown>}> | undefined;
@@ -1621,11 +1631,11 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     await auth.getByRole('button', {name: 'Sign in', exact: true}).click();
     await expect(signInHeading).toBeVisible();
     await openInviteSignUp();
+    await expect(inviteStatus).toHaveText('Filled in from your invite link.');
 
-    await page.setViewportSize({width: 1280, height: 1200});
     const restoredSignupScreenshot = testInfo.outputPath('restored-v1-invite-signup.png');
     await page.screenshot({path: restoredSignupScreenshot, animations: 'disabled', fullPage: true});
-    await testInfo.attach('Restored v1 invite sign-up (same state as U1)', {
+    await testInfo.attach('Sign in → Create account restores the v1 invite sign-up state shown in U1', {
       path: restoredSignupScreenshot,
       contentType: 'image/png'
     });
@@ -1721,6 +1731,13 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
 
     const uncontrolledPage = await context.newPage();
     const cdpSession = await context.newCDPSession(uncontrolledPage);
+    const uncontrolledStreamingRequests: string[] = [];
+    uncontrolledPage.on('request', (request) => {
+      const url = new URL(request.url());
+      if(url.origin === appOrigin && /^\/(?:stream|hls|hls_stream)\//.test(url.pathname)) {
+        uncontrolledStreamingRequests.push(url.pathname);
+      }
+    });
     try {
       await cdpSession.send('Network.enable');
       await cdpSession.send('Network.setBypassServiceWorker', {bypass: true});
@@ -1736,30 +1753,94 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       expect(await reloadReason).toBeUndefined();
       await expect(uncontrolledPage.locator('#auth-pages').locator('input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret);
 
-      const uncontrolledVideo = await uncontrolledPage.evaluate(async(doc) => {
-        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
-        return {
-          supportsStreaming: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
-          url: (window as any).apiManagerProxy.getCacheContext(saved).url ||
-            `${(window as any).apiManagerProxy.isDocumentStreamingAvailable(saved) ? 'stream' : 'document'}/__invite-uncontrolled-stream-probe`
+      const fixtureVideo = await uncontrolledPage.evaluate(async() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 16;
+        const context = canvas.getContext('2d')!;
+        const stream = canvas.captureStream(10);
+        const recorder = new MediaRecorder(stream, {mimeType: 'video/webm;codecs=vp8'});
+        const chunks: Blob[] = [];
+        const recording = new Promise<Blob>((resolve, reject) => {
+          recorder.addEventListener('dataavailable', (event) => {
+            if(event.data.size) chunks.push(event.data);
+          });
+          recorder.addEventListener('error', (event) => reject(event.error));
+          recorder.addEventListener('stop', () => resolve(new Blob(chunks, {type: recorder.mimeType})), {once: true});
+        });
+        const drawFrame = () => {
+          context.fillStyle = context.fillStyle === 'red' ? 'blue' : 'red';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          if(recorder.state === 'recording') requestAnimationFrame(drawFrame);
         };
-      }, streamingDocument('invite-uncontrolled-stream-probe'));
-      expect(uncontrolledVideo.supportsStreaming).toBe(false);
-      const uncontrolledVideoPath = new URL(uncontrolledVideo.url, appOrigin + '/').pathname;
-      expect(uncontrolledVideoPath).not.toMatch(/^\/(?:stream|hls|hls_stream)\//);
-      const uncontrolledVideoRequest = uncontrolledPage.waitForRequest(
-        (request) => new URL(request.url()).pathname === uncontrolledVideoPath,
-        {timeout: 4_000}
-      );
-      await uncontrolledPage.evaluate((url) => {
+        recorder.start();
+        drawFrame();
+        await new Promise((resolve) => window.setTimeout(resolve, 700));
+        recorder.stop();
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = await recording;
+        return Array.from(new Uint8Array(await blob.arrayBuffer()));
+      });
+      const uncontrolledVideo = await uncontrolledPage.evaluate(async({doc, mediaBytes}) => {
+        doc.mime_type = 'video/webm';
+        const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
+        // Simulate streamable metadata shared from another tab after this tab loses control.
+        saved.supportsStreaming = true;
+        const proxy = (window as any).apiManagerProxy;
+        const originalInvoke = proxy.invoke.bind(proxy);
+        const downloadRequests: Array<{forceDownload?: boolean, mediaId?: string}> = [];
+        proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+          if(type === 'manager' && payload?.name === 'apiFileManager' && payload.method === 'downloadMediaURL') {
+            const options = payload.args?.[0];
+            downloadRequests.push({forceDownload: options?.forceDownload, mediaId: options?.media?.id});
+            if(!options?.forceDownload) return Promise.reject(new Error('uncontrolled stream was not forced to download'));
+            return Promise.resolve(URL.createObjectURL(new Blob([new Uint8Array(mediaBytes)], {type: 'video/webm'})));
+          }
+          return originalInvoke(type, payload, ...args);
+        };
+        const appDownloadManager = (window as any).appDownloadManager;
+        appDownloadManager.construct((window as any).rootScope.managers);
+        const url = await appDownloadManager.downloadMediaURL({media: saved});
         const video = document.createElement('video');
         video.muted = true;
+        video.preload = 'auto';
+        const loaded = new Promise<void>((resolve, reject) => {
+          video.addEventListener('loadeddata', () => resolve(), {once: true});
+          video.addEventListener('error', () => reject(new Error(`fixture video failed to decode: ${video.error?.code}`)), {once: true});
+          window.setTimeout(() => reject(new Error('fixture video did not load')), 10_000);
+        });
         video.src = url;
         document.body.append(video);
         video.load();
-      }, uncontrolledVideo.url);
-      const requestedUncontrolledVideo = await uncontrolledVideoRequest;
-      expect(new URL(requestedUncontrolledVideo.url()).pathname).not.toMatch(/^\/stream\//);
+        await loaded;
+        await video.play();
+        await new Promise<void>((resolve) => {
+          if(video.currentTime > 0 || video.ended) return resolve();
+          video.addEventListener('timeupdate', () => resolve(), {once: true});
+          window.setTimeout(resolve, 3_000);
+        });
+        return {
+          supportsStreaming: saved.supportsStreaming,
+          streamingAvailable: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
+          url,
+          currentSrc: video.currentSrc,
+          duration: video.duration,
+          currentTime: video.currentTime,
+          paused: video.paused,
+          downloadRequests
+        };
+      }, {doc: streamingDocument('invite-uncontrolled-stream-probe'), mediaBytes: fixtureVideo});
+      expect(uncontrolledVideo.supportsStreaming).toBe(true);
+      expect(uncontrolledVideo.streamingAvailable).toBe(false);
+      expect(uncontrolledVideo.url).toMatch(/^blob:/);
+      expect(uncontrolledVideo.currentSrc).toBe(uncontrolledVideo.url);
+      expect(uncontrolledVideo.duration).toBeGreaterThan(0);
+      expect(uncontrolledVideo.currentTime).toBeGreaterThan(0);
+      expect(uncontrolledVideo.paused).toBe(false);
+      expect(uncontrolledVideo.downloadRequests).toEqual([{
+        forceDownload: true,
+        mediaId: 'invite-uncontrolled-stream-probe'
+      }]);
+      expect(uncontrolledStreamingRequests).toEqual([]);
     } finally {
       await cdpSession.detach();
       await uncontrolledPage.close();

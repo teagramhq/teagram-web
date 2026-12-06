@@ -262,18 +262,20 @@ export class AppDownloadManager {
 
   public downloadMedia(options: DownloadMediaOptions, type: DownloadType = 'blob', promiseBefore?: Promise<any>): DownloadBlob {
     const {fileName} = getDownloadMediaDetails(options);
+    const cachedUrlDownload = type === 'url' ? this.getDownload(fileName, type) as CachedDownloadUrl : undefined;
     const forceDocumentDownload = type === 'url' && options.media._ === 'document' &&
       options.media.supportsStreaming && !apiManagerProxy.isServiceWorkerOnline() &&
       !apiManagerProxy.getCacheContext(options.media).url;
 
     if(forceDocumentDownload) {
-      this.clearDownload(fileName, type);
+      const cachedServiceWorkerUrl = cachedUrlDownload?.isFulfilled && cachedUrlDownload.resolvedObjectURL &&
+        !isObjectURL(cachedUrlDownload.resolvedObjectURL);
+      if(cachedServiceWorkerUrl) this.clearDownload(fileName, type);
       options = {...options, forceDownload: true};
     }
 
     if(type === 'url') {
-      const cached = this.getDownload(fileName, type) as CachedDownloadUrl;
-      const resolvedObjectURL = cached?.resolvedObjectURL;
+      const resolvedObjectURL = cachedUrlDownload?.resolvedObjectURL;
       if(
         isObjectURL(resolvedObjectURL) &&
         apiManagerProxy.getCacheContext(options.media as any, options.thumb?.type).url !== resolvedObjectURL
