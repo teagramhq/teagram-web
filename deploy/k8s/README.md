@@ -120,15 +120,21 @@ throwaway test name is used only for DNS. The production probe continues to
 use its configured record name. If the Pages custom domain changes, update the
 test probe hostname alongside `productionRecordName`.
 
-Before applying the overlay, create a proxied Cloudflare DNS record for
-`failover-test.teagram.io` that starts on the same Pages target as production,
-and add a Cloudflare Tunnel public-hostname route for
-`failover-test.teagram.io` to
-`http://teagram-web.teagram.svc.cluster.local:80`. Keep the Pages and
-tunnel targets, Cloudflare record ID, and Pages IP in a test-only config Secret
-in `web-failover-test`. The Cloudflare token is a separate Secret mounted only
-in that namespace. Set `initial-target` to the Pages target. The test record
-and route must be available before starting the monitor.
+Before applying the overlay, create the Cloudflare Tunnel public-hostname route
+for `failover-test.teagram.io` to
+`http://teagram-web.teagram.svc.cluster.local:80`. Cloudflare creates a
+proxied CNAME for the route; creating a DNS record first prevents saving the
+route because that hostname already exists. In the Cloudflare DNS dashboard,
+edit the generated CNAME in place so its content is the same Pages target as
+production, and keep it proxied. Use that generated record's ID as
+`TEST_RECORD_ID`. This leaves the route configured while the monitor starts
+with the record on Pages. See [Cloudflare Tunnel troubleshooting](https://developers.cloudflare.com/cloudflare-one/troubleshooting/tunnel/#i-see-an-a-aaaa-or-cname-record-with-that-host-already-exists).
+
+Keep the Pages and tunnel targets, generated Cloudflare record ID, and Pages IP
+in a test-only config Secret in `web-failover-test`. The Cloudflare token is a
+separate Secret mounted only in that namespace. Set `initial-target` to the
+Pages target. The test record and route must be available before starting the
+monitor.
 
 Create the test namespace and its Secrets, then render and start only the test
 overlay. Use an audited pin and its source commit as for the other overlays:
