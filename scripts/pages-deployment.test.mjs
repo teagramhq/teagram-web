@@ -1,3 +1,4 @@
+import {EventEmitter} from 'node:events';
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,17 +8,20 @@ import {
   writeFileSync
 } from 'node:fs';
 import {createServer} from 'node:http';
+import https from 'node:https';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {afterAll, describe, expect, it} from 'vitest';
+import {afterAll, describe, expect, it, vi} from 'vitest';
 import {preparePagesSite} from '../.github/scripts/prepare-pages-site.mjs';
 import {createDeploymentAssetManifest} from '../.github/scripts/deployment-assets.mjs';
 import {RETIRED_VERSION_PATHS, SOURCE_COMMIT_PATH} from '../.github/scripts/pages-paths.mjs';
 import {
   PAGES_HOST,
   PAGES_IPS,
+  PAGES_TLS_HOST,
   RETIRED_VERSION_URLS,
   VERSION_PATH,
+  requestBytes,
   requestText,
   verifyPagesOrigin
 } from '../.github/scripts/verify-pages-origin.mjs';
@@ -104,6 +108,32 @@ describe('requestText', () => {
     }
   });
 
+  it('uses the Pages certificate hostname for TLS and keeps the custom Host header', async() => {
+    let requestOptions;
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = () => {};
+    const get = vi.spyOn(https, 'get').mockImplementation((options) => {
+      requestOptions = options;
+      process.nextTick(() => request.emit('error', Object.assign(new Error('probe complete'), {code: 'PROBE'})));
+      return request;
+    });
+
+    try {
+      await expect(requestBytes({
+        protocol: 'https:', host: PAGES_HOST, ip: '127.0.0.1', servername: PAGES_TLS_HOST,
+        path: '/probe', timeoutMs: 1000
+      })).rejects.toMatchObject({code: 'PROBE'});
+      expect(requestOptions).toMatchObject({
+        hostname: PAGES_HOST,
+        servername: PAGES_TLS_HOST,
+        headers: {host: PAGES_HOST}
+      });
+    } finally {
+      get.mockRestore();
+    }
+  });
+
   it('rejects when a response closes after headers before its body completes', async() => {
     const server = createServer((_request, response) => {
       response.writeHead(200, {'content-type': 'text/plain'});
@@ -172,11 +202,12 @@ describe('preparePagesSite', () => {
 });
 
 describe('verifyPagesOrigin', () => {
-  it('checks every pinned Pages IP and falls back to HTTP only for missing hostname certificates', async() => {
+  it('fails closed on a pinned Pages certificate mismatch in K3s mode', async() => {
     const artifact = deploymentAssetTree();
     const requests = [];
     const assetRequests = [];
-    const result = await verifyPagesOrigin({
+    let time = 0;
+    await expect(verifyPagesOrigin({
       origin: 'k3s',
       sourceCommit,
       assetManifest: artifact.manifest,
@@ -193,18 +224,17 @@ describe('verifyPagesOrigin', () => {
         assetRequests.push(options);
         return servedAsset(options, artifact);
       },
-      now: () => 0,
-      timeoutMs: 1000
-    });
+      now: () => time,
+      sleep: async(duration) => { time += duration; },
+      timeoutMs: 10,
+      pollIntervalMs: 5
+    })).rejects.toThrow(`direct Pages origin check failed: ERR_TLS_CERT_ALTNAME_INVALID at ${PAGES_IPS[0]}`);
 
-    expect(result).toEqual({routes: PAGES_IPS.map((ip) => ({transport: 'http', ip}))});
-    expect(requests.filter(({path}) => path.startsWith(VERSION_PATH)).map(({protocol, ip}) => [protocol, ip]))
-      .toEqual(PAGES_IPS.flatMap((ip) => [['https:', ip], ['http:', ip]]));
-    expect(assetRequests.map(({protocol, ip}) => [protocol, ip])).toEqual(
-      PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['http:', ip]))
-    );
-    expect(requests.filter(({path}) => RETIRED_VERSION_URLS.some((retired) => path.startsWith(retired))))
-      .toHaveLength(RETIRED_VERSION_URLS.length * PAGES_IPS.length);
+    expect(new Set(requests.map(({ip}) => ip))).toEqual(new Set(PAGES_IPS));
+    expect(requests.every(({protocol, host, servername}) =>
+      protocol === 'https:' && host === PAGES_HOST && servername === PAGES_TLS_HOST
+    )).toBe(true);
+    expect(assetRequests).toHaveLength(0);
   });
 
   it('compares public Pages assets and every pinned IP over HTTPS', async() => {
@@ -239,16 +269,20 @@ describe('verifyPagesOrigin', () => {
         maxResponseBytes: 65536
       })),
       ...PAGES_IPS.flatMap((ip) => [
-        {protocol: 'https:', host: PAGES_HOST, ip, path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000},
+        {
+          protocol: 'https:', host: PAGES_HOST, ip, servername: PAGES_TLS_HOST,
+          path: `${VERSION_PATH}?deploy=${sourceCommit}`, timeoutMs: 1000
+        },
         ...RETIRED_VERSION_URLS.map((path) => ({
-          protocol: 'https:', host: PAGES_HOST, ip, path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
+          protocol: 'https:', host: PAGES_HOST, ip, servername: PAGES_TLS_HOST,
+          path: `${path}?deploy=${sourceCommit}`, timeoutMs: 1000,
           maxResponseBytes: 65536
         }))
       ])
     ]);
-    expect(assetRequests.map(({protocol, host, ip}) => [protocol, host, ip])).toEqual([
-      ...artifact.manifest.files.map(() => ['https:', PAGES_HOST, undefined]),
-      ...PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['https:', PAGES_HOST, ip]))
+    expect(assetRequests.map(({protocol, host, ip, servername}) => [protocol, host, ip, servername])).toEqual([
+      ...artifact.manifest.files.map(() => ['https:', PAGES_HOST, undefined, undefined]),
+      ...PAGES_IPS.flatMap((ip) => artifact.manifest.files.map(() => ['https:', PAGES_HOST, ip, PAGES_TLS_HOST]))
     ]);
   });
 
