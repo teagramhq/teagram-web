@@ -18,6 +18,7 @@ import settingsSearchPlugin from './scripts/settings-search-plugin.mjs';
 import webVersionResourcePlugin from './src/scripts/webVersionResource';
 import {assertRunnableMtprotoTarget, resolveMtprotoTarget} from './scripts/mtproto-target.mjs';
 import {createPrivateArtifactPlugin} from './scripts/private-artifact.mjs';
+import {STARTUP_CHUNK_GROUPS} from './scripts/startupChunkGroups';
 import watchTransformCache from './scripts/watch-transform-cache.mjs';
 import path from 'path';
 
@@ -330,14 +331,7 @@ const baseConfig = defineConfig({
       },
       output: {
         sourcemapIgnoreList: serverOptions.sourcemapIgnoreList,
-        codeSplitting: {
-          groups: [{
-            name: 'style',
-            priority: 100,
-            includeDependenciesRecursively: false,
-            test: /src[\\/](?:materialize\.scss|scss[\\/]style\.scss|pages[\\/]authFlow\.module\.scss)/
-          }]
-        }
+        codeSplitting: {groups: STARTUP_CHUNK_GROUPS}
       }
     }
     // cssCodeSplit: true
