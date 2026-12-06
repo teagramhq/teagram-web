@@ -1080,6 +1080,10 @@ check_contract() {
   pages_prepare_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
   pages_archive_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
   pages_verify_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run][0]')"
+  [[ "$pages_verify_run" == *'set -euo pipefail'* &&
+    "$pages_verify_run" == *'.github/scripts/verify-pages-origin.mjs verify'* &&
+    "$pages_verify_run" == *'bash .github/scripts/check-pages-origin-result.sh "$WEB_ORIGIN" "$DEPLOY_SHA"'* ]] ||
+    fail 'Pages origin verification must pass its output through the tested result gate'
   [[ "$pages_build_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
     "$pages_build_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
     "$pages_build_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
@@ -1349,8 +1353,43 @@ self_test() {
     fail 'the legacy deploy identity fixture must fail the workflow and deploy script scan'
 }
 
+check_pages_origin_result_behavior() (
+  set -euo pipefail
+  local validator='.github/scripts/check-pages-origin-result.sh'
+  local source_commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local routes_line='pages_origin_routes=verified count=4 ips=185.199.108.153:https,185.199.109.153:https,185.199.110.153:https,185.199.111.153:https'
+  local pages_result="pages=verified sha=$source_commit"
+  local rollout_result="rollout=verified sha=$source_commit"
+  local output
+
+  if printf '%s\n' "$rollout_result" | bash "$validator" pages "$source_commit" >/dev/null 2>&1; then
+    fail 'Pages origin result gate accepted output without a routes line'
+  fi
+  if printf '%s\n' "$routes_line" | bash "$validator" pages "$source_commit" >/dev/null 2>&1; then
+    fail 'Pages origin result gate accepted output without a result line'
+  fi
+  if printf '%s\n' "$routes_line" "$rollout_result" "$rollout_result" |
+    bash "$validator" pages "$source_commit" >/dev/null 2>&1; then
+    fail 'Pages origin result gate accepted duplicate result lines'
+  fi
+  if printf '%s\n' "$routes_line" "$pages_result" |
+    bash "$validator" pages "$source_commit" >/dev/null 2>&1; then
+    fail 'Pages origin result gate accepted a k3s result in Pages mode'
+  fi
+
+  output="$(printf '%s\n' "$routes_line" "$rollout_result" | bash "$validator" pages "$source_commit")" ||
+    fail 'Pages origin result gate rejected one routes line and the matching Pages result'
+  [[ "$output" == "$(printf '%s\n' "$routes_line" "$rollout_result")" ]] ||
+    fail 'Pages origin result gate changed validated output'
+  output="$(printf '%s\n' "$routes_line" "$pages_result" | bash "$validator" k3s "$source_commit")" ||
+    fail 'Pages origin result gate rejected one routes line and the matching k3s result'
+  [[ "$output" == "$(printf '%s\n' "$routes_line" "$pages_result")" ]] ||
+    fail 'k3s origin result gate changed validated output'
+)
+
 check_contract
 if [[ "${1:-}" != '--contract-only' ]]; then
+  check_pages_origin_result_behavior
   check_deploy_identity_guard_behavior
   legacy_route_self_test
   publication_call_graph_self_test

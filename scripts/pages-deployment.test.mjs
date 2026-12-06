@@ -1,4 +1,5 @@
 import {EventEmitter} from 'node:events';
+import {spawnSync} from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import {createServer} from 'node:http';
+import http, {createServer} from 'node:http';
 import https from 'node:https';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -156,6 +157,134 @@ describe('requestText', () => {
       });
     }
   });
+
+  it('rejects when a response stalls after headers past the request timeout', async() => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, {'content-length': '100', 'content-type': 'text/plain'});
+      response.flushHeaders();
+      response.write('partial');
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+
+    try {
+      await expect(requestBytes({
+        protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', port: server.address().port,
+        path: '/stall', timeoutMs: 50
+      })).rejects.toMatchObject({
+        code: expect.stringMatching(/^(ETIMEDOUT|ECONNRESET)$/)
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
+  it('rejects when a response closes without an error before completion', async() => {
+    const response = new EventEmitter();
+    response.complete = false;
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = (error) => {
+      if(error) process.nextTick(() => request.emit('error', error));
+    };
+    const get = vi.spyOn(http, 'get').mockImplementation((_options, onResponse) => {
+      process.nextTick(() => {
+        onResponse(response);
+        process.nextTick(() => response.emit('close'));
+      });
+      return request;
+    });
+
+    try {
+      const result = await Promise.race([
+        requestBytes({
+          protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', path: '/probe', timeoutMs: 200
+        }).then(() => null, (error) => error),
+        new Promise((resolve) => setTimeout(() => resolve(null), 20))
+      ]);
+      expect(result).toMatchObject({code: 'ECONNRESET'});
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it('rejects on timeout when destroying the request emits no transport events', async() => {
+    const response = new EventEmitter();
+    response.statusCode = 200;
+    response.headers = {};
+    response.complete = false;
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = vi.fn();
+    const get = vi.spyOn(http, 'get').mockImplementation((_options, onResponse) => {
+      process.nextTick(() => onResponse(response));
+      return request;
+    });
+
+    try {
+      const result = await Promise.race([
+        requestBytes({
+          protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', path: '/stall', timeoutMs: 10
+        }).then(() => null, (error) => error),
+        new Promise((resolve) => setTimeout(() => resolve(null), 100))
+      ]);
+      expect(result).toMatchObject({code: 'ETIMEDOUT'});
+      expect(request.destroy).toHaveBeenCalledOnce();
+    } finally {
+      get.mockRestore();
+    }
+  });
+});
+
+describe('verify-pages-origin CLI', () => {
+  it('fails when origin response stalls after headers', () => {
+    const directory = temporaryDirectory();
+    const preload = join(directory, 'hang-request.mjs');
+    const manifest = join(directory, 'asset-manifest.json');
+    writeFileSync(preload, [
+      'import {EventEmitter} from "node:events";',
+      'import https from "node:https";',
+      'https.get = (_options, onResponse) => {',
+      '  const request = new EventEmitter();',
+      '  request.setTimeout = () => {};',
+      '  request.destroy = () => {};',
+      '  const response = new EventEmitter();',
+      '  response.statusCode = 200;',
+      '  response.headers = {"content-type": "text/plain"};',
+      '  response.complete = false;',
+      '  process.nextTick(() => onResponse(response));',
+      '  return request;',
+      '};',
+      ''
+    ].join('\n'));
+    writeFileSync(manifest, '{}\n');
+
+    const result = spawnSync(process.execPath, [
+      '--import', preload,
+      join(process.cwd(), '.github/scripts/verify-pages-origin.mjs'),
+      'verify', '--origin', 'pages', '--commit', sourceCommit,
+      '--asset-manifest', manifest, '--timeout-seconds', '0.05'
+    ], {encoding: 'utf8', timeout: 5000});
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+  });
+
+  it('does not silently skip a symlinked entry point', () => {
+    const script = join(temporaryDirectory(), 'verify-pages-origin.mjs');
+    symlinkSync(join(process.cwd(), '.github/scripts/verify-pages-origin.mjs'), script);
+
+    const result = spawnSync(process.execPath, [script], {encoding: 'utf8', timeout: 5000});
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/usage: verify-pages-origin\.mjs verify/);
+    expect(result.stdout).toBe('');
+  });
 });
 
 describe('preparePagesSite', () => {
@@ -235,6 +364,78 @@ describe('verifyPagesOrigin', () => {
       protocol === 'https:' && host === PAGES_HOST && servername === PAGES_TLS_HOST
     )).toBe(true);
     expect(assetRequests).toHaveLength(0);
+  });
+
+  it('continues pinned checks when a timed-out request emits no transport events', async() => {
+    const artifact = deploymentAssetTree();
+    const requests = [];
+    const timedOutIp = PAGES_IPS[0];
+    let stallNextRequest = false;
+    let stalledRequest = false;
+    let time = 0;
+    const get = vi.spyOn(https, 'get').mockImplementation((options, onResponse) => {
+      const request = new EventEmitter();
+      request.setTimeout = () => {};
+      request.destroy = () => {};
+      if(stallNextRequest) {
+        stallNextRequest = false;
+        stalledRequest = true;
+        const response = new EventEmitter();
+        response.statusCode = 200;
+        response.headers = {'content-type': 'text/plain'};
+        response.complete = false;
+        process.nextTick(() => onResponse(response));
+        return request;
+      }
+
+      const isVersionPath = options.path.startsWith(VERSION_PATH);
+      const response = new EventEmitter();
+      response.statusCode = isVersionPath ? 200 : 404;
+      response.headers = {'content-type': 'text/plain'};
+      response.complete = true;
+      process.nextTick(() => {
+        onResponse(response);
+        process.nextTick(() => {
+          if(isVersionPath) response.emit('data', Buffer.from(`${sourceCommit}\n`));
+          response.emit('end');
+        });
+      });
+      return request;
+    });
+
+    let timeoutGuard;
+    try {
+      const result = await Promise.race([
+        verifyPagesOrigin({
+          origin: 'k3s',
+          sourceCommit,
+          assetManifest: artifact.manifest,
+          request: async(options) => {
+            requests.push(options);
+            if(!stalledRequest && options.ip === timedOutIp && options.path.startsWith(VERSION_PATH)) {
+              stallNextRequest = true;
+            }
+            return requestText(options);
+          },
+          requestAsset: async(options) => servedAsset(options, artifact),
+          now: () => time,
+          sleep: async(duration) => { time += duration; },
+          timeoutMs: 100,
+          pollIntervalMs: 10,
+          requestTimeoutMs: 10
+        }).then((result) => result, (error) => error),
+        new Promise((resolve) => {
+          timeoutGuard = setTimeout(() => resolve(null), 500);
+        })
+      ]);
+      expect(result).toMatchObject({routes: expect.any(Array)});
+      expect(result.routes.map(({ip}) => ip)).toEqual(PAGES_IPS);
+      expect(stalledRequest).toBe(true);
+      expect(requests.filter(({ip, path}) => ip === timedOutIp && path.startsWith(VERSION_PATH))).toHaveLength(2);
+    } finally {
+      clearTimeout(timeoutGuard);
+      get.mockRestore();
+    }
   });
 
   it('compares public Pages assets and every pinned IP over HTTPS', async() => {
