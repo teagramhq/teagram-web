@@ -43,8 +43,10 @@ async function withArtifact(callback) {
 
 async function withOrigin(root, callback, options = {}) {
   const requests = [];
+  const acceptedEncodings = [];
   const server = createServer((request, response) => {
     requests.push(request.url);
+    acceptedEncodings.push(request.headers['accept-encoding'] || '');
     const url = new URL(request.url || '/', 'http://127.0.0.1');
     if(!url.pathname.startsWith(proxyPrefix)) {
       response.writeHead(404).end();
@@ -88,7 +90,7 @@ async function withOrigin(root, callback, options = {}) {
   assert(address && typeof address === 'object');
 
   try {
-    await callback('http://127.0.0.1:' + address.port + proxyPrefix, requests);
+    await callback('http://127.0.0.1:' + address.port + proxyPrefix, requests, acceptedEncodings);
   } finally {
     const closed = once(server, 'close');
     server.close();
@@ -97,7 +99,7 @@ async function withOrigin(root, callback, options = {}) {
   }
 }
 
-async function runSmoke(url, manifestPath, timeoutSeconds) {
+async function runSmoke(url, manifestPath, timeoutSeconds, extraEnv = {}) {
   const command = timeoutSeconds === undefined ? process.execPath : 'timeout';
   const args = timeoutSeconds === undefined ? [] : ['--kill-after=1s', timeoutSeconds + 's', process.execPath];
   args.push(
@@ -107,7 +109,7 @@ async function runSmoke(url, manifestPath, timeoutSeconds) {
     artifactDigest,
     manifestPath
   );
-  const child = spawn(command, args);
+  const child = spawn(command, args, {env: {...process.env, ...extraEnv}});
   let stdout = '';
   let stderr = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => stdout += chunk);
@@ -299,5 +301,43 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert(requests.includes(proxyPrefix + 'app.js'));
       assert(!requests.includes(proxyPrefix + 'app.js?deploy=' + sourceCommit));
     });
+  });
+});
+
+test('bypasses environment proxies for loopback smoke requests', async () => {
+  await withArtifact(async ({root, manifest, manifestPath}) => {
+    let proxyRequests = 0;
+    const proxy = createServer((_request, response) => {
+      proxyRequests += 1;
+      response.writeHead(200, {'content-type': 'text/html'}).end('unexpected proxy response '.repeat(20));
+    });
+    proxy.listen(0, '127.0.0.1');
+    await once(proxy, 'listening');
+    const address = proxy.address();
+    assert(address && typeof address === 'object');
+    const proxyUrl = 'http://127.0.0.1:' + address.port;
+
+    try {
+      await withOrigin(root, async (url, requests, acceptedEncodings) => {
+        const result = await runSmoke(url, manifestPath, 5, {
+          NODE_OPTIONS: '--use-env-proxy',
+          HTTP_PROXY: proxyUrl,
+          http_proxy: proxyUrl,
+          HTTPS_PROXY: proxyUrl,
+          https_proxy: proxyUrl,
+          NO_PROXY: '',
+          no_proxy: ''
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(proxyRequests, 0);
+        assert(acceptedEncodings.every((encoding) => encoding === 'identity'));
+        assert.equal(requests.length, manifest.files.length + 1);
+      });
+    } finally {
+      const closed = once(proxy, 'close');
+      proxy.closeAllConnections();
+      proxy.close();
+      await closed;
+    }
   });
 });

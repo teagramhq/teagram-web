@@ -1,10 +1,12 @@
 import {createHash} from 'node:crypto';
+import {request as httpRequest} from 'node:http';
 import {
   lstatSync,
   readFileSync,
   readdirSync
 } from 'node:fs';
 import {join, resolve, sep} from 'node:path';
+import {Readable} from 'node:stream';
 import {fileURLToPath} from 'node:url';
 
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/;
@@ -16,6 +18,7 @@ const OPTIONAL_DEPLOYMENT_CONFIG_PATH = 'teagram-config.json';
 const CSS_URL_PATTERN = /url\(\s*(['"]?)(.*?)\1\s*\)/gi;
 const ARTIFACT_ORIGIN = 'https://artifact.invalid';
 const ASSET_VERIFICATION_WORKERS = 4;
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 function fail(message) {
   throw new Error('[deployment-assets] ' + message);
@@ -89,6 +92,42 @@ function assetReference(reference, importerPath) {
 
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function requestLoopbackResponse(url, options) {
+  return new Promise((resolve, reject) => {
+    const requestHeaders = Object.fromEntries(new Headers(options.headers).entries());
+    requestHeaders['accept-encoding'] = 'identity';
+    const request = httpRequest(url, {
+      agent: false,
+      method: options.method || 'GET',
+      headers: requestHeaders
+    }, (incoming) => {
+      const responseHeaders = new Headers();
+      for(const [name, value] of Object.entries(incoming.headers)) {
+        if(value !== undefined) responseHeaders.set(name, Array.isArray(value) ? value.join(', ') : value);
+      }
+
+      const status = incoming.statusCode || 502;
+      const body = [204, 205, 304].includes(status) ? null : Readable.toWeb(incoming);
+      if(body === null) incoming.resume();
+      resolve(new Response(body, {
+        status,
+        statusText: incoming.statusMessage,
+        headers: responseHeaders
+      }));
+    });
+    request.once('error', reject);
+    request.end();
+  });
+}
+
+export function fetchDeploymentResponse(url, options = {}) {
+  const target = url instanceof URL ? url : new URL(url);
+  if(target.protocol === 'http:' && LOOPBACK_HOSTNAMES.has(target.hostname)) {
+    return requestLoopbackResponse(target, options);
+  }
+  return fetch(target, options);
 }
 
 function isRequiredHashedAsset(path) {
@@ -394,7 +433,11 @@ export async function verifyDeploymentAssetManifest({
             } catch {
               fail('deployment asset URL is invalid: ' + displayPath);
             }
-            const fetched = await fetch(url, {cache: 'no-store', redirect: 'error'});
+            const fetched = await fetchDeploymentResponse(url, {cache: 'no-store', redirect: 'error'});
+            if(fetched.status !== 200) {
+              await fetched.body?.cancel().catch(() => {});
+              failAssetResponse('served asset ' + displayPath + ' returned HTTP ' + fetched.status);
+            }
             response = {
               status: fetched.status,
               bytes: await readPublishedSizeBody(fetched, displayPath, file.size),
