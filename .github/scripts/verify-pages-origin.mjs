@@ -368,8 +368,10 @@ async function main() {
 }
 
 if(import.meta.main) {
-  main().catch((error) => {
+  process.exitCode = 1;
+  main().then(() => {
+    process.exitCode = 0;
+  }).catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
   });
 }

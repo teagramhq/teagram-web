@@ -173,7 +173,9 @@ describe('requestText', () => {
       await expect(requestBytes({
         protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', port: server.address().port,
         path: '/stall', timeoutMs: 50
-      })).rejects.toBeInstanceOf(Error);
+      })).rejects.toMatchObject({
+        code: expect.stringMatching(/^(ETIMEDOUT|ECONNRESET)$/)
+      });
     } finally {
       server.closeAllConnections();
       await new Promise((resolve, reject) => {
@@ -213,6 +215,39 @@ describe('requestText', () => {
 });
 
 describe('verify-pages-origin CLI', () => {
+  it('fails when origin response stalls after headers', () => {
+    const directory = temporaryDirectory();
+    const preload = join(directory, 'hang-request.mjs');
+    const manifest = join(directory, 'asset-manifest.json');
+    writeFileSync(preload, [
+      'import {EventEmitter} from "node:events";',
+      'import https from "node:https";',
+      'https.get = (_options, onResponse) => {',
+      '  const request = new EventEmitter();',
+      '  request.setTimeout = () => {};',
+      '  request.destroy = () => {};',
+      '  const response = new EventEmitter();',
+      '  response.statusCode = 200;',
+      '  response.headers = {"content-type": "text/plain"};',
+      '  response.complete = false;',
+      '  process.nextTick(() => onResponse(response));',
+      '  return request;',
+      '};',
+      ''
+    ].join('\n'));
+    writeFileSync(manifest, '{}\n');
+
+    const result = spawnSync(process.execPath, [
+      '--import', preload,
+      join(process.cwd(), '.github/scripts/verify-pages-origin.mjs'),
+      'verify', '--origin', 'pages', '--commit', sourceCommit,
+      '--asset-manifest', manifest, '--timeout-seconds', '0.05'
+    ], {encoding: 'utf8', timeout: 5000});
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+  });
+
   it('does not silently skip a symlinked entry point', () => {
     const script = join(temporaryDirectory(), 'verify-pages-origin.mjs');
     symlinkSync(join(process.cwd(), '.github/scripts/verify-pages-origin.mjs'), script);
