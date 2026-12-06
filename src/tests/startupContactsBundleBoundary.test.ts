@@ -33,4 +33,7 @@ test('contacts tab stays in the chat-list startup bundle', async() => {
   const startupInputs = Object.keys(result.metafile.inputs).map((file) => relative(root, resolve(root, file)));
 
   expect(startupInputs).toContain('src/components/sidebarLeft/tabs/contacts.tsx');
+  expect(startupInputs).not.toContain('src/components/sidebarLeft/tabs/contactsFeatureList.tsx');
+  expect(startupInputs).not.toContain('src/components/sidebarLeft/contactsList.tsx');
+  expect(startupInputs).not.toContain('src/components/contactsSelection.ts');
 });
