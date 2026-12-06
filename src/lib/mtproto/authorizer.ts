@@ -663,6 +663,10 @@ export class Authorizer {
    * @param media for the media cluster of the DC, which has keys of its own
    */
   public authTemp(dcId: DcId, media: boolean, transport: MTTransport, expiresIn: number) {
+    if(isPrivateMtprotoTarget() || !Modes.pfs) {
+      return Promise.reject(new Error('[MT] temporary auth keys are disabled'));
+    }
+
     return this.sendReqPQ({
       dcId,
       temp: true,

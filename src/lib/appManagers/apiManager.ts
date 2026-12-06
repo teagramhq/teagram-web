@@ -614,7 +614,7 @@ export class ApiManager extends ApiManagerMethods {
     return [dcId, transportType, connectionType].join('-');
   }
 
-  public getAuthKeyFromHex(authKeyHex: string) {
+  public async getAuthKeyFromHex(authKeyHex: string) {
     return MTAuthKey.fromKey(bytesFromHex(authKeyHex));
   }
 

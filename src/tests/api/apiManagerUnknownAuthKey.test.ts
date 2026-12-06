@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import '@lib/crypto/crypto.worker';
+import Modes from '@config/modes';
 import {ApiManager} from '@appManagers/apiManager';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 import AccountController from '@lib/accounts/accountController';
@@ -11,6 +12,7 @@ import * as guestCredentialStorage from '@lib/guestCredentialStorage';
 import {Authorizer} from '@lib/mtproto/authorizer';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import MTPNetworker from '@lib/mtproto/networker';
+import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
 import rsaKeysManager from '@lib/mtproto/rsaKeysManager';
 import Schema from '@lib/mtproto/schema';
 import {TLDeserialization, TLSerialization} from '@lib/mtproto/tl_utils';
@@ -97,6 +99,12 @@ afterEach(() => {
 });
 
 describe('unknown auth keys', () => {
+  it('rejects malformed stored auth key input asynchronously', async() => {
+    const manager = Object.create(ApiManager.prototype) as ApiManager;
+
+    await expect(manager.getAuthKeyFromHex(undefined as any)).rejects.toThrow();
+  });
+
   it('logs out when the current networker reports an unknown auth key', async() => {
     const {manager} = createManager({code: -404, type: 'AUTH_KEY_UNKNOWN'}, 42);
 
@@ -509,5 +517,68 @@ describe('unknown auth keys', () => {
 
     expect(manager.logOut).not.toHaveBeenCalled();
     expect(recover).not.toHaveBeenCalled();
+  });
+});
+
+describe('PFS networker options', () => {
+  it('passes temporary keys to the networker without using the permanent key directly', async() => {
+    const previousPfs = Modes.pfs;
+    Modes.pfs = true;
+
+    try {
+      const permanentAuthKey = new MTAuthKey(new Uint8Array(256).fill(0xaa), new Uint8Array(8).fill(1));
+      const transport = {destroy: vi.fn()} as unknown as MTTransport;
+      const networker: any = {
+        log: vi.fn(),
+        sentMessages: {},
+        changeTransport(nextTransport: unknown) {
+          this.transport = nextTransport;
+        }
+      };
+      let networkerOptions: any;
+      const networkerFactory = {
+        getNetworker: vi.fn((options: any) => {
+          networkerOptions = options;
+          return networker;
+        })
+      };
+      const dcConfigurator = {
+        chosenServers: {},
+        chooseServer: vi.fn(() => transport)
+      };
+      const manager = Object.create(ApiManager.prototype) as ApiManager;
+      Object.assign(manager, {
+        accountNumber: 1,
+        cachedNetworkers: {websocket: {client: {}, download: {}, upload: {}}},
+        gettingNetworkers: {},
+        transportType: 'websocket',
+        timeManager: {},
+        rootScope: {myId: 0, premium: false},
+        dcConfigurator,
+        networkerFactory,
+        authorizer: {authTemp: vi.fn()},
+        tempAuthKeys: {},
+        getAccountNumber: () => 1,
+        getAuthKeyFromHex: vi.fn().mockResolvedValue(permanentAuthKey),
+        createLogger: () => Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()}),
+        setOnDrainIfNeeded: vi.fn(),
+        log: Object.assign(vi.fn(), {error: vi.fn()})
+      });
+      (ApiManager as any).fillTimeManagerOffsetPromise = undefined;
+      vi.spyOn(AccountController, 'get').mockResolvedValue({
+        dc2_auth_key: 'aa'.repeat(256),
+        dc2_server_salt: '11'.repeat(8)
+      } as any);
+      vi.spyOn(sessionStorage, 'get').mockResolvedValue(undefined as any);
+
+      await expect(manager.getNetworker(2)).resolves.toBe(networker);
+
+      expect(networkerOptions.tempAuthKeys).toBeInstanceOf(TempAuthKeys);
+      expect(networkerOptions.permAuthKey).toBe(permanentAuthKey);
+      expect(networkerOptions.authKey).toBeUndefined();
+      expect(networkerOptions.serverSalt).toBeUndefined();
+    } finally {
+      Modes.pfs = previousPfs;
+    }
   });
 });
