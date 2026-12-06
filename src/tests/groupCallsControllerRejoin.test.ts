@@ -25,7 +25,7 @@ vi.mock('@environment/userAgent', async(importOriginal) => {
 
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
 
-import {GroupCallsController} from '@lib/calls/groupCallsController';
+import {GroupCallsController} from '@lib/calls/groupCallsControllerImpl';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
 
 const INPUT = {_: 'inputGroupCall' as const, id: '900', access_hash: '901'};

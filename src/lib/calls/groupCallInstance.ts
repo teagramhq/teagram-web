@@ -24,7 +24,7 @@ import StreamManager, {waitForMediaTrackReplacements} from '@lib/calls/streamMan
 import {Ssrc} from '@lib/calls/types';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {AppManagers} from '@lib/managers';
-import {generateSelfVideo, makeSsrcsFromParticipant} from '@lib/calls/groupCallsController';
+import {generateSelfVideo, makeSsrcsFromParticipant} from '@lib/calls/groupCallsControllerImpl';
 import type {EncryptWorkerHost} from '@lib/calls/e2e/encryptWorkerHost';
 import type {CallStatusSnapshot} from '@lib/calls/e2e/encryptWorkerProtocol';
 import {

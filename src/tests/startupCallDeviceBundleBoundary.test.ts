@@ -4,10 +4,10 @@ import {relative, resolve} from 'node:path';
 
 const root = resolve(__dirname, '../..');
 
-test('call settings, P2P call engine and active-call device plumbing stay out of chat-list startup bundles', async() => {
+test('call settings, call engines and active-call UI stay out of chat-list startup bundles', async() => {
   const result = await build({
     absWorkingDir: root,
-    entryPoints: ['src/lib/appImManager.ts', 'src/components/topbarCall.tsx'],
+    entryPoints: ['src/lib/appImManager.ts'],
     bundle: true,
     write: false,
     metafile: true,
@@ -38,4 +38,9 @@ test('call settings, P2P call engine and active-call device plumbing stay out of
   expect(startupInputs).not.toContain('src/lib/calls/callInstance.ts');
   expect(startupInputs).not.toContain('src/lib/calls/applyDeviceToActiveCall.ts');
   expect(startupInputs).not.toContain('src/lib/calls/conferenceInviteError.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/groupCallsControllerImpl.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/groupCallInstance.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/groupCallConnectionInstance.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/conferenceInvitesControllerImpl.ts');
+  expect(startupInputs).not.toContain('src/components/topbarCallImpl.tsx');
 });

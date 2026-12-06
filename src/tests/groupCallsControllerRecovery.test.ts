@@ -119,7 +119,7 @@ vi.mock('@lib/calls/groupCallInstance', () => {
   return {default: FakeGroupCallInstance};
 });
 
-import {GroupCallsController} from '@lib/calls/groupCallsController';
+import {GroupCallsController} from '@lib/calls/groupCallsControllerImpl';
 import rootScope from '@lib/rootScope';
 import type {InputGroupCall} from '@layer';
 

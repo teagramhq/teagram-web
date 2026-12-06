@@ -114,6 +114,7 @@ export class CallsControllerFacade extends EventListenerBase<CallsControllerEven
     const groupCall = groupCallsController.groupCall;
     return !!(
       hasPendingCall ||
+      groupCallsController.hasPendingGroupCall ||
       rtmpCallsController.currentCall ||
       (groupCall && groupCall.state !== GROUP_CALL_STATE.CLOSED)
     );

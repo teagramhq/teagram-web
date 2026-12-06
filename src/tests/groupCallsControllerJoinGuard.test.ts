@@ -40,7 +40,7 @@ vi.mock('@lib/calls/helpers/createMainStreamManager', () => ({
   default: vi.fn(async() => ({stop: vi.fn()}))
 }));
 
-import groupCallsController from '@lib/calls/groupCallsController';
+import groupCallsController from '@lib/calls/groupCallsControllerImpl';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
 import type {InputGroupCall, Updates} from '@layer';
 
