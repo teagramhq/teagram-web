@@ -169,8 +169,12 @@ export default class CacheStorageController implements FileStorage {
     return this.openDbPromise ?? (this.openDbPromise = caches.open(this.dbName));
   }
 
+  private getCacheKey(entryName: string) {
+    return new URL('/' + entryName, globalThis.location.href).href;
+  }
+
   public delete(entryName: string) {
-    return this.timeoutOperation((cache) => cache.delete('/' + entryName));
+    return this.timeoutOperation((cache) => cache.delete(this.getCacheKey(entryName)));
   }
 
   /**
@@ -215,14 +219,14 @@ export default class CacheStorageController implements FileStorage {
   }
 
   public async has(entryName: string) {
-    const response = await this.timeoutOperation((cache) => cache.match('/' + entryName));
+    const response = await this.timeoutOperation((cache) => cache.match(this.getCacheKey(entryName)));
     return !!response;
   }
 
   public async get(entryName: string) {
     await this.waitToEnable();
 
-    const response = await this.timeoutOperation((cache) => cache.match('/' + entryName));
+    const response = await this.timeoutOperation((cache) => cache.match(this.getCacheKey(entryName)));
     if(!response) return undefined;
 
     if(this.config?.encryptable && await DeferredIsUsingPasscode.isUsingPasscode()) {
@@ -265,7 +269,7 @@ export default class CacheStorageController implements FileStorage {
       );
     }
 
-    return this.timeoutOperation((cache) => cache.put('/' + entryName, result), undefined, size);
+    return this.timeoutOperation((cache) => cache.put(this.getCacheKey(entryName), result), undefined, size);
   }
 
   public getFile(fileName: string, method: 'blob' | 'json' | 'text' = 'blob'): Promise<any> {

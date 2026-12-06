@@ -1728,7 +1728,6 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await recoveryInviteCdpSession.detach();
       await recoveryInvitePage.close();
     }
-
     const uncontrolledPage = await context.newPage();
     const cdpSession = await context.newCDPSession(uncontrolledPage);
     const uncontrolledStreamingRequests: string[] = [];
@@ -1780,19 +1779,29 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
         const blob = await recording;
         return Array.from(new Uint8Array(await blob.arrayBuffer()));
       });
-      const uncontrolledVideo = await uncontrolledPage.evaluate(async({doc, mediaBytes}) => {
+      const forcedDownloadVideo = await uncontrolledPage.evaluate(async({doc, mediaBytes}) => {
         doc.mime_type = 'video/webm';
         doc.size = mediaBytes.length;
         const saved = await (window as any).rootScope.managers.appDocsManager.saveDoc(doc);
-        // Simulate streamable metadata shared from another tab after this tab loses control.
         saved.supportsStreaming = true;
+        const proxy = (window as any).apiManagerProxy;
         const fileCacheName = (await caches.keys()).find((name) => name.endsWith('cachedFiles')) || 'cachedFiles';
         const fileCache = await caches.open(fileCacheName);
-        await fileCache.put(`/document_${doc.id}`, new Response(new Uint8Array(mediaBytes), {
+        const cacheKey = `/document_${doc.id}`;
+        await fileCache.put(cacheKey, new Response(new Uint8Array(mediaBytes), {
           headers: {'content-type': doc.mime_type}
         }));
+        const seededBytes = await (await fileCache.match(cacheKey))?.arrayBuffer();
+        if(!seededBytes || seededBytes.byteLength !== mediaBytes.length) {
+          throw new Error(`ApiFileManager cache seed mismatch: ${seededBytes?.byteLength} != ${mediaBytes.length}`);
+        }
 
-        const proxy = (window as any).apiManagerProxy;
+        const cachedFile = await Promise.race([
+          (window as any).rootScope.managers.apiFileManager.downloadMedia({media: saved, onlyCache: true}),
+          new Promise<Blob>((_, reject) => window.setTimeout(() => reject(new Error('ApiFileManager onlyCache probe did not settle')), 10_000))
+        ]);
+        if(cachedFile.size !== mediaBytes.length) throw new Error(`ApiFileManager cache size mismatch: ${cachedFile.size}`);
+
         const originalInvoke = proxy.invoke.bind(proxy);
         const downloadRequests: Array<{forceDownload?: boolean, mediaId?: string}> = [];
         proxy.invoke = (type: string, payload: any, ...args: any[]) => {
@@ -1802,9 +1811,13 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
           }
           return originalInvoke(type, payload, ...args);
         };
-        const appDownloadManager = (window as any).appDownloadManager;
-        appDownloadManager.construct((window as any).rootScope.managers);
-        const url = await appDownloadManager.downloadMediaURL({media: saved});
+        (window as any).appDownloadManager.construct((window as any).rootScope.managers);
+        const url = await Promise.race([
+          (window as any).appDownloadManager.downloadMediaURL({media: saved}),
+          new Promise<string>((_, reject) => window.setTimeout(() => reject(new Error(
+            `download did not settle: ${JSON.stringify({downloadRequests, cacheKey, seededBytes: seededBytes.byteLength})}`
+          )), 10_000))
+        ]);
         const video = document.createElement('video');
         video.muted = true;
         video.preload = 'auto';
@@ -1825,7 +1838,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
         });
         return {
           supportsStreaming: saved.supportsStreaming,
-          streamingAvailable: (window as any).apiManagerProxy.isDocumentStreamingAvailable(saved),
+          streamingAvailable: proxy.isDocumentStreamingAvailable(saved),
           url,
           currentSrc: video.currentSrc,
           duration: video.duration,
@@ -1834,14 +1847,14 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
           downloadRequests
         };
       }, {doc: streamingDocument(sharedWorkerDocumentId), mediaBytes: fixtureVideo});
-      expect(uncontrolledVideo.supportsStreaming).toBe(true);
-      expect(uncontrolledVideo.streamingAvailable).toBe(false);
-      expect(uncontrolledVideo.url).toMatch(/^blob:/);
-      expect(uncontrolledVideo.currentSrc).toBe(uncontrolledVideo.url);
-      expect(uncontrolledVideo.duration).toBeGreaterThan(0);
-      expect(uncontrolledVideo.currentTime).toBeGreaterThan(0);
-      expect(uncontrolledVideo.paused).toBe(false);
-      expect(uncontrolledVideo.downloadRequests).toEqual([{
+      expect(forcedDownloadVideo.supportsStreaming).toBe(true);
+      expect(forcedDownloadVideo.streamingAvailable).toBe(false);
+      expect(forcedDownloadVideo.url).toMatch(/^blob:/);
+      expect(forcedDownloadVideo.currentSrc).toBe(forcedDownloadVideo.url);
+      expect(forcedDownloadVideo.duration).toBeGreaterThan(0);
+      expect(forcedDownloadVideo.currentTime).toBeGreaterThan(0);
+      expect(forcedDownloadVideo.paused).toBe(false);
+      expect(forcedDownloadVideo.downloadRequests).toEqual([{
         forceDownload: true,
         mediaId: sharedWorkerDocumentId
       }]);
