@@ -420,10 +420,24 @@ export class AppImManager extends EventListenerBase<{
 
     this.columnEl.append(this.chatsContainer);
 
-    // Tip cards for the empty column. Imported lazily so this module (which the SolidJS hot-reload
-    // guard provider imports) isn't part of an import cycle with the components the cards use.
-    doubleRaf().then(() => import('@components/chatTips'))
-    .then(({renderChatTips}) => renderChatTips(this.chatsContainer));
+    // Load the empty-column tips after the chat-list snapshot has painted, outside the startup
+    // request boundary. The import remains lazy so this module is not pulled into the hot-reload
+    // guard's startup dependency graph.
+    const loadChatTips = () => {
+      void import('@components/chatTips').then(({renderChatTips}) => renderChatTips(this.chatsContainer));
+    };
+    const chatListSnapshot = document.querySelector('.chat-page-snapshot');
+    if(chatListSnapshot) {
+      const snapshotObserver = new IntersectionObserver((entries) => {
+        if(entries.some(({isIntersecting}) => isIntersecting)) {
+          snapshotObserver.disconnect();
+          requestAnimationFrame(loadChatTips);
+        }
+      });
+      snapshotObserver.observe(chatListSnapshot);
+    } else {
+      requestAnimationFrame(loadChatTips);
+    }
 
     this.createNewChat().buildPartsWhenIdle();
     this.chatsSelectTab(this.chat);

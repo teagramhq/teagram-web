@@ -59,6 +59,6 @@ export const STARTUP_CHUNK_GROUPS = [{
 }, {
   name: 'chat-tips',
   priority: 90,
-  includeDependenciesRecursively: false,
+  includeDependenciesRecursively: true,
   test: isChatTipModule
 }];

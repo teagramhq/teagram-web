@@ -36,6 +36,8 @@ test('startup support group folds the shared startup modules', () => {
 });
 
 test('chat tips stay in a separate chunk while shared initial utilities fold together', () => {
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'chat-tips')?.includeDependenciesRecursively).toBe(true);
+
   for(const moduleId of [
     'src/components/chatTips/index.tsx',
     'src/components/chatTips/appearanceCard.tsx',
