@@ -909,9 +909,28 @@ jobs:
           DEPLOY_SHA: ${{ needs.deploy-web.outputs.sha }}
           ASSET_MANIFEST: ${{ needs.build-pages-site.outputs.asset_manifest }}
         run: |
+          set -euo pipefail
           printf '%s\n' "$ASSET_MANIFEST" > "$RUNNER_TEMP/pages-asset-manifest.json"
-          node .github/scripts/verify-pages-origin.mjs verify \
+          verification="$(node .github/scripts/verify-pages-origin.mjs verify \
             --origin "$WEB_ORIGIN" \
             --commit "$DEPLOY_SHA" \
             --asset-manifest "$RUNNER_TEMP/pages-asset-manifest.json" \
-            --timeout-seconds 600
+            --timeout-seconds 600)"
+          printf '%s\n' "$verification"
+
+          case "$WEB_ORIGIN" in
+            k3s) expected_result="pages=verified sha=$DEPLOY_SHA" ;;
+            pages) expected_result="rollout=verified sha=$DEPLOY_SHA" ;;
+            *)
+              echo '::error::origin verifier received an unsupported selected origin'
+              exit 1
+              ;;
+          esac
+
+          routes_line_count="$(grep -Ec '^pages_origin_routes=verified count=[1-9][0-9]* ips=.+$' <<<"$verification" || true)"
+          result_line_count="$(grep -Ec '^(pages|rollout)=verified sha=' <<<"$verification" || true)"
+          expected_result_line_count="$(grep -Fxc "$expected_result" <<<"$verification" || true)"
+          if [[ "$routes_line_count" != 1 || "$result_line_count" != 1 || "$expected_result_line_count" != 1 ]]; then
+            echo '::error::origin verifier did not emit exactly one complete verified result'
+            exit 1
+          fi

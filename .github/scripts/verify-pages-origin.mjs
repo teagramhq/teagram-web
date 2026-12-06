@@ -2,7 +2,6 @@ import http from 'node:http';
 import https from 'node:https';
 import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 import {RETIRED_VERSION_URLS} from './pages-paths.mjs';
 
@@ -364,8 +363,7 @@ async function main() {
   console.log(origin === 'pages' ? 'rollout=verified sha=' + sourceCommit : 'pages=verified sha=' + sourceCommit);
 }
 
-const invokedScript = process.argv[1] && resolve(process.argv[1]);
-if(invokedScript === fileURLToPath(import.meta.url)) {
+if(import.meta.main) {
   main().catch((error) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

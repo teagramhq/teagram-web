@@ -1,4 +1,5 @@
 import {EventEmitter} from 'node:events';
+import {spawnSync} from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -155,6 +156,19 @@ describe('requestText', () => {
         server.close((error) => error ? reject(error) : resolve());
       });
     }
+  });
+});
+
+describe('verify-pages-origin CLI', () => {
+  it('does not silently skip a symlinked entry point', () => {
+    const script = join(temporaryDirectory(), 'verify-pages-origin.mjs');
+    symlinkSync(join(process.cwd(), '.github/scripts/verify-pages-origin.mjs'), script);
+
+    const result = spawnSync(process.execPath, [script], {encoding: 'utf8', timeout: 5000});
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/usage: verify-pages-origin\.mjs verify/);
+    expect(result.stdout).toBe('');
   });
 });
 

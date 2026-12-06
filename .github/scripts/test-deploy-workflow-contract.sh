@@ -1080,6 +1080,13 @@ check_contract() {
   pages_prepare_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Prepare the Pages site from the pinned image") | .run][0]')"
   pages_archive_run="$(query '[.jobs.build-pages-site.steps[] | select(.name == "Verify hidden resources in the Pages archive") | .run][0]')"
   pages_verify_run="$(query '[.jobs.deploy-pages.steps[] | select(.name == "Verify the selected public origin") | .run][0]')"
+  [[ "$pages_verify_run" == *'set -euo pipefail'* &&
+    "$pages_verify_run" == *'verification="$(node .github/scripts/verify-pages-origin.mjs verify'* &&
+    "$pages_verify_run" == *'pages_origin_routes=verified count='* &&
+    "$pages_verify_run" == *'routes_line_count='* &&
+    "$pages_verify_run" == *'result_line_count='* &&
+    "$pages_verify_run" == *'expected_result_line_count='* ]] ||
+    fail 'Pages origin verification must fail closed when it omits or duplicates its verified result lines'
   [[ "$pages_build_attempt_guard_run" == *'"$PIN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
     "$pages_build_attempt_guard_run" == *'"$FALLBACK_ATTEMPT" == "$GITHUB_RUN_ATTEMPT"'* &&
     "$pages_build_attempt_guard_run" == *'dispatch a fresh Deploy run on master'* ]] ||
