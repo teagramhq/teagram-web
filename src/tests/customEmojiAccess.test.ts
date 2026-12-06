@@ -100,6 +100,27 @@ function createStandaloneEmojiTab(managers: any = {}) {
   });
 }
 
+function createRendererVisibilityFixture(middlewareHelper: ReturnType<typeof getMiddleware>, renderPromise: Promise<void>) {
+  const renderer = Object.assign(document.createElement('div'), {
+    middlewareHelper,
+    add: vi.fn((): Promise<void> => renderPromise)
+  });
+  const customEmoji = Object.assign(document.createElement('span'), {docId: '42', clear: vi.fn()});
+  const emojiItem = document.createElement('div');
+  emojiItem.append(customEmoji);
+  const category = {
+    elements: {
+      container: document.createElement('div'),
+      items: document.createElement('div'),
+      renderer
+    },
+    items: [{docId: '42', element: emojiItem}]
+  };
+  const tab = Object.assign(Object.create(EmojiTab.prototype), {nativeEmojiFadeReady: false}) as EmojiTab;
+
+  return {tab, category};
+}
+
 describe('custom emoji access without Premium', () => {
   let previousPremium: boolean;
   let previousMyId: PeerId;
@@ -160,7 +181,7 @@ describe('custom emoji access without Premium', () => {
           items: document.createElement('div'),
           menuTabPadding: document.createElement('div')
         },
-        middlewareHelper: {get: () => vi.fn()},
+        middlewareHelper: {get: () => () => true},
         setCategoryItemsHeight: vi.fn()
       };
       const tab = Object.create(EmojiTab.prototype) as EmojiTab;
@@ -187,13 +208,50 @@ describe('custom emoji access without Premium', () => {
     }
   });
 
+  it('does not render a sticker set after its category middleware is destroyed', async() => {
+    let resolveStickerSet!: (result: {documents: any[]}) => void;
+    const stickerSetPromise = new Promise<{documents: any[]}>((resolve) => {
+      resolveStickerSet = resolve;
+    });
+    const middlewareHelper = getMiddleware();
+    const category = {
+      elements: {
+        container: document.createElement('div'),
+        title: document.createElement('div'),
+        items: document.createElement('div'),
+        menuTabPadding: document.createElement('div')
+      },
+      middlewareHelper,
+      setCategoryItemsHeight: vi.fn()
+    };
+    const tab = Object.assign(Object.create(EmojiTab.prototype), {
+      canUsePremiumEmojiAlways: true,
+      createCategory: vi.fn(() => category),
+      positionCategory: vi.fn(),
+      createEmojiRendererForCategory: vi.fn(),
+      renderStickerSetThumb: vi.fn(),
+      isCategoryVisible: vi.fn(() => true),
+      onCategoryVisibility: vi.fn(),
+      addEmojiToCategory: vi.fn(),
+      managers: {appStickersManager: {getStickerSet: vi.fn(() => stickerSetPromise)}}
+    }) as EmojiTab;
+
+    (tab as any).renderEmojiSet({id: 'set', title: 'Custom emoji', count: 1, pFlags: {emojis: true}} as any);
+    middlewareHelper.destroy();
+    resolveStickerSet({documents: [{id: '42', stickerEmojiRaw: '🔥'}]});
+    await stickerSetPromise;
+
+    expect(tab.addEmojiToCategory).not.toHaveBeenCalled();
+    expect((tab as any).onCategoryVisibility).not.toHaveBeenCalled();
+  });
+
   it('adds custom emoji to the items container when the real category visibility callback enters view', () => {
     const categoryContainer = document.createElement('div');
     const itemsContainer = document.createElement('div');
     const customEmoji = Object.assign(document.createElement('span'), {docId: '42', clear: vi.fn()});
     const emojiItem = document.createElement('div');
     emojiItem.append(customEmoji);
-    const renderer = {add: vi.fn()};
+    const renderer = {middlewareHelper: getMiddleware(), add: vi.fn()};
     const category = {
       elements: {container: categoryContainer, items: itemsContainer, renderer},
       items: [{docId: '42', element: emojiItem}]
@@ -210,6 +268,68 @@ describe('custom emoji access without Premium', () => {
     expect(itemsContainer.contains(emojiItem)).toBe(true);
     expect(renderer.add).toHaveBeenCalledOnce();
     expect(renderer.add.mock.calls[0][0].addCustomEmojis.get('42')).toEqual(new Set([customEmoji]));
+  });
+
+  it('consumes renderer cancellation after the category middleware is cleaned', async() => {
+    const middlewareHelper = getMiddleware();
+    let rejectRender!: (error: unknown) => void;
+    const renderPromise = new Promise<void>((_resolve, reject) => {
+      rejectRender = reject;
+    });
+    const renderOutcome = renderPromise.then(
+      (): undefined => undefined,
+      (error: unknown): unknown => error
+    );
+    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
+
+    const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    middlewareHelper.clean();
+    const cancellation = {type: 'MIDDLEWARE'};
+    rejectRender(cancellation);
+
+    expect(await renderOutcome).toBe(cancellation);
+    await expect(handledRender).resolves.toBeUndefined();
+  });
+
+  it('propagates renderer middleware errors while its category remains alive', async() => {
+    const middlewareHelper = getMiddleware();
+    let rejectRender!: (error: unknown) => void;
+    const renderPromise = new Promise<void>((_resolve, reject) => {
+      rejectRender = reject;
+    });
+    const renderOutcome = renderPromise.then(
+      (): undefined => undefined,
+      (error: unknown): unknown => error
+    );
+    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
+
+    const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    const failure = {type: 'MIDDLEWARE'};
+    rejectRender(failure);
+
+    expect(await renderOutcome).toBe(failure);
+    await expect(handledRender).rejects.toBe(failure);
+  });
+
+  it('propagates unrelated renderer errors after its category middleware is cleaned', async() => {
+    const middlewareHelper = getMiddleware();
+    let rejectRender!: (error: unknown) => void;
+    const renderPromise = new Promise<void>((_resolve, reject) => {
+      rejectRender = reject;
+    });
+    const renderOutcome = renderPromise.then(
+      (): undefined => undefined,
+      (error: unknown): unknown => error
+    );
+    const {tab, category} = createRendererVisibilityFixture(middlewareHelper, renderPromise);
+
+    const handledRender = (tab as any)._onCategoryVisibility(category, true);
+    middlewareHelper.clean();
+    const failure = new Error('emoji render failed');
+    rejectRender(failure);
+
+    expect(await renderOutcome).toBe(failure);
+    await expect(handledRender).rejects.toBe(failure);
   });
 
   it('keeps custom emoji on the main-thread canvas when the dedicated mode is enabled', () => {
