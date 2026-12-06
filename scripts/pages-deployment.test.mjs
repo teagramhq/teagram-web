@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync
 } from 'node:fs';
-import {createServer} from 'node:http';
+import http, {createServer} from 'node:http';
 import https from 'node:https';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -155,6 +155,59 @@ describe('requestText', () => {
       await new Promise((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
       });
+    }
+  });
+
+  it('rejects when a response stalls after headers past the request timeout', async() => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, {'content-length': '100', 'content-type': 'text/plain'});
+      response.flushHeaders();
+      response.write('partial');
+    });
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
+
+    try {
+      await expect(requestBytes({
+        protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', port: server.address().port,
+        path: '/stall', timeoutMs: 50
+      })).rejects.toBeInstanceOf(Error);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
+  it('rejects when a response closes without an error before completion', async() => {
+    const response = new EventEmitter();
+    response.complete = false;
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = (error) => {
+      if(error) process.nextTick(() => request.emit('error', error));
+    };
+    const get = vi.spyOn(http, 'get').mockImplementation((_options, onResponse) => {
+      process.nextTick(() => {
+        onResponse(response);
+        process.nextTick(() => response.emit('close'));
+      });
+      return request;
+    });
+
+    try {
+      const result = await Promise.race([
+        requestBytes({
+          protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', path: '/probe', timeoutMs: 200
+        }).then(() => null, (error) => error),
+        new Promise((resolve) => setTimeout(() => resolve(null), 20))
+      ]);
+      expect(result).toMatchObject({code: 'ECONNRESET'});
+    } finally {
+      get.mockRestore();
     }
   });
 });

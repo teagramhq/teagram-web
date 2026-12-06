@@ -88,10 +88,14 @@ export function requestBytes({
         bytes: Buffer.concat(chunks),
         contentType: response.headers['content-type'] || ''
       }));
-      response.on('aborted', () => finish(rejectResponse, Object.assign(
+      const rejectIncompleteResponse = () => finish(rejectResponse, Object.assign(
         new Error('response ended before the message completed'), {code: 'ECONNRESET'}
-      )));
+      ));
+      response.on('aborted', rejectIncompleteResponse);
       response.on('error', (error) => finish(rejectResponse, error));
+      response.on('close', () => {
+        if(!response.complete) rejectIncompleteResponse();
+      });
     });
     const timeoutError = Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'});
     deadlineTimer = setTimeout(() => {
