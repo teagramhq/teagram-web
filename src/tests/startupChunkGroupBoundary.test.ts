@@ -35,6 +35,11 @@ test('startup support group folds the shared startup modules', () => {
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
 });
 
+test('contacts feature dependencies fold into the already-loaded startup support chunk', () => {
+  expect(groupFor('src/components/sidebarLeft/tabs/contacts.tsx')).toBe('startup-support');
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-support')?.includeDependenciesRecursively).toBe(true);
+});
+
 test('chat tips stay in a separate chunk while shared initial utilities fold together', () => {
   expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'chat-tips')?.includeDependenciesRecursively).toBe(true);
 

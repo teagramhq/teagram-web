@@ -42,7 +42,8 @@ const isStartupSupportModule = (id: string) => {
     'src/config/font.ts',
     'src/helpers/solid/createUnifiedSignal.ts',
     'src/components/ripple.ts',
-    'src/components/rippleElement.tsx'
+    'src/components/rippleElement.tsx',
+    'src/components/sidebarLeft/tabs/contacts.tsx'
   ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
 };
 
