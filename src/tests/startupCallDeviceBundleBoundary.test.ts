@@ -37,4 +37,5 @@ test('call settings, P2P call engine and active-call device plumbing stay out of
   expect(startupInputs).not.toContain('src/lib/calls/callsControllerImpl.ts');
   expect(startupInputs).not.toContain('src/lib/calls/callInstance.ts');
   expect(startupInputs).not.toContain('src/lib/calls/applyDeviceToActiveCall.ts');
+  expect(startupInputs).not.toContain('src/lib/calls/conferenceInviteError.ts');
 });

@@ -88,7 +88,6 @@ import conferenceInvitesController from '@lib/calls/conferenceInvitesController'
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
 import callsController from '@lib/calls/callsController';
 import {preloadNoiseSuppression} from '@lib/calls/noiseSuppression/noiseSuppression';
-import getConferenceInviteErrorLangKey from '@lib/calls/conferenceInviteError';
 import {groupCallToInput} from '@lib/calls/helpers/groupCallUpdates';
 import sameInputGroupCall from '@lib/calls/helpers/sameInputGroupCall';
 import getFilesFromEvent from '@helpers/files/getFilesFromEvent';
@@ -2634,6 +2633,7 @@ export class AppImManager extends EventListenerBase<{
         participantPeerIds = preview.participantPeerIds;
         participantsCount = resolved.participants_count;
       } catch(err) {
+        const {default: getConferenceInviteErrorLangKey} = await import('@lib/calls/conferenceInviteError');
         toastNew({langPackKey: getConferenceInviteErrorLangKey(err)});
         this.log.error('resolveConferenceCall failed', err);
         return;
@@ -2711,6 +2711,7 @@ export class AppImManager extends EventListenerBase<{
       // Server's "this invite link is dead / call ended" responses. Match
       // tdesktop's `lng_confcall_link_inactive` UX (window_session_controller.cpp:1052).
       // Transport / chain / unknown failures keep the generic error fallback.
+      const {default: getConferenceInviteErrorLangKey} = await import('@lib/calls/conferenceInviteError');
       toastNew({langPackKey: getConferenceInviteErrorLangKey(err)});
       console.error('joinConference failed', err);
       throw err;
