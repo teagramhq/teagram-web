@@ -1,6 +1,6 @@
 import {createEffect, createResource, on, onCleanup, Ref} from 'solid-js';
 import {ScrollableX} from '@components/scrollable';
-import {AppBackgroundTab} from '@components/sidebarLeft/tabs/background';
+import addWallpaperPreview from '@components/sidebarLeft/tabs/backgroundPreview';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import {attachPickerGrid} from '@helpers/dom/attachListNavigation';
 import findUpClassName from '@helpers/dom/findUpClassName';
@@ -194,7 +194,7 @@ export default function ChatThemesPicker(props: ChatThemesPickerProps) {
       .map((themeSettings) => {
         const shouldBlend = themeSettings.base_theme._ === 'baseThemeTinted' && !isCurated && themeSettings.wallpaper;
         const wp = shouldBlend ? blendWallpaperForTinted(themeSettings.wallpaper, themeSettings.accent_color) : themeSettings.wallpaper;
-        const result = AppBackgroundTab.addWallPaper(wp, undefined, themeSettings.base_theme._);
+        const result = addWallpaperPreview(wp, undefined, themeSettings.base_theme._);
         // addWallPaper returns undefined for a pattern wallpaper with no colors —
         // skip rather than deref (matches the tinted-fallback guard below).
         if(!result) return undefined;
@@ -210,7 +210,7 @@ export default function ChatThemesPicker(props: ChatThemesPickerProps) {
         const nightEntry = theme.settings.find((s) => s.base_theme._ === 'baseThemeNight');
         if(nightEntry?.wallpaper) {
           const blendedWp = blendWallpaperForTinted(nightEntry.wallpaper, nightEntry.accent_color);
-          const result = AppBackgroundTab.addWallPaper(blendedWp, undefined, 'baseThemeTinted');
+          const result = addWallpaperPreview(blendedWp, undefined, 'baseThemeTinted');
           if(result) {
             k.wallPaperContainers['baseThemeTinted'] = result.container;
             solidRoots.push(result.dispose);

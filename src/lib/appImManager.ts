@@ -106,7 +106,6 @@ import parseUriParams from '@helpers/string/parseUriParams';
 import getMessageThreadId from '@appManagers/utils/messages/getMessageThreadId';
 import findUpTag from '@helpers/dom/findUpTag';
 import showForwardPopup from '@components/popups/forward';
-import {AppBackgroundTab} from '@components/sidebarLeft/tabs/background';
 import partition from '@helpers/array/partition';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import liteMode, {LiteModeKey} from '@helpers/liteMode';
@@ -489,7 +488,12 @@ export class AppImManager extends EventListenerBase<{
       animationIntersector.checkAnimations2(false);
     });
 
-    themeController.AppBackgroundTab = AppBackgroundTab;
+    themeController.AppBackgroundTab = {
+      setBackgroundDocument: async(...args) => {
+        const {AppBackgroundTab} = await import('@components/sidebarLeft/tabs/background');
+        return AppBackgroundTab.setBackgroundDocument(...args);
+      }
+    };
     themeController.appChatBackground = appChatBackground;
 
     if(IS_FIREFOX && apiManagerProxy.oldVersion && compareVersion(apiManagerProxy.oldVersion, '1.4.3') === -1) {

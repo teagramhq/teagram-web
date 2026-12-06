@@ -202,9 +202,9 @@ export class ThemeController {
   private _themeColorElem: Element;
   private systemTheme: AppTheme['name'];
   private styleElement: HTMLStyleElement;
-  public AppBackgroundTab: typeof AppBackgroundTab;
-  // Injected by appImManager (avoids an import cycle, mirrors AppBackgroundTab). Used to await
-  // the wallpaper re-render inside the theme-switch view transition so it's captured in sync.
+  public AppBackgroundTab: Pick<typeof AppBackgroundTab, 'setBackgroundDocument'>;
+  // Injected by appImManager as a lazy operation to avoid loading the Background settings tab at
+  // startup. Used to await the wallpaper re-render inside the theme-switch view transition.
   public appChatBackground: AppChatBackground;
   private applied: boolean;
 

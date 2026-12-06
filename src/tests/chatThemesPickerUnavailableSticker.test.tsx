@@ -18,7 +18,7 @@ vi.mock('@components/scrollable', () => ({
     append(...elements: Node[]) { this.container.append(...elements); }
   }
 }));
-vi.mock('@components/sidebarLeft/tabs/background', () => ({AppBackgroundTab: {addWallPaper: vi.fn()}}));
+vi.mock('@components/sidebarLeft/tabs/backgroundPreview', () => ({default: vi.fn()}));
 vi.mock('@helpers/dom/clickEvent', () => ({attachClickEvent: vi.fn()}));
 vi.mock('@helpers/dom/attachListNavigation', () => ({attachPickerGrid: vi.fn(() => vi.fn())}));
 vi.mock('@helpers/dom/findUpClassName', () => ({default: vi.fn()}));
