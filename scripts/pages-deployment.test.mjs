@@ -212,6 +212,33 @@ describe('requestText', () => {
       get.mockRestore();
     }
   });
+
+  it('rejects on timeout when destroying the request emits no transport events', async() => {
+    const response = new EventEmitter();
+    response.statusCode = 200;
+    response.headers = {};
+    response.complete = false;
+    const request = new EventEmitter();
+    request.setTimeout = () => {};
+    request.destroy = vi.fn();
+    const get = vi.spyOn(http, 'get').mockImplementation((_options, onResponse) => {
+      process.nextTick(() => onResponse(response));
+      return request;
+    });
+
+    try {
+      const result = await Promise.race([
+        requestBytes({
+          protocol: 'http:', host: PAGES_HOST, ip: '127.0.0.1', path: '/stall', timeoutMs: 10
+        }).then(() => null, (error) => error),
+        new Promise((resolve) => setTimeout(() => resolve(null), 100))
+      ]);
+      expect(result).toMatchObject({code: 'ETIMEDOUT'});
+      expect(request.destroy).toHaveBeenCalledOnce();
+    } finally {
+      get.mockRestore();
+    }
+  });
 });
 
 describe('verify-pages-origin CLI', () => {
@@ -337,6 +364,78 @@ describe('verifyPagesOrigin', () => {
       protocol === 'https:' && host === PAGES_HOST && servername === PAGES_TLS_HOST
     )).toBe(true);
     expect(assetRequests).toHaveLength(0);
+  });
+
+  it('continues pinned checks when a timed-out request emits no transport events', async() => {
+    const artifact = deploymentAssetTree();
+    const requests = [];
+    const timedOutIp = PAGES_IPS[0];
+    let stallNextRequest = false;
+    let stalledRequest = false;
+    let time = 0;
+    const get = vi.spyOn(https, 'get').mockImplementation((options, onResponse) => {
+      const request = new EventEmitter();
+      request.setTimeout = () => {};
+      request.destroy = () => {};
+      if(stallNextRequest) {
+        stallNextRequest = false;
+        stalledRequest = true;
+        const response = new EventEmitter();
+        response.statusCode = 200;
+        response.headers = {'content-type': 'text/plain'};
+        response.complete = false;
+        process.nextTick(() => onResponse(response));
+        return request;
+      }
+
+      const isVersionPath = options.path.startsWith(VERSION_PATH);
+      const response = new EventEmitter();
+      response.statusCode = isVersionPath ? 200 : 404;
+      response.headers = {'content-type': 'text/plain'};
+      response.complete = true;
+      process.nextTick(() => {
+        onResponse(response);
+        process.nextTick(() => {
+          if(isVersionPath) response.emit('data', Buffer.from(`${sourceCommit}\n`));
+          response.emit('end');
+        });
+      });
+      return request;
+    });
+
+    let timeoutGuard;
+    try {
+      const result = await Promise.race([
+        verifyPagesOrigin({
+          origin: 'k3s',
+          sourceCommit,
+          assetManifest: artifact.manifest,
+          request: async(options) => {
+            requests.push(options);
+            if(!stalledRequest && options.ip === timedOutIp && options.path.startsWith(VERSION_PATH)) {
+              stallNextRequest = true;
+            }
+            return requestText(options);
+          },
+          requestAsset: async(options) => servedAsset(options, artifact),
+          now: () => time,
+          sleep: async(duration) => { time += duration; },
+          timeoutMs: 100,
+          pollIntervalMs: 10,
+          requestTimeoutMs: 10
+        }).then((result) => result, (error) => error),
+        new Promise((resolve) => {
+          timeoutGuard = setTimeout(() => resolve(null), 500);
+        })
+      ]);
+      expect(result).toMatchObject({routes: expect.any(Array)});
+      expect(result.routes.map(({ip}) => ip)).toEqual(PAGES_IPS);
+      expect(stalledRequest).toBe(true);
+      expect(requests.filter(({ip, path}) => ip === timedOutIp && path.startsWith(VERSION_PATH))).toHaveLength(2);
+    } finally {
+      clearTimeout(timeoutGuard);
+      get.mockRestore();
+    }
   });
 
   it('compares public Pages assets and every pinned IP over HTTPS', async() => {

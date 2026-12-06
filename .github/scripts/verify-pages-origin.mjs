@@ -98,13 +98,14 @@ export function requestBytes({
       });
     });
     const timeoutError = Object.assign(new Error('version request timed out'), {code: 'ETIMEDOUT'});
-    deadlineTimer = setTimeout(() => {
+    const rejectOnTimeout = () => {
+      if(settled) return;
+      finish(rejectResponse, timeoutError);
       request.destroy(timeoutError);
-    }, timeoutMs);
-    request.setTimeout(timeoutMs, () => {
-      request.destroy(timeoutError);
-    });
+    };
     request.on('error', (error) => finish(rejectResponse, error));
+    deadlineTimer = setTimeout(rejectOnTimeout, timeoutMs);
+    request.setTimeout(timeoutMs, rejectOnTimeout);
   });
 }
 
