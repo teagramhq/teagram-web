@@ -26,6 +26,7 @@ const isStartupSupportModule = (id: string) => {
     'src/config/modes.ts',
     'src/config/debug.ts',
     'src/environment/userAgent.ts',
+    'src/components/animationIntersector.ts',
     'src/components/autoHeight.tsx',
     'src/helpers/animation.ts',
     'src/helpers/eventListenerBase.ts',
