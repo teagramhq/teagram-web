@@ -198,6 +198,8 @@ import generatePremiumIcon from '@components/generatePremiumIcon';
 import deriveEditorDraftContent from '@components/chat/inputEditor/draftContent';
 import captureInputContent from '@components/chat/inputEditor/captureInputContent';
 
+const RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY = 1000;
+
 const HOT_CHAT_INPUTS = import.meta.hot ? [] as ChatInput[] : null;
 let botCommandsListId = 0;
 
@@ -343,7 +345,18 @@ export default class ChatInput {
       cancelEvent(event);
       void this.sendMessage();
     });
-    this.listenerSetter.add(this.messageInput)('focusin', () => {void this.ensureRichMessageInput();});
+    this.listenerSetter.add(this.messageInput)('focusin', () => {
+      if(this.richMessageInput || this.richMessageInputLoad || this.richMessageInputFocusTimeout !== undefined) return;
+      this.richMessageInputFocusTimeout = setTimeout(() => {
+        this.richMessageInputFocusTimeout = undefined;
+        void this.ensureRichMessageInput();
+      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
+    });
+    this.listenerSetter.add(this.messageInput)('focusout', () => {
+      if(this.richMessageInputFocusTimeout === undefined) return;
+      clearTimeout(this.richMessageInputFocusTimeout);
+      this.richMessageInputFocusTimeout = undefined;
+    });
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
 
@@ -392,6 +405,10 @@ export default class ChatInput {
   }
 
   private ensureRichMessageInput() {
+    if(this.richMessageInputFocusTimeout !== undefined) {
+      clearTimeout(this.richMessageInputFocusTimeout);
+      this.richMessageInputFocusTimeout = undefined;
+    }
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
@@ -409,7 +426,7 @@ export default class ChatInput {
         else this.messageInputEditor?.focusAtEnd();
       }
       this.onMessageInput(undefined, true);
-      this.richMessageInput?.mountAccessories(this.messageInputAccessoriesBefore, this.messageInputAccessoriesAfter);
+      this.mountMessageInputAccessories();
     }).catch((error) => {
       this.richMessageInputLoad = undefined;
       console.error('Failed to load the rich message composer', error);
@@ -419,6 +436,17 @@ export default class ChatInput {
 
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
+  private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
+
+  private mountMessageInputAccessories() {
+    if(this.richMessageInput) {
+      this.richMessageInput.mountAccessories(this.messageInputAccessoriesBefore, this.messageInputAccessoriesAfter);
+      return;
+    }
+
+    this.newMessageWrapper.prepend(...this.messageInputAccessoriesBefore);
+    this.newMessageWrapper.append(...this.messageInputAccessoriesAfter);
+  }
 
   public setMessageInputExpanded(expanded: boolean, animate = false) {this.richMessageInput?.setExpanded(expanded, animate);}
   public captureRichMediaPasteTarget(event: ClipboardEvent | DragEvent) {return this.richMessageInput?.captureMediaTarget(event);}
@@ -1658,7 +1686,7 @@ export default class ChatInput {
       this.btnToggleEmoticons,
       this.fileInput
     ].filter(Boolean);
-    this.richMessageInput?.mountAccessories(this.messageInputAccessoriesBefore, this.messageInputAccessoriesAfter);
+    this.mountMessageInputAccessories();
 
     if(this.replyElements?.container) this.rowsWrapper.append(this.replyElements.container);
     this.autocompleteHelperController = new AutocompleteHelperController();
@@ -2737,6 +2765,10 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
+    if(this.richMessageInputFocusTimeout !== undefined) {
+      clearTimeout(this.richMessageInputFocusTimeout);
+      this.richMessageInputFocusTimeout = undefined;
+    }
     if(this.richMessageInput) this.richMessageInput.destroy();
     else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
