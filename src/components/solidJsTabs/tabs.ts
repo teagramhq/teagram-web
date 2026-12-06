@@ -11,6 +11,7 @@ import {SetStoreFunction} from 'solid-js/store';
 import {scaffoldSolidJSTab, scaffoldSolidJSTabEventable} from '@components/solidJsTabs/scaffoldSolidJSTab';
 import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
 import rootScope from '@lib/rootScope';
+import Contacts from '@components/sidebarLeft/tabs/contacts';
 import type {EditProfileTabPayload} from '@components/sidebarLeft/tabs/editProfile';
 import type {BusinessHoursTabPayload} from '@components/sidebarLeft/tabs/businessHours';
 import type {BusinessLocationTabPayload} from '@components/sidebarLeft/tabs/businessLocation';
@@ -313,7 +314,7 @@ type AppContactsTabPayload = AppContactsTabOptions | void;
 export const AppContactsTab =
   scaffoldSolidJSTab<AppContactsTabPayload>({
     title: 'Contacts',
-    getComponentModule: () => import('../sidebarLeft/tabs/contacts')
+    getComponentModule: () => Promise.resolve({default: Contacts})
   });
 (AppContactsTab as any).noSame = true;
 
