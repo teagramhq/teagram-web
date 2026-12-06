@@ -8,6 +8,7 @@ import {createServer} from 'node:https';
 import type {Duplex} from 'node:stream';
 import {expect, test} from '@playwright/test';
 import {WebSocketServer} from 'ws';
+import {clickWithPrivateAuthDiagnostics} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
 
 async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
@@ -966,7 +967,12 @@ test('a refused invite keeps the registration details and shows the shared error
   await registration.locator('input[aria-label="Display name"]').fill('Refused Invite User');
   await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
   await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
-  await registration.getByRole('button', {name: 'Create account'}).click();
+  await clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    registration.getByRole('button', {name: 'Create account'}),
+    'registration-create-account'
+  );
 
   const inviteField = registration.locator('input[aria-label="Invite link or code"]');
   await expect(inviteField).toBeFocused();

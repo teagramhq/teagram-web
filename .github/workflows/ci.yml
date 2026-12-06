@@ -147,6 +147,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Test custom-server evidence sanitization
+        run: node --test .github/scripts/test-collect-custom-server-smoke-artifacts.mjs
+
       # GitHub-hosted Ubuntu images already include browser runtime libraries; avoid apt mirror resolution here.
       - name: Install Playwright Chromium and Firefox
         run: pnpm exec playwright install chromium firefox
@@ -251,6 +254,7 @@ jobs:
           printf 'stage=wait_for_readiness result=success\n'
 
       - name: Run private username auth browser smoke
+        id: private-auth-smoke
         run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/privateUsernameSignIn.spec.ts e2e/privateUsernameSignInTurnstile.spec.ts e2e/privateUsernameRegistration.spec.ts e2e/userInvites.spec.ts e2e/guestSignup.spec.ts e2e/customServerRegistration.spec.ts e2e/chatHiddenVisibility.spec.ts
 
       - name: Run real custom-server guest signup browser smoke
@@ -331,7 +335,7 @@ jobs:
         env:
           TWEB_MIGRATION_OUTCOME: ${{ steps.migrate-server.outcome || 'not-run' }}
           TWEB_STARTUP_OUTCOME: ${{ (steps.local-server.outcome == 'failure' || steps.custom-server-fixture.outcome == 'failure') && 'failure' || steps.local-server.outcome || steps.custom-server-fixture.outcome || 'not-run' }}
-          TWEB_CUSTOM_SERVER_SMOKE_OUTCOME: ${{ (steps.custom-server-smoke.outcome == 'failure' || steps.custom-server-guest-smoke.outcome == 'failure') && 'failure' || steps.custom-server-smoke.outcome || steps.custom-server-guest-smoke.outcome || 'not-run' }}
+          TWEB_CUSTOM_SERVER_SMOKE_OUTCOME: ${{ (steps.private-auth-smoke.outcome == 'failure' || steps.custom-server-smoke.outcome == 'failure' || steps.custom-server-guest-smoke.outcome == 'failure') && 'failure' || steps.custom-server-smoke.outcome || steps.custom-server-guest-smoke.outcome || 'not-run' }}
           TWEB_PRIVATE_AUTH_JSON_REPORT: ${{ runner.temp }}/custom-server-playwright-report.json
         run: node .github/scripts/collect-custom-server-smoke-artifacts.mjs
 
@@ -340,7 +344,7 @@ jobs:
           ${{
             always() &&
             steps.diagnostics.outputs.artifact_ready == 'true' &&
-            (steps.migrate-server.outcome == 'failure' || steps.local-server.outcome == 'failure' || steps.custom-server-fixture.outcome == 'failure' || steps.custom-server-guest-smoke.outcome == 'failure' || steps.custom-server-smoke.outcome == 'failure')
+            (steps.migrate-server.outcome == 'failure' || steps.local-server.outcome == 'failure' || steps.custom-server-fixture.outcome == 'failure' || steps.private-auth-smoke.outcome == 'failure' || steps.custom-server-guest-smoke.outcome == 'failure' || steps.custom-server-smoke.outcome == 'failure')
           }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
