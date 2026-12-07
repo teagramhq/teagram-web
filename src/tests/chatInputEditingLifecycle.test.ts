@@ -10,7 +10,7 @@ import type {DraftMessage, Message, MessageEntity, RichMessage} from '@layer';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 
-const mocks = vi.hoisted(() => ({reply: vi.fn(), toast: vi.fn(), frames: [] as Array<() => void>}));
+const mocks = vi.hoisted(() => ({reply: vi.fn(), toast: vi.fn(), makeFocused: vi.fn(), frames: [] as Array<() => void>}));
 vi.mock('@helpers/schedulers', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/schedulers')>(),
   fastRaf: (callback: () => void) => mocks.frames.push(callback)
@@ -18,6 +18,7 @@ vi.mock('@helpers/schedulers', async(importOriginal) => ({
 vi.mock('@components/wrappers/messageForReply', () => ({default: mocks.reply}));
 vi.mock('@lib/richTextProcessor/wrapDraftText', () => ({default: () => document.createDocumentFragment()}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
+vi.mock('@helpers/dom/richInputHandler', () => ({default: {getInstance: () => ({makeFocused: mocks.makeFocused})}}));
 
 const completeRichMessage: RichMessage = {
   _: 'richMessage', pFlags: {}, photos: [], documents: [],
@@ -27,6 +28,7 @@ const completeRichMessage: RichMessage = {
 beforeEach(() => {
   mocks.reply.mockReset().mockResolvedValue(document.createDocumentFragment());
   mocks.toast.mockReset();
+  mocks.makeFocused.mockReset();
   mocks.frames.length = 0;
 });
 
@@ -43,6 +45,9 @@ function setup(partial = false) {
     managers: {appMessagesManager: {getRichMessage: vi.fn(async() => completeRichMessage)}},
     getMiddleware: () => () => current,
     messageInput: {isContentEditable: true, innerHTML: ''},
+    inputField: undefined as any,
+    richMessageInput: undefined as any,
+    ensureRichMessageInput: vi.fn(async() => {}),
     getPlaceholderParams: vi.fn(async(_editing: boolean) => ({key: 'Message' as const})),
     setMessageInputEditable: vi.fn((editable: boolean) => {}),
     updateMessageInputPlaceholder: vi.fn(() => ({oldKey: 'Message', oldArgs: []})),
@@ -59,6 +64,7 @@ function setup(partial = false) {
     clearInput: vi.fn()
   };
   const input = host as unknown as ChatInput;
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
   host.setMessageInputEditable.mockImplementation(editable => host.messageInput.isContentEditable = editable);
   host.setTopInfo.mockImplementation(() => ChatInput.prototype.clearHelper.call(input, 'edit', true));
   return {
@@ -118,6 +124,98 @@ test('uses the full rich message for preview and editing after fetch', async() =
   expect(host.setTopInfo.mock.calls[0][0].richMessage).toBe(completeRichMessage);
   expect(message.rich_message).toBe(completeRichMessage);
   expect(host.editMsgId).toBe(1);
+});
+
+test.each(['rejects', 'resolves without an editor'] as const)('does not open a rich edit when the composer import %s', async(loadResult) => {
+  const {host, edit} = setup(true);
+  host.inputField = {input: host.messageInput} as any;
+  const ensureRichMessageInput = host.ensureRichMessageInput;
+  if(loadResult === 'rejects') ensureRichMessageInput.mockRejectedValue(new Error('CHUNK_LOAD_FAILED'));
+  else ensureRichMessageInput.mockResolvedValue(undefined);
+
+  try {
+    await edit();
+    expect(ensureRichMessageInput).toHaveBeenCalledOnce();
+    expect(host.setTopInfo).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  } finally {
+    ensureRichMessageInput.mockReset();
+  }
+});
+
+test('stops restoring a rich message when the composer load resolves without an editor', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const ensureRichMessageInput = vi.fn().mockResolvedValueOnce(undefined).mockReturnValueOnce(pending);
+  const host: any = {
+    appliedInputDraft: undefined,
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined,
+    setInputValue: vi.fn(),
+    ensureRichMessageInput
+  };
+
+  expect(ChatInput.prototype.setInputValue.call(host as any, '', true, false, undefined, completeRichMessage)).toBe(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(ensureRichMessageInput).toHaveBeenCalledOnce();
+  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  pending.resolve();
+});
+
+test('reports a rejected composer load while restoring a rich message', async() => {
+  const messageInput = document.createElement('div');
+  const ensureRichMessageInput = vi.fn().mockRejectedValue(new Error('CHUNK_LOAD_FAILED'));
+  const host: any = {
+    appliedInputDraft: undefined,
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined,
+    setInputValue: vi.fn(),
+    ensureRichMessageInput
+  };
+
+  expect(ChatInput.prototype.setInputValue.call(host as any, '', true, false, undefined, completeRichMessage)).toBe(true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(ensureRichMessageInput).toHaveBeenCalledOnce();
+  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+});
+
+test('does not insert an emoji into a different peer after the composer loads', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const replaceSelection = vi.fn();
+  const editor = {
+    getRichValue: () => ({value: '', entities: [] as MessageEntity[], caretPos: -1}),
+    replaceSelection,
+    replaceTextRange: vi.fn()
+  };
+  const host: any = {
+    canSendPlain: () => true,
+    chat: {peerId: 42},
+    ensureRichMessageInput: vi.fn(() => pending),
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined
+  };
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
+  (host as any).insertAtCaret = (...args: Parameters<ChatInput['insertAtCaret']>) =>
+    ChatInput.prototype.insertAtCaret.apply(host as unknown as ChatInput, args);
+
+  ChatInput.prototype.insertAtCaret.call(host as any, '🙂');
+  host.chat.peerId = 43;
+  host.richMessageInput = {editor} as any;
+  pending.resolve();
+  await pending;
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  expect(replaceSelection).not.toHaveBeenCalled();
 });
 
 test.each([false, true])('reports only a current fetch error (stale=%s)', async(stale) => {

@@ -4080,10 +4080,29 @@ export default class ChatInput {
     }
 
     if(!this.messageInputEditor) {
+      const {peerId, threadId} = this.chat;
+      const messageInput = this.messageInput;
+      const middleware = this.getMiddleware();
+      const generation = this.inputValueGeneration;
+      const contentIsCurrent = captureInputContent(messageInput, this.messageInputEditor);
       const load = this.inputField && this.ensureRichMessageInput();
       if(!load) return;
-      void load.then(() => {
-        if(this.messageInputEditor) this.insertAtCaret(insertText, insertEntity, isHelper, replaceText);
+      void load.then(async() => {
+        await this.richMessageInput?.richReady;
+        if(!middleware() || this.chat.peerId !== peerId || this.chat.threadId !== threadId ||
+          this.messageInput !== messageInput || this.inputValueGeneration !== generation ||
+          !contentIsCurrent(this.messageInputEditor)) return;
+        if(!this.messageInputEditor) {
+          toastNew({langPackKey: 'Error.AnError'});
+          return;
+        }
+        this.insertAtCaret(insertText, insertEntity, isHelper, replaceText);
+      }).catch(() => {
+        if(middleware() && this.chat.peerId === peerId && this.chat.threadId === threadId &&
+          this.messageInput === messageInput && this.inputValueGeneration === generation &&
+          contentIsCurrent(this.messageInputEditor)) {
+          toastNew({langPackKey: 'Error.AnError'});
+        }
       });
       return;
     }
@@ -5362,7 +5381,10 @@ export default class ChatInput {
           richMessage = fullRichMessage;
         }
         if(richMessage) {
-          if(!this.messageInputEditor && this.inputField) await this.ensureRichMessageInput();
+          if(!this.messageInputEditor && this.inputField) {
+            await this.ensureRichMessageInput();
+            if(!this.messageInputEditor) throw new Error('RICH_MESSAGE_INPUT_UNAVAILABLE');
+          }
           if(!isCurrent()) return;
           const {default: canSafelyEditRichMessage} = await import('./inputEditor/richMessageEditability');
           if(!canSafelyEditRichMessage(richMessage)) {
@@ -5880,7 +5902,15 @@ export default class ChatInput {
       void load.then(async() => {
         await this.richMessageInput?.richReady;
         if(!middleware() || generation !== this.inputValueGeneration || !contentIsCurrent(this.messageInputEditor)) return;
+        if(!this.messageInputEditor) {
+          toastNew({langPackKey: 'Error.AnError'});
+          return;
+        }
         this.setInputValue(value, clear, focus, draftMessage, richMessage);
+      }).catch(() => {
+        if(middleware() && generation === this.inputValueGeneration && contentIsCurrent(this.messageInputEditor)) {
+          toastNew({langPackKey: 'Error.AnError'});
+        }
       });
       return true;
     }
