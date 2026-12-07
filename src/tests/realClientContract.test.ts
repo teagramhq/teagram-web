@@ -3894,6 +3894,25 @@ describe('discovery shared-worker network accounting', () => {
 });
 
 describe('real client scenario contract', () => {
+  it('clicks poll actions through their interactive menu items', () => {
+    const browserSource = readFileSync(resolve(process.cwd(), 'scripts/real-client/browser.cjs'), 'utf8');
+    const linkMenuSource = browserSource.slice(
+      browserSource.indexOf('async function attachSyntheticPollAnswerLink'),
+      browserSource.indexOf('async function openPollComposer')
+    );
+    const pollMenuStart = browserSource.indexOf('async function openPollComposer');
+    const pollMenuEnd = browserSource.indexOf('\nasync function ', pollMenuStart + 1);
+    const pollMenuSource = browserSource.slice(pollMenuStart, pollMenuEnd);
+    const stopPollMenuSource = browserSource.slice(
+      browserSource.indexOf('currentStage = `alice_poll_${testCase.shape}_stop_menu`'),
+      browserSource.indexOf('currentStage = `alice_poll_${testCase.shape}_closed`')
+    );
+
+    expect(linkMenuSource).toContain(`attachMenu.getByRole('menuitem', {name: 'Add Link', exact: true})`);
+    expect(pollMenuSource).toContain(`attachOptions.getByRole('menuitem', {name: 'Poll', exact: true})`);
+    expect(stopPollMenuSource).toContain(`contextMenu.getByRole('menuitem', {name: 'Stop Poll', exact: true})`);
+  });
+
   it('selects a unique peer by identity when search rows duplicate', () => {
     const duplicateRows = [
       {peerId: '42', text: '@alice'},
@@ -7957,6 +7976,7 @@ describe('real client poll answer media setup', () => {
             menu.className = 'btn-menu';
             const item = document.createElement('div');
             item.className = 'btn-menu-item';
+            item.setAttribute('role', 'menuitem');
             const itemText = document.createElement('span');
             itemText.className = 'btn-menu-item-text';
             itemText.textContent = 'Add Link';

@@ -76,6 +76,7 @@ export function appendEmoji(_emoji: AppEmoji, options: {
     const customEmojiElement = CustomEmojiElement.create(_emoji.docId);
     const spanEmoji = document.createElement('span');
     spanEmoji.classList.add('super-emoji', 'super-emoji-custom');
+    spanEmoji.dataset.emoji = _emoji.emoji || '';
     spanEmoji.append(customEmojiElement);
     return spanEmoji;
   }
@@ -86,6 +87,7 @@ export function appendEmoji(_emoji: AppEmoji, options: {
   let {emoji} = _emoji;
   const spanEmoji = document.createElement('span');
   spanEmoji.classList.add('super-emoji', 'super-emoji-regular');
+  spanEmoji.dataset.emoji = emoji;
 
   let el: DocumentFragment;
   if(unify && !IS_EMOJI_SUPPORTED) {
@@ -262,7 +264,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
     onClick?: EmojiTab['onClick'],
     noPacks?: EmojiTab['noPacks'],
     noSearch?: EmojiTab['noSearch'],
-    additionalStickerViewerClass?: EmojiTab['additionalStickerViewerClass'],
+    mediaPeekClass?: EmojiTab['mediaPeekClass'],
     preloaderDelay?: EmojiTab['preloaderDelay'],
     freeCustomEmoji?: EmojiTab['freeCustomEmoji'],
     canHaveEmojiTimer?: EmojiTab['canHaveEmojiTimer'],
@@ -275,7 +277,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
     super({
       managers: options.managers,
       noMenu: options.noPacks,
-      additionalStickerViewerClass: options.additionalStickerViewerClass,
+      mediaPeekClass: options.mediaPeekClass,
       searchFetcher: options.noSearch ? undefined : async(value) => {
         if(!value) return {emojis: []};
 

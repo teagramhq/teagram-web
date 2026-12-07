@@ -1,7 +1,7 @@
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import AppSelectPeers, {SelectSearchPeerType} from '@components/appSelectPeers';
 import PopupElement, {createPopup, PopupContext, PopupContextValue} from '@components/popups/indexTsx';
-import {LangPackKey, i18n} from '@lib/langPack';
+import I18n, {LangPackKey, i18n} from '@lib/langPack';
 import {Modify} from '@types';
 import {IsPeerType} from '@appManagers/appPeersManager';
 import TransitionSlider from '@components/transition';
@@ -16,6 +16,7 @@ import getDialogIndex from '@appManagers/utils/dialogs/getDialogIndex';
 import {Middleware} from '@helpers/middleware';
 import deferredPromise from '@helpers/cancellablePromise';
 import {MOUNT_CLASS_TO} from '@config/debug';
+import Modes from '@config/modes';
 import findUpAttribute from '@helpers/dom/findUpAttribute';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import rootScope from '@lib/rootScope';
@@ -284,6 +285,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
       },
       renderResultsFunc: async(threadIds, append) => {
         const middleware = fs.middlewareHelperLoader.get();
+        const rowsMiddleware = fs.getRowsMiddleware();
         if(firstRender) {
           firstRender = false;
 
@@ -293,7 +295,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
         }
 
         const promises = threadIds.map((threadId) => {
-          return wrapTopicRow({peerId, threadId, middleware});
+          return wrapTopicRow({peerId, threadId, middleware: rowsMiddleware});
         });
         const elements = await Promise.all(promises);
         if(!middleware()) {
@@ -302,7 +304,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
 
         elements.forEach((element) => {
           const sel = fs.selected.has(element.dataset.peerId);
-          element.prepend(fs.checkbox(sel));
+          element.prepend(fs.checkbox(sel, undefined, element.querySelector<HTMLElement>('.peer-title, .row-title')));
         });
         fs.list[!append ? 'append' : 'prepend'](...elements);
       },
@@ -590,6 +592,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
     return (
       <PopupElement.FooterButton
         confirm
+        langKey={Modes.a11y ? 'Next' : undefined}
         callback={() => {
           finalize();
         }}
@@ -628,6 +631,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
             <ButtonIconTsx
               icon="checkround"
               class="popup-forward-multiselect"
+              aria-label={I18n.format('Message.Context.Select', true)}
               onClick={enableMultiSelect}
             />
           </Show>
@@ -667,7 +671,8 @@ export async function showPickUser2Popup<T extends boolean = false>({
   limitCallback,
   titleLangKey,
   placeholder,
-  exceptSelf
+  exceptSelf,
+  excludePeerIds
 }: {
   peerType?: SelectSearchPeerType[],
   filterPeerTypeBy: AppSelectPeers['filterPeerTypeBy'],
@@ -677,7 +682,8 @@ export async function showPickUser2Popup<T extends boolean = false>({
   limit?: number,
   limitCallback?: () => void,
   titleLangKey?: LangPackKey,
-  exceptSelf?: boolean
+  exceptSelf?: boolean,
+  excludePeerIds?: PopupPickUserOptions['excludePeerIds']
 }) {
   return new Promise<T extends false ? PeerId : PeerId[]>((resolve, reject) => {
     let resolved = false;
@@ -702,6 +708,7 @@ export async function showPickUser2Popup<T extends boolean = false>({
       chatRightsActions,
       titleLangKey,
       exceptSelf,
+      excludePeerIds,
       onClose: () => {
         if(!resolved) {
           reject();

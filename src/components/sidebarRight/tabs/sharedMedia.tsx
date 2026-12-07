@@ -397,7 +397,7 @@ const SharedMedia: Component = () => {
   tab.container.classList.add('shared-media-container');
 
   // * header
-  const newCloseBtn = Button('btn-icon sidebar-close-button', {noRipple: true});
+  const newCloseBtn = Button('btn-icon sidebar-close-button', {noRipple: true, ariaLabel: 'Close'});
   tab.closeBtn.replaceWith(newCloseBtn);
   tab.closeBtn = newCloseBtn;
 
@@ -441,7 +441,7 @@ const SharedMedia: Component = () => {
 
   const titleI18n = new I18n.IntlElement();
   const transitionFirstItem = makeTransitionItem(titleI18n.element, true, tab.title);
-  const editBtn = ButtonIcon('edit');
+  const editBtn = ButtonIcon('edit', {ariaLabel: 'Edit'});
 
   let lastMediaTabType: SearchSuperMediaTab['type'];
   const mediaFilters = {
@@ -535,7 +535,8 @@ const SharedMedia: Component = () => {
   const btnMenu = ButtonMenuToggle({
     listenerSetter: tab.listenerSetter,
     direction: 'bottom-left',
-    buttons: btnMenuButtons
+    buttons: btnMenuButtons,
+    buttonOptions: {ariaLabel: 'MultiAccount.More'}
   });
   updateButtonMenuVisibility = createButtonMenuVisibility(
     btnMenu,
@@ -559,9 +560,9 @@ const SharedMedia: Component = () => {
   const c: [SearchSuperMediaTab['type'], LangPackKey][] = [
     ['savedDialogs', 'SavedDialogsTabCount'],
     ['stories', 'StoriesCount'],
+    ['gifts', 'StarGiftsCount'],
     ['members', 'Members'],
     ['media', 'MediaFiles'],
-    ['gifts', 'StarGiftsCount'],
     ['saved', 'SavedMessagesCount'],
     ['files', 'Files'],
     ['links', 'Links'],
@@ -727,15 +728,15 @@ const SharedMedia: Component = () => {
       name: 'Stories',
       type: 'stories'
     }, {
+      name: 'SharedMedia.Gifts',
+      type: 'gifts'
+    }, {
       name: 'PeerMedia.Members',
       type: 'members'
     }, {
       inputFilter: 'inputMessagesFilterPhotoVideo',
       name: 'SharedMediaTab2',
       type: 'media'
-    }, {
-      name: 'SharedMedia.Gifts',
-      type: 'gifts'
     }, {
       inputFilter: 'inputMessagesFilterEmpty',
       name: 'SharedMedia.Saved',
@@ -897,7 +898,7 @@ const SharedMedia: Component = () => {
     tab.scrollable.append(tab.searchSuper.container);
   }
 
-  const btnAddMembers = ButtonCorner({icon: 'addmember_filled'});
+  const btnAddMembers = ButtonCorner({icon: 'addmember_filled', ariaLabel: 'GroupAddMembers'});
   tab.content.append(btnAddMembers);
 
   attachClickEvent(btnAddMembers, () => {

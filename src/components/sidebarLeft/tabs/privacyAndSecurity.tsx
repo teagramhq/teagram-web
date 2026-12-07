@@ -529,7 +529,9 @@ const PrivacyAndSecurity: Component = () => {
 
             const subtitle: JSX.Element[] = [i18n(langKey)];
             if(disallowLength || allowLength) {
-              subtitle.push(` (${[-disallowLength, allowLength ? '+' + allowLength : 0].filter(Boolean).join(', ')})`);
+              // * signed counts read left to right in any language, "(-2, +3)", not "(2-, 3+)"
+              const counts = `(${[-disallowLength, allowLength ? '+' + allowLength : 0].filter(Boolean).join(', ')})`;
+              subtitle.push(' ', <span dir="ltr">{counts}</span>);
             }
             subtitleSignal[1](subtitle);
           });
@@ -603,7 +605,7 @@ const PrivacyAndSecurity: Component = () => {
             return;
           }
 
-          if(newEnabled && contentSettings.needAgeVerification() && !contentSettings.ageVerified()) {
+          if(newEnabled && contentSettings.needAgeVerification()) {
             sensitiveSignal[1](false);
             createAgeVerification().then((verified) => {
               if(verified) {
@@ -618,7 +620,11 @@ const PrivacyAndSecurity: Component = () => {
 
           tab.managers.appPrivacyManager.setContentSettings({
             sensitive_enabled: newEnabled
-          }).catch(() => {
+          }).then(() => {
+            if(newEnabled) {
+              clearSensitiveSpoilers();
+            }
+          }, () => {
             toastNew({langPackKey: 'Error.AnError'});
             sensitiveSignal[1](!newEnabled);
           }).finally(() => {
