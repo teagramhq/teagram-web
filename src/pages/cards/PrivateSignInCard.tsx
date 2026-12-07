@@ -152,7 +152,6 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   usernameInput.setAttribute('aria-label', 'Username');
   usernameInput.dataset.privateAuthAppConfigState = 'not-requested';
   usernameInput.dataset.privateAuthRegistrationMode = 'unknown';
-  usernameInput.dataset.privateAuthHasValidInput = 'false';
   usernameInput.autocapitalize = 'none';
   usernameInput.autocomplete = 'off';
   usernameInput.spellcheck = false;
@@ -236,7 +235,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   confirmPasswordInput.setAttribute('aria-label', i18n('Teagram.Registration.ConfirmPassword').textContent || 'Confirm password');
   confirmPasswordInput.autocomplete = 'new-password';
 
-  const [hasValidInput, setHasValidInput] = createSignal(false);
+  const [hasValidInput, setHasValidInputSignal] = createSignal(false);
+  function setHasValidInput(valid: boolean) {
+    usernameInput.dataset.privateAuthHasValidInput = String(valid);
+    setHasValidInputSignal(valid);
+  }
+  setHasValidInput(false);
+
   const [hasValidRegistrationInput, setHasValidRegistrationInput] = createSignal(false);
   const [usernameIssue, setUsernameIssue] = createSignal<'invalid'>();
   const [displayNameEntered, setDisplayNameEntered] = createSignal(false);
@@ -315,9 +320,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   function updateSignInValidity() {
-    const valid = isPrivateUsername(usernameField.value, usernameAppConfig());
-    usernameInput.dataset.privateAuthHasValidInput = String(valid);
-    setHasValidInput(valid);
+    setHasValidInput(isPrivateUsername(usernameField.value, usernameAppConfig()));
   }
 
   const onInput = () => {

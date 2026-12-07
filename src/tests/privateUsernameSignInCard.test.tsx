@@ -360,6 +360,29 @@ describe('private username sign-in card', () => {
     });
   });
 
+  it('clears the exposed validity when sign-in submits', async() => {
+    mocks.getAppConfig.mockResolvedValue({
+      registration_mode: 'closed',
+      username_min_length: 2,
+      username_max_length: 32,
+      username_pattern: '^[a-zA-Z][a-zA-Z0-9_]{1,31}$'
+    });
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(input.dataset.privateAuthHasValidInput).toBe('true');
+
+    const next = document.querySelector('button') as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+    next.click();
+
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(input.dataset.privateAuthHasValidInput).toBe('false');
+  });
+
   it('uses appConfig username rules and generic feedback while registering', async() => {
     mocks.getAppConfig.mockResolvedValue({
       registration_mode: 'open',
