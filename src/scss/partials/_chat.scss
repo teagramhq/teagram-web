@@ -33,11 +33,6 @@
     padding-top: 12px;
 	}
 
-	.menu-send {
-		top: auto;
-    bottom: calc(100% + .5rem);
-	}
-
   .chat-input-secondary-button {
     padding: 0;
   }
@@ -90,9 +85,7 @@
 		}
 
 		&.show.backwards {
-			@include animation-level(2) {
-				animation: hide-icon .4s forwards ease-in-out !important;
-			}
+			@include animation-level-icon-out(true);
 		}
 	}
 
@@ -101,9 +94,7 @@
 		display: none !important;
 		margin: 0 !important;
 
-		@include animation-level(2) {
-			animation: grow-icon .4s forwards ease-in-out !important;
-		}
+		@include animation-level-icon-in(true);
 	}
 
 	&:not(.is-recording) {
@@ -112,28 +103,20 @@
 		}
 	}
 
+  &.is-message-input-expanded:not(.is-recording),
+  &.is-message-input-resizing:not(.is-recording) {
+    .float.show:not(.hide) {
+      display: none !important;
+      pointer-events: none;
+    }
+  }
+
 	.btn-send-container {
 		position: relative;
 		flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: center;
-
-    .btn-menu-overlay {
-			z-index: 3;
-		}
-
-    @include respond-to(until-floating-left-sidebar) {
-      .btn-menu-reactions {
-        &-container {
-          --bubble-side-offset: 0;
-        }
-
-        &-bubble {
-          display: none;
-        }
-      }
-    }
 	}
 
 	.btn-icon {
@@ -145,18 +128,16 @@
 	}
 
 	.btn-send {
+    --size: 2.5rem;
     color: #fff !important;
     background-color: var(--primary-color) !important;
 		z-index: 3;
     opacity: 1 !important;
-    min-width: 3rem;
-    border-radius: 1.25rem !important;
-    height: 2.5rem !important;
+    min-width: var(--size);
+    border-radius: 50% !important;
+    height: var(--size) !important;
     margin: 0 !important;
-
-    .is-rtl & {
-      transform: scaleX(-1);
-    }
+    width: var(--size);
 
     @include hover() {
       background-color: var(--dark-primary-color) !important;
@@ -175,6 +156,7 @@
     .btn-send-icon-send {
       margin-inline-start: -3px;
       margin-bottom: -1px;
+      font-size: 1.375rem;
     }
 
 		&.send .btn-send-icon-send,
@@ -185,7 +167,7 @@
     &.stop .btn-send-icon-stop,
     &.forward .btn-send-icon-forward {
 			visibility: visible !important;
-      animation: grow-icon .4s forwards ease-in-out !important;
+      @include animation-level-icon-in(true);
 		}
 	}
 
@@ -285,13 +267,18 @@
 
   &-ai-editor-button {
     position: absolute;
-    top: 0.25rem;
-    right: 0.75rem;
-    --button-size: 2rem;
+    top: var(--padding-vertical);
+    inset-inline-end: var(--padding-horizontal);
+
+    // it stays mounted while the field is too short for it, and `.btn-icon`'s `display: flex`
+    // outranks the attribute — a caption's button then sat over the popup's Send and took its clicks
+    &[hidden] {
+      display: none;
+    }
 
     &__icon {
       pointer-events: none;
-      font-size: 1.25rem;
+      font-size: 1.5rem;
     }
 
     &__star-1 {
@@ -313,6 +300,16 @@
   line-height: 1.25rem;
 }
 
+.ephemeral-context-revert {
+  display: flex;
+  flex-direction: column;
+
+  &-about {
+    font-size: var(--font-size-12);
+    line-height: var(--line-height-12);
+  }
+}
+
 @keyframes chat-input-ai-editor-button-star-animation {
   0% {
     opacity: 0;
@@ -331,6 +328,61 @@
   }
 }
 
+.message-input-editor-premium-star {
+  color: var(--primary-color);
+  display: inline-flex;
+  font-size: .625rem;
+  height: .75rem;
+  margin: 0;
+  pointer-events: none;
+  width: .75rem;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.message-input-editor-toolbar-button,
+.markup-tooltip .btn-icon {
+  > .message-input-editor-premium-star {
+    inset-block-start: .125rem;
+    inset-inline-end: .125rem;
+    position: absolute;
+  }
+}
+
+// a submenu trigger's label sits deeper: .btn-menu-item-text > .submenu-label > .submenu-label-text > label
+.btn-menu-item-text {
+  .message-input-editor-premium-star {
+    margin-inline-start: .25rem;
+    vertical-align: text-top;
+  }
+}
+
+.chat-input-code-language-picker {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  line-height: inherit;
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+}
+
+.chat-input-code-language-menu {
+  max-width: calc(100vw - 1rem);
+  width: 20rem;
+
+  .btn-menu-item-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 .chat-input-main {
   --translateY: 0;
   z-index: 2; // fix safari topbar bug
@@ -341,6 +393,43 @@
   transition: transform var(--transition-standard-out);
   transform: translate3d(0, var(--translateY), 0);
 
+}
+
+.chat-input-main {
+  --rich-message-input-expanded-height: calc(
+    100% -
+    var(--chat-topbar-height) -
+    var(--topbar-floating-call-height) -
+    var(--topbar-floating-audio-height) -
+    .625rem
+  );
+
+  &.is-message-input-expanded,
+  &.is-message-input-resizing {
+    .chat-input-main-container {
+      align-items: stretch;
+      flex: 1 1 auto;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .rows-wrapper-wrapper {
+      flex: 1 1 auto;
+      height: 100%;
+      min-height: 0;
+    }
+
+    .chat-rows-wrapper {
+      height: 100%;
+      justify-content: flex-end;
+      max-height: none;
+      min-height: 0;
+    }
+
+  }
+}
+
+.chat-input-main {
   &-container {
     &.is-centering {
       .new-message-wrapper {
@@ -379,13 +468,15 @@
         }
 
         .btn-send {
-          transition: $input-transition-time transform;
+          @include animation-level(2) {
+            transition: $input-transition-time transform;
+          }
         }
       }
     }
   }
 
-  @include animation-level(0) {
+  @include animation-level-below(2) {
     transition: none !important;
   }
 
@@ -473,14 +564,22 @@
 		transition: none !important;
 	}
 
+	// the centring is movement: with reduced animations the chat is where it goes at once
+	// (a phone's column still fades in and out, pages/_chats.scss)
+	@include respond-to(no-floating-left-sidebar) {
+		@include animation-level-below(2) {
+			transition: none !important;
+		}
+	}
+
 	@include respond-to(handhelds) {
 		body.is-left-column-shown & {
-			transform: translate3d(100vw, 0, 0);
+			transform: translate3d(calc(100vw * var(--reflect)), 0, 0);
 			opacity: 0;
 		}
 
 		body.is-right-column-shown & {
-			transform: translate3d(-25vw, 0, 0);
+			transform: translate3d(calc(-25vw * var(--reflect)), 0, 0);
 			opacity: 0;
 		}
 	}
@@ -488,7 +587,7 @@
 	@include respond-to(floating-left-sidebar) {
 		body.is-left-column-shown & {
 			//transform: translate3d(26.5rem, 0, 0);
-			transform: translate3d(26.5625rem, 0, 0); // + 1px to show left border
+			transform: translate3d(calc(26.5625rem * var(--reflect)), 0, 0); // + 1px to show left border
 
 			.sidebar-close-button {
         &:before {
@@ -518,7 +617,7 @@
 	width: 100%;
 	align-items: center;
 	flex-direction: column;
-	transition: transform var(--tabs-transition), opacity var(--tabs-transition);
+	@include animation-level-transition(transform var(--tabs-transition), opacity var(--tabs-transition));
 
 	@include animation-level(0) {
 		transition: none !important;
@@ -526,10 +625,15 @@
 
   &:not(.active) {
     opacity: 0;
-    transform: translate3d(-200px, 0, 0);
+    transform: translate3d(calc(-200px * var(--reflect)), 0, 0);
 
     &:last-child {
-      transform: translate3d(200px, 0, 0);
+      transform: translate3d(calc(200px * var(--reflect)), 0, 0);
+    }
+
+    // reduced: the chats crossfade in place
+    @include animation-level-below(2) {
+      transform: none;
     }
   }
 
@@ -570,6 +674,13 @@
 	--padding: var(--padding-vertical) var(--padding-horizontal);
   --button-size: 2.5rem;
   --button-horizontal-margin: 0.25rem;
+  --message-input-editor-side-controls-width: calc(
+    var(--button-size) +
+    var(--button-size) +
+    var(--button-horizontal-margin) +
+    var(--button-horizontal-margin) +
+    var(--padding-horizontal)
+  );
 	display: flex;
 	align-items: center;
 	flex-direction: column;
@@ -585,6 +696,7 @@
 	z-index: 3;
   box-shadow: $chat-input-box-shadow;
 }
+
 
 .chat-input-control {
   position: absolute;
@@ -651,6 +763,14 @@
       --ripple-color: var(--light-danger-color);
     }
   }
+}
+
+// the welcome messages limit in the composer's place: a line of text, not a button
+.chat-input-welcome-limit {
+  display: flex;
+  align-items: center;
+  color: var(--secondary-text-color);
+  font-weight: var(--font-weight-normal);
 }
 
 .selection-wrapper,
@@ -753,6 +873,18 @@
         }
       }
     }
+  }
+}
+
+// * a send menu (sendContextMenu.ts) with no room past its end keeps the effects bar over itself,
+// * with no bubble pointing at the button
+.menu-send.effects-within-menu .btn-menu-reactions {
+  &-container {
+    --bubble-side-offset: 0;
+  }
+
+  &-bubble {
+    display: none;
   }
 }
 
@@ -859,8 +991,8 @@
   }
 
   .input-message-input {
-    // max-height is JS-owned — see ChatInput.computeMessageInputMaxHeight()
-    // in components/chat/input.ts. The same number drives both the inline
+    // max-height is JS-owned — see RichMessageInputController.syncHeight()
+    // in components/richMessageInput/index.tsx. The same number drives both the inline
     // style.maxHeight and the scrollHeight clamp in InputFieldAnimated, so
     // `--chat-input-height-surplus` matches what the user actually sees.
 
@@ -872,6 +1004,7 @@
   }
 
 	.new-message-wrapper {
+    --message-input-editor-toolbar-inset: calc(var(--chat-input-height) + var(--padding-vertical));
     --send-as-size: 2.5rem;
     --send-as-margin-left: 0rem;
     --send-as-margin-right: .25rem;
@@ -883,6 +1016,7 @@
     --offset-translateX: 0px;
 		align-items: flex-end;
 		min-height: var(--chat-input-height);
+		overflow: hidden;
 
     .new-message-bot-commands,
     .new-message-send-as-container {
@@ -960,6 +1094,11 @@
         opacity: 0;
         pointer-events: none;
 
+        // reduced: it fades in and out where it stands
+        @include animation-level-below(2) {
+          transform: none;
+        }
+
         &.is-visible {
           &.forwards {
             transform: scale(1);
@@ -967,7 +1106,7 @@
           }
 
           &.animating {
-            transition: transform var(--transition-standard-in), opacity var(--transition-standard-in);
+            @include animation-level-transition(transform var(--transition-standard-in), opacity var(--transition-standard-in));
           }
         }
       }
@@ -1029,17 +1168,19 @@
       }
 
       &.animating {
+        // reduced: the field steps aside at once and the buttons fade in - going, they are gone
+        // at once, as it is their scale(0) that hides them
         .attach-file,
         .input-message-container {
-          transition: transform var(--transition-standard-in);
+          @include animation-level-transition(transform var(--transition-standard-in));
         }
 
         .new-message-send-as-container {
-          transition: transform var(--transition-standard-in), opacity var(--transition-standard-in);
+          @include animation-level-transition(transform var(--transition-standard-in), opacity var(--transition-standard-in));
         }
 
         .new-message-bot-commands {
-          transition: transform var(--transition-standard-in), opacity var(--transition-standard-in), width var(--transition-standard-in);
+          @include animation-level-transition(transform var(--transition-standard-in), opacity var(--transition-standard-in), width var(--transition-standard-in));
         }
       }
     }
@@ -1081,6 +1222,12 @@
   .scrollable {
     position: relative;
   }
+
+  .input-message-input {
+    // Override the global `.scrollable { height: 100% }`. `max-content` keeps
+    // the observed editor independent from the wrapper's transitional height.
+    height: max-content;
+  }
 }
 
 .input-message-input {
@@ -1088,27 +1235,22 @@
   background: none;
   border: none;
   width: 100%;
-  padding: .5rem 0;
+  padding: 0;
   /* height: 100%; */
   //min-height: inherit;
   overflow-y: none;
   resize: none;
   border: none;
   outline: none;
-  font-size: var(--messages-text-size);
-  line-height: var(--line-height);
+  @include rounded-font-size(var(--messages-text-size));
 
-  pre {
-    display: inline;
-    margin: 0;
-  }
-
-  .formatted-date {
-    cursor: text;
-  }
-
-  @include animation-level(2) {
-    transition: height $input-half-transition-time;
+  // The viewport no longer pins `maximum-scale` (WCAG 1.4.4 needs pinch-zoom),
+  // so iOS Safari is free to zoom the page whenever a field below 16px takes
+  // focus — and Settings lets the message text size go down to 12. Floor the
+  // composer only; bubbles keep the size the user picked. Without the a11y layer
+  // the viewport still pins it.
+  html.is-ios:where(.a11y) & {
+    font-size: max(var(--messages-text-size), 16px);
   }
 }
 
@@ -1160,7 +1302,7 @@
     }
   }
 
-	@include animation-level(0) {
+	@include animation-level-below(2) {
 		transition: none !important;
 	}
 
@@ -1202,8 +1344,10 @@
 
 	// ! WARNING, НЕЛЬЗЯ СТАВИТЬ ТРАНСФОРМ КРОМЕ TRANSLATEZ(0) НА БЛОК С OVERFLOW, ОН БУДЕТ ПРЫГАТЬ ВВЕРХ ПРИ ВКЛЮЧЕННОМ ПРАВИЛЕ И ЭТО НЕ ИСПРАВИТЬ JS'ОМ!
 
+	// * reduced animations keep this shift: it is short, the user's own doing, and
+	// * bubbles jumping aside at once read worse than them stepping over
 	&.is-selecting {
-    @include animation-level(2) {
+    @include animation-level(1) {
       .is-in .bubble-content-wrapper,
       .bubbles-group-avatar {
         transition: var(--bubble-transition-out);
@@ -1211,7 +1355,7 @@
     }
 
     &.forwards {
-      @include animation-level(2) {
+      @include animation-level(1) {
         .is-in .bubble-content-wrapper,
         .bubbles-group-avatar {
           transition: var(--bubble-transition-in);
@@ -1252,7 +1396,8 @@
     opacity: 1;
     visibility: visible;
 
-    @include animation-level(2) {
+    // its transform is pinned, so this is a fade
+    @include animation-level(1) {
       transition: opacity var(--layer-transition), transform var(--layer-transition), visibility 0s 0s !important;
     }
   }
@@ -1306,7 +1451,7 @@
     transition: none;
   }
 
-  @include animation-level(0) {
+  @include animation-level-below(2) {
     transition: none !important;
   }
 }
@@ -1323,7 +1468,7 @@
 	transform: translateY(0);
   box-sizing: content-box;
 
-	@include animation-level(0) {
+	@include animation-level-below(2) {
 		transition: none !important;
 	}
 
@@ -1399,13 +1544,13 @@
 	cursor: default;
 	opacity: 0;
 	visibility: hidden;
-  transition: transform var(--layer-transition), opacity var(--layer-transition), visibility 0s .2s !important;
+	@include animation-level-transition(transform var(--layer-transition), opacity var(--layer-transition), visibility 0s .2s, $important: true);
 
 	&.is-visible {
 		cursor: pointer;
 		opacity: 1;
 		visibility: visible;
-		transition: transform var(--layer-transition), opacity var(--layer-transition), visibility 0s 0s !important;
+		@include animation-level-transition(transform var(--layer-transition), opacity var(--layer-transition), visibility 0s 0s, $important: true);
 	}
 
   &.is-visible + .bubbles-go-reaction {
@@ -1515,7 +1660,7 @@
     pointer-events: none;
     opacity: 0;
 
-    @include animation-level(2) {
+    @include animation-level(1) {
       transition: opacity var(--transition-standard-in);
     }
 

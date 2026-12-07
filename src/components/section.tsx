@@ -53,6 +53,23 @@ const SectionContent: ParentComponent<JSX.HTMLAttributes<HTMLDivElement>> = (pro
     </div>
   );
 };
+/**
+ * The title of a section - and, on its own, of a stretch of a list that is divided by them (the
+ * letters of the contacts sorted by name)
+ */
+export const SectionName: ParentComponent<{
+  ref?: Ref<HTMLDivElement>,
+  class?: string,
+  /** what goes at the far end of the title */
+  right?: JSX.Element
+}> = (props) => {
+  return (
+    <div ref={props.ref} class={classNames('sidebar-left-h2', className + '-name', props.class)}>
+      {props.children}
+      {props.right && <div class={className + '-name-right'}>{props.right}</div>}
+    </div>
+  );
+};
 const SectionCaption = (props: Pick<SectionOptions, 'caption' | 'captionArgs' | 'captionRef'>) => {
   return (
     <SectionContent ref={props.captionRef} class={className + '-caption'}>
@@ -83,10 +100,9 @@ const Section: ParentComponent<SectionProps> = (props) => {
           {props.fakeGradientDelimiter && generateDelimiter()}
           <SectionContent {...props.contentProps}>
             {props.name && (
-              <div ref={props.nameRef} class={classNames('sidebar-left-h2', className + '-name')}>
+              <SectionName ref={props.nameRef} right={props.nameRight}>
                 {typeof(props.name) === 'string' ? i18n(props.name as LangPackKey, props.nameArgs) : props.name}
-                {props.nameRight && <div class={className + '-name-right'}>{props.nameRight}</div>}
-              </div>
+              </SectionName>
             )}
             {props.children}
           </SectionContent>
@@ -105,9 +121,27 @@ const Section: ParentComponent<SectionProps> = (props) => {
  * `generateContentElement()` did.
  */
 export function appendSectionContent(section: HTMLElement) {
+  // `<Section/>` is a COMPONENT, and a component's result is not always the node
+  // it renders: the dev server wraps every component in a memo for hot reload,
+  // so the value is a function there and an element in a production build. Code
+  // that casts it with `as HTMLElement` and keeps it therefore works until
+  // someone opens the page from `pnpm start` — hence the check, which names the
+  // cause instead of dying as `undefined is not a function` inside a render.
+  if(typeof section?.querySelector !== 'function') {
+    throw new Error(
+      `appendSectionContent: expected the section element, got ${typeof section}. ` +
+      'A `<Section/>` value has to go through `unwrapSolidElement` before it is cast to HTMLElement.'
+    );
+  }
+
+  const inner = section.querySelector('.' + className);
+  if(!inner) {
+    throw new Error('appendSectionContent: this section has no content element to append next to (`noContent`?)');
+  }
+
   const content = document.createElement('div');
   content.classList.add(className + '-content');
-  section.querySelector('.' + className).append(content);
+  inner.append(content);
   return content;
 }
 
