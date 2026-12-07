@@ -42,31 +42,27 @@ $corner-button-size: 2.5rem;
 // - `.themeButton` — day/night theme toggle (always shown).
 .closeButton,
 .themeButton {
+  @include service-plate();
+
   position: fixed;
   display: flex;
   top: $corner-button-inset;
   z-index: 100;
-  background-color: var(--message-highlighting-color);
-  color: #fff;
-
-  @include hover-global() {
-    background-color: rgba(var(--message-highlighting-color-rgb), calc(var(--message-highlighting-alpha) + .24)) !important;
-  }
 }
 
 .closeButton {
-  left: $corner-button-inset;
+  inset-inline-start: $corner-button-inset;
 }
 
 .themeButton {
-  right: $corner-button-inset;
+  inset-inline-end: $corner-button-inset;
 
   // `.btn-icon` sets `position: relative` later in the global stylesheet. Keep
   // this corner control fixed within the viewport and clear device safe areas.
   :global(#auth-pages) & {
     position: fixed;
     top: max(#{$corner-button-inset}, env(safe-area-inset-top, 0px));
-    right: max(#{$corner-button-inset}, env(safe-area-inset-right, 0px));
+    inset-inline-end: max(#{$corner-button-inset}, env(safe-area-inset-right, 0px));
   }
 }
 
@@ -575,7 +571,7 @@ $corner-button-size: 2.5rem;
 .hostEnter {
   transition: 0.4s;
   opacity: 0;
-  transform: translateX(100px);
+  transform: translateX(calc(100px * var(--reflect)));
 }
 
 .hostEntering {
@@ -604,7 +600,7 @@ $corner-button-size: 2.5rem;
 
 .cardEnter {
   opacity: 0;
-  transform: translateX(24px);
+  transform: translateX(calc(24px * var(--reflect)));
 }
 
 .cardEnterTo {
@@ -619,5 +615,5 @@ $corner-button-size: 2.5rem;
 
 .cardExitTo {
   opacity: 0;
-  transform: translateX(-24px);
+  transform: translateX(calc(-24px * var(--reflect)));
 }

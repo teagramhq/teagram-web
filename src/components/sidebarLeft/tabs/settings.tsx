@@ -24,7 +24,7 @@ import {AccountAuthorizations, Authorization, ConnectedBot} from '@layer';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import Section from '@components/section';
 import {AppStickersAndEmojiTab} from '@components/solidJsTabs/tabs';
-import showPremiumPopup from '@components/popups/premium';
+import showPremiumPopup, {showBusinessPopup} from '@components/popups/premium';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import useStars, {hasTonTransactions} from '@stores/stars';
 import showStarsPopup from '@components/popups/stars';
@@ -97,10 +97,11 @@ const Settings = () => {
 
   // ── Header: search and the overflow menu, the way tdesktop keeps it — editing
   //    the profile and the QR code are rare enough to live in the menu.
-  const searchBtn = ButtonIcon('search');
+  const searchBtn = ButtonIcon('search', {ariaLabel: 'Search'});
   const btnMenu = ButtonMenuToggle({
     listenerSetter: tab.listenerSetter,
     direction: 'bottom-left',
+    buttonOptions: {ariaLabel: 'MultiAccount.More'},
     buttons: [{
       icon: 'edit',
       text: 'EditAccount.Title',
@@ -431,6 +432,10 @@ const Settings = () => {
           <Row clickable={() => showPremiumPopup()}>
             <Row.Icon icon="premium_badge" />
             <Row.Title>{i18n('Premium.Boarding.Title')}</Row.Title>
+          </Row>
+          <Row clickable={() => showBusinessPopup()}>
+            <Row.Icon icon="business_filled" />
+            <Row.Title>{i18n('TelegramBusiness')}</Row.Title>
           </Row>
           <Show when={!!stars()}>
             <Row clickable={() => showStarsPopup()}>

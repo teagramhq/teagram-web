@@ -1720,7 +1720,7 @@ async function installFixtureNotificationCapture(page) {
 
 async function waitForUsernameField(page, name) {
   currentStage = `${name}_username_field`;
-  const username = page.getByRole('textbox', {name: 'Username', exact: true});
+  const username = page.getByRole('textbox', {name: /^Username(?:\s*\(.*\))?$/});
   if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);
   await username.waitFor({state: 'visible', timeout: 30_000}).catch(async() => {
     if(await username.count() > 1) failStage(`${name}_username_field_not_unique`);
@@ -4062,7 +4062,7 @@ async function attachSyntheticPollAnswerLink(page, popup, stage) {
 
   await attachButton.click().catch(() => failStage(`${stage}_answer_media_button`));
   const attachMenu = page.locator('.btn-menu:visible').last();
-  const linkOption = attachMenu.getByText('Add Link', {exact: true});
+  const linkOption = attachMenu.getByRole('menuitem', {name: 'Add Link', exact: true});
   await linkOption.waitFor({state: 'visible', timeout: 10_000}).catch(() => failStage(`${stage}_answer_media_menu`));
   await linkOption.click().catch(() => failStage(`${stage}_answer_media_menu`));
 
@@ -4087,7 +4087,7 @@ async function openPollComposer(page, {stage, question, description, mediaAnswer
 
   currentStage = `${stage}_open`;
   const attachOptions = page.locator('.btn-menu:visible').last();
-  const pollOption = attachOptions.getByText('Poll', {exact: true});
+  const pollOption = attachOptions.getByRole('menuitem', {name: 'Poll', exact: true});
   await pollOption.waitFor({state: 'visible', timeout: 10_000}).catch(() => failStage(`${stage}_open`));
   await pollOption.click().catch(() => failStage(`${stage}_open`));
 
@@ -5188,7 +5188,7 @@ async function runPollLifecycle({alice, bob, registry, runtime, groupName, scree
     currentStage = `alice_poll_${testCase.shape}_stop_menu`;
     await alicePoll.click({button: 'right'}).catch(() => failStage(`alice_poll_${testCase.shape}_stop_menu`));
     const contextMenu = alice.page.locator('.btn-menu:visible').last();
-    const stopPoll = contextMenu.getByText('Stop Poll', {exact: true});
+    const stopPoll = contextMenu.getByRole('menuitem', {name: 'Stop Poll', exact: true});
     await stopPoll.waitFor({state: 'visible', timeout: 10_000}).catch(() => failStage(`alice_poll_${testCase.shape}_stop_menu`));
     await capturePollState(alice.page, screenshotDirectory, `alice-${testCase.shape.replaceAll('_', '-')}-stop-poll-menu`, `alice_poll_${testCase.shape}_stop_menu_screenshot`, capturedScreenshots);
     await stopPoll.click().catch(() => failStage(`alice_poll_${testCase.shape}_stop`));
@@ -6709,7 +6709,7 @@ async function runChannelScenario(alice, bob, runtimeConfig, capturedScreenshots
   await captureState(alice.page, runtimeConfig.screenshotDirectory, 'alice-channel-menu', capturedScreenshots);
 
   setPageActionStep(alice.page, 'alice_channel_new');
-  await alice.page.getByText('New Channel', {exact: true}).click().catch(() => failStage('alice_channel_new'));
+  await alice.page.getByRole('menuitem', {name: 'New Channel', exact: true}).click().catch(() => failStage('alice_channel_new'));
   const channelForm = alice.page.locator(channelFormSelector);
   setPageScenarioStep(alice.page, 'alice_channel_name_form');
   await channelForm.waitFor({state: 'visible', timeout: 15_000}).catch(() => failStage('alice_channel_name_form'));
@@ -7231,7 +7231,7 @@ async function main(dependencies = {}) {
     currentStage = 'alice_new_group_menu';
     await alice.page.locator('#new-menu').click();
     await captureState(alice.page, runtime.screenshotDirectory, 'alice-new-group-menu', capturedScreenshots);
-    await alice.page.getByText('New Group', {exact: true}).click();
+    await alice.page.getByRole('menuitem', {name: 'New Group', exact: true}).click();
     const memberSelector = '.add-members-container';
     await alice.page.locator(memberSelector).waitFor({state: 'visible', timeout: 15_000}).catch(() => failStage('alice_add_members_screen'));
     const selectedBobPeerId = await selectUniquePeer(

@@ -24,6 +24,7 @@ import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import {simulateClickEvent} from '@helpers/dom/clickEvent';
 import shake from '@helpers/dom/shake';
 import showPremiumPopup from '@components/popups/premium';
+import getPremiumLinkRef from '@helpers/getPremiumLinkRef';
 import rootScope from '@lib/rootScope';
 import showBoostPopup from '@components/popups/boost';
 import showGiftLinkPopup from '@components/popups/giftLink';
@@ -157,7 +158,8 @@ export class InternalLinkProcessor {
         const {command, bot} = uriParams;
         const chat = appImManager.chat;
         let sendingParams = chat.input?.getEphemeralSendingSnapshot() || {
-          peerId: chat.peerId
+          peerId: chat.peerId,
+          threadId: chat.threadId
         };
         const bubble = findUpClassName(element, 'bubble');
         if(
@@ -354,8 +356,8 @@ export class InternalLinkProcessor {
       });
     }
 
-    type K1 = {thread?: string, comment?: string, t?: string, option?: string};
-    type K2 = {thread?: string, comment?: string, start?: string, startgroup?: string, startchannel?: string, admin?: string, t?: string, text?: string, option?: string};
+    type K1 = {thread?: string, comment?: string, t?: string, option?: string, single?: string};
+    type K2 = {thread?: string, comment?: string, start?: string, startgroup?: string, startchannel?: string, admin?: string, t?: string, text?: string, option?: string, single?: string};
     type K3 = {startattach?: string, attach?: string, choose?: TelegramChoosePeerType};
     type K4 = {startapp?: string, mode?: 'compact' | 'fullscreen'};
     type K5 = {story?: string};
@@ -425,7 +427,8 @@ export class InternalLinkProcessor {
             comment: uriParams.comment,
             option: 'option' in uriParams ? uriParams.option : undefined,
             stack: appImManager.getStackFromElement(element),
-            t: uriParams.t
+            t: uriParams.t,
+            single: uriParams.single
           };
         } else if(pathnameParams[1] ? isWebAppNameValid(pathnameParams[1]) : (uriParams as K4).startapp !== undefined) {
           assumeType<K4>(uriParams);
@@ -453,7 +456,8 @@ export class InternalLinkProcessor {
             option: 'option' in uriParams ? uriParams.option : undefined,
             stack: appImManager.getStackFromElement(element),
             t: uriParams.t,
-            text: uriParams.text
+            text: uriParams.text,
+            single: uriParams.single
           };
         }
 
@@ -502,7 +506,8 @@ export class InternalLinkProcessor {
         appname?: string,
         startapp?: string,
         compact?: string,
-        story?: string
+        story?: string,
+        single?: string
       }
     }>({
       name: 'resolve',
@@ -544,7 +549,8 @@ export class InternalLinkProcessor {
         channel: string,
         post: string,
         thread?: string,
-        comment?: string
+        comment?: string,
+        single?: string
       }
     }>({
       name: 'privatepost',
@@ -636,6 +642,24 @@ export class InternalLinkProcessor {
       protocol: 'tg',
       callback: ({uriParams}) => {
         const link = this.makeLink(INTERNAL_LINK_TYPE.PREMIUM_FEATURES, uriParams);
+        return this.processInternalLink(link);
+      }
+    });
+
+    // t.me/GetPremium?ref=twitter = tg://premium_offer?ref=tme_getpremium_twitter
+    addAnchorListener<{
+      uriParams: {
+        ref?: string
+      }
+    }>({
+      name: 'premium_offer',
+      noPathnameParams: true,
+      callback: ({uriParams}) => {
+        const link: InternalLink = {
+          _: INTERNAL_LINK_TYPE.PREMIUM_FEATURES,
+          ref: getPremiumLinkRef(uriParams.ref)
+        };
+
         return this.processInternalLink(link);
       }
     });
@@ -974,9 +998,10 @@ export class InternalLinkProcessor {
           case 'search':
           case '':
             return appSidebarLeft.createTab(AppContactsTab).open();
+          case 'sort':
+            return appSidebarLeft.createTab(AppContactsTab).open({highlight: 'sort'});
           // case 'invite':
           // case 'manage':
-          // case 'sort':
           default:
             return showUnsupportedLinkToast();
         }
@@ -1122,7 +1147,8 @@ export class InternalLinkProcessor {
       stack: link.stack,
       threadId,
       mediaTimestamp: link.t && +link.t,
-      text: link.text
+      text: link.text,
+      wholeAlbum: link.single === undefined
     });
   };
 
@@ -1463,6 +1489,19 @@ export class InternalLinkProcessor {
     }
 
     const peerId = peer.id.toPeerId(peer._ !== 'user');
+    // * `t.me/<name>/s/live` names the peer's current live stream, not a story id — open the peer's
+    // * stories, as tdesktop does
+    if(link.story === 'live') {
+      const peerStories = await this.managers.appStoriesManager.getPeerStories(peerId);
+      if(!peerStories?.stories.length) {
+        toastNew({langPackKey: 'NoStoryFound'});
+        return;
+      }
+
+      createStoriesViewerWithPeer({peerId});
+      return;
+    }
+
     const storyItem = await this.managers.appStoriesManager.getStoryById(peerId, +link.story);
     if(!storyItem) {
       toastNew({langPackKey: 'NoStoryFound'});
@@ -1491,7 +1530,8 @@ export class InternalLinkProcessor {
       return;
     }
 
-    showPremiumPopup();
+    // * a bare tg://premium_offer is reported as tdesktop reports it
+    showPremiumPopup({ref: link.ref || 'deeplink'});
   };
 
   public processGiftCodeLink = (link: InternalLink.InternalLinkGiftCode) => {

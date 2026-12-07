@@ -34,7 +34,7 @@ vi.mock('@lib/calls/e2e/encryptWorkerHost', () => {
 });
 vi.mock('@lib/calls/groupCallInstance', () => ({default: class {}}));
 
-import {GroupCallsController} from '@lib/calls/groupCallsController';
+import {GroupCallsController} from '@lib/calls/groupCallsControllerImpl';
 import type {InputGroupCall} from '@layer';
 
 const INPUT: InputGroupCall = {_: 'inputGroupCall', id: '700', access_hash: '701'};

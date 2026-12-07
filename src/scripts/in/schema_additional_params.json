@@ -427,6 +427,10 @@
         "type": "true"
       },
       {
+        "name": "welcome_template",
+        "type": "true"
+      },
+      {
         "name": "repayRequest",
         "type": "{id: number, messageCount: number}"
       }
@@ -752,6 +756,10 @@
       {
         "name": "countries",
         "type": "HelpCountriesList.helpCountriesList"
+      },
+      {
+        "name": "rtl",
+        "type": "boolean"
       }
     ]
   },
@@ -847,6 +855,31 @@
       {
         "name": "hidden",
         "type": "true"
+      },
+      {
+        "name": "used",
+        "type": "true"
+      },
+      {
+        "name": "fromId",
+        "type": "PeerId"
+      }
+    ]
+  },
+  {
+    "predicate": "replyInlineMarkup",
+    "params": [
+      {
+        "name": "hidden",
+        "type": "true"
+      },
+      {
+        "name": "used",
+        "type": "true"
+      },
+      {
+        "name": "mid",
+        "type": "number"
       },
       {
         "name": "fromId",
@@ -1319,6 +1352,42 @@
       {
         "name": "name",
         "type": "string"
+      }
+    ],
+    "type": "MessageEntity"
+  },
+  {
+    "predicate": "messageEntityRichButton",
+    "params": [
+      {
+        "name": "offset",
+        "type": "number"
+      },
+      {
+        "name": "length",
+        "type": "number"
+      },
+      {
+        "name": "button",
+        "type": "RichText.textButton"
+      }
+    ],
+    "type": "MessageEntity"
+  },
+  {
+    "predicate": "messageEntityIcon",
+    "params": [
+      {
+        "name": "offset",
+        "type": "number"
+      },
+      {
+        "name": "length",
+        "type": "number"
+      },
+      {
+        "name": "icon",
+        "type": "Icon"
       }
     ],
     "type": "MessageEntity"

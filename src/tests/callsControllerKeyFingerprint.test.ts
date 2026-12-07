@@ -93,7 +93,7 @@ vi.mock('@lib/calls/rtmpCallsController', () => ({default: {currentCall: undefin
 vi.mock('@lib/logger', () => ({logger: () => mocks.log}));
 vi.mock('@lib/rootScope', () => ({default: mocks.rootScope}));
 
-import {CallsController} from '@lib/calls/callsController';
+import {CallsController} from '@lib/calls/callsControllerImpl';
 
 const G_A_HASH = new Uint8Array(32).fill(7);
 const G_A = new Uint8Array(256).fill(9);

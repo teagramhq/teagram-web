@@ -16,7 +16,9 @@ import appImManager from '@lib/appImManager';
 import {AppManagers} from '@lib/managers';
 import getDownloadMediaDetails from '@appManagers/utils/download/getDownloadMediaDetails';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
-import {joinElementsWith} from '@lib/langPack';
+import I18n, {joinElementsWith} from '@lib/langPack';
+import Button from '@components/button';
+import Modes from '@config/modes';
 import {MAX_FILE_SAVE_SIZE} from '@appManagers/constants';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import wrapPlainText from '@lib/richTextProcessor/wrapPlainText';
@@ -37,6 +39,7 @@ import readBlobAsText from '@helpers/blob/readBlobAsText';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {openMarkdownInstantView} from '@components/markdownInstantView';
 import createDocumentPreview from '@components/wrappers/documentPreview';
+import isPlayableDocument from '@appManagers/utils/docs/isPlayableDocument';
 
 rootScope.addEventListener('document_downloading', (docId) => {
   const elements = Array.from(document.querySelectorAll(`.document[data-doc-id="${docId}"]`)) as HTMLElement[];
@@ -71,7 +74,8 @@ export default async function wrapDocument({
   customAudioToTextButton,
   globalMedia,
   doc: docOverride,
-  slot
+  slot,
+  draft
 }: {
   message: Message.message,
   middleware: Middleware,
@@ -109,7 +113,12 @@ export default async function wrapDocument({
    * AudioElement / `appMediaPlaybackController.addMedia`. See
    * `AddMediaArgs.slot`.
    */
-  slot?: number
+  slot?: number,
+  /**
+   * A file of a draft, as the composer shows one: the user's own, not sent yet. Its upload shows and
+   * cancels as an outgoing message's does; nothing else opens or downloads it.
+   */
+  draft?: boolean
 }): Promise<HTMLElement> {
   fontWeight ??= 500;
   sizeType ??= '' as any;
@@ -118,7 +127,7 @@ export default async function wrapDocument({
 
   const doc = docOverride ?? (((message.media as MessageMedia.messageMediaDocument).document || ((message.media as MessageMedia.messageMediaWebPage).webpage as WebPage.webPage).document) as MyDocument);
   uploadingFileName ??= message?.uploadingFileName?.[0];
-  if(doc.type === 'audio' || doc.type === 'voice' || doc.type === 'round') {
+  if(isPlayableDocument(doc)) {
     return createAudioElement({
       message,
       middleware,
@@ -160,7 +169,10 @@ export default async function wrapDocument({
 
   // return docDiv;
 
-  const icoDiv = document.createElement('div');
+  const canActivate = !(!uploadingFileName && message.pFlags.is_outgoing && !message.mid);
+  const canOpen = canActivate && !draft;
+  const icoDiv = canOpen && Modes.a11y ? Button('', {noRipple: true}) : document.createElement('div');
+  if(canOpen && Modes.a11y) icoDiv.setAttribute('aria-label', I18n.format('AccDescr.OpenDocument', true, [doc.file_name || 'Unknown.file']));
   icoDiv.classList.add('document-ico');
   let icoTextEl: HTMLElement;
 
@@ -227,12 +239,13 @@ export default async function wrapDocument({
     descriptionParts.push(await wrapSenderToPeer(message));
   }
 
+  // the room the download's progress takes ("1 MB / 2 MB") kept when nothing follows the size: after
+  // the parts rather than one of them, or their separator stood before an empty place
+  let progressRoom: HTMLElement;
   if(!withTime && !showSender) {
-    const b = document.createElement('span');
-    const bytesMaxEl = formatBytes(doc.size);
-    b.append(bytesJoiner, bytesMaxEl);
-    b.style.visibility = 'hidden';
-    descriptionParts.push(b);
+    progressRoom = document.createElement('span');
+    progressRoom.append(bytesJoiner, formatBytes(doc.size));
+    progressRoom.style.visibility = 'hidden';
   }
 
   docDiv.innerHTML = `
@@ -263,11 +276,12 @@ export default async function wrapDocument({
 
   const sizeDiv = docDiv.querySelector('.document-size') as HTMLElement;
   bytesContainer.append(...joinElementsWith(descriptionParts, ' · '));
+  if(progressRoom) bytesContainer.append(progressRoom);
   sizeDiv.append(bytesContainer);
 
   docDiv.prepend(icoDiv);
 
-  if(!uploadingFileName && message.pFlags.is_outgoing && !message.mid) {
+  if(!canActivate) {
     return docDiv;
   }
 
@@ -311,8 +325,9 @@ export default async function wrapDocument({
     const sizeContainer = document.createElement('span');
     const _bytesContainer = formatBytes(doc.size);
     sizeContainer.style.position = 'absolute';
-    sizeContainer.style.left = '0';
-    promise.then(onLoad, noop).finally(() => {
+    sizeContainer.style.insetInlineStart = '0';
+    // a transfer that failed or was cancelled leaves the row as it was, as a failed download does
+    promise.then(onLoad, () => docDiv.classList.remove('downloading')).finally(() => {
       // sizeContainer.replaceWith(bytesContainer);
       bytesContainer.style.visibility = '';
       sizeContainer.remove();
@@ -340,7 +355,7 @@ export default async function wrapDocument({
     const doc = (docDiv as any).doc;
     // const doc = await managers.appDocsManager.getDoc(docDiv.dataset.docId);
     let download: CancellablePromise<any>;
-    const queueId = appImManager.chat.bubbles ? appImManager.chat.bubbles.lazyLoadQueue.queueId : undefined;
+    const queueId = appImManager.chat?.bubbles?.lazyLoadQueue.queueId;
     if(!save) {
       download = appDownloadManager.downloadToDisc({media: doc, queueId}, true);
     } else if(ext === 'md' || ext === 'markdown' || /^text\/(x-)?markdown\b/i.test(doc.mime_type || '')) {
@@ -431,7 +446,7 @@ export default async function wrapDocument({
 
     if(preloader) {
       preloader.onClick(e);
-    } else {
+    } else if(canOpen) {
       load(e);
     }
   });

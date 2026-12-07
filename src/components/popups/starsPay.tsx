@@ -39,7 +39,8 @@ import anchorCallback from '@helpers/dom/anchorCallback';
 import DEBUG from '@config/debug';
 import makeError from '@helpers/makeError';
 import bigInt from 'big-integer';
-import {formatNanoton} from '@helpers/paymentsWrapCurrencyAmount';
+import paymentsWrapCurrencyAmount, {formatNanoton} from '@helpers/paymentsWrapCurrencyAmount';
+import confirmationPopup from '@components/confirmationPopup';
 import EventListenerBase from '@helpers/eventListenerBase';
 import {getMiddleware} from '@helpers/middleware';
 
@@ -67,6 +68,7 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
     inputInvoice, paidMedia, message, transaction, ledgerPeerId,
     chatInvite, subscription, boost, noShowIfStars, purpose
   } = options;
+  let expectedPrice = options.expectedPrice;
 
   let paymentForm = options.paymentForm as StarsPaymentForm;
   const isReceipt = !!transaction || paymentForm?._ === 'payments.paymentReceiptStars';
@@ -131,11 +133,55 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
     paymentForm = await managers.appPaymentsManager.getPaymentForm(inputInvoice) as PaymentsPaymentForm.paymentsPaymentFormStars;
   };
 
+  // * the user pays only a price they have seen: a form in another currency fails the purchase, a
+  // * different amount is asked about again — and every reload is checked against the last agreed one
+  const confirmFormPrice = async() => {
+    const {currency, prices: [{amount}]} = paymentForm.invoice;
+    if(currency !== expectedPrice.currency) {
+      result = 'failed';
+      return false;
+    }
+
+    // * a price that was not shown in this currency is no agreement either
+    if(expectedPrice.amount !== undefined && bigInt(amount as number).equals(expectedPrice.amount as number)) {
+      return true;
+    }
+
+    try {
+      await confirmationPopup({
+        titleLangKey: 'StarGiftResalePriceChangedTitle',
+        descriptionLangKey: 'StarGiftResalePriceChangedText',
+        descriptionLangArgs: [paymentsWrapCurrencyAmount(amount, currency)],
+        button: {
+          langKey: 'StarGiftResaleBuyConfirm',
+          langArgs: [paymentsWrapCurrencyAmount(amount, currency)]
+        }
+      });
+    } catch(err) {
+      result = 'cancelled';
+      return false;
+    }
+
+    expectedPrice = {amount, currency};
+    return true;
+  };
+
   let test = TEST_FIRST_TIME;
   const onConfirm = async() => {
     if(isReceipt || subscription?.pFlags.bot_canceled || (!paymentForm && !chatInvite && !subscription)) {
       closePopup();
       return;
+    }
+
+    if(expectedPrice && paymentForm) {
+      if(paying()) return;
+      setPaying(true);
+      const confirmed = await confirmFormPrice();
+      setPaying(false);
+      if(!confirmed) {
+        closePopup();
+        return;
+      }
     }
 
     const itemPrice = paymentForm ? +paymentForm.invoice.prices[0].amount : (chatInvite ? +chatInvite.subscription_pricing.amount : +subscription.pricing.amount);
@@ -205,6 +251,7 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
     const [image, {title: transactionTitle, media: avatar}, link] = await Promise.all([
       (async() => {
         const img = document.createElement('img');
+        img.alt = '';
         img.classList.add('popup-stars-image');
         await renderImageFromUrlPromise(img, `/assets/img/${maybe2x(boost ? 'stars' : 'stars_pay')}.png`);
         return img;
@@ -464,7 +511,7 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
 
         const tablePeer = (isReceipt || subscription) && peerId && makeTablePeer(peerId);
 
-        const transactionIdSpan = transactionId && (<span onClick={onTransactionClick}>{wrapRichText(transactionId, {entities: [{_: 'messageEntityCode', length: transactionId.length, offset: 0}]})}</span>);
+        const transactionIdSpan = transactionId && (<span dir="ltr" onClick={onTransactionClick}>{wrapRichText(transactionId, {entities: [{_: 'messageEntityCode', length: transactionId.length, offset: 0}]})}</span>);
 
         let tableContent: Parameters<typeof Table>[0]['content'];
         if(subscription) {
@@ -594,8 +641,9 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
                     standaloneMessage.id = getServerMessageId(transaction.msg_id);
                     standaloneMessage.mid = transaction.msg_id;
 
+                    // * the message's own ids: the viewer tells the items of one message apart by them and the index
                     const targets: AppMediaViewer['target'][] = media.map((media, index) => {
-                      return {element: null as HTMLElement, mid: 0, peerId: 0, index, message: standaloneMessage};
+                      return {element: null as HTMLElement, mid: standaloneMessage.mid, peerId: standaloneMessage.peerId, index, message: standaloneMessage};
                     });
 
                     targets[0].element = avatar;
@@ -604,6 +652,7 @@ export default function showStarsPayPopup(options: StarsPayOptions): StarsPayHan
                     .setSearchContext({peerId: 0, inputFilter: {_: 'inputMessagesFilterEmpty'}, useSearch: false})
                     .openMedia({
                       message: standaloneMessage,
+                      index: 0,
                       target: targets[0].element,
                       fromRight: 0,
                       reverse: false,

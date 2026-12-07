@@ -60,10 +60,10 @@ import {scopeServerStorageKey} from '@config/serverContext';
 import replaceChildrenPolyfill from '@helpers/dom/replaceChildrenPolyfill';
 import listenForWindowPrint from '@helpers/dom/windowPrint';
 import cancelImageEvents from '@helpers/dom/cancelImageEvents';
+import listenForLinkPress from '@helpers/dom/linkPress';
 import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
-import type {LangPackDifference} from '@layer';
 import commonStateStorage from '@lib/commonStateStorage';
 import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {unwrap} from 'solid-js/store';
@@ -256,6 +256,14 @@ function setSidebarLeftWidth() {
 function setRootClasses() {
   const add: string[] = [];
 
+  if(Modes.a11y) {
+    add.push('a11y');
+    // Pinch zoom. Not without the flag: with maximum-scale gone iOS also zooms
+    // into every field whose text is under 16px.
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if(viewport) viewport.content = viewport.content.replace(/,(maximum-scale=1|user-scalable=no)/g, '');
+  }
+
   if(IS_EMOJI_SUPPORTED) {
     add.push('native-emoji');
   }
@@ -408,17 +416,6 @@ function onInstanceDeactivated(reason: InstanceDeactivateReason) {
 
 const TIME_LABEL = 'Elapsed time since unlocked';
 
-function setDocumentLangPackProperties(langPack: LangPackDifference.langPackDifference) {
-  if(langPack.lang_code === 'ar' || langPack.lang_code === 'fa' && IS_BETA && false) {
-    document.documentElement.classList.add('is-rtl');
-    document.documentElement.dir = 'rtl';
-    document.documentElement.lang = langPack.lang_code;
-    I18n.setRTL(true);
-  } else {
-    document.documentElement.dir = 'ltr';
-  }
-}
-
 (window as any)['showIconLibrary'] = async() => {
   const {showIconLibrary} = await import('./components/iconLibrary/trigger');
   showIconLibrary();
@@ -445,6 +442,7 @@ const onDocumentReady = async() => {
   setWorkerProxy; // * just to import
   listenForWindowPrint();
   cancelImageEvents();
+  listenForLinkPress();
   setRootClasses();
 
   // ?popups=1 — the popup sandbox: every popup, opened by click with mock data and no session.
@@ -454,6 +452,8 @@ const onDocumentReady = async() => {
   // before chunking, and with it the whole sandbox chunk. Behind the imported const alone the
   // branch still folds away, but a ~150 KB orphan chunk is emitted that nothing ever loads.
   if(import.meta.env.DEV && IS_POPUP_SANDBOX) {
+    // `bootstrapState` goes first, on its own: see the note at the top of that module.
+    await import('@components/popupSandbox/bootstrapState');
     const {startPopupSandbox} = await import('@components/popupSandbox');
     await startPopupSandbox();
     return;
@@ -463,14 +463,12 @@ const onDocumentReady = async() => {
   const selectionState = getServerSelectionAction()?.getState();
   const serverSelectionPending = !!selectionState && (selectionState.phase !== 'connected' || !!selectionState.changing);
   if(serverSelectionPending) {
-    const [langPack, settings] = await Promise.all([
+    const [, settings] = await Promise.all([
       I18n.loadLocalLangPackAndApply(),
       commonStateStorage.get('settings')
     ]);
     setAppSettingsSilent({...SETTINGS_INIT, ...settings});
     themeController.setThemeListener();
-    setDocumentLangPackProperties(langPack);
-
     appChatBackground.attach();
     await appChatBackground.setBackground({transition: 'instant'}).catch((error) => {
       console.error('Could not load the authentication wallpaper', error);
@@ -510,8 +508,7 @@ const onDocumentReady = async() => {
     appChatBackground.attach();
     appChatBackground.setBackground({transition: 'instant'});
 
-    const langPack = await I18n.getCacheLangPackAndApply();
-    setDocumentLangPackProperties(langPack);
+    await I18n.getCacheLangPackAndApply();
 
     if(IS_BETA) import('./pages/bootstrapIm'); // cache it
     // const settings = await commonStateStorage.get('settings');
@@ -659,8 +656,6 @@ const onDocumentReady = async() => {
 
   appChatBackground.attach();
   appChatBackground.setBackground({transition: 'instant'});
-
-  setDocumentLangPackProperties(langPack);
 
   let authState = stateResult.state.authState;
   if(autoGuestEnabled) {

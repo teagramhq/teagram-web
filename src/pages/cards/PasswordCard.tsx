@@ -12,6 +12,7 @@ import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import htmlToSpan from '@helpers/dom/htmlToSpan';
 import replaceContent from '@helpers/dom/replaceContent';
+import {setDirection} from '@helpers/dom/setInnerHTML';
 import formatDuration from '@helpers/formatDuration';
 import mediaSizes from '@helpers/mediaSizes';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
@@ -25,6 +26,7 @@ import showPasswordRecoveryUnavailable from '@/pages/showPasswordRecoveryUnavail
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
 import styles from '@/pages/authFlow.module.scss';
+import whenDetached from '@helpers/dom/whenDetached';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -145,7 +147,10 @@ export default function PasswordCard(_props: {spec: Spec}) {
       state = _state;
 
       if(state.hint) {
-        replaceContent(passwordInputField.label, htmlToSpan(wrapEmojiText(state.hint)));
+        // the user's own words: they order by their own direction
+        const hint = htmlToSpan(wrapEmojiText(state.hint));
+        setDirection(hint);
+        replaceContent(passwordInputField.label, hint);
       } else {
         passwordInputField.setLabel();
       }
@@ -185,8 +190,8 @@ export default function PasswordCard(_props: {spec: Spec}) {
             getStateInterval = undefined;
           }
           await managers.apiManager.setUser(response.user);
-          await toIm();
-          monkey?.remove();
+          // * the monkey stays until the card is gone (`onCleanup`): the client fades in over it
+          toIm();
           break;
         default:
           setSubmitting(false);
@@ -236,11 +241,16 @@ export default function PasswordCard(_props: {spec: Spec}) {
   onCleanup(() => {
     turnstile.cancel();
     cancelFocus?.();
-    monkey?.remove();
     if(getStateInterval) {
       clearInterval(getStateInterval);
       getStateInterval = undefined;
     }
+
+    // * as in the code card: the card is kept for its exit animation after this scope is gone, and a
+    // * destroyed offscreen lottie canvas blanks at once
+    const leaving = monkey;
+    monkey = undefined;
+    whenDetached(monkeyContainer.closest<HTMLElement>('.' + styles.card), () => leaving?.remove());
   });
 
   return (
@@ -249,7 +259,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
       header={
         <MediaHeader>
           <MediaHeader.Sticker element={monkeyContainer} size={monkeySize}/>
-          <MediaHeader.Title>{i18n('Login.Password.Title')}</MediaHeader.Title>
+          <MediaHeader.Title tag="h1">{i18n('Login.Password.Title')}</MediaHeader.Title>
           <MediaHeader.Subtitle>{i18n('Login.Password.Subtitle')}</MediaHeader.Subtitle>
         </MediaHeader>
       }
