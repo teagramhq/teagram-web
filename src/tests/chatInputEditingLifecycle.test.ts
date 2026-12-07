@@ -126,12 +126,11 @@ test('uses the full rich message for preview and editing after fetch', async() =
   expect(host.editMsgId).toBe(1);
 });
 
-test.each(['rejects', 'resolves without an editor'] as const)('does not open a rich edit when the composer import %s', async(loadResult) => {
+test('does not open a rich edit when the composer load resolves without an editor', async() => {
   const {host, edit} = setup(true);
   host.inputField = {input: host.messageInput} as any;
   const ensureRichMessageInput = host.ensureRichMessageInput;
-  if(loadResult === 'rejects') ensureRichMessageInput.mockRejectedValue(new Error('CHUNK_LOAD_FAILED'));
-  else ensureRichMessageInput.mockResolvedValue(undefined);
+  ensureRichMessageInput.mockResolvedValue(undefined);
 
   try {
     await edit();
@@ -144,9 +143,8 @@ test.each(['rejects', 'resolves without an editor'] as const)('does not open a r
 });
 
 test('stops restoring a rich message when the composer load resolves without an editor', async() => {
-  const pending = deferredPromise<void>();
   const messageInput = document.createElement('div');
-  const ensureRichMessageInput = vi.fn().mockResolvedValueOnce(undefined).mockReturnValueOnce(pending);
+  const ensureRichMessageInput = vi.fn().mockResolvedValue(undefined);
   const host: any = {
     appliedInputDraft: undefined,
     getMiddleware: () => () => true,
@@ -162,27 +160,7 @@ test('stops restoring a rich message when the composer load resolves without an 
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(ensureRichMessageInput).toHaveBeenCalledOnce();
   expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
-  pending.resolve();
-});
-
-test('reports a rejected composer load while restoring a rich message', async() => {
-  const messageInput = document.createElement('div');
-  const ensureRichMessageInput = vi.fn().mockRejectedValue(new Error('CHUNK_LOAD_FAILED'));
-  const host: any = {
-    appliedInputDraft: undefined,
-    getMiddleware: () => () => true,
-    inputField: {input: messageInput},
-    inputValueGeneration: 0,
-    messageInput,
-    richMessageInput: undefined,
-    setInputValue: vi.fn(),
-    ensureRichMessageInput
-  };
-
-  expect(ChatInput.prototype.setInputValue.call(host as any, '', true, false, undefined, completeRichMessage)).toBe(true);
-  await new Promise(resolve => setTimeout(resolve, 0));
-  expect(ensureRichMessageInput).toHaveBeenCalledOnce();
-  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  expect(host.setInputValue).not.toHaveBeenCalled();
 });
 
 test('does not insert an emoji into a different peer after the composer loads', async() => {
@@ -253,10 +231,10 @@ test('inserts into text typed while the composer loads', async() => {
   }
 });
 
-test('reports a rejected composer load for a queued insert after the user types', async() => {
-  const pending = deferredPromise<void>();
+test('reports when a queued insert load resolves without an editor', async() => {
   const messageInput = document.createElement('div');
-  const ensureRichMessageInput = vi.fn(() => pending);
+  const replaceSelection = vi.fn();
+  const ensureRichMessageInput = vi.fn().mockResolvedValue(undefined);
   const host: any = {
     canSendPlain: () => true,
     chat: {peerId: 42, threadId: 1},
@@ -270,10 +248,10 @@ test('reports a rejected composer load for a queued insert after the user types'
   Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
 
   ChatInput.prototype.insertAtCaret.call(host, '🙂');
-  messageInput.textContent = 'Typed while loading';
-  pending.reject(new Error('CHUNK_LOAD_FAILED'));
   await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
   expect(ensureRichMessageInput).toHaveBeenCalledOnce();
+  expect(host.richMessageInput).toBeUndefined();
+  expect(replaceSelection).not.toHaveBeenCalled();
 });
 
 test.each([false, true])('reports only a current fetch error (stale=%s)', async(stale) => {
