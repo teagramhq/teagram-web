@@ -14,7 +14,8 @@ import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import ListenerSetter, {Listener} from '@helpers/listenerSetter';
 import noop from '@helpers/noop';
 import findUpClassName from '@helpers/dom/findUpClassName';
-import {joinElementsWith} from '@lib/langPack';
+import I18n, {joinElementsWith} from '@lib/langPack';
+import Modes from '@config/modes';
 import {MiddleEllipsisElement} from '@components/middleEllipsis';
 import {formatFullSentTime} from '@helpers/date';
 import throttleWithRaf from '@helpers/schedulers/throttleWithRaf';
@@ -160,6 +161,8 @@ type AudioRowState = {
   isOut: boolean,
   canTranscribe: boolean,
   isUnread: boolean,
+  /** Its own media is running: an unread voice gives up its filled waveform while it plays. */
+  isPlaying: boolean,
   isOutgoing: boolean,
   withThumb: boolean,
   cornerDownload: boolean,
@@ -199,6 +202,19 @@ function AudioRow(props: {
   ref: (toggle: HTMLElement) => void,
   playIconRef: (container: HTMLElement) => void
 }) {
+  // Built once, up here: JSX written straight into the `element` prop compiles to a getter, and
+  // every read of it builds another button — Row would dress one and mount a bare other.
+  // A native button only with the a11y layer: it takes focus on a click and brings the UA button look.
+  const toggle = (Modes.a11y ? (
+    <button type="button" class="audio-toggle" ref={props.ref} aria-label={I18n.format('Play', true)}>
+      <div class="audio-play-icon" ref={props.playIconRef} aria-hidden="true" />
+    </button>
+  ) : (
+    <div class="audio-toggle" ref={props.ref}>
+      <div class="audio-play-icon" ref={props.playIconRef} />
+    </div>
+  )) as HTMLElement;
+
   return (
     <Row
       noRipple
@@ -210,6 +226,7 @@ function AudioRow(props: {
         'is-out': props.state.isOut,
         'can-transcribe': props.state.canTranscribe,
         'is-unread': props.state.isUnread,
+        'is-playing': props.state.isPlaying,
         'is-outgoing': props.state.isOutgoing,
         'audio-with-thumb': props.state.withThumb,
         'corner-download': props.state.cornerDownload,
@@ -218,9 +235,7 @@ function AudioRow(props: {
       }}
     >
       {/* The play button IS the row's media: same 48x48 slot every other Row puts an avatar in. */}
-      <Row.Media size="big" class="audio-toggle" ref={props.ref}>
-        <div class="audio-play-icon" ref={props.playIconRef} />
-      </Row.Media>
+      <Row.Media size="big" element={toggle} />
       {/* Row.Title / Row.Subtitle read RowContext, so their JSX has to be evaluated inside Row —
         hence a factory rather than ready-made nodes. */}
       {props.content()}
@@ -249,8 +264,9 @@ async function wrapVoiceMessage(ctx: AudioRowContext): Promise<WrappedAudio> {
     svgContainer.classList.add('audio-waveform-background');
   }
 
+  // * the waveform follows the tape, not the line: left to right in any language
   const waveformContainer = (
-    <div class="audio-waveform-container">
+    <div class="audio-waveform-container" dir="ltr">
       {svgContainer && [svgContainer, fakeSvgContainer]}
     </div>
   ) as HTMLElement;
@@ -608,6 +624,7 @@ export default async function createAudioElement(options: AudioElementOptions): 
     isOut: !!options.isOut,
     canTranscribe: false,
     isUnread: !!(doc.type !== 'audio' && options.message && options.message.pFlags.media_unread),
+    isPlaying: false,
     isOutgoing: !!uploadingFileName,
     withThumb: false,
     cornerDownload: false,
@@ -679,7 +696,10 @@ export default async function createAudioElement(options: AudioElementOptions): 
    */
   const syncPlayState = (animate?: boolean) => {
     const playing = !!el.audio && !el.audio.paused;
-    toggle.classList.toggle('playing', playing);
+    // * the row wears it, not the button: the waveform it dims while playing is no sibling of the
+    // * button since the row became a `Row`, and nothing else read the button's own class
+    setState('isPlaying', playing);
+    toggle.setAttribute('aria-label', I18n.format(playing ? 'Pause' : 'Play', true));
     setPlayIcon(playing, animate);
   };
 
@@ -700,6 +720,9 @@ export default async function createAudioElement(options: AudioElementOptions): 
     }
 
     if(ctx.readyPromise) {
+      // whatever waits for the row to be ready never runs now; a row gone before its track loaded is
+      // no error for anyone to hear about
+      ctx.readyPromise.catch(noop);
       ctx.readyPromise.reject();
     }
 
@@ -970,6 +993,10 @@ export default async function createAudioElement(options: AudioElementOptions): 
       setTimeout(() => {
         downloadDiv.remove();
       }, 200);
+    }, () => {
+      // failed or cancelled: the row as it was, as a file's is left
+      setState('downloading', false);
+      downloadDiv.remove();
     });
   }
 

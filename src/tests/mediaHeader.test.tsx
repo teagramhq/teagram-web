@@ -1,5 +1,8 @@
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
+
+vi.mock('@lib/apiManagerProxy', () => ({default: {}}));
+
 import MediaHeader from '@components/mediaHeader';
 
 describe('media header styles', () => {

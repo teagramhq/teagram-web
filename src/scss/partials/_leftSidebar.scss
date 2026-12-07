@@ -47,6 +47,30 @@
     pointer-events: none;
   }
 
+  // * while chats are being selected the sidebar wears a header of its own (DialogsSelection):
+  // * a `sidebar-header` like any other, laid over the usual one and faded in, so nothing in that
+  // * one has to know about the selection
+  .chatlist-selection-header {
+    position: absolute;
+    top: 0;
+    inset-inline: 0;
+    z-index: 4;
+    background-color: var(--surface-color);
+    opacity: 0;
+    pointer-events: none;
+
+    @include animation-level(1) {
+      transition: opacity .2s ease-in-out;
+    }
+
+    // * `forwards` is what `SetTransition` flips at once in either direction - the class of the
+    // * state itself is only taken off once the fade it started has run out
+    &.is-visible.forwards {
+      opacity: 1;
+      pointer-events: all;
+    }
+  }
+
   .main-search-sidebar-header {
     transition: background-color var(--transition-standard-in), opacity var(--transition-standard-in);
     opacity: 1;
@@ -81,7 +105,8 @@
     // so the column and the incoming tab arrive in lockstep.
     transition: width var(--transition-standard-in);
 
-    body.resizing-left-sidebar & {
+    body.resizing-left-sidebar &,
+    body:not(.animation-level-2) & {
       transition: none;
     }
 
@@ -106,7 +131,7 @@
       }
 
       .loading-dialog-skeleton {
-        padding-left: 13px;
+        padding-inline-start: 13px;
       }
 
       .chatlist-chat {
@@ -155,7 +180,7 @@
 
     .btn-update {
       position: fixed !important;
-      left: calc(var(--page-chats-padding) + 12px) !important;
+      inset-inline-start: calc(var(--page-chats-padding) + 12px) !important;
       z-index: 4;
     }
 
@@ -251,7 +276,7 @@
     margin-inline-end: var(--page-chats-padding);
 
     body:not(.is-left-column-shown) & {
-      transform: translate3d(-25vw, 0, 0);
+      transform: translate3d(calc(-25vw * var(--reflect)), 0, 0);
       opacity: 0;
     }
   }
@@ -270,7 +295,7 @@
     transform: translate3d(calc((var(--left-column-visual-width) + var(--page-chats-padding)) * -1 * var(--reflect)), 0, 0);
     transition: transform var(--layer-transition);
 
-    body.animation-level-0 & {
+    @include animation-level-below(2) {
       transition: none;
     }
 
@@ -304,7 +329,9 @@
     position: absolute;
     top: 0;
     inset-inline: 0;
-    z-index: 2;
+    // above anything the list itself lifts (a row being dragged, the checkbox of a selected one):
+    // the list scrolls under this panel, so nothing in it belongs on top
+    z-index: 3;
     // Children (pending suggestion, gradient, folder tabs) flow naturally — adding a panel above
     // the tabs just stacks instead of overlapping.
   }
@@ -343,7 +370,7 @@
         position: absolute !important;
         inset-inline-start: 6px;
         top: 6px;
-        z-index: 1;
+        z-index: 2; // * over the field, which follows it for the focus order
         margin-inline-start: 0;
       }
 
@@ -470,7 +497,7 @@
       &:not(.menu-open) .animated-button-icon-icon-first,
       &.menu-open .animated-button-icon-icon-last {
         visibility: visible;
-        animation: grow-icon .4s forwards ease-in-out;
+        @include animation-level-icon-in();
       }
 
       @include respond-to(handhelds) {
@@ -487,6 +514,10 @@
       } */
       &:not(.is-hidden) {
         transform: translateZ(0);
+
+        :where(.a11y) & {
+          visibility: visible;
+        }
       }
     }
 
@@ -623,7 +654,7 @@
   // from "trigger never was". The class persists across the open lifetime,
   // so the close transition (width 2.5rem → 0) also runs.
   .left-sidebar-burger.appear-animated {
-    transition: width 0.12s, opacity 0.12s, margin-inline-start 0.12s;
+    @include animation-level-transition(width 0.12s, opacity 0.12s, margin-inline-start 0.12s);
   }
 
   .sidebar-tools-button {
@@ -632,7 +663,7 @@
 
     &-notifications {
       position: absolute;
-      right: -4px;
+      inset-inline-end: -4px;
       top: -2px;
       font-size: 12px;
     }
@@ -648,7 +679,7 @@
           --padding-right: .75rem;
 
           .btn-menu-item-text {
-            margin-right: .75rem;
+            margin-inline-end: .75rem;
           }
         }
       }
@@ -670,7 +701,7 @@
 #folders-sidebar {
   .sidebar-tools-button-notifications {
     top: .5rem;
-    right: .75rem;
+    inset-inline-end: .75rem;
     pointer-events: none;
   }
 }
@@ -766,7 +797,7 @@
 .folder-categories {
   .checkbox-field {
     position: absolute;
-    right: 1.125rem !important;
+    inset-inline-end: 1.125rem !important;
   }
 }
 
@@ -797,6 +828,25 @@
 .chat-folders-container {
   .btn-control {
     margin-bottom: 1rem;
+  }
+
+  // * a folder's colour, while the tags are shown, sits where the grip is until the grip shows up:
+  // * Android swaps the one for the other too. At once - the grip comes in on a transition of its
+  // * own, and one fading out under the other only muddles the two
+  .chat-folder-color {
+    position: absolute;
+    top: 50%;
+    inset-inline-end: 1.125rem;
+    transform: translateY(-50%);
+    pointer-events: none;
+  }
+
+  .row-sortable {
+    @include hover() {
+      .chat-folder-color {
+        opacity: 0;
+      }
+    }
   }
 }
 
@@ -877,9 +927,10 @@
       height: 160px;
       margin: 1rem auto 1.3125rem;
 
+      // * an optical nudge of the artwork, which is never mirrored
       .lottie,
       .lottie-vector {
-        inset-inline-start: .625rem;
+        left: .625rem;
       }
     }
   }
@@ -888,7 +939,7 @@
     font-size: var(--font-size-14);
     margin-top: -1rem;
     color: var(--danger-color);
-    margin-left: 0.25rem;
+    margin-inline-start: 0.25rem;
     height: 1lh;
   }
 }
@@ -988,7 +1039,8 @@
     background-color: var(--background-color);
     border-radius: 2px;
     z-index: 1;
-    margin-left: calc(var(--option-width) / -2);
+    // * centred on the point `RangeStepsSelector` puts it at, from the inline start
+    margin-inline-start: calc(var(--option-width) / -2);
 
     &.active {
       background-color: var(--primary-color);
@@ -1002,14 +1054,14 @@
       top: -1.875rem;
     }
 
+    // * the outer labels hang inwards from their ends of the track
     &.is-first &-text {
-      left: -2px;
+      inset-inline: -2px auto;
       transform: unset;
     }
 
     &.is-last &-text {
-      left: unset;
-      right: -2px;
+      inset-inline: auto -2px;
       transform: unset;
     }
   }
@@ -1048,21 +1100,22 @@
       }
 
       $media-corner-radius: calc(#{$border-radius-big} - 4px);
+      // * the corners are by place in the grid (`markGridCornerItem`), which runs along the line
       &.is-corner-tl {
-        &:after { border-top-left-radius: $border-radius-big; }
-        .grid-item-media { border-top-left-radius: $media-corner-radius; }
+        &:after { border-start-start-radius: $border-radius-big; }
+        .grid-item-media { border-start-start-radius: $media-corner-radius; }
       }
       &.is-corner-tr {
-        &:after { border-top-right-radius: $border-radius-big; }
-        .grid-item-media { border-top-right-radius: $media-corner-radius; }
+        &:after { border-start-end-radius: $border-radius-big; }
+        .grid-item-media { border-start-end-radius: $media-corner-radius; }
       }
       &.is-corner-bl {
-        &:after { border-bottom-left-radius: $border-radius-big; }
-        .grid-item-media { border-bottom-left-radius: $media-corner-radius; }
+        &:after { border-end-start-radius: $border-radius-big; }
+        .grid-item-media { border-end-start-radius: $media-corner-radius; }
       }
       &.is-corner-br {
-        &:after { border-bottom-right-radius: $border-radius-big; }
-        .grid-item-media { border-bottom-right-radius: $media-corner-radius; }
+        &:after { border-end-end-radius: $border-radius-big; }
+        .grid-item-media { border-end-end-radius: $media-corner-radius; }
       }
 
       &.active {
@@ -1073,6 +1126,24 @@
         .grid-item-media {
           transform: scale(.91);
           overflow: hidden; // clip the canvas to the rounded corner
+        }
+      }
+
+      // The tile is a `role="button"` and does take the global focus ring, but
+      // its media child is positioned and paints over an outline, so nothing of
+      // it is ever seen. This overlay already sits above that child to draw the
+      // selection border — reuse it, so the corner radii and the stacking are
+      // the ones the grid already has, and add a line just inside it. The line
+      // is what separates "focused" from "selected", and it reads against any
+      // wallpaper because it is drawn in the surface colour rather than in
+      // another tint of the border's own.
+      :where(.a11y) &:focus-visible {
+        outline: none;
+
+        &:after {
+          opacity: 1;
+          border-color: var(--focus-ring-color);
+          box-shadow: inset 0 0 0 var(--focus-ring-width) var(--surface-color);
         }
       }
 
@@ -1159,7 +1230,8 @@
 
   .btn-control {
     margin-top: 1.75rem;
-    padding: 0 1.0625rem 0 1.25rem;
+    padding-block: 0;
+    padding-inline: 1.25rem 1.0625rem;
 
     &:before {
       margin-inline-end: .625rem;
@@ -1169,7 +1241,7 @@
   &-dialogs {
     opacity: 0;
 
-    @include animation-level(2) {
+    @include animation-level(1) {
       transition: opacity .2s ease-in-out;
     }
 
@@ -1192,6 +1264,13 @@
       opacity: 0;
       pointer-events: none;
     }
+
+    // * the bot's button takes the pointer back from the row it sits in, and is a tab stop of its
+    // * own: it gives up both with the row, and is gone once the row has faded out
+    .dialog-subtitle-badge-bot-app {
+      visibility: hidden;
+      pointer-events: none;
+    }
   }
 
   .folders-tabs-scrollable {
@@ -1207,6 +1286,10 @@
       .sidebar-header__title {
         opacity: 1;
       }
+
+      .dialog-subtitle-badge-bot-app {
+        visibility: visible;
+      }
     }
 
     .folders-tabs-scrollable {
@@ -1221,6 +1304,11 @@
       .input-search,
       .sidebar-header__title {
         transition: opacity var(--transition-standard-in);
+      }
+
+      // * kept until the row has faded out - and back at once when it fades in again
+      .dialog-subtitle-badge-bot-app {
+        transition: visibility var(--transition-standard-in);
       }
     }
 
@@ -1318,14 +1406,14 @@
     box-shadow: 0 0 0px 0.5px rgba(128, 128, 128, 1);
   }
 
-  // Left column: handle sits on its right edge. Right column: handle on its
-  // left edge.
+  // Left column: handle sits on its inline-end edge (the right one in LTR).
+  // Right column: handle on its inline-start edge. Both face the chat.
   &-left {
-    right: -3px;
+    inset-inline-end: -3px;
   }
 
   &-right {
-    left: -3px;
+    inset-inline-start: -3px;
   }
 
   html:has(.btn-menu.active) &,

@@ -4,6 +4,7 @@ import appDialogsManager, {DIALOG_LIST_ELEMENT_TAG, DialogDom} from '@lib/appDia
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
 import {createSearchGroup, SearchGroup, SearchGroupType} from '@components/searchGroup';
+import {createArchiveSearchIncompleteStatus} from '@components/archiveSearchStatus';
 import {horizontalMenu} from '@components/horizontalMenu';
 import LazyLoadQueue from '@components/lazyLoadQueue';
 import {putPreloader} from '@components/putPreloader';
@@ -35,6 +36,7 @@ import AppMediaViewer from '@components/mediaViewer';
 import lockTouchScroll from '@helpers/dom/lockTouchScroll';
 import copy from '@helpers/object/copy';
 import safeAssign from '@helpers/object/safeAssign';
+import ScrollableRefiller from '@helpers/scrollableRefiller';
 import findAndSplice from '@helpers/array/findAndSplice';
 import {ScrollStartCallbackDimensions} from '@helpers/fastSmoothScroll';
 import awaitRetryablePromise from '@helpers/awaitRetryablePromise';
@@ -64,11 +66,12 @@ import SwipeHandler from '@components/swipeHandler';
 import wrapDocument from '@components/wrappers/document';
 import wrapPhoto from '@components/wrappers/photo';
 import wrapVideo from '@components/wrappers/video';
-import wrapMediaSpoiler, {hasSensitiveSpoiler, onMediaSpoilerClick} from '@components/wrappers/mediaSpoiler';
+import attachMediaPeekListeners, {getMessageMediaPeekSource} from '@components/mediaPeek';
+import wrapMediaSpoiler, {hasMediaSpoiler, hasSensitiveSpoiler, onMediaSpoilerClick} from '@components/wrappers/mediaSpoiler';
 import filterAsync from '@helpers/array/filterAsync';
 import ChatContextMenu, {getSponsoredMessageButtons} from '@components/chat/contextMenu';
 import getParticipantRank from '@appManagers/utils/chats/getParticipantRank';
-import {NULL_PEER_ID} from '@appManagers/constants';
+import {FOLDER_ID_ARCHIVE, NULL_PEER_ID} from '@appManagers/constants';
 import createParticipantContextMenu from '@helpers/dom/createParticipantContextMenu';
 import findAndSpliceAll from '@helpers/array/findAndSpliceAll';
 import deferredPromise from '@helpers/cancellablePromise';
@@ -421,6 +424,7 @@ export default class AppSearchSuper {
   private nextRates: Partial<{[type in SearchSuperMediaType]: number}> = {};
   private loadPromises: Partial<{[type in SearchSuperMediaType]: Promise<any>}> = {};
   private loaded: Partial<{[type in SearchSuperMediaType]: boolean}> = {};
+  private refiller: ScrollableRefiller<SearchSuperMediaType>;
   private loadedChats = false;
   private firstLoad = true;
 
@@ -505,6 +509,11 @@ export default class AppSearchSuper {
   > & Partial<Pick<AppSearchSuper, 'storiesArchive' | 'onLengthChange' | 'onMediaCountersChange' | 'openSavedDialogsInner' | 'slider' | 'useMainProfileTab'>>) {
     safeAssign(this, options);
     this.mediaTabsDefaultOrder = [...this.mediaTabs];
+
+    this.refiller = new ScrollableRefiller({
+      scrollable: this.scrollable,
+      getProgress: (type) => this.getMediaTabProgress(type)
+    });
 
     this.slider ??= appSidebarRight;
 
@@ -761,8 +770,9 @@ export default class AppSearchSuper {
 
     attachClickEvent(this.tabsContainer, (e) => {
       if(this.selection.isSelecting) {
-        cancelClickOrNextIfNotClick(e);
-        this.selection.toggleByElement(findUpClassName(e.target, 'search-super-item'));
+        const item = findUpClassName(e.target, 'search-super-item');
+        this.selection.cancelElementClick(e, item, cancelClickOrNextIfNotClick);
+        this.selection.toggleByElement(item);
       }
     }, {capture: true, passive: false, listenerSetter: this.listenerSetter});
 
@@ -786,7 +796,7 @@ export default class AppSearchSuper {
       }
 
       const peerId = target.dataset.peerId.toPeerId();
-      const message = await this.managers.appMessagesManager.getMessageByPeer(peerId, mid);
+      const message = await this.getItemMessage(target);
       if(!target.isConnected) {
         return;
       }
@@ -831,6 +841,17 @@ export default class AppSearchSuper {
       },
       {listenerSetter: this.listenerSetter}
     );
+    mediaTab?.itemsTab && attachMediaPeekListeners({
+      listenTo: mediaTab.itemsTab,
+      listenerSetter: this.listenerSetter,
+      findTarget: (target) => {
+        // * a press while selecting selects
+        if(this.selection?.isSelecting || this.mediaFilterStagingItemsTab) return;
+        const element = findUpClassName(target, 'grid-item');
+        return element && !hasMediaSpoiler(element) ? element : undefined;
+      },
+      getSource: async(element) => getMessageMediaPeekSource(await this.getItemMessage(element))
+    });
     this.tabs.inputMessagesFilterDocument && attachClickEvent(
       this.tabs.inputMessagesFilterDocument,
       onMediaClick.bind(null, 'document-with-thumb', 'media-container', 'inputMessagesFilterDocument'),
@@ -1042,6 +1063,10 @@ export default class AppSearchSuper {
     this.searchContext.inputFilter = {_: inputFilter};
     this.historyStorage[inputFilter] = [];
     this.usedFromHistory[inputFilter] = -1;
+    // * the counters the refiller watches just went back to the start, and it
+    // * only re-arms on a HIGHER number — without this the media tab would never
+    // * refill again for the rest of this peer
+    this.refiller.reset('media');
     this.loaded.media = false;
     this.nextRates.media = 0;
     delete this.counters.media;
@@ -1108,6 +1133,7 @@ export default class AppSearchSuper {
 
     mediaTab.inputFilter = state.inputFilter;
     mediaTab.scroll = state.scroll;
+    this.refiller.reset('media'); // same swap the other way round — the counters it watches are a different filter's now
     this.tabs[state.inputFilter] = itemsTab;
     this.searchContext.inputFilter = {_: state.inputFilter};
     this.loaded.media = state.loaded;
@@ -1186,6 +1212,11 @@ export default class AppSearchSuper {
 
       return {element: dialogElement.container, message};
     });
+  }
+
+  // * the message a `search-super-item` shows
+  private getItemMessage(item: HTMLElement) {
+    return this.managers.appMessagesManager.getMessageByPeer(item.dataset.peerId.toPeerId(), +item.dataset.mid);
   }
 
   private async processPhotoVideoFilter({message, promises, middleware}: ProcessSearchSuperResult) {
@@ -1363,6 +1394,8 @@ export default class AppSearchSuper {
     const a = aFragment.firstElementChild as HTMLAnchorElement;
     const aIsAnchor = a instanceof HTMLAnchorElement;
     if(aIsAnchor) {
+      // * a URL reads left to right in any language
+      a.dir = 'ltr';
       try { // can have 'URIError: URI malformed'
         a.innerText = decodeURIComponent(a.href);
       } catch(err) {
@@ -1606,6 +1639,7 @@ export default class AppSearchSuper {
     }
 
     const query = this.searchContext.query;
+    const isArchive = this.searchContext.folderId === FOLDER_ID_ARCHIVE;
     if(query && !this.searchContext.peerId && !this.searchContext.communityId) {
       const addDialogSubtitle = async(dom: DialogDom, peerId: PeerId) => {
         const peer = await this.managers.appPeersManager.getPeer(peerId);
@@ -1627,8 +1661,16 @@ export default class AppSearchSuper {
           //   dom.titleSpan.innerHTML = dom.titleSpan.innerHTML.replace(regExp, '<i>$1</i>');
           // }
 
+          // * a handle or a phone number reads left to right in any language, and apart from the count
+          let usernameElement: HTMLElement;
+          if(username) {
+            usernameElement = document.createElement('span');
+            usernameElement.dir = 'ltr';
+            usernameElement.textContent = username;
+          }
+
           const toJoin: (Node | string)[] = [
-            username
+            usernameElement
           ];
 
           if(/* showMembersCount &&  */((peer as Chat.channel).participants_count || (peer as any).participants)) {
@@ -1673,6 +1715,45 @@ export default class AppSearchSuper {
         return arg;
       };
 
+      // * inside the archive only its own chats are found: no contacts, global or sponsored results
+      if(isArchive) {
+        const group = this.searchGroups.contacts;
+        let incompleteStatus: HTMLElement;
+        const showIncompleteStatus = () => {
+          if(!incompleteStatus) {
+            incompleteStatus = createArchiveSearchIncompleteStatus(() => {
+              const retryButton = incompleteStatus?.querySelector<HTMLButtonElement>('button');
+              if(retryButton) retryButton.disabled = true;
+              void loadArchiveResults().finally(() => {
+                if(incompleteStatus && retryButton) retryButton.disabled = false;
+              });
+            });
+          }
+
+          group.list.append(incompleteStatus);
+        };
+
+        const loadArchiveResults = async() => {
+          try {
+            const result = await this.managers.dialogsStorage.searchFolderDialogs(query, FOLDER_ID_ARCHIVE);
+            if(!onLoad(result)) return;
+
+            setResults(result.peerIds, group, true);
+            if(result.incomplete) {
+              showIncompleteStatus();
+            } else {
+              incompleteStatus?.remove();
+              incompleteStatus = undefined;
+            }
+          } catch(err) {
+            this.log.error('archive search failed', err);
+            if(middleware()) showIncompleteStatus();
+          }
+        };
+
+        return loadArchiveResults();
+      }
+
       return Promise.all([
         this.managers.appUsersManager.getContactsPeerIds(query, true, undefined, 10)
         .then(onLoad)
@@ -1714,7 +1795,8 @@ export default class AppSearchSuper {
                 // position menu
                 const rect = chip.getBoundingClientRect();
                 const bodyRect = getOverlayRoot().getBoundingClientRect();
-                element.style.right = `${bodyRect.width - (rect.left + rect.width)}px`;
+                // * `bottom-left` holds the menu by its inline end, the chip's end edge - its left one in RTL
+                element.style.insetInlineEnd = `${I18n.getIsRTL() ? rect.left : bodyRect.width - (rect.left + rect.width)}px`;
                 element.style.top = `${rect.top + rect.height + 8}px`;
               },
               direction: 'bottom-left'
@@ -1759,7 +1841,7 @@ export default class AppSearchSuper {
           }
         })
       ]);
-    } else if(!this.searchContext.peerId && !this.searchContext.communityId && !this.searchContext.minDate) {
+    } else if(!this.searchContext.peerId && !this.searchContext.communityId && !this.searchContext.minDate && !isArchive) {
       const [appState] = useAppState();
       const renderRecentSearch = (setActive = true) => {
         if(!middleware()) {
@@ -2154,20 +2236,24 @@ export default class AppSearchSuper {
       const anchor = anchorCallback(onClick);
       attachClickEvent(btn, onClick);
       anchor.classList.add('primary');
-      const subtitle = i18n('SimilarChannels.Unlock', [anchor, limit]);
+      const subtitle = i18n('SimilarChannels.Unlock', [limit, anchor]);
       subtitle.classList.add('similar-channels-paywall-subtitle');
       wall.append(btn, subtitle);
       return wall;
     };
 
-    let paywall: HTMLElement, wasPremium: boolean;
+    // * the rows on screen live until the next list takes their place: a premium toggle leaves them
+    // * there while it loads, and rows torn down before that lose their layout in view
+    let paywall: HTMLElement, wasPremium: boolean, shownRowsHelper: MiddlewareHelper;
     const onPremium = async(isPremium: boolean) => {
       if(wasPremium === isPremium) {
         return;
       }
 
+      wasPremium = isPremium;
       middlewareHelper.clean();
       const middleware = middlewareHelper.get();
+      const rowsHelper = this.middleware.get().create();
 
       const [messagesChats, premiumLimit, isPremiumFeaturesHidden] = await Promise.all([
         this.managers.appChatsManager.getChannelRecommendations(this.searchContext.peerId.toChatId()),
@@ -2175,12 +2261,15 @@ export default class AppSearchSuper {
         apiManagerProxy.isPremiumFeaturesHidden()
       ]);
 
-      const chatlist = await renderChats(messagesChats.chats, middleware);
+      const chatlist = await renderChats(messagesChats.chats, rowsHelper.get());
       if(!middleware()) {
+        rowsHelper.destroy();
         return;
       }
 
       mediaTab.itemsTab.replaceChildren(chatlist);
+      shownRowsHelper?.destroy();
+      shownRowsHelper = rowsHelper;
       this.afterPerforming(1, mediaTab);
       this.loaded[mediaTab.type] = true;
 
@@ -2228,6 +2317,9 @@ export default class AppSearchSuper {
       withContext: true,
       openInner: this.openSavedDialogsInner
     });
+
+    // the pinned sublists of Saved Messages reorder like the pinned chats of a folder
+    xd.attachPinnedReorder();
 
     const getCount = async() => {
       const result = await this.managers.dialogsStorage.getDialogs({
@@ -2290,8 +2382,9 @@ export default class AppSearchSuper {
       group.setActive();
       group.nameEl.style.display = 'none';
 
-      const SEARCH_LIMIT = 200; // will get filtered anyway
-      const {results: globalResults} = await this.managers.appUsersManager.searchContacts(this.searchContext.query, SEARCH_LIMIT);
+      // * the server returns channels only; the check below stays as a guard
+      const SEARCH_LIMIT = 200;
+      const {results: globalResults} = await this.managers.appUsersManager.searchContacts(this.searchContext.query, SEARCH_LIMIT, 'broadcasts');
       const filteredResultsWithUndefined = await Promise.all(
         globalResults.map(async(user) => await this.managers.appPeersManager.isBroadcast(user) ? user : undefined)
       );
@@ -2361,8 +2454,9 @@ export default class AppSearchSuper {
       const group = createSearchGroup({name: 'ChatList.Filter.Bots', type: 'apps', onFound: onClick, middleware});
       group.setActive();
 
-      const SEARCH_LIMIT = 200; // will get filtered anyway
-      const {results: globalResults} = await this.managers.appUsersManager.searchContacts(this.searchContext.query, SEARCH_LIMIT);
+      // * the server returns bots only; the check below stays as a guard
+      const SEARCH_LIMIT = 200;
+      const {results: globalResults} = await this.managers.appUsersManager.searchContacts(this.searchContext.query, SEARCH_LIMIT, 'bots');
       const filteredResultsWithUndefined = await Promise.all(
         globalResults.map(async(user) => await this.managers.appPeersManager.isBot(user) ? user : undefined)
       );
@@ -2536,9 +2630,7 @@ export default class AppSearchSuper {
 
         this.loadPromises[type] = null;
 
-        setTimeout(() => {
-          this.scrollable.checkForTriggers();
-        }, 0);
+        this.refiller.schedule(type, middleware);
       });
     }
 
@@ -2554,7 +2646,8 @@ export default class AppSearchSuper {
         !this.searchContext.query.trim() &&
         !this.searchContext.peerId &&
         !this.searchContext.communityId &&
-        !this.searchContext.minDate
+        !this.searchContext.minDate &&
+        this.searchContext.folderId !== FOLDER_ID_ARCHIVE
       ) {
         this.loaded[type] = true;
         return Promise.resolve();
@@ -2590,9 +2683,7 @@ export default class AppSearchSuper {
         this.usedFromHistory[inputFilter] = used;
         // if(messages.length) {
         return this.performSearchResult({messages, mediaTab}).finally(() => {
-          setTimeout(() => {
-            this.scrollable.checkForTriggers();
-          }, 0);
+          this.refiller.schedule(type, middleware);
         });
         // }
       }
@@ -2662,9 +2753,7 @@ export default class AppSearchSuper {
                 promise.then(() => {
                   if(!middleware()) return;
                   // this.log('preloaded more');
-                  setTimeout(() => {
-                    this.scrollable.checkForTriggers();
-                  }, 0);
+                  this.refiller.schedule(type, middleware);
                 });
               }
             }
@@ -2682,6 +2771,29 @@ export default class AppSearchSuper {
     });
 
     return promise;
+  }
+
+  /**
+   * How far a tab has got, for `ScrollableRefiller`: fetched messages plus the
+   * ones already rendered out of them. Both only ever grow within a peer (and
+   * `cleanup` resets the refiller along with them), which is what makes the
+   * refill chain terminate.
+   *
+   * This is the exact state behind `canLoadMediaTab`'s second clause: the
+   * `justLoad` preload grows `historyStorage` WITHOUT rendering, and the only
+   * thing that renders the remainder into a list too short to scroll is the
+   * chain. A tab with no `inputFilter` — saved dialogs, stories, gifts, apps,
+   * posts — has no such state and no cache to drain, so it reports a flat 0 and
+   * gets the one check after a load that asks "is the viewport full yet"; its
+   * list owns whatever paging comes after that.
+   */
+  private getMediaTabProgress(type: SearchSuperMediaType) {
+    const inputFilter = this.mediaTabsMap.get(type)?.inputFilter;
+    if(!inputFilter) {
+      return 0;
+    }
+
+    return Math.max(0, this.usedFromHistory[inputFilter] ?? 0) + (this.historyStorage[inputFilter]?.length ?? 0);
   }
 
   private canLoadMediaTab(mediaTab: SearchSuperMediaTab) {
@@ -2759,7 +2871,6 @@ export default class AppSearchSuper {
       this.setMediaCounters({photos, videos});
     }
 
-    let firstMediaTab: SearchSuperMediaTab;
     let count = 0;
     mediaTabs.forEach((mediaTab) => {
       const counter = counters.find((c) => c.filter._ === mediaTab.inputFilter);
@@ -2771,7 +2882,6 @@ export default class AppSearchSuper {
       this.setCounter(mediaTab.type, counter.count);
 
       if(counter.count) {
-        firstMediaTab ??= mediaTab;
         ++count;
       }
     });
@@ -2812,22 +2922,8 @@ export default class AppSearchSuper {
     this.setCounter('gifts', giftsCount);
 
     if(canViewStories) {
-      firstMediaTab = storiesTab;
-
       const newTitle = i18n(peerId.isUser() ? 'Stories' : 'ProfileStories');
       storiesTab.menuTabName.replaceWith(storiesTab.menuTabName = newTitle);
-    }
-
-    if(canViewMembers) {
-      firstMediaTab = membersTab;
-    }
-
-    if(canViewSavedDialogs) {
-      firstMediaTab = savedDialogsTab;
-    }
-
-    if(showGiftsTab && !firstMediaTab) {
-      firstMediaTab = giftsTab;
     }
 
     if(maybePinnedGifts) {
@@ -2836,10 +2932,8 @@ export default class AppSearchSuper {
 
     const mainMediaTabType = getMediaTypeForProfileTab(profileTabsData.mainTab);
     this.setMainMediaTab(mainMediaTabType);
-    const mainMediaTab = this.mediaTabs.find((mediaTab) => mediaTab.type === mainMediaTabType);
-    if(mainMediaTab && !mainMediaTab.menuTab.classList.contains('hide')) {
-      firstMediaTab = mainMediaTab;
-    }
+    // * open on the first visible tab, the main one leading (tdesktop, Android)
+    const firstMediaTab = this.getFirstVisibleMediaTab();
 
     this.toggleContainerHidden(!firstMediaTab);
     if(firstMediaTab) {
@@ -3077,6 +3171,7 @@ export default class AppSearchSuper {
     }
     this.loadPromises = {};
     this.loaded = {};
+    this.refiller.reset();
     this.loadedChats = false;
     this.nextRates = {};
     this.firstLoad = true;

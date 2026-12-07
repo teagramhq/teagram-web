@@ -5,7 +5,8 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
-import {MessageEntity, DraftMessage, MessagesSaveDraft, MessageReplyHeader, InputReplyTo, MessageMedia, WebPage, InputMedia} from '@layer';
+import {MessageEntity, DraftMessage, MessagesSaveDraft, InputReplyTo, InputRichMessage, Update} from '@layer';
+import type {ReferenceContext} from '@lib/storages/references';
 import tsNow from '@helpers/tsNow';
 import assumeType from '@helpers/assumeType';
 import {AppManager} from '@appManagers/manager';
@@ -14,6 +15,8 @@ import isEphemeralMessageId from '@appManagers/utils/messageId/isEphemeralMessag
 import draftsAreEqual from '@appManagers/utils/drafts/draftsAreEqual';
 import isObject from '@helpers/object/isObject';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
+import createSerializedQueue, {SerializedQueue} from '@helpers/createSerializedQueue';
+import ctx from '@environment/ctx';
 
 export type MyDraftMessage = DraftMessage.draftMessage;
 
@@ -22,6 +25,7 @@ type SyncDraftArgs = {
   threadId?: number;
   monoforumThreadId?: PeerId;
   localDraft?: DraftMessage;
+  inputRichMessage?: InputRichMessage.inputRichMessage;
   saveOnServer?: boolean;
   force?: boolean;
 };
@@ -32,8 +36,22 @@ type ClearDraftArgs = {
   monoforumThreadId?: PeerId;
 };
 
+type DraftSyncState = {
+  id: number;
+  status: 'failed' | 'pending';
+  queue: SerializedQueue;
+};
+
+const DRAFT_SYNC_UPDATE_GRACE = 2000;
+
 export class AppDraftsManager extends AppManager {
   private drafts: {[peerIdAndThreadId: string]: MyDraftMessage};
+  private draftSyncId = 0;
+  private draftSyncStates = new Map<string, DraftSyncState>();
+  private draftSyncProtectedUntil = new Map<string, number>();
+  private draftSyncProtectionTimeouts = new Map<string, number>();
+  private draftSyncReconcileKeys = new Set<string>();
+  private draftSyncReconcileTimeout: number;
   private getAllDraftPromise: Promise<void>;
   private getAllDraftsResolved = false;
 
@@ -42,15 +60,9 @@ export class AppDraftsManager extends AppManager {
 
     this.apiUpdatesManager.addMultipleEventsListeners({
       updateDraftMessage: (update) => {
-        const peerId = this.appPeersManager.getPeerId(update.peer);
-        const isNotMe = peerId !== this.rootScope.myId;
-
-        const {draft, threadId} = update;
-
-        let monoforumThreadId: PeerId;
-        if(isNotMe && update.saved_peer_id && draft._ === 'draftMessage') {
-          monoforumThreadId = this.appPeersManager.getPeerId(update.saved_peer_id);
-
+        const {draft} = update;
+        const {peerId, threadId, monoforumThreadId} = this.getUpdateDraftTarget(update);
+        if(monoforumThreadId && draft._ === 'draftMessage') {
           if(draft.reply_to?._ === 'inputReplyToMessage' || draft.reply_to?._ === 'inputReplyToMonoForum') {
             draft.reply_to.monoforum_peer_id = monoforumThreadId;
           } else if(!draft.reply_to) {
@@ -61,9 +73,18 @@ export class AppDraftsManager extends AppManager {
           }
         }
 
+        const key = this.getKey(peerId, monoforumThreadId || threadId);
+        if(this.isDraftSyncProtected(key)) {
+          // Another session may have written this draft while our own save was
+          // in flight. Dropping the update keeps the local text, but the server
+          // state is then unknown — re-read it once the window closes.
+          this.scheduleDraftSyncReconcile(key);
+          return;
+        }
+
         this.saveDraft({
           peerId,
-          threadId: threadId || update.top_msg_id,
+          threadId,
           monoforumThreadId,
           draft,
           notify: true
@@ -73,10 +94,24 @@ export class AppDraftsManager extends AppManager {
 
     /* return  */this.appStateManager.storage.get('drafts').then((drafts) => {
       this.drafts = drafts || {};
+      for(const key in this.drafts) {
+        const [peerId, threadId] = key.split('_');
+        this.saveRichMessageMedia(this.drafts[key], this.getReferenceContext(peerId.toPeerId(), +threadId));
+      }
     });
   }
 
   public clear = (init?: boolean) => {
+    this.draftSyncStates.clear();
+    this.draftSyncProtectedUntil.clear();
+    this.draftSyncProtectionTimeouts.forEach((timeout) => clearTimeout(timeout));
+    this.draftSyncProtectionTimeouts.clear();
+    this.draftSyncReconcileKeys.clear();
+    if(this.draftSyncReconcileTimeout !== undefined) {
+      clearTimeout(this.draftSyncReconcileTimeout);
+      this.draftSyncReconcileTimeout = undefined;
+    }
+
     if(!init) {
       this.getAllDraftPromise = undefined;
       this.getAllDraftsResolved = false;
@@ -88,6 +123,80 @@ export class AppDraftsManager extends AppManager {
   private getKey(peerId: PeerId, threadId?: number) {
     return '' + peerId + (threadId ? '_' + threadId : '');
   }
+
+  /** Whose draft an update carries: a peer's, a topic's or a monoforum thread's */
+  private getUpdateDraftTarget(update: Update.updateDraftMessage) {
+    const peerId = this.appPeersManager.getPeerId(update.peer);
+    const monoforumThreadId = peerId !== this.rootScope.myId && update.saved_peer_id && update.draft._ === 'draftMessage' ?
+      this.appPeersManager.getPeerId(update.saved_peer_id) :
+      undefined;
+    return {peerId, threadId: update.threadId || update.top_msg_id, monoforumThreadId};
+  }
+
+  /** Where a draft's media came from, for its file references to be renewed from there */
+  private getReferenceContext(peerId: PeerId, threadId?: number): ReferenceContext.referenceContextDraft {
+    return {type: 'draft', peerId, threadId: threadId || undefined};
+  }
+
+  private isDraftSyncProtected(key: string) {
+    if(this.draftSyncStates.get(key)?.status === 'pending') return true;
+
+    const protectedUntil = this.draftSyncProtectedUntil.get(key);
+    if(!protectedUntil) return false;
+    if(protectedUntil > Date.now()) return true;
+
+    // A throttled worker can run the expiry timer late.
+    this.releaseDraftSyncProtection(key);
+    return false;
+  }
+
+  /**
+   * Holds off incoming draft updates for a moment after our own write, so the
+   * server echoing it back cannot overwrite what is being typed. Every entry
+   * expires on its own — the map must not grow with one record per chat.
+   */
+  private protectDraftSync(key: string) {
+    this.draftSyncProtectedUntil.set(key, Date.now() + DRAFT_SYNC_UPDATE_GRACE);
+
+    const pendingTimeout = this.draftSyncProtectionTimeouts.get(key);
+    if(pendingTimeout !== undefined) clearTimeout(pendingTimeout);
+    this.draftSyncProtectionTimeouts.set(key, ctx.setTimeout(() => {
+      this.releaseDraftSyncProtection(key);
+    }, DRAFT_SYNC_UPDATE_GRACE));
+  }
+
+  private releaseDraftSyncProtection(key: string) {
+    const pendingTimeout = this.draftSyncProtectionTimeouts.get(key);
+    if(pendingTimeout !== undefined) clearTimeout(pendingTimeout);
+    this.draftSyncProtectionTimeouts.delete(key);
+    this.draftSyncProtectedUntil.delete(key);
+  }
+
+  private scheduleDraftSyncReconcile(key: string) {
+    this.draftSyncReconcileKeys.add(key);
+    this.draftSyncReconcileTimeout ??= ctx.setTimeout(
+      this.reconcileDroppedDrafts,
+      DRAFT_SYNC_UPDATE_GRACE
+    );
+  }
+
+  private reconcileDroppedDrafts = () => {
+    this.draftSyncReconcileTimeout = undefined;
+    if(!this.draftSyncReconcileKeys.size) return;
+
+    // Still typing: a newer save re-armed the protection and the refetched
+    // update would be dropped again. Wait it out instead of asking twice.
+    if([...this.draftSyncReconcileKeys].some((key) => this.isDraftSyncProtected(key))) {
+      this.draftSyncReconcileTimeout = ctx.setTimeout(
+        this.reconcileDroppedDrafts,
+        DRAFT_SYNC_UPDATE_GRACE
+      );
+      return;
+    }
+
+    this.draftSyncReconcileKeys.clear();
+    this.requestAllDrafts().catch(() => {});
+  };
 
   public getDraft(peerId: PeerId, threadId?: number) {
     return this.drafts[this.getKey(peerId, threadId)];
@@ -128,14 +237,18 @@ export class AppDraftsManager extends AppManager {
     });
   }
 
-  private getAllDrafts() {
-    return this.getAllDraftPromise ??= this.apiManager.invokeApi('messages.getAllDrafts')
+  private requestAllDrafts() {
+    return this.apiManager.invokeApi('messages.getAllDrafts')
     .then((updates) => {
       const p = this.apiUpdatesManager.updatesState.syncLoading || Promise.resolve();
       return p.then(() => {
         this.apiUpdatesManager.processUpdateMessage(updates);
       });
     });
+  }
+
+  private getAllDrafts() {
+    return this.getAllDraftPromise ??= this.requestAllDrafts();
   }
 
   public saveDraft({
@@ -153,7 +266,7 @@ export class AppDraftsManager extends AppManager {
     notify?: boolean,
     force?: boolean
   }) {
-    const draft = this.processApiDraft(apiDraft, peerId);
+    const draft = this.processApiDraft(apiDraft, peerId, this.getReferenceContext(peerId, monoforumThreadId || threadId));
 
     const key = this.getKey(peerId, monoforumThreadId || threadId);
     if(draft) {
@@ -189,6 +302,10 @@ export class AppDraftsManager extends AppManager {
       return false;
     }
 
+    if(draft.rich_message?.blocks?.length) {
+      return false;
+    }
+
     if(!draft.message.length) {
       return true;
     }
@@ -196,10 +313,12 @@ export class AppDraftsManager extends AppManager {
     return false;
   }
 
-  private processApiDraft(draft: DraftMessage, peerId: PeerId): MyDraftMessage {
+  private processApiDraft(draft: DraftMessage, peerId: PeerId, context: ReferenceContext): MyDraftMessage {
     if(draft?._ !== 'draftMessage') {
       return undefined;
     }
+
+    this.saveRichMessageMedia(draft, context);
 
     const replyTo = draft.reply_to as InputReplyTo.inputReplyToMessage;
     if(replyTo?.reply_to_msg_id) {
@@ -213,10 +332,45 @@ export class AppDraftsManager extends AppManager {
     return draft;
   }
 
-  public syncDraft({peerId, threadId, monoforumThreadId, localDraft, saveOnServer = true, force = false}: SyncDraftArgs) {
+  private saveRichMessageMedia(draft: DraftMessage, context: ReferenceContext) {
+    if(draft?._ === 'draftMessage' && draft.rich_message) {
+      draft.rich_message.documents = (draft.rich_message.documents || [])
+      .map((document) => this.appDocsManager.saveDoc(document, context))
+      .filter(Boolean);
+      draft.rich_message.photos = (draft.rich_message.photos || [])
+      .map((photo) => this.appPhotosManager.savePhoto(photo, context))
+      .filter(Boolean);
+    }
+  }
+
+  /**
+   * A draft lives long, and comes back from storage after a reload, so the file references of its
+   * media expire. The drafts fetched anew renew them in place; the drafts themselves are left as
+   * they are, since applying them again would redraw a composer whose media is loading right then.
+   */
+  public refreshRichMessageMedia() {
+    return this.apiManager.invokeApiSingleProcess({
+      method: 'messages.getAllDrafts',
+      processResult: (updates) => {
+        if(updates._ !== 'updates' && updates._ !== 'updatesCombined') return;
+        this.appPeersManager.saveApiPeers(updates);
+        for(const update of updates.updates) {
+          if(update._ !== 'updateDraftMessage') continue;
+          const {peerId, threadId, monoforumThreadId} = this.getUpdateDraftTarget(update);
+          this.saveRichMessageMedia(update.draft, this.getReferenceContext(peerId, monoforumThreadId || threadId));
+        }
+      }
+    });
+  }
+
+  public syncDraft({peerId, threadId, monoforumThreadId, localDraft, inputRichMessage, saveOnServer = true, force = false}: SyncDraftArgs) {
     // console.warn(dT(), 'sync draft', peerID)
-    const serverDraft = this.getDraft(peerId, monoforumThreadId || threadId);
-    if(draftsAreEqual(serverDraft, localDraft)) {
+    const key = this.getKey(peerId, monoforumThreadId || threadId);
+    const serverDraft = this.drafts[key];
+    if(
+      draftsAreEqual(serverDraft, localDraft) &&
+      (!saveOnServer || this.draftSyncStates.get(key)?.status !== 'failed')
+    ) {
       // console.warn(dT(), 'equal drafts', localDraft, serverDraft)
       return true;
     }
@@ -303,7 +457,7 @@ export class AppDraftsManager extends AppManager {
     }
 
     const saveLocalDraft = draftObj || localDraft;
-    saveLocalDraft.date = tsNow(true) + this.timeManager.getServerTimeOffset();
+    saveLocalDraft.date = this.timeManager.getServerTime();
 
     this.saveDraft({
       peerId,
@@ -315,7 +469,51 @@ export class AppDraftsManager extends AppManager {
     });
 
     if(saveOnServer) {
-      const promise = this.apiManager.invokeApi('messages.saveDraft', params);
+      const syncId = ++this.draftSyncId;
+      const queue = this.draftSyncStates.get(key)?.queue || createSerializedQueue();
+      this.draftSyncStates.set(key, {id: syncId, status: 'pending', queue});
+
+      let promise: Promise<unknown>;
+      try {
+        let resolvedInputRichMessage: InputRichMessage.inputRichMessage;
+        if(inputRichMessage) {
+          resolvedInputRichMessage = this.appMessagesManager.resolveInputRichMessage(inputRichMessage);
+          params.rich_message = resolvedInputRichMessage;
+        }
+
+        // Validation and reference refresh can finish after a newer draft. Check at
+        // dispatch time, and serialize requests already sent for this draft key.
+        const invoke = () => queue.enqueue(() => {
+          if(this.draftSyncStates.get(key)?.id !== syncId) return;
+          return this.apiManager.invokeApi('messages.saveDraft', params);
+        });
+        promise = resolvedInputRichMessage ?
+          this.appMessagesManager.assertRichMessage(resolvedInputRichMessage, {draft: true}).then(() => {
+            return this.appMessagesManager.invokeWithRichMessageReferenceRetry(
+              resolvedInputRichMessage,
+              invoke
+            );
+          }) :
+          invoke();
+      } catch(error) {
+        promise = Promise.reject(error);
+      }
+
+      promise = promise.then((result) => {
+        if(this.draftSyncStates.get(key)?.id === syncId) {
+          this.draftSyncStates.delete(key);
+          this.protectDraftSync(key);
+        }
+
+        return result;
+      }, (error) => {
+        if(this.draftSyncStates.get(key)?.id === syncId) {
+          this.draftSyncStates.set(key, {id: syncId, status: 'failed', queue});
+        }
+
+        throw error;
+      });
+
       const dialog = this.dialogsStorage.getDialogOnly(peerId); // * create or delete dialog when draft changes
       if(!dialog || !getServerMessageId(dialog.top_message)) {
         return promise.then(() => {
@@ -326,6 +524,19 @@ export class AppDraftsManager extends AppManager {
       return promise;
     }
 
+    // Local clearing after send cancels preparation, but retains the queue until
+    // any already dispatched write settles so a new draft cannot overtake it.
+    const previousSync = this.draftSyncStates.get(key);
+    if(previousSync) {
+      const id = ++this.draftSyncId;
+      const {queue} = previousSync;
+      this.draftSyncStates.set(key, {id, status: 'pending', queue});
+      void queue.enqueue(() => {
+        if(this.draftSyncStates.get(key)?.id !== id) return;
+        this.draftSyncStates.delete(key);
+        this.protectDraftSync(key);
+      });
+    }
     return true;
   }
 
