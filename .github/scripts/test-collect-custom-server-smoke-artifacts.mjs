@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -104,14 +104,14 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
       action: 'registration-create-account',
       scenario: 'refused-invite-registration',
       before: {
-        button: {present: true, disabled: true, label: 'Create account'},
-        appConfig: 'pending',
+        button: {present: true, disabled: false, label: 'Create account'},
+        appConfig: 'resolved',
         registrationMode: 'invite',
-        serverProfile: 'custom',
+        serverProfile: 'default',
         serverSelection: {available: false, host: 'private.example.test'},
         discovery: {tracked: false, rawPayload: 'RAW_NETWORK_PAYLOAD'},
         validation: {
-          username: {present: true, validity: 'valid', value: 'refused_invite_user'},
+          username: {present: true, validity: 'accepted', hasValidInput: true, value: 'refused_invite_user'},
           displayName: {present: true, validity: 'valid'},
           passwordPresent: true,
           passwordsMatch: true,
@@ -121,10 +121,10 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         appConfigPayload: {username_pattern: 'RAW_APP_CONFIG'}
       },
       after: {
-        button: {present: true, disabled: true},
-        appConfig: 'pending',
+        button: {present: true, disabled: false},
+        appConfig: 'resolved',
         registrationMode: 'invite',
-        validation: {username: {present: true, validity: 'valid'}}
+        validation: {username: {present: true, validity: 'accepted', hasValidInput: true}}
       }
     }));
     writeFileSync(join(enabledNextTestDirectory, 'safe-browser-state.json'), JSON.stringify({
@@ -144,12 +144,36 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     }));
 
     const githubOutput = join(runnerTemp, 'github-output');
+    const privateAuthReportPath = join(runnerTemp, 'private-auth-playwright-report.json');
+    const customServerReportPath = join(runnerTemp, 'custom-server-playwright-report.json');
+    writeFileSync(privateAuthReportPath, JSON.stringify({
+      suites: [{
+        specs: [{
+          title: 'a refused invite keeps the registration details and shows the shared error',
+          file: 'userInvites.spec.ts',
+          tests: [{results: [{
+            status: 'failed',
+            errors: [{
+              message: `Error: expect(locator).toHaveText() failed: ${'INVITE_SECRET_SENTINEL'}`,
+              location: {line: 987, column: 7}
+            }],
+            steps: [{
+              title: 'submit refused invite and verify its rejection',
+              error: {message: `Error: ${'INVITE_SECRET_SENTINEL'}`}
+            }]
+          }]}]
+        }]
+      }]
+    }));
+    writeFileSync(customServerReportPath, JSON.stringify({suites: []}));
     execFileSync(process.execPath, [collectorPath], {
       cwd: rootDirectory,
       env: {
         ...process.env,
         RUNNER_TEMP: runnerTemp,
         TWEB_PRIVATE_AUTH_OUTPUT_DIR: outputDirectory,
+        TWEB_PRIVATE_AUTH_JSON_REPORT: privateAuthReportPath,
+        TWEB_CUSTOM_SERVER_JSON_REPORT: customServerReportPath,
         TWEB_CUSTOM_SERVER_SMOKE_OUTCOME: 'failure',
         TWEB_STARTUP_OUTCOME: 'success',
         TWEB_MIGRATION_OUTCOME: 'success',
@@ -163,6 +187,7 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.ok(artifactPath, 'collector should stage diagnostics from the auth smoke');
 
     const browserState = JSON.parse(readFileSync(join(artifactPath, 'browser-state.json'), 'utf8'));
+    const errorContext = readFileSync(join(artifactPath, 'error-context.md'), 'utf8');
     assert.equal(browserState.length, 6);
     const serverSelectionState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'custom-server-guest-signup');
     const registrationState = browserState.find(({action}) => action === 'registration-create-account');
@@ -208,12 +233,19 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     });
     assert.equal(defaultServerStates[0].latest.appConfig, 'resolved');
     assert.equal(defaultServerStates[0].latest.validation.username.hasValidInput, false);
-    assert.equal(registrationState.before.button.disabled, true);
+    assert.equal(registrationState.before.button.disabled, false);
     assert.equal(registrationState.scenario, 'refused-invite-registration');
-    assert.equal(registrationState.before.appConfig, 'pending');
+    assert.equal(registrationState.before.appConfig, 'resolved');
     assert.equal(registrationState.before.registrationMode, 'invite');
+    assert.equal(registrationState.before.validation.username.hasValidInput, true);
     assert.equal(registrationState.before.validation.passwordsMatch, true);
     assert.equal(registrationState.before.validation.invitePresent, true);
+    assert.match(errorContext, /Test 1: a refused invite keeps the registration details and shows the shared error/);
+    assert.match(errorContext, /Failure 1 step: submit refused invite and verify its rejection/);
+    assert.match(errorContext, /toHaveText/);
+    assert.doesNotMatch(errorContext, /INVITE_SECRET_SENTINEL/);
+    assert.equal(existsSync(privateAuthReportPath), false);
+    assert.equal(existsSync(customServerReportPath), false);
     assert.doesNotMatch(JSON.stringify(browserState), /private\.example|RAW_NETWORK_PAYLOAD|RAW_APP_CONFIG|INVITE_SECRET|TEST_PASSWORD|Guest_Test_123|refused_invite_user/);
   } finally {
     rmSync(runnerTemp, {recursive: true, force: true});

@@ -255,7 +255,9 @@ jobs:
 
       - name: Run private username auth browser smoke
         id: private-auth-smoke
-        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/privateUsernameSignIn.spec.ts e2e/privateUsernameSignInTurnstile.spec.ts e2e/privateUsernameRegistration.spec.ts e2e/userInvites.spec.ts e2e/guestSignup.spec.ts e2e/customServerRegistration.spec.ts e2e/chatHiddenVisibility.spec.ts
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/private-auth-playwright-report.json
+        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/privateUsernameSignIn.spec.ts e2e/privateUsernameSignInTurnstile.spec.ts e2e/privateUsernameRegistration.spec.ts e2e/userInvites.spec.ts e2e/guestSignup.spec.ts e2e/customServerRegistration.spec.ts e2e/chatHiddenVisibility.spec.ts --reporter=list,json
 
       - name: Run real custom-server guest signup browser smoke
         id: custom-server-guest-smoke
@@ -336,7 +338,8 @@ jobs:
           TWEB_MIGRATION_OUTCOME: ${{ steps.migrate-server.outcome || 'not-run' }}
           TWEB_STARTUP_OUTCOME: ${{ (steps.local-server.outcome == 'failure' || steps.custom-server-fixture.outcome == 'failure') && 'failure' || steps.local-server.outcome || steps.custom-server-fixture.outcome || 'not-run' }}
           TWEB_CUSTOM_SERVER_SMOKE_OUTCOME: ${{ (steps.private-auth-smoke.outcome == 'failure' || steps.custom-server-smoke.outcome == 'failure' || steps.custom-server-guest-smoke.outcome == 'failure') && 'failure' || steps.custom-server-smoke.outcome || steps.custom-server-guest-smoke.outcome || 'not-run' }}
-          TWEB_PRIVATE_AUTH_JSON_REPORT: ${{ runner.temp }}/custom-server-playwright-report.json
+          TWEB_PRIVATE_AUTH_JSON_REPORT: ${{ runner.temp }}/private-auth-playwright-report.json
+          TWEB_CUSTOM_SERVER_JSON_REPORT: ${{ runner.temp }}/custom-server-playwright-report.json
         run: node .github/scripts/collect-custom-server-smoke-artifacts.mjs
 
       - name: Upload custom-server browser failure evidence

@@ -322,6 +322,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   function updateSignInValidity() {
     setHasValidInput(isPrivateUsername(usernameField.value, usernameAppConfig()));
   }
+  updateSignInValidity();
 
   const onInput = () => {
     updateSignInValidity();
@@ -1150,6 +1151,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   });
 
   onCleanup(() => {
+    if(serverSelectionPending()) persistServerUsernameDraft();
     cancelled = true;
     ++v1InviteDecodeRequest;
     serverSelectionAbortController?.abort();

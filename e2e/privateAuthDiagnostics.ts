@@ -165,7 +165,8 @@ export async function clickWithPrivateAuthDiagnostics(
   locator: Locator,
   action: PrivateAuthDiagnosticAction,
   discovery: DiscoveryDiagnostic | (() => DiscoveryDiagnostic) = {tracked: false},
-  scenario?: PrivateAuthDiagnosticScenario
+  scenario?: PrivateAuthDiagnosticScenario,
+  afterClick?: () => Promise<void>
 ) {
   const getDiscovery = () => typeof discovery === 'function' ? discovery() : discovery;
   const before = await readPrivateAuthSnapshot(page, action, getDiscovery());
@@ -213,11 +214,7 @@ export async function clickWithPrivateAuthDiagnostics(
       sampling = false;
     });
   }, 100);
-  try {
-    await locator.click();
-  } catch(error) {
-    clearInterval(monitor);
-    await samplePromise;
+  const captureFinalState = async() => {
     const after = await readPrivateAuthSnapshot(page, action, getDiscovery());
     if('capture' in after) {
       diagnostic.finalCaptureFailure = after;
@@ -227,6 +224,15 @@ export async function clickWithPrivateAuthDiagnostics(
     }
     persist();
     await attachSafeBrowserState(testInfo, diagnostic, scenario);
+  };
+  try {
+    await locator.click();
+    await afterClick?.();
+    await captureFinalState();
+  } catch(error) {
+    clearInterval(monitor);
+    await samplePromise;
+    await captureFinalState();
     console.info(`[private-auth-diagnostic] ${JSON.stringify(diagnostic)}`);
     throw error;
   } finally {

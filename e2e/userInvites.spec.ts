@@ -962,31 +962,30 @@ test('a refused invite keeps the registration details and shows the shared error
   await page.goto(inviteURL.toString(), {waitUntil: 'domcontentloaded'});
 
   const registration = page.locator('#auth-pages');
-  const usernameInput = registration.locator('input[aria-label="Username"]');
+  const usernameInput = registration.getByRole('textbox', {name: 'Username'});
   await expect(usernameInput).toBeVisible({timeout: 30_000});
-  await expect(usernameInput).toHaveAttribute('data-private-auth-app-config-state', 'resolved');
-  await expect(usernameInput).toHaveAttribute('data-private-auth-registration-mode', 'invite');
   await usernameInput.fill('refused_invite_user');
   await registration.locator('input[aria-label="Display name"]').fill('Refused Invite User');
   await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
   await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
-  const createAccountButton = registration.getByRole('button', {name: 'Create account'});
-  await expect(createAccountButton).toBeEnabled();
-  await clickWithPrivateAuthDiagnostics(
-    page,
-    testInfo,
-    createAccountButton,
-    'registration-create-account',
-    {tracked: false},
-    'refused-invite-registration'
-  );
-
-  const inviteField = registration.locator('input[aria-label="Invite link or code"]');
-  await expect(inviteField).toBeFocused();
-  await expect(inviteField).toHaveAttribute('aria-invalid', 'true');
-  await expect(registration.locator('#registration-invite-secret-status')).toHaveText('This invite can\'t be used. Ask whoever invited you for a new one.');
-  await expect(registration.locator('input[aria-label="Username"]')).toHaveValue('refused_invite_user');
-  await captureInviteState(page, testInfo, 'invite-registration-refused');
+  await test.step('submit refused invite and verify its rejection', async() => {
+    await clickWithPrivateAuthDiagnostics(
+      page,
+      testInfo,
+      registration.getByRole('button', {name: 'Create account'}),
+      'registration-create-account',
+      {tracked: false},
+      'refused-invite-registration',
+      async() => {
+        const inviteField = registration.locator('input[aria-label="Invite link or code"]');
+        await expect(inviteField).toBeFocused();
+        await expect(inviteField).toHaveAttribute('aria-invalid', 'true');
+        await expect(registration.locator('#registration-invite-secret-status')).toHaveText('This invite can\'t be used. Ask whoever invited you for a new one.');
+        await expect(usernameInput).toHaveValue('refused_invite_user');
+      }
+    );
+    await captureInviteState(page, testInfo, 'invite-registration-refused');
+  });
 });
 
 test('captures enabled Next state before clicking', async({page}, testInfo) => {

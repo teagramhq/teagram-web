@@ -9,6 +9,8 @@ import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
 const ROOT_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const TEST_DIRECTORY_PATTERN = /customServerLocalSignIn|userInvites/;
 const TEST_NAME = 'isolates two server tabs when a custom server worker takes control';
+const REFUSED_INVITE_TEST_NAME = 'a refused invite keeps the registration details and shows the shared error';
+const REFUSED_INVITE_FAILURE_STEP = 'submit refused invite and verify its rejection';
 const TRACE_ACTION_TYPES = new Set(['before', 'after', 'input']);
 const SAFE_AUTH_ACTIONS = new Set(['server-selection-next', 'registration-create-account']);
 const SAFE_AUTH_SCENARIOS = new Set([
@@ -203,41 +205,64 @@ function failureSummary(errorText) {
   return 'Playwright recorded a failure without a readable error line.';
 }
 
-function reportErrorEntries(reportPath) {
-  const contents = readFileIfRegular(reportPath);
-  if(!contents) return [];
-
-  let report;
-  try {
-    report = JSON.parse(contents);
-  } catch{
-    return [];
+function failedStepTitle(steps, expectedTitle) {
+  for(const step of steps || []) {
+    if(step?.title === expectedTitle) return expectedTitle;
+    const nestedTitle = failedStepTitle(step?.steps, expectedTitle);
+    if(nestedTitle) return nestedTitle;
   }
+  return undefined;
+}
 
+function reportErrorEntries(reportPaths) {
   const entries = [];
-  function visitSuite(suite) {
-    for(const spec of suite.specs || []) {
-      if(spec.title !== TEST_NAME || !String(spec.file || '').replaceAll('\\', '/').endsWith('e2e/customServerLocalSignIn.spec.ts')) continue;
-      for(const test of spec.tests || []) {
-        for(const result of test.results || []) {
-          if(result.status === 'passed') continue;
-          const errors = result.errors?.length ? result.errors : result.error ? [result.error] : [];
-          for(const error of errors) {
-            const location = error.location || result.error?.location;
-            const line = Number.isSafeInteger(location?.line) && location.line > 0 ? location.line : undefined;
-            const column = Number.isSafeInteger(location?.column) && location.column > 0 ? location.column : undefined;
-            entries.push({
-              location: `e2e/customServerLocalSignIn.spec.ts${line ? `:${line}${column ? `:${column}` : ''}` : ''}`,
-              summary: failureSummary(typeof error.message === 'string' ? error.message : '')
-            });
+  for(const reportPath of reportPaths) {
+    const contents = readFileIfRegular(reportPath);
+    if(!contents) continue;
+
+    let report;
+    try {
+      report = JSON.parse(contents);
+    } catch{
+      continue;
+    }
+
+    function visitSuite(suite) {
+      for(const spec of suite.specs || []) {
+        const file = String(spec.file || '').replaceAll('\\', '/');
+        const target = spec.title === TEST_NAME && file.endsWith('customServerLocalSignIn.spec.ts') ? {
+          test: TEST_NAME,
+          file: 'e2e/customServerLocalSignIn.spec.ts'
+        } : spec.title === REFUSED_INVITE_TEST_NAME && file.endsWith('userInvites.spec.ts') ? {
+          test: REFUSED_INVITE_TEST_NAME,
+          file: 'e2e/userInvites.spec.ts',
+          failedStep: REFUSED_INVITE_FAILURE_STEP
+        } : undefined;
+        if(!target) continue;
+        for(const test of spec.tests || []) {
+          for(const result of test.results || []) {
+            if(result.status === 'passed') continue;
+            const errors = result.errors?.length ? result.errors : result.error ? [result.error] : [];
+            for(const error of errors) {
+              const location = error.location || result.error?.location;
+              const line = Number.isSafeInteger(location?.line) && location.line > 0 ? location.line : undefined;
+              const column = Number.isSafeInteger(location?.column) && location.column > 0 ? location.column : undefined;
+              const failedStep = target.failedStep && failedStepTitle(result.steps, target.failedStep);
+              entries.push({
+                test: target.test,
+                location: `${target.file}${line ? `:${line}${column ? `:${column}` : ''}` : ''}`,
+                ...(failedStep ? {failedStep} : {}),
+                summary: failureSummary(typeof error.message === 'string' ? error.message : '')
+              });
+            }
           }
         }
       }
+      for(const child of suite.suites || []) visitSuite(child);
     }
-    for(const child of suite.suites || []) visitSuite(child);
-  }
 
-  for(const suite of report.suites || []) visitSuite(suite);
+    for(const suite of report.suites || []) visitSuite(suite);
+  }
   return entries;
 }
 
@@ -248,7 +273,7 @@ function sanitizedErrorContext(paths, reportEntries) {
       const markdown = readFileSync(path, 'utf8');
       const location = markdown.match(/^- Location: (?:.*?)(e2e\/(?:customServerLocalSignIn|userInvites)\.spec\.ts:\d+:\d+)$/m)?.[1] ||
         'e2e/customServerLocalSignIn.spec.ts';
-      return {location, summary: failureSummary(markdown)};
+      return {test: 'custom-server auth browser smoke', location, summary: failureSummary(markdown)};
     })
   ];
   if(entries.length === 0) return undefined;
@@ -256,8 +281,9 @@ function sanitizedErrorContext(paths, reportEntries) {
   return [
     '# Custom-server browser failure context',
     '',
-    `- Test: ${TEST_NAME}`,
     ...uniqueEntries.flatMap((entry, index) => [
+      `- Test ${index + 1}: ${entry.test}`,
+      ...(entry.failedStep ? [`- Failure ${index + 1} step: ${entry.failedStep}`] : []),
       `- Failure ${index + 1} location: ${entry.location}`,
       `- Failure ${index + 1} summary: ${entry.summary}`
     ]),
@@ -452,12 +478,15 @@ function writeOutput(name, value) {
 try {
   const runnerTemp = process.env.RUNNER_TEMP;
   const testOutputDirectory = process.env.TWEB_PRIVATE_AUTH_OUTPUT_DIR;
-  const reportPath = process.env.TWEB_PRIVATE_AUTH_JSON_REPORT;
+  const reportPaths = [...new Set([
+    process.env.TWEB_PRIVATE_AUTH_JSON_REPORT,
+    process.env.TWEB_CUSTOM_SERVER_JSON_REPORT
+  ].filter(Boolean))];
   if(!runnerTemp || !isAbsolute(runnerTemp)) throw new Error('runner temporary directory is unavailable');
   if(testOutputDirectory && (!isAbsolute(testOutputDirectory) || !isInside(runnerTemp, testOutputDirectory))) {
     throw new Error('browser output directory is outside the runner temporary directory');
   }
-  if(reportPath && (!isAbsolute(reportPath) || !isInside(runnerTemp, reportPath))) {
+  if(reportPaths.some((reportPath) => !isAbsolute(reportPath) || !isInside(runnerTemp, reportPath))) {
     throw new Error('browser report is outside the runner temporary directory');
   }
 
@@ -470,10 +499,12 @@ try {
   const serverText = readFileIfRegular(process.env.TEAGRAMD_LOG_FILE) || '';
   const startupLog = sanitizeStartupLog(startupText);
   const serverLog = sanitizeServerLog(serverText);
-  const reportEntries = reportErrorEntries(reportPath);
-  const hasEvidence = testFiles.length > 0 || regularFile(reportPath) || regularFile(process.env.TEAGRAMD_STARTUP_LOG_FILE) ||
+  const reportEntries = reportErrorEntries(reportPaths);
+  const hasEvidence = testFiles.length > 0 || reportPaths.some(regularFile) || regularFile(process.env.TEAGRAMD_STARTUP_LOG_FILE) ||
     regularFile(process.env.TEAGRAMD_LOG_FILE);
-  if(reportPath && regularFile(reportPath)) rmSync(reportPath, {force: true});
+  for(const reportPath of reportPaths) {
+    if(regularFile(reportPath)) rmSync(reportPath, {force: true});
+  }
   if(!hasEvidence) {
     writeOutput('artifact_ready', 'false');
     process.stdout.write('[custom-server-smoke] no fixture or browser evidence was available\n');
