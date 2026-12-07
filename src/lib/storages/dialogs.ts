@@ -67,6 +67,11 @@ export type FolderDialog = {
   index: number
 };
 
+export type FolderDialogsSearchResult = {
+  peerIds: PeerId[],
+  incomplete: boolean
+};
+
 export type Folder = {
   dialogs: AnyDialog[],
   id: number,
@@ -2420,20 +2425,33 @@ export default class DialogsStorage extends AppManager {
    * indexed, so until it is loaded in full the server's own matches are taken too, once their
    * dialogs tell which folder they are in.
    */
-  public async searchFolderDialogs(query: string, folderId: REAL_FOLDER_ID, limit = 20): Promise<PeerId[]> {
+  public async searchFolderDialogs(query: string, folderId: REAL_FOLDER_ID, limit = 20): Promise<FolderDialogsSearchResult> {
     const loadedAll = this.isDialogsLoaded(folderId);
+    let incomplete = false;
     const [{dialogs}, serverPeerIds] = await Promise.all([
       this.getDialogs({query, filterId: folderId, limit}),
       loadedAll ? [] as PeerId[] : this.appUsersManager.searchContacts(query, limit).then(
         ({my_results}) => my_results,
-        () => [] as PeerId[]
+        (err) => {
+          incomplete = true;
+          this.log.error('folder dialog server search failed', err);
+          return [] as PeerId[];
+        }
       )
     ]);
 
     const peerIds = new Set(dialogs.map((dialog) => dialog.peerId));
     // * a dialog older than the loaded part of its folder is not kept, so its folder is read off the answer
-    const serverDialogs = await Promise.all(serverPeerIds.map((peerId) => {
-      return this.getDialogOnly(peerId) ?? this.appMessagesManager.reloadConversation(peerId).catch(noop);
+    const serverDialogs = await Promise.all(serverPeerIds.map(async(peerId) => {
+      const dialog = this.getDialogOnly(peerId);
+      if(dialog) return dialog;
+
+      try {
+        return await this.appMessagesManager.reloadConversation(peerId);
+      } catch(err) {
+        incomplete = true;
+        this.log.error('folder dialog search result load failed', peerId, err);
+      }
     }));
 
     for(const dialog of serverDialogs) {
@@ -2442,7 +2460,10 @@ export default class DialogsStorage extends AppManager {
       }
     }
 
-    return [...peerIds].slice(0, limit);
+    return {
+      peerIds: [...peerIds].slice(0, limit),
+      incomplete
+    };
   }
 
   public async markFolderAsRead(

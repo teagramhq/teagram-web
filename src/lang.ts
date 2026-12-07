@@ -934,6 +934,8 @@ const lang = {
   'Search.EmptyHashtag': 'There were no results for "%@". Try another hashtag.',
   'Search.HelpHashtag': 'Enter a hashtag to find messages containing it.',
   'Search.EmptyQuery': 'Try searching.',
+  'ArchiveSearch.Incomplete': 'Some archived chats could not be searched.',
+  'ArchiveSearch.TryAgain': 'Try again',
   'Search.From': 'From:',
   'Search.Member': 'Search Members',
   'Search.Hashtag': 'Search Hashtag',
@@ -3599,9 +3601,9 @@ const lang = {
   'UnsavedChangesDescription.BusinessLocation': 'You have changed the business location. Save changes?',
 
   // ── Telegram Business promo ──
-  'TelegramBusiness': 'Telegram Business',
+  'TelegramBusiness': 'Teagram Business',
   'TelegramBusiness.SearchKeywords': 'business, shop, company, work',
-  'TelegramBusinessSubtitle': 'Subscribe to **Telegram Premium** to unlock these additional business features.',
+  'TelegramBusinessSubtitle': 'Subscribe to **Teagram Premium** to unlock these additional business features.',
   'TelegramBusinessSubscribedSubtitle': 'You have now unlocked these additional business features.',
   'PremiumBusinessLocation': 'Location',
   'PremiumBusinessLocationDescription': 'Display the location of your business on your account.',

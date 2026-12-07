@@ -4,6 +4,7 @@ import appDialogsManager, {DIALOG_LIST_ELEMENT_TAG, DialogDom} from '@lib/appDia
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
 import {createSearchGroup, SearchGroup, SearchGroupType} from '@components/searchGroup';
+import {createArchiveSearchIncompleteStatus} from '@components/archiveSearchStatus';
 import {horizontalMenu} from '@components/horizontalMenu';
 import LazyLoadQueue from '@components/lazyLoadQueue';
 import {putPreloader} from '@components/putPreloader';
@@ -1716,13 +1717,41 @@ export default class AppSearchSuper {
 
       // * inside the archive only its own chats are found: no contacts, global or sponsored results
       if(isArchive) {
-        return this.managers.dialogsStorage.searchFolderDialogs(query, FOLDER_ID_ARCHIVE)
-        .then(onLoad)
-        .then((peerIds) => {
-          if(peerIds) {
-            setResults(peerIds, this.searchGroups.contacts, true);
+        const group = this.searchGroups.contacts;
+        let incompleteStatus: HTMLElement;
+        const showIncompleteStatus = () => {
+          if(!incompleteStatus) {
+            incompleteStatus = createArchiveSearchIncompleteStatus(() => {
+              const retryButton = incompleteStatus?.querySelector<HTMLButtonElement>('button');
+              if(retryButton) retryButton.disabled = true;
+              void loadArchiveResults().finally(() => {
+                if(incompleteStatus && retryButton) retryButton.disabled = false;
+              });
+            });
           }
-        });
+
+          group.list.append(incompleteStatus);
+        };
+
+        const loadArchiveResults = async() => {
+          try {
+            const result = await this.managers.dialogsStorage.searchFolderDialogs(query, FOLDER_ID_ARCHIVE);
+            if(!onLoad(result)) return;
+
+            setResults(result.peerIds, group, true);
+            if(result.incomplete) {
+              showIncompleteStatus();
+            } else {
+              incompleteStatus?.remove();
+              incompleteStatus = undefined;
+            }
+          } catch(err) {
+            this.log.error('archive search failed', err);
+            if(middleware()) showIncompleteStatus();
+          }
+        };
+
+        return loadArchiveResults();
       }
 
       return Promise.all([
