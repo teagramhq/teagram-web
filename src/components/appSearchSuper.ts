@@ -1731,6 +1731,7 @@ export default class AppSearchSuper {
           }
 
           group.list.append(incompleteStatus);
+          group.setActive();
         };
 
         const loadArchiveResults = async() => {

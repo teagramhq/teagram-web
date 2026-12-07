@@ -1,5 +1,8 @@
-import {describe, expect, it, vi} from 'vitest';
+import {beforeAll, describe, expect, it, vi} from 'vitest';
 import AppSearchSuper from '@components/appSearchSuper';
+import {FOLDER_ID_ARCHIVE} from '@appManagers/constants';
+import I18n from '@lib/langPack';
+import rootScope from '@lib/rootScope';
 
 vi.mock('@environment/webpSupport', () => ({default: false}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {}, apiManagerProxy: {}}));
@@ -67,5 +70,54 @@ describe('AppSearchSuper initial loading', () => {
     await expect(search.load()).resolves.toBeUndefined();
 
     expect(getSearchCounters).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('AppSearchSuper archive search failures', () => {
+  beforeAll(async() => {
+    vi.spyOn(rootScope, 'dispatchEvent').mockImplementation((() => {}) as any);
+    await I18n.loadLocalLangPackAndApply();
+  });
+
+  const searchArchive = async(searchFolderDialogs: () => Promise<unknown>) => {
+    const container = document.createElement('div');
+    container.classList.add('hide');
+    const list = document.createElement('div');
+    const group = {
+      container,
+      list,
+      autonomous: true,
+      clear: vi.fn(() => {
+        container.classList.add('hide');
+        list.replaceChildren();
+      }),
+      setActive: vi.fn(() => container.classList.remove('hide')),
+      toggle: vi.fn(() => list.childElementCount ? group.setActive() : group.clear())
+    };
+    const search = Object.assign(Object.create(AppSearchSuper.prototype), {
+      searchContext: {query: 'needle', folderId: FOLDER_ID_ARCHIVE},
+      tabs: {inputMessagesFilterEmpty: document.createElement('div')},
+      searchGroups: {contacts: group},
+      middleware: {get: () => () => true},
+      managers: {dialogsStorage: {searchFolderDialogs}},
+      log: {error: vi.fn()}
+    }) as AppSearchSuper;
+
+    await (search as any).loadChats();
+    return {group, search};
+  };
+
+  it('shows retry when an incomplete search has no cached matches', async() => {
+    const {group} = await searchArchive(vi.fn().mockResolvedValue({peerIds: [], incomplete: true}));
+
+    expect(group.container.classList.contains('hide')).toBe(false);
+    expect(group.list.querySelector('[role="alert"] button')?.textContent).toBe('Try again');
+  });
+
+  it('shows retry when archive search rejects before finding matches', async() => {
+    const {group} = await searchArchive(vi.fn().mockRejectedValue(new Error('search failed')));
+
+    expect(group.container.classList.contains('hide')).toBe(false);
+    expect(group.list.querySelector('[role="alert"] button')?.textContent).toBe('Try again');
   });
 });
