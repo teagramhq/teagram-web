@@ -778,16 +778,16 @@ test('shows instance terms before guest sign-up and creates an account only afte
     (call.params?.query as Record<string, unknown> | undefined)?._ === 'auth.sendCode')).toHaveLength(1);
   await captureState(page, testInfo, 'guest-terms-default');
 
-  const popupBox = await dialog.locator('.popup-container').boundingBox();
+  const popupBox = await dialog.boundingBox();
   expect(popupBox?.height).toBeGreaterThan(600);
   await page.setViewportSize({width: 1280, height: 900});
-  const desktopPopupBox = await dialog.locator('.popup-container').boundingBox();
+  const desktopPopupBox = await dialog.boundingBox();
   expect(desktopPopupBox?.width).toBeLessThanOrEqual(400);
   const desktopWidths = await page.evaluate(() => ({document: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth}));
   expect(desktopWidths.document).toBeLessThanOrEqual(desktopWidths.viewport);
   await captureState(page, testInfo, 'guest-terms-desktop');
   await page.setViewportSize({width: 320, height: 720});
-  await dialog.click({position: {x: 2, y: 2}});
+  await page.locator('.popup-peer.popup-terms.active').click({position: {x: 2, y: 2}});
   await expect(dialog).toBeVisible();
   const text = dialog.locator('.terms-content');
   const scroller = dialog.locator('.scrollable-y-bordered');

@@ -114,9 +114,10 @@ describe('wrapEmojiStatus', () => {
     await vi.waitFor(() => expect(mocks.wrapSticker).toHaveBeenCalledOnce());
     active = false;
     const error = new Error('render failed after teardown');
+    const rejection = expect(result).rejects.toBe(error);
     rejectRender(error);
 
-    await expect(result).rejects.toBe(error);
+    await rejection;
   });
 
   it('keeps real sticker load failures observable after the status is torn down', async() => {

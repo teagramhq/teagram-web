@@ -46,6 +46,7 @@ declare global {
   }
 
   interface Window {
+    fillChatInputEditorTestData?: () => boolean | Promise<boolean>;
     Prism?: {
       manual?: boolean
     };
@@ -140,23 +141,28 @@ declare global {
     'translations' | 'animated_emoji' | 'more_upload' | 'emoji_status' | 'profile_badge' |
     'advanced_chat_management' | 'no_ads' | 'app_icons' | 'infinite_reactions' |
     'animated_userpics' | 'premium_stickers' | 'peer_colors' | 'wallpapers' |
-    'saved_tags' | 'last_seen' | 'message_privacy' | 'pm_noforwards';
+    'saved_tags' | 'last_seen' | 'message_privacy' | 'pm_noforwards' |
+    // Telegram Business — the `business_promo_order` set
+    'business_location' | 'business_hours' | 'quick_replies' | 'greeting_message' |
+    'away_message' | 'business_bots' | 'business_links' | 'business_intro' | 'folder_tags';
 
   type MTMimeType = 'video/quicktime' | 'image/gif' | 'image/jpeg' | 'application/pdf' |
-    'video/mp4' | 'image/webp' | 'audio/mpeg' | 'audio/ogg' | 'application/octet-stream' |
+    'video/mp4' | 'image/webp' | 'audio/aac' | 'audio/flac' | 'audio/mp4' | 'audio/mpeg' |
+    'audio/ogg' | 'video/ogg' | 'application/octet-stream' |
     'application/x-tgsticker' | 'video/webm' | 'image/svg+xml' | 'image/png' | 'application/json' |
     'application/x-tgwallpattern' | 'audio/wav' | 'image/avif' | 'image/jxl' | 'image/bmp' |
     'image/heic' | 'application/x-mpegurl' | 'application/x-tgstoryboard' | 'application/x-tgstoryboardmap';
 
   type MTFileExtension = 'mov' | 'gif' | 'pdf' | 'jpg' | 'jpeg' | 'wav' |
-    'tgv' | 'tgs' | 'svg' | 'mp4' | 'webm' | 'webp' | 'mp3' | 'ogg' | 'json' |
+    'tgv' | 'tgs' | 'svg' | 'mp4' | 'webm' | 'webp' | 'mp3' | 'm4a' | 'aac' |
+    'flac' | 'opus' | 'oga' | 'ogg' | 'ogv' | 'json' |
     'png' | 'avif' | 'jxl' | 'bmp' | 'heic' | 'heif';
 
   type ApiFileManagerError = 'DOWNLOAD_CANCELED' | 'UPLOAD_CANCELED' | 'FILE_TOO_BIG' | 'REFERENCE_IS_NOT_REFRESHED';
   type StorageError = 'STORAGE_OFFLINE' | 'NO_ENTRY_FOUND' | 'IDB_CREATE_TIMEOUT';
   type ReferenceError = 'NO_NEW_CONTEXT' | 'NO_CONTEXT';
-  type NetworkerError = 'NETWORK_BAD_RESPONSE' | 'NETWORK_BAD_REQUEST' | 'AUTH_KEY_UNKNOWN' | 'AUTH_KEY_RATE_LIMIT' | 'MTPROTO_TRANSPORT_ERROR';
-  type FiltersError = 'PINNED_DIALOGS_TOO_MUCH';
+  type NetworkerError = 'NETWORK_BAD_RESPONSE' | 'NETWORK_BAD_REQUEST' | 'AUTH_KEY_UNKNOWN' | 'AUTH_KEY_RATE_LIMIT' | 'MTPROTO_TRANSPORT_ERROR' | 'BIND_FAILED';
+  type FiltersError = 'PINNED_DIALOGS_TOO_MUCH' | 'PINNED_DIALOGS_CHANGED';
   type LottieError = 'FRAME_OUT_OF_RANGE' | 'ITEM_DESTROYED' | 'FILE_INVALID';
 
   type LocalFileError = ApiFileManagerError | ReferenceError | StorageError;
@@ -210,6 +216,7 @@ declare global {
     | 'DIALOG_FILTERS_TOO_MUCH'
     | 'CHATLISTS_TOO_MUCH'
     | 'FRESH_RESET_AUTHORISATION_FORBIDDEN'
+    | 'FRESH_CHANGE_AUTHORIZATION_FORBIDDEN'
     | 'NO_USER'
     | 'USER_PRIVACY_RESTRICTED'
     | 'REACTION_INVALID'
