@@ -52,6 +52,11 @@ vi.hoisted(() => {
     public takeRecords(): IntersectionObserverEntry[] { return []; }
   }
 
+  const observerWindow = typeof window === 'undefined' ? globalThis : window;
+  Object.defineProperty(observerWindow, 'IntersectionObserver', {
+    configurable: true,
+    value: IntersectionObserverMock
+  });
   Object.defineProperty(globalThis, 'IntersectionObserver', {
     configurable: true,
     value: IntersectionObserverMock
@@ -68,6 +73,8 @@ vi.hoisted(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  delete (window as any).showMaskedAlert;
+  delete (window as any).im;
   document.body.replaceChildren();
 });
 
@@ -77,6 +84,8 @@ describe('keyboard URL buttons', () => {
     const im = vi.fn();
     vi.stubGlobal('showMaskedAlert', showMaskedAlert);
     vi.stubGlobal('im', im);
+    (window as any).showMaskedAlert = showMaskedAlert;
+    (window as any).im = im;
 
     const chat = {peerId: 1 as PeerId} as Chat;
     const maskedButton: KeyboardButton.keyboardButtonUrl = {

@@ -1,5 +1,30 @@
 @use "../shared" as *;
 
+// * the status keeps the anchor of the line as it crossfades and resizes (`crossfadeContent`): its
+// * centre where the line stays centred - the old status and the new, overflowing the resizing
+// * box or not - and its start where the line stays put at its start
+@mixin status-leaving-anchor($centred) {
+  .profile-subtitle-status {
+    @if $centred {
+      justify-content: center;
+
+      .crossfade-leaving {
+        inset-inline-start: auto;
+        left: 50%;
+        transform: translateX(-50%);
+      }
+    } @else {
+      justify-content: flex-start;
+
+      .crossfade-leaving {
+        left: auto;
+        inset-inline-start: 0;
+        transform: none;
+      }
+    }
+  }
+}
+
 .profile {
   &-avatars {
     &-container {
@@ -113,7 +138,7 @@
       align-items: center;
       flex-wrap: nowrap;
       transform: translate(0, 0);
-      transform-origin: left top;
+      transform-origin: var(--transform-origin-inline-start) top;
       transition: transform .2s ease-in-out;
       position: absolute;
     }
@@ -133,7 +158,7 @@
         --size: 420px;
         opacity: 0;
 
-        @include animation-level(2) {
+        @include animation-level(1) {
           transition: opacity var(--transition-standard-in);
         }
       }
@@ -171,8 +196,11 @@
         transition-delay: 0s, 0s;
         transform: scale(1);
 
-        @include animation-level(2) {
-          transition: opacity .05s, transform var(--transition-standard-in);
+        @include animation-level-transition(opacity .05s, transform var(--transition-standard-in));
+
+        // reduced: no shrink to time its fade by - it fades on a clock of its own
+        @include animation-level-only(1) {
+          transition: opacity var(--transition-standard-out);
         }
       }
 
@@ -194,7 +222,7 @@
       background: linear-gradient(360deg, rgba(0, 0, 0, .3) 8.98%, rgba(0, 0, 0, 0) 100%);
       pointer-events: none;
 
-      @include animation-level(2) {
+      @include animation-level(1) {
         opacity: 1;
         transition: opacity var(--transition-standard-easing) calc(var(--transition-standard-in-time) / 2);
         transition-delay: calc(var(--transition-standard-in-time) / 2);
@@ -222,9 +250,7 @@
         bottom: 1.9375rem;
       }
 
-      @include animation-level(2) {
-        transition: transform var(--transition-standard-in), color var(--transition-standard-in), bottom var(--transition-standard-in);
-      }
+      @include animation-level-transition(transform var(--transition-standard-in), color var(--transition-standard-in), bottom var(--transition-standard-in));
 
       .profile-name,
       .profile-subtitle {
@@ -236,9 +262,16 @@
         position: relative;
         white-space: nowrap;
 
+        // the width follows the place it moves to, so it goes along with it: at once, with reduced animations
+        @include animation-level(1) {
+          transition: color var(--transition-standard-in);
+        }
+
         @include animation-level(2) {
           transition: inset-inline-start var(--transition-standard-in), transform var(--transition-standard-in), color var(--transition-standard-in), max-width var(--transition-standard-in);
         }
+
+        @include status-leaving-anchor(false);
       }
 
       .emoji-status {
@@ -251,7 +284,7 @@
         
         &-text {
           opacity: var(--secondary-opacity-max);
-          @include animation-level(2) {
+          @include animation-level(1) {
             transition: opacity var(--transition-standard-in);
           }
         }
@@ -264,7 +297,7 @@
       }
 
       .stars-rating-icon:not(.stars-rating-icon-warning) {
-        margin-left: -4px;
+        margin-inline-start: -4px;
       }
 
       .online {
@@ -272,7 +305,7 @@
       }
 
       .premium-icon {
-        @include animation-level(2) {
+        @include animation-level(1) {
           transition: color var(--transition-standard-in), opacity var(--transition-standard-in);
         }
       }
@@ -287,7 +320,7 @@
       height: .125rem;
       pointer-events: none;
 
-      @include animation-level(2) {
+      @include animation-level(1) {
         opacity: 1;
         transition: opacity var(--transition-standard-in);
       }
@@ -330,12 +363,16 @@
     &-arrow {
       position: absolute;
       top: 0;
-      left: 0;
+      inset-inline-start: 0;
       bottom: 0;
       width: calc(100% / 3);
       opacity: 0;
 
-      @include animation-level(2) {
+      :where(.a11y) &:focus-visible {
+        opacity: 1;
+      }
+
+      @include animation-level(1) {
         transition: opacity .2s ease-in-out;
       }
 
@@ -345,7 +382,7 @@
         transform: translateY(-50%);
         font-size: 2.1875rem;
         color: #fff;
-        left: .625rem;
+        inset-inline-start: .625rem;
       }
 
       .profile-avatars-container:not(.is-swiping) & {
@@ -362,12 +399,10 @@
       } */
 
       &-next {
-        left: auto;
-        right: 0;
+        inset-inline: auto 0;
 
         .profile-avatars-arrow-icon {
-          left: auto;
-          right: .625rem;
+          inset-inline: auto .625rem;
         }
       }
     }
@@ -418,11 +453,11 @@
       //   drop-shadow(0 0 #{$thickness} rgba(0, 0, 0, 0.1));
 
       &-warning {
-        margin-right: 0.25rem;
+        margin-inline-end: 0.25rem;
       }
 
       @include animation-level(2) {
-        transition: margin-left var(--transition-standard-in);
+        transition: margin-inline-start var(--transition-standard-in);
       }
     }
 
@@ -482,6 +517,10 @@
         opacity: 0 !important;
       }
 
+      :where(.a11y) & .profile-avatars-arrow {
+        visibility: hidden;
+      }
+
       .profile-avatars-gradient {
         transition-delay: 0s;
         transition-duration: 100ms;
@@ -493,8 +532,10 @@
         .profile-name,
         .profile-subtitle {
           inset-inline-start: 50%;
-          transform: translateX(-50%);
+          transform: translateX(calc(-50% * var(--reflect)));
         }
+
+        @include status-leaving-anchor(true);
 
         .profile-name {
           max-width: 21.25rem;
@@ -511,6 +552,12 @@
         opacity: 0;
         transform: scale(.8916666667);
         transition-delay: calc(var(--transition-standard-in-time) - .05s), 0s;
+
+        // reduced: it fades out where it stands, at once
+        @include animation-level-below(2) {
+          transform: none;
+          transition-delay: 0s;
+        }
       }
 
       .profile-subtitle-text,
@@ -521,7 +568,7 @@
       }
 
       .stars-rating-icon {
-        margin-left: 0;
+        margin-inline-start: 0;
       }
     }
 
@@ -617,19 +664,19 @@
       inset-inline: 0;
       z-index: 3;
 
-      @include animation-level(2) {
+      @include animation-level(1) {
         transition: background-color var(--transition);
       }
 
       &:after {
-        @include animation-level(2) {
+        @include animation-level(1) {
           transition: opacity var(--transition);
         }
       }
 
       .sidebar-header__title,
       .btn-icon {
-        @include animation-level(2) {
+        @include animation-level(1) {
           transition: color var(--transition);
         }
       }
@@ -718,6 +765,21 @@
     .online {
       color: var(--primary-color);
     }
+
+    // * a box of its own, which what it showed fades out over (`crossfadeContent`) - an inline one
+    // * would leave that a line of another height - and which the new status resizes. What fades
+    // * out is not cut to the new status
+    &-status {
+      display: inline-flex;
+
+      .crossfade-leaving {
+        inset-inline-end: auto;
+        width: max-content;
+        overflow: visible;
+      }
+    }
+
+    @include status-leaving-anchor(true);
 
     .show-when {
       margin-inline-start: .25rem;
@@ -826,12 +888,12 @@
     opacity: 1;
     transform: translateX(0);
     transition: opacity var(--transition-standard-in), transform var(--transition-standard-in);
-    transform-origin: right center;
+    transform-origin: var(--transform-origin-right-center);
     transition-delay: 0.1s;
 
     .profile-container.is-collapsed & {
       opacity: 0;
-      transform: translateX(12px);
+      transform: translateX(calc(12px * var(--reflect)));
       pointer-events: none;
       transition-delay: 0s;
     }
@@ -884,13 +946,16 @@
       }
     }
 
+    // * mirrored in RTL, where the circle before it overlaps from the right: the bite
+    // * `#story-item-clip` takes out of the left has to come out of the right side
     &-media {
       border-radius: 50%;
       overflow: hidden;
       position: relative;
-      transform: scale(0.95);
+      transform: scale(calc(.95 * var(--reflect)), .95);
     }
 
+    // * ...and the photo turned back, media is never mirrored
     &-img {
       width: 100% !important;
       height: 100% !important;
@@ -898,6 +963,7 @@
       position: absolute;
       top: 0;
       left: 0;
+      transform: scaleX(var(--reflect));
     }
   }
 

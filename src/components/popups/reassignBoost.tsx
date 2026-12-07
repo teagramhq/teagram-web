@@ -87,7 +87,8 @@ export default async function showReassignBoostPopup(
           return (
             <div
               class={`${className}-avatars-avatar-container`}
-              style={`--offset: ${diff() * -offset}px`}
+              // * the pile grows toward the row's start, away from the arrow: rightward in RTL
+              style={`--offset: calc(${diff() * -offset}px * var(--reflect))`}
             >
               {element}
               <IconTsx icon="boostcircle_filled" class={classNames(`${className}-avatars-avatar-icon`, !diff() && 'is-visible')} />
@@ -99,7 +100,7 @@ export default async function showReassignBoostPopup(
       const transitionList = createListTransition(resolveElements(() => realList).toArray, {
         exitMethod: 'keep-index',
         onChange: ({added, removed, finishRemoved}) => {
-          const options: KeyframeAnimationOptions = {duration: liteMode.isAvailable('animations') ? 200 : 0/* , fill: 'forwards' */, easing: 'ease-in-out'};
+          const options: KeyframeAnimationOptions = {duration: liteMode.isAvailable('motion') ? 200 : 0/* , fill: 'forwards' */, easing: 'ease-in-out'};
           const keyframes: Keyframe[] = [{transform: 'translateX(var(--offset)) scale(0)'}, {transform: 'translateX(var(--offset)) scale(1)'}];
           queueMicrotask(() => {
             for(const element of added) {
@@ -121,7 +122,8 @@ export default async function showReassignBoostPopup(
       return (
         <div
           class={classNames(`${className}-avatars`, peerIds().length && 'has-left')}
-          style={`transform: translateX(${Math.max(0, peerIds().length - 1) * (offset / 2)}px)`}
+          // * recentres the row as the pile grows toward its start
+          style={`transform: translateX(calc(${Math.max(0, peerIds().length - 1) * (offset / 2)}px * var(--reflect)))`}
         >
           <div class={`${className}-avatars-left`}>
             {transitionList}

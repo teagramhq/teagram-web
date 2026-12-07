@@ -496,6 +496,21 @@ test('base and head both require date-jump and 2,000-message scroll-back samples
   assert.match(performanceScale, /for\(let round = 0; round < PERFORMANCE_REPEATS; \+\+round\)/);
 });
 
+test('date jump submits from the date picker instead of the duplicate chat-toolbar control', () => {
+  const dateJump = performanceScale.match(/async function jumpToFixtureDate\([\s\S]*?(?=\nasync function openContacts)/)?.[0];
+
+  assert.ok(dateJump, 'the fixture date-jump helper must be present');
+  assert.match(dateJump, /page\.locator\('\.popup-date-picker'\)\.getByRole\('button', \{name: 'Jump to Date'\}\)\.click\(\)/);
+});
+
+test('contacts navigation clicks its interactive menu item', () => {
+  const openContacts = performanceScale.match(/async function openContacts\([\s\S]*?(?=\nasync function searchContacts)/)?.[0];
+
+  assert.ok(openContacts, 'the contacts scenario helper must be present');
+  assert.match(openContacts, /const contactsText = toolsMenu\.getByText\('Contacts', \{exact: true\}\)/);
+  assert.match(openContacts, /await contactsText\.locator\('xpath=\.\.'\)\.click\(\)/);
+});
+
 test('full trace diagnostics use one paired pass while walk gates keep nine measured samples', () => {
   assert.match(performanceScale, /const TRACE_DIAGNOSTIC_REPEATS = 1/);
   assert.match(performanceScale, /for\(let repeat = 0; repeat < TRACE_DIAGNOSTIC_REPEATS; \+\+repeat\)/);
@@ -634,10 +649,12 @@ test('chat-list metrics wait for the snapshot to be replaced by live rows', () =
   assert.match(performanceScale, /observeFirstVisibleChatList\.toString\(\)/, 'first-visible timing must be observed from document startup');
   const firstPaintWait = waitForChatList.indexOf('await waitForFirstVisibleChatList(page)');
   const snapshotWait = waitForChatList.indexOf("page.locator('.chat-page-snapshot')");
-  const liveRowsWait = waitForChatList.indexOf("page.locator('#page-chats #folders-container .chatlist-chat')");
+  const liveRowsWait = waitForChatList.indexOf('#page-chats #folders-container .chatlist-chat:visible');
+  const fallbackLiveRowsWait = waitForChatList.indexOf('#page-chats #chatlist-container .chatlist-chat:visible');
   assert.ok(firstPaintWait >= 0 && firstPaintWait < snapshotWait, 'first paint must be recorded before waiting for replacement');
   assert.ok(snapshotWait >= 0, 'snapshot rows must be absent before sampling');
   assert.ok(liveRowsWait > snapshotWait, 'live rows must be visible after the snapshot is gone');
+  assert.ok(fallbackLiveRowsWait > snapshotWait, 'the chat list fallback must also be visible after the snapshot is gone');
   assert.match(waitForChatList.slice(snapshotWait), /toHaveCount\(0/);
   assert.match(waitForChatList.slice(liveRowsWait), /toBeVisible/);
   assert.match(performanceScale, /ms: boundary\.firstVisibleChatListMs \?\? boundary\.ms/);
@@ -975,6 +992,15 @@ test('100x chat-open resets history without changing adjacent scenario sequencin
   assert.doesNotMatch(traceTargetScenarios, /flushStoragesByPeerId|structuredClone/);
   assert.match(runVariant, /openPartnerChat\(page, requests, fixture, scale === '100x'/);
   assert.match(runVariant, /resetToChatList\(page, origin\)/);
+});
+
+test('performance builds prepare browser state independently for each variant', () => {
+  const beforeAll = performanceScale.match(/test\.beforeAll\(async\(\{browser\}\) => \{[\s\S]*?\n\}\);/)?.[0];
+  const variantSetup = beforeAll?.match(/for\(const \[variant, origin\] of variants\) \{([\s\S]*?)\n    \}/)?.[1];
+
+  assert.ok(beforeAll && variantSetup, 'each performance variant must be prepared in the setup loop');
+  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin\)/);
+  assert.doesNotMatch(beforeAll, /const signedIn = await prepareVariant\(browser, 'head'/);
 });
 
 test('summary records zero server time when a chat-open gate issued no getHistory', () => {

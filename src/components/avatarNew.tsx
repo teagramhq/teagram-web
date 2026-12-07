@@ -18,7 +18,7 @@ import {
 import rootScope from '@lib/rootScope';
 import {NULL_PEER_ID, REPLIES_PEER_ID, HIDDEN_PEER_ID} from '@appManagers/constants';
 import {Chat, ChatPhoto, PhotoSize, User, UserProfilePhoto} from '@layer';
-import {getPeerAvatarColorByPeer} from '@appManagers/utils/peers/getPeerColorById';
+import {getPeerAvatarColorById, getPeerAvatarColorByPeer} from '@appManagers/utils/peers/getPeerColorById';
 import getPeerPhoto from '@appManagers/utils/peers/getPeerPhoto';
 import wrapAbbreviation from '@lib/richTextProcessor/wrapAbbreviation';
 import getPeerInitials from '@components/wrappers/getPeerInitials';
@@ -420,6 +420,8 @@ export const AvatarNew = (props: {
   noFadeIn?: boolean,
   isSubscribed?: boolean,
   peerTitle?: string,
+  // * whose colour a `peerTitle` avatar takes — someone known only by name has none of their own
+  peerTitleColorId?: PeerId,
   lazyLoadQueue?: LazyLoadQueue | false,
   wrapOptions?: WrapSomethingOptions,
   withStories?: boolean,
@@ -565,6 +567,7 @@ export const AvatarNew = (props: {
     const image = document.createElement('img');
     const element = image;
     element.className = classNames('avatar-photo', animate && 'fade-in');
+    element.alt = ''; // decorative — the peer name is the accessible name
 
     let renderThumbPromise: Promise<any>;
     let callback: () => void;
@@ -589,6 +592,7 @@ export const AvatarNew = (props: {
       } else if(photo.stripped_thumb) {
         thumbElement = thumbImage = document.createElement('img');
         thumbImage.className = 'avatar-photo avatar-photo-thumbnail';
+        thumbImage.alt = '';
         const url = getPreviewURLFromBytes(photo.stripped_thumb);
         renderThumbPromise = renderImageFromUrlPromise(
           thumbImage,
@@ -775,7 +779,7 @@ export const AvatarNew = (props: {
 
     const peer = props.peer ?? apiManagerProxy.getPeer(peerId);
     if(title) {
-      const color = getPeerAvatarColorByPeer(peer);
+      const color = getPeerAvatarColorByPeer(peer) ?? (props.peerTitleColorId ? getPeerAvatarColorById(props.peerTitleColorId) : undefined);
       const abbr = wrapAbbreviation(title);
       set({
         abbreviature: documentFragmentToNodes(abbr),
@@ -1047,6 +1051,25 @@ export const AvatarNew = (props: {
     };
   };
 
+  // Accessible name for the avatar — the peer's display name, mirroring the
+  // string that getPeerInitials() abbreviates. Lets screen readers announce
+  // photo avatars, which otherwise expose nothing.
+  const accessibleName = createMemo(() => {
+    if(props.peerTitle !== undefined) {
+      return props.peerTitle;
+    }
+
+    const peer = props.peer ?? (props.peerId !== undefined ? apiManagerProxy.getPeer(props.peerId) : undefined);
+    if(!peer) {
+      return '';
+    }
+
+    return (peer as Chat.chat).title ?? [
+      (peer as User.user).first_name,
+      (peer as User.user).last_name
+    ].filter(Boolean).join(' ');
+  });
+
   const inner = (
     <>
       {icon() && Icon(icon(), 'avatar-icon', 'avatar-icon-' + icon())}
@@ -1105,6 +1128,8 @@ export const AvatarNew = (props: {
       data-thread-id={props.threadId}
       data-story-id={props.storyId}
       style={style()}
+      role={accessibleName() ? 'img' : undefined}
+      aria-label={accessibleName() || undefined}
       {...(props.props || {})}
     >
       {wtf}
