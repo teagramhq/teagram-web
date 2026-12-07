@@ -962,15 +962,20 @@ test('a refused invite keeps the registration details and shows the shared error
   await page.goto(inviteURL.toString(), {waitUntil: 'domcontentloaded'});
 
   const registration = page.locator('#auth-pages');
-  await expect(registration.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
-  await registration.locator('input[aria-label="Username"]').fill('refused_invite_user');
+  const usernameInput = registration.locator('input[aria-label="Username"]');
+  await expect(usernameInput).toBeVisible({timeout: 30_000});
+  await expect(usernameInput).toHaveAttribute('data-private-auth-app-config-state', 'resolved');
+  await expect(usernameInput).toHaveAttribute('data-private-auth-registration-mode', 'invite');
+  await usernameInput.fill('refused_invite_user');
   await registration.locator('input[aria-label="Display name"]').fill('Refused Invite User');
   await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
   await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
+  const createAccountButton = registration.getByRole('button', {name: 'Create account'});
+  await expect(createAccountButton).toBeEnabled();
   await clickWithPrivateAuthDiagnostics(
     page,
     testInfo,
-    registration.getByRole('button', {name: 'Create account'}),
+    createAccountButton,
     'registration-create-account',
     {tracked: false},
     'refused-invite-registration'
