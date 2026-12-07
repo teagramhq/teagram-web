@@ -962,26 +962,31 @@ test('a refused invite keeps the registration details and shows the shared error
   await page.goto(inviteURL.toString(), {waitUntil: 'domcontentloaded'});
 
   const registration = page.locator('#auth-pages');
-  await expect(registration.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
-  await registration.locator('input[aria-label="Username"]').fill('refused_invite_user');
+  const usernameInput = registration.getByRole('textbox', {name: 'Username'});
+  await expect(usernameInput).toBeVisible({timeout: 30_000});
+  await usernameInput.fill('refused_invite_user');
   await registration.locator('input[aria-label="Display name"]').fill('Refused Invite User');
   await registration.locator('input[aria-label="Password"]').fill('Teagram-Test-Password-123!');
   await registration.locator('input[aria-label="Confirm password"]').fill('Teagram-Test-Password-123!');
-  await clickWithPrivateAuthDiagnostics(
-    page,
-    testInfo,
-    registration.getByRole('button', {name: 'Create account'}),
-    'registration-create-account',
-    {tracked: false},
-    'refused-invite-registration'
-  );
-
-  const inviteField = registration.locator('input[aria-label="Invite link or code"]');
-  await expect(inviteField).toBeFocused();
-  await expect(inviteField).toHaveAttribute('aria-invalid', 'true');
-  await expect(registration.locator('#registration-invite-secret-status')).toHaveText('This invite can\'t be used. Ask whoever invited you for a new one.');
-  await expect(registration.locator('input[aria-label="Username"]')).toHaveValue('refused_invite_user');
-  await captureInviteState(page, testInfo, 'invite-registration-refused');
+  await test.step('submit refused invite and verify its rejection', async() => {
+    await clickWithPrivateAuthDiagnostics(
+      page,
+      testInfo,
+      registration.getByRole('button', {name: 'Create account'}),
+      'registration-create-account',
+      {tracked: false},
+      'refused-invite-registration',
+      undefined,
+      async() => {
+        const inviteField = registration.locator('input[aria-label="Invite link or code"]');
+        await expect(inviteField).toBeFocused();
+        await expect(inviteField).toHaveAttribute('aria-invalid', 'true');
+        await expect(registration.locator('#registration-invite-secret-status')).toHaveText('This invite can\'t be used. Ask whoever invited you for a new one.');
+        await expect(usernameInput).toHaveValue('refused_invite_user');
+      }
+    );
+    await captureInviteState(page, testInfo, 'invite-registration-refused');
+  });
 });
 
 test('captures enabled Next state before clicking', async({page}, testInfo) => {
@@ -1000,6 +1005,38 @@ test('captures enabled Next state before clicking', async({page}, testInfo) => {
     action: 'server-selection-next',
     scenario: 'diagnostic-enabled-next',
     before: {button: {present: true, disabled: false, ariaDisabled: false}}
+  });
+});
+
+test('captures auth state when a pre-click check fails', async({page}, testInfo) => {
+  await page.setContent(`
+    <input aria-label="Username" data-private-auth-app-config-state="pending" data-private-auth-has-valid-input="false">
+    <button type="button" disabled>Next</button>
+  `);
+  page.setDefaultTimeout(1_000);
+
+  const nextButton = page.getByRole('button', {name: 'Next', exact: true});
+  let preClickCheckRan = false;
+  const clickError = await clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    nextButton,
+    'server-selection-next',
+    {tracked: false},
+    undefined,
+    async() => {
+      preClickCheckRan = true;
+      await expect(nextButton).toBeEnabled({timeout: 100});
+    }
+  ).then((): undefined => undefined, (error: unknown): unknown => error);
+
+  expect(preClickCheckRan).toBe(true);
+  expect(clickError).toBeInstanceOf(Error);
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  expect(state.after).toMatchObject({
+    button: {present: true, disabled: true},
+    appConfig: 'pending',
+    validation: {username: {present: false, validity: 'empty', hasValidInput: false}}
   });
 });
 

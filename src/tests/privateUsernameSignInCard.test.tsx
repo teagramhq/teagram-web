@@ -677,6 +677,29 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(selectServer).toHaveBeenCalledWith('second-server.example', expect.any(AbortSignal), serverInput));
   });
 
+  it('restores a username draft after the sign-in card rebuilds during server selection', async() => {
+    setServerSelectionAction(createSelectionAction(vi.fn(async() => {})));
+    const usernameInput = mount();
+    const serverAddress = document.querySelector<HTMLInputElement>('#server-address')!;
+    serverAddress.value = 'second-server.example';
+    serverAddress.dispatchEvent(new Event('input', {bubbles: true}));
+    usernameInput.value = USERNAME;
+    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
+
+    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
+
+    dispose?.();
+    dispose = undefined;
+    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBe(USERNAME);
+    const rebuiltUsernameInput = mount();
+
+    expect(rebuiltUsernameInput.value).toBe(USERNAME);
+    expect(rebuiltUsernameInput.dataset.privateAuthHasValidInput).toBe('true');
+    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
+    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
+    .find((button) => button.textContent === 'Next')?.disabled).toBe(false));
+  });
+
   it('resumes the submitted username after the first server is confirmed', async() => {
     sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, USERNAME);
     setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'second-server.example'}));
