@@ -14,13 +14,18 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
   try {
     const outputDirectory = join(runnerTemp, 'browser-results');
     const serverSelectionTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-guest-signup');
+    const defaultServerPrimaryTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-default-server-primary-signup');
+    const defaultServerTargetTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-default-server-target-signup');
     const enabledNextTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-enabled-next');
     const registrationTestDirectory = join(outputDirectory, 'userInvites.spec.ts-refused-invite');
     mkdirSync(serverSelectionTestDirectory, {recursive: true});
+    mkdirSync(defaultServerPrimaryTestDirectory, {recursive: true});
+    mkdirSync(defaultServerTargetTestDirectory, {recursive: true});
     mkdirSync(enabledNextTestDirectory, {recursive: true});
     mkdirSync(registrationTestDirectory, {recursive: true});
     writeFileSync(join(serverSelectionTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'server-selection-next',
+      scenario: 'custom-server-guest-signup',
       before: {
         button: {present: true, disabled: true, ariaDisabled: true, label: 'Next'},
         appConfig: 'pending',
@@ -37,7 +42,7 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         discovery: {tracked: true, started: 1, pending: 1, completed: 0, failed: 0, rawPayload: 'RAW_NETWORK_PAYLOAD'},
         validation: {
           serverAddress: {present: true, invalid: false},
-          username: {present: true, validity: 'accepted', invalid: false, value: 'Guest_Test_123'},
+          username: {present: true, validity: 'accepted', invalid: false, hasValidInput: true, value: 'Guest_Test_123'},
           displayName: {present: false, validity: 'empty', invalid: false},
           passwordPresent: false,
           passwordsMatch: false,
@@ -56,8 +61,33 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         validation: {username: {present: true, validity: 'accepted', invalid: false}}
       }
     }));
+    for(const [directory, scenario] of [
+      [defaultServerPrimaryTestDirectory, 'default-server-primary-signup'],
+      [defaultServerTargetTestDirectory, 'default-server-target-signup']
+    ]) {
+      writeFileSync(join(directory, 'safe-browser-state.json'), JSON.stringify({
+        action: 'server-selection-next',
+        scenario,
+        before: {
+          button: {present: true, disabled: true},
+          appConfig: 'pending',
+          validation: {username: {present: true, hasValidInput: true}}
+        },
+        latest: {
+          button: {present: true, disabled: true},
+          appConfig: 'resolved',
+          validation: {username: {present: true, hasValidInput: false}}
+        },
+        after: {
+          button: {present: true, disabled: true},
+          appConfig: 'resolved',
+          validation: {username: {present: true, hasValidInput: false}}
+        }
+      }));
+    }
     writeFileSync(join(registrationTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'registration-create-account',
+      scenario: 'refused-invite-registration',
       before: {
         button: {present: true, disabled: true, label: 'Create account'},
         appConfig: 'pending',
@@ -84,6 +114,7 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     }));
     writeFileSync(join(enabledNextTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'server-selection-next',
+      scenario: 'diagnostic-enabled-next',
       before: {
         button: {present: true, disabled: false, ariaDisabled: false},
         appConfig: 'resolved',
@@ -117,17 +148,24 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.ok(artifactPath, 'collector should stage diagnostics from the auth smoke');
 
     const browserState = JSON.parse(readFileSync(join(artifactPath, 'browser-state.json'), 'utf8'));
-    assert.equal(browserState.length, 3);
-    const serverSelectionState = browserState.find(({action, before}) => action === 'server-selection-next' && before.button.disabled === true);
+    assert.equal(browserState.length, 5);
+    const serverSelectionState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'custom-server-guest-signup');
     const registrationState = browserState.find(({action}) => action === 'registration-create-account');
-    const enabledNextState = browserState.find(({action, before}) => action === 'server-selection-next' && before.button.disabled === false);
+    const enabledNextState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'diagnostic-enabled-next');
+    const defaultServerStates = browserState.filter(({scenario}) => scenario?.startsWith('default-server-'));
     assert.ok(serverSelectionState);
     assert.ok(registrationState);
     assert.ok(enabledNextState);
+    assert.equal(defaultServerStates.length, 2);
+    assert.deepEqual(defaultServerStates.map(({scenario}) => scenario).sort(), [
+      'default-server-primary-signup',
+      'default-server-target-signup'
+    ]);
     assert.equal(serverSelectionState.before.button.disabled, true);
     assert.equal(serverSelectionState.before.button.ariaDisabled, true);
     assert.equal(enabledNextState.before.button.disabled, false);
     assert.equal(serverSelectionState.before.appConfig, 'pending');
+    assert.equal(serverSelectionState.scenario, 'custom-server-guest-signup');
     assert.deepEqual(serverSelectionState.before.serverSelection, {
       available: true,
       phase: 'selecting',
@@ -146,9 +184,13 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.deepEqual(serverSelectionState.before.validation.username, {
       present: true,
       validity: 'accepted',
-      invalid: false
+      invalid: false,
+      hasValidInput: true
     });
+    assert.equal(defaultServerStates[0].latest.appConfig, 'resolved');
+    assert.equal(defaultServerStates[0].latest.validation.username.hasValidInput, false);
     assert.equal(registrationState.before.button.disabled, true);
+    assert.equal(registrationState.scenario, 'refused-invite-registration');
     assert.equal(registrationState.before.appConfig, 'pending');
     assert.equal(registrationState.before.registrationMode, 'invite');
     assert.equal(registrationState.before.validation.passwordsMatch, true);

@@ -150,6 +150,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   });
   const usernameInput = usernameField.input as HTMLInputElement;
   usernameInput.setAttribute('aria-label', 'Username');
+  usernameInput.dataset.privateAuthAppConfigState = 'not-requested';
+  usernameInput.dataset.privateAuthRegistrationMode = 'unknown';
+  usernameInput.dataset.privateAuthHasValidInput = 'false';
   usernameInput.autocapitalize = 'none';
   usernameInput.autocomplete = 'off';
   usernameInput.spellcheck = false;
@@ -312,7 +315,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   function updateSignInValidity() {
-    setHasValidInput(isPrivateUsername(usernameField.value, usernameAppConfig()));
+    const valid = isPrivateUsername(usernameField.value, usernameAppConfig());
+    usernameInput.dataset.privateAuthHasValidInput = String(valid);
+    setHasValidInput(valid);
   }
 
   const onInput = () => {
@@ -1090,14 +1095,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       });
     }
+    usernameInput.dataset.privateAuthAppConfigState = 'pending';
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
+      usernameInput.dataset.privateAuthAppConfigState = 'resolved';
       registrationConfigLoaded = true;
       setUsernameAppConfig(config);
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
       displayNameField.setLengthLimits(config.display_name_max_length);
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
+      usernameInput.dataset.privateAuthRegistrationMode = configuredRegistrationMode;
       setRegistrationMode(v1InviteLoadPending ? 'closed' :
         getEffectiveRegistrationMode());
       setTurnstileSiteKey(config.turnstile?.site_key);
@@ -1120,6 +1128,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
     }).catch(() => {
       if(!cancelled) {
+        usernameInput.dataset.privateAuthAppConfigState = 'rejected';
+        usernameInput.dataset.privateAuthRegistrationMode = 'closed';
         setRegistrationMode('closed');
         setRegistrationConfigUnavailable(true);
       }

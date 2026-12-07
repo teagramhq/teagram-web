@@ -9,7 +9,11 @@ import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
-import {clickWithPrivateAuthDiagnostics, type DiscoveryDiagnostic} from './privateAuthDiagnostics';
+import {
+  clickWithPrivateAuthDiagnostics,
+  type DiscoveryDiagnostic,
+  type PrivateAuthDiagnosticScenario
+} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
@@ -458,7 +462,12 @@ async function setupGuestSignupFlow(options: {
     discoveryDiagnostic,
     prepareContext,
     routeContext,
-    async signUpGuest(page: Page, testInfo: TestInfo, serverHost: string) {
+    async signUpGuest(
+      page: Page,
+      testInfo: TestInfo,
+      serverHost: string,
+      scenario: PrivateAuthDiagnosticScenario = 'custom-server-guest-signup'
+    ) {
       page.on('request', (browserRequest) => {
         if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
       });
@@ -473,7 +482,8 @@ async function setupGuestSignupFlow(options: {
         testInfo,
         page.getByRole('button', {name: 'Next', exact: true}),
         'server-selection-next',
-        discoveryDiagnostic
+        discoveryDiagnostic,
+        scenario
       );
       const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
       await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
@@ -3203,7 +3213,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   try {
     await guestFlow.prepareContext(page.context());
     await guestFlow.routeContext(page.context());
-    await guestFlow.signUpGuest(page, testInfo, APP_HOST);
+    await guestFlow.signUpGuest(page, testInfo, APP_HOST, 'default-server-primary-signup');
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
@@ -3224,7 +3234,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await guestFlow.prepareContext(targetContext);
     await guestFlow.routeContext(targetContext);
     const targetPage = await targetContext.newPage();
-    await guestFlow.signUpGuest(targetPage, testInfo, APP_HOST);
+    await guestFlow.signUpGuest(targetPage, testInfo, APP_HOST, 'default-server-target-signup');
     // The guest username reaches the client a moment after the chat list shows, so wait for it.
     const readTargetUsername = () => targetPage.evaluate(async() => {
       const rootScope = (window as any).rootScope;

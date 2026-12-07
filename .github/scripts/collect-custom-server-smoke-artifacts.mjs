@@ -11,6 +11,16 @@ const TEST_DIRECTORY_PATTERN = /customServerLocalSignIn|userInvites/;
 const TEST_NAME = 'isolates two server tabs when a custom server worker takes control';
 const TRACE_ACTION_TYPES = new Set(['before', 'after', 'input']);
 const SAFE_AUTH_ACTIONS = new Set(['server-selection-next', 'registration-create-account']);
+const SAFE_AUTH_SCENARIOS = new Set([
+  'custom-server-guest-signup',
+  'default-server-primary-signup',
+  'default-server-target-signup',
+  'refused-invite-registration',
+  'diagnostic-enabled-next',
+  'diagnostic-attachment-failure',
+  'diagnostic-delayed-config',
+  'diagnostic-disabled-click'
+]);
 const SAFE_APP_CONFIG_STATES = new Set(['not-requested', 'pending', 'resolved', 'rejected']);
 const SAFE_SERVER_PROFILES = new Set(['default', 'custom', 'unavailable']);
 const SAFE_SELECTION_PHASES = new Set(['selecting', 'checking', 'connecting', 'connected']);
@@ -312,7 +322,8 @@ function sanitizeBrowserSnapshot(snapshot) {
         present: safeBoolean(username, 'present'),
         validity: usernameValidity,
         invalid: safeBoolean(username, 'invalid'),
-        disabled: safeBoolean(username, 'disabled')
+        disabled: safeBoolean(username, 'disabled'),
+        hasValidInput: safeBoolean(username, 'hasValidInput')
       },
       displayName: {
         present: safeBoolean(displayName, 'present'),
@@ -338,10 +349,18 @@ function sanitizeBrowserState(path) {
     return undefined;
   }
   if(!state || !SAFE_AUTH_ACTIONS.has(state.action)) return undefined;
+  const scenario = SAFE_AUTH_SCENARIOS.has(state.scenario) ? state.scenario : undefined;
   const before = sanitizeBrowserSnapshot(state.before);
+  const latest = sanitizeBrowserSnapshot(state.latest);
   const after = sanitizeBrowserSnapshot(state.after);
-  if(!before && !after) return undefined;
-  return {action: state.action, ...(before ? {before} : {}), ...(after ? {after} : {})};
+  if(!before && !latest && !after) return undefined;
+  return {
+    action: state.action,
+    ...(scenario ? {scenario} : {}),
+    ...(before ? {before} : {}),
+    ...(latest ? {latest} : {}),
+    ...(after ? {after} : {})
+  };
 }
 
 function logField(line, name) {

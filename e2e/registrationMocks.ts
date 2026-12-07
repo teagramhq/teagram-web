@@ -32,6 +32,7 @@ export async function setupRegistrationMocks(
     takenUsername?: string,
     delayAuthResponse?: boolean,
     appConfigDelayMs?: number,
+    deferAppConfig?: boolean,
     reservedUsername?: string,
     userInvitesEnabled?: boolean,
     inviteLink?: string,
@@ -185,6 +186,14 @@ export async function setupRegistrationMocks(
                   method: 'pushToState',
                   args: ['appConfig', config]
                 })).catch(() => {});
+              }
+              if(options.deferAppConfig) {
+                return new Promise((resolve) => {
+                  (window as any).__resolveAppConfigForTest = () => {
+                    delete (window as any).__resolveAppConfigForTest;
+                    resolve(config);
+                  };
+                });
               }
               return options.appConfigDelayMs ?
                 new Promise((resolve) => window.setTimeout(() => resolve(config), options.appConfigDelayMs)) :

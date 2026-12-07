@@ -2,6 +2,15 @@ import {writeFileSync} from 'node:fs';
 import type {Locator, Page, TestInfo} from '@playwright/test';
 
 export type PrivateAuthDiagnosticAction = 'server-selection-next' | 'registration-create-account';
+export type PrivateAuthDiagnosticScenario =
+  | 'custom-server-guest-signup'
+  | 'default-server-primary-signup'
+  | 'default-server-target-signup'
+  | 'refused-invite-registration'
+  | 'diagnostic-enabled-next'
+  | 'diagnostic-attachment-failure'
+  | 'diagnostic-delayed-config'
+  | 'diagnostic-disabled-click';
 
 export type DiscoveryDiagnostic = {
   tracked: boolean,
@@ -11,15 +20,29 @@ export type DiscoveryDiagnostic = {
   failed?: number
 };
 
-async function attachSafeBrowserState(testInfo: TestInfo, state: unknown) {
+function safeErrorName(error: unknown) {
+  return error instanceof Error &&
+    ['Error', 'TypeError', 'RangeError', 'SystemError', 'TimeoutError', 'AbortError'].includes(error.name) ? error.name : 'Error';
+}
+
+function writeSafeBrowserState(testInfo: TestInfo, state: unknown) {
   try {
     const path = testInfo.outputPath('safe-browser-state.json');
     writeFileSync(path, JSON.stringify(state) || '{}', {mode: 0o600});
+    return path;
+  } catch(error) {
+    console.warn(`[private-auth-diagnostic] safe state attachment failed (${safeErrorName(error)})`);
+    return undefined;
+  }
+}
+
+async function attachSafeBrowserState(testInfo: TestInfo, state: unknown) {
+  const path = writeSafeBrowserState(testInfo, state);
+  if(!path) return;
+  try {
     await testInfo.attach('safe-browser-state.json', {path, contentType: 'application/json'});
   } catch(error) {
-    const errorName = error instanceof Error &&
-      ['Error', 'TypeError', 'RangeError', 'SystemError', 'TimeoutError', 'AbortError'].includes(error.name) ? error.name : 'Error';
-    console.warn(`[private-auth-diagnostic] safe state attachment failed (${errorName})`);
+    console.warn(`[private-auth-diagnostic] safe state attachment failed (${safeErrorName(error)})`);
     // Diagnostics are optional and must not prevent the original browser action.
   }
 }
@@ -40,17 +63,19 @@ async function readPrivateAuthSnapshot(
       const passwordInput = document.querySelector<HTMLInputElement>('input[aria-label="Password"]');
       const confirmPasswordInput = document.querySelector<HTMLInputElement>('input[aria-label="Confirm password"]');
       const inviteInput = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
-      const proxy = (window as any).apiManagerProxy;
-      const appConfig = proxy?.appConfig;
-      const registrationConfigFailed = !!document.querySelector('[class*="registrationConfigError"]');
-      const appConfigState = registrationConfigFailed ? 'rejected' : appConfig === undefined ? 'not-requested' :
-        typeof appConfig.then === 'function' ? 'pending' : 'resolved';
-      const configuredMode = appConfigState === 'resolved' &&
-        (appConfig.registration_mode === 'open' || appConfig.registration_mode === 'invite' || appConfig.registration_mode === 'closed') ?
-        appConfig.registration_mode : 'unknown';
+      const requestedAppConfigState = usernameInput?.dataset.privateAuthAppConfigState;
+      const safeAppConfigStates = ['not-requested', 'pending', 'resolved', 'rejected'];
+      const appConfigState = requestedAppConfigState && safeAppConfigStates.includes(requestedAppConfigState) ?
+        requestedAppConfigState : 'unknown';
+      const requestedRegistrationMode = usernameInput?.dataset.privateAuthRegistrationMode;
+      const safeRegistrationModes = ['open', 'invite', 'closed'];
+      const configuredMode = requestedRegistrationMode && safeRegistrationModes.includes(requestedRegistrationMode) ?
+        requestedRegistrationMode : 'unknown';
+      const requestedHasValidInput = usernameInput?.dataset.privateAuthHasValidInput;
       const usernameValidity = !usernameInput?.value ? 'empty' : usernameInput.disabled ? 'disabled' :
         usernameInput.getAttribute('aria-invalid') === 'true' || usernameInput.classList.contains('error') ? 'invalid' :
-          appConfigState === 'pending' ? 'pending-config' : appConfigState === 'resolved' ? 'accepted' : 'unknown';
+          appConfigState === 'pending' ? 'pending-config' : requestedHasValidInput === 'false' ? 'invalid' :
+            appConfigState === 'resolved' ? 'accepted' : 'unknown';
 
       let serverSelection: {
         available: boolean,
@@ -108,7 +133,9 @@ async function readPrivateAuthSnapshot(
             present: !!usernameInput?.value,
             validity: usernameValidity,
             invalid: usernameInput?.getAttribute('aria-invalid') === 'true',
-            disabled: usernameInput?.disabled
+            disabled: usernameInput?.disabled,
+            ...(requestedHasValidInput === 'true' || requestedHasValidInput === 'false' ?
+              {hasValidInput: requestedHasValidInput === 'true'} : {})
           },
           displayName: {
             present: !!displayNameInput?.value.trim(),
@@ -132,18 +159,62 @@ export async function clickWithPrivateAuthDiagnostics(
   testInfo: TestInfo,
   locator: Locator,
   action: PrivateAuthDiagnosticAction,
-  discovery: DiscoveryDiagnostic | (() => DiscoveryDiagnostic) = {tracked: false}
+  discovery: DiscoveryDiagnostic | (() => DiscoveryDiagnostic) = {tracked: false},
+  scenario?: PrivateAuthDiagnosticScenario
 ) {
   const getDiscovery = () => typeof discovery === 'function' ? discovery() : discovery;
   const before = await readPrivateAuthSnapshot(page, action, getDiscovery());
-  await attachSafeBrowserState(testInfo, {action, before});
+  const diagnostic: {action: PrivateAuthDiagnosticAction, scenario?: PrivateAuthDiagnosticScenario, before: unknown, latest: unknown, after?: unknown} = {
+    action,
+    ...(scenario ? {scenario} : {}),
+    before,
+    latest: before
+  };
+  let writeFailureReported = false;
+  const persist = () => {
+    try {
+      const path = testInfo.outputPath('safe-browser-state.json');
+      writeFileSync(path, JSON.stringify(diagnostic) || '{}', {mode: 0o600});
+    } catch(error) {
+      if(!writeFailureReported) {
+        console.warn(`[private-auth-diagnostic] safe state attachment failed (${safeErrorName(error)})`);
+        writeFailureReported = true;
+      }
+    }
+  };
+  await attachSafeBrowserState(testInfo, diagnostic);
+  let sampling = false;
+  let samplingFailureReported = false;
+  let samplePromise = Promise.resolve();
+  const monitor = setInterval(() => {
+    if(sampling) return;
+    sampling = true;
+    samplePromise = readPrivateAuthSnapshot(page, action, getDiscovery()).then((latest) => {
+      if(!('capture' in latest)) diagnostic.latest = latest;
+      persist();
+    }).catch((error) => {
+      if(!samplingFailureReported) {
+        console.warn(`[private-auth-diagnostic] safe state sampling failed (${safeErrorName(error)})`);
+        samplingFailureReported = true;
+      }
+    }).finally(() => {
+      sampling = false;
+    });
+  }, 100);
   try {
     await locator.click();
   } catch(error) {
+    clearInterval(monitor);
+    await samplePromise;
     const after = await readPrivateAuthSnapshot(page, action, getDiscovery());
-    const diagnostic = {action, before, after};
+    diagnostic.after = after;
+    diagnostic.latest = after;
+    persist();
     await attachSafeBrowserState(testInfo, diagnostic);
     console.info(`[private-auth-diagnostic] ${JSON.stringify(diagnostic)}`);
     throw error;
+  } finally {
+    clearInterval(monitor);
+    await samplePromise;
   }
 }

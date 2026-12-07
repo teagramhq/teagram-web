@@ -971,7 +971,9 @@ test('a refused invite keeps the registration details and shows the shared error
     page,
     testInfo,
     registration.getByRole('button', {name: 'Create account'}),
-    'registration-create-account'
+    'registration-create-account',
+    {tracked: false},
+    'refused-invite-registration'
   );
 
   const inviteField = registration.locator('input[aria-label="Invite link or code"]');
@@ -988,12 +990,15 @@ test('captures enabled Next state before clicking', async({page}, testInfo) => {
     page,
     testInfo,
     page.getByRole('button', {name: 'Next', exact: true}),
-    'server-selection-next'
+    'server-selection-next',
+    {tracked: false},
+    'diagnostic-enabled-next'
   );
 
   const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
   expect(state).toMatchObject({
     action: 'server-selection-next',
+    scenario: 'diagnostic-enabled-next',
     before: {button: {present: true, disabled: false, ariaDisabled: false}}
   });
 });
@@ -1011,7 +1016,9 @@ test('continues auth action and logs attachment error name when state write fail
       page,
       testInfo,
       page.getByRole('button', {name: 'Next', exact: true}),
-      'server-selection-next'
+      'server-selection-next',
+      {tracked: false},
+      'diagnostic-attachment-failure'
     );
   } finally {
     testInfo.outputPath = outputPath;
@@ -1020,6 +1027,87 @@ test('continues auth action and logs attachment error name when state write fail
 
   await expect(page.getByRole('button', {name: 'Clicked', exact: true})).toBeVisible();
   expect(warnings).toContain('[private-auth-diagnostic] safe state attachment failed (SystemError)');
+});
+
+test('captures the auth card config request while it is pending', async({page}, testInfo) => {
+  await setupRegistrationMocks(page, testInfo, 'open', false, false, false, false, undefined, {deferAppConfig: true});
+  await page.goto('/?noWorker=1&noServiceWorker=1', {waitUntil: 'domcontentloaded'});
+
+  const auth = page.locator('#auth-pages');
+  const username = auth.getByRole('textbox', {name: 'Username'});
+  await expect(username).toBeVisible({timeout: 30_000});
+  await page.waitForFunction(() => (window as any).__registrationCalls?.some((call: {method: string}) => call.method === 'help.getAppConfig'));
+  await expect(username).toHaveAttribute('data-private-auth-app-config-state', 'pending');
+  await page.waitForFunction(() => typeof (window as any).__resolveAppConfigForTest === 'function');
+
+  page.setDefaultTimeout(1_800);
+  const clickPromise = clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    auth.getByRole('button', {name: 'Next', exact: true}),
+    'server-selection-next',
+    {tracked: false},
+    'diagnostic-delayed-config'
+  ).then((): undefined => undefined, (error: unknown): unknown => error);
+
+  const readState = () => {
+    try {
+      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+    } catch{
+      return undefined;
+    }
+  };
+  await expect.poll(() => readState()?.before?.appConfig, {timeout: 5_000}).toBe('pending');
+  await page.evaluate(() => (window as any).__resolveAppConfigForTest());
+  await expect(username).toHaveAttribute('data-private-auth-app-config-state', 'resolved');
+  const clickError = await clickPromise;
+
+  expect(clickError).toBeInstanceOf(Error);
+  const state = readState();
+  expect(state).toBeDefined();
+  expect(state.before.appConfig).toBe('pending');
+  expect(state.latest.appConfig).toBe('resolved');
+  expect(state.after.appConfig).toBe('resolved');
+});
+
+test('persists the latest blocker while a disabled Next click waits', async({page}, testInfo) => {
+  await page.setContent(`
+    <input aria-label="Username" data-private-auth-app-config-state="pending" data-private-auth-has-valid-input="true">
+    <button type="button" disabled>Next</button>
+    <script>
+      setTimeout(() => {
+        const username = document.querySelector('input');
+        username.dataset.privateAuthAppConfigState = 'resolved';
+        username.dataset.privateAuthHasValidInput = 'false';
+      }, 250);
+    </script>
+  `);
+  page.setDefaultTimeout(1_500);
+
+  const clickPromise = clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    page.getByRole('button', {name: 'Next', exact: true}),
+    'server-selection-next',
+    {tracked: false},
+    'diagnostic-disabled-click'
+  ).then((): undefined => undefined, (error: unknown): unknown => error);
+
+  const readLatestValidity = () => {
+    try {
+      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8')).latest?.validation?.username?.hasValidInput;
+    } catch{
+      return undefined;
+    }
+  };
+  await expect.poll(readLatestValidity, {timeout: 1_000}).toBe(false);
+  const clickError = await clickPromise;
+
+  expect(clickError).toBeInstanceOf(Error);
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  expect(state.before).toMatchObject({appConfig: 'pending', validation: {username: {hasValidInput: true}}});
+  expect(state.latest).toMatchObject({appConfig: 'resolved', validation: {username: {hasValidInput: false}}});
+  expect(state.after).toMatchObject({appConfig: 'resolved', validation: {username: {hasValidInput: false}}});
 });
 
 test('a malformed invite is rejected locally without sending it to the server', async({page}, testInfo) => {
