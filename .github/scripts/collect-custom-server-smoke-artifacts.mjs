@@ -21,6 +21,11 @@ const SAFE_AUTH_SCENARIOS = new Set([
   'diagnostic-delayed-config',
   'diagnostic-disabled-click'
 ]);
+const SAFE_BROWSER_STATE_FILE_NAMES = new Set([
+  'safe-browser-state.json',
+  ...[...SAFE_AUTH_SCENARIOS].map((scenario) => `safe-browser-state-${scenario}.json`)
+]);
+const SAFE_CAPTURE_ERROR_TYPES = new Set(['Error', 'TimeoutError', 'TypeError']);
 const SAFE_APP_CONFIG_STATES = new Set(['not-requested', 'pending', 'resolved', 'rejected']);
 const SAFE_SERVER_PROFILES = new Set(['default', 'custom', 'unavailable']);
 const SAFE_SELECTION_PHASES = new Set(['selecting', 'checking', 'connecting', 'connected']);
@@ -62,7 +67,7 @@ function findTestArtifacts(directory) {
       if(entry.isDirectory()) {
         visit(entryPath, inTargetDirectory || TEST_DIRECTORY_PATTERN.test(entry.name));
       } else if(inTargetDirectory && (entry.name === 'error-context.md' || entry.name === 'trace.zip' ||
-        entry.name === 'safe-browser-state.json')) {
+        SAFE_BROWSER_STATE_FILE_NAMES.has(entry.name))) {
         files.push(entryPath);
       }
     }
@@ -353,13 +358,19 @@ function sanitizeBrowserState(path) {
   const before = sanitizeBrowserSnapshot(state.before);
   const latest = sanitizeBrowserSnapshot(state.latest);
   const after = sanitizeBrowserSnapshot(state.after);
-  if(!before && !latest && !after) return undefined;
+  const captureFailure = state.finalCaptureFailure;
+  const finalCaptureFailure = captureFailure?.capture === 'unavailable' && SAFE_CAPTURE_ERROR_TYPES.has(captureFailure.errorType) ? {
+    capture: 'unavailable',
+    errorType: captureFailure.errorType
+  } : undefined;
+  if(!before && !latest && !after && !finalCaptureFailure) return undefined;
   return {
     action: state.action,
     ...(scenario ? {scenario} : {}),
     ...(before ? {before} : {}),
     ...(latest ? {latest} : {}),
-    ...(after ? {after} : {})
+    ...(after ? {after} : {}),
+    ...(finalCaptureFailure ? {finalCaptureFailure} : {})
   };
 }
 
@@ -453,7 +464,7 @@ try {
   const testFiles = findTestArtifacts(testOutputDirectory);
   const rawContexts = testFiles.filter((path) => basename(path) === 'error-context.md');
   const rawTraces = testFiles.filter((path) => basename(path) === 'trace.zip');
-  const rawBrowserStates = testFiles.filter((path) => basename(path) === 'safe-browser-state.json');
+  const rawBrowserStates = testFiles.filter((path) => SAFE_BROWSER_STATE_FILE_NAMES.has(basename(path)));
   const browserStates = rawBrowserStates.map(sanitizeBrowserState).filter(Boolean);
   const startupText = readFileIfRegular(process.env.TEAGRAMD_STARTUP_LOG_FILE) || '';
   const serverText = readFileIfRegular(process.env.TEAGRAMD_LOG_FILE) || '';

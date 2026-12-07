@@ -14,14 +14,14 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
   try {
     const outputDirectory = join(runnerTemp, 'browser-results');
     const serverSelectionTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-guest-signup');
-    const defaultServerPrimaryTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-default-server-primary-signup');
-    const defaultServerTargetTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-default-server-target-signup');
+    const defaultServerTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-default-server-signups');
     const enabledNextTestDirectory = join(outputDirectory, 'customServerLocalSignIn.spec.ts-enabled-next');
+    const disabledClickTestDirectory = join(outputDirectory, 'userInvites.spec.ts-disabled-click');
     const registrationTestDirectory = join(outputDirectory, 'userInvites.spec.ts-refused-invite');
     mkdirSync(serverSelectionTestDirectory, {recursive: true});
-    mkdirSync(defaultServerPrimaryTestDirectory, {recursive: true});
-    mkdirSync(defaultServerTargetTestDirectory, {recursive: true});
+    mkdirSync(defaultServerTestDirectory, {recursive: true});
     mkdirSync(enabledNextTestDirectory, {recursive: true});
+    mkdirSync(disabledClickTestDirectory, {recursive: true});
     mkdirSync(registrationTestDirectory, {recursive: true});
     writeFileSync(join(serverSelectionTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'server-selection-next',
@@ -61,11 +61,11 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         validation: {username: {present: true, validity: 'accepted', invalid: false}}
       }
     }));
-    for(const [directory, scenario] of [
-      [defaultServerPrimaryTestDirectory, 'default-server-primary-signup'],
-      [defaultServerTargetTestDirectory, 'default-server-target-signup']
+    for(const scenario of [
+      'default-server-primary-signup',
+      'default-server-target-signup'
     ]) {
-      writeFileSync(join(directory, 'safe-browser-state.json'), JSON.stringify({
+      writeFileSync(join(defaultServerTestDirectory, `safe-browser-state-${scenario}.json`), JSON.stringify({
         action: 'server-selection-next',
         scenario,
         before: {
@@ -85,6 +85,21 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
         }
       }));
     }
+    writeFileSync(join(disabledClickTestDirectory, 'safe-browser-state-diagnostic-disabled-click.json'), JSON.stringify({
+      action: 'server-selection-next',
+      scenario: 'diagnostic-disabled-click',
+      before: {
+        button: {present: true, disabled: true},
+        appConfig: 'pending',
+        validation: {username: {present: true, hasValidInput: true}}
+      },
+      latest: {
+        button: {present: true, disabled: true},
+        appConfig: 'resolved',
+        validation: {username: {present: true, hasValidInput: false}}
+      },
+      finalCaptureFailure: {capture: 'unavailable', errorType: 'Error'}
+    }));
     writeFileSync(join(registrationTestDirectory, 'safe-browser-state.json'), JSON.stringify({
       action: 'registration-create-account',
       scenario: 'refused-invite-registration',
@@ -148,19 +163,23 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.ok(artifactPath, 'collector should stage diagnostics from the auth smoke');
 
     const browserState = JSON.parse(readFileSync(join(artifactPath, 'browser-state.json'), 'utf8'));
-    assert.equal(browserState.length, 5);
+    assert.equal(browserState.length, 6);
     const serverSelectionState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'custom-server-guest-signup');
     const registrationState = browserState.find(({action}) => action === 'registration-create-account');
     const enabledNextState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'diagnostic-enabled-next');
+    const disabledClickState = browserState.find(({action, scenario}) => action === 'server-selection-next' && scenario === 'diagnostic-disabled-click');
     const defaultServerStates = browserState.filter(({scenario}) => scenario?.startsWith('default-server-'));
     assert.ok(serverSelectionState);
     assert.ok(registrationState);
     assert.ok(enabledNextState);
+    assert.ok(disabledClickState);
     assert.equal(defaultServerStates.length, 2);
     assert.deepEqual(defaultServerStates.map(({scenario}) => scenario).sort(), [
       'default-server-primary-signup',
       'default-server-target-signup'
     ]);
+    assert.equal(disabledClickState.latest.validation.username.hasValidInput, false);
+    assert.deepEqual(disabledClickState.finalCaptureFailure, {capture: 'unavailable', errorType: 'Error'});
     assert.equal(serverSelectionState.before.button.disabled, true);
     assert.equal(serverSelectionState.before.button.ariaDisabled, true);
     assert.equal(enabledNextState.before.button.disabled, false);

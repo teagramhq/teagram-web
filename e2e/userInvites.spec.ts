@@ -995,7 +995,7 @@ test('captures enabled Next state before clicking', async({page}, testInfo) => {
     'diagnostic-enabled-next'
   );
 
-  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-enabled-next.json'), 'utf8'));
   expect(state).toMatchObject({
     action: 'server-selection-next',
     scenario: 'diagnostic-enabled-next',
@@ -1052,7 +1052,7 @@ test('captures the auth card config request while it is pending', async({page}, 
 
   const readState = () => {
     try {
-      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-delayed-config.json'), 'utf8'));
     } catch{
       return undefined;
     }
@@ -1095,7 +1095,7 @@ test('persists the latest blocker while a disabled Next click waits', async({pag
 
   const readLatestValidity = () => {
     try {
-      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8')).latest?.validation?.username?.hasValidInput;
+      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-disabled-click.json'), 'utf8')).latest?.validation?.username?.hasValidInput;
     } catch{
       return undefined;
     }
@@ -1104,10 +1104,51 @@ test('persists the latest blocker while a disabled Next click waits', async({pag
   const clickError = await clickPromise;
 
   expect(clickError).toBeInstanceOf(Error);
-  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-disabled-click.json'), 'utf8'));
   expect(state.before).toMatchObject({appConfig: 'pending', validation: {username: {hasValidInput: true}}});
   expect(state.latest).toMatchObject({appConfig: 'resolved', validation: {username: {hasValidInput: false}}});
   expect(state.after).toMatchObject({appConfig: 'resolved', validation: {username: {hasValidInput: false}}});
+});
+
+test('preserves the last blocker when a page closes during a disabled Next click', async({page}, testInfo) => {
+  await page.setContent(`
+    <input aria-label="Username" data-private-auth-app-config-state="pending" data-private-auth-has-valid-input="true">
+    <button type="button" disabled>Next</button>
+    <script>
+      setTimeout(() => {
+        const username = document.querySelector('input');
+        username.dataset.privateAuthAppConfigState = 'resolved';
+        username.dataset.privateAuthHasValidInput = 'false';
+      }, 250);
+    </script>
+  `);
+  page.setDefaultTimeout(3_000);
+
+  const clickPromise = clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    page.getByRole('button', {name: 'Next', exact: true}),
+    'server-selection-next',
+    {tracked: false},
+    'diagnostic-disabled-click'
+  ).then((): undefined => undefined, (error: unknown): unknown => error);
+
+  const readLatestValidity = () => {
+    try {
+      return JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-disabled-click.json'), 'utf8')).latest?.validation?.username?.hasValidInput;
+    } catch{
+      return undefined;
+    }
+  };
+  await expect.poll(readLatestValidity, {timeout: 1_000}).toBe(false);
+  await page.close();
+  const clickError = await clickPromise;
+
+  expect(clickError).toBeInstanceOf(Error);
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state-diagnostic-disabled-click.json'), 'utf8'));
+  expect(state.latest).toMatchObject({appConfig: 'resolved', validation: {username: {hasValidInput: false}}});
+  expect(state.after).toBeUndefined();
+  expect(state.finalCaptureFailure).toMatchObject({capture: 'unavailable', errorType: 'Error'});
 });
 
 test('a malformed invite is rejected locally without sending it to the server', async({page}, testInfo) => {

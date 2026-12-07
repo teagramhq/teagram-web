@@ -12,6 +12,10 @@ export type PrivateAuthDiagnosticScenario =
   | 'diagnostic-delayed-config'
   | 'diagnostic-disabled-click';
 
+function safeBrowserStateFileName(scenario?: PrivateAuthDiagnosticScenario) {
+  return scenario ? `safe-browser-state-${scenario}.json` : 'safe-browser-state.json';
+}
+
 export type DiscoveryDiagnostic = {
   tracked: boolean,
   started?: number,
@@ -25,9 +29,9 @@ function safeErrorName(error: unknown) {
     ['Error', 'TypeError', 'RangeError', 'SystemError', 'TimeoutError', 'AbortError'].includes(error.name) ? error.name : 'Error';
 }
 
-function writeSafeBrowserState(testInfo: TestInfo, state: unknown) {
+function writeSafeBrowserState(testInfo: TestInfo, state: unknown, scenario?: PrivateAuthDiagnosticScenario) {
   try {
-    const path = testInfo.outputPath('safe-browser-state.json');
+    const path = testInfo.outputPath(safeBrowserStateFileName(scenario));
     writeFileSync(path, JSON.stringify(state) || '{}', {mode: 0o600});
     return path;
   } catch(error) {
@@ -36,11 +40,12 @@ function writeSafeBrowserState(testInfo: TestInfo, state: unknown) {
   }
 }
 
-async function attachSafeBrowserState(testInfo: TestInfo, state: unknown) {
-  const path = writeSafeBrowserState(testInfo, state);
+async function attachSafeBrowserState(testInfo: TestInfo, state: unknown, scenario?: PrivateAuthDiagnosticScenario) {
+  const fileName = safeBrowserStateFileName(scenario);
+  const path = writeSafeBrowserState(testInfo, state, scenario);
   if(!path) return;
   try {
-    await testInfo.attach('safe-browser-state.json', {path, contentType: 'application/json'});
+    await testInfo.attach(fileName, {path, contentType: 'application/json'});
   } catch(error) {
     console.warn(`[private-auth-diagnostic] safe state attachment failed (${safeErrorName(error)})`);
     // Diagnostics are optional and must not prevent the original browser action.
@@ -164,7 +169,14 @@ export async function clickWithPrivateAuthDiagnostics(
 ) {
   const getDiscovery = () => typeof discovery === 'function' ? discovery() : discovery;
   const before = await readPrivateAuthSnapshot(page, action, getDiscovery());
-  const diagnostic: {action: PrivateAuthDiagnosticAction, scenario?: PrivateAuthDiagnosticScenario, before: unknown, latest: unknown, after?: unknown} = {
+  const diagnostic: {
+    action: PrivateAuthDiagnosticAction,
+    scenario?: PrivateAuthDiagnosticScenario,
+    before: unknown,
+    latest: unknown,
+    after?: unknown,
+    finalCaptureFailure?: unknown
+  } = {
     action,
     ...(scenario ? {scenario} : {}),
     before,
@@ -173,7 +185,7 @@ export async function clickWithPrivateAuthDiagnostics(
   let writeFailureReported = false;
   const persist = () => {
     try {
-      const path = testInfo.outputPath('safe-browser-state.json');
+      const path = testInfo.outputPath(safeBrowserStateFileName(scenario));
       writeFileSync(path, JSON.stringify(diagnostic) || '{}', {mode: 0o600});
     } catch(error) {
       if(!writeFailureReported) {
@@ -182,7 +194,7 @@ export async function clickWithPrivateAuthDiagnostics(
       }
     }
   };
-  await attachSafeBrowserState(testInfo, diagnostic);
+  await attachSafeBrowserState(testInfo, diagnostic, scenario);
   let sampling = false;
   let samplingFailureReported = false;
   let samplePromise = Promise.resolve();
@@ -207,10 +219,14 @@ export async function clickWithPrivateAuthDiagnostics(
     clearInterval(monitor);
     await samplePromise;
     const after = await readPrivateAuthSnapshot(page, action, getDiscovery());
-    diagnostic.after = after;
-    diagnostic.latest = after;
+    if('capture' in after) {
+      diagnostic.finalCaptureFailure = after;
+    } else {
+      diagnostic.after = after;
+      diagnostic.latest = after;
+    }
     persist();
-    await attachSafeBrowserState(testInfo, diagnostic);
+    await attachSafeBrowserState(testInfo, diagnostic, scenario);
     console.info(`[private-auth-diagnostic] ${JSON.stringify(diagnostic)}`);
     throw error;
   } finally {
