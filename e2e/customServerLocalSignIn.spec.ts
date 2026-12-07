@@ -9,6 +9,11 @@ import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
+import {
+  clickWithPrivateAuthDiagnostics,
+  type DiscoveryDiagnostic,
+  type PrivateAuthDiagnosticScenario
+} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
@@ -374,6 +379,14 @@ async function setupGuestSignupFlow(options: {
 }) {
   const turnstileRequests: string[] = [];
   const backendTraffic: Array<{kind: 'discovery' | 'websocket', host: string}> = [];
+  const discoveryAttempts: Array<{status: 'pending' | 'completed' | 'failed'}> = [];
+  const discoveryDiagnostic = (): DiscoveryDiagnostic => ({
+    tracked: true,
+    started: discoveryAttempts.length,
+    pending: discoveryAttempts.filter(({status}) => status === 'pending').length,
+    completed: discoveryAttempts.filter(({status}) => status === 'completed').length,
+    failed: discoveryAttempts.filter(({status}) => status === 'failed').length
+  });
   const prepareContext = (context: BrowserContext) => context.grantPermissions(['local-network-access'], {origin: options.appOrigin.origin});
   const routeContext = (context: BrowserContext) => context.route('**/*', async(route) => {
     const url = new URL(route.request().url());
@@ -392,6 +405,8 @@ async function setupGuestSignupFlow(options: {
     onDiscovery: (host, url, response) => {
       if(host !== options.discoveryHost && host !== CROSS_SERVER_HOST && host !== CANCEL_SERVER_HOST) return false;
       backendTraffic.push({kind: 'discovery', host});
+      const attempt: {status: 'pending' | 'completed' | 'failed'} = {status: 'pending'};
+      discoveryAttempts.push(attempt);
       void fetch(`${options.serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
         let body = await upstreamResponse.text();
         const headers = Object.fromEntries(upstreamResponse.headers.entries());
@@ -402,8 +417,9 @@ async function setupGuestSignupFlow(options: {
           delete headers['content-length'];
         }
         response.writeHead(upstreamResponse.status, headers);
-        response.end(body);
+        response.end(body, () => { attempt.status = upstreamResponse.ok ? 'completed' : 'failed'; });
       }).catch(() => {
+        attempt.status = 'failed';
         response.writeHead(502);
         response.end();
       });
@@ -443,9 +459,15 @@ async function setupGuestSignupFlow(options: {
     edgeProxy,
     backendTraffic,
     turnstileRequests,
+    discoveryDiagnostic,
     prepareContext,
     routeContext,
-    async signUpGuest(page: Page, serverHost: string) {
+    async signUpGuest(
+      page: Page,
+      testInfo: TestInfo,
+      serverHost: string,
+      scenario: PrivateAuthDiagnosticScenario = 'custom-server-guest-signup'
+    ) {
       page.on('request', (browserRequest) => {
         if(browserRequest.url().includes('challenges.cloudflare.com')) turnstileRequests.push(browserRequest.url());
       });
@@ -455,7 +477,14 @@ async function setupGuestSignupFlow(options: {
       await expect(hostInput).toHaveValue('');
       await hostInput.fill(serverHost);
       await page.getByRole('textbox', {name: 'Username'}).fill('Guest_Test_123');
-      await page.getByRole('button', {name: 'Next', exact: true}).click();
+      await clickWithPrivateAuthDiagnostics(
+        page,
+        testInfo,
+        page.getByRole('button', {name: 'Next', exact: true}),
+        'server-selection-next',
+        discoveryDiagnostic,
+        scenario
+      );
       const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
       await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
       await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
@@ -2904,7 +2933,7 @@ test('creates a guest on the real custom server without Turnstile and restores i
   try {
     await guestFlow.prepareContext(page.context());
     await guestFlow.routeContext(page.context());
-    await guestFlow.signUpGuest(page, SERVER_HOST);
+    await guestFlow.signUpGuest(page, testInfo, SERVER_HOST);
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
     const readStoredGuestUserId = () => page.evaluate(() => {
@@ -3184,7 +3213,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
   try {
     await guestFlow.prepareContext(page.context());
     await guestFlow.routeContext(page.context());
-    await guestFlow.signUpGuest(page, APP_HOST);
+    await guestFlow.signUpGuest(page, testInfo, APP_HOST, 'default-server-primary-signup');
     const guestUserId = await page.evaluate(() => String((window as any).rootScope.myId));
     expect(Number(guestUserId)).toBeGreaterThan(0);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__)).toBe('default');
@@ -3205,7 +3234,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await guestFlow.prepareContext(targetContext);
     await guestFlow.routeContext(targetContext);
     const targetPage = await targetContext.newPage();
-    await guestFlow.signUpGuest(targetPage, APP_HOST);
+    await guestFlow.signUpGuest(targetPage, testInfo, APP_HOST, 'default-server-target-signup');
     // The guest username reaches the client a moment after the chat list shows, so wait for it.
     const readTargetUsername = () => targetPage.evaluate(async() => {
       const rootScope = (window as any).rootScope;

@@ -7,9 +7,30 @@ import {fileURLToPath} from 'node:url';
 import {strFromU8, strToU8, unzipSync, zipSync} from 'fflate';
 
 const ROOT_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const TEST_DIRECTORY_PATTERN = /customServerLocalSignIn/;
+const TEST_DIRECTORY_PATTERN = /customServerLocalSignIn|userInvites/;
 const TEST_NAME = 'isolates two server tabs when a custom server worker takes control';
 const TRACE_ACTION_TYPES = new Set(['before', 'after', 'input']);
+const SAFE_AUTH_ACTIONS = new Set(['server-selection-next', 'registration-create-account']);
+const SAFE_AUTH_SCENARIOS = new Set([
+  'custom-server-guest-signup',
+  'default-server-primary-signup',
+  'default-server-target-signup',
+  'refused-invite-registration',
+  'diagnostic-enabled-next',
+  'diagnostic-attachment-failure',
+  'diagnostic-delayed-config',
+  'diagnostic-disabled-click'
+]);
+const SAFE_BROWSER_STATE_FILE_NAMES = new Set([
+  'safe-browser-state.json',
+  ...[...SAFE_AUTH_SCENARIOS].map((scenario) => `safe-browser-state-${scenario}.json`)
+]);
+const SAFE_CAPTURE_ERROR_TYPES = new Set(['Error', 'TimeoutError', 'TypeError']);
+const SAFE_APP_CONFIG_STATES = new Set(['not-requested', 'pending', 'resolved', 'rejected']);
+const SAFE_SERVER_PROFILES = new Set(['default', 'custom', 'unavailable']);
+const SAFE_SELECTION_PHASES = new Set(['selecting', 'checking', 'connecting', 'connected']);
+const SAFE_REGISTRATION_MODES = new Set(['open', 'invite', 'closed', 'unknown']);
+const SAFE_USERNAME_VALIDATION = new Set(['empty', 'valid', 'invalid', 'disabled', 'accepted', 'pending-config', 'unknown']);
 const SAFE_SERVER_ERROR_TYPES = new Set([
   'bad_request', 'conflict', 'forbidden', 'internal', 'invalid_argument', 'not_found', 'timeout', 'unauthorized'
 ]);
@@ -18,7 +39,7 @@ function regularFile(path) {
   try {
     const stat = lstatSync(path);
     return stat.isFile() && !stat.isSymbolicLink();
-  } catch {
+  } catch{
     return false;
   }
 }
@@ -45,7 +66,8 @@ function findTestArtifacts(directory) {
       const entryPath = join(path, entry.name);
       if(entry.isDirectory()) {
         visit(entryPath, inTargetDirectory || TEST_DIRECTORY_PATTERN.test(entry.name));
-      } else if(inTargetDirectory && (entry.name === 'error-context.md' || entry.name === 'trace.zip')) {
+      } else if(inTargetDirectory && (entry.name === 'error-context.md' || entry.name === 'trace.zip' ||
+        SAFE_BROWSER_STATE_FILE_NAMES.has(entry.name))) {
         files.push(entryPath);
       }
     }
@@ -144,7 +166,7 @@ function sanitizeTrace(tracePath, destination) {
       let event;
       try {
         event = JSON.parse(rawEvent);
-      } catch {
+      } catch{
         continue;
       }
       const safeEvent = safeTraceEvent(event);
@@ -188,7 +210,7 @@ function reportErrorEntries(reportPath) {
   let report;
   try {
     report = JSON.parse(contents);
-  } catch {
+  } catch{
     return [];
   }
 
@@ -224,7 +246,7 @@ function sanitizedErrorContext(paths, reportEntries) {
     ...reportEntries,
     ...paths.map((path) => {
       const markdown = readFileSync(path, 'utf8');
-      const location = markdown.match(/^- Location: (?:.*?)(e2e\/customServerLocalSignIn\.spec\.ts:\d+:\d+)$/m)?.[1] ||
+      const location = markdown.match(/^- Location: (?:.*?)(e2e\/(?:customServerLocalSignIn|userInvites)\.spec\.ts:\d+:\d+)$/m)?.[1] ||
         'e2e/customServerLocalSignIn.spec.ts';
       return {location, summary: failureSummary(markdown)};
     })
@@ -242,6 +264,114 @@ function sanitizedErrorContext(paths, reportEntries) {
     '',
     'Browser page state, user input, action arguments, network contents, and raw test source were excluded.'
   ].join('\n') + '\n';
+}
+
+function safeBoolean(object, name) {
+  return typeof object?.[name] === 'boolean' ? object[name] : undefined;
+}
+
+function safeCount(object, name) {
+  const value = object?.[name];
+  return Number.isSafeInteger(value) && value >= 0 && value <= 1000 ? value : undefined;
+}
+
+function safeServerErrorKey(value) {
+  return typeof value === 'string' && /^Teagram\.Server\.[A-Za-z]+$/.test(value) ? value : undefined;
+}
+
+function sanitizeBrowserSnapshot(snapshot) {
+  if(!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return undefined;
+  const button = snapshot.button && typeof snapshot.button === 'object' ? snapshot.button : {};
+  const selection = snapshot.serverSelection && typeof snapshot.serverSelection === 'object' ? snapshot.serverSelection : {};
+  const discovery = snapshot.discovery && typeof snapshot.discovery === 'object' ? snapshot.discovery : {};
+  const validation = snapshot.validation && typeof snapshot.validation === 'object' ? snapshot.validation : {};
+  const serverAddress = validation.serverAddress && typeof validation.serverAddress === 'object' ? validation.serverAddress : {};
+  const username = validation.username && typeof validation.username === 'object' ? validation.username : {};
+  const displayName = validation.displayName && typeof validation.displayName === 'object' ? validation.displayName : {};
+  const appConfig = SAFE_APP_CONFIG_STATES.has(snapshot.appConfig) ? snapshot.appConfig : 'unknown';
+  const serverProfile = SAFE_SERVER_PROFILES.has(snapshot.serverProfile) ? snapshot.serverProfile : 'unavailable';
+  const usernameValidity = SAFE_USERNAME_VALIDATION.has(username.validity) ? username.validity : 'unknown';
+  const displayNameValidity = SAFE_USERNAME_VALIDATION.has(displayName.validity) ? displayName.validity : 'unknown';
+  const phase = SAFE_SELECTION_PHASES.has(selection.phase) ? selection.phase : undefined;
+  const registrationMode = SAFE_REGISTRATION_MODES.has(snapshot.registrationMode) ? snapshot.registrationMode : 'unknown';
+  const result = {
+    button: {
+      present: safeBoolean(button, 'present'),
+      disabled: safeBoolean(button, 'disabled'),
+      ariaDisabled: safeBoolean(button, 'ariaDisabled')
+    },
+    appConfig,
+    registrationMode,
+    serverProfile,
+    serverSelection: {
+      available: safeBoolean(selection, 'available'),
+      ...(phase ? {phase} : {}),
+      changing: safeBoolean(selection, 'changing'),
+      locked: safeBoolean(selection, 'locked'),
+      retryable: safeBoolean(selection, 'retryable'),
+      ...(safeServerErrorKey(selection.errorKey) ? {errorKey: safeServerErrorKey(selection.errorKey)} : {})
+    },
+    discovery: {
+      tracked: safeBoolean(discovery, 'tracked'),
+      started: safeCount(discovery, 'started'),
+      pending: safeCount(discovery, 'pending'),
+      completed: safeCount(discovery, 'completed'),
+      failed: safeCount(discovery, 'failed')
+    },
+    validation: {
+      serverAddress: {
+        present: safeBoolean(serverAddress, 'present'),
+        invalid: safeBoolean(serverAddress, 'invalid')
+      },
+      username: {
+        present: safeBoolean(username, 'present'),
+        validity: usernameValidity,
+        invalid: safeBoolean(username, 'invalid'),
+        disabled: safeBoolean(username, 'disabled'),
+        hasValidInput: safeBoolean(username, 'hasValidInput')
+      },
+      displayName: {
+        present: safeBoolean(displayName, 'present'),
+        validity: displayNameValidity,
+        invalid: safeBoolean(displayName, 'invalid')
+      },
+      passwordPresent: safeBoolean(validation, 'passwordPresent'),
+      passwordsMatch: safeBoolean(validation, 'passwordsMatch'),
+      invitePresent: safeBoolean(validation, 'invitePresent')
+    }
+  };
+
+  return result;
+}
+
+function sanitizeBrowserState(path) {
+  const contents = readFileIfRegular(path);
+  if(!contents) return undefined;
+  let state;
+  try {
+    state = JSON.parse(contents);
+  } catch{
+    return undefined;
+  }
+  if(!state || !SAFE_AUTH_ACTIONS.has(state.action)) return undefined;
+  const scenario = SAFE_AUTH_SCENARIOS.has(state.scenario) ? state.scenario : undefined;
+  const before = sanitizeBrowserSnapshot(state.before);
+  const latest = sanitizeBrowserSnapshot(state.latest);
+  const after = sanitizeBrowserSnapshot(state.after);
+  const captureFailure = state.finalCaptureFailure;
+  const finalCaptureFailure = captureFailure?.capture === 'unavailable' && SAFE_CAPTURE_ERROR_TYPES.has(captureFailure.errorType) ? {
+    capture: 'unavailable',
+    errorType: captureFailure.errorType
+  } : undefined;
+  if(!before && !latest && !after && !finalCaptureFailure) return undefined;
+  return {
+    action: state.action,
+    ...(scenario ? {scenario} : {}),
+    ...(before ? {before} : {}),
+    ...(latest ? {latest} : {}),
+    ...(after ? {after} : {}),
+    ...(finalCaptureFailure ? {finalCaptureFailure} : {})
+  };
 }
 
 function logField(line, name) {
@@ -310,7 +440,7 @@ function gitRevision(directory) {
       stdio: ['ignore', 'pipe', 'ignore']
     }).trim();
     return /^[a-f0-9]{40}$/i.test(revision) ? revision : null;
-  } catch {
+  } catch{
     return null;
   }
 }
@@ -334,6 +464,8 @@ try {
   const testFiles = findTestArtifacts(testOutputDirectory);
   const rawContexts = testFiles.filter((path) => basename(path) === 'error-context.md');
   const rawTraces = testFiles.filter((path) => basename(path) === 'trace.zip');
+  const rawBrowserStates = testFiles.filter((path) => SAFE_BROWSER_STATE_FILE_NAMES.has(basename(path)));
+  const browserStates = rawBrowserStates.map(sanitizeBrowserState).filter(Boolean);
   const startupText = readFileIfRegular(process.env.TEAGRAMD_STARTUP_LOG_FILE) || '';
   const serverText = readFileIfRegular(process.env.TEAGRAMD_LOG_FILE) || '';
   const startupLog = sanitizeStartupLog(startupText);
@@ -354,7 +486,7 @@ try {
       try {
         if(sanitizeTrace(rawTrace, join(artifactDirectory, outputName))) traceFiles.push(outputName);
         else traceFailureCount++;
-      } catch {
+      } catch{
         traceFailureCount++;
       }
     }
@@ -365,12 +497,16 @@ try {
     const fallbackContext = browserOutcome === 'failure' ? [
       '# Custom-server browser failure context',
       '',
-      `- Test: ${TEST_NAME}`,
+      '- Test: custom-server auth browser smoke',
       '- Failure: Playwright failed without retaining its error-context file.',
       ''
     ].join('\n') : undefined;
     const context = sanitizedErrorContext(rawContexts, reportEntries) || fallbackContext;
     if(context) writeFileSync(join(artifactDirectory, 'error-context.md'), context, {mode: 0o600});
+
+    if(browserStates.length > 0) {
+      writeFileSync(join(artifactDirectory, 'browser-state.json'), `${JSON.stringify(browserStates, null, 2)}\n`, {mode: 0o600});
+    }
 
     const fixtureLog = [
       '# Sanitized disposable Teagram server fixture logs',
@@ -400,6 +536,8 @@ try {
       browser_trace_files: traceFiles,
       browser_trace_unavailable_reason: browserTraceReason,
       error_context_available: Boolean(context),
+      browser_state_available: browserStates.length > 0,
+      browser_state_records: browserStates.length,
       fixture_log_files_observed: [
         ...(regularFile(process.env.TEAGRAMD_STARTUP_LOG_FILE) ? ['startup'] : []),
         ...(regularFile(process.env.TEAGRAMD_LOG_FILE) ? ['server'] : [])

@@ -213,12 +213,13 @@ function createSelectionAction(select: ServerSelectionAction['select'], initial:
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    publishState(next: ServerSelectionState) { publish(next); },
     setHost(host: string) { publish({...state, phase: state.changing ? 'selecting' : state.phase, host, errorKey: undefined}); },
     select,
     change() { publish({phase: 'selecting', host: state.host, changing: true}); },
     cancelChange() { publish({phase: 'connected', host: state.host, changing: false}); },
     async continueBlocked() {}
-  } satisfies ServerSelectionAction;
+  } satisfies ServerSelectionAction & {publishState(next: ServerSelectionState): void};
 }
 
 describe('private username sign-in card', () => {
@@ -357,6 +358,29 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi).toHaveBeenCalledWith('auth.sendCode', expect.objectContaining({phone_number: 'ab'}), {
       authKeyRecovery: true
     });
+  });
+
+  it('clears the exposed validity when sign-in submits', async() => {
+    mocks.getAppConfig.mockResolvedValue({
+      registration_mode: 'closed',
+      username_min_length: 2,
+      username_max_length: 32,
+      username_pattern: '^[a-zA-Z][a-zA-Z0-9_]{1,31}$'
+    });
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(input.dataset.privateAuthHasValidInput).toBe('true');
+
+    const next = document.querySelector('button') as HTMLButtonElement;
+    expect(next.disabled).toBe(false);
+    next.click();
+
+    await vi.waitFor(() => expect(input.value).toBe(''));
+    expect(input.dataset.privateAuthHasValidInput).toBe('false');
   });
 
   it('uses appConfig username rules and generic feedback while registering', async() => {
@@ -578,6 +602,30 @@ describe('private username sign-in card', () => {
     expect(Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account')?.disabled).toBe(false);
     continueButton.click();
     await vi.waitFor(() => expect(selectServer).toHaveBeenCalledWith('second-server.example', expect.any(AbortSignal), serverInput));
+  });
+
+  it('exposes the rejected username gate on the initial server selection screen', async() => {
+    const action = createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'old-server.example'});
+    setServerSelectionAction(action);
+    mocks.getAppConfig.mockResolvedValue({
+      registration_mode: 'open',
+      username_min_length: 2,
+      username_max_length: 32,
+      username_pattern: '^[a-zA-Z][a-zA-Z0-9_]{1,31}$'
+    });
+    mount();
+    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
+    action.publishState({phase: 'selecting', host: 'new-server.example'});
+
+    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
+    const usernameInput = document.querySelector<HTMLInputElement>('input[aria-label="Username"]')!;
+    usernameInput.value = '1bad';
+    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
+
+    const nextButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
+    await vi.waitFor(() => expect(nextButton.disabled).toBe(true));
+    expect(usernameInput.getAttribute('aria-invalid')).toBeNull();
+    expect(usernameInput.dataset.privateAuthHasValidInput).toBe('false');
   });
 
   it('lets the visitor reconnect to a previously pinned server without re-entering a username', async() => {

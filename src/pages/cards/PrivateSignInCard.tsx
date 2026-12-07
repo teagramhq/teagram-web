@@ -150,6 +150,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   });
   const usernameInput = usernameField.input as HTMLInputElement;
   usernameInput.setAttribute('aria-label', 'Username');
+  usernameInput.dataset.privateAuthAppConfigState = 'not-requested';
+  usernameInput.dataset.privateAuthRegistrationMode = 'unknown';
   usernameInput.autocapitalize = 'none';
   usernameInput.autocomplete = 'off';
   usernameInput.spellcheck = false;
@@ -233,7 +235,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   confirmPasswordInput.setAttribute('aria-label', i18n('Teagram.Registration.ConfirmPassword').textContent || 'Confirm password');
   confirmPasswordInput.autocomplete = 'new-password';
 
-  const [hasValidInput, setHasValidInput] = createSignal(false);
+  const [hasValidInput, setHasValidInputSignal] = createSignal(false);
+  function setHasValidInput(valid: boolean) {
+    usernameInput.dataset.privateAuthHasValidInput = String(valid);
+    setHasValidInputSignal(valid);
+  }
+  setHasValidInput(false);
+
   const [hasValidRegistrationInput, setHasValidRegistrationInput] = createSignal(false);
   const [usernameIssue, setUsernameIssue] = createSignal<'invalid'>();
   const [displayNameEntered, setDisplayNameEntered] = createSignal(false);
@@ -1090,14 +1098,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       });
     }
+    usernameInput.dataset.privateAuthAppConfigState = 'pending';
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
+      usernameInput.dataset.privateAuthAppConfigState = 'resolved';
       registrationConfigLoaded = true;
       setUsernameAppConfig(config);
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
       displayNameField.setLengthLimits(config.display_name_max_length);
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
+      usernameInput.dataset.privateAuthRegistrationMode = configuredRegistrationMode;
       setRegistrationMode(v1InviteLoadPending ? 'closed' :
         getEffectiveRegistrationMode());
       setTurnstileSiteKey(config.turnstile?.site_key);
@@ -1120,6 +1131,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       }
     }).catch(() => {
       if(!cancelled) {
+        usernameInput.dataset.privateAuthAppConfigState = 'rejected';
+        usernameInput.dataset.privateAuthRegistrationMode = 'closed';
         setRegistrationMode('closed');
         setRegistrationConfigUnavailable(true);
       }
