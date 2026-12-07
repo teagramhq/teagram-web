@@ -218,6 +218,64 @@ test('does not insert an emoji into a different peer after the composer loads', 
   expect(replaceSelection).not.toHaveBeenCalled();
 });
 
+test('inserts into text typed while the composer loads', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const editor = {
+    getRichValue: () => ({value: messageInput.textContent || '', entities: [] as MessageEntity[], caretPos: -1}),
+    replaceSelection: vi.fn((text: string) => {messageInput.textContent += text;})
+  };
+  const unregister = registerChatInputEditor(messageInput, editor as unknown as ChatInputEditor);
+  const host: any = {
+    canSendPlain: () => true,
+    chat: {peerId: 42, threadId: 1},
+    ensureRichMessageInput: vi.fn(() => pending),
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined
+  };
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
+  host.insertAtCaret = (...args: Parameters<ChatInput['insertAtCaret']>) =>
+    ChatInput.prototype.insertAtCaret.apply(host as ChatInput, args);
+
+  try {
+    ChatInput.prototype.insertAtCaret.call(host, '🙂');
+    messageInput.textContent = 'Typed while loading';
+    host.richMessageInput = {editor, richReady: Promise.resolve()};
+    pending.resolve();
+    await pending;
+    await vi.waitFor(() => expect(editor.replaceSelection).toHaveBeenCalledWith('🙂', undefined));
+    expect(messageInput.textContent).toBe('Typed while loading🙂');
+  } finally {
+    unregister();
+  }
+});
+
+test('reports a rejected composer load for a queued insert after the user types', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const ensureRichMessageInput = vi.fn(() => pending);
+  const host: any = {
+    canSendPlain: () => true,
+    chat: {peerId: 42, threadId: 1},
+    ensureRichMessageInput,
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined
+  };
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
+
+  ChatInput.prototype.insertAtCaret.call(host, '🙂');
+  messageInput.textContent = 'Typed while loading';
+  pending.reject(new Error('CHUNK_LOAD_FAILED'));
+  await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
+  expect(ensureRichMessageInput).toHaveBeenCalledOnce();
+});
+
 test.each([false, true])('reports only a current fetch error (stale=%s)', async(stale) => {
   const pending = deferredPromise<RichMessage>();
   const {host, edit, cancel} = setup(true);

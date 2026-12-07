@@ -4084,14 +4084,12 @@ export default class ChatInput {
       const messageInput = this.messageInput;
       const middleware = this.getMiddleware();
       const generation = this.inputValueGeneration;
-      const contentIsCurrent = captureInputContent(messageInput, this.messageInputEditor);
       const load = this.inputField && this.ensureRichMessageInput();
       if(!load) return;
       void load.then(async() => {
         await this.richMessageInput?.richReady;
         if(!middleware() || this.chat.peerId !== peerId || this.chat.threadId !== threadId ||
-          this.messageInput !== messageInput || this.inputValueGeneration !== generation ||
-          !contentIsCurrent(this.messageInputEditor)) return;
+          this.messageInput !== messageInput || this.inputValueGeneration !== generation) return;
         if(!this.messageInputEditor) {
           toastNew({langPackKey: 'Error.AnError'});
           return;
@@ -4099,8 +4097,7 @@ export default class ChatInput {
         this.insertAtCaret(insertText, insertEntity, isHelper, replaceText);
       }).catch(() => {
         if(middleware() && this.chat.peerId === peerId && this.chat.threadId === threadId &&
-          this.messageInput === messageInput && this.inputValueGeneration === generation &&
-          contentIsCurrent(this.messageInputEditor)) {
+          this.messageInput === messageInput && this.inputValueGeneration === generation) {
           toastNew({langPackKey: 'Error.AnError'});
         }
       });
