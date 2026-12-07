@@ -166,6 +166,7 @@ export async function clickWithPrivateAuthDiagnostics(
   action: PrivateAuthDiagnosticAction,
   discovery: DiscoveryDiagnostic | (() => DiscoveryDiagnostic) = {tracked: false},
   scenario?: PrivateAuthDiagnosticScenario,
+  beforeClick?: () => Promise<void>,
   afterClick?: () => Promise<void>
 ) {
   const getDiscovery = () => typeof discovery === 'function' ? discovery() : discovery;
@@ -226,6 +227,7 @@ export async function clickWithPrivateAuthDiagnostics(
     await attachSafeBrowserState(testInfo, diagnostic, scenario);
   };
   try {
+    await beforeClick?.();
     await locator.click();
     await afterClick?.();
     await captureFinalState();

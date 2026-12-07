@@ -976,6 +976,7 @@ test('a refused invite keeps the registration details and shows the shared error
       'registration-create-account',
       {tracked: false},
       'refused-invite-registration',
+      undefined,
       async() => {
         const inviteField = registration.locator('input[aria-label="Invite link or code"]');
         await expect(inviteField).toBeFocused();
@@ -1004,6 +1005,38 @@ test('captures enabled Next state before clicking', async({page}, testInfo) => {
     action: 'server-selection-next',
     scenario: 'diagnostic-enabled-next',
     before: {button: {present: true, disabled: false, ariaDisabled: false}}
+  });
+});
+
+test('captures auth state when a pre-click check fails', async({page}, testInfo) => {
+  await page.setContent(`
+    <input aria-label="Username" data-private-auth-app-config-state="pending" data-private-auth-has-valid-input="false">
+    <button type="button" disabled>Next</button>
+  `);
+  page.setDefaultTimeout(1_000);
+
+  const nextButton = page.getByRole('button', {name: 'Next', exact: true});
+  let preClickCheckRan = false;
+  const clickError = await clickWithPrivateAuthDiagnostics(
+    page,
+    testInfo,
+    nextButton,
+    'server-selection-next',
+    {tracked: false},
+    undefined,
+    async() => {
+      preClickCheckRan = true;
+      await expect(nextButton).toBeEnabled({timeout: 100});
+    }
+  ).then((): undefined => undefined, (error: unknown): unknown => error);
+
+  expect(preClickCheckRan).toBe(true);
+  expect(clickError).toBeInstanceOf(Error);
+  const state = JSON.parse(readFileSync(testInfo.outputPath('safe-browser-state.json'), 'utf8'));
+  expect(state.after).toMatchObject({
+    button: {present: true, disabled: true},
+    appConfig: 'pending',
+    validation: {username: {present: false, validity: 'empty', hasValidInput: false}}
   });
 });
 

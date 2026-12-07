@@ -207,7 +207,7 @@ function failureSummary(errorText) {
 
 function failedStepTitle(steps, expectedTitle) {
   for(const step of steps || []) {
-    if(step?.title === expectedTitle) return expectedTitle;
+    if(step?.title === expectedTitle && step.error) return expectedTitle;
     const nestedTitle = failedStepTitle(step?.steps, expectedTitle);
     if(nestedTitle) return nestedTitle;
   }

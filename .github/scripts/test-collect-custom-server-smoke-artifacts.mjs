@@ -161,6 +161,18 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
               title: 'submit refused invite and verify its rejection',
               error: {message: `Error: ${'INVITE_SECRET_SENTINEL'}`}
             }]
+          }, {
+            status: 'failed',
+            errors: [{
+              message: 'Error: afterEach teardown failed',
+              location: {line: 1002, column: 5}
+            }],
+            steps: [{
+              title: 'submit refused invite and verify its rejection'
+            }, {
+              title: 'After Hooks',
+              error: {message: 'Error: afterEach teardown failed'}
+            }]
           }]}]
         }]
       }]
@@ -242,6 +254,8 @@ test('publishes only safe browser-state fields from auth-smoke attachments', () 
     assert.equal(registrationState.before.validation.invitePresent, true);
     assert.match(errorContext, /Test 1: a refused invite keeps the registration details and shows the shared error/);
     assert.match(errorContext, /Failure 1 step: submit refused invite and verify its rejection/);
+    assert.match(errorContext, /Failure 2 location: e2e\/userInvites\.spec\.ts:1002:5/);
+    assert.doesNotMatch(errorContext, /Failure 2 step: submit refused invite and verify its rejection/);
     assert.match(errorContext, /toHaveText/);
     assert.doesNotMatch(errorContext, /INVITE_SECRET_SENTINEL/);
     assert.equal(existsSync(privateAuthReportPath), false);

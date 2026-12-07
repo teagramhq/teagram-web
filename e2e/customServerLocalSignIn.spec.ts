@@ -479,16 +479,18 @@ async function setupGuestSignupFlow(options: {
       const usernameInput = page.getByRole('textbox', {name: 'Username'});
       await expect(usernameInput).toBeVisible();
       await usernameInput.fill('Guest_Test_123');
-      await expect(usernameInput).toHaveValue('Guest_Test_123');
       const nextButton = page.getByRole('button', {name: 'Next', exact: true});
-      await expect(nextButton).toBeEnabled();
       await clickWithPrivateAuthDiagnostics(
         page,
         testInfo,
         nextButton,
         'server-selection-next',
         discoveryDiagnostic,
-        scenario
+        scenario,
+        async() => {
+          await expect(usernameInput).toHaveValue('Guest_Test_123');
+          await expect(nextButton).toBeEnabled();
+        }
       );
       const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
       await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
