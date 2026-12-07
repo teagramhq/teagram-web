@@ -164,12 +164,11 @@ test('shows username and password feedback in the registration form', async({pag
   const confirmPassword = registration.getByRole('textbox', {name: 'Confirm password'});
   const create = registration.getByRole('button').filter({hasText: /Create account|Please wait…/});
 
-  await username.focus();
-  await page.keyboard.press('Tab');
+  await username.press('Tab');
   await expect(displayName).toBeFocused();
-  await page.keyboard.press('Tab');
+  await displayName.press('Tab');
   await expect(password).toBeFocused();
-  await page.keyboard.press('Tab');
+  await password.press('Tab');
   await expect(confirmPassword).toBeFocused();
 
   await expect(registration.locator('#registration-username-status')).toHaveText('');
@@ -203,8 +202,7 @@ test('shows username and password feedback in the registration form', async({pag
   await expect(registration.locator('#registration-confirm-password-status')).toHaveText('Passwords match.');
   await expect(create).toBeEnabled();
   await captureState(page, testInfo, 'registration-password-match');
-  await confirmPassword.focus();
-  await page.keyboard.press('Tab');
+  await confirmPassword.press('Tab');
   await expect(create).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(create).toHaveText('Please wait…');
