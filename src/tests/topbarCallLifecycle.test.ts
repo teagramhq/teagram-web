@@ -168,7 +168,7 @@ vi.mock('@components/groupCall/microphoneControl', () => ({
 }));
 vi.mock('@lib/apiManagerProxy', () => ({default: {invoke: vi.fn()}}));
 
-import createTopbarCall from '@components/topbarCall';
+import createTopbarCall from '@components/topbarCallImpl';
 
 describe('topbar call visibility lifecycle', () => {
   beforeEach(() => {

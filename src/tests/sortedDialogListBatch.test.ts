@@ -1,8 +1,14 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 vi.mock('@lib/appDialogsManager', () => ({default: {}}));
+vi.mock('@lib/apiManagerProxy', () => ({default: new Proxy({}, {get: () => vi.fn()})}));
 vi.mock('@components/communities/communityDialog', () => ({attachCommunityChildBadge: vi.fn()}));
-vi.mock('@lib/rootScope', () => ({default: {}}));
+vi.mock('@lib/rootScope', () => ({default: {
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+  dispatchEvent: vi.fn(),
+  managers: {}
+}}));
 
 import SortedDialogList from '@components/sortedDialogList';
 
@@ -20,7 +26,7 @@ describe('dialog list updates', () => {
   afterEach(() => vi.useRealTimers());
 
   it('processes a burst in bounded batches while retaining every row', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const list = createList();
     const create = vi.spyOn(list, 'createItemForKey').mockImplementation(async(key) => ({
       id: key, index: key, value: {type: 'custom-sorted-dialog', value: {render: () => document.createElement('li')}} as any
@@ -36,7 +42,7 @@ describe('dialog list updates', () => {
   });
 
   it('starts a new row on the first tick after clearing a cancelled backlog', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const list = createList();
     const create = vi.spyOn(list, 'createItemForKey').mockImplementation(async(key) => ({
       id: key, index: key, value: {type: 'custom-sorted-dialog', value: {render: () => document.createElement('li')}} as any
@@ -52,7 +58,7 @@ describe('dialog list updates', () => {
   });
 
   it('does not resurrect a deleted row whose creation is still pending', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const list = createList();
     let finish!: (item: any) => void;
     vi.spyOn(list, 'createItemForKey').mockImplementation(() => new Promise((resolve) => finish = resolve));
@@ -68,7 +74,7 @@ describe('dialog list updates', () => {
   });
 
   it('keeps one row when a peer is added twice in one batch', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const list = createList();
     vi.spyOn(list, 'createItemForKey').mockImplementation(async(key) => ({
       id: key, index: key, value: {type: 'custom-sorted-dialog', value: {render: () => document.createElement('li')}} as any
@@ -81,7 +87,7 @@ describe('dialog list updates', () => {
   });
 
   it('continues starting other rows when one row is waiting for media', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const list = createList();
     let finish!: (item: any) => void;
     const makeItem = (key: number) => ({

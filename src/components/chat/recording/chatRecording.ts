@@ -807,6 +807,8 @@ export default class ChatRecording {
       return;
     }
 
+    if(value) this.input.setMessageInputExpanded(false);
+
     this.active = value;
     this.input.inputState.set({isRecording: value});
     this.input.setShrinking(this.active, ['is-recording']);
