@@ -10,6 +10,7 @@ describe('checkLangPackForUpdates', () => {
       lang_code: 'en',
       from_version: 1,
       version: 1,
+      rtl: false,
       strings: []
     } as LangPackDifference;
     const error = {type: 'LANG_PACK_INVALID'};

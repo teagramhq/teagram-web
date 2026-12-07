@@ -1,12 +1,15 @@
-import {JSX, Ref, Show, Suspense, lazy} from 'solid-js';
+import {JSX, Ref, Show} from 'solid-js';
+import {Dynamic} from 'solid-js/web';
 
+import LottieAnimation from '@components/lottieAnimation';
 import type LottiePlayer from '@lib/lottie/lottiePlayer';
+import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
+import noop from '@helpers/noop';
 import classNames from '@helpers/string/classNames';
-import type {LottieAssetName} from '@lib/lottie/lottieLoader';
+import lottieLoader from '@lib/lottie/lottieLoader';
+import type {LottieAssetName, PreloadedLottieAsset} from '@lib/lottie/lottieLoader';
 import styles from '@components/mediaHeader.module.scss';
 
-// Custom elements do not need to initialize the worker-backed Lottie manager.
-const LottieSticker = lazy(() => import('@components/mediaHeaderLottieSticker'));
 
 /**
  * Compound header used by auth cards, intro popups, and other "icon → title →
@@ -26,7 +29,9 @@ const LottieSticker = lazy(() => import('@components/mediaHeaderLottieSticker'))
  * monkey components, etc. Cards that need an imperative ref to the slot can
  * pass a stable container element via `element`. It is a square, centred box;
  * media that is not square (a wide illustration) goes straight into
- * `<MediaHeader>` as a child instead, with its own sizing.
+ * `<MediaHeader>` as a child instead, with its own sizing. A tab passes its
+ * asset as `animationData` instead of `name`, fetched from its `getInitArgs`,
+ * and does not slide in before the sticker has drawn its first frame.
  *
  * The type scale is deliberately narrow — a 24px or a 20px title (`size`), body
  * copy or a smaller grey / danger variant (`color`). Reach for a prop rather
@@ -102,8 +107,13 @@ MediaHeader.Backdrop = function MediaHeaderBackdrop(props: {
 /* ------------------------------------------------------------------ */
 
 export type MediaHeaderStickerProps = {
-  /** Built-in lottie asset name. Mutually exclusive with `element`. */
+  /** Built-in lottie asset name. Mutually exclusive with `animationData` and `element`. */
   name?: LottieAssetName,
+  /**
+   * A built-in asset whose fetch a tab started in `getInitArgs`. The tab holds its
+   * slide-in until the sticker's first frame, so it never opens on an empty box.
+   */
+  animationData?: PreloadedLottieAsset,
   /** Custom JSX (SVG, canvas, monkey container, …). Mutually exclusive with `name`. */
   element?: JSX.Element | (() => JSX.Element),
   /** Sticker size in px (drives `--sticker-size` and the lottie's render dimensions). Default 130. */
@@ -122,6 +132,7 @@ export type MediaHeaderStickerProps = {
 
 MediaHeader.Sticker = function MediaHeaderSticker(props: MediaHeaderStickerProps): JSX.Element {
   const size = () => props.size || 130;
+  const promiseCollector = usePromiseCollector();
 
   if(props.element) {
     props.onReady?.();
@@ -129,23 +140,29 @@ MediaHeader.Sticker = function MediaHeaderSticker(props: MediaHeaderStickerProps
 
   return (
     <div
-      class={classNames('media-header__sticker', props.class)}
+      class={classNames('media-header__sticker', styles.sticker, props.class)}
       style={{'--sticker-size': size() + 'px'}}
       ref={props.ref}
     >
       <Show
-        when={props.name}
+        when={props.name || props.animationData}
         fallback={typeof(props.element) === 'function' ? props.element() : props.element}
       >
-        <Suspense>
-          <LottieSticker
-            class="media-header__lottie"
-            size={size()}
-            restartOnClick={props.restartOnClick ?? true}
-            name={props.name!}
-            onReady={props.onReady}
-          />
-        </Suspense>
+        <LottieAnimation
+          class={classNames('media-header__lottie', styles.lottie)}
+          size={size()}
+          lottieLoader={lottieLoader}
+          restartOnClick={props.restartOnClick ?? true}
+          name={props.name}
+          animationData={props.animationData}
+          onPromise={(promise) => {
+            promise.then(props.onReady);
+            if(props.animationData) {
+              // a sticker that fails to load must not keep its tab from opening
+              promiseCollector.collect(promise.then((player) => lottieLoader.waitForFirstFrame(player)).catch(noop));
+            }
+          }}
+        />
       </Show>
     </div>
   );
@@ -158,6 +175,8 @@ MediaHeader.Sticker = function MediaHeaderSticker(props: MediaHeaderStickerProps
 export type MediaHeaderTitleProps = {
   id?: string,
   class?: string,
+  /** Semantic element for surfaces where this is the page or dialog heading. */
+  tag?: 'div' | 'h1' | 'h2',
   /** Font size in px: 24 is the hero scale (default), 20 the compact one narrow popups use. */
   size?: 20 | 24,
   children?: JSX.Element
@@ -165,8 +184,10 @@ export type MediaHeaderTitleProps = {
 
 MediaHeader.Title = function MediaHeaderTitle(props: MediaHeaderTitleProps): JSX.Element {
   return (
-    <div
+    <Dynamic
+      component={props.tag || 'div'}
       id={props.id}
+      data-popup-title
       class={classNames(
         'media-header__title',
         'text-center text-overflow-wrap',
@@ -176,7 +197,7 @@ MediaHeader.Title = function MediaHeaderTitle(props: MediaHeaderTitleProps): JSX
       )}
     >
       {props.children}
-    </div>
+    </Dynamic>
   );
 };
 
