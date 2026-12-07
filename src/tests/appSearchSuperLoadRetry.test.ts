@@ -1,6 +1,7 @@
 import {beforeAll, describe, expect, it, vi} from 'vitest';
 import AppSearchSuper from '@components/appSearchSuper';
 import {FOLDER_ID_ARCHIVE} from '@appManagers/constants';
+import appDialogsManager from '@lib/appDialogsManager';
 import I18n from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 
@@ -99,12 +100,19 @@ describe('AppSearchSuper archive search failures', () => {
       tabs: {inputMessagesFilterEmpty: document.createElement('div')},
       searchGroups: {contacts: group},
       middleware: {get: () => () => true},
-      managers: {dialogsStorage: {searchFolderDialogs}},
+      managers: {
+        dialogsStorage: {searchFolderDialogs},
+        appPeersManager: {
+          getPeer: vi.fn().mockResolvedValue({}),
+          getPeerUsername: vi.fn().mockResolvedValue('archive-user')
+        },
+        appUsersManager: {getUser: vi.fn().mockResolvedValue(undefined)}
+      },
       log: {error: vi.fn()}
     }) as AppSearchSuper;
 
     await (search as any).loadChats();
-    return {group, search};
+    return {group, search, searchFolderDialogs};
   };
 
   it('shows retry when an incomplete search has no cached matches', async() => {
@@ -119,5 +127,49 @@ describe('AppSearchSuper archive search failures', () => {
 
     expect(group.container.classList.contains('hide')).toBe(false);
     expect(group.list.querySelector('[role="alert"] button')?.textContent).toBe('Try again');
+  });
+
+  it('retries an incomplete archive search and renders matches when it completes', async() => {
+    const peerId = 101 as PeerId;
+    const searchFolderDialogs = vi.fn()
+    .mockResolvedValueOnce({peerIds: [], incomplete: true})
+    .mockResolvedValueOnce({peerIds: [peerId], incomplete: false});
+    const addDialogNew = vi.spyOn(appDialogsManager, 'addDialogNew').mockImplementation(((options: any) => {
+      const row = document.createElement('div');
+      row.className = 'chatlist-chat';
+      row.dataset.peerId = String(options.peerId);
+      options.container.append(row);
+      return {dom: {lastMessageSpan: document.createElement('span')}} as any;
+    }) as any);
+
+    try {
+      const {group} = await searchArchive(searchFolderDialogs);
+      const retryButton = group.list.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+
+      retryButton.click();
+
+      await vi.waitFor(() => {
+        expect(searchFolderDialogs).toHaveBeenCalledTimes(2);
+        expect(group.list.querySelector('[role="alert"]')).toBeNull();
+        expect(group.list.querySelector('.chatlist-chat')?.getAttribute('data-peer-id')).toBe('101');
+      });
+      expect(addDialogNew).toHaveBeenCalledWith(expect.objectContaining({peerId}));
+    } finally {
+      addDialogNew.mockRestore();
+    }
+  });
+
+  it('re-enables archive search retry after the retry request fails', async() => {
+    const searchFolderDialogs = vi.fn()
+    .mockResolvedValueOnce({peerIds: [], incomplete: true})
+    .mockRejectedValueOnce(new Error('retry failed'));
+    const {group} = await searchArchive(searchFolderDialogs);
+    const retryButton = group.list.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+
+    retryButton.click();
+
+    await vi.waitFor(() => expect(searchFolderDialogs).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(retryButton.disabled).toBe(false));
+    expect(group.list.querySelector('[role="alert"]')).not.toBeNull();
   });
 });
