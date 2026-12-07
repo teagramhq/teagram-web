@@ -39,7 +39,7 @@ export function pickLanguage<T extends boolean>(
   const popup = showPickUserPopup({
     peerType: ['custom'],
     renderResultsFunc: (iso2s) => {
-      const middleware = popup.selector.middlewareHelperLoader.get();
+      const middleware = popup.selector.getRowsMiddleware();
       iso2s.forEach((iso2) => {
         const [name, translated] = map.get(iso2 as any as string);
         const checkbox = multi ? popup.selector.checkbox(popup.selector.selected.has(iso2)) : undefined;
@@ -131,6 +131,7 @@ function TranslationPlateBody(props: {
   const listenerSetter = new ListenerSetter();
   const menu = ButtonMenuToggle({
     direction: 'bottom-left',
+    buttonOptions: {ariaLabel: 'MultiAccount.More'},
     buttons: [{
       icon: 'premium_translate',
       text: 'Chat.Translate.Menu.To',

@@ -39,8 +39,20 @@ export const PRIVATE_FONT_ASSETS = Object.freeze([
   'L0xdDF4xlVMF-BfR8bXMIjhOsXG-q2oeuFoqFrlnAIe2Imhk1T8rbociImtEm-Ulco8VkA.woff2',
   'L0xdDF4xlVMF-BfR8bXMIjhOsXG-q2oeuFoqFrlnAIe2Imhk1T8rbociImtEmOUlco8VkKjG.woff2',
   'L0xdDF4xlVMF-BfR8bXMIjhOsXG-q2oeuFoqFrlnAIe2Imhk1T8rbociImtEn-Ulco8VkKjG.woff2',
+  'Merriweather-Cyrillic.woff2',
+  'Merriweather-Italic-Cyrillic.woff2',
+  'Merriweather-Italic-Latin.woff2',
+  'Merriweather-Italic-LatinExt.woff2',
+  'Merriweather-Latin.woff2',
+  'Merriweather-LatinExt.woff2',
   'Numbers-Rounded.woff2',
   'PlaywriteBEVLG-Regular.ttf',
+  'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBh23Obv-KoE.woff2',
+  'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBh43Obv-KoEruM.woff2',
+  'R70kjywflP6FLr3gZx7K8UyEVQnyR1E7VN-f51xYuGCQepOvB0KLc2v0wKKB0Q4MSZxyqf2CgAchbBhy3Obv-KoEruM.woff2',
+  'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5Jyh01uHN-poF.woff2',
+  'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5KSh01uHN-g.woff2',
+  'R70mjywflP6FLr3gZx7K8UyuXDs9zVwDmXCb8lxYgmuii32UGoVldX6UgfjL4-3sMM_kB_qXSEX5LSh01uHN-poF.woff2',
   'Roboto-Medium.woff',
   'Roboto-Medium.woff2',
   'RubikBubbles-Regular.ttf',
@@ -54,7 +66,7 @@ export const PRIVATE_FONT_ASSETS = Object.freeze([
 const PRIVATE_FONT_ASSET_SET = new Set(PRIVATE_FONT_ASSETS);
 const PRIVATE_FONT_NAME_PATTERN = /^[A-Za-z0-9_-]+\.(?:woff2|woff|ttf)$/;
 const PRIVATE_FONT_SOURCE_DIRECTORY = 'public/assets/fonts';
-const PRIVATE_FONT_SVG_SHA256 = '22059cf81a0302ce3c7943e5e5325316ac7a8ac18099b515200efbb93938a505';
+const PRIVATE_FONT_SVG_SHA256 = '26ac39fa4b53ef6a6f7fbbf3f2617d63dfc338710f831f69e01dba89559b748f';
 export const PRIVATE_BACKGROUND_ASSETS = Object.freeze([
   Object.freeze({
     name: 'pattern.svg',
@@ -80,6 +92,7 @@ const PRIVATE_RUNTIME_IMAGE_ASSETS = new Set([
   'EmptyChats.svg',
   'accounts-limit-pin-shape.svg',
   'add-chats-to-folder-shape.svg',
+  'add-chats-to-folder-shape-rtl.svg',
   'amex.svg',
   'android-chrome-144x144.png',
   'android-chrome-192x192.png',
@@ -285,7 +298,7 @@ function privateArtifactFontsDirectory(directory) {
 }
 
 export function includePrivateArtifactFonts(rootDirectory, directory) {
-  if(PRIVATE_FONT_ASSETS.length !== 31 || PRIVATE_FONT_ASSET_SET.size !== PRIVATE_FONT_ASSETS.length) {
+  if(PRIVATE_FONT_ASSETS.length !== 43 || PRIVATE_FONT_ASSET_SET.size !== PRIVATE_FONT_ASSETS.length) {
     invalidArtifact('font allowlist is invalid');
   }
   for(const name of PRIVATE_FONT_ASSETS) {

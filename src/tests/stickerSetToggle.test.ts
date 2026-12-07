@@ -3,7 +3,7 @@ import {AppStickersManager} from '@appManagers/appStickersManager';
 import {getStickerSetInputByShortName} from '@appManagers/utils/stickers/getStickerSetInput';
 
 const makeManager = () => {
-  const set: any = {_: 'stickerSet', id: '77', access_hash: '5', short_name: 'twemoji_custom_emojis', count: 1};
+  const set: any = {_: 'stickerSet', id: '77', access_hash: '5', short_name: 'twemoji_custom_emojis', count: 1, pFlags: {}};
   const cache: Record<string, any> = {};
   const manager: any = Object.create(AppStickersManager.prototype);
   // The sticker popup loads a pack by short name, so only that key is cached.

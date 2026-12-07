@@ -1008,7 +1008,9 @@ async function waitForChatList(page: Page): Promise<FirstVisibleChatListBoundary
   const firstVisible = await waitForFirstVisibleChatList(page);
   const timeout = 120_000;
   await expect(page.locator('.chat-page-snapshot')).toHaveCount(0, {timeout});
-  await expect(page.locator('#page-chats #folders-container .chatlist-chat').first()).toBeVisible({timeout});
+  await expect(page.locator(
+    '#page-chats #folders-container .chatlist-chat:visible, #page-chats #chatlist-container .chatlist-chat:visible'
+  ).first()).toBeVisible({timeout});
   return firstVisible;
 }
 
@@ -1330,7 +1332,7 @@ async function jumpToFixtureDate(
     return true;
   }, {month: expectedMonth, day: targetDate.getDate()});
   expect(selected).toBe(true);
-  await page.getByRole('button', {name: 'Jump to Date'}).click();
+  await page.locator('.popup-date-picker').getByRole('button', {name: 'Jump to Date'}).click();
   await page.waitForFunction((oldMids) => {
     const old = new Set(oldMids);
     return [...document.querySelectorAll<HTMLElement>('.bubbles .bubble[data-mid]')].some((bubble) => !old.has(Number(bubble.dataset.mid)));
@@ -1360,7 +1362,8 @@ async function openContacts(page: Page, requests: {value: number}, variant: Vari
     await expect(toolsButton).toHaveClass(/menu-open/, {timeout: 10_000});
     const toolsMenu = page.locator('.btn-menu.active');
     await expect(toolsMenu).toBeVisible({timeout: 10_000});
-    await toolsMenu.getByText('Contacts', {exact: true}).click();
+    const contactsText = toolsMenu.getByText('Contacts', {exact: true});
+    await contactsText.locator('xpath=..').click();
     try {
       await expect(page.locator('#contacts-container')).toBeVisible({timeout: 10_000});
       await expect(page.locator('#contacts-container .chatlist-chat').first()).toBeVisible({timeout: 60_000});
@@ -1928,10 +1931,9 @@ test.beforeAll(async({browser}) => {
       ['base', baseOrigin!],
       ['head', headOrigin!]
     ] : [['head', headOrigin!]];
-    const [[firstVariant, firstOrigin]] = variants;
-    const signedIn = await prepareVariant(browser, firstVariant, firstOrigin);
+    // Keep each build's browser storage in the format and cache state it created itself.
     for(const [variant, origin] of variants) {
-      preparedVariants[scale][variant] = withOrigin(signedIn, variant, origin);
+      preparedVariants[scale][variant] = await prepareVariant(browser, variant, origin);
     }
   }
 

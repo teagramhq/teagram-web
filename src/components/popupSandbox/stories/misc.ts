@@ -6,8 +6,11 @@
 
 import noop from '@helpers/noop';
 import {processInitialStickerSetShareLink} from '@helpers/stickerSetLink';
-import {defineStories} from '../registry';
+import browserStyles from '@components/browser.module.scss';
+import {defineStories, PopupStory} from '../registry';
+
 import {
+  EMBEDDED_PAGE_URL,
   channelChat,
   checkedGiftCode,
   myBoosts,
@@ -23,24 +26,28 @@ import {
 const stickerSetConfig = {me_url_prefix: 'https://teagram.test/'};
 const getLocalStickerSetConfig = () => ({me_url_prefix: `${window.location.origin}/`});
 
-const getStickerSetPreviewManagers = (getConfig: () => unknown = () => stickerSetConfig) => ({
+const getStickerSetPreviewManagers = (
+  getConfig: () => unknown = () => stickerSetConfig,
+  state: 'new' | 'added' | 'archived' = 'new'
+) => ({
   apiManager: {getConfig},
   appStickersManager: {
     getStickerSet: () => ({
       set: {
         _: 'stickerSet',
-        pFlags: {},
+        pFlags: state === 'archived' ? {archived: true} : {},
         id: '8001',
         access_hash: '8001',
         title: 'Sandbox Stickers',
         short_name: 'sandbox_stickers',
         count: 1,
-        hash: 0
+        hash: 0,
+        installed_date: state === 'new' ? undefined : 1700000000
       },
       documents: [stickerDocument],
       packs: [] as any[]
-      }),
-      toggleStickerSets: () => true
+    }),
+    toggleStickerSets: () => true
   }
 });
 
@@ -81,6 +88,23 @@ const getStickerPackImportFixtureManagers = (options: {
   }
   });
 };
+defineStories('Live streams', [false, true].map((active) => ({
+  id: `rtmp/${active ? 'active' : 'start'}`,
+  fixtureOnly: true,
+  title: active ? 'Live stream settings' : 'Start a live stream',
+  managers: {
+    appGroupCallsManager: {
+      fetchRtmpUrl: (_peerId: PeerId, revoke: boolean) => ({
+        url: 'rtmp://localhost/sandbox',
+        key: revoke ? 'sandbox-revoked-key' : 'sandbox-stream-key'
+      })
+    }
+  },
+  open: async(ctx) => {
+    const {showRtmpStartStreamPopup} = await import('@components/rtmp/adminPopup');
+    showRtmpStartStreamPopup({peerId: ctx.peer('channel'), active, onEndStream: noop});
+  }
+})));
 
 defineStories('Composer & bots', [
   {
@@ -104,27 +128,41 @@ defineStories('Composer & bots', [
   },
   {
     id: 'newMedia',
+    fixtureOnly: true,
     title: 'Attach media',
     open: async(ctx) => {
       const {default: showNewMediaPopup} = await import('@components/popups/newMedia');
-      // A 1×1 PNG is enough to drive the whole attach flow without shipping a binary fixture.
-      const bytes = Uint8Array.from(atob(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
-      ), (c) => c.charCodeAt(0));
-      const file = new File([bytes], 'sandbox.png', {type: 'image/png'});
+      // a real photo: a real preview size also exercises the edit/spoiler/delete controls
+      const {CHAT_INPUT_EDITOR_TEST_MEDIA_URL} = await import('@components/chat/inputEditor/testData');
+      const response = await fetch(CHAT_INPUT_EDITOR_TEST_MEDIA_URL);
+      if(!response.ok) throw new Error('Sandbox media fixture could not be loaded');
+      const file = new File([await response.blob()], 'sandbox-photo.jpg', {type: 'image/jpeg'});
       showNewMediaPopup(ctx.chat(), [file], 'media');
     }
   },
   {
-    id: 'stickers',
+    id: 'newMedia/video',
     fixtureOnly: true,
-    title: 'Sticker set preview',
-    managers: getStickerSetPreviewManagers(),
+    title: 'Attach video',
     open: async(ctx) => {
+      const {default: showNewMediaPopup} = await import('@components/popups/newMedia');
+      const {default: url} = await import('@/tests/fixtures/ephemeralBot/media/video.mp4?url');
+      const blob = await (await fetch(url)).blob();
+      const file = new File([blob], 'sandbox-video.mp4', {type: 'video/mp4'});
+      showNewMediaPopup(ctx.chat(), [file], 'media');
+    }
+  },
+  // the ⋮ menu offers Archive for an added set; an archived one is offered to be added back
+  ...(['new', 'added', 'archived'] as const).map((state): Omit<PopupStory, 'group'> => ({
+    id: state === 'new' ? 'stickers' : `stickers/${state}`,
+    fixtureOnly: true,
+    title: {new: 'Sticker set preview', added: 'Added sticker set', archived: 'Archived sticker set'}[state],
+    managers: getStickerSetPreviewManagers(undefined, state),
+    open: async() => {
       const {default: showStickersPopup} = await import('@components/popups/stickers');
       showStickersPopup({_: 'inputStickerSetShortName', short_name: 'sandbox_stickers'});
     }
-  },
+  })),
   {
     id: 'stickersWithoutShareLinks',
     fixtureOnly: true,
@@ -242,6 +280,84 @@ defineStories('Composer & bots', [
     }
   },
   {
+    // layer 229 in a page: rows of buttons, buttons inside the text, a folded quote, a compact
+    // table. Read outside a message, only links, copying and profiles act; a callback is inert.
+    id: 'instantView/layer229',
+    title: 'Instant View — buttons and folded quotes',
+    // a page opens in the in-app browser, not in a popup; the page itself is made up
+    surface: `.${browserStyles.Browser}`,
+    fixtureOnly: true,
+    open: async() => {
+      const [{openInstantViewInAppBrowser, closeInAppBrowser}, {default: HotReloadGuard}] = await Promise.all([
+        import('@components/browser'),
+        import('@lib/solidjs/hotReloadGuardProvider')
+      ]);
+      const text = (value: string) => ({_: 'textPlain' as const, text: value});
+      const cell = (value: string) => ({_: 'pageTableCell' as const, pFlags: {}, text: text(value)});
+      openInstantViewInAppBrowser({
+        cachedPage: {
+          _: 'page',
+          pFlags: {},
+          url: 'https://telegram.org/sandbox',
+          photos: [],
+          documents: [],
+          views: 0,
+          blocks: [
+            {_: 'pageBlockTitle', text: text('Buttons in a page')},
+            {_: 'pageBlockParagraph', text: {_: 'textConcat', texts: [
+              text('Read '),
+              {_: 'textButton', text: text('the docs'), type: {_: 'inlineButtonTypeUrl', url: 'https://core.telegram.org'}},
+              text(' or '),
+              {
+                _: 'textButton',
+                text: text('copy the code'),
+                type: {_: 'inlineButtonTypeCopy', copy_text: 'TELEGRAM'},
+                style: {_: 'richButtonStyle', pFlags: {link: true}}
+              },
+              text(' — both work anywhere.')
+            ]}},
+            {_: 'pageBlockButtonRow', pFlags: {}, buttons: [
+              {
+                _: 'pageButton',
+                text: text('Open site'),
+                type: {_: 'inlineButtonTypeUrl', url: 'https://telegram.org'},
+                style: {_: 'richButtonStyle', pFlags: {bg_primary: true}}
+              },
+              {_: 'pageButton', text: text('Copy'), type: {_: 'inlineButtonTypeCopy', copy_text: 'TELEGRAM'}},
+              {_: 'pageButton', text: text('Vote'), type: {_: 'inlineButtonTypeCallback', pFlags: {}, data: new Uint8Array([1])}}
+            ]},
+            {_: 'pageBlockButtonRow', pFlags: {align_right: true}, buttons: [
+              {
+                _: 'pageButton',
+                text: text('Accept'),
+                type: {_: 'inlineButtonTypeDisabled'},
+                style: {_: 'richButtonStyle', pFlags: {bg_success: true}}
+              },
+              {
+                _: 'pageButton',
+                text: text('Decline'),
+                type: {_: 'inlineButtonTypeCopy', copy_text: 'no'},
+                style: {_: 'richButtonStyle', pFlags: {bg_danger: true}}
+              }
+            ]},
+            {
+              _: 'pageBlockBlockquote',
+              pFlags: {collapsed: true},
+              text: text('A folded quote keeps a few lines in sight.\nThe rest waits for a click.\nLine three.\nLine four.\nLine five.'),
+              caption: text('Author')
+            },
+            {_: 'pageBlockTable', pFlags: {bordered: true, compact: true}, title: text('Compact table'), rows: [
+              {_: 'pageTableRow', cells: [cell('One'), cell('Two')]},
+              {_: 'pageTableRow', cells: [cell('Three'), cell('Four')]}
+            ]}
+          ]
+        },
+        HotReloadGuardProvider: HotReloadGuard
+      });
+      return closeInAppBrowser;
+    }
+  },
+  {
     id: 'aiEditor',
     title: 'AI editor',
     open: async(ctx) => {
@@ -258,9 +374,7 @@ defineStories('Composer & bots', [
     }
   },
   {
-    // Both of these host an <iframe>. Pointed at the dev server's own root so the sandbox stays
-    // off the network — the popup chrome (header, menu, close confirmation) is what a story here
-    // is for, not the bot's page.
+    // A local document tests the iframe chrome without booting another Telegram client.
     id: 'webApp/miniApp',
     fixtureOnly: true,
     title: 'Mini app',
@@ -278,7 +392,7 @@ defineStories('Composer & bots', [
     open: async(ctx) => {
       const {default: showWebAppPopup} = await import('@components/popups/webApp');
       showWebAppPopup({
-        webViewResultUrl: {_: 'webViewResultUrl', pFlags: {}, query_id: '1', url: location.origin + '/'},
+        webViewResultUrl: {_: 'webViewResultUrl', pFlags: {}, query_id: '1', url: EMBEDDED_PAGE_URL},
         webViewOptions: {botId: ctx.peer('bot').toUserId(), peerId: ctx.peer('private')}
       });
     }
@@ -289,7 +403,7 @@ defineStories('Composer & bots', [
     title: 'Payment verification (3-D Secure)',
     open: async(ctx) => {
       const {default: showPaymentVerificationPopup} = await import('@components/popups/paymentVerification');
-      showPaymentVerificationPopup({url: location.origin + '/'});
+      showPaymentVerificationPopup({url: EMBEDDED_PAGE_URL});
     }
   },
   {
@@ -436,6 +550,24 @@ defineStories('Stars & payments (more)', [
     }
   },
   {
+    // Saved shipping information on the account: the rows come filled, and validating them — which
+    // is what hands them to the bot — waits for the user to press Pay.
+    id: 'payment/invoiceSavedInfo',
+    fixtureOnly: true,
+    title: 'Invoice checkout with saved information',
+    open: async(ctx) => {
+      const [{createPaymentPopup}, {paymentForm, savedPaymentInfo}] = await Promise.all([
+        import('@components/popups/payment'),
+        import('../fixtures')
+      ]);
+
+      await createPaymentPopup({
+        paymentForm: {...paymentForm, saved_info: savedPaymentInfo},
+        inputInvoice: {_: 'inputInvoiceMessage', peer: {_: 'inputPeerSelf'}, msg_id: ctx.mid('private')}
+      });
+    }
+  },
+  {
     id: 'payment/starsPay',
     fixtureOnly: true,
     title: 'Pay with Stars',
@@ -470,3 +602,29 @@ defineStories('Stars & payments (more)', [
     }
   }
 ]);
+
+// fixture-only: the purchase is made up, and there is no telling which username or number of a
+// live session's peers was bought on Fragment
+defineStories('Profile', (['username', 'phone'] as const).map((type) => ({
+  id: `collectibleInfo/${type}`,
+  fixtureOnly: true,
+  title: type === 'username' ? 'Collectible username' : 'Collectible phone number',
+  managers: {
+    appProfileManager: {
+      getCollectibleInfo: () => ({
+        _: 'fragment.collectibleInfo',
+        purchase_date: 1667260800,
+        currency: 'USD',
+        amount: 1290000,
+        crypto_currency: 'TON',
+        crypto_amount: '5000000000000',
+        url: 'https://fragment.com'
+      })
+    }
+  },
+  open: async(ctx) => {
+    const {default: showCollectibleInfoPopup} = await import('@components/popups/collectibleInfo');
+    const peerId = ctx.peer('private');
+    showCollectibleInfoPopup(type === 'username' ? {peerId, username: 'sandbox'} : {peerId, phone: '88800809944'});
+  }
+})));
