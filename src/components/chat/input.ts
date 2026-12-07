@@ -4095,7 +4095,8 @@ export default class ChatInput {
           return;
         }
         this.insertAtCaret(insertText, insertEntity, isHelper, replaceText);
-      }).catch(() => {
+      }).catch((error) => {
+        console.error('Failed to insert into the rich message composer', error);
         if(middleware() && this.chat.peerId === peerId && this.chat.threadId === threadId &&
           this.messageInput === messageInput && this.inputValueGeneration === generation) {
           toastNew({langPackKey: 'Error.AnError'});
@@ -5904,7 +5905,8 @@ export default class ChatInput {
           return;
         }
         this.setInputValue(value, clear, focus, draftMessage, richMessage);
-      }).catch(() => {
+      }).catch((error) => {
+        console.error('Failed to restore rich message in the composer', error);
         if(middleware() && generation === this.inputValueGeneration && contentIsCurrent(this.messageInputEditor)) {
           toastNew({langPackKey: 'Error.AnError'});
         }

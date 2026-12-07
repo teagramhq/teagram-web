@@ -254,6 +254,66 @@ test('reports when a queued insert load resolves without an editor', async() => 
   expect(host.insertAtCaret).not.toHaveBeenCalled();
 });
 
+test('logs and reports a queued insert error after the editor loads', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const error = new Error('INSERT_FAILED');
+  const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const host: any = {
+    canSendPlain: () => true,
+    chat: {peerId: 42, threadId: 1},
+    ensureRichMessageInput: vi.fn(() => pending),
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined,
+    insertAtCaret: vi.fn(() => {throw error;})
+  };
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
+
+  ChatInput.prototype.insertAtCaret.call(host, '🙂');
+  host.richMessageInput = {editor: {}, richReady: Promise.resolve()};
+  pending.resolve();
+
+  await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Failed to insert into the rich message composer', error));
+  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  expect(host.insertAtCaret).toHaveBeenCalledWith('🙂', undefined, true, undefined);
+  logError.mockRestore();
+});
+
+test('logs and reports a rich-message restore error after the editor loads', async() => {
+  const pending = deferredPromise<void>();
+  const messageInput = document.createElement('div');
+  const error = new Error('RESTORE_FAILED');
+  const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const editor = {
+    getRichValue: () => ({value: '', entities: [] as MessageEntity[]}),
+    setRichMessage: vi.fn(() => {throw error;})
+  };
+  const host: any = {
+    appliedInputDraft: undefined,
+    getMiddleware: () => () => true,
+    inputField: {input: messageInput},
+    inputValueGeneration: 0,
+    messageInput,
+    richMessageInput: undefined,
+    ensureRichMessageInput: vi.fn(() => pending)
+  };
+  Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
+  host.setInputValue = (...args: Parameters<ChatInput['setInputValue']>) =>
+    ChatInput.prototype.setInputValue.apply(host, args);
+
+  ChatInput.prototype.setInputValue.call(host, '', true, false, undefined, completeRichMessage);
+  host.richMessageInput = {editor, richReady: Promise.resolve()};
+  pending.resolve();
+
+  await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Failed to restore rich message in the composer', error));
+  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  expect(editor.setRichMessage).toHaveBeenCalledWith(completeRichMessage);
+  logError.mockRestore();
+});
+
 test.each([false, true])('reports only a current fetch error (stale=%s)', async(stale) => {
   const pending = deferredPromise<RichMessage>();
   const {host, edit, cancel} = setup(true);
