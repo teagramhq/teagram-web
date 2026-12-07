@@ -233,7 +233,6 @@ test('inserts into text typed while the composer loads', async() => {
 
 test('reports when a queued insert load resolves without an editor', async() => {
   const messageInput = document.createElement('div');
-  const replaceSelection = vi.fn();
   const ensureRichMessageInput = vi.fn().mockResolvedValue(undefined);
   const host: any = {
     canSendPlain: () => true,
@@ -243,7 +242,8 @@ test('reports when a queued insert load resolves without an editor', async() => 
     inputField: {input: messageInput},
     inputValueGeneration: 0,
     messageInput,
-    richMessageInput: undefined
+    richMessageInput: undefined,
+    insertAtCaret: vi.fn()
   };
   Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});
 
@@ -251,7 +251,7 @@ test('reports when a queued insert load resolves without an editor', async() => 
   await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
   expect(ensureRichMessageInput).toHaveBeenCalledOnce();
   expect(host.richMessageInput).toBeUndefined();
-  expect(replaceSelection).not.toHaveBeenCalled();
+  expect(host.insertAtCaret).not.toHaveBeenCalled();
 });
 
 test.each([false, true])('reports only a current fetch error (stale=%s)', async(stale) => {
