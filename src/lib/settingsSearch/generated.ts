@@ -525,6 +525,7 @@ const generated: GeneratedSettingsSearchData = {
     {path: 'privacy', sectionId: 'AppPrivacyAndSecurityTab'},
     {path: 'privacy/2sv', sectionId: 'AppTwoStepVerificationTab'},
     {path: 'privacy/2sv/change', sectionId: 'AppTwoStepVerificationTab', highlight: 'TwoStepAuth.ChangePassword'},
+    {path: 'privacy/2sv/change-email', sectionId: 'AppTwoStepVerificationTab'},
     {path: 'privacy/2sv/disable', sectionId: 'AppTwoStepVerificationTab', highlight: 'TurnPasswordOffQuestionTitle'},
     {path: 'privacy/active-websites', sectionId: 'AppActiveWebSessionsTab'},
     {path: 'privacy/active-websites/disconnect-all', sectionId: 'AppActiveWebSessionsTab', highlight: 'TerminateAllWebSessions'},
