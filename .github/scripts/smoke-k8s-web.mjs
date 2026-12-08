@@ -10,8 +10,8 @@ async function fetchRoute(base, path) {
   return {status: response.status, headers: response.headers, body: await response.text()};
 }
 
+// The service proxy prepends its own directives to Cache-Control, so it is checked as a list that contains no-store.
 const turnstileHeaderContract = {
-  'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'DENY',
   'referrer-policy': 'no-referrer',
@@ -24,6 +24,8 @@ function missingTurnstileHeaders(headers) {
   for(const [name, value] of Object.entries(turnstileHeaderContract)) {
     if(headers.get(name) !== value) missing.push(name + ' is ' + JSON.stringify(headers.get(name)) + ', want ' + value);
   }
+  const cacheControl = (headers.get('cache-control') || '').split(',').map((directive) => directive.trim());
+  if(!cacheControl.includes('no-store')) missing.push('cache-control is ' + JSON.stringify(headers.get('cache-control')) + ', want no-store among its directives');
   const csp = headers.get('content-security-policy') || '';
   if(!csp.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks frame-ancestors 'none'");
   return missing;

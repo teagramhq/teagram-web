@@ -371,6 +371,26 @@ test('rejects a Turnstile route whose bytes differ from turnstile.html', async (
   });
 });
 
+test('accepts a Turnstile Cache-Control that the service proxy prefixes to no-store', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /routes verified/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'cache-control': 'no-cache, private, no-store'}});
+  });
+});
+
+test('rejects a Turnstile Cache-Control without no-store', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /cache-control is "max-age=60", want no-store/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'cache-control': 'max-age=60'}});
+  });
+});
+
 test('rejects a Turnstile route without the baseline Cache-Control header', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     await withOrigin(root, async (url) => {
