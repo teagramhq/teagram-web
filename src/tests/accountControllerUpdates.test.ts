@@ -15,6 +15,12 @@ const storage = vi.hoisted(() => {
       await tick();
       Object.assign(values, structuredClone(obj));
     }),
+    // * writes land at once in this mock
+    flush: vi.fn(async() => {}),
+    getFresh: vi.fn(async(key: string) => {
+      await tick();
+      return values[key] && structuredClone(values[key]);
+    }),
     delete: vi.fn(async(key: string) => {
       await tick();
       delete values[key];

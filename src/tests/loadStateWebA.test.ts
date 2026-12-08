@@ -6,6 +6,9 @@ const storage = vi.hoisted(() => {
   return {
     values,
     get: vi.fn(async(key: string) => clone(values[key])),
+    // * writes land at once in this mock
+    flush: vi.fn(async() => {}),
+    getFresh: vi.fn(async(key: string) => clone(values[key])),
     set: vi.fn(async(obj: Record<string, any>) => {
       for(const key in obj) {
         values[key] = clone(obj[key]);
