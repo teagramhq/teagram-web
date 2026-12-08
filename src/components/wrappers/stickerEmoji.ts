@@ -14,7 +14,7 @@ export default async function wrapStickerEmoji(options: Modify<Parameters<typeof
   const doc = await managers.appStickersManager.getAnimatedEmojiSticker(emoji);
   if(!doc) {
     div.classList.add('media-sticker-wrapper');
-    throw new Error('no sticker');
+    return;
   }
 
   return wrapSticker({

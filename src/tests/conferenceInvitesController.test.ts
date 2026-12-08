@@ -69,7 +69,7 @@ import type {Message} from '@layer';
 import rootScope from '@lib/rootScope';
 import CALL_STATE from '@lib/calls/callState';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
-import conferenceInvitesController from '@lib/calls/conferenceInvitesController';
+import conferenceInvitesController from '@lib/calls/conferenceInvitesControllerImpl';
 import type ConferenceInviteInstance from '@lib/calls/conferenceInviteInstance';
 
 const MY_ID = 100;

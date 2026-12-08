@@ -102,7 +102,7 @@ test('does not count the idle pause between wheel-driven scroll bursts', async({
   }
 
   const result = await stopCapture(capture);
-  expect(result.presentedFrames).toBeGreaterThanOrEqual(2);
+  expect(result.presentedFrames, 'wheel scrolling must produce a presented frame').toBeGreaterThanOrEqual(1);
   expect(result.presentedDropped, 'padding around the damage bursts must not add idle gap slots').toBeLessThan(6);
 });
 

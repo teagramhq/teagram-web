@@ -5,6 +5,7 @@ import type {Message, Page, RichMessage} from '@layer';
 
 const richMessageMocks = vi.hoisted(() => ({
   getRichMessage: vi.fn(),
+  readPage: undefined as (() => Page.page) | undefined,
   openInstantView: vi.fn()
 }));
 
@@ -13,9 +14,10 @@ vi.mock('@components/browser', () => ({
 }));
 
 vi.mock('@components/instantView', () => ({
-  InstantViewBlocks: (props: {afterBlocks?: JSX.Element}) => (
-    <div data-instant-view-blocks="">{props.afterBlocks}</div>
-  ),
+  InstantViewBlocks: (props: {afterBlocks?: JSX.Element, page: Page.page | (() => Page.page)}) => {
+    richMessageMocks.readPage = () => typeof props.page === 'function' ? props.page() : props.page;
+    return <div data-instant-view-blocks="">{props.afterBlocks}</div>;
+  },
   hasInstantViewDisabledNavigation(options?: {noLinks?: boolean, noNavigation?: boolean}) {
     return !!(options?.noNavigation || options?.noLinks);
   },
@@ -46,6 +48,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({
 }));
 
 vi.mock('@lib/richMessage', () => ({
+  isRichMessageFullWidth: (blocks: Page.page['blocks']) => blocks.some((block) => block._ === 'pageBlockTable'),
   isRichMessagePart: (richMessage: RichMessage) => !!richMessage.pFlags.part,
   richMessageToPage: (richMessage: RichMessage): Page.page => ({
     _: 'page',
@@ -89,11 +92,11 @@ function message(): Message.message {
   };
 }
 
-function richMessage(part = true): RichMessage {
+function richMessage(part = true, text = 'answer'): RichMessage {
   return {
     _: 'richMessage',
     pFlags: part ? {part: true} : {},
-    blocks: [{_: 'pageBlockParagraph', text: {_: 'textPlain', text: 'answer'}}],
+    blocks: [{_: 'pageBlockParagraph', text: {_: 'textPlain', text}}],
     photos: [],
     documents: []
   };
@@ -108,6 +111,42 @@ function page(rich = richMessage()): Page.page {
     photos: rich.photos,
     documents: rich.documents,
     views: 0
+  };
+}
+
+class FakeIntersectionObserver {
+  public static instances: FakeIntersectionObserver[] = [];
+  public disconnected = false;
+
+  constructor(private callback: IntersectionObserverCallback) {
+    FakeIntersectionObserver.instances.push(this);
+  }
+
+  public observe() {}
+  public unobserve() {}
+  public takeRecords(): IntersectionObserverEntry[] {return [];}
+  public disconnect() {this.disconnected = true;}
+
+  public enter() {
+    this.callback(
+      [{isIntersecting: true} as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver
+    );
+  }
+}
+
+type IntersectionObserverGlobal = typeof globalThis & {
+  IntersectionObserver?: typeof IntersectionObserver
+};
+
+function withFakeIntersectionObserver() {
+  const target = globalThis as IntersectionObserverGlobal;
+  const previous = target.IntersectionObserver;
+  FakeIntersectionObserver.instances = [];
+  target.IntersectionObserver = FakeIntersectionObserver as unknown as typeof IntersectionObserver;
+  return () => {
+    if(previous) target.IntersectionObserver = previous;
+    else delete target.IntersectionObserver;
   };
 }
 
@@ -160,6 +199,7 @@ describe('RichMessageBubble Read More lifecycle', () => {
     await Promise.resolve();
 
     expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(richMessageMocks.readPage()?.pFlags.part).toBeUndefined());
     expect(richMessageMocks.openInstantView).toHaveBeenCalledTimes(1);
 
     dispose();
@@ -194,8 +234,9 @@ describe('RichMessageBubble Read More lifecycle', () => {
   });
 
   test('drops the cached full page when the source revision advances', async() => {
-    const first = richMessage(false);
-    const second = richMessage(false);
+    const restoreIntersectionObserver = withFakeIntersectionObserver();
+    const first = richMessage(false, 'first source');
+    const second = richMessage(false, 'second source');
     richMessageMocks.getRichMessage
     .mockResolvedValueOnce(first)
     .mockResolvedValueOnce(second);
@@ -213,29 +254,24 @@ describe('RichMessageBubble Read More lifecycle', () => {
       />
     ), host);
 
-    const button = host.querySelector('button');
-    button.click();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
+    try {
+      expect(richMessageMocks.getRichMessage).not.toHaveBeenCalled();
+      FakeIntersectionObserver.instances[0].enter();
+      await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(first.blocks));
+      expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('button')).toBeNull();
+      expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
 
-    // A second click on the same revision must reuse the resolved page.
-    button.click();
-    await Promise.resolve();
-    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
-    expect(richMessageMocks.openInstantView).toHaveBeenCalledTimes(2);
-
-    // A newer revision invalidates it: the cached page describes older content.
-    setSourceRevision(2);
-    await Promise.resolve();
-    button.click();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
-    expect(richMessageMocks.openInstantView).toHaveBeenCalledTimes(3);
-
-    dispose();
-    host.remove();
+      // A newer revision must hydrate again; the cached page contains the old source.
+      setSourceRevision(2);
+      await vi.waitFor(() => expect(richMessageMocks.readPage()?.blocks).toBe(second.blocks));
+      expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(2);
+      expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      host.remove();
+      restoreIntersectionObserver();
+    }
   });
 
   test('does not publish async page or queued layout work after disposal', async() => {
@@ -263,6 +299,65 @@ describe('RichMessageBubble Read More lifecycle', () => {
 
     expect(richMessageMocks.openInstantView).not.toHaveBeenCalled();
     expect(onTextLayout).not.toHaveBeenCalled();
+    host.remove();
+  });
+
+  test('hydrates a part only once the bubble approaches the screen', async() => {
+    const restoreIntersectionObserver = withFakeIntersectionObserver();
+    richMessageMocks.getRichMessage.mockResolvedValueOnce(richMessage(false));
+    const host = document.createElement('div');
+    document.body.append(host);
+    const value = richMessage();
+    const dispose = render(() => (
+      <RichMessageBubble
+        message={message()}
+        richMessage={value}
+        page={page(value)}
+        phase="final"
+      />
+    ), host);
+
+    // Off screen: a channel of long posts must not pay a request per post.
+    expect(richMessageMocks.getRichMessage).not.toHaveBeenCalled();
+    expect(host.querySelector('button')).not.toBeNull();
+
+    const [observer] = FakeIntersectionObserver.instances;
+    observer.enter();
+    await vi.waitFor(() => expect(richMessageMocks.readPage()?.pFlags.part).toBeUndefined());
+    expect(richMessageMocks.getRichMessage).toHaveBeenCalledTimes(1);
+    expect(observer.disconnected).toBe(true);
+    expect(host.querySelector('button')).toBeNull();
+
+    dispose();
+    host.remove();
+    restoreIntersectionObserver();
+  });
+});
+
+describe('RichMessageBubble width', () => {
+  test('is as wide as a message gets while the page has a block that takes the whole width', async() => {
+    const value = richMessage(false);
+    const [current, setCurrent] = createSignal(page(value));
+    const host = document.createElement('div');
+    document.body.append(host);
+    const dispose = render(() => (
+      <RichMessageBubble message={message()} richMessage={value} page={current} phase="final" />
+    ), host);
+    const wrapper = host.firstElementChild as HTMLElement;
+    const isFull = () => [...wrapper.classList].some((name) => /RichMessageWrapperFull/.test(name));
+
+    expect(isFull()).toBe(false);
+
+    // a bot edits the message in place: a board comes in, and the width follows it
+    setCurrent({...page(value), blocks: [...value.blocks, {_: 'pageBlockTable', pFlags: {}, title: {_: 'textEmpty'}, rows: []}]});
+    await Promise.resolve();
+    expect(isFull()).toBe(true);
+
+    setCurrent(page(value));
+    await Promise.resolve();
+    expect(isFull()).toBe(false);
+
+    dispose();
     host.remove();
   });
 });

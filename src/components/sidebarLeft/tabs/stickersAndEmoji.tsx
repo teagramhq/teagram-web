@@ -26,6 +26,7 @@ import {mountSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import showStickerPackImportPopup from '@components/popups/stickerPackImport';
 import {useAppConfig} from '@stores/appState';
 import {isStickerPackImportEnabled} from '@helpers/stickerPackCommon';
+import {unwrapSolidElement} from '@helpers/solid/wrapSolidComponent';
 
 const StickersAndEmoji: Component = () => {
   const [tab] = useSuperTab();
@@ -59,7 +60,7 @@ const StickersAndEmoji: Component = () => {
         setAppSettings('stickers', 'suggest', value);
       };
 
-      const section = (
+      const section = unwrapSolidElement(
         <Section caption="LoopAnimatedStickersInfo">
           <Row
             havePadding
@@ -116,7 +117,7 @@ const StickersAndEmoji: Component = () => {
       tab.scrollable.append(section);
     }
 
-    tab.scrollable.append((
+    tab.scrollable.append(unwrapSolidElement(
       <Section name="Emoji">
         <Row>
           <Row.Icon icon="lamp_filled" />
@@ -141,7 +142,7 @@ const StickersAndEmoji: Component = () => {
       </Section>
     ) as HTMLElement);
 
-    tab.scrollable.append((
+    tab.scrollable.append(unwrapSolidElement(
       <Section name="DynamicPackOrder" caption="DynamicPackOrderInfo">
         <Row>
           <Row.Icon icon="replace_squares" />
@@ -159,7 +160,7 @@ const StickersAndEmoji: Component = () => {
     {
       let sectionElement!: HTMLElement;
       let sectionContent!: HTMLElement;
-      const section = (
+      const section = unwrapSolidElement(
         <Section
           name="Telegram.InstalledStickerPacksController"
           caption="StickersBotInfo"

@@ -29,6 +29,7 @@ import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChalle
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
 import {continueLogin} from '@/pages/continueLogin';
 import styles from '@/pages/authFlow.module.scss';
+import {preloadTrackingMonkey} from '@components/monkeys/tracking';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -130,6 +131,8 @@ export default function SignInCard(_props: {spec: Spec}) {
   syncServerSelectionFields();
   if(unsubscribeServerSelection) onCleanup(unsubscribeServerSelection);
 
+  telEl.setAttribute('role', 'textbox');
+  telEl.setAttribute('aria-multiline', 'false');
   telEl.addEventListener('keypress', (e) => {
     if(!serverSelectionPending() && hasValidInput() && !submitting() && e.key === 'Enter') {
       return onSubmit();
@@ -152,6 +155,9 @@ export default function SignInCard(_props: {spec: Spec}) {
     );
 
     const phone_number = telInputField.value;
+    // * the code card's sticker is fetched alongside the code itself, not when that card mounts: by
+    // * then the card is already open, and the monkey turns up in it a moment later
+    preloadTrackingMonkey().catch(() => {});
     invokeTurnstileProtected(
       (method, params) => managers.apiManager.invokeApi(method as any, params as any),
       'auth.sendCode',
@@ -280,7 +286,7 @@ export default function SignInCard(_props: {spec: Spec}) {
               <img class={styles.logo} src="/assets/img/logo.svg" alt="" aria-hidden="true"/>
             }
           />
-          <MediaHeader.Title>{i18n('Login.Title')}</MediaHeader.Title>
+          <MediaHeader.Title tag="h1">{i18n('Login.Title')}</MediaHeader.Title>
           <MediaHeader.Subtitle class="secondary" id={serverSelectionAction ? 'server-selection-subtitle' : undefined}>
             {serverSelectionPending() ? i18n('Teagram.Server.Subtitle') : i18n('Login.StartText')}
           </MediaHeader.Subtitle>
