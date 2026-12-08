@@ -113,7 +113,7 @@ jobs:
           grep --extended-regexp --quiet '^[[:space:]]*access_log /dev/stdout classonly;$' <<<"$nginx_config"
 
           ready=0
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             if docker exec "$container_name" wget --quiet --output-document=/dev/null http://127.0.0.1:8080/healthz; then
               ready=1
               break
@@ -154,7 +154,8 @@ jobs:
           turnstile_document="$(docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/turnstile.html)"
           grep --fixed-strings --quiet '<title>Teagram</title>' <<<"$turnstile_document"
           grep --extended-regexp --quiet '<script[^>]*src=' <<<"$turnstile_document"
-          if grep --only-matching --extended-regexp '<script[^>]*>' <<<"$turnstile_document" | grep --invert-match --quiet 'src='; then
+          inline_scripts="$(grep --only-matching --extended-regexp '<script[^>]*>' <<<"$turnstile_document" || true)"
+          if [ -n "$inline_scripts" ] && grep --invert-match --quiet 'src=' <<<"$inline_scripts"; then
             echo "Turnstile page contains an inline script"
             exit 1
           fi
@@ -280,7 +281,7 @@ jobs:
 
           container_id=""
           ready=0
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             container_id="$(docker compose "${compose_files[@]}" ps --quiet web)"
             if [ -n "$container_id" ] && [ "$(docker inspect --format '{{.State.Health.Status}}' "$container_id")" = "healthy" ]; then
               ready=1
@@ -301,7 +302,7 @@ jobs:
 
           host_health=""
           host_ready=0
-          for attempt in {1..30}; do
+          for _ in {1..30}; do
             if host_health="$(curl --fail --silent http://127.0.0.1:18080/healthz)" && [ "$host_health" = "ok" ]; then
               host_ready=1
               break
