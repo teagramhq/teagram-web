@@ -10,13 +10,23 @@ async function fetchRoute(base, path) {
   return {status: response.status, headers: response.headers, body: await response.text()};
 }
 
-function hasTurnstileHeaders(headers) {
-  return headers.get('cache-control') === 'no-store' &&
-    headers.get('x-content-type-options') === 'nosniff' &&
-    headers.get('x-frame-options') === 'DENY' &&
-    headers.get('referrer-policy') === 'no-referrer' &&
-    headers.get('cross-origin-opener-policy') === 'same-origin' &&
-    (headers.get('content-security-policy') || '').includes("frame-ancestors 'none'");
+const turnstileHeaderContract = {
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-opener-policy': 'same-origin'
+};
+
+// Names each header that differs from the contract, with the value received, so a failing deploy shows what the proxy sent.
+function missingTurnstileHeaders(headers) {
+  const missing = [];
+  for(const [name, value] of Object.entries(turnstileHeaderContract)) {
+    if(headers.get(name) !== value) missing.push(name + ' is ' + JSON.stringify(headers.get(name)) + ', want ' + value);
+  }
+  const csp = headers.get('content-security-policy') || '';
+  if(!csp.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks frame-ancestors 'none'");
+  return missing;
 }
 
 async function verifyRouteContract(base) {
@@ -25,7 +35,8 @@ async function verifyRouteContract(base) {
 
   const turnstile = await fetchRoute(base, 'turnstile');
   if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
-  if(!hasTurnstileHeaders(turnstile.headers)) throw new Error('/turnstile is missing the Turnstile security headers');
+  const missing = missingTurnstileHeaders(turnstile.headers);
+  if(missing.length > 0) throw new Error('/turnstile is missing the Turnstile security headers: ' + missing.join('; '));
   if(turnstile.body !== page.body) throw new Error('/turnstile body differs from /turnstile.html');
 
   const root = await fetchRoute(base, '');
