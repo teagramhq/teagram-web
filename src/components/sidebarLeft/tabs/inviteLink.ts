@@ -1,5 +1,6 @@
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
+import {setDirection} from '@helpers/dom/setInnerHTML';
 import ListenerSetter from '@helpers/listenerSetter';
 import wrapPlainText from '@lib/richTextProcessor/wrapPlainText';
 import Button from '@components/button';
@@ -60,11 +61,11 @@ export class InviteLink {
       rightButton = ButtonMenuToggle({
         buttons,
         direction: 'bottom-left',
-        buttonOptions: {noRipple: true},
+        buttonOptions: {noRipple: true, ariaLabel: 'MultiAccount.More'},
         listenerSetter
       });
     } else if(!noRightButton) {
-      rightButton = ButtonIcon('copy', {noRipple: true});
+      rightButton = ButtonIcon('copy', {noRipple: true, ariaLabel: 'CopyLink'});
       attachClickEvent(rightButton, () => this.copyLink(), {listenerSetter});
     }
 
@@ -116,6 +117,9 @@ export class InviteLink {
     // Middle truncation, so both ends of the link survive a narrow box: the
     // same element documents and audio trim their file names with.
     const element = new MiddleEllipsisElement();
+    // * a link reads left to right by its own letters (a trailing `_` of the hash stays at its end),
+    // * yet sits at the start of the box in RTL
+    setDirection(element);
     element.textContent = wrapPlainText(s);
 
     this.textElement.replaceChildren(element);

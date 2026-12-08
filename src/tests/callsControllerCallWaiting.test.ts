@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => {
     public hangUp = vi.fn(async() => {});
     public setHangUpTimeout = vi.fn();
     public clearHangUpTimeout = vi.fn();
+    // No access hash known: nothing here is rated (see callsControllerRating.test.ts).
+    public getInputPhoneCall = vi.fn((): unknown => undefined);
     private listeners = new Map<string, Set<Listener>>();
 
     constructor(options: {isOutgoing: boolean, interlocutorUserId: UserId}) {
@@ -129,7 +131,7 @@ vi.mock('@lib/rootScope', () => ({default: mocks.rootScope}));
 
 import CALL_STATE from '@lib/calls/callState';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
-import {CallsController} from '@lib/calls/callsController';
+import {CallsController} from '@lib/calls/callsControllerImpl';
 import {CALL_WAITING_RING_VOLUME} from '@lib/calls/constants';
 
 function makeController() {

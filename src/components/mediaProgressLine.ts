@@ -56,11 +56,14 @@ export default class MediaProgressLine extends RangeSelector {
     appendToTimeElement?: HTMLElement
   } = {}) {
     super({
+      ariaLabel: 'AccDescr.PlaybackPosition',
       step: 1000 / 60 / 1000,
       min: 0,
       max: 1,
       withTransition: options.withTransition,
-      useTransform: options.useTransform
+      useTransform: options.useTransform,
+      // * a playback bar follows the tape, not the line
+      keepLTR: true
     }, 0);
   }
 

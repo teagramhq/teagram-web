@@ -191,7 +191,10 @@ vi.mock('@lib/langPack', () => ({
 vi.mock('@lib/rootScope', () => ({
   default: {
     myId: 100,
-    managers: {appUsersManager: {updateUsername: mocks.globalUpdateUsername}},
+    managers: {
+      appUsersManager: {updateUsername: mocks.globalUpdateUsername},
+      rootScope: {getPremium: vi.fn().mockResolvedValue(false)}
+    },
     addEventListener: vi.fn(),
     removeEventListener: vi.fn()
   }

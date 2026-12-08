@@ -12,7 +12,7 @@ import findUpClassName from '@helpers/dom/findUpClassName';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import {toastNew} from '@components/toast';
 import createStickersContextMenu from '@helpers/dom/createStickersContextMenu';
-import attachStickerViewerListeners from '@components/stickerViewer';
+import attachMediaPeekListeners from '@components/mediaPeek';
 import {Document, StickerSet} from '@layer';
 import RowTsx from '@components/rowTsx';
 import rootScope from '@lib/rootScope';
@@ -36,6 +36,7 @@ import {subscribeOn} from '@helpers/solid/subscribeOn';
 import MyShow from '@helpers/solid/myShow';
 import Button from '@components/button';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
+import isStickerSetAdded from '@appManagers/utils/stickers/isStickerSetAdded';
 
 const ANIMATION_GROUP: AnimationItemGroup = 'STICKERS-POPUP';
 export const STICKERS_POPUP_KIND = Symbol('stickers-popup');
@@ -92,9 +93,9 @@ export default function showStickersPopup(
       if(sets.length === 1) {
         const firstSet = sets[0];
         buttonAppend = i18n(isEmojis ? 'EmojiCount' : 'Stickers', [firstSet.count]);
-        add = !firstSet.installed_date;
+        add = !isStickerSetAdded(firstSet);
       } else {
-        const installed = sets.filter((set) => set.installed_date);
+        const installed = sets.filter(isStickerSetAdded);
         let count: number;
         if(sets.length === installed.length) {
           add = false;
@@ -114,7 +115,7 @@ export default function showStickersPopup(
       const idx = sets.findIndex((s) => s.id === set.id);
       if(idx === -1) return;
       sets[idx] = set;
-      updateAddedMap[set.id]?.(!!set.installed_date);
+      updateAddedMap[set.id]?.(isStickerSetAdded(set));
       updateButton();
     };
 
@@ -145,7 +146,7 @@ export default function showStickersPopup(
           headerRow.buttonRight.classList.toggle('active', added);
         };
 
-        setUpdateAdded(!!set.installed_date);
+        setUpdateAdded(isStickerSetAdded(set));
         container.append(headerRow.container);
       }
 
@@ -300,6 +301,21 @@ export default function showStickersPopup(
         }
       }];
 
+      // one set only: several at once are the custom emoji of a message, and emoji packs don't go to the archive
+      if(rawSets.length === 1 && !isEmojis) {
+        buttons.push({
+          icon: 'archive',
+          text: 'StickerSet.Archive',
+          onClick: () => managers.appStickersManager.archiveStickerSet(sets[0]).then(() => {
+            toastNew({langPackKey: 'StickerSet.Archived'});
+            handle.hide();
+          }, () => {
+            toastNew({langPackKey: 'Error.AnError'});
+          }),
+          verify: () => isStickerSetAdded(sets[0])
+        });
+      }
+
       if(DEBUG) {
         buttons.push({
           icon: 'download',
@@ -317,6 +333,7 @@ export default function showStickersPopup(
 
       const buttonMenu = ButtonMenuToggle({
         listenerSetter,
+        buttonOptions: {ariaLabel: 'MultiAccount.More'},
         buttons,
         direction: 'bottom-left'
       });
@@ -332,7 +349,7 @@ export default function showStickersPopup(
     };
 
     onMount(() => {
-      attachStickerViewerListeners({listenTo: scrollableEl, listenerSetter});
+      attachMediaPeekListeners({listenTo: scrollableEl, listenerSetter});
 
       const onContainerClick = (e: MouseEvent) => {
         const callback = onMediaCaptionClick(containerEl, e);

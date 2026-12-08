@@ -8,6 +8,7 @@ import computeLockColor from '@helpers/computeLockColor';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import createVideo from '@helpers/dom/createVideo';
+import isDocumentRTL from '@helpers/dom/isDocumentRTL';
 import renderImageFromUrl, {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import getImageFromStrippedThumb from '@helpers/getImageFromStrippedThumb';
 import getPreviewURLFromThumb from '@helpers/getPreviewURLFromThumb';
@@ -171,10 +172,12 @@ export default async function wrapSticker({doc, div, middleware, loadStickerMidd
     if(videoRes.thumb) {
       if(videoRes.thumb.images.thumb) {
         videoRes.thumb.images.thumb.classList.add('media-sticker', 'thumbnail');
+        videoRes.thumb.images.thumb.setAttribute('alt', '');
       }
 
       if(videoRes.thumb.images.full) {
         videoRes.thumb.images.full.classList.add('media-sticker');
+        videoRes.thumb.images.full.setAttribute('alt', '');
       }
     }
 
@@ -191,8 +194,10 @@ export default async function wrapSticker({doc, div, middleware, loadStickerMidd
   const isAnimated = !asStatic && (stickerType === StickerType.Lottie || stickerType === StickerType.WebM);
 
   const effectThumb = getStickerEffectThumb(doc);
-  if(isOut !== undefined && effectThumb && !isOut) {
-    div.forEach((div) => div.classList.add('reflect-x'));
+  if(isOut !== undefined && effectThumb) {
+    // * turned toward the middle of the chat from whichever side the message is on (CSS, so a
+    // * language switched on the fly turns it too)
+    div.forEach((div) => div.classList.add(isOut ? 'reflect-x-at-end' : 'reflect-x-at-start'));
   }
 
   const willHaveLock = effectThumb && withLock;
@@ -553,6 +558,7 @@ export default async function wrapSticker({doc, div, middleware, loadStickerMidd
         }
 
         media.classList.add('media-sticker');
+        media.setAttribute('alt', '');
         return media;
       });
 
@@ -800,10 +806,12 @@ export async function fireStickerEffect({e, container, doc, managers, middleware
   }
 
   if(!middleware()) return;
+  // * the effect flies from the message's side of the chat toward the middle; RTL swaps the sides
+  const isOnRight = !!isOut !== isDocumentRTL();
   const {animationDiv, stickerPromise} = wrapStickerAnimation({
     doc,
     middleware,
-    side: isOut ? 'right' : 'left',
+    side: isOnRight ? 'right' : 'left',
     size: width * STICKER_EFFECT_MULTIPLIER,
     target: container,
     play: true,
@@ -813,7 +821,7 @@ export async function fireStickerEffect({e, container, doc, managers, middleware
     scrollable
   });
 
-  if(isOut !== undefined && !isOut/*  && !relativeEffect */) {
+  if(isOut !== undefined && !isOnRight/*  && !relativeEffect */) {
     animationDiv.classList.add('reflect-x');
   }
 

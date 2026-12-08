@@ -33,7 +33,7 @@
       height: 0;
       opacity: 0;
 
-      @include animation-level(2) {
+      @include animation-level(1) {
         transition: opacity var(--transition-standard-in);
       }
 
@@ -44,6 +44,10 @@
 
       .search-super-nav-scrollable {
         opacity: 0 !important;
+
+        :where(.a11y) & {
+          visibility: hidden;
+        }
       }
 
       .search-super-selection-container {
@@ -194,6 +198,8 @@
     }
   }
 
+  // * the selection's checkbox is laid over a thumb, so it is drawn to read on anything: a white
+  // * border, a shadow to lift it off a photo, green once it is checked
   .checkbox {
     &-box {
       box-shadow: 0px 0px 3px 0px rgb(0 0 0 / 40%);
@@ -312,7 +318,8 @@
 
     .checkbox-field {
       padding: 0 !important;
-      margin: 2rem 0 0 -1.75rem !important;
+      margin-block: 2rem 0 !important;
+      margin-inline: -1.75rem 0 !important;
       --offset-left: 0 !important;
     }
   }
@@ -368,28 +375,44 @@
       opacity: 1;
       height: var(--scrollable-size);
       max-height: var(--scrollable-size);
+
+      :where(.a11y) & {
+        visibility: visible;
+      }
     }
 
     .search-super-nav-scrollable,
     .search-super-selection-container {
-      @include animation-level(2) {
+      @include animation-level(1) {
         transition: opacity .2s ease-in-out;
       }
     }
     
     .search-super-selection-container {
       pointer-events: none;
+
+      :where(.a11y) & {
+        visibility: hidden;
+      }
     }
 
     &.is-selecting {
       &.forwards {
         .search-super-nav-scrollable {
           opacity: 0;
+
+          :where(.a11y) & {
+            visibility: hidden;
+          }
         }
 
         .search-super-selection-container {
           opacity: 1;
           pointer-events: all;
+
+          :where(.a11y) & {
+            visibility: visible;
+          }
         }
       }
     }
@@ -436,7 +459,7 @@
   }
 
   &-pinned-gifts {
-    margin-left: 0.25rem;
+    margin-inline-start: 0.25rem;
     display: flex;
     flex-direction: row;
     align-items: center;

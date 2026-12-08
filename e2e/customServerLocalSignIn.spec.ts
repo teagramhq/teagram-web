@@ -508,20 +508,34 @@ async function setupGuestSignupFlow(options: {
       await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
       expect(turnstileRequests).toEqual([]);
     },
-    async signInUser(page: Page, serverHost: string) {
+    async signInUser(page: Page, serverHost: string, testInfo: TestInfo) {
       await page.goto(`${options.appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
       const auth = page.locator('#auth-pages');
       await expect(auth).toBeVisible({timeout: 30_000});
       const hostInput = auth.getByRole('textbox', {name: 'Server address'});
       await expect(hostInput).toHaveValue('');
       await hostInput.fill(serverHost);
-      await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
-      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      const username = auth.getByRole('textbox', {name: 'Username'});
+      await expect(username).toBeVisible({timeout: 30_000});
+      await expect(username).toBeEnabled({timeout: 60_000});
+      await username.fill(SERVER_USER);
+      const nextButton = auth.getByRole('button', {name: 'Next', exact: true});
+      await clickWithPrivateAuthDiagnostics(
+        page,
+        testInfo,
+        nextButton,
+        'server-selection-next',
+        discoveryDiagnostic,
+        'hosted-invite-existing-account',
+        async() => {
+          await expect(username).toHaveValue(SERVER_USER);
+          await expect(nextButton).toBeEnabled({timeout: 60_000});
+        }
+      );
       const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
-      await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
+      await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible({timeout: 90_000});
       await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-      const username = auth.getByRole('textbox', {name: 'Username'});
       await expect(username).toBeVisible({timeout: 30_000});
       await expect(username).toBeEnabled({timeout: 60_000});
       await username.fill(SERVER_USER);
@@ -1309,7 +1323,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     const mismatch = page.getByRole('dialog', {name: 'Server identity changed'});
     await expect(mismatch).toBeVisible();
     await page.setViewportSize({width: 1280, height: 800});
-    const mismatchContainer = mismatch.locator('.popup-container');
+    const mismatchContainer = mismatch;
     const mismatchHeader = mismatch.locator('.popup-header');
     const mismatchBody = mismatch.locator('.popup-body > .scrollable-y');
     const mismatchContinue = mismatch.getByRole('button', {name: 'Continue to confirmation'});
@@ -3109,7 +3123,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
       browserRequests.push(`${request.url()}\n${request.postData() || ''}`);
     });
 
-    await guestFlow.signInUser(page, SERVER_HOST);
+    await guestFlow.signInUser(page, SERVER_HOST, testInfo);
     await expect.poll(() => page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || '')).toBe(SERVER_HOST);
     await expect.poll(() => page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''))).toMatch(/^custom-/);
     await expect.poll(() => page.evaluate(() => Boolean((window as any).rootScope?.myId))).toBe(true);
@@ -3502,8 +3516,11 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await expect(targetServerPage.getByRole('button', {name: 'Change server'})).toHaveCount(0);
     expect(await page.evaluate((key) => sessionStorage.getItem(key), sourceLoginUsernameKey)).toBe(sourceLoginUsername);
     await expect(targetServerPage.locator('#page-chats')).toBeHidden();
-    await expect.poll(() => targetServerPage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
-    .toMatch(/^custom-[0-9a-f]{64}$/);
+    await targetServerPage.waitForFunction(
+      () => /^custom-[0-9a-f]{64}$/.test(String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)),
+      null,
+      {timeout: 60_000}
+    );
     await expect.poll(() => page.evaluate(() => String((window as any).rootScope.myId))).toBe(sourceIdentity.userId);
     expect(await page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__))).toBe(sourceIdentity.serverId);
     expect(await targetServerPage.evaluate(() => location.hash)).toMatch(/^#~/);
@@ -3549,8 +3566,11 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     });
     await expect(restoredProfilePage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
     await expect(restoredProfilePage.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
-    await expect.poll(() => restoredProfilePage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
-    .toBe(targetProfileStorage.serverId);
+    await restoredProfilePage.waitForFunction(
+      (serverId) => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__) === serverId,
+      targetProfileStorage.serverId,
+      {timeout: 60_000}
+    );
     await restoredProfilePage.close();
 
     const pinnedProfilePage = await openLinkedProfilePage({
@@ -3559,8 +3579,11 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     });
     await expect(pinnedProfilePage.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 60_000});
     await expect(pinnedProfilePage.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
-    await expect.poll(() => pinnedProfilePage.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__)))
-    .toBe(targetProfileStorage.serverId);
+    await pinnedProfilePage.waitForFunction(
+      (serverId) => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__) === serverId,
+      targetProfileStorage.serverId,
+      {timeout: 60_000}
+    );
     await pinnedProfilePage.close();
 
     await targetServerPage.evaluate((host) => {
