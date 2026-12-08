@@ -66,16 +66,15 @@ import LazyLoadQueue from '@components/lazyLoadQueue';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
-type AppendEmojiOptions = {
+
+// * the fade of an emoji in over its placeholder (base.scss .super-emoji)
+const EMOJI_FADE_TIME = 200;
+
+export function appendEmoji(_emoji: AppEmoji, options: {
   unify?: boolean,
   // the queue loads the emoji image when it is near view and drops it when the middleware is gone
   lazyLoad?: ReturnType<typeof createLazyEmojiImages>
-};
-
-const EMOJI_FADE_TIME = 200;
-
-export function appendEmoji(_emoji: AppEmoji, unifyOrOptions: boolean | AppendEmojiOptions = {}) {
-  const options = typeof unifyOrOptions === 'boolean' ? {unify: unifyOrOptions} : unifyOrOptions;
+} = {}) {
   const {unify = false, lazyLoad} = options;
   if(_emoji.docId) {
     const customEmojiElement = CustomEmojiElement.create(_emoji.docId);
@@ -116,8 +115,7 @@ export function appendEmoji(_emoji: AppEmoji, unifyOrOptions: boolean | AppendEm
 
     // a deferred image has no src until the queue loads it
     const deferred = !image.hasAttribute('src');
-    const url = image.getAttribute('src');
-    if(deferred || !url || !hasLoadedURL(url)) {
+    if(deferred || !hasLoadedURL(image.getAttribute('src'))) {
       if(!deferred) {
         image.setAttribute('loading', 'lazy');
       }
@@ -145,8 +143,7 @@ export function appendEmoji(_emoji: AppEmoji, unifyOrOptions: boolean | AppendEm
 
           spanEmoji.classList.remove('empty');
 
-          const loadedURL = image.getAttribute('src') || image.currentSrc;
-          if(loadedURL) markLoadedURL(loadedURL);
+          markLoadedURL(image.getAttribute('src'));
 
           setTimeout(() => {
             image.classList.remove('is-fading');

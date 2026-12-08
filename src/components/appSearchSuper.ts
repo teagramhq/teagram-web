@@ -41,7 +41,7 @@ import findAndSplice from '@helpers/array/findAndSplice';
 import {ScrollStartCallbackDimensions} from '@helpers/fastSmoothScroll';
 import awaitRetryablePromise from '@helpers/awaitRetryablePromise';
 import setInnerHTML from '@helpers/dom/setInnerHTML';
-import {AppManagers, ReadingManagers} from '@lib/managers';
+import {ReadingManagers} from '@lib/managers';
 import {FilterType} from '@lib/storages/dialogs';
 import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
 import wrapWebPageDescription from '@components/wrappers/webPageDescription';

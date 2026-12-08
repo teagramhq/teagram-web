@@ -20,7 +20,6 @@ import {createSignal} from 'solid-js';
 import commonStateStorage from '@lib/commonStateStorage';
 import Icon from '@components/icon';
 import currencyStarIcon from '@components/currencyStarIcon';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 const SECONDS_PER_DAY = 86400;
 
@@ -1000,11 +999,11 @@ export function handleStateCleared() {
 }
 
 export async function checkLangPackForUpdates() {
-  const managers = bindManagersToSession(rootScope.managers);
   const storedLangPack = await I18n.getCacheLangPack();
   // * a pack stored before its language's direction was kept asks the server once
   if(storedLangPack.rtl === undefined) {
-    const language = await managers.appLangPackManager.getLanguage(storedLangPack.lang_code, 'web').catch((): undefined => undefined);
+    // oxlint-disable-next-line tweb/managers-before-await -- the pack is the app's, any account fetches it
+    const language = await rootScope.managers.appLangPackManager.getLanguage(storedLangPack.lang_code, 'web').catch((): undefined => undefined);
     if(language && storedLangPack.lang_code === I18n.getLastRequestedLangCode()) {
       storedLangPack.rtl = !!language.pFlags.rtl;
       await I18n.saveLangPack(storedLangPack, true);
@@ -1013,7 +1012,8 @@ export async function checkLangPackForUpdates() {
 
   let difference: LangPackDifference;
   try {
-    difference = await managers.appLangPackManager.getDifference(storedLangPack.lang_code, storedLangPack.version);
+    // oxlint-disable-next-line tweb/managers-before-await -- the pack is the app's, any account fetches it
+    difference = await rootScope.managers.appLangPackManager.getDifference(storedLangPack.lang_code, storedLangPack.version);
   } catch(error) {
     console.warn('Could not check for language pack updates', error);
     return;

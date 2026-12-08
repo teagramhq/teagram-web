@@ -118,10 +118,10 @@ function randomlyChooseVersionFromSearch() {
     ) {
       const version = getPermanentWebVersion();
       if(version === 'Z' || (version !== 'K' && nextRandomUint(8) > 127)) {
-        localStorage.setItem(scopeServerStorageKey('kz_version'), 'Z');
+        localStorage.setItem(scopeServerStorageKey('kz_version'), JSON.stringify('Z'));
         appNavigationController.navigateToUrl('https://web.telegram.org/a/');
       } else {
-        localStorage.setItem(scopeServerStorageKey('kz_version'), 'K');
+        localStorage.setItem(scopeServerStorageKey('kz_version'), JSON.stringify('K'));
       }
     }
   } catch(err) {}
@@ -528,12 +528,13 @@ const onDocumentReady = async() => {
       }
       await commonStateStorage.set({settings: unwrap(settings)});
     };
+    const accountNumber = getCurrentAccount();
     mountAuthFlow({_ : 'authStateSignIn'}, {
-      accountNumber: getCurrentAccount(),
+      accountNumber,
       managers: rootScope.managers,
-      persistTheme,
-      toIm: async() => import('./pages/bootstrapIm').then(({bootstrapIm}) => bootstrapIm()),
-      openAccount: (accountNumber) => changeAccount(accountNumber)
+      toIm: () => import('./pages/bootstrapIm').then(({bootstrapIm}) => bootstrapIm()),
+      openAccount: (accountNumber) => changeAccount(accountNumber),
+      persistTheme
     });
     return;
   }

@@ -300,13 +300,13 @@ export class AppDialogsManager {
     this.foldersOverlay.append(demoGuestContainer);
     render(() => DemoGuestBanner(), demoGuestContainer);
 
-    // Surface the overlay's live height to the parent so the chatlist below can leave matching
-    // top padding — .folders-scrollable reads var(--chatlist-overlay-height) for its padding-top.
     this.listCover = document.createElement('div');
     this.listCover.classList.add('chatlist-cover');
 
-    // Surface the overlay's live height to the scrollables alone; setting it on the container
-    // restyles the whole chat list on each frame an overlay plate changes size.
+    // Surface the overlay's live height so the chatlist below can leave matching top padding —
+    // .folders-scrollable reads var(--chatlist-overlay-height) for its padding-top. Given to the
+    // scrollables alone: set on the container, it restyled the whole chat list on every frame a
+    // plate in the overlay grew or shrank (createStyleRule)
     const overlayHeightRule = createStyleRule(bottomPart, '#folders-container .folders-scrollable');
     new ResizeObserver((entries) => {
       const height = entries[0].borderBoxSize?.[0]?.blockSize ?? entries[0].contentRect.height;

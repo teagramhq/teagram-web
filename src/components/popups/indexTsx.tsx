@@ -195,10 +195,10 @@ const PopupElement = (props: {
 
   let focusTrap: FocusTrap;
   let previouslyFocusedEl: HTMLElement;
-  let popupStylesLoading = false;
-  let showRequest = 0;
   // * whether showing took the overlay and paused what is under it, for going to give them back
   let overlaid = false;
+  let popupStylesLoading = false;
+  let showRequest = 0;
 
   const register = (kind: PopupKind, element: JSX.Element) => {
     setStore(kind, element);
@@ -215,7 +215,7 @@ const PopupElement = (props: {
   const show = () => {
     if(shown() || destroyed() || popupStylesLoading) return;
     if(!props.keepOnAccountSwitch && isSessionLeaving(session)) {
-      void destroy();
+      destroy();
       return;
     }
 
@@ -226,12 +226,8 @@ const PopupElement = (props: {
     const request = ++showRequest;
     const stylesReady = props.class?.split(/\s+/).includes('popup-date-picker') ? Promise.resolve() : loadPopupStyles();
     stylesReady.then(() => {
-      if(request !== showRequest || destroyed()) return;
       popupStylesLoading = false;
-      if(!props.keepOnAccountSwitch && isSessionLeaving(session)) {
-        void destroy();
-        return;
-      }
+      if(request !== showRequest || destroyed()) return;
 
       setShown(true);
       const navItem: NavigationItem = {
@@ -259,10 +255,15 @@ const PopupElement = (props: {
       if(!withoutOverlay) {
         overlaid = true;
         overlayCounter.isOverlayActive = true;
-        // Keep this popup's media playing while pausing what sits beneath it.
+        // except the popup's own content: with the offscreen worker frame cache its
+        // stickers can load and start playing BEFORE this sweep runs - pausing them
+        // here would freeze them forever (nothing re-plays until popup close). Its own
+        // group, and whatever stands in it: a screen hosted in a popup (a profile) has
+        // its media in the general group, an avatar video among them
         animationIntersector.checkAnimations2(true, props.animationGroup, popupElement());
       }
 
+      // Add keyboard event listener
       setTimeout(() => {
         const element = popupElement();
         if(!element || !element.classList.contains('active')) return;
@@ -284,12 +285,14 @@ const PopupElement = (props: {
             focusTrap.activate(previouslyFocusedEl, initialFocus);
           }
 
-          // Focus a text field only after the popup is visible, so the keyboard never opens behind it.
+          // * a text field is where the popup opens, with the layer or without it: not before it shows, when the
+          // * popup is still hidden and a focus goes nowhere (not on touch either - no keyboard pops up unasked)
           if(initialFocus && isTargetAnInput(initialFocus)) placeCaretAtEnd(initialFocus);
         }
 
         const handleKeydown = (e: KeyboardEvent) => {
           const btnConfirm = value.btnConfirmOnEnter;
+          // closed already: its listener goes with its fade
           if(destroyed() || (e.defaultPrevented && !isSendShortcutLeft(e)) || e.isComposing || e.repeat || !btnConfirm ||
              (btnConfirm as HTMLButtonElement).disabled ||
              PopupElement.POPUPS[PopupElement.POPUPS.length - 1] !== value) {
@@ -297,6 +300,9 @@ const PopupElement = (props: {
           }
 
           const target = e.target as HTMLElement;
+          // Native buttons and composite controls own Enter themselves. The popup
+          // shortcut is for submitting from an input, never for overriding Cancel,
+          // a link, a combobox selection or a menu action.
           if(Modes.a11y && (isKeyboardControl(target) || target.closest('[role="combobox"][aria-expanded="true"]') ||
             !confirmShortcutIsSendShortcut && (target.tagName === 'TEXTAREA' || target.isContentEditable))) {
             return;
@@ -310,11 +316,6 @@ const PopupElement = (props: {
 
         middlewareHelper.get().onClean(bindActiveWindowListener((win) => win.document.body, 'keydown', handleKeydown));
       }, 0);
-    }).catch((error) => {
-      if(request !== showRequest || destroyed()) return;
-      popupStylesLoading = false;
-      console.error('Could not load popup styles', error);
-      void destroy();
     });
   };
 

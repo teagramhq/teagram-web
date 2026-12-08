@@ -21,8 +21,8 @@ import {IS_MOBILE_SAFARI} from '@environment/userAgent';
 import isWebFileLocation from '@appManagers/utils/webFiles/isWebFileLocation';
 import {MIME_TYPE_EXTENSION_MAP} from '@environment/mimeTypeMap';
 import {isObjectURL} from '@helpers/objectUrlUtils';
-import {getActiveServerQuery} from '@config/serverContext';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import {getActiveServerQuery} from '@config/serverContext';
 
 export type ResponseMethodBlob = 'blob';
 export type ResponseMethodJson = 'json';

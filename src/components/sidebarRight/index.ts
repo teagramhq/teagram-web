@@ -181,7 +181,6 @@ export class AppSidebarRight extends SidebarSlider {
 
     if(!willChange) return Promise.resolve();
 
-    openSharedMediaTabIfNeeded(!active, this.historyTabIds, this.sharedMediaTab);
     // * a chat opened while the column was hidden builds its profile after its first frame: the column does not slide
     // * in before the profile is there
     const tab = this.sharedMediaTab;
@@ -209,7 +208,7 @@ export class AppSidebarRight extends SidebarSlider {
         this.mountCurrentSharedMediaTab(this.sharedMediaTab);
       }
 
-      if(!this.historyTabIds.length && this.sharedMediaTab) {
+      if(!this.historyTabIds.length) {
         this.sharedMediaTab.open();
       }
     }

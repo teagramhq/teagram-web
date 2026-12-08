@@ -27,16 +27,16 @@ import noop from '@helpers/noop';
 import {Chat, Message} from '@layer';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {AppDialogsManager} from '@lib/appDialogsManager';
-import type {DialogDom} from '@components/dialogElement';
+import {DialogDom} from '@components/dialogElement';
 import rootScope, {type BroadcastEvents, type ChatUpdateOptions, type DialogsMultiupdateOptions} from '@lib/rootScope';
 import shouldReconcileEmptyChannelDialog from '@components/autonomousDialogList/shouldReconcileEmptyChannelDialog';
 import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {runWithHotReloadGuard} from '@lib/solidjs/runWithHotReloadGuard';
+import useChatListUnreadOnly from '@stores/chatListUnreadOnly';
 import {FilterType} from '@lib/storages/dialogs';
 import {useCommunityDialogs} from '@stores/communities';
 import {usePeers} from '@stores/peers';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
-import useChatListUnreadOnly from '@stores/chatListUnreadOnly';
 
 const [unreadOnly] = useChatListUnreadOnly();
 
@@ -101,14 +101,17 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
   private projectedPeerFolderIds = new Map<PeerId, number>();
   private filterPinnedPeerIds = new Set<PeerId>();
   private communityProjectionDestroyed = false;
+  // * while the list shows only unread chats: the folder's chats that have been unread since it was
+  // * built, from its counter (`folder_unread`). One read meanwhile stays until the list is built
+  // * again - kept here, not by the rows the list holds, which it drops far out of sight
+  private keptPeerIds: Set<PeerId>;
+  // * which build of the list the set is of: every `clear` starts another
+  private keptBuild = 0;
   private emptyChannelDialogReconcileDisposers = new Map<PeerId, () => void>();
   private emptyChannelDialogReconcilePromises = new Map<PeerId, Promise<void>>();
   private emptyChannelDialogReconcileRequested = new Set<PeerId>();
   private emptyChannelDialogReconcileUpdatingDialogs = new Set<PeerId>();
   private emptyChannelDialogReconcileGeneration = 0;
-  // * peers kept in the current unread-only build, including ones whose visible row was recycled
-  private keptPeerIds: Set<PeerId>;
-  private keptBuild = 0;
 
   constructor({filterId, ...args}: ConstructorArgs) {
     super(args);
@@ -342,6 +345,17 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
     return this.appDialogsManager.xd === this;
   }
 
+  // * read untracked: the list changes by being built again (`appDialogsManager.setUnreadOnly`),
+  // * not by an effect that happened to read it - the archive row's would put it back at once
+  private get isUnreadOnly() {
+    return this.filterId !== FOLDER_ID_ARCHIVE && untrack(unreadOnly);
+  }
+
+  // * the chats the list lets in while it shows only some of the folder's, for stepping between them
+  public getShownPeerIds() {
+    return this.isUnreadOnly ? [...this.keptPeerIds ?? []] : undefined;
+  }
+
   private handleDialogsMultiupdate(dialogs: BroadcastEvents['dialogs_multiupdate'], options?: DialogsMultiupdateOptions) {
     if(!this.isActive) return;
 
@@ -530,15 +544,6 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
       dispose();
     }
     this.emptyChannelDialogReconcileDisposers.clear();
-  }
-
-  // * read untracked: the list changes by being built again (`appDialogsManager.setUnreadOnly`)
-  private get isUnreadOnly() {
-    return this.filterId !== FOLDER_ID_ARCHIVE && untrack(unreadOnly);
-  }
-
-  public getShownPeerIds() {
-    return this.isUnreadOnly ? [...(this.keptPeerIds ?? [])] : undefined;
   }
 
   public getRectFromForPlaceholder() {
@@ -866,11 +871,21 @@ export class AutonomousDialogList extends AutonomousDialogListBase<Dialog> {
           return;
         }
       }
-    }
 
-    // Updates can arrive while a community row is being built asynchronously.
-    for(const peerId of hiddenPeerIds) {
-      hidePeer(peerId);
+      for(const dialog of item.dialogs) {
+        const {peerId, folderId} = dialog;
+        peerFolderIds.set(peerId, folderId);
+        const hiddenInFilter = isInFolder(dialog) &&
+          (REAL_FOLDERS.has(this.filterId) || !this.filterPinnedPeerIds.has(peerId));
+        if(!hiddenInFilter) {
+          continue;
+        }
+
+        hiddenPeerIds.add(peerId);
+        if(this.sortedList.has(peerId)) {
+          this.sortedList.delete(peerId, false);
+        }
+      }
     }
 
     for(const peerId of this.projectedPeerIds) {

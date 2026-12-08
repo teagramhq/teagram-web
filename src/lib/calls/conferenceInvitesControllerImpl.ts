@@ -43,6 +43,7 @@ import type {ActiveAccountNumber} from '@lib/accounts/types';
 // * the same message ids exist in every account's history
 type InviteKey = `${ActiveAccountNumber}:${FullMid}`;
 const makeInviteKey = (accountNumber: ActiveAccountNumber, fullMid: FullMid): InviteKey => `${accountNumber}:${fullMid}`;
+import type {ConferenceInviteHistoryEvent} from '@lib/calls/conferenceInvitesControllerTypes';
 
 type InviteEntry = {
   /** The account invited: its own history, whichever account the tab shows later. */
@@ -135,6 +136,24 @@ export class ConferenceInvitesController extends EventListenerBase<{
     // invitation that arrives during a call is (calls_instance.cpp:1193).
     callsController.addEventListener('instance', () => this.declineWhileBusy());
     groupCallsController.addEventListener('instance', () => this.declineWhileBusy());
+  }
+
+  public replayPendingEvents(events: ConferenceInviteHistoryEvent[]) {
+    if(!IS_GROUP_CALL_SUPPORTED) return;
+
+    for(const event of events) {
+      if(event.name === 'history_multiappend') {
+        this.onMessage(event.data as Message.messageService, true);
+      } else if(event.name === 'message_edit') {
+        this.onMessage(event.data.message as Message.messageService, false);
+      } else {
+        for(const mid of event.data.msgs) {
+          this.unregister(makeInviteKey(getCurrentAccount(), makeFullMid(event.data.peerId, mid)));
+        }
+      }
+    }
+
+    this.declineWhileBusy();
   }
 
   private onMessage(message: Message.messageService, isNew: boolean) {

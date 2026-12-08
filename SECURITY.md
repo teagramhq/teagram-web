@@ -34,13 +34,11 @@ operator. Verify first-use identities and unexpected rotations out of band.
 
 ## Supported versions
 
-Only the current version served by Teagram Web, built from `master`, receives
-security updates.
+Only the current version gets security fixes: the client served at https://web.telegram.org/k/, built from
+`master`.
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report Teagram-specific vulnerabilities through
-[GitHub's private vulnerability reporting](https://github.com/teagramhq/teagram-web/security/advisories/new).
-For vulnerabilities in upstream Telegram Web, report them privately through GitHub's
+Please do not open a public issue. Report it privately, through GitHub's
 [private vulnerability reporting](https://github.com/morethanwords/tweb/security/advisories/new) or by email to
 security@telegram.org.

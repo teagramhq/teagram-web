@@ -25,8 +25,8 @@
  */
 
 import {MOUNT_CLASS_TO} from '@config/debug';
-import {scopeServerStorageKey} from '@config/serverContext';
 import Modes from '@config/modes';
+import {scopeServerStorageKey} from '@config/serverContext';
 import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 import {LogTypes} from '@lib/logger';
 import type {MemoryEvent} from './memoryStats';

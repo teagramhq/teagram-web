@@ -11,15 +11,10 @@ const storage = vi.hoisted(() => {
       await tick();
       return values[key] && structuredClone(values[key]);
     }),
-    getFresh: vi.fn(async(key: string) => {
-      await tick();
-      return values[key] && structuredClone(values[key]);
-    }),
     set: vi.fn(async(obj: Record<string, any>) => {
       await tick();
       Object.assign(values, structuredClone(obj));
     }),
-    flush: vi.fn(async() => {}),
     delete: vi.fn(async(key: string) => {
       await tick();
       delete values[key];

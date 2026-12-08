@@ -1,4 +1,3 @@
-import type {AppManagers} from '@lib/managers';
 import type {ReadingManagers} from '@lib/managers';
 import wrapSingleEmoji from '@lib/richTextProcessor/wrapSingleEmoji';
 import {lazy, Match, onMount, Suspense, Switch} from 'solid-js';

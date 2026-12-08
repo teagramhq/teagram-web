@@ -13,8 +13,8 @@ import {AccountSessionData, ActiveAccountNumber, SessionUserFields, StoredAccoun
 import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import randomize from '@helpers/array/randomize';
-import {getServerStoragePrefix} from '@config/serverContext';
 import noop from '@helpers/noop';
+import {getServerStoragePrefix} from '@config/serverContext';
 
 const ACCOUNT_NUMBERS: ActiveAccountNumber[] = [1, 2, 3, 4];
 const SESSION_USER_FIELDS: (keyof SessionUserFields)[] = ['firstName', 'lastName', 'phone', 'color', 'isPremium', 'emojiStatusId'];
@@ -22,9 +22,16 @@ const SESSION_USER_FIELDS: (keyof SessionUserFields)[] = ['firstName', 'lastName
 type AccountDataChanges = Partial<AccountSessionData> | ((data: AccountSessionData) => Partial<AccountSessionData> | undefined);
 
 export class AccountController extends StaticUtilityClass {
-  private static accountWriteQueues = new Map<string, Promise<void>>();
+  // * the write in progress of each account: every update reads the whole data, merges and writes it
+  // * back, so two at once would lose one of them
   private static updates: Map<ActiveAccountNumber, Promise<unknown>> = new Map();
+  // * Set once the slots start moving after a log out, and never cleared: the worker is terminated
+  // * right after, and until then every live writer still holds its old account number. A write that
+  // * can be skipped (the temporary auth keys) checks it and writes nothing
   public static shifting: boolean;
+
+  // * the writes of all the tabs of this server, one at a time per slot (navigator.locks; a queue where it is missing)
+  private static accountWriteQueues = new Map<string, Promise<void>>();
 
   static withAccountWriteLock<T>(accountNumber: ActiveAccountNumber, callback: () => Promise<T>) {
     const lockName = `${getServerStoragePrefix()}account-write:${accountNumber}`;
@@ -42,11 +49,6 @@ export class AccountController extends StaticUtilityClass {
       if(this.accountWriteQueues.get(lockName) === queued) this.accountWriteQueues.delete(lockName);
     });
   }
-  // * the write in progress of each account: every update reads the whole data, merges and writes it
-  // * back, so two at once would lose one of them
-  // * Set once the slots start moving after a log out, and never cleared: the worker is terminated
-  // * right after, and until then every live writer still holds its old account number. A write that
-  // * can be skipped (the temporary auth keys) checks it and writes nothing
 
   static async getTotalAccounts() {
     return (await this.getAccounts()).length;
@@ -75,6 +77,13 @@ export class AccountController extends StaticUtilityClass {
 
   static async getUserIds() {
     return (await this.getAccounts()).map(([, accountData]) => accountData.userId);
+  }
+
+  static async hasUserIdInOtherAccounts(accountNumber: ActiveAccountNumber, userId: PeerId) {
+    const otherAccounts = await Promise.all((ACCOUNT_NUMBERS as ActiveAccountNumber[])
+    .filter((otherAccountNumber) => otherAccountNumber !== accountNumber)
+    .map((otherAccountNumber) => this.get(otherAccountNumber)));
+    return otherAccounts.some((otherAccountData) => String(otherAccountData.userId) === String(userId));
   }
 
   /**
@@ -135,15 +144,11 @@ export class AccountController extends StaticUtilityClass {
     return Object.keys(changes).length ? changes as SessionUserFields : undefined;
   }
 
-  static async hasUserIdInOtherAccounts(accountNumber: ActiveAccountNumber, userId: PeerId) {
-    const otherAccounts = await Promise.all(([1, 2, 3, 4] as ActiveAccountNumber[])
-    .filter((otherAccountNumber) => otherAccountNumber !== accountNumber)
-    .map((otherAccountNumber) => this.get(otherAccountNumber)));
-    return otherAccounts.some((otherAccountData) => String(otherAccountData.userId) === String(userId));
-  }
-
   static async get(accountNumber: ActiveAccountNumber, updating?: boolean) {
-    const stored: StoredAccountSessionData = await sessionStorage.get(`account${accountNumber}`);
+    // * an update reads what the other tabs have written, not what this one has cached
+    const stored: StoredAccountSessionData = updating ?
+      await sessionStorage.getFresh(`account${accountNumber}`) :
+      await sessionStorage.get(`account${accountNumber}`);
     const data = {...stored} as AccountSessionData;
     if(stored?.userId !== undefined) {
       data.userId = +stored.userId;
@@ -205,19 +210,9 @@ export class AccountController extends StaticUtilityClass {
     await this.updates.get(accountNumber)?.catch(noop);
   }
 
-  private static async write(
-    accountNumber: ActiveAccountNumber,
-    changes: AccountDataChanges,
-    overrideAll: boolean,
-    writeLockHeld = false
-  ) {
-    const write = async() => {
-      const stored: StoredAccountSessionData = await sessionStorage.getFresh(`account${accountNumber}`);
-      const prevData = {...stored} as AccountSessionData;
-      if(stored?.userId !== undefined) {
-        prevData.userId = +stored.userId;
-      }
-
+  private static async write(accountNumber: ActiveAccountNumber, changes: AccountDataChanges, overrideAll: boolean) {
+    return this.withAccountWriteLock(accountNumber, async() => {
+      const prevData = await this.get(accountNumber, true);
       // * Web A's account of the other servers stays as Web A wrote it
       if(this.isForeign(prevData)) {
         return prevData;
@@ -236,13 +231,13 @@ export class AccountController extends StaticUtilityClass {
       this.fillMissingData(updatedData);
 
       // * as Web A writes and compares it
-      const storedData: StoredAccountSessionData = {...updatedData};
+      const stored: StoredAccountSessionData = {...updatedData};
       if(updatedData.userId !== undefined) {
-        storedData.userId = '' + updatedData.userId;
+        stored.userId = '' + updatedData.userId;
       }
 
       await sessionStorage.set({
-        [`account${accountNumber}`]: storedData
+        [`account${accountNumber}`]: stored
       });
 
       if(accountNumber === 1) {
@@ -251,16 +246,14 @@ export class AccountController extends StaticUtilityClass {
 
       await sessionStorage.flush();
 
-      void (async() => {
-        await sessionStorage.set({
+      (async() => {
+        sessionStorage.set({
           number_of_accounts: await this.getTotalAccounts()
         });
       })();
 
       return updatedData;
-    };
-
-    return writeLockHeld ? write() : this.withAccountWriteLock(accountNumber, write);
+    });
   }
 
   /**
@@ -277,32 +270,15 @@ export class AccountController extends StaticUtilityClass {
 
     await Promise.all(slots.map((accountNumber) => this.whenUpdated(accountNumber)));
 
-    const shiftWithLocks = async(index: number): Promise<void> => {
-      if(index < slots.length) {
-        return this.withAccountWriteLock(slots[index], () => shiftWithLocks(index + 1));
+    for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
+      await sessionStorage.delete(`account${i as ActiveAccountNumber}`);
+      if(i < MAX_ACCOUNTS) {
+        const toMove = await this.get((i + 1) as ActiveAccountNumber);
+        toMove.userId && (await this.update(i as ActiveAccountNumber, toMove, true));
       }
+    }
 
-      for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-        const accountNumber = i as ActiveAccountNumber;
-        await sessionStorage.delete(`account${accountNumber}`);
-
-        if(i < MAX_ACCOUNTS) {
-          const nextAccountNumber = (i + 1) as ActiveAccountNumber;
-          const stored: StoredAccountSessionData = await sessionStorage.getFresh(`account${nextAccountNumber}`);
-          const toMove = {...stored} as AccountSessionData;
-          if(stored?.userId !== undefined) {
-            toMove.userId = +stored.userId;
-          }
-          if(toMove.userId) {
-            await this.write(accountNumber, toMove, true, true);
-          }
-        }
-      }
-
-      await sessionStorage.flush();
-    };
-
-    await shiftWithLocks(0);
+    await sessionStorage.flush();
   }
 
   /**

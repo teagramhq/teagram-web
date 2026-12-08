@@ -1175,13 +1175,7 @@ export default class WebApp {
         let sent = false;
         try {
           const button = await managers.appAttachMenuBotsManager.getRequestedWebViewButton(botId, req_id);
-          const buttonType = button && 'type' in button ? button.type :
-            button && (button._ === 'keyboardButtonRequestPeer' || button._ === 'inputKeyboardButtonRequestPeer') ? {
-              _: 'buttonTypeRequestPeer' as const,
-              button_id: button.button_id,
-              peer_type: button.peer_type,
-              max_quantity: button.max_quantity
-            } : undefined;
+          const buttonType = button && 'type' in button ? button.type : undefined;
           if(buttonType?._ !== 'buttonTypeRequestPeer' || buttonType.peer_type._ === 'requestPeerTypeCreateBot') {
             throw new Error('REQUEST_CHAT_UNSUPPORTED');
           }

@@ -17,12 +17,12 @@ import {toastNew} from '@components/toast';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
 import {i18n} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import tsNow from '@helpers/tsNow';
 import {useAppConfig} from '@stores/appState';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppInviteFriendsTab} from '@components/solidJsTabs';
 import {getActiveServerHost} from '@config/serverContext';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {TeagramUserInvite, TeagramUserInvites} from '@layer';
 import styles from '@components/sidebarLeft/tabs/inviteFriends.module.scss';
 

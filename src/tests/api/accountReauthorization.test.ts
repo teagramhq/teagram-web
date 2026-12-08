@@ -37,8 +37,7 @@ describe('account reauthorization', () => {
       accountNumber: 2,
       baseDcId: 2,
       rootScope: {dispatchEvent: vi.fn()},
-      appUsersManager: {saveApiUser: vi.fn()},
-      appAccountManager: {saveSessionUser: vi.fn()}
+      appUsersManager: {saveApiUser: vi.fn()}
     });
 
     await manager.setUserAuth({id: 42, dcID: 2, date: 1} as any, true);

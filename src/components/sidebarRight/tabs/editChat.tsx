@@ -39,9 +39,9 @@ import type {LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {appSettings} from '@stores/appSettings';
-import {useAppConfig} from '@stores/appState';
 import type {AppEditChatTab} from '@components/solidJsTabs/tabs';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {useAppConfig} from '@stores/appState';
 
 const PERMISSION_FLAGS = [
   'send_stickers',

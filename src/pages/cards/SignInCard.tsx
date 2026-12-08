@@ -313,7 +313,7 @@ export default function SignInCard(_props: {spec: Spec}) {
       <div class="input-wrapper">
         <ServerSelectionField>
           {countryInputField.container}
-          {/* One grid cell with its error line, so the empty line takes no wrapper gap. */}
+          {/* one grid cell with its error line, so that the line takes no gap of the wrapper while empty */}
           <div class={styles.fieldWithError}>
             {telInputField.container}
             <AuthCardError content={floodError()} describes={telEl} />

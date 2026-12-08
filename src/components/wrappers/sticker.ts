@@ -56,11 +56,11 @@ const locksUrls: {[docId: string]: string} = {};
 
 export const videosCache: {[key: string]: Promise<any>} = {};
 
+// * neither the premium lock nor a spoiler over the sticker is its thumbnail
 export const handleStickerError = (error: unknown) => (
   (error as ApiError)?.type !== 'MIDDLEWARE' && console.error(error)
 );
 
-// * neither the premium lock nor a spoiler over the sticker is its thumbnail
 const getThumbFromContainer = (container: HTMLElement) => {
   let element = container.firstElementChild as HTMLElement;
   while(element && (element.classList.contains('premium-sticker-lock') || element.classList.contains('media-spoiler-container'))) {

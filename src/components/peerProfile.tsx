@@ -70,8 +70,6 @@ import {showPeerReport} from '@components/popups/reportAd';
 import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
-import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
-import type {FragmentLinkInput} from '@lib/fragmentLink';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {LangPackKey} from '@lib/langPack';
 import type {ChatSetPeerOptions} from '@lib/appImManager';
@@ -93,6 +91,8 @@ import {useCurrentRtmpCall} from '@components/rtmp/hooks';
 import addContact from '@components/addContact';
 import showMutePopup from '@components/popups/mute';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
+import type {FragmentLinkInput} from '@lib/fragmentLink';
 
 keepMe(ripple);
 

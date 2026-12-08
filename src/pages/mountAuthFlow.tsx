@@ -23,6 +23,7 @@ import {AuthFlowContextValue, CardSpec, navigateAuth} from '@/pages/authFlow';
  * ```
  */
 export type MountAuthFlowState = Exclude<AuthState, AuthState.signedIn>;
+
 /** The mounted host, for whoever mounted it. */
 export type AuthFlowHost = {
   /** Plays the host's way out; settles once it is out of sight. */
@@ -45,7 +46,7 @@ export type AuthFlowOptions = Pick<AuthFlowContextValue, 'accountNumber' | 'mana
   overApp?: boolean,
   /** Comes in from the screen it was opened on rather than being there at once. */
   animateEnter?: boolean,
-  /** Persists theme changes to common state before the account worker starts. */
+  /** Saves the theme the sign-in screens switch to, where the tab has no account to keep it in. */
   persistTheme?: (name: AppTheme['name']) => Promise<void>
 };
 
@@ -67,7 +68,7 @@ export function mountAuthFlow(authState: MountAuthFlowState, options: AuthFlowOp
   root.style.display = 'contents';
   document.body.appendChild(root);
 
-  let host!: AuthFlowHost;
+  let host: AuthFlowHost;
   const dispose = render(() => <AuthCardsHost {...options} ref={(value) => host = value}/>, root);
 
   let disposed = false;

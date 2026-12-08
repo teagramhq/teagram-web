@@ -18,7 +18,7 @@ import windowSize from '@helpers/windowSize';
 import {attachClickEvent, simulateClickEvent} from '@helpers/dom/clickEvent';
 import filterUnique from '@helpers/array/filterUnique';
 import safeAssign from '@helpers/object/safeAssign';
-import {AppManagers, ReadingManagers} from '@lib/managers';
+import {ReadingManagers} from '@lib/managers';
 import {FilterType} from '@lib/storages/dialogs';
 import filterAsync from '@helpers/array/filterAsync';
 import getParticipantPeerId from '@appManagers/utils/chats/getParticipantPeerId';

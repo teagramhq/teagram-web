@@ -155,10 +155,10 @@ export class AppManagersManager {
       return urls;
     });
 
-    rootScope.addEventListener('account_logged_in', async({accountNumber, userId}) => {
+    rootScope.addEventListener('account_logged_in', async({accountNumber, userId, isNewAccount}) => {
       // * a new account goes to the first free slot, and Web A leaves gaps: the same one may be after it
       const existing = (await AccountController.getAccounts()).find(([otherAccountNumber, accountData]) => {
-        return otherAccountNumber !== accountNumber && accountData.userId === userId;
+        return otherAccountNumber !== accountNumber && accountData.userId === userId && !isNewAccount;
       });
       if(existing) {
         const [otherAccountNumber] = existing;

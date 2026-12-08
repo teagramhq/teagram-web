@@ -6,13 +6,11 @@ const storage = vi.hoisted(() => {
   return {
     values,
     get: vi.fn(async(key: string) => clone(values[key])),
-    getFresh: vi.fn(async(key: string) => clone(values[key])),
     set: vi.fn(async(obj: Record<string, any>) => {
       for(const key in obj) {
         values[key] = clone(obj[key]);
       }
     }),
-    flush: vi.fn(async() => {}),
     delete: vi.fn(async(key: string) => {
       delete values[key];
     })

@@ -1,8 +1,8 @@
 import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import EventListenerBase from '@helpers/eventListenerBase';
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {MyMessage} from '@appManagers/appMessagesManager';
 import type {Message} from '@layer';
 import type {TabManagers} from '@lib/managers';
@@ -55,8 +55,9 @@ export class ConferenceInvitesControllerFacade extends EventListenerBase<Confere
     if(this.controller) return Promise.resolve(this.controller);
     if(this.loading) return this.loading;
     if(!this.managers) return Promise.reject(new Error('conference invite controller requested before managers were constructed'));
-
+    // * the account this engine was started for: read once, before the chunk loads
     const managers = bindManagersToSession(this.managers);
+
     this.loading = import('@lib/calls/conferenceInvitesControllerImpl').then(({default: controller}) => {
       controller.addEventListener('instance', (instance) => this.dispatchEvent('instance', instance));
       this.controller = controller;
@@ -64,9 +65,7 @@ export class ConferenceInvitesControllerFacade extends EventListenerBase<Confere
 
       const pendingEvents = this.pendingEvents;
       this.pendingEvents = [];
-      for(const event of pendingEvents) {
-        rootScope.dispatchEvent(event.name, event.data as never);
-      }
+      controller.replayPendingEvents(pendingEvents);
       return controller;
     }).finally(() => {
       this.loading = undefined;

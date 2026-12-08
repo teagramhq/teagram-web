@@ -1504,11 +1504,12 @@ export default class ReactionElement extends HTMLElement {
           genericResult?.setPosition();
 
           // the effect around starts as a reaction flown to it comes near, the reaction itself plays as it lands
-          if(iconPlayer && div && !onlyAround && options.landingPromise) {
+          if(div && !onlyAround && options.landingPromise) {
             options.landingPromise.then(playIcon);
           } else {
             playIcon();
           }
+
           aroundPlayer.play();
         };
         (iconPlayer || aroundPlayer as LottiePlayer).onFirstFrame(startAnimation);

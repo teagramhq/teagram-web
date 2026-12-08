@@ -1,9 +1,10 @@
 import {createEffect, createRoot, createSignal, createUniqueId, on} from 'solid-js';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
-import {logger} from '@lib/logger';
-import {createSearchGroup, getSearchTransitionDuration} from '@components/searchGroup';
+import {createSearchGroup} from '@components/searchGroup';
 import type {SearchGroup} from '@components/searchGroup';
+import {logger} from '@lib/logger';
+import {getSearchTransitionDuration} from '@components/searchGroup';
 import crossfadeContent, {CROSS_FADE_KEYFRAMES, getAnimatedOptions} from '@helpers/dom/crossfadeContent';
 import DialogsContextMenu from '@components/dialogsContextMenu';
 import Scrollable, {ScrollableX} from '@components/scrollable';
@@ -28,10 +29,12 @@ import findUpClassName from '@helpers/dom/findUpClassName';
 import findUpTag from '@helpers/dom/findUpTag';
 import App, {getAppVersionText} from '@config/app';
 import {hasWebVersionUpdate} from '@lib/webVersion';
-import Modes from '@config/modes';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import sessionStorage from '@lib/sessionStorage';
 import {scopeServerStorageKey} from '@config/serverContext';
+import Modes from '@config/modes';
+import flatten from '@helpers/array/flatten';
+import type {ActiveAccountNumber} from '@lib/accounts/types';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 import isLastInputPointer from '@helpers/dom/inputModality';
 import {attachClickEvent, CLICK_EVENT_NAME, simulateClickEvent} from '@helpers/dom/clickEvent';
@@ -72,7 +75,7 @@ import {MyDocument} from '@appManagers/appDocsManager';
 import getAttachMenuBotIcon from '@appManagers/utils/attachMenuBots/getAttachMenuBotIcon';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 import wrapUrl from '@lib/richTextProcessor/wrapUrl';
-import flatten from '@helpers/array/flatten';
+import {updateSearchHelperResults} from '@components/sidebarLeft/searchHelperResults';
 import {AttachMenuBot, User} from '@layer';
 import {Middleware, MiddlewareHelper} from '@helpers/middleware';
 import wrapEmojiStatus from '@components/wrappers/emojiStatus';
@@ -93,7 +96,7 @@ import showAccountsLimitPopup from '@components/sidebarLeft/accountsLimitPopup';
 import {changeAccount, changeAccountWithPrivateInviteHandoff} from '@lib/accounts/changeAccount';
 import type {PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 import switchAccount from '@lib/accounts/switchAccount';
-import addAccountFlow from '@lib/accounts/addAccount';
+import addAccount from '@lib/accounts/addAccount';
 import uiNotificationsManager from '@lib/uiNotificationsManager';
 import {renderFoldersSidebarContent} from '@components/sidebarLeft/foldersSidebarContent';
 import SolidJSHotReloadGuardProvider, {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -122,10 +125,10 @@ import {useCollapsedCommunityDialogsKey} from '@stores/communities';
 import isCommunity from '@appManagers/utils/communities/isCommunity';
 import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
-import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
-import type {SearchActions, SearchInitResult} from './searchLoading';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
+import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
+import type {SearchActions, SearchInitResult} from './searchLoading';
 
 
 // * the key of the search chip that keeps the search inside the archive
@@ -374,7 +377,7 @@ export class AppSidebarLeft extends SidebarSlider {
 
     // * another account: its own emoji status and archive, even when both are premium
     rootScope.addEventListener('account_switched', () => {
-      onPremium();
+      void onPremium();
       void updateArchivedCount().catch(noop);
       void warmTopPeers();
     });
@@ -1650,13 +1653,15 @@ export class AppSidebarLeft extends SidebarSlider {
         promises.push(promise);
       }
 
-      Promise.all(promises)
-      .then((arrays) => {
-        if(!helperMiddleware()) return;
+      Promise.all(promises).then((arrays) => {
         // * an earlier query answering late must not take the chips of the current one away
+        if(!helperMiddleware()) {
+          return;
+        }
+
+        // * the chips shown stay until the new ones are known
         setHelperChips(flatten(arrays));
-      })
-      .catch((error) => log.error('Failed to update search helper results', error));
+      });
     };
 
     replaySearchQuery(this.inputSearch.value, (search) => {
@@ -1958,12 +1963,7 @@ export class AppSidebarLeft extends SidebarSlider {
     });
   }
 
-  public addAccount = async(
-    e?: MouseEvent | TouchEvent,
-    forceSameTab = false,
-    hash?: string,
-    inviteHandoff?: PrivateUsernameInviteAccountHandoff
-  ): Promise<'added' | 'limit' | 'max' | 'handoff-failed'> => {
+  public addAccount = async(e?: MouseEvent | TouchEvent, forceSameTab = false, hash?: string, inviteHandoff?: PrivateUsernameInviteAccountHandoff): Promise<'added' | 'limit' | 'max' | 'handoff-failed'> => {
     const [totalAccounts, accountNumber] = await Promise.all([
       AccountController.getTotalAccounts(),
       AccountController.getFreeAccountNumber()
@@ -1981,29 +1981,40 @@ export class AppSidebarLeft extends SidebarSlider {
       return 'limit';
     }
 
+    // * the first slot is free only when Web A has signed its account out, and a tab opened on it goes to
+    // * the accounts after it (see index.ts): it is signed in to here
+    if((e?.ctrlKey || e?.metaKey) && accountNumber !== 1) {
+      // * the sign-in screen's back button returns here
+      await sessionStorage.set({previous_account: getCurrentAccount()});
+      changeAccount(accountNumber, true);
+      return 'added';
+    }
+
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     const openTabs = apiManagerProxy.getOpenTabsCount();
 
     const newTab = !!inviteHandoff || (!forceSameTab && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode)));
+    if(!newTab) {
+      localStorage.setItem(scopeServerStorageKey('previous-account'), getCurrentAccount() + '');
+      appImManager.goOffline();
+
+      localStorage.setItem(scopeServerStorageKey('should-animate-auth'), 'true');
+    }
+
+    // * the sign-in is a screen of the whole tab: the client comes back from Picture-in-Picture for it
+    if(isClientPipOpen()) {
+      closeClientPip();
+    }
+
     if(inviteHandoff) {
-      const transferred = await changeAccountWithPrivateInviteHandoff(accountNumber, inviteHandoff);
+      const transferred = await changeAccountWithPrivateInviteHandoff((totalAccounts + 1) as ActiveAccountNumber, inviteHandoff);
       if(!transferred) {
         inviteHandoff.cancel();
         return 'handoff-failed';
       }
-      return 'added';
-    }
-
-    if(newTab) {
-      changeAccount(accountNumber, true);
     } else {
-      if(isClientPipOpen()) {
-        closeClientPip();
-      }
-
-      await addAccountFlow(accountNumber);
+      changeAccount((totalAccounts + 1) as ActiveAccountNumber, newTab, undefined, hash);
     }
-
     return 'added';
   };
 }

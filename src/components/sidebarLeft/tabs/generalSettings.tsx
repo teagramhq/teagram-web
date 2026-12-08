@@ -25,8 +25,8 @@ import fastSmoothScroll from '@helpers/fastSmoothScroll';
 import ChatThemesPicker from '@components/chatThemesPicker';
 import ChatBackgroundStore from '@lib/chatBackgroundStore';
 import appDownloadManager from '@lib/appDownloadManager';
-import {SERVER_CHOICE_KEY} from '@config/serverSelection';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {SERVER_CHOICE_KEY} from '@config/serverSelection';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — text size, chat background, animations toggle, lite mode entry

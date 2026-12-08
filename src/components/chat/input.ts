@@ -7,8 +7,8 @@ import sliceMessageEntities from '@helpers/sliceMessageEntities';
 import type {MyDraftMessage} from '@appManagers/appDraftsManager';
 import type {AppMessagesManager, MessageSendingParams, MyMessage, SuggestedPostPayload} from '@appManagers/appMessagesManager';
 import type Chat from '@components/chat/chat';
-import showForwardPopup from '@components/popups/forward';
 import type {AppImManager} from '@lib/appImManager';
+import showForwardPopup from '@components/popups/forward';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import Modes from '@config/modes';
 import ChatRecording from '@components/chat/recording/chatRecording';
@@ -36,6 +36,7 @@ import {
   InputMedia
 } from '@layer';
 import StickersHelper from '@components/chat/stickersHelper';
+import canSafelyEditRichMessage from './inputEditor/richMessageEditability';
 import ChatInputPlate, {CHAT_INPUT_PLATE_SINGLE_CLASS} from '@components/chat/controlPlate';
 import showSendGiftPopup from '@components/popups/sendGift';
 import ButtonIcon from '@components/buttonIcon';
@@ -200,12 +201,10 @@ import resolveEphemeralCommand, {
 import generatePremiumIcon from '@components/generatePremiumIcon';
 import deriveEditorDraftContent from '@components/chat/inputEditor/draftContent';
 import captureInputContent from '@components/chat/inputEditor/captureInputContent';
-
-const RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY = 1000;
-import getRichMessagePostingChoice from '@components/chat/inputEditor/richMessagePostingChoice';
-import canSafelyEditRichMessage from '@components/chat/inputEditor/richMessageEditability';
 import {APP_TABS} from '@lib/appColumns';
 import verifyMenuItem from '@helpers/verifyMenuItem';
+
+const RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY = 1000;
 
 const HOT_CHAT_INPUTS = import.meta.hot ? [] as ChatInput[] : null;
 let botCommandsListId = 0;
@@ -3079,7 +3078,6 @@ export default class ChatInput {
       autoDeletePeriod,
       canManageAutoDelete,
       peerMuted,
-      ackedGlobalPrivacy,
       isAnonymousSending
     ] = await Promise.all([
       this.chat.isChannel ? this.managers.appPeersManager.isBroadcastGroup(peerId) : false,
@@ -3095,10 +3093,7 @@ export default class ChatInput {
       modifyAckedPromise(this.chat.getAutoDeletePeriod()),
       this.chat.canManageAutoDelete(),
       this.managers.appNotificationsManager.isPeerLocalMuted({peerId, respectType: false}),
-      this.btnSendGift ?
-        modifyAckedPromise(this.managers.acknowledged.appPrivacyManager.getGlobalPrivacySettings()) :
-        undefined,
-      this.managers.appMessagesManager.isAnonymousSending(peerId)
+      this.chat.isAnonymousSending
     ]);
 
     // * the placeholder needs the same flags: not asked for again, one after another
@@ -5113,6 +5108,7 @@ export default class ChatInput {
         undefined
     );
     if(richMessage) {
+      const {default: getRichMessagePostingChoice} = await import('@components/chat/inputEditor/richMessagePostingChoice');
       const postingChoice = await getRichMessagePostingChoice(managers);
       if(postingChoice === 'cancel') return false;
       if(postingChoice === 'plain') {
@@ -6234,14 +6230,13 @@ export default class ChatInput {
     }
 
     let richMessageSet = false;
-    const editor = this.messageInputEditor;
-    if(richMessage && editor) {
+    if(richMessage && this.messageInputEditor) {
       if(!canSafelyEditRichMessage(richMessage)) {
         toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
         return false;
       }
       this.richMessageInput?.prepareForRichMessage();
-      richMessageSet = editor.setRichMessage(richMessage);
+      richMessageSet = this.messageInputEditor.setRichMessage(richMessage);
       if(!richMessageSet) {
         toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
         return false;

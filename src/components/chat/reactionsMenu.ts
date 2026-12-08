@@ -39,9 +39,9 @@ import partition from '@helpers/array/partition';
 import {PAID_REACTION_EMOJI_DOCID} from '@lib/customEmoji/constants';
 import {StarsStar} from '@components/stars/starsAmount';
 import {cleanEmoji} from '@lib/richTextProcessor/fixEmoji';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {createReactionPickerEmojiTab} from './reactionsMenuEmojiAccess';
 import {onReactionAnimationRendered} from './reactionsMenuRender';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const REACTIONS_CLASS_NAME = 'btn-menu-reactions';
 const REACTION_CLASS_NAME = REACTIONS_CLASS_NAME + '-reaction';

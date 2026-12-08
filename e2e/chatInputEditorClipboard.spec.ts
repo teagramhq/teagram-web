@@ -3,7 +3,7 @@ import {expect, type Page} from '@playwright/test';
 import {test} from './workerContext';
 import type {ChatInputEditorBrowserHarness} from './fixtures/chatInputEditor';
 import {createChatInputEditorTestData} from '@components/chat/inputEditor/testData';
-import type {RichMessage, MessageEntity} from '@layer';
+import type {MessageEntity, RichMessage} from '@layer';
 
 declare global {
   interface Window {

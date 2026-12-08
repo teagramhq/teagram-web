@@ -307,7 +307,7 @@ test('logs and reports a rich-message restore error after the editor loads', asy
     ChatInput.prototype.setInputValue.apply(host, args);
 
   ChatInput.prototype.setInputValue.call(host, '', true, false, undefined, completeRichMessage);
-  host.richMessageInput = {editor, richReady: Promise.resolve()};
+  host.richMessageInput = {editor, richReady: Promise.resolve(), prepareForRichMessage: vi.fn()};
   pending.resolve();
 
   await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Failed to restore rich message in the composer', error));

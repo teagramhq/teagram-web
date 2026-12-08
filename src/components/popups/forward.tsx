@@ -190,18 +190,11 @@ export default async function showForwardPopup(
   });
 
   const handleCopyLink = async() => {
-    if(story) {
-      copyTextToClipboard(story.link);
-      toastNew({langPackKey: 'LinkCopied'});
-      handle.hide();
-      return;
-    }
-
     const url = await buildFragmentLinkURLOrReport(async() => {
       const fromPeerIdStr = Object.keys(peerIdMids)[0];
       const fromPeerId = fromPeerIdStr.toPeerId();
       const mid = peerIdMids[fromPeerIdStr as any as number][0];
-      const username = await managers.appPeersManager.getPeerUsername(fromPeerId);
+      const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
       const msgId = getServerMessageId(mid);
       return username ?
         {type: 2, username, messageId: BigInt(msgId)} :

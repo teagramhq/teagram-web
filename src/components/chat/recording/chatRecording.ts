@@ -128,7 +128,7 @@ export default class ChatRecording {
     if(this.videoRecorder) {
       // Just the centered round preview — all recording controls stay in the
       // chat input (the same voiceRecordingPanel + btn-send the voice flow
-      // uses). It mounts on the overlay root when recording starts, so it is reliably screen-centered.
+      // uses). Mounted on <body> so it's reliably screen-centered.
       // * a story's reply is recorded over the stories viewer, which stands above the chat
       this.videoRecordingPanel = createVideoRecordingPanel(isStory);
     }

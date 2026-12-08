@@ -109,7 +109,9 @@ export function isFlagOn(flag: KeptFlag) {
 }
 
 const Modes = {
-  // Private targets stay on the configured server even when experimental flags are kept.
+  // * or a preview whose account lives on the test DCs (VITE_TEST_DC, from its seed - see
+  // * vite.preview.config.ts), so that no link to it needs ?test=1 to work. The URL alone: the test
+  // * servers have storage of their own, so the switch is the tab's, never the whole site's
   test: !PRIVATE_TARGET && (isFlagInURL('test') || !!import.meta.env.VITE_TEST_DC),
   debug: isFlagOn('debug'),
   // * the log ring buffers without the rest of debug mode (see lib/debug/logsBuffer)
@@ -147,8 +149,7 @@ const Modes = {
   multipleTransports: !PRIVATE_TARGET && !!(import.meta.env.VITE_MTPROTO_AUTO && import.meta.env.VITE_MTPROTO_HAS_HTTP && import.meta.env.VITE_MTPROTO_HAS_WS) && !isFlagOn('noMultipleTransports'),
   // Perfect Forward Secrecy: every networker talks over a temporary auth key
   // bound to the stored permanent one (auth.bindTempAuthKey), replaced once it
-  // expires or the server forgets it. On upstream by default; private targets keep it off until
-  // the server supports the temporary-key handshake. ?noPfs=1 turns it off elsewhere (the
+  // expires or the server forgets it. On by default; ?noPfs=1 turns it off (the
   // worker sees it too — makeWorkerURL forwards query params).
   pfs: !PRIVATE_TARGET && !isFlagOn('noPfs'),
   // The keyboard and screen-reader layer: focus traps, roving tab stops, focus

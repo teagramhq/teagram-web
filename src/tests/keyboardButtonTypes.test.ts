@@ -11,6 +11,7 @@ registerHotReloadGuard({
   appSidebarRight: (mocked2 as any).default
 });
 
+
 const mocks = vi.hoisted(() => ({
   setInnerPeer: vi.fn(),
   toggleSidebar: vi.fn(),

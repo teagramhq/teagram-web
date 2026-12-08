@@ -34,9 +34,9 @@ import {
   getMediaTypeForProfileTab,
   getProfileTabForMediaType
 } from '@components/sharedMediaProfileTab';
-import {applyAfterProfilePreparation} from './sharedMediaTabHelpers';
 import type {AppEditBotTab, AppEditChatTab, AppEditContactTab, AppEditTopicTab} from '@components/solidJsTabs/tabs';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {applyAfterProfilePreparation} from './sharedMediaTabHelpers';
 
 type SharedMediaHistoryStorage = Partial<{
   [type in SearchSuperType]: {mid: number, peerId: PeerId}[]
@@ -166,27 +166,25 @@ const SharedMedia: Component = () => {
     const callbacks = await applyAfterProfilePreparation(Promise.all([
       cleanupHTML(),
       toggleEditBtn(true),
-      changeTitleKey(),
-      (() => {
-        !tab.noProfile && createRoot((dispose) => {
-          tab.middlewareHelper.onDestroy(dispose);
-          tab.scrollable.append(renderPeerProfile({
-            peerId: tab.peerId,
-            threadId: tab.threadId,
-            isDialog: tab.isDialog,
-            scrollable: tab.scrollable,
-            setCollapsedOn: tab.container,
-            slider: tab.slider,
-            openChatStack: tab.openChatStack,
-            searchSuperContainer: tab.searchSuper.container,
-            onPinnedGiftsChange: (gifts) => {
-              tab.searchSuper.setPinnedGifts(gifts);
-            }
-          }, HotReloadGuard));
-        });
-        return () => {};
-      })()
+      changeTitleKey()
     ]), () => {
+      !tab.noProfile && createRoot((dispose) => {
+        tab.middlewareHelper.onDestroy(dispose);
+        tab.scrollable.append(renderPeerProfile({
+          peerId: tab.peerId,
+          threadId: tab.threadId,
+          isDialog: tab.isDialog,
+          scrollable: tab.scrollable,
+          setCollapsedOn: tab.container,
+          slider: tab.slider,
+          openChatStack: tab.openChatStack,
+          searchSuperContainer: tab.searchSuper.container,
+          onPinnedGiftsChange: (gifts) => {
+            tab.searchSuper.setPinnedGifts(gifts);
+          }
+        }, HotReloadGuard));
+      });
+
       // * keep same layout
       if(tab.noProfile) {
         tab.container.classList.add('profile-container');

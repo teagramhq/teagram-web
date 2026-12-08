@@ -14,7 +14,6 @@ import ChatThemesPicker from '@components/chatThemesPicker';
 
 import TipCard, {openSettingsTab, TipCardButton, useTipReady} from '@components/chatTips/tipCard';
 import styles from '@components/chatTips/chatTips.module.scss';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 /**
  * Appearance tip — macOS' `WidgetAppearanceController`: System / Dark / Light in the button row,
@@ -85,7 +84,10 @@ export default function AppearanceTipCard() {
       buttons={buttons()}
       contentTitle={i18n('ColorTheme')}
       description={i18n('ChatTips.Appearance.Description', [
-        anchorCallback(() => openSettingsTab(appSidebarLeft, hotReloadGuard.tabs.AppGeneralSettingsTab))
+        anchorCallback(async() => {
+          const {AppGeneralSettingsTab} = await import('@components/solidJsTabs/tabs');
+          openSettingsTab(appSidebarLeft, AppGeneralSettingsTab);
+        })
       ])}
     >
       <ChatThemesPicker

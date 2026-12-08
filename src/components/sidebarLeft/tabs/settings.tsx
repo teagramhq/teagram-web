@@ -1,5 +1,17 @@
 import {createSignal, For, onCleanup, onMount, Show} from 'solid-js';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
+import {AppPrivacyAndSecurityTab} from '@components/solidJsTabs/tabs';
+import {AppChatFoldersTab} from '@components/solidJsTabs/tabs';
+import {
+  AppEditProfileTab,
+  AppGeneralSettingsTab,
+  AppInviteFriendsTab,
+  AppKeyboardShortcutsTab,
+  AppLanguageTab,
+  AppNotificationsTab,
+  AppSpeakersAndCameraTab,
+  getEditProfileInitArgs
+} from '@components/solidJsTabs';
 import lottieLoader from '@lib/lottie/lottieLoader';
 import ButtonIcon from '@components/buttonIcon';
 import rootScope from '@lib/rootScope';
@@ -31,12 +43,12 @@ import {SettingsSearchItem} from '@lib/settingsSearch';
 import {openSettingsSearchItem} from '@lib/settingsSearch/navigate';
 import {ROOT_SECTION_ID} from '@lib/settingsSearch/registry';
 import {bumpRecentSettingsSearch} from '@lib/settingsSearch/recent';
-import {useAppConfig} from '@stores/appState';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import A11yButton from '@components/a11yButton';
 import {getAppVersionText} from '@config/app';
 import {getKeptFlags} from '@config/modes';
 import styles from '@components/sidebarLeft/tabs/settings.module.scss';
+import {useAppConfig} from '@stores/appState';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper — wraps a sub-tab declaration. If the tab has a static `getInitArgs`,
@@ -421,7 +433,7 @@ const Settings = () => {
       </Section>
       <Show when={appConfig.user_invites_enabled}>
         <Section>
-          <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppInviteFriendsTab).open()}>
+          <Row clickable={() => tab.slider.createTab(AppInviteFriendsTab).open()}>
             <Row.Icon icon="addmember_filled" />
             <Row.Title>{i18n('Teagram.Invite.Title')}</Row.Title>
           </Row>

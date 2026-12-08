@@ -435,13 +435,14 @@ export class ApiManager extends ApiManagerMethods {
 
     const accountNumber = this.getAccountNumber();
     const accountData = isNewAccount ? undefined : await AccountController.get(accountNumber);
+    // * a sign-in is over once the account is recorded: a tab that switches to it right after reads it
     await AccountController.update(accountNumber, {
       date: (userAuth as UserAuth).date,
       userId: (userAuth as UserAuth).id,
       dcId: (userAuth as UserAuth).dcID as TrueDcId,
+      sign_in_dc_id: undefined,
       newAccountUserId: isNewAccount ? userAuth.id :
-        accountData?.newAccountUserId === userAuth.id ? userAuth.id : null,
-      sign_in_dc_id: undefined
+        accountData?.newAccountUserId === userAuth.id ? userAuth.id : null
     });
 
     this.appAccountManager.saveSessionUser();
@@ -526,6 +527,7 @@ export class ApiManager extends ApiManagerMethods {
   private async logOutLocally() {
     if(this.loggingOut) return;
 
+
     this.loggingOut = true;
     const accountNumber = this.getAccountNumber();
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
@@ -567,6 +569,9 @@ export class ApiManager extends ApiManagerMethods {
       }
     }
 
+    // * a write still on its way would bring the data back after it is gone
+    await AccountController.whenUpdated(accountNumber);
+
     try {
       await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
     } catch(error) {
@@ -574,7 +579,6 @@ export class ApiManager extends ApiManagerMethods {
       await clearAllGuestCredentials();
     }
 
-    await AccountController.whenUpdated(accountNumber);
     this.baseDcId = undefined;
     await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
     this.rootScope.dispatchEvent('logging_out', {accountNumber, migrateTo: migrateAccountTo});

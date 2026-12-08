@@ -225,11 +225,11 @@ export async function mountQrFixtureApp(
   const flowContext: AuthFlowContextValue = {
     accountNumber: 1,
     managers,
+    openAccount: () => undefined,
+    isLeaving: () => false,
     current: () => ({name: 'signQR'}),
     navigate: (spec: CardSpec) => actions.push(`navigate:${spec.name}`),
     back: () => actions.push('back'),
-    openAccount: (accountNumber) => actions.push(`openAccount:${accountNumber}`),
-    isLeaving: () => false,
     toIm: async() => {
       actions.push('toIm');
     }

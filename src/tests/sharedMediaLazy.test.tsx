@@ -170,7 +170,6 @@ describe('shared media is loaded when it becomes visible', () => {
 
   it('does not reopen a sidebar that was hidden while its profile was loading', async() => {
     const tab = createTab();
-    mocks.loadSidebarMedia.mockResolvedValue(undefined);
     let shown = true;
     const opened = tab.open(() => shown);
     shown = false;

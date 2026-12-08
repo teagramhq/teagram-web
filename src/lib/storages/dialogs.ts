@@ -2021,8 +2021,8 @@ export default class DialogsStorage extends AppManager {
    * A custom folder is tested against contacts and holds peers that may still be missing - both
    * have to be there before its dialogs are read
    */
-  private prepareFolderForFilter(filterId: number, filterType = this.getFilterType(filterId)) {
-    if(this.isVirtualFilter(filterId, filterType) || REAL_FOLDERS.has(filterId)) {
+  private prepareFolderForFilter(filterId: number) {
+    if(this.isVirtualFilter(filterId) || REAL_FOLDERS.has(filterId)) {
       return;
     }
 
@@ -2159,7 +2159,7 @@ export default class DialogsStorage extends AppManager {
     const isForum = this.isFilterIdForForum(filterId);
     const isBotforum = this.appPeersManager.isBotforum(filterId);
     const isVirtualFilter = this.isVirtualFilter(filterId, filterType);
-    const preparePromise = this.prepareFolderForFilter(filterId, filterType);
+    const preparePromise = this.prepareFolderForFilter(filterId);
     if(preparePromise) {
       return preparePromise.then(() => {
         return this.getDialogsInner(options);

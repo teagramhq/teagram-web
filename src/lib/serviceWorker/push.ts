@@ -326,7 +326,7 @@ function onNotificationClick(event: NotificationEvent) {
       }
 
       // * verify account number
-      if(clientAccounts[i] === undefined || clientAccounts[i] !== data.accountNumber) {
+      if(clientAccounts[i] !== data.accountNumber) {
         continue;
       }
 

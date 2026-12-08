@@ -441,6 +441,7 @@ export class AppImManager extends EventListenerBase<{
     let chatTipsLoaded = false;
     const loadChatTips = () => {
       if(chatTipsLoaded || this.chat?.peerId) return;
+
       chatTipsLoaded = true;
       this.chatsContainer.removeEventListener('click', loadChatTips);
       this.chatsContainer.removeEventListener('focusin', loadChatTips);
@@ -3528,13 +3529,6 @@ export class AppImManager extends EventListenerBase<{
     this.updateStatus();
   }
 
-  // * Tip cards for the empty column - the account's own top peers and recently closed chats. Imported
-  // * lazily so this module (which the SolidJS hot-reload guard provider imports) isn't part of an
-  // * import cycle with the components the cards use. A second render replaces the first.
-  private renderChatTips() {
-    import('@components/chatTips').then(({renderChatTips}) => renderChatTips(this.chatsContainer));
-  }
-
   private loadSavedReactionTags() {
     savedReactionTags.splice(0, savedReactionTags.length);
     this.managers.appReactionsManager.getSavedReactionTags().then((tags) => {
@@ -3592,7 +3586,6 @@ export class AppImManager extends EventListenerBase<{
     this.chat.publishBackground('auto');
     apiManagerProxy.updateTabState('chatPeerIds', []);
     this.loadSavedReactionTags();
-    this.renderChatTips();
   }
 
   private scheduleStatusUpdates() {
@@ -3680,6 +3673,24 @@ export class AppImManager extends EventListenerBase<{
     }, 250 + 100);
   }
 
+  /**
+   * The page mirrors the chat already, so the answer is right here: no round trip to the worker before the chat
+   * starts opening, which on a busy main thread waits for a whole frame. A peer the page does not know asks the worker
+   */
+  private getPeerMigratedTo(peerId: PeerId, managers: ReadingManagers = this.managers) {
+    if(!peerId || peerId.isUser()) {
+      return;
+    }
+
+    const chat = apiManagerProxy.getChat(peerId.toChatId());
+    return chat ? getChatMigratedTo(chat) : this.getMigratedPeerId(peerId, managers);
+  }
+
+  // * a user never migrates, so it skips the worker round trip on the chat-open path
+  private getMigratedPeerId(peerId: PeerId, managers: ReadingManagers = this.managers): MaybePromise<PeerId | undefined> {
+    return peerId && !peerId.isUser() ? managers.appPeersManager.getPeerMigratedTo(peerId) : undefined;
+  }
+
   // * a chat can be built before any peer opens in it, it must not take the typing
   private canTypeIntoChat(chat: Chat, target: EventTarget, isTargetAnInput: boolean) {
     return !!(
@@ -3694,21 +3705,6 @@ export class AppImManager extends EventListenerBase<{
       chat.input.messageInput.isContentEditable
     );
   }
-
-
-  /**
-   * The page mirrors the chat already, so the answer is right here: no round trip to the worker before the chat
-   * starts opening, which on a busy main thread waits for a whole frame. A peer the page does not know asks the worker
-   */
-  private getPeerMigratedTo(peerId: PeerId, managers: ReadingManagers = this.managers) {
-    if(!peerId || peerId.isUser()) {
-      return;
-    }
-
-    const chat = apiManagerProxy.getChat(peerId.toChatId());
-    return chat ? getChatMigratedTo(chat) : managers.appPeersManager.getPeerMigratedTo(peerId);
-  }
-
   public async setPeer(options: Partial<ChatSetInnerPeerOptions> = {}, animate?: boolean): Promise<boolean> {
     const managers = bindManagersToSession(this.managers);
     options.peerId ??= NULL_PEER_ID;

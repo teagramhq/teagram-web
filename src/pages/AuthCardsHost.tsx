@@ -13,6 +13,9 @@ import themeController from '@helpers/themeController';
 import liteMode from '@helpers/liteMode';
 import Modes from '@config/modes';
 import useIsNightTheme from '@hooks/useIsNightTheme';
+import {changeAccount} from '@lib/accounts/changeAccount';
+import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
 import I18n from '@lib/langPack';
 
 import {Transition} from '@vendor/solid-transition-group';
@@ -68,11 +71,10 @@ const SignImportCard = lazy(() => import('@/pages/cards/SignImportCard'));
  * for the leaving card's exit animation before the new card enters. There's
  * no keep-alive: every card runs `onMount` / `onCleanup` on each visit.
  */
-export default function AuthCardsHost(props: AuthFlowOptions & {
-  ref: (host: AuthFlowHost) => void,
-  persistTheme?: (name: AppTheme['name']) => Promise<void>
-}): JSX.Element {
+export default function AuthCardsHost(props: AuthFlowOptions & {ref: (host: AuthFlowHost) => void}): JSX.Element {
+  const showBackButton = getCurrentAccount() !== 1;
   const isNightTheme = useIsNightTheme();
+
   let hostEl!: HTMLElement;
   let scrollableEl!: HTMLDivElement;
   // * back or signed in: whichever came first is where the host goes
@@ -114,7 +116,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {
     // ~1s later.
     hostEl.classList.add(styles.leaving);
     await props.toIm(host);
-    // Let the Teagram invite flow resume after its sign-in completes.
+    // A window event, not an import of the chat manager: a dynamic import of it from here would split the startup chunk.
     window.dispatchEvent(new Event('teagram-authorization-ready'));
   }
 

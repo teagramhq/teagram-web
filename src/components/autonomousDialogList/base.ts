@@ -20,9 +20,9 @@ import {MonoforumDialog} from '@lib/storages/monoforumDialogs';
 import Scrollable from '@components/scrollable';
 import SortedDialogList from '@components/sortedDialogList';
 import {AutonomousDialogList} from '@components/autonomousDialogList/dialogs';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {FOLDER_ID_ALL} from '@appManagers/constants';
 import {replaceChatPageSnapshot} from '@lib/chatPageSnapshotView';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 
 export const DIALOG_LOAD_COUNT = 20;

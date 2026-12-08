@@ -125,6 +125,7 @@ describe('keepClasses', () => {
     expect(reloads(stamped)).toBe(0);
   });
 });
+
 describe('keepClasses, what a live instance holds', () => {
   it('sees a constructor edit past a default object parameter', () => {
     // the default `{}` is the parameter list's, not the constructor's body
@@ -552,6 +553,7 @@ describe('keepClasses, what a live instance holds', () => {
     expect(reloads(hot)).toBe(1);
   });
 });
+
 describe('keepClasses, construction', () => {
   // three evaluations of a module: a method the construction does not call changes, then one it calls
   class Tab {
@@ -1097,3 +1099,4 @@ describe('hotEffect', () => {
     expect(cleanup).toHaveBeenCalledOnce();
   });
 });
+

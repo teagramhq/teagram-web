@@ -1,8 +1,8 @@
 import rootScope from '@lib/rootScope';
 import confirmationPopup from '@components/confirmationPopup';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {toastNew} from '@components/toast';
 import type {GuestAccountManagers} from '@lib/guestAccountLifecycle';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 export default function showLogOutPopup() {
   const managers = bindManagersToSession(rootScope.managers);

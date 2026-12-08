@@ -10,31 +10,20 @@ import {ActiveAccountNumber} from '@lib/accounts/types';
 const ANSWER_TIMEOUT = 300;
 
 const accounts: Map<string, ActiveAccountNumber> = new Map();
-const connectedClients: Set<string> = new Set();
 const waiting: Map<string, Array<() => void>> = new Map();
 
-export function setClientConnected(clientId: string) {
-  connectedClients.add(clientId);
-}
-
 export function setClientAccount(clientId: string, accountNumber: ActiveAccountNumber) {
-  if(!connectedClients.has(clientId)) return;
-
   accounts.set(clientId, accountNumber);
   waiting.get(clientId)?.forEach((resolve) => resolve());
   waiting.delete(clientId);
 }
 
 export function deleteClientAccount(clientId: string) {
-  connectedClients.delete(clientId);
   accounts.delete(clientId);
-  waiting.get(clientId)?.forEach((resolve) => resolve());
   waiting.delete(clientId);
 }
 
-export default async function getClientAccount(client: Client): Promise<ActiveAccountNumber | undefined> {
-  if(!connectedClients.has(client.id)) return;
-
+export default async function getClientAccount(client: Client): Promise<ActiveAccountNumber> {
   if(!accounts.has(client.id)) {
     await new Promise<void>((resolve) => {
       const list = waiting.get(client.id) ?? [];
@@ -42,8 +31,6 @@ export default async function getClientAccount(client: Client): Promise<ActiveAc
       waiting.set(client.id, list);
       setTimeout(resolve, ANSWER_TIMEOUT);
     });
-
-    if(!connectedClients.has(client.id)) return;
 
     // * a tab that does not answer (another build) is not waited for again
     if(!accounts.has(client.id)) {

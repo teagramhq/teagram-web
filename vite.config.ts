@@ -201,19 +201,6 @@ if(USE_OWN_SOLID) {
   console.log('using original solid');
 }
 
-// URLSearchParams serializes Vite's bare `worker_file` key as `worker_file=`, which
-// its dev worker transform does not match, so the worker would run without `define`.
-const workerFileQueryPlugin: Plugin = {
-  name: 'teagram-worker-file-query',
-  apply: 'serve',
-  configureServer(server) {
-    server.middlewares.use((req, _res, next) => {
-      if(req.url) req.url = req.url.replace(/([?&]worker_file)=(?=&)/, '$1');
-      next();
-    });
-  }
-};
-
 // V8 compiles a function the first time it runs, so the first opening of a chat, a sidebar tab or
 // a popup compiled its code in the middle of its animation — after every page load, since the code
 // cache holds only what ran at startup. This comment makes Chrome 136+ compile every function of a
@@ -278,6 +265,19 @@ function __waitForPreloadedCss(link, dep) {
   };
 }
 
+// URLSearchParams serializes Vite's bare `worker_file` key as `worker_file=`, which
+// its dev worker transform does not match, so the worker would run without `define`.
+const workerFileQueryPlugin: Plugin = {
+  name: 'teagram-worker-file-query',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use((req, _res, next) => {
+      if(req.url) req.url = req.url.replace(/([?&]worker_file)=(?=&)/, '$1');
+      next();
+    });
+  }
+};
+
 const baseConfig = defineConfig({
   define: {
     __MTPROTO_TARGET__: JSON.stringify(mtprotoTarget),
@@ -335,10 +335,11 @@ const baseConfig = defineConfig({
       // dropping the whole TdE2E suite (blockchain, call, crypto, keys, …) from
       // `pnpm test`.
       'e2e/**',
+      // scratch: a test file parked there is no part of the suite, and one
+      // that no longer resolves fails `pnpm test --run` and with it the build
+      'tmp/**',
       // These integration helpers use node:test and are run by the performance workflow.
-      'scripts/performance/**/*.test.mjs',
-      // Scratch tests outside the source tree are not part of this suite.
-      'tmp/**'
+      'scripts/performance/**/*.test.mjs'
     ],
     // coverage: {
     //   provider: 'v8',

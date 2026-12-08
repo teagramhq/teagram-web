@@ -19,7 +19,7 @@ import {isWebAppNameValid} from '@lib/richTextProcessor/webAppNameValidator';
 import appImManager, {JoinConferenceOptions} from '@lib/appImManager';
 import {makeFullMid} from '@appManagers/utils/messages/fullMid';
 import {INTERNAL_LINK_TYPE, InternalLinkTypeMap, InternalLink} from '@lib/internalLink';
-import type {AppManagers, TabManagers} from '@lib/managers';
+import {TabManagers} from '@lib/managers';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import {simulateClickEvent} from '@helpers/dom/clickEvent';
 import shake from '@helpers/dom/shake';
@@ -60,10 +60,11 @@ import parseBotAdminRights from '@appManagers/utils/bots/parseBotAdminRights';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
+import {APP_TABS} from '@lib/appColumns';
+import type {AppManagers} from '@lib/managers';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {handleStickerSetShareLinkClick, initialStickerSetShareLink, processInitialStickerSetShareLink, setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
-import {APP_TABS} from '@lib/appColumns';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 /**
  * A link whose section we know but whose path we do not — the one thing worse

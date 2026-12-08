@@ -1,11 +1,11 @@
 import blurActiveElement from '@helpers/dom/blurActiveElement';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import loadFonts from '@helpers/dom/loadFonts';
 import {doubleRaf} from '@helpers/schedulers';
 import isNativeVoiceRecorderSupported from '@helpers/voiceRecorder/isNativeSupported';
 import rootScope from '@lib/rootScope';
 import {performancePhaseTrace} from '@lib/appManagers/performanceTrace';
 import {logger} from '@lib/logger';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 import {disposeActiveAuthFlow} from '@/pages/mountAuthFlow';
 
@@ -43,22 +43,25 @@ export async function bootstrapIm(): Promise<void> {
   // Skip the opus-recorder fallback chunk entirely on browsers that have the
   // WebCodecs-based native path. Saves ~80 KB of WASM-shipping JS on every
   // sign-in for ~94% of users (May 2026 baseline).
-  const loadRecorder = (): Promise<{default: unknown} | null> =>
-    isNativeVoiceRecorderSupported() ? Promise.resolve(null) : import('@vendor/recorder.min.js' as any);
+  const loadRecorder = (): Promise<{default: unknown} | null> => {
+    return isNativeVoiceRecorderSupported() ? Promise.resolve(null) : import('@vendor/recorder.min.js' as any);
+  };
   const recorderImport: Promise<{default: unknown} | null> = import.meta.env.VITE_PERF_TRACE === '1' ?
     performancePhaseTrace.track('main.bootstrapIm.recorder.import', loadRecorder) :
     loadRecorder();
-  const loadAppTopLevel = () => importAppTopLevel();
+  const importAppDialogsManager = () => importAppTopLevel();
   const appDialogsManagerImport = import.meta.env.VITE_PERF_TRACE === '1' ?
-    performancePhaseTrace.track('main.bootstrapIm.appDialogsManager.import', loadAppTopLevel) :
-    loadAppTopLevel();
+    performancePhaseTrace.track('main.bootstrapIm.appDialogsManager.import', importAppDialogsManager) :
+    importAppDialogsManager();
   const loadBootstrapFonts = () => loadFonts();
   const fontsPromise = import.meta.env.VITE_PERF_TRACE === '1' ?
     performancePhaseTrace.track('main.bootstrapIm.fonts', loadBootstrapFonts) :
     loadBootstrapFonts();
-  const loadVideoFrameCallbackPolyfill = () => 'requestVideoFrameCallback' in HTMLVideoElement.prototype ?
-    Promise.resolve() :
-    import('@helpers/dom/requestVideoFrameCallbackPolyfill');
+  const loadVideoFrameCallbackPolyfill = () => {
+    return 'requestVideoFrameCallback' in HTMLVideoElement.prototype ?
+      Promise.resolve() :
+      import('@helpers/dom/requestVideoFrameCallbackPolyfill');
+  };
   const videoFrameCallbackPolyfillImport = import.meta.env.VITE_PERF_TRACE === '1' ?
     performancePhaseTrace.track('main.bootstrapIm.videoFrameCallbackPolyfill.import', loadVideoFrameCallbackPolyfill) :
     loadVideoFrameCallbackPolyfill();

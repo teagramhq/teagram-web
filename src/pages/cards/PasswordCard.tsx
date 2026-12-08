@@ -255,8 +255,8 @@ export default function PasswordCard(_props: {spec: Spec}) {
   });
 
   onCleanup(() => {
-    turnstile.cancel();
     gone = true;
+    turnstile.cancel();
     cancelFocus?.();
     if(getStateInterval) {
       clearInterval(getStateInterval);

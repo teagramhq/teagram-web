@@ -417,9 +417,6 @@ const SCROLLED_DOWN_THRESHOLD = 300;
 // * generous enough for slow media on a bad connection, short enough that a promise which will
 // * never settle cannot brick the chat
 const MEDIA_PROMISES_TIMEOUT = 10000;
-// * Peer setup includes network-bound UI parts, so allow them longer than individual media waits.
-const PEER_CHANGE_PREPARATION_TIMEOUT = 30000;
-export const PEER_CHANGED_ERROR = new Error('peer changed');
 
 // * where a chat opens, which its first frame is counted around (`ChatBubbles.getFirstScreen`): its end, a message
 // * jumped to, the first unread message, the message it was left at with where that stood
@@ -443,6 +440,9 @@ const loadPollMessageContent = () => pollMessageContentPromise ??= import('./bub
   pollMessageContentPromise = undefined;
   throw err;
 });
+// * Peer setup includes network-bound UI parts, so allow them longer than individual media waits.
+const PEER_CHANGE_PREPARATION_TIMEOUT = 30000;
+export const PEER_CHANGED_ERROR = new Error('peer changed');
 const HIDDEN_LINKS_PENDING_ATTRIBUTE = 'data-hidden-links-pending';
 const HIDDEN_LINKS_FALLBACK_ATTRIBUTE = 'data-hidden-links-fallback';
 
@@ -2446,7 +2446,9 @@ export default class ChatBubbles {
       if(!this.scrollable.loadedAll.bottom) {
         this.chat.setMessageId();
       } else {
-        this.renderNewMessage(message, true, this.sendFlights.claim(message));
+        const sendFlight = this.sendFlights.claim(message);
+        if(sendFlight) this.renderNewMessage(message, true, sendFlight);
+        else this.renderNewMessage(message, true);
       }
 
       this.updateHasMessages();
@@ -6460,7 +6462,6 @@ export default class ChatBubbles {
     this.batchProcessor.clear();
 
     this.getHistoryTopPromise = this.getHistoryBottomPromise = undefined;
-    this.historyRetries.length = 0;
     this.firstScreenRestPromise = undefined;
     this.fetchNewPromise = undefined;
     this.updateGradient = undefined;
@@ -6583,63 +6584,6 @@ export default class ChatBubbles {
     });
   }
 
-  /**
-   * Asks for the first history page as soon as the unread position is known, while `onChangePeer` is
-   * still resolving. Only a user chat is predictable this early: it is never a broadcast, and the peer
-   * mirror says whether it is restricted. `getHistory` reuses the request only when it asks for exactly
-   * this page of this peer change, so a plan that turns out different costs one wasted request, never a
-   * wrong render.
-   */
-  private prefetchOpenHistory(tempId: number, peerId: PeerId, readMaxId: number, dialog: Awaited<ReturnType<Chat['getDialogOrTopic']>>) {
-    // * this only speeds the open up, so it must never be what fails it
-    try {
-      const peer = apiManagerProxy.getPeer(peerId);
-      const historyStorage = this.chat.getHistoryStorage();
-      if(this.setPeerTempId !== tempId || !peerId.isUser() || !peer || isPeerRestricted(peer, false) || !historyStorage?.maxId) {
-        return;
-      }
-
-      const topMessageFullMid = makeFullMid(peerId, historyStorage.maxId);
-      // * the plain open of an unread-free chat: the newest message is the anchor and the page starts below it
-      if(this.pickUnreadAnchor(peerId, readMaxId, dialog, historyStorage, topMessageFullMid, false, false)[0] !== topMessageFullMid || !this.chat.getMessage(topMessageFullMid)) {
-        return;
-      }
-
-      const plan = this.planHistoryRequest(peerId, topMessageFullMid, true, false, topMessageFullMid, true, false);
-      const request = this.requestHistory(plan[0], plan[1], plan[2]);
-      // * a failure reaches whoever takes the request; a request nobody takes still leaves a trace
-      const warn = (error: unknown) => this.log.warn('history prefetch failed:', peerId, plan, error);
-      request.then((acked) => acked?.result?.catch?.(warn), warn);
-      this.historyPrefetch = {tempId, maxId: plan[0], loadCount: plan[1], backLimit: plan[2], request};
-    } catch(error) {
-      this.log.error('history prefetch failed:', peerId, error);
-    }
-  }
-
-  private pickUnreadAnchor(
-    peerId: PeerId,
-    readMaxId: number,
-    dialog: Awaited<ReturnType<Chat['getDialogOrTopic']>>,
-    historyStorage: ReturnType<Chat['getHistoryStorage']>,
-    topMessageFullMid: FullMid,
-    samePeer: boolean,
-    sameSearch: boolean
-  ): [lastMsgFullMid: FullMid, followingUnread: boolean, overrideAdditionMsgId: number] {
-    if(/* dialog.unread_count */
-      readMaxId &&
-      (!samePeer || (sameSearch && !this.shouldJumpToEndInsteadOfUnread(readMaxId))) &&
-      (!dialog || (!isSavedDialog(dialog) && dialog.unread_count !== 1))
-    ) {
-      const foundSlice = historyStorage.history.findSliceOffset(readMaxId);
-      const overrideAdditionMsgId = foundSlice && foundSlice.slice.isEnd(SliceEnd.Bottom) ?
-        foundSlice.slice[foundSlice.offset - 25] || foundSlice.slice[0] || readMaxId :
-        undefined;
-      return [makeFullMid(peerId, readMaxId), true, overrideAdditionMsgId];
-    }
-
-    return [topMessageFullMid, undefined, undefined];
-  }
-
   private getReadMaxIdAndDialog(peerId: PeerId) {
     return Promise.all([
       this.managers.appMessagesManager.getReadMaxIdIfUnread(peerId, this.chat.threadId),
@@ -6676,21 +6620,10 @@ export default class ChatBubbles {
     let hasReadInfo = false;
     let savedPosition: ReturnType<AppImManager['getChatSavedPosition']>;
     let hasSavedPosition = false;
-    let readMaxIdAndDialogPromise: ReturnType<ChatBubbles['getReadMaxIdAndDialog']>;
-    let cachedPeerSettings: PeerSettings;
     if(!samePeer) {
       // onChangePeer updates the peer type synchronously, then awaits its metadata lookups.
       // Start the independent unread/dialog reads during that wait for ordinary chat opens.
       const peerChange = this.chat.onChangePeer(options, m);
-      if(!lastMsgId && !options.savedReaction && !this.chat.threadId && !monoforumThreadId) {
-        readMaxIdAndDialogPromise = this.getReadMaxIdAndDialog(peerId);
-        readMaxIdAndDialogPromise.catch(noop);
-      }
-
-      const peerSettingsPromise = peerId.isUser() ? this.managers.acknowledged.appProfileManager.getPeerSettings(peerId).then(
-        (acked) => acked.cached ? acked.result : undefined,
-        (): PeerSettings => undefined
-      ) : undefined;
       if(!options.lastMsgId) {
         savedPosition = this.chat.appImManager.getChatSavedPosition(this.chat);
         hasSavedPosition = true;
@@ -6698,7 +6631,6 @@ export default class ChatBubbles {
 
       const initialHistoryStorage = this.chat.getHistoryStorage();
       if(
-        readMaxIdAndDialogPromise &&
         !options.savedReaction &&
         !options.lastMsgId &&
         !options.query &&
@@ -6708,20 +6640,20 @@ export default class ChatBubbles {
         !initialHistoryStorage.searchHistory &&
         !savedPosition?.mids
       ) {
-        const [_, readInfo, peerSettings] = await m(Promise.all([
+        const [_, readInfo] = await m(Promise.all([
           peerChange,
-          readMaxIdAndDialogPromise.then((info) => {
+          Promise.all([
+            this.managers.appMessagesManager.getReadMaxIdIfUnread(peerId, this.chat.threadId),
+            this.chat.getDialogOrTopic()
+          ]).then((info) => {
             this.prefetchOpenHistory(tempId, peerId, info[0], info[1]);
             return info;
-          }),
-          peerSettingsPromise
+          })
         ]));
         [readMaxId, dialog] = readInfo;
         hasReadInfo = true;
-        cachedPeerSettings = peerSettings;
       } else {
-        const [, peerSettings] = await m(Promise.all([peerChange, peerSettingsPromise]));
-        cachedPeerSettings = peerSettings;
+        await m(peerChange);
       }
     }
 
@@ -6776,7 +6708,10 @@ export default class ChatBubbles {
         lastMsgFullMid = topMessageFullMid;
       } else if(topMessageFullMid !== EMPTY_FULL_MID) {
         if(!options.savedReaction && !hasReadInfo) {
-          [readMaxId, dialog] = await m(readMaxIdAndDialogPromise || this.getReadMaxIdAndDialog(peerId));
+          [readMaxId, dialog] = await m(Promise.all([
+            this.managers.appMessagesManager.getReadMaxIdIfUnread(peerId, this.chat.threadId),
+            this.chat.getDialogOrTopic()
+          ]));
         }
 
         [lastMsgFullMid, followingUnread, overrideAdditionMsgId] = this.pickUnreadAnchor(peerId, readMaxId, dialog, historyStorage, topMessageFullMid, samePeer, sameSearch);
@@ -6797,8 +6732,7 @@ export default class ChatBubbles {
     // * a start parameter from a link to the bot chat that is already open (`reload` re-renders
     // * the same chat for an in-chat search and leaves the input alone)
     const startsBotFromLink = samePeer && sameSearch && !!startParam;
-    // * only a bot has a START button
-    if(startParam === undefined && this.chat.isBot && await m(this.chat.isStartButtonNeeded())) {
+    if(startParam === undefined && (samePeer || this.chat.isBot) && await m(this.chat.isStartButtonNeeded())) {
       startParam = BOT_START_PARAM;
     }
 
@@ -6822,12 +6756,6 @@ export default class ChatBubbles {
       // * `lastMsgFullMid` is the read cursor here, but we have to land on the delimiter after it
       if(followingUnread) {
         bubble = this.getFirstUnreadBubble(readMaxId) || bubble;
-      }
-
-      // * only a list on screen is scrolled to: a jump this one took over from may have rendered the
-      // * target into its own list, which nothing mounts now — that one is built again below
-      if(bubble && !bubble.isConnected) {
-        bubble = undefined;
       }
 
       if(bubble) {
@@ -6882,9 +6810,10 @@ export default class ChatBubbles {
 
       this.followStack.length = 0;
 
-      this.passEntities = {
-        messageEntityBotCommand: this.chat.isAnyGroup || this.chat.isBot
-      };
+      const isAnyGroup = samePeer ?
+        await m(this.managers.appPeersManager.isAnyGroup(peerId)) :
+        this.chat.isAnyGroup;
+      this.passEntities = {messageEntityBotCommand: isAnyGroup || this.chat.isBot};
     }
 
     if(DEBUG) {
@@ -6921,22 +6850,13 @@ export default class ChatBubbles {
       this.peerSettings,
       this.testPeerNonContactState
     );
-    const retainedPeerSettingsPeerId = this.peerSettingsPeerId;
-    const restoreHeldReads = samePeer && this.keepHeldReads();
     this.cleanup();
     if(samePeer) {
       this.peerSettings = retainedMessageLinkPolicy.peerSettings;
-      this.peerSettingsPeerId = retainedPeerSettingsPeerId;
-      if(restoreHeldReads) restoreHeldReads();
       this.testPeerNonContactState = retainedMessageLinkPolicy.testPeerNonContactState;
-    } else {
-      this.peerSettings = cachedPeerSettings;
-      // * `setPeerSettings` skips the same settings coming again, so these are the ones the reads are held by
-      if(cachedPeerSettings) this.peerSettingsPeerId = peerId;
     }
     this.refreshTestPeerNonContactState();
     const chatInner = this.chatInner = this.createChatInner();
-    this.gradientUnion.setInner(chatInner);
     if(samePeer) {
       chatInner.className = oldChatInner.className;
       chatInner.classList.remove('disable-hover', 'is-scrolling');
@@ -6958,24 +6878,7 @@ export default class ChatBubbles {
     let historyRenderError: unknown;
     let historyRenderPromise: Promise<unknown>;
     let historyRequestFailed = false;
-    let applyInputLayout: () => void;
-    let openingReadMaxId: ChatBubbles['openingReadMaxId'];
-    if(peerId.isAnyChat()) {
-      const promise = this.managers.appMessagesManager.getInboxReadMaxId(peerId, this.chat.threadId);
-      promise.catch(noop);
-      this.openingReadMaxId = openingReadMaxId = {key: getReadMaxIdKey(peerId, this.chat.threadId), promise};
-    }
-    const dropOpeningReadMaxId = () => {
-      if(this.openingReadMaxId === openingReadMaxId) this.openingReadMaxId = undefined;
-    };
     try {
-      if(!samePeer && !savedPosition?.mids && isGoingToBottomEnd &&
-        (chatType === ChatType.Chat || chatType === ChatType.Discussion)) {
-        // * it only reads the worker's cache: asked for along with the history, not in the middle of rendering its first
-        // * screen. Merging it and the loaded flag stay with performHistoryResult, so they still make the first frame
-        this.openingEphemeralHistory = this.requestEphemeralHistory();
-      }
-
       this.lazyLoadQueue.lock();
       const canScroll = samePeer && sameSearch;
       // const haveToScrollToBubble = (topMessage && (isJump || samePeer)) || isTarget;
@@ -7014,7 +6917,7 @@ export default class ChatBubbles {
         this.rankRenderers = new Map();
         this.canShowRanks = false;
 
-        // A welcome message is signed by nobody's role (Android drops the admin tag there).
+        // a welcome message is signed by nobody's role (Android drops the admin tag there)
         let chatId = this.peerId.toChatId();
         let canShowRanks = this.chat.type !== ChatType.Welcome && this.peerId.isAnyChat() && canHaveMemberTags(apiManagerProxy.getChat(chatId));
         if(this.chat.type === ChatType.Saved && !this.chat.threadId.isUser()) {
@@ -7039,14 +6942,20 @@ export default class ChatBubbles {
           const pendingRankChanges: Array<() => void> = this.pendingRankChanges = [];
 
           const installRanks = (ranks: Map<PeerId, BubbleNameRank>) => {
-            if(this.processRanks !== processRanks) return;
+            if(this.processRanks !== processRanks) {
+              return;
+            }
 
             this.ranks = ranks;
+            // * what changed while the list was on its way goes over it
             this.pendingRankChanges = undefined;
             pendingRankChanges.forEach((callback) => callback());
 
             getHeavyAnimationPromise().then(() => {
-              if(this.processRanks !== processRanks) return;
+              if(this.processRanks !== processRanks) {
+                return;
+              }
+
               processRanks.forEach((callback) => callback());
               this.processRanks = undefined;
             });
@@ -7058,16 +6967,23 @@ export default class ChatBubbles {
             (channelParticipants.participants as (ChatParticipant | ChannelParticipant)[]).forEach((participant) => {
               // * a basic group shows the tags it has, with no "admin" for an admin without one (as desktop)
               const rank = isBasicGroup ? (participant as ChatParticipant).rank : getParticipantRank(participant);
-              if(rank) ranks.set(getParticipantPeerId(participant), {rank, role: getMemberTagRole(participant)});
+              if(rank) {
+                ranks.set(getParticipantPeerId(participant), {rank, role: getMemberTagRole(participant)});
+              }
             });
 
             installRanks(ranks);
           }, (err) => {
-            if((err as ApiError).type !== 'CHAT_ADMIN_REQUIRED') this.log.error('ranks error', err);
+            if((err as ApiError).type !== 'CHAT_ADMIN_REQUIRED') {
+              this.log.error('ranks error', err);
+            }
+
             installRanks(new Map());
           });
 
-          if(ackedResult.cached) await m(setRanksPromise);
+          if(ackedResult.cached) {
+            await m(setRanksPromise);
+          }
         }
       }
 
@@ -7080,7 +6996,6 @@ export default class ChatBubbles {
         middleware,
         text: options.text,
         entities: options.entities,
-        deferInputLayout: (layout) => applyInputLayout = layout,
         deferUiCallbacks: true
       };
       preparedPeerChange = !samePeer ?
@@ -7111,25 +7026,21 @@ export default class ChatBubbles {
         return {prepared, ready};
       }).catch((error: unknown) => ({error}));
 
-      const firstScreen = this.getFirstScreen({chatType, peerId, savedPosition, followingUnread, readMaxId, isTarget, isJump, lastMsgFullMid});
       let historyRequest: Promise<Awaited<ReturnType<ChatBubbles['getHistory']>>>;
       if(!savedPosition?.mids) {
         historyRequest = this.getHistory1(
           !isJump && !additionalFullMid && lastMsgFullMid === topMessageFullMid ? EMPTY_FULL_MID : lastMsgFullMid,
           true,
           isJump,
-          additionalFullMid,
-          undefined,
-          firstScreen
+          additionalFullMid
         );
       } else {
-        const {promise, restPromise} = this.renderFirstScreen({history: savedPosition.mids}, firstScreen, (historyResult) => {
-          return getHeavyAnimationPromise().then(() => this.performHistoryResult(historyResult, true, true));
-        });
         historyRequest = Promise.resolve({
-          promise,
+          promise: getHeavyAnimationPromise().then(() => {
+            return this.performHistoryResult({history: savedPosition.mids}, true, true);
+          }) as any,
           cached: true,
-          waitPromise: restPromise || Promise.resolve()
+          waitPromise: Promise.resolve()
         });
       }
       historyRequest = historyRequest.catch((error: unknown) => {
@@ -7192,7 +7103,6 @@ export default class ChatBubbles {
         const prepared = await preparedPeerChange.catch((): undefined => undefined);
         if(prepared && middleware()) prepared.failPeerChange();
       }
-      dropOpeningReadMaxId();
       throw error;
     }
     let releasePeerInnerMounted!: () => void;
@@ -7225,8 +7135,6 @@ export default class ChatBubbles {
           // Keep the previous chat paired with its header until all new-peer UI setup is ready.
           this.chat.revealPreparedBackground();
           this.scrollable.replaceChildren(this.paddingTop, chatInner, this.paddingBottom);
-          applyInputLayout?.();
-          applyInputLayout = undefined;
           this.dismissPreloaderForVisibleHistory();
           releasePeerInnerMounted();
         } catch(error) {
@@ -7257,7 +7165,6 @@ export default class ChatBubbles {
     const peerReadyPromise = Promise.all([historyRenderPromise, peerUiReadyPromise]);
 
     const setPeerPromise = peerReadyPromise.then(async() => {
-      dropOpeningReadMaxId();
       log.warn('promise fulfilled');
 
       const mountedByLastMsgId = haveToScrollToBubble ? await m(lastMsgFullMid !== EMPTY_FULL_MID ? this.getMountedBubble(lastMsgFullMid) : {bubble: this.getLastBubble()}) : undefined;
@@ -7272,11 +7179,11 @@ export default class ChatBubbles {
       const scrollable = this.scrollable;
       scrollable.lastScrollDirection = 0;
       scrollable.lastScrollPosition = 0;
-      this.chat.revealPreparedBackground();
-      scrollable.replaceChildren(this.paddingTop, chatInner, this.paddingBottom);
-      applyInputLayout?.();
-      applyInputLayout = undefined;
-      this.dismissPreloaderForVisibleHistory();
+      if(samePeer) {
+        this.chat.revealPreparedBackground();
+        scrollable.replaceChildren(this.paddingTop, chatInner, this.paddingBottom);
+      }
+
       this.preloader.detach();
 
       if(oldPlaceholderBubble) {
@@ -7286,11 +7193,7 @@ export default class ChatBubbles {
       this.attachPlaceholderOnRender?.();
 
       if(!isTarget && this.chat.isPinnedMessagesNeeded()) {
-        const pinnedMessage = this.chat.topbar.pinnedMessage;
-        // * at the end the last bubble is the one at the bottom: no need to lay the new list out to find it
-        const lastMid = isGoingToBottomEnd && !savedPosition?.mids ? this.getLastBubble()?.dataset.mid : undefined;
-        if(lastMid !== undefined) pinnedMessage?.testMid(+lastMid, 0);
-        else pinnedMessage?.setCorrectIndex(0);
+        this.chat.topbar.pinnedMessage?.setCorrectIndex(0);
       }
 
       this.container.classList.toggle('has-groups', !!Object.keys(this.dateMessages).length);
@@ -7304,25 +7207,14 @@ export default class ChatBubbles {
       this.lazyLoadQueue.unlock();
       // });
 
-      // a flow the next one has taken over (`setPeerTempId`, a jump made while this one still loads)
-      // ends in PEER_CHANGED_ERROR: what waits for it here checks `middleware()` instead, rather than
-      // leave a rejection nobody handles
       const afterSetPromise = Promise.all([
         setPeerPromise,
         getHeavyAnimationPromise()
-      ]).catch((err) => {
-        if(middleware()) throw err;
-      });
+      ]);
 
       // if(dialog && lastMsgID && lastMsgID !== topMessage && (this.bubbles[lastMsgID] || this.firstUnreadBubble)) {
       if(savedPosition?.mids) {
-        // * the message the chat was left at goes back where it stood: what stood above it may not be rendered yet
-        const anchor = savedPosition.anchor && this.getBubble(savedPosition.anchor.fullMid);
-        if(anchor?.isConnected) {
-          this.pinBubble(anchor, savedPosition.anchor.top);
-        } else {
-          scrollable.setScrollPositionSilently(savedPosition.top);
-        }
+        scrollable.setScrollPositionSilently(savedPosition.top);
       } else if(haveToScrollToBubble) {
         let unsetPadding: () => void;
         if(scrollFromDown) {
@@ -7375,7 +7267,6 @@ export default class ChatBubbles {
 
         if(isTarget && !foundTarget) {
           afterSetPromise.then(() => {
-            if(!middleware()) return;
             toastNew({langPackKey: 'MessageNotFound'});
           });
         }
@@ -7397,9 +7288,6 @@ export default class ChatBubbles {
 
       this.onScroll();
       void this.loadEphemeralHistory();
-
-      // * once it has settled: for the next opening of a chat like it
-      afterSetPromise.then(() => pause(1000)).then(() => fastRaf(() => middleware() && this.rememberLayout())).catch(noop);
 
       afterSetPromise.then(() => { // check whether list isn't full
         if(!middleware()) {
@@ -7440,8 +7328,6 @@ export default class ChatBubbles {
           savedPosition
         })
       ]).then(() => {
-        if(!middleware()) return;
-        this.requestPeerSettingsForReads(peerId);
         log('scrolledAllDown:', scrollable.loadedAll.bottom);
         if(scrollable.loadedAll.bottom && topMessageFullMid !== EMPTY_FULL_MID && !this.unreaded.size) {
           this.onScrolledAllDown();
@@ -7456,13 +7342,12 @@ export default class ChatBubbles {
         );
 
         if(dialog?.pFlags.unread_mark) {
-          this.readUnreadMark(dialog.top_message);
+          this.managers.appMessagesManager.markDialogUnread({peerId, monoforumThreadId: this.chat.monoforumThreadId, read: true});
         }
       }
 
       // this.chatInner.classList.remove('disable-hover', 'is-scrolling'); // warning, performance!
     }).catch((err: unknown) => {
-      dropOpeningReadMaxId();
       const isCurrent = middleware();
       if(err !== PEER_CHANGED_ERROR) {
         if(isCurrent) {
@@ -7482,6 +7367,142 @@ export default class ChatBubbles {
 
     return {cached, promise: setPeerPromise};
   }
+
+  private planHistoryRequest(
+    peerId: PeerId,
+    maxId: FullMid,
+    reverse: boolean,
+    isBackLimit: boolean,
+    additionalFullMid: FullMid | undefined,
+    isFirstLoad: boolean,
+    isBroadcast: boolean
+  ): [maxId: FullMid, loadCount: number, backLimit: number, additionalFullMids: FullMid[]] {
+    // console.time('appImManager call getHistory');
+    const pageCount = getInitialHistoryLoadCount(windowSize.height);
+    // During a peer switch, old bubbles remain until finishPeerChange, so only use history
+    // already rendered for this peer to choose the larger follow-up page size.
+    const hasRenderedPeerHistory = !isBroadcast && !isFirstLoad &&
+      this.getRenderedHistory(undefined, true).some((fullMid) => splitFullMid(fullMid).peerId === peerId);
+    const realLoadCount = isBroadcast ? 20 : (hasRenderedPeerHistory ? Math.max(35, getViewportHistoryLoadCount(windowSize.height)) : pageCount);
+    // const realLoadCount = pageCount;//const realLoadCount = 50;
+    let loadCount = realLoadCount;
+
+    /* if(TEST_SCROLL) {
+      //loadCount = 1;
+      if(Object.keys(this.bubbles).length > 0)
+      return {cached: false, promise: Promise.resolve(true)};
+    } */
+    // if(TEST_SCROLL !== undefined) {
+    //   if(TEST_SCROLL) {
+    //     if(Object.keys(this.bubbles).length > 0) {
+    //       --TEST_SCROLL;
+    //     }
+    //   } else {
+    //     return {cached: false, promise: Promise.resolve(), waitPromise: Promise.resolve()};
+    //   }
+    // }
+
+    // //console.time('render history total');
+
+    let backLimit = 0;
+    if(isBackLimit) {
+      backLimit = loadCount;
+
+      if(!reverse) { // if not jump
+        loadCount = 0;
+        // maxId = this.appMessagesManager.incrementMessageId(maxId, 1);
+      }
+    }
+
+    let additionalFullMids: FullMid[];
+    if(additionalFullMid && !isBackLimit) {
+      if(this.chat.type === ChatType.Pinned) {
+        additionalFullMids = [additionalFullMid];
+      } else {
+        const historyStorage = this.chat.getHistoryStorage();
+        const slicedArray = historyStorage.history;
+        const slice = slicedArray.slice;
+        if(slice.isEnd(SliceEnd.Bottom) && !slice.isEnd(SliceEnd.Both)) {
+          const {mid, peerId} = splitFullMid(additionalFullMid);
+          const sliced = slicedArray.sliceMe(mid, 0, loadCount);
+          if(sliced) {
+            additionalFullMids = [additionalFullMid, ...sliced.slice.map((mid) => makeFullMid(peerId, mid))];
+          } else {
+            additionalFullMids = slice.slice(0, loadCount).map((mid) => makeFullMid(peerId, mid));
+          }
+
+          // * filter last album, because we don't know is it the last item
+          for(let i = additionalFullMids.length - 1; i >= 0; --i) {
+            const message = this.chat.getMessage(additionalFullMids[i]);
+            if((message as Message.message)?.grouped_id) additionalFullMids.splice(i, 1);
+            else break;
+          }
+
+          loadCount = Math.max(0, loadCount - additionalFullMids.length);
+          maxId = additionalFullMids[additionalFullMids.length - 1] || maxId;
+        }
+      }
+    }
+
+    return [maxId, loadCount, backLimit, additionalFullMids];
+  }
+
+  private prefetchOpenHistory(tempId: number, peerId: PeerId, readMaxId: number, dialog: Awaited<ReturnType<Chat['getDialogOrTopic']>>) {
+    // * this only speeds the open up, so it must never be what fails it
+    try {
+      const peer = apiManagerProxy.getPeer(peerId);
+      const historyStorage = this.chat.getHistoryStorage();
+      if(this.setPeerTempId !== tempId || !peerId.isUser() || !peer || isPeerRestricted(peer, false) || !historyStorage?.maxId) {
+        return;
+      }
+
+      const topMessageFullMid = makeFullMid(peerId, historyStorage.maxId);
+      // * the plain open of an unread-free chat: the newest message is the anchor and the page starts below it
+      if(this.pickUnreadAnchor(peerId, readMaxId, dialog, historyStorage, topMessageFullMid, false, false)[0] !== topMessageFullMid || !this.chat.getMessage(topMessageFullMid)) {
+        return;
+      }
+
+      const plan = this.planHistoryRequest(peerId, topMessageFullMid, true, false, topMessageFullMid, true, false);
+      const request = this.requestHistory(plan[0], plan[1], plan[2]);
+      // * a failure reaches whoever takes the request; a request nobody takes still leaves a trace
+      const warn = (error: unknown) => this.log.warn('history prefetch failed:', peerId, plan, error);
+      request.then((acked) => acked?.result?.catch?.(warn), warn);
+      this.historyPrefetch = {tempId, maxId: plan[0], loadCount: plan[1], backLimit: plan[2], request};
+    } catch(error) {
+      this.log.error('history prefetch failed:', peerId, error);
+    }
+  }
+
+  private pickUnreadAnchor(
+    peerId: PeerId,
+    readMaxId: number,
+    dialog: Awaited<ReturnType<Chat['getDialogOrTopic']>>,
+    historyStorage: ReturnType<Chat['getHistoryStorage']>,
+    topMessageFullMid: FullMid,
+    samePeer: boolean,
+    sameSearch: boolean
+  ): [lastMsgFullMid: FullMid, followingUnread: boolean, overrideAdditionMsgId: number] {
+    if(/* dialog.unread_count */
+      readMaxId &&
+      (!samePeer || (sameSearch && !this.shouldJumpToEndInsteadOfUnread(readMaxId))) &&
+      (!dialog || (!isSavedDialog(dialog) && dialog.unread_count !== 1))
+    ) {
+      const foundSlice = historyStorage.history.findSliceOffset(readMaxId);
+      const overrideAdditionMsgId = foundSlice && foundSlice.slice.isEnd(SliceEnd.Bottom) ?
+        foundSlice.slice[foundSlice.offset - 25] || foundSlice.slice[0] || readMaxId :
+        undefined;
+      return [makeFullMid(peerId, readMaxId), true, overrideAdditionMsgId];
+    }
+
+    return [topMessageFullMid, undefined, undefined];
+  }
+
+  private dismissPreloaderForVisibleHistory() {
+    if(this.preloader && !this.preloader.detached && this.chatInner?.isConnected && this.container.contains(this.chatInner) && this.chatInner.querySelector('.bubble[data-mid]')) {
+      this.preloader.detach(true);
+    }
+  }
+
 
   public playMediaWithTimestampAndMid({
     middleware,
@@ -7729,40 +7750,22 @@ export default class ChatBubbles {
     });
   }
 
-  private dismissPreloaderForVisibleHistory() {
-    if(!this.preloader.detached && this.chatInner.isConnected && this.container.contains(this.chatInner) && this.chatInner.querySelector('.bubble[data-mid]')) {
-      this.preloader.detach(true);
-    }
-  }
-
   private async processBatch(...args: Parameters<ChatBubbles['batchProcessor']['process']>) {
     let [loadQueue, m, log] = args;
 
     const filterQueue = (queue: typeof loadQueue) => {
       return queue.filter((details) => {
-        if(!details) {
-          return false;
-        }
+        if(!details) return false;
 
-        // message can be deleted during rendering, or sent: `message_sent` has moved a send confirmed while
-        // it was rendering to its server id, and `history_update` gives its item that identity once this
-        // batch is done. Dropping it here left its bubble out of every group, unseen until the chat reopened
-        const {message} = details;
-        const sentMid = this.changedMids.get(getMid(message));
-        if(sentMid === undefined || !isMessage(message)) {
-          const fullMid = this.makeFullMid(message);
-          const currentFullMid = getCurrentMessageFullMid(fullMid, getMid(message), this.changedMids);
-          return this.getBubble(currentFullMid) === details.bubble;
-        }
+        // message can be deleted during rendering
+        const fullMid = this.makeFullMid(details.message);
+        const currentFullMid = getCurrentMessageFullMid(fullMid, getMid(details.message), this.changedMids);
+        if(this.getBubble(currentFullMid) !== details.bubble) return false;
 
-        if(this.getBubble(makeFullMid(message.peerId, sentMid)) !== details.bubble) {
-          return false;
-        }
-
-        // a scheduled chat has no `history_update`, nor an item yet for `message_sent` to give the id to: it is
-        // grouped by the message it has become
-        if(this.chat.type === ChatType.Scheduled) {
-          details.message = this.chat.getMessageByPeer(message.peerId, sentMid) as MyMessage || message;
+        // a scheduled chat has no `history_update` to give a send the server took its identity, so it is grouped by the message it has become
+        const sentMid = this.changedMids.get(getMid(details.message));
+        if(sentMid !== undefined && this.chat.type === ChatType.Scheduled && isMessage(details.message)) {
+          details.message = this.chat.getMessageByPeer(details.message.peerId, sentMid) as MyMessage || details.message;
         }
 
         return true;
@@ -7837,8 +7840,6 @@ export default class ChatBubbles {
     // * если добавить этот промис - в таком случае нужно сделать, чтобы скроллило к последнему сообщению после рендера
     // * например, к рекламе
     promises.push(getHeavyAnimationPromise());
-    // a change still being shown goes to its end first: a bubble rendered anew goes from there
-    if(this.bubbleTransitionPromise) promises.push(this.bubbleTransitionPromise);
 
     log('media promises to call', promises, loadQueue, this.isHeavyAnimationInProgress);
     // * `.catch(noop)` only covers a rejection — a promise that simply never settles slips straight
@@ -7847,9 +7848,7 @@ export default class ChatBubbles {
     // * unopenable with no error anywhere. Bound the wait: the bubbles are already built, so at
     // * worst some media finishes loading after mount instead of before it.
     await m(withTimeout(Promise.all([...promises, this.setUnreadDelimiter()]).catch(noop), MEDIA_PROMISES_TIMEOUT)); // не нашёл места лучше
-    // * a list built off screen (an opening) has no scroll or live layout to keep: it is mounted by setPeer, without
-    // * waiting for a frame first. Updates to a mounted list keep the frame boundary
-    if(this.chatInner.parentElement) await m(fastRafPromise()); // have to be the last
+    await m(fastRafPromise()); // have to be the last
     log('media promises end');
 
     loadQueue = filterQueue(loadQueue);
@@ -7869,12 +7868,11 @@ export default class ChatBubbles {
       this.messagesQueueOnRenderAdditional?.();
     }
 
-    const renderedBubbles = new Set(loadQueue.map(({bubble}) => bubble));
-    const replacementTransition = this.captureReplacementTransition(renderedBubbles);
-    // what it is shown changing from lives on till it is shown: its pictures may still be on their way (a sticker's
-    // frame, asked of the worker that draws it)
-    const replacedSources: HTMLElement[] = [];
-    this.commitBubbleReplacements(renderedBubbles, scrollSaver, groups, replacementTransition && replacedSources);
+    this.commitBubbleReplacements(
+      new Set(loadQueue.map(({bubble}) => bubble)),
+      scrollSaver,
+      groups
+    );
 
     if(this.chat.selection.isSelecting) {
       loadQueue.forEach(({bubble}) => {
@@ -7902,12 +7900,6 @@ export default class ChatBubbles {
     this.updatePlaceholderPosition?.();
 
     await restoreScroll?.();
-    this.showBubbleTransition(replacementTransition);
-    if(replacedSources.length) {
-      (this.bubbleTransitionPromise || Promise.resolve()).then(() => {
-        replacedSources.forEach((bubble) => bubble.middlewareHelper.destroy());
-      });
-    }
 
     m(pause(!this.chat.setPeerPromise ? 0 : 1000))
     .then(() => m(getHeavyAnimationPromise()))
@@ -8439,12 +8431,14 @@ export default class ChatBubbles {
     canAnimateLadder?: boolean,
     propagateFailure?: boolean
   }) {
-    if(!message) return;
-
     const fullMid = this.makeFullMid(message);
     // history_append renders asynchronously, so the send can be acknowledged before this optimistic
     // message reaches safeRenderMessage. Drop that stale append and let the server echo render it.
     if(this.changedMids && getCurrentMessageFullMid(fullMid, getMid(message), this.changedMids) !== fullMid) {
+      return;
+    }
+
+    if(!message) {
       return;
     }
 
@@ -8662,8 +8656,8 @@ export default class ChatBubbles {
 
     this.renderingMessages.delete(fullMid);
     this.reconcilePendingStreamedMessageUpdate(fullMid);
-    if(renderFailure) throw renderFailure.error;
     this.renderPendingRerender(fullMid);
+    if(renderFailure) throw renderFailure.error;
     return result;
   }
 
@@ -13350,9 +13344,6 @@ export default class ChatBubbles {
     log?.('start', this.chatInner.parentElement, historyResult);
 
     let history: (Message.message | Message.messageService | AdminLog | number)[] = (historyResult as LocalHistoryResult).messages || historyResult.history;
-    // * only ads there were when this history came are put between its posts: ones that arrive while it awaits below
-    // * belong to the bottom of the chat (`loadSponsoredMessages`), however long the awaits took
-    const hadSponsoredMessages = !!this.sponsoredMessagesAvailable?.length;
     history = history.slice(); // need
 
     if(this.needReflowScroll) {
@@ -13361,9 +13352,8 @@ export default class ChatBubbles {
     }
 
     const cb = (message: Message.message | Message.messageService | AdminLog, propagateFailure = false) => {
-      // rendered as it is by now: the events of one batch are handled before any render starts, so an edit that
-      // came with the message found no bubble to go to, and a send the server has taken found none to give its
-      // id to (`message_sent`)
+      // * rendered as it is by now: the events of one batch are handled before any render starts, so an edit that
+      // came with the message found no bubble to go to, and a send the server has taken found none to give its id to
       if(message && isMessage(message)) {
         const {mid} = message as MyMessage;
         message = this.getMessageAsItIsNow(message as MyMessage, this.changedMids.get(mid) ?? mid);
@@ -13438,7 +13428,7 @@ export default class ChatBubbles {
       await Promise.all(setLoadedPromises);
     }
 
-    if(this.sponsoredMessageEvery && hadSponsoredMessages && this.sponsoredMessagesAvailable.length) {
+    if(this.sponsoredMessageEvery && this.sponsoredMessagesAvailable.length) {
       const [readMaxId, chatMaxId] = await Promise.all([
         this.managers.appMessagesManager.getReadMaxIdIfUnread(this.chat.peerId, this.chat.threadId),
         this.chat.getHistoryMaxId()
@@ -13731,10 +13721,7 @@ export default class ChatBubbles {
         offsetPeerId,
         offsetId,
         limit,
-        backLimit,
-        // * the bubbles go by `isEnd`: an album a page's edge cuts may come with the next page. Search results are kept
-        // * apart from the history, and their albums filled as before
-        leaveOutEdgeAlbums: this.chat.type !== ChatType.Search
+        backLimit
       });
     } else if(this.chat.type === ChatType.Pinned) {
       return this.managers.acknowledged.appMessagesManager.getHistory({
@@ -14866,21 +14853,13 @@ export default class ChatBubbles {
     }
   }
 
-  public getHistory1(
-    maxId?: FullMid,
-    reverse?: boolean,
-    isBackLimit?: boolean,
-    additionalFullMid?: FullMid,
-    justLoad?: boolean,
-    firstScreen?: FirstScreen,
-    onCachedHistoryReady?: () => void
-  ) {
+  public getHistory1(maxId?: FullMid, reverse?: boolean, isBackLimit?: boolean, additionalFullMid?: FullMid, justLoad?: boolean) {
     const peerId = this.peerId;
     const middleware = this.getMiddleware(justLoad ? undefined : () => {
       return (reverse ? this.getHistoryTopPromise : this.getHistoryBottomPromise) === waitPromise;
     });
 
-    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware, firstScreen, onCachedHistoryReady);
+    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware);
     const waitPromise = result.then((res) => res && (res.waitPromise || res.promise));
 
     (reverse ? this.getHistoryTopPromise = waitPromise : this.getHistoryBottomPromise = waitPromise);
@@ -14929,95 +14908,13 @@ export default class ChatBubbles {
   // }
 
   /**
-   * What `getHistory` asks the server for. The peer state is passed in, so the same plan can be made
-   * before `setPeer` has finished preparing the chat.
-   */
-  private planHistoryRequest(
-    peerId: PeerId,
-    maxId: FullMid,
-    reverse: boolean,
-    isBackLimit: boolean,
-    additionalFullMid: FullMid | undefined,
-    isFirstLoad: boolean,
-    isBroadcast: boolean
-  ): [maxId: FullMid, loadCount: number, backLimit: number, additionalFullMids: FullMid[]] {
-    // console.time('appImManager call getHistory');
-    const pageCount = getInitialHistoryLoadCount(windowSize.height);
-    // During a peer switch, old bubbles remain until finishPeerChange, so only use history
-    // already rendered for this peer to choose the larger follow-up page size.
-    const hasRenderedPeerHistory = !isBroadcast && !isFirstLoad &&
-      this.getRenderedHistory(undefined, true).some((fullMid) => splitFullMid(fullMid).peerId === peerId);
-    const realLoadCount = isBroadcast ? 20 : (hasRenderedPeerHistory ? Math.max(35, getViewportHistoryLoadCount(windowSize.height)) : pageCount);
-    // const realLoadCount = pageCount;//const realLoadCount = 50;
-    let loadCount = realLoadCount;
-
-    /* if(TEST_SCROLL) {
-      //loadCount = 1;
-      if(Object.keys(this.bubbles).length > 0)
-      return {cached: false, promise: Promise.resolve(true)};
-    } */
-    // if(TEST_SCROLL !== undefined) {
-    //   if(TEST_SCROLL) {
-    //     if(Object.keys(this.bubbles).length > 0) {
-    //       --TEST_SCROLL;
-    //     }
-    //   } else {
-    //     return {cached: false, promise: Promise.resolve(), waitPromise: Promise.resolve()};
-    //   }
-    // }
-
-    // //console.time('render history total');
-
-    let backLimit = 0;
-    if(isBackLimit) {
-      backLimit = loadCount;
-
-      if(!reverse) { // if not jump
-        loadCount = 0;
-        // maxId = this.appMessagesManager.incrementMessageId(maxId, 1);
-      }
-    }
-
-    let additionalFullMids: FullMid[];
-    if(additionalFullMid && !isBackLimit) {
-      if(this.chat.type === ChatType.Pinned) {
-        additionalFullMids = [additionalFullMid];
-      } else {
-        const historyStorage = this.chat.getHistoryStorage();
-        const slicedArray = historyStorage.history;
-        const slice = slicedArray.slice;
-        if(slice.isEnd(SliceEnd.Bottom) && !slice.isEnd(SliceEnd.Both)) {
-          const {mid, peerId} = splitFullMid(additionalFullMid);
-          const sliced = slicedArray.sliceMe(mid, 0, loadCount);
-          if(sliced) {
-            additionalFullMids = [additionalFullMid, ...sliced.slice.map((mid) => makeFullMid(peerId, mid))];
-          } else {
-            additionalFullMids = slice.slice(0, loadCount).map((mid) => makeFullMid(peerId, mid));
-          }
-
-          // * filter last album, because we don't know is it the last item
-          for(let i = additionalFullMids.length - 1; i >= 0; --i) {
-            const message = this.chat.getMessage(additionalFullMids[i]);
-            if((message as Message.message)?.grouped_id) additionalFullMids.splice(i, 1);
-            else break;
-          }
-
-          loadCount = Math.max(0, loadCount - additionalFullMids.length);
-          maxId = additionalFullMids[additionalFullMids.length - 1] || maxId;
-        }
-      }
-    }
-
-    return [maxId, loadCount, backLimit, additionalFullMids];
-  }
-
-  /**
    * Load and render history
    * @param maxId max message id
    * @param reverse 'true' means up
    * @param isBackLimit is search
    * @param additionalFullMid for the last message
    * @param justLoad do not render
+   * @param firstScreen where an opening chat opens: only what surely fills its screen there is rendered first
    */
   public async getHistory(
     maxId: FullMid = EMPTY_FULL_MID,
@@ -15025,9 +14922,7 @@ export default class ChatBubbles {
     isBackLimit = false,
     additionalFullMid?: FullMid,
     justLoad = false,
-    middleware?: () => boolean,
-    firstScreen?: FirstScreen,
-    onCachedHistoryReady?: () => void
+    middleware?: () => boolean
   ): Promise<{cached: boolean, promise: Promise<void>, waitPromise: Promise<any>}> {
     const peerId = this.peerId;
     const prioritizeFirstPaint = this.isFirstLoad && reverse && !isBackLimit && this.chat.type === ChatType.Chat;
@@ -15074,17 +14969,7 @@ export default class ChatBubbles {
       });
     };
 
-    // * the first frame gets what fills the screen where the chat opens: the bubbles of the rest of a page cost it as
-    // * much again, for messages nobody sees before scrolling. As much as viewport slicing keeps comes right after it
-    let cut: ReturnType<ChatBubbles['cutToFirstScreen']>, restPromise: Promise<void>;
-    const renderFirstScreen = (historyResult: Awaited<typeof result['result']>) => {
-      const rendered = this.renderFirstScreen(historyResult, firstScreen, sup);
-      cut = rendered.cut;
-      restPromise = rendered.restPromise;
-      return rendered.promise;
-    };
-
-    const processPromise = (_promise: typeof result['result'], isFirstScreen?: boolean) => {
+    const processPromise = (_promise: typeof result['result']) => {
       const promise = Promise.resolve(_promise).then((result) => {
         if(middleware && !middleware()) {
           throw PEER_CHANGED_ERROR;
@@ -15099,7 +14984,7 @@ export default class ChatBubbles {
           return;
         }
 
-        return isFirstScreen ? renderFirstScreen(result) : sup(result);
+        return sup(result);
       }, (err) => {
         this.log.error('getHistory error:', err);
         throw err;
@@ -15111,37 +14996,18 @@ export default class ChatBubbles {
     let promise: Promise<void>, cached: boolean;
     if(!result.cached) {
       cached = false;
-      // * a page from the server is cut the same way once it comes
-      promise = processPromise(result.result, !!firstScreen);
+      promise = processPromise(result.result);
     } else if(justLoad) {
       // нужно делать из-за ранней прогрузки
       this.scrollable.onScroll();
       return null;
     } else {
       cached = true;
-      const historyResult = await result.result;
-      if(onCachedHistoryReady) {
-        if(middleware && !middleware()) throw PEER_CHANGED_ERROR;
-        onCachedHistoryReady();
-        // * let the worker bridge send the parts' requests before the synchronous sizing of the first screen
-        await Promise.resolve();
-        if(middleware && !middleware()) throw PEER_CHANGED_ERROR;
-      }
-      promise = renderFirstScreen(historyResult);
+      promise = sup(await result.result);
     }
 
-    // * the fresh page renders what is new at the bottom, not the posts left out above. What was cached may not have
-    // * filled the screen (a chat with its last message only): then the page is what fills it, and is cut as one
-    const additionPromise = isAdditionRender ?
-      processPromise(
-        (restPromise ? restPromise.then(() => resultPromise) : resultPromise).then((result) => cut ? keepFrom(result, cut.oldestMid) : result),
-        !cut && !!firstScreen
-      ).then(() => restPromise) :
-      undefined;
-    const historyContinuation = additionPromise || promise.then(() => restPromise);
-
     // Keep history paging serialized through the deferred tail while peer mounting waits only for first paint.
-    const waitPromise = Promise.allSettled([promise, historyContinuation]).then(async(historyResults) => {
+    const waitPromise = Promise.allSettled([promise, resultPromise && processPromise(resultPromise)]).then(async(historyResults) => {
       const deferredResults = await Promise.allSettled(deferredHistoryPromises);
       const failedResult = [...historyResults, ...deferredResults].find((result) => result.status === 'rejected');
       if(failedResult) throw failedResult.reason;

@@ -6,11 +6,11 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {bindActiveWindowListener} from '@helpers/appWindow';
 import isSwipingBackSafari from '@helpers/dom/isSwipingBackSafari';
 import tabId from '@config/tabId';
-import {subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
-import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {getCurrentAccountFromURL} from '@lib/accounts/getCurrentAccountFromURL';
 import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
+import {subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
+import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 export type NavigationItem = {
   type: 'left' | 'right' | 'im' | 'chat' | 'popup' | 'media' | 'menu' |

@@ -10,8 +10,7 @@ import e2ePort from './e2e/ports';
 // self-contained worker would be a *dedicated* worker with different commit timing. So these run
 // against the actual dev server in a real browser. Lottie renders without login (the login page
 // itself plays .tgs animations), so a plain HTTP Vite preview is enough - no auth/seed needed.
-// this checkout's own (e2e/ports.ts): the server found on it and taken is never another checkout's
-const PORT = Number(process.env.TWEB_PREVIEW_PORT || e2ePort('default'));
+const PORT = Number(process.env.TWEB_PREVIEW_PORT) || e2ePort('default');
 
 // A spec that needs a signed-in client cannot use that server: it points at an
 // authorized preview instead (`bash scripts/start-preview.sh`), and then there is

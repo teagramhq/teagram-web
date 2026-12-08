@@ -9,6 +9,8 @@ import {afterEach, describe, expect, test, vi} from 'vitest';
 vi.mock('@components/animationIntersector', () => ({
   default: {checkAnimations2: vi.fn()}
 }));
+// * the popup's stylesheet is a chunk of its own: loaded in the page, not in this test
+vi.mock('@/scss/popups.scss', () => ({}));
 
 import {getAccountSession, setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import overlayCounter from '@helpers/overlayCounter';

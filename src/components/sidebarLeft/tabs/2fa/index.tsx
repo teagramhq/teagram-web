@@ -71,18 +71,6 @@ const TwoStepVerification: Component = () => {
           text="TwoStepAuth.RemovePassword"
           onClick={onDisablePassword}
         />
-        <Button
-          class="btn-primary btn-transparent"
-          icon="email"
-          text={state.pFlags.has_recovery ? 'TwoStepAuth.ChangeEmail' : 'TwoStepAuth.SetupEmail'}
-          onClick={() => tab.slider.createTab(hotReloadGuard.tabs.AppTwoStepVerificationEmailTab).open({
-            state,
-            hint: state.hint,
-            plainPassword,
-            newPassword: plainPassword,
-            isFirst: true
-          })}
-        />
       </Show>
     </Section>
   );

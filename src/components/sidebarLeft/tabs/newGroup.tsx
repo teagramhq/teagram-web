@@ -16,8 +16,8 @@ import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import type {AppNewGroupTab} from '@components/solidJsTabs/tabs';
-import {useAppConfig} from '@stores/appState';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {useAppConfig} from '@stores/appState';
 
 interface OpenStreetMapInterface {
   place_id?: number;

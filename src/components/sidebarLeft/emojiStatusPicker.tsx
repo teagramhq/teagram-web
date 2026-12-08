@@ -7,8 +7,8 @@ import {EmoticonsDropdown} from '@components/emoticonsDropdown';
 import EmojiTab from '@components/emoticonsDropdown/tabs/emoji';
 import Icon, {getIconContent} from '@components/icon';
 import {getOverlayRoot} from '@helpers/appWindow';
-import {optionalStatuses} from './emojiStatus';
 import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
+import {optionalStatuses} from './emojiStatus';
 
 const openPickers = new WeakMap<HTMLElement, EmoticonsDropdown>();
 

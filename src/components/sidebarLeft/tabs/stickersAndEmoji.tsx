@@ -22,10 +22,10 @@ import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {IconTsx} from '@components/iconTsx';
 import {mountSolidComponent, unwrapSolidElement} from '@helpers/solid/wrapSolidComponent';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import showStickerPackImportPopup from '@components/popups/stickerPackImport';
 import {useAppConfig} from '@stores/appState';
 import {isStickerPackImportEnabled} from '@helpers/stickerPackCommon';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const StickersAndEmoji: Component = () => {
   const [tab] = useSuperTab();

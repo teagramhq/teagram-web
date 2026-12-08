@@ -16,9 +16,7 @@ const mocks = vi.hoisted(() => {
   const controller = {
     addEventListener: vi.fn(),
     construct: vi.fn(),
-    replayPendingEvents: vi.fn((events: Array<{name: string, data: unknown}>) => {
-      replayed.push(...events.map((event) => event.data));
-    })
+    replayPendingEvents: vi.fn((events: Array<{name: string, data: unknown}>) => replayed.push(...events.map((event) => event.data)))
   };
   return {rootScope, controller, replayed};
 });

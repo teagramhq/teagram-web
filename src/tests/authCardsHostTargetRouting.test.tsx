@@ -360,29 +360,7 @@ describe('AuthCardsHost target-specific routing', () => {
       await import('@/pages/AuthCardsHost?official-target-test');
     authFlow.navigateAuth(spec);
     mocks.navigateCard.mockClear();
-    dispose = render(() => <AuthCardsHost
-      accountNumber={currentAccount as any}
-      managers={{
-        apiManager: {
-          invokeApi: mocks.invokeApi,
-          getAppConfig: mocks.getAppConfig,
-          setBaseDcId: mocks.setBaseDcId,
-          setUser: mocks.setUser
-        },
-        appStateManager: {pushToState: mocks.pushToState},
-        timeManager: {getServerTimeOffset: mocks.getServerTimeOffset},
-        passwordManager: {
-          getState: mocks.getPasswordState,
-          getInputCheckPassword: mocks.getInputCheckPassword,
-          requestRecovery: mocks.requestRecovery
-        },
-        appAccountManager: {deleteAccount: mocks.deleteAccount}
-      } as any}
-      openAccount={vi.fn()}
-      back={() => {}}
-      toIm={async() => {}}
-      ref={() => {}}
-    />, document.body);
+    dispose = render(() => <AuthCardsHost/>, document.body);
     return authFlow.navigateAuth;
   }
 

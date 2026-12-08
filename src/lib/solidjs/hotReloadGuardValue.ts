@@ -27,7 +27,7 @@ import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
 import {useStickersDropdown} from '@components/popups/createPoll/stickersDropdown';
 import showLimitPopup from '@components/popups/limit';
 import showForwardPopup from '@components/popups/forward';
-import showMyQrCodePopup from '@components/popups/myQrCode';
+import showMyQrCodePopup from '@components/popups/lazyMyQrCode';
 import showPeerProfilePopup from '@components/popups/peerProfile';
 import {showSharingPickerPopup} from '@components/popups/pickUser';
 import showPremiumPopup, {showBusinessPopup} from '@components/popups/premium';

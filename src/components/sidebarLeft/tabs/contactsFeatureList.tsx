@@ -1,4 +1,5 @@
 import {Component, onCleanup} from 'solid-js';
+import appDialogsManager from '@lib/appDialogsManager';
 import ContactsList from '@components/sidebarLeft/contactsList';
 import ContactsSelection from '@components/contactsSelection';
 import attachContactsContextMenu from '@components/sidebarLeft/contactsContextMenu';
@@ -6,7 +7,6 @@ import type {DialogsSelectionList} from '@components/dialogsSelectionBase';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppContactsTab} from '@components/solidJsTabs/tabs';
 import type {ContactsSortMode} from '@appManagers/utils/users/sortContacts';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 type PendingContextMenu = {
   peerId: string,
@@ -38,7 +38,7 @@ const ContactsFeatureList: Component<{
 
   const onList = (list: DialogsSelectionList) => {
     contactsList = list;
-    hotReloadGuard.appDialogsManager.setListClickListener({
+    appDialogsManager.setListClickListener({
       list: list.list,
       autonomous: true,
       selection

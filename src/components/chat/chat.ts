@@ -5,12 +5,12 @@ import type {AppImManager, ChatSetPeerOptions} from '@lib/appImManager';
 import EventListenerBase from '@helpers/eventListenerBase';
 import {logger, LogTypes} from '@lib/logger';
 import rootScope from '@lib/rootScope';
-import appSidebarRight from '@components/sidebarRight';
 import ChatBubbles, {FullMid, PEER_CHANGED_ERROR, splitFullMid} from '@components/chat/bubbles';
 import ChatContextMenu from '@components/chat/contextMenu';
 import ChatInput from '@components/chat/input';
 import ChatSelection from '@components/chat/selection';
 import ChatTopbar from '@components/chat/topbar';
+import {toastNew} from '@components/toast';
 import getPeerTitle from '@components/wrappers/getPeerTitle';
 import {HIDDEN_PEER_ID, NULL_PEER_ID, REPLIES_HIDDEN_CHANNEL_ID, REPLIES_PEER_ID, SEND_PAID_WITH_STARS_DELAY, SERVICE_PEER_ID, VERIFICATION_CODES_BOT_ID} from '@appManagers/constants';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
@@ -46,8 +46,6 @@ import {unwrap} from 'solid-js/store';
 import callbackify from '@helpers/callbackify';
 import useIsNightTheme from '@hooks/useIsNightTheme';
 import useStars, {setReservedStars} from '@stores/stars';
-import showStarsPopup from '@components/popups/stars';
-import {toastNew} from '@components/toast';
 import {getPendingPaidReactionKey, PENDING_PAID_REACTION_SENT_ABORT_REASON, PENDING_PAID_REACTIONS} from '@components/chat/reactions';
 import showUndoablePaidTooltip, {paidReactionLangKeys} from '@components/chat/undoablePaidTooltip';
 import namedPromises from '@helpers/namedPromises';
@@ -76,6 +74,13 @@ import createStyleRule from '@helpers/dom/createStyleRule';
 
 export type ChatSearchKeys = Pick<RequestHistoryOptions, 'query' | 'isCacheableSearch' | 'isPublicHashtag' | 'savedReaction' | 'fromPeerId' | 'inputFilter' | 'hashtagType'>;
 
+export type DeferredPeerChange = {
+  ready: Promise<{error: unknown, name: string} | undefined>,
+  apply: () => Promise<void>,
+  failPeerChange: () => void,
+  getPendingParts: () => string[]
+};
+
 export type FinishPeerChangeOptions = {
   peerId: PeerId,
   isTarget?: boolean,
@@ -86,17 +91,12 @@ export type FinishPeerChangeOptions = {
   text?: string,
   entities?: MessageEntity[],
   /** takes the input's own layout (height, centering) to be run once the new history is mounted */
-  deferInputLayout?: (layout: () => void) => void
+  deferInputLayout?: (layout: () => void) => void,
+  /** the parts are prepared, and put up by the returned `apply` (see `DeferredPeerChange`) rather than at once */
+  deferUiCallbacks?: boolean
 };
 
 export const CHAT_SEARCH_KEYS: (keyof ChatSearchKeys)[] = ['query', 'isCacheableSearch', 'isPublicHashtag', 'savedReaction', 'fromPeerId', 'inputFilter', 'hashtagType'];
-
-export type DeferredPeerChange = {
-  ready: Promise<{error: unknown, name: string} | undefined>,
-  apply: () => Promise<void>,
-  failPeerChange: () => void,
-  getPendingParts: () => string[]
-};
 
 // * after this long an in-flight peer change is treated as abandoned rather than as a reason to
 // * ignore further attempts to open the same chat
@@ -1352,7 +1352,7 @@ export default class Chat extends EventListenerBase<{
     });
   }
 
-  public async finishPeerChange(options: FinishPeerChangeOptions & {deferUiCallbacks?: boolean}): Promise<DeferredPeerChange | void> {
+  public async finishPeerChange(options: FinishPeerChangeOptions): Promise<DeferredPeerChange | void> {
     if(this.peerChanged) return;
 
     const peerId = this.peerId;
@@ -1364,10 +1364,11 @@ export default class Chat extends EventListenerBase<{
     this.cleanup(false);
 
     const sharedMediaTab = this.sharedMediaTab;
+    // * a profile on screen is put up with the chat, as one; a hidden one does not hold the opening up and is built
+    // * right after the chat's first frame - the column waits for it if it is opened before that
     const shouldPrepareSharedMedia = sharedMediaTab && (
-      !appSidebarRight.sidebarEl.inert || sharedMediaTab.isInitialized
+      !hotReloadGuard.appSidebarRight.sidebarEl.inert || sharedMediaTab.isInitialized
     );
-    const sharedMediaShown = !!sharedMediaTab && document.body.classList.contains(RIGHT_COLUMN_ACTIVE_CLASSNAME);
     let didReportPeerChangeFailure = false;
     const failPeerChange = () => {
       if(!middleware()) {
@@ -1412,15 +1413,7 @@ export default class Chat extends EventListenerBase<{
     const applyFinalUiChanges = () => {
       if(sharedMediaTab) {
         hotReloadGuard.appSidebarRight.replaceSharedMediaTab(sharedMediaTab);
-        const destroyOthers = () => {
-          this.sharedMediaTabs.filter((tab) => tab !== sharedMediaTab).forEach((tab) => this.destroySharedMediaTab(tab));
-        };
-        if(sharedMediaShown) {
-          sharedMediaTab.ensureLoaded().catch(noop);
-          destroyOthers();
-        } else {
-          this.loadHiddenSharedMedia(sharedMediaTab, destroyOthers);
-        }
+        this.sharedMediaTabs.filter((tab) => tab !== sharedMediaTab).forEach((tab) => this.destroySharedMediaTab(tab));
       }
 
       if(this.container) {
@@ -1531,6 +1524,17 @@ export default class Chat extends EventListenerBase<{
             return;
           }
 
+          if(middleware() && shouldPrepareSharedMedia) {
+            try {
+              sharedMediaTab?.loadSidebarMedia(true);
+            } catch(error) {
+              this.log.error('peer change apply part failed:', peerId, 'sharedMedia', error);
+            }
+          }
+          if(!middleware()) {
+            return;
+          }
+
           applyFinalUiChanges();
           if(didInputPeerChangeFail) {
             throw inputPeerChangeError;
@@ -1552,8 +1556,34 @@ export default class Chat extends EventListenerBase<{
       throw error;
     }
     const callbacks = Object.entries(callbacksObj) as Array<[string, (() => void) | undefined]>;
+    if(shouldPrepareSharedMedia) sharedMediaTab?.loadSidebarMedia(true);
+
+    if(!middleware()) {
+      return;
+    }
 
     applyUiCallbacks(callbacks);
+  }
+
+  /**
+   * `finishPeerChange` split the way the chat's opening uses it. With `cleanupNow` the old chat is cleared and the new one
+   * is put up at once. Otherwise the parts are prepared now and the returned function puts them up in the caller's task,
+   * once it is called (after the bubbles are mounted).
+   */
+  public async prepareFinishPeerChange(options: FinishPeerChangeOptions, cleanupNow?: boolean): Promise<(() => void) | undefined> {
+    if(cleanupNow) {
+      await this.finishPeerChange(options);
+      return undefined;
+    }
+
+    const deferred = await this.finishPeerChange({...options, deferUiCallbacks: true});
+    if(!deferred) return undefined;
+
+    const ready = await deferred.ready;
+    if(ready && 'error' in ready) throw ready.error;
+    return () => {
+      void deferred.apply().catch(noop);
+    };
   }
 
   private loadHiddenSharedMedia(tab: AppSharedMediaTab, onLoaded: () => void) {
@@ -1562,7 +1592,8 @@ export default class Chat extends EventListenerBase<{
     .then(() => doubleRaf())
     .then(() => {
       if(!middleware() || this.sharedMediaTab !== tab) return;
-      // The new tab must listen before the old profiles let go of their shared media lists.
+      // * the profiles it replaces go once it listens to the updates itself: the shared media lists they keep are
+      // * common to all of them, and an update in between would be lost to them
       return tab.ensureLoaded().catch(noop).then(() => middleware() && onLoaded());
     })
     .catch(noop);

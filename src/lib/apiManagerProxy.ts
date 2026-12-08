@@ -121,6 +121,8 @@ import type {
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
+const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
+
 const commonEventNames = new Set<keyof BroadcastEvents>([
   'language_change',
   'settings_updated',
@@ -1170,7 +1172,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
           this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
-          this.serviceMessagePort.invokeVoid('tabAccount', getCurrentAccount(), source);
+          this.serviceMessagePort.invokeVoid('tabAccount', getCurrentAccount());
           this.sendPasscodeStateToServiceWorker();
         },
 

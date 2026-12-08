@@ -10,6 +10,7 @@ import {render} from 'solid-js/web';
 import {makeFullMid, type FullMid} from '@appManagers/utils/messages/fullMid';
 import ejectBubble from '@components/chat/bubbles/ejectBubble';
 import {ChatType} from '@components/chat/chatType';
+import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {markMessageLinkEntity} from '@lib/richTextProcessor/filterDisabledEntities';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
 
@@ -133,6 +134,7 @@ beforeAll(async() => {
     setBubbleHiddenLinksPending,
     shouldForceHideNonContactLinkTest
   } = await import('@components/chat/bubbles'));
+  registerHotReloadGuard({appSidebarRight: moduleMocks.sidebarRight} as any);
   Chat = (await import('@components/chat/chat')).default;
   ChatInput = (await import('@components/chat/input')).default;
   AppImManager = (await import('@lib/appImManager')).AppImManager;
@@ -188,7 +190,9 @@ function makeSetPeerHarness(pendingHistory: Promise<void>, finishPeerChangePromi
     chat,
     managers: {
       appPeersManager: {isAnyGroup},
-      apiFileManager: {setQueueId: vi.fn()}
+      apiFileManager: {setQueueId: vi.fn()},
+      appMessagesManager: {getReadMaxIdIfUnread: vi.fn(async() => 0), getInboxReadMaxId: vi.fn(async() => 0)},
+      acknowledged: {appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: Promise.resolve(undefined)}))}}
     },
     log: Object.assign(vi.fn(), {bindPrefix: () => setPeerLogger}),
     followStack: [],
@@ -2244,7 +2248,8 @@ test('renders the newest first-paint batch before the remaining initial history'
     releaseFirstBatch = resolve;
   });
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat},
     chatInner: {parentElement: undefined},
     scrollable: {loadedAll: {top: true, bottom: true}},
     needReflowScroll: false,
@@ -2326,7 +2331,9 @@ test('prioritizes first paint while rendering a stored last-message batch', asyn
   });
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
     isFirstLoad: true,
+    changedMids: new Map<number, number>(),
     chat: {
+      getMessageByPeer: (): undefined => undefined,
       peerId,
       type: ChatType.Chat,
       isBroadcast: false,
@@ -2401,7 +2408,9 @@ test('keeps paging locked until the fetched deferred tail settles after cached r
   }));
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
     isFirstLoad: true,
+    changedMids: new Map<number, number>(),
     chat: {
+      getMessageByPeer: (): undefined => undefined,
       peerId,
       type: ChatType.Chat,
       isBroadcast: false,
@@ -2466,7 +2475,9 @@ test('logs and retries both failed first-paint tails before paging', async() => 
     isFirstLoad: true,
     ephemeralHistoryLoaded: true,
     historyRetries: [],
+    changedMids: new Map<number, number>(),
     chat: {
+      getMessageByPeer: (): undefined => undefined,
       peerId,
       type: ChatType.Chat,
       isBroadcast: false,
@@ -2535,7 +2546,8 @@ test('propagates deferred history failure and retries the original tail before p
   let tailResult!: Promise<unknown>;
   const scrollable = {loadedAll: {top: true, bottom: true}, onScroll: vi.fn()};
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat, peerId},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId},
     chatInner: document.createElement('div'),
     bubbleGroups: {},
     scrollable,
@@ -2608,7 +2620,8 @@ test('clears the history load guard when its wait promise rejects', async() => {
   let rejectWait!: (error: Error) => void;
   const waitPromise = new Promise<void>((_resolve, reject) => { rejectWait = reject; });
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat, peerId},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId},
     getMiddleware: (check?: () => boolean) => () => !check || check(),
     getHistory: vi.fn(async() => ({cached: true, promise: Promise.resolve(), waitPromise})),
     loadMoreHistory: vi.fn(),
@@ -2634,7 +2647,8 @@ test('does not clear a newer history load when an older preload fails', async() 
   .mockResolvedValueOnce({cached: true, promise: Promise.resolve(), waitPromise: firstWait})
   .mockResolvedValueOnce({cached: true, promise: Promise.resolve(), waitPromise: secondWait});
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat, peerId},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId},
     getMiddleware: () => () => true,
     getHistory,
     log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()})
@@ -2660,7 +2674,8 @@ test('does not clear a newer load when a deferred retry is superseded', async() 
   const retry = new Promise<void>((_resolve, reject) => { rejectRetry = reject; });
   const newLoad = Promise.resolve(true);
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {peerId, setPeerPromise: false},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, peerId, setPeerPromise: false},
     historyRetries: [() => retry],
     log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()})
   }) as any;
@@ -2682,10 +2697,11 @@ test('does not carry a deferred history retry into another peer', async() => {
   const failure = new Error('history batch failed');
   let tailResult!: Promise<unknown>;
   const nextPeerId = 11 as PeerId;
-  const chat = {type: ChatType.Chat, peerId};
+  const chat = {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId};
   const scrollable = {loadedAll: {top: true, bottom: true}, onScroll: vi.fn()};
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
     chat,
+    changedMids: new Map<number, number>(),
     chatInner: document.createElement('div'),
     bubbleGroups: {},
     historyRetries: [],
@@ -2732,7 +2748,8 @@ test('does not mark new peer history complete when a deferred render resolves', 
   const tailStarted = new Promise<void>((resolve) => { startTail = resolve; });
   const scrollable = {loadedAll: {top: true, bottom: true}, onScroll: vi.fn()};
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat, peerId},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId},
     chatInner: document.createElement('div'),
     bubbleGroups: {},
     scrollable,
@@ -2782,7 +2799,8 @@ test('exposes a deferred tail failure through the history loading promise', asyn
   let rejectTail!: (error: Error) => void;
   const tail = new Promise<void>((_resolve, reject) => { rejectTail = reject; });
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
-    chat: {type: ChatType.Chat, peerId, isBroadcast: false},
+    changedMids: new Map<number, number>(),
+    chat: {getMessageByPeer: (): undefined => undefined, type: ChatType.Chat, peerId, isBroadcast: false},
     isFirstLoad: true,
     getMiddleware: (check?: () => boolean) => () => !check || check(),
     requestHistory: vi.fn(async() => ({cached: true, result: Promise.resolve({history: []})})),

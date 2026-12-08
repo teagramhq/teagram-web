@@ -1,4 +1,5 @@
 import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
@@ -13,7 +14,6 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 export type PasscodeActions = ReturnType<typeof usePasscodeActions>;
 

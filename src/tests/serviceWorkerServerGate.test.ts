@@ -2,12 +2,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const activeServer = vi.hoisted(() => ({id: 'server-a'}));
 const windowClients = vi.hoisted(() => ({value: [] as any[]}));
-const accountMocks = vi.hoisted(() => ({
-  deleteClientAccount: vi.fn(),
-  getClientAccount: vi.fn(),
-  setClientAccount: vi.fn(),
-  setClientConnected: vi.fn()
-}));
 
 vi.mock('@config/serverContext', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@config/serverContext')>();
@@ -19,12 +13,6 @@ vi.mock('@helpers/context', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@helpers/context')>();
   return {...actual, getWindowClients: async(): Promise<any[]> => windowClients.value};
 });
-vi.mock('@lib/serviceWorker/clientAccounts', () => ({
-  default: accountMocks.getClientAccount,
-  deleteClientAccount: accountMocks.deleteClientAccount,
-  setClientAccount: accountMocks.setClientAccount,
-  setClientConnected: accountMocks.setClientConnected
-}));
 vi.mock('@helpers/listenMessagePort', () => ({default: vi.fn()}));
 vi.mock('@lib/serviceWorker/clearOldCache', () => ({watchCacheStoragesLifetime: vi.fn()}));
 vi.mock('@lib/serviceWorker/watchMtprotoOnDev', () => ({watchMtprotoOnDev: vi.fn()}));
@@ -76,15 +64,16 @@ function sendWorkerMessage(data: unknown, source: {id: string, frameType: string
   });
 }
 
-async function getServiceHandler(name: string) {
-  const listeners = (serviceWorker.serviceMessagePort as any).listeners[name] as Set<{callback: Function}>;
-  return listeners?.values().next().value?.callback as ((payload: unknown, source: unknown) => void) | undefined;
+async function getHelloHandler() {
+  const listeners = (serviceWorker.serviceMessagePort as any).listeners.hello as Set<{callback: Function}>;
+  const [listener] = listeners;
+  if(!listener) throw new Error('service worker hello handler was not registered');
+  return listener.callback as (payload: unknown, source: unknown) => void;
 }
 
 describe('service worker server gate', () => {
   beforeEach(async() => {
     vi.resetModules();
-    vi.clearAllMocks();
     activeServer.id = 'server-a';
     windowClients.value = [];
     workerContext = {
@@ -127,26 +116,10 @@ describe('service worker server gate', () => {
     connectedWindows.clear();
 
     (serviceWorker.serviceMessagePort.invokeVoid as any).mockClear();
-    const hello = await getServiceHandler('hello');
-    if(!hello) throw new Error('service worker hello handler was not registered');
+    const hello = await getHelloHandler();
     hello({serverId: 'server-b'}, client);
 
     expect(connectedWindows.has(client.id)).toBe(false);
-    expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
-  });
-
-  it('does not accept account routing from another server', async() => {
-    const client = {id: 'window-b', frameType: 'top-level'};
-    sendWorkerMessage({type: 'teagram:server-handshake', serverId: 'server-b'}, client);
-    sendWorkerMessage({type: 'teagram:server-handshake-ack', serverId: 'server-b'}, client);
-
-    const connectedWindows = (workerContext as any).connectedWindows as Map<string, unknown>;
-    const tabAccount = await getServiceHandler('tabAccount');
-    expect(tabAccount).toBeTypeOf('function');
-    tabAccount?.(2, client);
-
-    expect(connectedWindows.has(client.id)).toBe(false);
-    expect(accountMocks.setClientAccount).not.toHaveBeenCalled();
     expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
   });
 

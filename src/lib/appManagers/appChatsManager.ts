@@ -309,7 +309,8 @@ export class AppChatsManager extends AppManager {
       if(mirrorBatch) this.mirrorChat(oldChat, trace, mirrorBatch);
       else if(trace) this.mirrorChat(oldChat, trace);
       else this.mirrorChat(oldChat);
-      if(!unchanged) this.dispatchChatUpdate(chat.id, options);
+      // * a reconciliation of the dialogs is still told, even when the chat repeats what it was
+      if(!unchanged || options?.skipEmptyChannelDialogReconciliation || options?.chatUpdateIds) this.dispatchChatUpdate(chat.id, options);
 
       storiesCallback?.();
 

@@ -70,15 +70,9 @@ export default async function generateTitleIcons({
           } else if(emojiStatus._ === 'emojiStatusCollectible') {
             if(busy) return;
             busy = true;
-            const managers = bindManagersToSession(rootScope.managers);
-            const gift = await managers.appGiftsManager.getGiftBySlug(emojiStatus.slug);
+            const gift = await rootScope.managers.appGiftsManager.getGiftBySlug(emojiStatus.slug);
             hotReloadGuard.showStarGiftInfoPopup({gift});
             busy = false;
-          } else {
-            hotReloadGuard.showPremiumPopup({
-              peerId,
-              emojiStatusId: emojiStatus.document_id
-            });
           }
         });
 

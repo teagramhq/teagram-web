@@ -79,6 +79,29 @@ describe('AppDownloadManager object URL cache', () => {
     expect(downloadMediaURL).toHaveBeenCalledOnce();
   });
 
+  it('lets a download still on its way go when the tab switches accounts: the next account asks anew', async() => {
+    const media = makeDocument('across-switch');
+    let rejectFirst: (error: unknown) => void;
+    const downloadMediaURL = vi.fn()
+    .mockImplementationOnce(() => new Promise((_, reject) => rejectFirst = reject))
+    .mockResolvedValueOnce('stream/next');
+    const manager = makeManager(downloadMediaURL);
+    manager.construct((manager as any).managers);
+    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: ''});
+
+    const first = manager.downloadMediaURL({media});
+    rootScope.dispatchEventSingle('account_switched', {from: 1, to: 2});
+    const next = manager.downloadMediaURL({media});
+    expect(next).not.toBe(first);
+
+    // * what the previous account's request brings is dropped, and does not take the new one along
+    rejectFirst(makeError('MIDDLEWARE'));
+    await expect(first).rejects.toMatchObject({type: 'MIDDLEWARE'});
+    await expect(next).resolves.toBe('stream/next');
+    expect(manager.downloadMediaURL({media})).toBe(next);
+    expect(downloadMediaURL).toHaveBeenCalledTimes(2);
+  });
+
   it('downloads a streamable document when this tab has no service worker controller', async() => {
     const media = {...makeDocument('uncontrolled-stream'), supportsStreaming: true} as Document.document;
     const downloadMediaURL = vi.fn().mockResolvedValue('blob:test/downloaded');
@@ -160,28 +183,5 @@ describe('AppDownloadManager object URL cache', () => {
 
     expect(downloadMediaURL).toHaveBeenCalledTimes(2);
     expect(downloadMediaURL).toHaveBeenLastCalledWith({media, forceDownload: true});
-  });
-
-  it('lets a download still on its way go when the tab switches accounts: the next account asks anew', async() => {
-    const media = makeDocument('across-switch');
-    let rejectFirst: (error: unknown) => void;
-    const downloadMediaURL = vi.fn()
-    .mockImplementationOnce(() => new Promise((_, reject) => rejectFirst = reject))
-    .mockResolvedValueOnce('stream/next');
-    const manager = makeManager(downloadMediaURL);
-    manager.construct((manager as any).managers);
-    mocks.getCacheContext.mockReturnValue({downloaded: 0, type: '', url: ''});
-
-    const first = manager.downloadMediaURL({media});
-    rootScope.dispatchEventSingle('account_switched', {from: 1, to: 2});
-    const next = manager.downloadMediaURL({media});
-    expect(next).not.toBe(first);
-
-    // * what the previous account's request brings is dropped, and does not take the new one along
-    rejectFirst(makeError('MIDDLEWARE'));
-    await expect(first).rejects.toMatchObject({type: 'MIDDLEWARE'});
-    await expect(next).resolves.toBe('stream/next');
-    expect(manager.downloadMediaURL({media})).toBe(next);
-    expect(downloadMediaURL).toHaveBeenCalledTimes(2);
   });
 });

@@ -4,8 +4,9 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 import type {AppInstance} from '@lib/singleInstance';
 import type {UserAuth} from '@appManagers/constants';
 import LocalStorageController from '@lib/localStorage';
-import type {StoredAccountSessionData} from '@lib/accounts/types';
+import {StoredAccountSessionData} from '@lib/accounts/types';
 import type {GuestCredentialRecords} from '@lib/guestAccountTypes';
+
 
 type StorageValues = {
   state_id: number,

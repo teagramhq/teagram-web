@@ -602,10 +602,6 @@
 	height: 100%;
 }
 
-.chat[hidden] {
-	display: none !important;
-}
-
 // * how much taller the input is than its one line: given only to the boxes that read it, by a rule of
 // * the chat's own (Chat.setChatInputSurplusRule) - set on the chat, a custom property is worked out
 // * anew for every element in it, and it changes on each line the input grows and each reply shown
@@ -613,6 +609,10 @@
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
+}
+
+.chat[hidden] {
+	display: none !important;
 }
 
 .chat {
