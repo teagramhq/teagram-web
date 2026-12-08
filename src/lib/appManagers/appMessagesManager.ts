@@ -6962,15 +6962,15 @@ export class AppMessagesManager extends AppManager {
 
     log('creating throttled promise');
     this.reloadConversationsPromise = pause(0).then(() => {
-      const reloadConversationsPeers = new Map(this.reloadConversationsPeers);
-      const inputDialogPeers = [...reloadConversationsPeers.values()].map((obj) => {
+      const sentBatchPeers = new Map(this.reloadConversationsPeers);
+      const inputDialogPeers = [...sentBatchPeers.values()].map((obj) => {
         obj.sentRequest = true;
         return obj.inputDialogPeer;
       });
 
       const fullfillLeft = () => {
-        log('fullfilling left', reloadConversationsPeers);
-        for(const [peerId, obj] of reloadConversationsPeers) {
+        log('fullfilling left', sentBatchPeers);
+        for(const [peerId, obj] of sentBatchPeers) {
           if(this.reloadConversationsPeers.get(peerId) === obj) {
             this.reloadConversationsPeers.delete(peerId);
           }
@@ -6982,7 +6982,7 @@ export class AppMessagesManager extends AppManager {
       const invoke = async() => {
         for(let attempt = 0; ; ++attempt) {
           const cutoffGenerations = new Map(
-            [...reloadConversationsPeers.keys()].map((peerId) => [
+            [...sentBatchPeers.keys()].map((peerId) => [
               peerId,
               this.getChannelAvailableMinIdGeneration(peerId)
             ])
@@ -7017,7 +7017,7 @@ export class AppMessagesManager extends AppManager {
 
           log('result', result);
 
-          for(const [peerId, obj] of reloadConversationsPeers) {
+          for(const [peerId, obj] of sentBatchPeers) {
             if(this.reloadConversationsPeers.get(peerId) === obj) {
               this.reloadConversationsPeers.delete(peerId);
             }
@@ -7025,7 +7025,7 @@ export class AppMessagesManager extends AppManager {
 
           const dialogs = [...result.dialogs];
           const ignoreOffsetDatePeerIds = new Set<PeerId>();
-          for(const peerId of reloadConversationsPeers.keys()) {
+          for(const peerId of sentBatchPeers.keys()) {
             const updates = this.newUpdatesAfterReloadToHandle[this.getUpdateAfterReloadKey(peerId)];
             const hasNewChannelMessage = updates && [...updates].some((update) => update._ === 'updateNewChannelMessage');
             const hasNewInboundUserMessage = updates && peerId.isUser() && [...updates].some((update) => (
@@ -7076,16 +7076,17 @@ export class AppMessagesManager extends AppManager {
               return;
             }
 
-            const obj = reloadConversationsPeers.get(peerId);
+            const obj = sentBatchPeers.get(peerId);
             obj.promise.resolve(dialog as Dialog);
-            reloadConversationsPeers.delete(peerId);
+            sentBatchPeers.delete(peerId);
           });
           return;
         }
       };
 
       return invoke().catch((err) => {
-        for(const obj of reloadConversationsPeers.values()) {
+        // The live map may already hold replacement requests; fail the waiters included in this RPC.
+        for(const obj of sentBatchPeers.values()) {
           obj.failed = true;
           obj.error = err;
         }

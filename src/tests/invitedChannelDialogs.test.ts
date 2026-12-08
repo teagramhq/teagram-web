@@ -206,6 +206,56 @@ describe('invited channel dialogs', () => {
     }
   });
 
+  test('keeps an in-flight archive reload failure when another request replaces its peer', async() => {
+    const channelId = 990043;
+    const remotePeerId = (channelId as ChatId).toPeerId(true);
+    const cachedPeerId = (990044 as ChatId).toPeerId(true);
+    const dialogsStorage: any = client.managers.dialogsStorage;
+    const appMessagesManager: any = client.managers.appMessagesManager;
+    const apiManager: any = appMessagesManager.apiManager;
+    const originalInvoke = apiManager.invokeApi;
+    const getDialogs = vi.spyOn(dialogsStorage, 'getDialogs').mockResolvedValue({
+      dialogs: [{peerId: cachedPeerId}]
+    });
+    const isDialogsLoaded = vi.spyOn(dialogsStorage, 'isDialogsLoaded').mockReturnValue(false);
+    const searchContacts = vi.spyOn(client.managers.appUsersManager, 'searchContacts')
+    .mockResolvedValue({my_results: [remotePeerId]} as any);
+    const error = new Error('in-flight peer dialog lookup failed');
+    let rejectPeerDialogs = (_error: unknown) => {};
+    let peerDialogsRequestCount = 0;
+    const invokeApi = vi.fn((method: string) => {
+      if(method === 'messages.getPeerDialogs' && peerDialogsRequestCount++ === 0) {
+        return new Promise((_resolve, reject) => {
+          rejectPeerDialogs = reject;
+        });
+      }
+      if(method === 'messages.getPeerDialogs') {
+        return Promise.resolve(makeEmptyChannelDialogResult(makeChannel(channelId), 'messages.peerDialogs'));
+      }
+      return originalInvoke.call(apiManager, method);
+    });
+    apiManager.invokeApi = invokeApi;
+    client.managers.appChatsManager.saveApiChats([makeChannel(channelId)]);
+
+    try {
+      const search = dialogsStorage.searchFolderDialogs('archive-query', FOLDER_ID_ARCHIVE);
+      await vi.waitFor(() => expect(peerDialogsRequestCount).toBe(1));
+      const replacementReload = appMessagesManager.reloadConversation(remotePeerId);
+      rejectPeerDialogs(error);
+
+      const result = await search;
+      await replacementReload;
+
+      expect(result).toEqual({peerIds: [cachedPeerId], incomplete: true});
+      expect(invokeApi).toHaveBeenCalledTimes(2);
+    } finally {
+      apiManager.invokeApi = originalInvoke;
+      getDialogs.mockRestore();
+      isDialogsLoaded.mockRestore();
+      searchContacts.mockRestore();
+    }
+  });
+
   test('stores the first post received while the invited-channel dialog reload is pending', async() => {
     const channelId = 990012;
     const peerId = (channelId as ChatId).toPeerId(true);
