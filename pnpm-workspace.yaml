@@ -39,6 +39,8 @@ overrides:
   'minimatch@<11.0.10': 11.0.10
   # the chat input's tests are typed against the prosemirror-view that base resolved (its posAtCoords has affinity)
   prosemirror-view: 1.44.1
+  # one copy of the model for the editor and the chat code: the one base resolved
+  prosemirror-model: 1.25.13
   # typed-scss-modules still asks for esbuild ^0.17, a line no security fix reaches any more.
   # It only uses it, through bundle-require, to load an optional config file we do not have,
   # so it gets the app's own esbuild instead (keep in step with package.json)
