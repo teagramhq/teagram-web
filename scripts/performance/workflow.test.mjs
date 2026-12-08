@@ -480,6 +480,11 @@ test('sticker timing gates against the PR base and keeps the pre-178 client repo
   assert.doesNotMatch(performanceScale, /firstVisibleChatList\.source\)\.toBe\((?:run\.)?variant === 'head'/);
 });
 
+test('the pre-178 sticker comparison signs in on its own origin instead of reusing the base browser storage', () => {
+  assert.match(performanceScale, /firstStickerPinnedRun = await prepareVariant\(browser, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
+  assert.doesNotMatch(performanceScale, /withOrigin\(preparedVariants\['1x'\]\.base!, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
+});
+
 test('cold sticker paint timing uses an endpoint after an intervening render', () => {
   assert.match(performanceScale, /scheduleAfterInterveningPaint\.toString\(\)/);
   assert.match(performanceScale, /__teagramScheduleAfterInterveningPaint\(\(nextPaintAt: number\)/);
