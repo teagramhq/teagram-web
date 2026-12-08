@@ -26,6 +26,19 @@ overrides:
   '@tiptap/extensions': *tiptapVersion
   '@tiptap/pm': *tiptapVersion
   '@tiptap/starter-kit': *tiptapVersion
+  brace-expansion@>=4.0.0 <5.0.10: ^5.0.10
+  brace-expansion@>=4.0.0 <5.0.11: ^5.0.11
+  brace-expansion@>=4.0.0 <5.0.8: ^5.0.8
+  brace-expansion@>=4.0.0 <5.0.9: ^5.0.9
+  seroval@<=1.6.2: ^1.6.3
+  seroval@<=1.6.7: ^1.6.8
+  seroval@>=0.12.0 <=1.6.0: ^1.6.1
+  seroval@>=1.4.1 <=1.6.7: ^1.6.8
+  'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
+  'glob@<14.0.6': 14.0.6
+  'minimatch@<11.0.10': 11.0.10
+  # the chat input's tests are typed against the prosemirror-view that base resolved (its posAtCoords has affinity)
+  prosemirror-view: 1.44.1
   # typed-scss-modules still asks for esbuild ^0.17, a line no security fix reaches any more.
   # It only uses it, through bundle-require, to load an optional config file we do not have,
   # so it gets the app's own esbuild instead (keep in step with package.json)
