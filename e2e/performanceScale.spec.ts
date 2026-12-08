@@ -1897,7 +1897,7 @@ async function deleteSeededStickerMessage(browser: Browser, run: VariantRun, fix
   }
 }
 
-// Both variants start from one signed-in snapshot so they share the auth key and cached client state.
+// Serves a run's own storage from another origin; the run still uses the browser storage its build wrote.
 function withOrigin(run: VariantRun, variant: Variant, origin: string): VariantRun {
   return {
     variant,
@@ -1937,8 +1937,9 @@ test.beforeAll(async({browser}) => {
     }
   }
 
+  // Like head and base, the pre-178 build signs in on its own origin and keeps the browser storage it wrote.
   if(report.requireBase) {
-    firstStickerPinnedRun = withOrigin(preparedVariants['1x'].base!, 'base', process.env.PERF_STICKER_BASE_ORIGIN!);
+    firstStickerPinnedRun = await prepareVariant(browser, 'base', process.env.PERF_STICKER_BASE_ORIGIN!);
   }
 });
 
