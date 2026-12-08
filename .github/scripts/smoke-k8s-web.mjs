@@ -2,6 +2,27 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fetchDeploymentResponse, verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 
+const turnstileMarker = 'id="turnstile-scrollable"';
+const appShellMarker = 'id="page-chats"';
+
+// Matches GitHub Pages: /turnstile serves the Turnstile page, any other missing path answers 404 with the app shell.
+async function verifyRouteContract(base) {
+  const turnstile = await fetchDeploymentResponse(new URL('turnstile', base), {cache: 'no-store', redirect: 'error'});
+  const turnstileBody = await turnstile.text();
+  if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
+  if(!turnstileBody.includes(turnstileMarker)) throw new Error('/turnstile does not serve the Turnstile page');
+  if(turnstile.headers.get('x-frame-options') !== 'DENY' ||
+    turnstile.headers.get('cross-origin-opener-policy') !== 'same-origin' ||
+    !(turnstile.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'")) {
+    throw new Error('/turnstile is missing the Turnstile security headers');
+  }
+
+  const unknown = await fetchDeploymentResponse(new URL('devices', base), {cache: 'no-store', redirect: 'error'});
+  const unknownBody = await unknown.text();
+  if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
+  if(!unknownBody.includes(appShellMarker)) throw new Error('/devices does not serve the app shell');
+}
+
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
 if(!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
 const expectedSourceCommit = process.argv[3];
@@ -62,3 +83,6 @@ const verifiedAssets = await verifyDeploymentAssetManifest({
 });
 console.log('deployment_assets=verified files=' + verifiedAssets.length + ' sha=' + expectedSourceCommit);
 console.log('web root and its published assets verified: ' + baseUrl.pathname);
+
+await verifyRouteContract(baseUrl);
+console.log('routes verified: /turnstile serves the Turnstile page, unknown paths answer 404 with the app shell');

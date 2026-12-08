@@ -177,16 +177,18 @@ with the tunnel target within about one minute. Check the Cloudflare record's
 content in the dashboard or API; a proxied record's public DNS answer is the
 Cloudflare edge, not its configured target.
 
-While it points to the tunnel, request `/`, `/devices`, and
-`/turnstile` on `https://failover-test.teagram.io`. Each should return HTTP 200
-with the baseline headers from `deploy/teagram-web/security-headers.conf`:
-`Content-Security-Policy`, `Cache-Control: no-store`,
-`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
-`Referrer-Policy: no-referrer`.
+While it points to the tunnel, request `/`, `/turnstile`, and `/devices` on
+`https://failover-test.teagram.io`. `/` and `/turnstile` should return HTTP 200,
+and `/devices` (an unknown path) should return HTTP 404 with the app shell, as
+GitHub Pages does. Every response should carry the baseline headers from
+`deploy/teagram-web/security-headers.conf`: `Content-Security-Policy`,
+`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`; `/turnstile` also
+carries `Cross-Origin-Opener-Policy: same-origin`.
 
 ```sh
-for path in / /devices /turnstile; do
-  curl -fsS -D - -o /dev/null "https://failover-test.teagram.io$path"
+for path in / /turnstile /devices; do
+  curl -sS -D - -o /dev/null "https://failover-test.teagram.io$path"
 done
 ```
 

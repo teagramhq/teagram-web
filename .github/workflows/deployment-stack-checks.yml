@@ -128,9 +128,24 @@ jobs:
           test "$(docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/healthz)" = "ok"
 
           document="$(docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/)"
-          fallback="$(docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/ci-fallback-test-route)"
-          test "$document" = "$fallback"
           grep --fixed-strings --quiet '<!DOCTYPE html>' <<<"$document"
+
+          # Unknown paths answer 404 with the app shell, as GitHub Pages does. busybox wget drops
+          # the body of an error response, so read the raw response from nginx with nc.
+          app_shell="$(mktemp)"
+          unknown_response="$(mktemp)"
+          docker exec "$container_name" cat /usr/share/nginx/html/index.html >"$app_shell"
+          docker exec "$container_name" sh -c "printf 'GET /devices HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
+          grep --fixed-strings --quiet 'HTTP/1.1 404 ' "$unknown_response"
+          tail --bytes="$(wc --bytes <"$app_shell")" "$unknown_response" | cmp --silent - "$app_shell"
+
+          turnstile_route="$(mktemp)"
+          docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/turnstile >"$turnstile_route"
+          docker exec "$container_name" cat /usr/share/nginx/html/turnstile.html | cmp --silent - "$turnstile_route"
+          turnstile_route_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/turnstile 2>&1)"
+          grep --fixed-strings --quiet "frame-ancestors 'none'" <<<"$turnstile_route_headers"
+          grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_route_headers"
+          grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_route_headers"
 
           document_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/ 2>&1)"
           grep --fixed-strings --quiet 'Content-Security-Policy:' <<<"$document_headers"
@@ -155,11 +170,16 @@ jobs:
             echo "missing Turnstile page used the web client fallback"
             exit 1
           fi
+          if docker exec "$container_name" wget --quiet --output-document=/dev/null http://127.0.0.1:8080/turnstile; then
+            echo "missing Turnstile page used the web client fallback on /turnstile"
+            exit 1
+          fi
 
           marker=invite-capability-log-check-only
+          # The probe is an unknown path, so it answers 404; only its access-log line matters here.
           docker exec "$container_name" wget --quiet --output-document=/dev/null \
             --header "Referer: https://example.invalid/$marker" \
-            "http://127.0.0.1:8080/+${marker}?probe=${marker}"
+            "http://127.0.0.1:8080/+${marker}?probe=${marker}" || true
           web_logs="$(docker logs "$container_name" 2>&1)"
           if grep --fixed-strings --quiet "$marker" <<<"$web_logs"; then
             echo "synthetic invite marker found in Web logs"

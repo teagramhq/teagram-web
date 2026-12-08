@@ -14,6 +14,13 @@ const sourceCommit = '1'.repeat(40);
 const artifactDigest = 'sha256:' + '2'.repeat(64);
 const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web:http/proxy/';
 const indexCheckPath = '.well-known/teagram-web/deployment-index.html';
+const turnstileBody = '<main id="turnstile-scrollable"></main>';
+const appShellBody = '<!doctype html><div id="page-chats"></div>';
+const turnstileHeaders = {
+  'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+  'x-frame-options': 'DENY',
+  'cross-origin-opener-policy': 'same-origin'
+};
 
 function createArtifact() {
   const root = mkdtempSync(join(tmpdir(), 'teagram-web-asset-check-'));
@@ -58,6 +65,14 @@ async function withOrigin(root, callback, options = {}) {
 
     const relativePath = url.pathname.slice(proxyPrefix.length);
     const path = relativePath || 'index.html';
+    if(path === 'turnstile' || path === 'devices') {
+      const turnstile = path === 'turnstile';
+      response.writeHead(
+        turnstile ? (options.turnstileStatus ?? 200) : (options.devicesStatus ?? 404),
+        {'content-type': 'text/html', ...(turnstile ? (options.turnstileHeaders ?? turnstileHeaders) : {})}
+      ).end(turnstile ? (options.turnstileBody ?? turnstileBody) : (options.devicesBody ?? appShellBody));
+      return;
+    }
     const artifactPath = path === indexCheckPath ? 'index.html' : path;
     let body;
     if(artifactPath === 'mtproto-target.json' && options.targetBody !== undefined) {
@@ -313,7 +328,7 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert.match(result.stdout, /deployment_assets=verified files=7/);
       assert.match(result.stdout, new RegExp('sha=' + sourceCommit));
       assert.equal(result.stderr, '');
-      assert.equal(requests.length, manifest.files.length + 1);
+      assert.equal(requests.length, manifest.files.length + 3);
       assert(requests.every((path) => path.startsWith(proxyPrefix)));
       assert(requests.includes(proxyPrefix + 'mtproto-target.json?deploy=' + sourceCommit));
       assert(requests.includes(proxyPrefix + indexCheckPath));
@@ -321,6 +336,46 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert(requests.includes(proxyPrefix + 'app.js'));
       assert(!requests.includes(proxyPrefix + 'app.js?deploy=' + sourceCommit));
     });
+  });
+});
+
+test('rejects a Turnstile route that serves the app shell instead', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile does not serve the Turnstile page/);
+    }, {turnstileBody: appShellBody});
+  });
+});
+
+test('rejects a Turnstile route without its security headers', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: Object.fromEntries(Object.entries(turnstileHeaders).filter(([name]) => name !== 'cross-origin-opener-policy'))});
+  });
+});
+
+test('rejects an unknown route that answers 200 instead of 404', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices returned HTTP 200, expected 404/);
+    }, {devicesStatus: 200});
+  });
+});
+
+test('rejects an unknown route whose 404 body is not the app shell', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices does not serve the app shell/);
+    }, {devicesBody: 'not found'});
   });
 });
 
@@ -373,7 +428,7 @@ test('bypasses environment proxies for loopback smoke requests', async () => {
         assert.equal(result.status, 0, result.stderr);
         assert.equal(proxyRequests, 0);
         assert(acceptedEncodings.every((encoding) => encoding === 'identity'));
-        assert.equal(requests.length, manifest.files.length + 1);
+        assert.equal(requests.length, manifest.files.length + 3);
       });
     } finally {
       const closed = once(proxy, 'close');
