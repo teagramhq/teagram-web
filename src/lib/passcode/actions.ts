@@ -13,6 +13,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 export type PasscodeActions = ReturnType<typeof usePasscodeActions>;
 
@@ -64,6 +65,7 @@ export function usePasscodeActions() {
   }
 
   async function enablePasscodeLocked(passcode: string) {
+    const managers = bindManagersToSession(rootScope.managers);
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
 
@@ -184,7 +186,7 @@ export function usePasscodeActions() {
     const [, setAppSettings] = useAppSettings();
     try {
       await setAppSettings('passcode', 'enabled', true);
-      const state = await rootScope.managers.appStateManager.getState();
+      const state = await managers.appStateManager.getState();
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
       await commonStateStorage.setDurably({settings: state.settings});
       EncryptionKeyStore.save(encryptionKey);

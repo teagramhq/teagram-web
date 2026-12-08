@@ -1,5 +1,5 @@
 import {Component, createEffect, createSignal, lazy, onCleanup, onMount, Show} from 'solid-js';
-import appDialogsManager from '@lib/appDialogsManager';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import InputSearch from '@components/inputSearch';
 import {IS_MOBILE} from '@environment/userAgent';
 import {canFocus} from '@helpers/dom/canFocus';
@@ -83,7 +83,7 @@ const Contacts: Component = () => {
     });
     list.list.id = 'contacts';
     list.list.classList.add('contacts-container');
-    appDialogsManager.setListClickListener({
+    hotReloadGuard.appDialogsManager.setListClickListener({
       list: list.list,
       autonomous: true
     });

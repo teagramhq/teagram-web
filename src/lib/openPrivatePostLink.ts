@@ -4,9 +4,10 @@ import namedPromises from '@helpers/namedPromises';
 import {toastNew} from '@components/toast';
 import type {InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
-  const managers = rootScope.managers;
+  const managers = bindManagersToSession(rootScope.managers);
   const channelId = BigInt(link.channel);
   const numericChannelId = Number(channelId);
   if(!Number.isSafeInteger(numericChannelId) || BigInt(numericChannelId) !== channelId) {

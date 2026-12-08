@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import '@lib/crypto/crypto.worker';
 import Modes from '@config/modes';
@@ -81,6 +81,7 @@ function createManager(error: {code: number, type: string}, userId: number, isCu
   Object.assign(manager, {
     accountNumber: 1,
     baseDcId: 2,
+    tempAuthKeys: {},
     performanceRpcTrace: new PerformanceRpcTrace(false),
     rootScope: {myId: userId},
     log: {error: vi.fn()}
@@ -92,7 +93,16 @@ function createManager(error: {code: number, type: string}, userId: number, isCu
   return {manager, networker};
 }
 
+const defaultPfs = Modes.pfs;
+
+beforeEach(() => {
+  // These recovery cases model the private build, which keeps PFS off until
+  // the server supports the temporary-key handshake.
+  Modes.pfs = false;
+});
+
 afterEach(() => {
+  Modes.pfs = defaultPfs;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   (ApiManager as any).fillTimeManagerOffsetPromise = undefined;
@@ -448,6 +458,7 @@ describe('unknown auth keys', () => {
       baseDcId: 2,
       cachedNetworkers,
       gettingNetworkers: {},
+      tempAuthKeys: {},
       transportType: 'websocket',
       timeManager,
       rootScope: {myId: 0, premium: false},

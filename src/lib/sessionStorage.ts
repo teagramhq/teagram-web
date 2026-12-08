@@ -4,16 +4,16 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 import type {AppInstance} from '@lib/singleInstance';
 import type {UserAuth} from '@appManagers/constants';
 import LocalStorageController from '@lib/localStorage';
-import type {AccountSessionData} from '@lib/accounts/types';
+import type {StoredAccountSessionData} from '@lib/accounts/types';
 import type {GuestCredentialRecords} from '@lib/guestAccountTypes';
 
 type StorageValues = {
   state_id: number,
 
-  account1: AccountSessionData,
-  account2: AccountSessionData,
-  account3: AccountSessionData,
-  account4: AccountSessionData,
+  account1: StoredAccountSessionData,
+  account2: StoredAccountSessionData,
+  account3: StoredAccountSessionData,
+  account4: StoredAccountSessionData,
   guestCredentials?: GuestCredentialRecords,
 
   // @deprecated the passcode key is handed over in window.sessionStorage now
@@ -33,7 +33,6 @@ type StorageValues = {
   number_of_accounts?: number, // When the storage is encrypted
   previous_account?: number, // only for back button when logging in to another account
   current_account?: number, // 1 if not set
-  should_animate_auth?: number,
   should_animate_main?: number
 };
 

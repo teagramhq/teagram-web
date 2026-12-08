@@ -1,4 +1,4 @@
-import type {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
+import type {AccountSessionData, ActiveAccountNumber, StoredAccountSessionData} from '@lib/accounts/types';
 import type {ChatPhoto, UserProfilePhoto} from '@layer';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import sessionStorage from '@lib/sessionStorage';
@@ -138,15 +138,16 @@ export async function getChatPageKey(accountNumber: ActiveAccountNumber): Promis
   return getChatPageKeyFromAccount(accountNumber, account);
 }
 
-export async function getChatPageKeyFromAccount(accountNumber: ActiveAccountNumber, account: AccountSessionData): Promise<ChatPageKey | undefined> {
+export async function getChatPageKeyFromAccount(accountNumber: ActiveAccountNumber, account: AccountSessionData | StoredAccountSessionData): Promise<ChatPageKey | undefined> {
+  const userId = typeof(account?.userId) === 'string' ? +account.userId : account?.userId;
   if(!account) return;
   const authKey = account[`dc${account.dcId || App.baseDcId}_auth_key`];
-  if(!account.userId || !authKey || !/^[\da-f]{512}$/i.test(authKey)) return;
+  if(!userId || !authKey || !/^[\da-f]{512}$/i.test(authKey)) return;
   const digest = await crypto.subtle.digest('SHA-1', bytesFromHex(authKey));
   const target = getMtprotoTarget();
   return {
     accountNumber,
-    userId: account.userId,
+    userId,
     server: target.mode === 'private' ? target.endpoint : 'telegram',
     authKeyId: bytesToHex(new Uint8Array(digest).slice(-8))
   };

@@ -22,6 +22,7 @@ import {useAppConfig} from '@stores/appState';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppInviteFriendsTab} from '@components/solidJsTabs';
 import {getActiveServerHost} from '@config/serverContext';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {TeagramUserInvite, TeagramUserInvites} from '@layer';
 import styles from '@components/sidebarLeft/tabs/inviteFriends.module.scss';
 
@@ -423,6 +424,7 @@ const InviteFriends = () => {
   };
 
   const revokeInvite = async(invite: Invite) => {
+    const managers = bindManagersToSession(rootScope.managers);
     try {
       await confirmationPopup({
         titleLangKey: 'Teagram.Invite.RevokeTitle',
@@ -435,7 +437,7 @@ const InviteFriends = () => {
 
     setRevokingId(String(invite.id));
     try {
-      await rootScope.managers.appAccountManager.revokeUserInvite(invite.id);
+      await managers.appAccountManager.revokeUserInvite(invite.id);
       const result = await loadInvites();
       if(!result) return;
       const refreshed = result.invites.find((item) => String(item.id) === String(invite.id));

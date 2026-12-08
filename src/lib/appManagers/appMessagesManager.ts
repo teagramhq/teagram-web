@@ -39,6 +39,7 @@ import {AppManager} from '@appManagers/manager';
 import getPhotoMediaInput from '@appManagers/utils/photos/getPhotoMediaInput';
 import parseMarkdown from '@lib/richTextProcessor/parseMarkdown';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
+import getReadMaxIdIfUnread from '@appManagers/utils/messages/getReadMaxIdIfUnread';
 import isEphemeralMessageId from '@appManagers/utils/messageId/isEphemeralMessageId';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import isAnchoredEphemeralMessage from '@appManagers/utils/messages/isAnchoredEphemeralMessage';
@@ -441,6 +442,9 @@ export type RequestHistoryOptions = {
   hashtagType?: 'this' | 'my' | 'public',
   chatType?: 'all' | 'users' | 'groups' | 'channels',
   communityId?: ChatId,
+  // * a page may leave out an album its edge cuts, which comes whole with the next page, rather than wait for a second
+  // * request to fill it: for a reader that tells the end by `isEnd` only, not by a page shorter than asked for
+  leaveOutEdgeAlbums?: boolean,
   previewOnly?: boolean,                  // ! FOR INNER USE ONLY
   recursion?: boolean,                  // ! FOR INNER USE ONLY
   historyType?: HistoryType,            // ! FOR INNER USE ONLY
@@ -490,7 +494,9 @@ type ReadHistoryArgs = {
 type MarkDialogUnreadArgs = {
   peerId: PeerId,
   read?: boolean,
-  monoforumThreadId?: PeerId
+  monoforumThreadId?: PeerId,
+  /** how far `read` reads the history; the top message by default */
+  maxId?: number
 };
 
 type FlushHistoryArgs = {
@@ -707,6 +713,7 @@ export class AppMessagesManager extends AppManager {
   private pendingByMessageId: {[mid: string]: Long} = {};
   private pendingAfterMsgs: {[peerId: PeerId]: PendingAfterMsg} = {};
   public pendingTopMsgs: {[peerId in PeerId | `${PeerId}_${number}`]: number} = {};
+  private fillConversationsPromises: {[folderId: string]: Promise<void>} = {};
   private tempFinalizeCallbacks: {
     [tempId: string]: {
       [callbackName: string]: Partial<{
@@ -1068,6 +1075,7 @@ export class AppMessagesManager extends AppManager {
       this.uploadFilePromises = {};
     }
 
+    this.fillConversationsPromises = {};
     this.messagesStorageByPeerId = {};
     this.groupedMessagesStorage = {};
     this.scheduledMessagesStorage = {};
@@ -3235,7 +3243,12 @@ export class AppMessagesManager extends AppManager {
       }).then(noop);
     }
 
-    if(!richMessage && appConfig.emojies_send_dice?.includes(text.trim())) {
+    // * a custom emoji whose emoticon is a die is sent as itself, as in tdesktop
+    if(
+      !richMessage &&
+      appConfig.emojies_send_dice?.includes(text.trim()) &&
+      !options.entities.some((entity) => entity._ === 'messageEntityCustomEmoji')
+    ) {
       return this.sendOther({
         ...options,
         inputMedia: {
@@ -5080,6 +5093,18 @@ export class AppMessagesManager extends AppManager {
       }
     }
 
+    // * whether the user is suspicious is asked once the server has the message: their settings may come
+    // * in the meantime; a scheduled message reaches no one yet and changes nothing
+    if(!options.isScheduled && !options.isWelcome && peerId.isUser() && peerId !== this.appPeersManager.peerId) {
+      const endSuspiciousPeer = async() => this.appProfileManager.endSuspiciousPeer(peerId);
+      if(pending) {
+        this.invokeAfterMessageIsSent(messageId, 'endSuspiciousPeer', endSuspiciousPeer);
+      } else {
+        // * a send that makes no message of its own (an inline result with an outside file) has no pending one to wait for
+        message.promise?.then(endSuspiciousPeer, noop);
+      }
+    }
+
     if(message.reactions) {
       const reaction = message.reactions.results[0].reaction;
       this.invokeAfterMessageIsSent(
@@ -5709,14 +5734,23 @@ export class AppMessagesManager extends AppManager {
     }
   }
 
-  public async fillConversations(folderId = GLOBAL_FOLDER_ID): Promise<void> {
-    const middleware = this.middleware.get();
-    while(!this.dialogsStorage.isDialogsLoaded(folderId)) {
-      const result = await this.getTopMessages({limit: 100, folderId});
-      if(!middleware() || !result || result.isEnd) {
-        break;
+  // * a second caller waits for the loading that is already going on instead of paging alongside it.
+  // * One cut short by a state reset (`clear`) is not waited for: the reset starts the map anew, and
+  // * the old loading lets go of its own map only
+  public fillConversations(folderId = GLOBAL_FOLDER_ID): Promise<void> {
+    const key = '' + folderId;
+    const promises = this.fillConversationsPromises;
+    return promises[key] ??= (async() => {
+      const middleware = this.middleware.get();
+      while(!this.dialogsStorage.isDialogsLoaded(folderId)) {
+        const result = await this.getTopMessages({limit: 100, folderId});
+        if(!middleware() || !result || result.isEnd) {
+          break;
+        }
       }
-    }
+    })().finally(() => {
+      delete promises[key];
+    });
   }
 
   /* public async getConversationsAll(query = '', folderId = 0) {
@@ -5771,9 +5805,12 @@ export class AppMessagesManager extends AppManager {
     const historyStorage = this.getHistoryStorage(peerId, threadId);
     const readMaxId = this.getInboxReadMaxId(peerId, threadId);
     const message = this.getMessageByPeer(peerId, historyStorage.maxId); // usually message is missing, so pFlags.out won't be there anyway
-    // readMaxId can be 4294967295 (0) — a chat where nothing has been read yet has no cursor to point at
-    const hasCursor = this.isMergedReadCursorThread(peerId, threadId) || !!getServerMessageId(readMaxId);
-    return !message?.pFlags?.out && readMaxId < historyStorage.maxId && hasCursor ? readMaxId : 0;
+    return getReadMaxIdIfUnread({
+      readMaxId,
+      maxId: historyStorage.maxId,
+      topMessageOut: message?.pFlags?.out,
+      mergedThread: this.isMergedReadCursorThread(peerId, threadId)
+    });
   }
 
   // public lolSet = new Set();
@@ -8848,7 +8885,7 @@ export class AppMessagesManager extends AppManager {
     }
   }
 
-  public async markDialogUnread({peerId, read, monoforumThreadId}: MarkDialogUnreadArgs) {
+  public async markDialogUnread({peerId, read, monoforumThreadId, maxId}: MarkDialogUnreadArgs) {
     const dialog = monoforumThreadId ?
       this.monoforumDialogsStorage.getDialogByParent(peerId, monoforumThreadId) :
       this.getDialogOnly(peerId);
@@ -8874,7 +8911,7 @@ export class AppMessagesManager extends AppManager {
       const promise = this.readHistory({
         peerId,
         monoforumThreadId,
-        maxId: dialog.top_message,
+        maxId: maxId || dialog.top_message,
         force: true
       });
       if(!dialog.pFlags.unread_mark) {
@@ -10010,9 +10047,12 @@ export class AppMessagesManager extends AppManager {
 
     this.rootScope.dispatchEvent('notification_reset', this.appPeersManager.getPeerString(peerId));
 
-    // Track the highest maxId we've locally applied so future overlapping calls
-    // can correctly decide whether the server call is still needed.
-    if(!(historyStorage.triedToReadMaxId >= maxId)) {
+    // Track the highest maxId the server was asked for, so future overlapping calls
+    // can correctly decide whether the server call is still needed. A read that was
+    // only applied here, while another one was in flight, is not one of them: the
+    // `finally` below sends it once that one is answered, and counting it here would
+    // make it look sent already.
+    if(apiPromise && !(historyStorage.triedToReadMaxId >= maxId)) {
       historyStorage.triedToReadMaxId = maxId;
     }
 
@@ -10773,7 +10813,7 @@ export class AppMessagesManager extends AppManager {
       const chatId = peerId.toChatId();
       this.appProfileManager.modifyCachedFullChat<ChatFull.channelFull>(chatId, (chatFull) => {
         const chat = this.appChatsManager.getChat(chatId) as Chat.channel;
-        if(!(chatFull.slowmode_seconds && !chat.admin_rights)) {
+        if(!(chatFull.slowmode_seconds && !chat.admin_rights) || this.appChatsManager.isRestrictionLiftedByBoosts(chatId)) {
           return false;
         }
         chatFull.slowmode_next_send_date = message.date + chatFull.slowmode_seconds;
@@ -11323,6 +11363,14 @@ export class AppMessagesManager extends AppManager {
 
     if(!message) {
       this.fixDialogUnreadMentionsIfNoMessage({peerId, threadId, force: true});
+      return;
+    }
+
+    // * a channel's posts on screen have their reactions asked for every 10 seconds, and most come back as they
+    // * were: each one dispatched had its reactions rendered anew on the main thread for nothing. The server's
+    // * answer still saves what a reaction of our own only showed (a local update is not saved)
+    if(deepEqual(message.reactions, reactions)) {
+      if(!update.local) this.setDialogToStateIfMessageIsTop(message);
       return;
     }
 
@@ -13913,6 +13961,40 @@ export class AppMessagesManager extends AppManager {
       const firstMessage = messages[0] as Message.message;
       const lastMessage = messages[messages.length - 1] as Message.message;
 
+      // * erase unfilled grouped messages if they're last elements in their history slices (`messages` newest first) -
+      // * at an edge the slice does not know to be the history's end, which nothing goes on past
+      const eraseUnfilledGroupedMessages = (bottom: boolean, messages: Message.message[]) => {
+        const messagesSlice = (bottom ? messages : messages.slice().reverse()).slice(0, MESSAGES_ALBUM_MAX_SIZE);
+        const groupedIds = messagesSlice.map((message) => message.grouped_id);
+        const slice = messagesSlice[0] && historyStorage.history.findSlice(messagesSlice[0].mid);
+        if(
+          groupedIds[0] &&
+          groupedIds[0] !== groupedIds[MESSAGES_ALBUM_MAX_SIZE - 1] &&
+          slice &&
+          slice.index === (bottom ? 0 : slice.slice.length - 1) &&
+          !slice.slice.isEnd(bottom ? SliceEnd.Bottom : SliceEnd.Top)
+        ) {
+          messagesSlice.forEach((message) => {
+            if(message.grouped_id === groupedIds[0]) {
+              historyStorage.history.delete(message.mid);
+            }
+          });
+        }
+      };
+
+      const fillBottom = !isBottomEnd && !!firstMessage?.grouped_id;
+      const fillTop = !isTopEnd && !!lastMessage?.grouped_id && lastMessage.grouped_id !== firstMessage?.grouped_id;
+
+      // * the albums at the edges of the page, which may go on past them, are left out of it rather than loaded whole by
+      // * second requests first (`leaveOutEdgeAlbums`): the page waited for those, and so did the first screen of a chat
+      // * opened from the server. They come with the next pages. When one holds the message asked for, or they are all
+      // * of the page, both are loaded whole as before: the request for one takes in part of the other again
+      const edgeGroupedIds = [fillBottom && firstMessage.grouped_id, fillTop && lastMessage.grouped_id].filter(Boolean);
+      const inEdgeAlbums = messages.filter((message) => edgeGroupedIds.includes((message as Message.message).grouped_id));
+      const leaveOut = options.leaveOutEdgeAlbums &&
+        inEdgeAlbums.length < messages.length &&
+        !inEdgeAlbums.some((message) => message.mid === offsetId);
+
       const fillMissingGroupedMessages = async(bottom: boolean) => {
         if(!middleware()) {
           return;
@@ -13933,33 +14015,19 @@ export class AppMessagesManager extends AppManager {
           return;
         }
 
-        // * erase unfilled grouped messages if they're last elements in their history slices
         if(!isEnd[bottom ? 'bottom' : 'top']) {
-          if(!bottom) messages.reverse();
-          const messagesSlice = messages.slice(0, MESSAGES_ALBUM_MAX_SIZE) as Message.message[];
-          const groupedIds = messagesSlice.map((message) => message.grouped_id);
-          const slice = messagesSlice[0] && historyStorage.history.findSlice(messagesSlice[0].mid);
-          if(
-            groupedIds[0] &&
-            groupedIds[0] !== groupedIds[MESSAGES_ALBUM_MAX_SIZE - 1] &&
-            slice &&
-            slice.index === (bottom ? 0 : slice.slice.length - 1)
-          ) {
-            messagesSlice.forEach((message) => {
-              if(message.grouped_id === groupedIds[0]) {
-                historyStorage.history.delete(message.mid);
-              }
-            });
-          }
+          eraseUnfilledGroupedMessages(bottom, messages as Message.message[]);
         }
       };
 
-      if(!isBottomEnd && firstMessage?.grouped_id) {
-        await fillMissingGroupedMessages(true);
+      if(fillBottom) {
+        if(leaveOut) eraseUnfilledGroupedMessages(true, messages as Message.message[]);
+        else await fillMissingGroupedMessages(true);
       }
 
-      if(!isTopEnd && lastMessage?.grouped_id && lastMessage.grouped_id !== firstMessage?.grouped_id) {
-        await fillMissingGroupedMessages(false);
+      if(fillTop) {
+        if(leaveOut) eraseUnfilledGroupedMessages(false, messages as Message.message[]);
+        else await fillMissingGroupedMessages(false);
       }
     }
     // * grouped end

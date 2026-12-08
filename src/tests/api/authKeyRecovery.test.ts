@@ -352,7 +352,7 @@ describe('unknown auth-key recovery', () => {
 
     await expect(Promise.all([recoveries, accountUpdate])).resolves.toEqual([[true, true], expect.objectContaining({userId: 42})]);
     expect(accountData).toMatchObject({
-      userId: 42,
+      userId: '42',
       dc2_auth_key: '11'.repeat(256),
       dc2_server_salt: '22'.repeat(8),
       dc3_auth_key: '33'.repeat(256),
@@ -409,7 +409,7 @@ describe('unknown auth-key recovery', () => {
 
     await expect(manager.recoverUnknownAuthKey(17)).resolves.toBe(false);
 
-    expect(accountData).toMatchObject({userId: 42});
+    expect(accountData).toMatchObject({userId: '42'});
     expect(accountData).not.toHaveProperty('dc2_auth_key');
   });
 
@@ -451,7 +451,7 @@ describe('unknown auth-key recovery', () => {
         signalClearWriteStarted();
         await clearWriteGate;
       }
-      if(!didDelayBoundWrite && latestWrite?.userId === 42 && !accountData.userId) {
+      if(!didDelayBoundWrite && latestWrite?.userId === '42' && !accountData.userId) {
         didDelayBoundWrite = true;
         signalBoundWriteStarted();
         await boundWriteGate;
@@ -532,7 +532,7 @@ describe('unknown auth-key recovery', () => {
     expect(auth).toHaveBeenCalledOnce();
     expect(firstResult).toBe(false);
     expect(secondResult).toBe(false);
-    expect(accountData).toMatchObject({userId: 42, push_key: 'existing-push-key'});
+    expect(accountData).toMatchObject({userId: '42', push_key: 'existing-push-key'});
     expect(accountData).not.toHaveProperty('dc2_auth_key');
   });
 

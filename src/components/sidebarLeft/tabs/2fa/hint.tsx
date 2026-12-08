@@ -2,18 +2,17 @@ import {Component, onMount} from 'solid-js';
 import Button from '@components/buttonTsx';
 import InputField from '@components/inputField';
 import {InputFieldTsx} from '@components/inputFieldTsx';
-import {putPreloader} from '@components/putPreloader';
-import {AppTwoStepVerificationSetTab} from '@components/solidJsTabs/tabs';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import wrapStickerEmoji from '@components/wrappers/stickerEmoji';
 import Section from '@components/section';
 import {toastNew} from '@components/toast';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppTwoStepVerificationHintTab} from '@components/solidJsTabs/tabs';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const TwoStepVerificationHint: Component = () => {
   const [tab] = useSuperTab<typeof AppTwoStepVerificationHintTab>();
-  const {plainPassword, newPassword} = tab.payload;
+  const {state, plainPassword, newPassword} = tab.payload;
 
   let inputField!: InputField;
 
@@ -25,26 +24,10 @@ const TwoStepVerificationHint: Component = () => {
     emoji: '💡'
   });
 
-  let btnContinue!: HTMLButtonElement;
-  let btnSkip!: HTMLButtonElement;
-  let isSavingPassword = false;
-
-  const toggleButtons = (freeze: boolean) => {
-    if(freeze) {
-      btnContinue.setAttribute('disabled', 'true');
-      btnSkip.setAttribute('disabled', 'true');
-    } else {
-      btnContinue.removeAttribute('disabled');
-      btnSkip.removeAttribute('disabled');
-    }
-  };
-
-  const savePassword = (e?: Event, saveHint?: boolean) => {
+  const goNext = (e?: Event, saveHint?: boolean) => {
     if(e) {
       cancelEvent(e);
     }
-
-    if(isSavingPassword) return;
 
     const hint = saveHint ? inputField.value : undefined;
     if(hint && newPassword === hint) {
@@ -52,26 +35,17 @@ const TwoStepVerificationHint: Component = () => {
       return;
     }
 
-    isSavingPassword = true;
-    toggleButtons(true);
-    const preloader = putPreloader(saveHint ? btnContinue : btnSkip);
-
-    tab.managers.passwordManager.updateSettings({
+    tab.slider.createTab(hotReloadGuard.tabs.AppTwoStepVerificationEmailTab).open({
+      state,
+      plainPassword,
+      newPassword,
       hint,
-      currentPassword: plainPassword,
-      newPassword
-    }).then(() => {
-      tab.slider.createTab(AppTwoStepVerificationSetTab).open({messageFor: 'password'});
-    }, () => {
-      isSavingPassword = false;
-      toggleButtons(false);
-      preloader.remove();
-      toastNew({langPackKey: 'Error.AnError'});
+      justSetPasssword: true
     });
   };
 
-  const onContinueClick = (e?: Event) => savePassword(e, true);
-  const onSkipClick = (e?: Event) => savePassword(e, false);
+  const onContinueClick = (e?: Event) => goNext(e, true);
+  const onSkipClick = (e?: Event) => goNext(e, false);
 
   onMount(() => {
     tab.container.classList.add('two-step-verification', 'two-step-verification-hint');
@@ -97,9 +71,8 @@ const TwoStepVerificationHint: Component = () => {
           label="TwoStepAuth.SetupHintPlaceholder"
           instanceRef={(ref) => inputField = ref}
         />
-        <Button ref={btnContinue} primaryFilled text="Continue" onClick={onContinueClick} />
+        <Button primaryFilled text="Continue" onClick={onContinueClick} />
         <Button
-          ref={btnSkip}
           class="btn-primary btn-secondary btn-primary-transparent primary"
           text="Teagram.TwoStep.SkipHint"
           onClick={onSkipClick}

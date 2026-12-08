@@ -2,8 +2,10 @@ import rootScope from '@lib/rootScope';
 import confirmationPopup from '@components/confirmationPopup';
 import {toastNew} from '@components/toast';
 import type {GuestAccountManagers} from '@lib/guestAccountLifecycle';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 export default function showLogOutPopup() {
+  const managers = bindManagersToSession(rootScope.managers);
   return confirmationPopup({
     titleLangKey: 'LogOut',
     descriptionLangKey: 'Teagram.Guest.SignOutWarning',
@@ -14,7 +16,7 @@ export default function showLogOutPopup() {
   }).then(async() => {
     try {
       const {createCurrentGuestAccountLifecycle} = await import('@lib/guestAccountLifecycle');
-      const lifecycle = createCurrentGuestAccountLifecycle(rootScope.managers as unknown as GuestAccountManagers);
+      const lifecycle = createCurrentGuestAccountLifecycle(managers as unknown as GuestAccountManagers);
       const result = await lifecycle.forget();
       if(result.kind === 'forgotten' || result.kind === 'cancelled') return;
       if(result.kind !== 'noGuest') {
@@ -22,7 +24,7 @@ export default function showLogOutPopup() {
         return;
       }
       try {
-        await rootScope.managers.apiManager.logOut();
+        await managers.apiManager.logOut();
       } catch{
         toastNew({langPackKey: 'Teagram.SignOutFailed'});
       }

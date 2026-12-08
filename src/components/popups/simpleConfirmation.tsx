@@ -9,6 +9,8 @@ import {ensureServerLangPackFallbacks} from '@components/popups/serverLangPackFa
 import mergeEntities from '@lib/richTextProcessor/mergeEntities';
 import parseEntities from '@lib/richTextProcessor/parseEntities';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
+import rootScope from '@lib/rootScope';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 const serverKeyConfirmationStyle = document.createElement('style');
 serverKeyConfirmationStyle.textContent = serverKeyConfirmationStyles;
@@ -101,6 +103,7 @@ type ServerConfirmationOptions = {
 /** Confirmation UI for server identity and terms, retaining the Teagram-specific safety behavior. */
 export const SimpleConfirmationPopup = {
   async show(options: ServerConfirmationOptions) {
+    const managers = bindManagersToSession(rootScope.managers);
     if(options.titleLangKey.startsWith('Teagram.Server.')) {
       try {
         await ensureServerLangPackFallbacks();
@@ -240,6 +243,7 @@ export const SimpleConfirmationPopup = {
 
     createPopup(() => (
       <PopupElement
+        managers={managers}
         class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}${options.disableTextEnterConfirm ? ' popup-key-confirmation' : ''}`}
         closable={false}
         onCloseAfterTimeout={() => {

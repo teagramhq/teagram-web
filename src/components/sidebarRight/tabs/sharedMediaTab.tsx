@@ -7,6 +7,9 @@ import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import {PromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
 import {openThenPrepareSharedMediaTab} from './sharedMediaTabHelpers';
+import type {ChatSetPeerOptions} from '@lib/appImManager';
+import noop from '@helpers/noop';
+import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 
 export type SharedMediaImpl = {
   setQuery: () => void;
@@ -30,6 +33,10 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   public threadId: number;
   public isFirst: boolean;
   public noProfile: boolean;
+  // * false shows my own profile rather than Saved Messages
+  public isDialog = true;
+  // * what a chat opened from the profile goes back to
+  public openChatStack: ChatSetPeerOptions['stack'];
   public peerChanged: boolean;
   public searchSuper: AppSearchSuper;
 
@@ -40,6 +47,13 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   private _preparedContext?: {peerId: PeerId, threadId: number};
   private _openPromise?: Promise<void>;
   private _dispose: () => void;
+  private _profilePromise: Promise<() => void>;
+  private _readyPromise: Promise<void>;
+  private _mediaPromise: Promise<any>;
+  private _destroyed = false;
+  /** the profile of the current peer is built and filled (fillProfileElements' apply): the column can show it */
+  public isLoaded = false;
+  private _loadedPromise: CancellablePromise<void>;
   private _peerQueryContext?: {peerId: PeerId, threadId: number};
 
   private applyPeerQuery() {
@@ -60,6 +74,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
     return this._renderPromise = (async() => {
       const {default: Component} = await import('./sharedMedia');
+      if(this._destroyed) return;
 
       const promiseCollectorHelper = PromiseCollector.createHelper();
 
@@ -73,14 +88,15 @@ export default class AppSharedMediaTab extends SliderSuperTab {
         </SolidJSHotReloadGuardProvider>
       ), div);
 
+      this.applyPeerQuery();
       this.scrollable.append(div);
 
       await promiseCollectorHelper.await();
     })();
   }
 
-  public async init() {
-    await this.ensureRendered();
+  public init() {
+    return this.ensureLoaded();
   }
 
   public async ensureRendered() {
@@ -88,78 +104,86 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     this.applyPeerQuery();
   }
 
-  public open(...args: Parameters<typeof this['init']>) {
+  /**
+   * Builds the profile before the column is shown. Media loading starts with it and can be awaited by
+   * open() or by a deep link that needs the media tabs ready.
+   */
+  public ensureLoaded() {
+    if(this._readyPromise) return this._readyPromise;
+
+    const {peerId, threadId} = this;
+    const readyPromise = this.fillProfileElements().then((apply) => {
+      if(this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return;
+
+      apply?.();
+      if(this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return;
+
+      this.isLoaded = true;
+      this._loadedPromise?.resolve();
+      this._mediaPromise = Promise.resolve(this.loadSidebarMedia(true));
+    }).catch((error) => {
+      if(this._readyPromise === readyPromise) this._readyPromise = undefined;
+      throw error;
+    });
+    this._readyPromise = readyPromise;
+    return readyPromise;
+  }
+
+  /** Settles once the current peer's profile has been applied. */
+  public whenLoaded(): Promise<void> {
+    if(this.isLoaded) return Promise.resolve();
+    return this._loadedPromise ??= deferredPromise<void>();
+  }
+
+  public open(middleware?: () => boolean) {
     if(this._openPromise) {
       const selectionPromise = this.slider.selectTab(this);
       return Promise.all([this._openPromise, selectionPromise]).then(() => {});
     }
 
-    return this.openAndPrepare(() => super.open(...args));
+    return this.openAndPrepare(async() => {
+      await this.ensureLoaded().catch((error) => console.error('open tab error', error));
+      if(this._destroyed || (middleware && !middleware())) return;
+      this.init = null;
+      return (super.open as () => Promise<void>)();
+    });
   }
 
   public openFromSidebarToggle() {
-    const selectionPromise = this.slider.selectTab(this);
-    const openPromise = this.openAndPrepare(async() => {
-      await this.initWithoutSelecting();
-      await selectionPromise;
-    });
-
-    return Promise.all([openPromise, selectionPromise]).then(() => {});
-  }
-
-  private async initWithoutSelecting() {
-    if(!this.init) return;
-
-    try {
-      const result = this.init();
-      this.init = null;
-      if(result instanceof Promise) await result;
-    } catch(error) {
-      console.error('open tab error', error);
-    }
+    return this.open();
   }
 
   private openAndPrepare(openTab: () => Promise<unknown>) {
     if(this._openPromise) return this._openPromise;
 
-    const openPromise = openThenPrepareSharedMediaTab(
-      openTab,
-      async() => {
-        const peerId = this.peerId;
-        const threadId = this.threadId;
-        if(
-          !this._initialLoadPromise ||
-          this._initialLoadContext?.peerId !== peerId ||
-          this._initialLoadContext.threadId !== threadId
-        ) {
-          const initialLoadPromise = (async() => {
-            let profileApplied = false;
-            try {
-              const applyProfile = await this.fillProfileElements();
-              applyProfile?.();
-              profileApplied = true;
-              await this.loadSidebarMedia(true);
-              if(this.peerId === peerId && this.threadId === threadId) {
-                this._preparedContext = {peerId, threadId};
-              }
-            } catch(error) {
-              if(!profileApplied && this.peerId === peerId && this.threadId === threadId) {
-                this.peerChanged = true;
-              }
-              if(this._initialLoadPromise === initialLoadPromise) {
-                this._initialLoadPromise = undefined;
-                this._initialLoadContext = undefined;
-              }
-              console.error('open tab error', error);
+    const openPromise = openThenPrepareSharedMediaTab(openTab, async() => {
+      const {peerId, threadId} = this;
+      if(
+        !this._initialLoadPromise ||
+        this._initialLoadContext?.peerId !== peerId ||
+        this._initialLoadContext.threadId !== threadId
+      ) {
+        const initialLoadPromise = (async() => {
+          try {
+            await this.ensureLoaded();
+            await this._mediaPromise;
+            if(this.peerId === peerId && this.threadId === threadId) {
+              this._preparedContext = {peerId, threadId};
             }
-          })();
-          this._initialLoadPromise = initialLoadPromise;
-          this._initialLoadContext = {peerId, threadId};
-        }
-
-        await this._initialLoadPromise;
+          } catch(error) {
+            if(this._initialLoadPromise === initialLoadPromise) {
+              this._initialLoadPromise = undefined;
+              this._initialLoadContext = undefined;
+            }
+            console.error('open tab error', error);
+          }
+        })();
+        this._initialLoadPromise = initialLoadPromise;
+        this._initialLoadContext = {peerId, threadId};
       }
-    );
+
+      await this._initialLoadPromise;
+    });
 
     const cachedOpenPromise = openPromise.finally(() => {
       if(this._openPromise === cachedOpenPromise) this._openPromise = undefined;
@@ -175,10 +199,18 @@ export default class AppSharedMediaTab extends SliderSuperTab {
     this.threadId = threadId;
     this.noProfile ??= peerId === rootScope.myId;
     this.peerChanged = true;
+    this._profilePromise = undefined;
+    this._readyPromise = undefined;
+    this._mediaPromise = undefined;
+    this._initialLoadPromise = undefined;
+    this._initialLoadContext = undefined;
+    this._preparedContext = undefined;
+    this.isLoaded = false;
+    this._loadedPromise = undefined;
 
     if(this._impl) {
       this.applyPeerQuery();
-    } else if(!this.slider.sidebarEl.inert) {
+    } else if(this.slider && !this.slider.sidebarEl.inert) {
       this._render().then(() => this.applyPeerQuery());
     }
 
@@ -186,33 +218,56 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public fillProfileElements() {
-    const promise = this._impl ? this._impl.fillProfileElements() : this._render().then(() => this._impl.fillProfileElements());
-    return promise.catch((error) => {
-      this.peerChanged = true;
-      if(this._initialLoadContext?.peerId === this.peerId && this._initialLoadContext.threadId === this.threadId) {
-        this._initialLoadPromise = undefined;
-        this._initialLoadContext = undefined;
+    if(this._profilePromise) return this._profilePromise;
+    const {peerId, threadId} = this;
+    const profilePromise = (this._impl ? Promise.resolve() : this._render()).then(async() => {
+      if(this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return noop;
+      const apply = await this._impl?.fillProfileElements();
+      let applied = false;
+      return () => {
+        if(applied || this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return;
+        applied = true;
+        apply?.();
+        this.isLoaded = true;
+        this._loadedPromise?.resolve();
+      };
+    }).catch((error) => {
+      if(!this._destroyed && this.peerId === peerId && this.threadId === threadId) {
+        this.peerChanged = true;
+        this.isLoaded = false;
+        if(this._initialLoadContext?.peerId === peerId && this._initialLoadContext.threadId === threadId) {
+          this._initialLoadPromise = undefined;
+          this._initialLoadContext = undefined;
+        }
+        if(this._preparedContext?.peerId === peerId && this._preparedContext.threadId === threadId) {
+          this._preparedContext = undefined;
+        }
       }
-      if(this._preparedContext?.peerId === this.peerId && this._preparedContext.threadId === this.threadId) {
-        this._preparedContext = undefined;
-      }
+
+      if(this._profilePromise === profilePromise) this._profilePromise = undefined;
       throw error;
     });
+    this._profilePromise = profilePromise;
+    return profilePromise;
   }
 
   public loadSidebarMedia(single: boolean, justLoad?: boolean) {
     if(this._impl) return this._impl.loadSidebarMedia(single, justLoad);
-    return this._render().then(() => this._impl.loadSidebarMedia(single, justLoad));
+    return this._render().then(() => this._impl?.loadSidebarMedia(single, justLoad));
   }
 
-  public setSearchTab(type: SearchSuperMediaType) {
-    if(this._impl) return this._impl.setSearchTab(type);
-    this._render().then(() => this._impl.setSearchTab(type));
+  public async setSearchTab(type: SearchSuperMediaType) {
+    const {peerId, threadId} = this;
+    await this.ensureLoaded();
+    // * the first load chooses the default tab from its counters; a deep link takes over only after that choice
+    await this._mediaPromise;
+    if(this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return;
+    this._impl?.setSearchTab(type);
   }
 
   public setLoadMutex(promise: Promise<any>) {
     if(this._impl) return this._impl.setLoadMutex(promise);
-    this._render().then(() => this._impl.setLoadMutex(promise));
+    this._render().then(() => this._impl?.setLoadMutex(promise));
   }
 
   public get isInitialized() {
@@ -242,15 +297,29 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public destroy() {
+    this._destroyed = true;
     this.destroyable = true;
     this.onCloseAfterTimeout();
   }
 
-  public static async open(slider: SidebarSlider, peerId: PeerId, noProfile?: boolean) {
+  public static async open(
+    slider: SidebarSlider,
+    peerId: PeerId,
+    options: Partial<Pick<AppSharedMediaTab, 'noProfile' | 'isFirst' | 'isDialog' | 'openChatStack'>> = {}
+  ) {
     const tab = slider.createTab(AppSharedMediaTab, true);
-    tab.noProfile = noProfile;
     tab.isFirst = true;
-    tab.setPeer(peerId);
+    Object.assign(tab, options);
+    try {
+      tab.setPeer(peerId);
+      (await tab.fillProfileElements())();
+      await (tab._mediaPromise = tab.loadSidebarMedia(true));
+      tab._readyPromise = Promise.resolve();
+    } catch(err) {
+      // * not opened yet, so no slider closes it: it goes by itself, its listeners with it
+      tab.destroy();
+      throw err;
+    }
     return tab.open();
   }
 }

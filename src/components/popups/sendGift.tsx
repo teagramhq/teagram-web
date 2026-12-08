@@ -8,7 +8,8 @@ import MediaHeader from '@components/mediaHeader';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import {Accessor, createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Setter, Show} from 'solid-js';
 import paymentsWrapCurrencyAmount from '@helpers/paymentsWrapCurrencyAmount';
-import showStarsPopup, {StarsBalance, StarsStar} from '@components/popups/stars';
+import showStarsPopup from '@components/popups/stars';
+import {StarsBalance, StarsStar} from '@components/stars/starsAmount';
 import LottieAnimation from '@components/lottieAnimation';
 import lottieLoader from '@lib/lottie/lottieLoader';
 import classNames from '@helpers/string/classNames';
@@ -56,7 +57,6 @@ import {inputStarGiftEquals} from '@appManagers/utils/gifts/inputStarGiftEquals'
 import getStarGiftSendPolicy, {DisallowedGifts} from '@appManagers/utils/gifts/getStarGiftSendPolicy';
 import {updateStarGift} from '@appManagers/utils/gifts/updateStarGift';
 import {ChipTab, ChipTabs} from '@components/chipTabs';
-import showPremiumPopup from '@components/popups/premium';
 import tsNow from '@helpers/tsNow';
 import confirmationPopup from '@components/confirmationPopup';
 import {toastNew} from '@components/toast';
@@ -70,6 +70,8 @@ import Modes from '@config/modes';
 import styles from '@components/popups/sendGift.module.scss';
 import Animated from '@helpers/solid/animations';
 import smoothScrollBehavior from '@helpers/dom/smoothScrollBehavior';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 type GiftOption = MyStarGift | MyPremiumGiftOption;
 
@@ -219,7 +221,7 @@ function GiftOptionsPage(props: {
     }
 
     if(gift.pFlags.require_premium && !rootScope.premium) {
-      showPremiumPopup();
+      hotReloadGuard.showPremiumPopup();
       return;
     }
 
@@ -839,10 +841,11 @@ function ChosenGiftPage(props: {
   }));
 
   async function handleSubmit() {
+    const managers = bindManagersToSession(rootScope.managers);
     setSending(true);
     let invoice: InputInvoice;
     if(props.chosenGift.type === 'stargift') {
-      const peer = await rootScope.managers.appPeersManager.getInputPeerById(props.peerId)
+      const peer = await managers.appPeersManager.getInputPeerById(props.peerId)
       invoice = {
         _: 'inputInvoiceStarGift',
         pFlags: {
@@ -855,7 +858,7 @@ function ChosenGiftPage(props: {
       };
     } else {
       const payWithStars$ = payWithStars();
-      const inputUser = await rootScope.managers.appUsersManager.getUserInput(props.peerId.toUserId());
+      const inputUser = await managers.appUsersManager.getUserInput(props.peerId.toUserId());
       if(payWithStars$) {
         invoice = {
           _: 'inputInvoicePremiumGiftStars',
@@ -1105,6 +1108,7 @@ export default async function showSendGiftPopup(options: {
     filter?: StarGiftAttribute;
   };
 }) {
+  const managers = bindManagersToSession(rootScope.managers);
   const {peerId, birthday, resaleParams} = options;
   const [show, setShow] = createSignal(true);
   let containerEl!: HTMLDivElement;
@@ -1170,6 +1174,7 @@ export default async function showSendGiftPopup(options: {
 
   createPopup(() => (
     <PopupElement
+      managers={managers}
       class={styles.popup}
       closable
       show={show()}

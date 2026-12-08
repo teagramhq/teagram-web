@@ -18,7 +18,6 @@ import App from '@config/app';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {LangPackKey, i18n} from '@lib/langPack';
 import AccountController from '@lib/accounts/accountController';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import rootScope from '@lib/rootScope';
 
 import AuthCard from '@/pages/AuthCard';
@@ -50,7 +49,7 @@ function getQrErrorType(error: unknown) {
  * code into the `auth-image` slot, and stops when the card is left or auth ends.
  */
 export default function SignQRCard(_props: {spec: Spec}) {
-  const {managers, navigate, toIm} = useAuthFlow();
+  const {accountNumber, managers, navigate, toIm} = useAuthFlow();
   const [qrState, setQrState] = createSignal<QrState>('loading');
   const usernameEscape = isPrivateMtprotoTarget();
 
@@ -434,7 +433,7 @@ export default function SignQRCard(_props: {spec: Spec}) {
         }}
         text={usernameEscape ? 'Login.QR.Username' : 'Login.QR.Cancel'}
       />
-      {getCurrentAccount() === 1 && <LanguageChangeButton />}
+      {accountNumber === 1 && <LanguageChangeButton />}
       <PasskeyLoginButton />
     </AuthCard>
   );

@@ -4,7 +4,6 @@ import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import Modes from '@config/modes';
 import ButtonMenu, {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
 import showDeleteMessagesPopup from '@components/popups/deleteMessages';
-import showForwardPopup from '@components/popups/forward';
 import showPinMessagePopup from '@components/popups/unpinMessage';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import showSendNowPopup from '@components/popups/sendNow';
@@ -25,6 +24,7 @@ import StackedAvatars from '@components/stackedAvatars';
 import {IS_APPLE, IS_MOBILE} from '@environment/userAgent';
 import showReactedListPopup from '@components/popups/reactedList';
 import {ChatReactionsMenu, REACTION_CONTAINER_SIZE} from '@components/chat/reactionsMenu';
+import {holdReactionFlight} from '@components/chat/reactionFlight';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
@@ -37,7 +37,7 @@ import {attachContextMenuListener} from '@helpers/dom/attachContextMenuListener'
 import {getLinkFirstChild, holdLinkPlate} from '@helpers/dom/linkPress';
 import filterAsync from '@helpers/array/filterAsync';
 import appDownloadManager, {DownloadBlob} from '@lib/appDownloadManager';
-import {SERVICE_PEER_ID} from '@appManagers/constants';
+import {NULL_PEER_ID, SERVICE_PEER_ID} from '@appManagers/constants';
 import {MessagesStorageKey, MyMessage} from '@appManagers/appMessagesManager';
 import replaceContent from '@helpers/dom/replaceContent';
 import wrapEmojiText, {wrapEmojiTextWithEntities} from '@lib/richTextProcessor/wrapEmojiText';
@@ -49,8 +49,6 @@ import {addToProfileMusic, getSavedMusicDocument, removeFromProfileMusic} from '
 import getGroupedText from '@appManagers/utils/messages/getGroupedText';
 import confirmationPopup, {PopupConfirmationOptions} from '@components/confirmationPopup';
 import Icon from '@components/icon';
-import cloneDOMRect from '@helpers/dom/cloneDOMRect';
-import showPremiumPopup from '@components/popups/premium';
 import {ChatInputReplyTo} from '@components/chat/input';
 import {makeFullMid} from '@components/chat/bubbles';
 import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
@@ -59,12 +57,15 @@ import {canEditMessageMediaWithEditor, getEditMediaLangKey} from './editMessageM
 import {formatFullSentTime} from '@helpers/date';
 import showToggleReadDatePopup from '@components/popups/toggleReadDate';
 import rootScope from '@lib/rootScope';
+import apiManagerProxy from '@lib/apiManagerProxy';
+import {canEditMemberTag} from '@appManagers/utils/chats/memberTag';
+import openEditMemberTag from '@components/memberTag/openEditMemberTag';
 import ReactionElement from '@components/chat/reaction';
 import ReactionsElement from '@components/chat/reactions';
 import createReactionContextMenu from '@components/chat/reactionContextMenu';
 import InputField from '@components/inputField';
 import getMainGroupedMessage from '@appManagers/utils/messages/getMainGroupedMessage';
-import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
+import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import getRichSelection from '@helpers/dom/getRichSelection';
 import detectLanguageForTranslation from '@helpers/detectLanguageForTranslation';
 import {getMessageSourceText} from '@stores/peerLanguage';
@@ -103,6 +104,7 @@ import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import isAnchoredEphemeralMessage from '@appManagers/utils/messages/isAnchoredEphemeralMessage';
 import canReplyToEphemeralMessage from '@appManagers/utils/messages/canReplyToEphemeralMessage';
 import {flattenRichMessageSummary} from '@lib/richMessage';
+import verifyMenuItem from '@helpers/verifyMenuItem';
 
 type ChatContextMenuButton = ButtonMenuItemOptions & {
   verify: () => boolean | Promise<boolean>,
@@ -151,7 +153,7 @@ export function getSponsoredMessageButtons(options: {
       icon: 'hand',
       text: 'HideAd',
       onClick: () => {
-        showPremiumPopup({feature: 'no_ads'});
+        hotReloadGuard.showPremiumPopup({feature: 'no_ads'});
       },
       verify: () => extraVerify() && !canReport,
       isSponsored: true
@@ -165,7 +167,7 @@ export function getSponsoredMessageButtons(options: {
       icon: 'crossround',
       text: 'RemoveAds',
       onClick: () => {
-        showPremiumPopup({feature: 'no_ads'});
+        hotReloadGuard.showPremiumPopup({feature: 'no_ads'});
       },
       verify: () => extraVerify() && !!canReport,
       isSponsored: true
@@ -243,6 +245,7 @@ export default class ChatContextMenu {
   private selectedMessagesText: PartialByKeys<Awaited<ReturnType<ChatContextMenu['getSelectedMessagesText']>>, 'html'>;
   private selectedMessages: MyMessage[];
   private avatarPeerId: number;
+  private avatarElement: HTMLElement;
   private copyMediaButton: ChatContextMenuButton;
 
   private isLegacy: boolean;
@@ -479,7 +482,7 @@ export default class ChatContextMenu {
       this.reactionElement = tagReactionElement as ReactionElement;
 
       if(this.isTag && !rootScope.premium) {
-        showPremiumPopup({feature: 'saved_tags'});
+        hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
         return;
       }
 
@@ -512,6 +515,7 @@ export default class ChatContextMenu {
       this.isOverBubble = !!contentWrapper;
 
       this.avatarPeerId = avatar && avatar.dataset.peerId.toPeerId();
+      this.avatarElement = avatar;
 
       // * an album item in the chat carries the mid of its own message; anything else wearing the class
       // * (a rich message's collage, whose items are blocks of a page) has none and the menu is the
@@ -619,6 +623,8 @@ export default class ChatContextMenu {
         this.mid = 0;
         this.peerId = undefined;
         this.target = null;
+        // * the chat outlives its bubbles: a kept bubble stayed in memory after it left the DOM
+        this.bubble = undefined;
         this.viewerPeerId = undefined;
         this.canOpenReactedList = undefined;
         cleanup();
@@ -758,12 +764,39 @@ export default class ChatContextMenu {
         good = false;
       } else {
         good = this.isOverBubble || IS_TOUCH_SUPPORTED || true ?
-          await button.verify() :
-          button.notDirect && await button.verify() && button.notDirect();
+          await verifyMenuItem(button) :
+          button.notDirect && await verifyMenuItem(button) && button.notDirect();
       }
 
       return !!good;
     });
+  }
+
+  /**
+   * "Add member tag" / "Edit member tag" under a sender's avatar (desktop): someone else's, with the
+   * right to set it, never in a channel's discussion group. An admin's needs that admin to be mine
+   * to edit, which only the participant itself tells
+   */
+  private getAvatarMemberTagButton(): ChatContextMenuButton {
+    const peerId = this.avatarPeerId;
+    const rank = this.avatarElement && this.chat.bubbles.getAvatarAuthorRank(this.avatarElement);
+    const chatId = this.chat.peerId.isAnyChat() ? this.chat.peerId.toChatId() : undefined;
+    return {
+      icon: rank ? 'edit' : 'tag_add',
+      text: rank ? 'MemberTag.EditMember' : 'MemberTag.AddMember',
+      onClick: () => openEditMemberTag(chatId, peerId),
+      verify: async() => {
+        const chat = chatId && apiManagerProxy.getChat(chatId);
+        if(!chat || !peerId.isUser() || peerId === rootScope.myId || (chat as MTChat.channel).pFlags.has_link) {
+          return false;
+        }
+
+        const participant = rank && rank.role !== 'member' ?
+          await this.managers.appProfileManager.getParticipant(chatId, peerId).catch((): undefined => undefined) :
+          undefined;
+        return canEditMemberTag(chat, peerId, rootScope.myId, participant);
+      }
+    };
   }
 
   private setButtons() {
@@ -849,14 +882,24 @@ export default class ChatContextMenu {
     }
 
     if(this.avatarPeerId !== undefined) {
+      const getStack = () => this.chat.appImManager.getStackFromElement(this.target);
       const openPeer = () => {
         this.chat.appImManager.setInnerPeer({
           peerId: this.avatarPeerId,
-          stack: this.chat.appImManager.getStackFromElement(this.target)
+          stack: getStack()
         });
       };
 
       this.buttons = [{
+        icon: 'user',
+        text: 'VoiceChat.OpenProfile',
+        onClick: () => void hotReloadGuard.showPeerProfilePopup({
+          peerId: this.avatarPeerId,
+          stack: getStack()
+        }),
+        // * a forward's hidden author has no profile to open
+        verify: () => this.avatarPeerId !== NULL_PEER_ID
+      }, {
         icon: 'message',
         text: 'SendMessage',
         onClick: openPeer,
@@ -885,7 +928,7 @@ export default class ChatContextMenu {
           this.chat.initSearch({filterPeerId: this.avatarPeerId});
         },
         verify: () => this.chat.isAnyGroup
-      }];
+      }, this.getAvatarMemberTagButton()];
       return;
     }
 
@@ -1205,7 +1248,7 @@ export default class ChatContextMenu {
         const isTextSelected = this.isTextSelected;
 
         if(!this.chat.peerTranslation.canTranslate(true)) {
-          showPremiumPopup({feature: 'translations'});
+          hotReloadGuard.showPremiumPopup({feature: 'translations'});
         } else {
           let textWithEntities: TextWithEntities;
           if(isTextSelected) {
@@ -1279,7 +1322,7 @@ export default class ChatContextMenu {
           this.chat.container
         )
     }, {
-      icon: 'note_filled',
+      icon: 'note',
       text: 'SavedMusic.AddToProfile',
       onClick: () => addToProfileMusic(this.getSavedMusicDocId()),
       verify: () => this.verifySavedMusic(false)
@@ -1555,7 +1598,7 @@ export default class ChatContextMenu {
       }
     ];
 
-    const filteredButtons = await filterAsync(buttons, (button) => button.verify?.() ?? true);
+    const filteredButtons = await filterAsync(buttons, verifyMenuItem);
 
     if(!middleware()) return;
 
@@ -1601,7 +1644,7 @@ export default class ChatContextMenu {
       }
     ];
 
-    const filteredButtons = await filterAsync(buttons, (button) => button.verify?.() ?? true);
+    const filteredButtons = await filterAsync(buttons, verifyMenuItem);
 
     if(!middleware()) return;
 
@@ -1892,13 +1935,18 @@ export default class ChatContextMenu {
           }
 
           if(!rootScope.premium && tags) {
-            showPremiumPopup({feature: 'saved_tags'});
+            hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
             return;
           }
 
           this.chat.sendReaction({message: reactionsMessage, reaction});
         },
-        getOpenPosition: (hasMenu) => ChatContextMenu.getReactionsOpenPosition(reactionsMenu, hasMenu),
+        // what is set, rather than asked to get Premium for, flies to the message
+        onPick: (reaction, source) => {
+          if(rootScope.premium || !tags) {
+            holdReactionFlight({reaction, source, message: reactionsMessage, scrollable: this.chat.bubbles.scrollable.container});
+          }
+        },
         isTags: tags
       });
       await reactionsMenu.init(reactionsMessage);
@@ -2280,7 +2328,7 @@ export default class ChatContextMenu {
 
   private onAddTaskClick = async() => {
     if(!rootScope.premium) {
-      showPremiumPopup();
+      hotReloadGuard.showPremiumPopup();
       return;
     }
 
@@ -2298,7 +2346,7 @@ export default class ChatContextMenu {
     } else {
       const peerId = this.messagePeerId;
       const mids = this.isTargetAGroupedItem ? [this.mid] : await this.chat.getMidsByMid(peerId, this.mid);
-      showForwardPopup({
+      hotReloadGuard.showForwardPopup({
         [peerId]: mids
       });
     }
@@ -2491,15 +2539,6 @@ export default class ChatContextMenu {
     return menuPadding;
   }
 
-  public static getReactionsOpenPosition(reactionsMenu: ChatReactionsMenu, hasMenu: boolean) {
-    const rect = reactionsMenu.container.getBoundingClientRect();
-    const newRect = cloneDOMRect(rect);
-    newRect.left -= 21 / 2;
-    newRect.top -= 121 / 2;
-    if(!hasMenu) newRect.top += 37;
-    return newRect;
-  }
-
   public static appendReactionsMenu({element, reactionsMenu, reactionsMenuPosition}: {
     element: HTMLElement,
     reactionsMenu: ChatReactionsMenu,
@@ -2623,3 +2662,6 @@ export default class ChatContextMenu {
     return concatTextsWithEntities(parts);
   }
 }
+
+// a method edited here takes effect on the open chats' context menus, without a reload (see @helpers/hotRegistry)
+if(import.meta.hot) import.meta.hot.accept();
