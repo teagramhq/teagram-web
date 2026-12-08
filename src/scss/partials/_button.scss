@@ -72,15 +72,24 @@ $btn-menu-z-index: 4;
   justify-content: center;
   padding: 0 !important;
 
+  // a11y: a corner button slid out of view is no tab stop
+  :where(.a11y) & {
+    visibility: hidden;
+  }
+
   @include hover() {
     background-color: var(--dark-primary-color);
   }
 
   &.is-visible {
     --translateY: 0;
+
+    :where(.a11y) & {
+      visibility: visible;
+    }
   }
 
-  body.animation-level-0 & {
+  @include animation-level-below(2) {
 		transition: none !important;
   }
 
@@ -128,6 +137,11 @@ $btn-menu-z-index: 4;
     opacity: 0;
     transform: var(--transform-extra) scale(.8);
     transition: opacity var(--btn-menu-transition), transform var(--btn-menu-transition), visibility var(--btn-menu-transition);
+
+    // reduced: a menu fades where it opens, in and out
+    @include animation-level-below(2) {
+      transform: var(--transform-extra);
+    }
 
     body.animation-level-0 & {
       transition: none;
@@ -242,7 +256,7 @@ $btn-menu-z-index: 4;
   &.bottom-center {
     --transform-origin-x: center;
     --transform-origin-y: top;
-    --transform-extra: translateX(calc(-50% + var(--parent-half-width)));
+    --transform-extra: translateX(calc((-50% + var(--parent-half-width)) * var(--reflect)));
     inset-block: 100% auto;
     inset-inline: 0 auto;
   }
@@ -312,13 +326,13 @@ $btn-menu-z-index: 4;
       }
     }
 
-    @include animation-level(2) {
+    @include animation-level(1) {
       transition: transform .1s var(--transition-standard-easing);
     }
 
     &.submenu-trigger {
       cursor: default !important;
-      padding-right: 6px;
+      padding-inline-end: 6px;
     }
 
     &.is-static {
@@ -329,6 +343,12 @@ $btn-menu-z-index: 4;
 
     &:not(.submenu-trigger):not(.btn-menu-search):active {
       transform: scale(.96);
+    }
+
+    &.is-disabled {
+      cursor: default !important;
+      pointer-events: none !important;
+      opacity: var(--disabled-opacity);
     }
 
     &.is-loading {
@@ -531,9 +551,10 @@ $btn-menu-z-index: 4;
         flex: 1 1 auto;
       }
 
-      .tgico {
+      // the arrow only: a label's text may hold icons of its own (a premium star)
+      &-arrow {
         font-size: 20px;
-        transform: rotate(-90deg);
+        transform: rotate(calc(-90deg * var(--reflect)));
         color: var(--secondary-color);
       }
     }
@@ -690,9 +711,7 @@ $btn-menu-z-index: 4;
       transform: scale(.8);
       transform-origin: bottom left;
 
-      @include animation-level(2) {
-        transition: opacity var(--transition-standard-in), transform var(--transition-standard-in);
-      }
+      @include animation-level-transition(opacity var(--transition-standard-in), transform var(--transition-standard-in));
 
       &.is-visible {
         opacity: 1;
@@ -802,7 +821,6 @@ $btn-menu-z-index: 4;
     }
 
     &-description {
-      --link-color: var(--primary-color);
       position: relative;
       font-size: 12px;
       color: var(--secondary-text-color);
@@ -828,7 +846,7 @@ $btn-menu-z-index: 4;
         --offset: calc(var(--height) / 2);
         width: var(--size);
         height: calc(var(--size) / 2);
-        right: var(--offset);
+        inset-inline-end: var(--offset);
         // left: var(--offset);
         bottom: calc(var(--size) / -2);
         border-top: 0;
@@ -935,6 +953,21 @@ $btn-menu-z-index: 4;
   &-select {
     padding-block: 0;
 
+    &.is-height-constrained {
+      display: flex;
+      flex-direction: column;
+
+      > .btn-menu-search,
+      > .btn-menu-search-delimiter {
+        flex: 0 0 auto;
+      }
+
+      > .btn-menu-search-scrollable {
+        flex: 0 1 auto;
+        min-height: 0;
+      }
+    }
+
     &-text-faded {
       opacity: 0.3;
     }
@@ -1007,7 +1040,7 @@ $btn-menu-z-index: 4;
     opacity: 0;
     pointer-events: none;
 
-    @include animation-level(2) {
+    @include animation-level(1) {
       transition: opacity var(--transition-standard-in);
     }
   }
@@ -1037,6 +1070,15 @@ $btn-menu-z-index: 4;
     transform-origin: 0 0;
     transform: scale(0.5);
     opacity: 0;
+
+    // reduced: it fades where it stands
+    @include animation-level-below(2) {
+      transform: none;
+    }
+  }
+
+  @include animation-level(0) {
+    transition: none;
   }
 }
 
@@ -1096,8 +1138,7 @@ $btn-menu-z-index: 4;
   > svg,
   use {
     height: calc(100% - 20px);
-    inset-inline-end: 15px;
-    left: auto;
+    inset-inline: auto 15px;
   }
 
   &:disabled {
@@ -1164,9 +1205,7 @@ $btn-menu-z-index: 4;
     line-height: 1;
     font-weight: var(--font-weight-bold);
 
-    @include animation-level(2) {
-      transition: width 0.2s, background-color .2s, color .2s;
-    }
+    @include animation-level-transition(width 0.2s, background-color .2s, color .2s);
 
     &.active {
       background-color: var(--light-primary-color) !important;
@@ -1241,6 +1280,11 @@ $btn-menu-z-index: 4;
   background: var(--primary-color);
   color: #fff;
 
+  // the contrast-checked fill, with the a11y layer (Increase Contrast is part of it)
+  :where(.a11y) & {
+    background: var(--primary-button-color, var(--primary-color));
+  }
+
   /* .c-ripple__circle {
     background-color: var(--light-primary-color);
   } */
@@ -1256,7 +1300,8 @@ $btn-menu-z-index: 4;
   font-size: 1.5rem;
   position: relative;
   border-radius: 50%;
-  backdrop-filter: var(--blur-off, blur(25px));
+  // No backdrop blur: over a playing video it is re-rendered every frame, and the call panels
+  // stuttered with it.
   // These are native <button>s, so the UA stylesheet paints a 2px outset
   // ButtonBorder around every circle unless it is cleared here.
   border: none;
@@ -1267,19 +1312,6 @@ $btn-menu-z-index: 4;
     align-items: center;
     cursor: pointer;
     width: var(--call-button-size);
-
-    &.disabled {
-      pointer-events: none;
-
-      .call-button { // ! fix backdrop-filter transition
-        pointer-events: none;
-
-        &,
-        &-text {
-          opacity: .8;
-        }
-      }
-    }
   }
 
   &-text {
@@ -1287,16 +1319,15 @@ $btn-menu-z-index: 4;
     font-size: .875rem;
     margin-top: .25rem;
 
-    @include animation-level(2) {
+    @include animation-level(1) {
       transition: opacity var(--transition-standard-in);
     }
   }
 
-  @include animation-level(2) {
+  @include animation-level(1) {
     transition: background-color var(--transition-standard-in), opacity var(--transition-standard-in);
   }
 
-  & + &,
   &-container + &-container {
     margin-inline-start: var(--call-button-margin);
   }

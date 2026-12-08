@@ -14,6 +14,7 @@ import useIsNightTheme from '@hooks/useIsNightTheme';
 import {changeAccount} from '@lib/accounts/changeAccount';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
+import I18n from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import sessionStorage from '@lib/sessionStorage';
 
@@ -72,7 +73,7 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
   const showBackButton = getCurrentAccount() !== 1;
   const isNightTheme = useIsNightTheme();
 
-  let hostEl!: HTMLDivElement;
+  let hostEl!: HTMLElement;
   let scrollableEl!: HTMLDivElement;
 
   /* ---------- context ---------- */
@@ -167,9 +168,9 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
 
   return (
     <AuthFlowContext.Provider value={ctx}>
-      <div ref={hostEl} style={{opacity: 0}} class={classNames('whole', styles.host)} id="auth-pages">
+      <main ref={hostEl} style={{opacity: 0}} class={classNames('whole', styles.host)} id="auth-pages">
         {showBackButton && (
-          <Button.Icon icon="back" class={styles.closeButton} onClick={back} />
+          <Button.Icon icon="back" class={styles.closeButton} onClick={back} aria-label={I18n.format('StarsRating.Back', true)} />
         )}
         <Button.Icon
           icon="darkmode_filled"
@@ -190,7 +191,7 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
           </div>
           <div class={styles.placeholder} />
         </Scrollable>
-      </div>
+      </main>
     </AuthFlowContext.Provider>
   );
 }

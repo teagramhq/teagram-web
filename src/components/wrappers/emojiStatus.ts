@@ -9,6 +9,12 @@ import wrapSticker from '@components/wrappers/sticker';
 
 const RENDER_SPARKLES = false; // performance issues
 
+// * a load our own middleware cancelled is not a failure - it is the same "nothing to render
+// * anymore" that the middleware guards below return on. Anything else still surfaces.
+const ignoreCancelled = (err: ApiError) => {
+  if(err?.type !== 'MIDDLEWARE') throw err;
+};
+
 export default async function wrapEmojiStatus({
   wrapOptions,
   emojiStatus,
@@ -47,16 +53,16 @@ export default async function wrapEmojiStatus({
     });
 
     if(sticker?.render) {
-      loadPromises.push(sticker.render);
+      loadPromises.push(sticker.render.catch(ignoreCancelled));
     }
 
-    // * a status torn down mid-render may leave its sticker load rejecting with MIDDLEWARE;
-    // * consume that cancellation here but preserve other failures through the parent promise
+    // * wrapSticker starts the load itself and only offers it through `render`. With no
+    // * lazyLoadQueue to own it - a queue ignores a cancelled load for us - nothing else here
+    // * holds that promise, so a middleware dying mid-load would leave it unhandled.
+
     const loaded = Promise.all(loadPromises);
     if(!middleware()) {
-      await loaded.catch((error) => {
-        if((error as ApiError)?.type !== 'MIDDLEWARE') throw error;
-      });
+      await loaded.catch(ignoreCancelled);
       return;
     }
 
