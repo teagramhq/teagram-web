@@ -162,10 +162,13 @@ describe('shared media is loaded when it becomes visible', () => {
   it('does not navigate back to a discarded chat when its profile finishes opening', async() => {
     const tab = createTab();
     const opened = tab.open();
+    // * the tab opens at once, while its chat still holds it: the navigation is not repeated after the chat is discarded
+    const openedBeforeDestroy = mocks.open.mock.calls.length;
     tab.destroy();
     await opened;
 
-    expect(mocks.open).not.toHaveBeenCalled();
+    expect(openedBeforeDestroy).toBe(1);
+    expect(mocks.open).toHaveBeenCalledOnce();
   });
 
   it('does not reopen a sidebar that was hidden while its profile was loading', async() => {

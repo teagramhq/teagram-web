@@ -156,7 +156,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   public ensureLoaded(): Promise<void> {
     const {peerId, threadId} = this;
     return this._readyPromise ??= this.fillProfileElements().then((apply) => {
-      if(this.peerId !== peerId || this.threadId !== threadId) return;
+      if(this._destroyed || this.peerId !== peerId || this.threadId !== threadId) return;
       apply();
       this._profileFilled = true;
       this._loadedPromise?.resolve();
@@ -232,7 +232,18 @@ export default class AppSharedMediaTab extends SliderSuperTab {
 
   public fillProfileElements() {
     // * one profile per peer: asked for again while it is on its way, it is the same one
-    return this._profilePromise ??= (this._impl ? this._impl.fillProfileElements() : this._render().then(() => this._impl.fillProfileElements())).catch((error) => {
+    const {peerId, threadId} = this;
+    return this._profilePromise ??= (this._impl ? this._impl.fillProfileElements() : this._render().then(() => this._impl?.fillProfileElements())).then((apply) => {
+      if(!apply) return apply;
+
+      // * applied once, and not at all once the tab has moved to another peer
+      let applied = false;
+      return () => {
+        if(applied || this.peerId !== peerId || this.threadId !== threadId) return;
+        applied = true;
+        apply();
+      };
+    }).catch((error) => {
       this._profilePromise = undefined;
       this.peerChanged = true;
       if(this._initialLoadContext?.peerId === this.peerId && this._initialLoadContext.threadId === this.threadId) {
@@ -252,8 +263,14 @@ export default class AppSharedMediaTab extends SliderSuperTab {
   }
 
   public setSearchTab(type: SearchSuperMediaType) {
-    if(this._impl) return this._impl.setSearchTab(type);
-    this._render().then(() => this._impl.setSearchTab(type));
+    const select = () => {
+      if(this._destroyed) return;
+      if(this._impl) return this._impl.setSearchTab(type);
+      return this._render().then(() => this._impl.setSearchTab(type));
+    };
+
+    // * the initial load picks its default tab first: the one asked for here is selected after it
+    return this.ensureLoaded().then(() => this._mediaPromise).then(select, select);
   }
 
   public setLoadMutex(promise: Promise<any>) {
