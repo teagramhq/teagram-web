@@ -233,7 +233,7 @@ fmt_time() { date -d "@$1" '+%b %e %H:%M' 2>/dev/null || date -r "$1" '+%b %e %H
 # Linux, where lsof often is not installed.
 port_busy() {
   if command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN -t >/dev/null 2>&1
-  else ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; fi
+  else [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]; fi
 }
 port_pid() {
   if command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | head -1 || true
@@ -348,7 +348,7 @@ lease_note() {
 holders() {
   local f line exp
   for f in "$1"/leases/*; do
-    [ -f "$f" ] && lease_alive "$f" || continue
+    if [ ! -f "$f" ] || ! lease_alive "$f"; then continue; fi
     line="$(kv "$f" WHO), since $(fmt_time "$(kv "$f" SINCE)")"
     exp=$(kv "$f" EXPIRES)
     [ "${exp:-0}" = 0 ] || line="$line, until $(fmt_time "$exp")"
