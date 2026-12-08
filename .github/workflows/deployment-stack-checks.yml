@@ -136,8 +136,15 @@ jobs:
           unknown_response="$(mktemp)"
           docker exec "$container_name" cat /usr/share/nginx/html/index.html >"$app_shell"
           docker exec "$container_name" sh -c "printf 'GET /devices HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
-          grep --fixed-strings --quiet 'HTTP/1.1 404 ' "$unknown_response"
-          tail --bytes="$(wc --bytes <"$app_shell")" "$unknown_response" | cmp --silent - "$app_shell"
+          python3 -c '
+          import sys
+          raw = open(sys.argv[1], "rb").read()
+          head, separator, body = raw.partition(b"\r\n\r\n")
+          if not separator or not head.startswith(b"HTTP/1.1 404 "):
+              sys.exit("/devices did not answer 404 with a complete HTTP response")
+          if body != open(sys.argv[2], "rb").read():
+              sys.exit("/devices body is not exactly the app shell")
+          ' "$unknown_response" "$app_shell"
 
           turnstile_route="$(mktemp)"
           docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/turnstile >"$turnstile_route"
@@ -146,6 +153,9 @@ jobs:
           grep --fixed-strings --quiet "frame-ancestors 'none'" <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_route_headers"
+          grep --fixed-strings --quiet 'Cache-Control: no-store' <<<"$turnstile_route_headers"
+          grep --fixed-strings --quiet 'X-Content-Type-Options: nosniff' <<<"$turnstile_route_headers"
+          grep --fixed-strings --quiet 'Referrer-Policy: no-referrer' <<<"$turnstile_route_headers"
 
           document_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/ 2>&1)"
           grep --fixed-strings --quiet 'Content-Security-Policy:' <<<"$document_headers"

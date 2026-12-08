@@ -391,6 +391,26 @@ test('rejects a Turnstile Cache-Control without no-store', async () => {
   });
 });
 
+test('rejects a Turnstile route that differs from turnstile.html only by a UTF-8 BOM', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile body differs from \/turnstile\.html/);
+    }, {turnstileBody: '﻿' + turnstileBody});
+  });
+});
+
+test('rejects a 404 route that differs from the root only by a UTF-8 BOM', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices body differs from \//);
+    }, {devicesBody: '﻿' + readFileSync(join(root, 'index.html'), 'utf8')});
+  });
+});
+
 test('rejects a Turnstile route without the baseline Cache-Control header', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     await withOrigin(root, async (url) => {

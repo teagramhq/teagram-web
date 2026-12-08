@@ -7,7 +7,7 @@ import {fetchDeploymentResponse, verifyDeploymentAssetManifest} from './deployme
 async function fetchRoute(base, path) {
   const url = new URL(path || './', base);
   const response = await fetchDeploymentResponse(url, {cache: 'no-store', redirect: 'error'});
-  return {status: response.status, headers: response.headers, body: await response.text()};
+  return {status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer())};
 }
 
 // The service proxy prepends its own directives to Cache-Control, so it is checked as a list that contains no-store.
@@ -39,14 +39,14 @@ async function verifyRouteContract(base) {
   if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
   const missing = missingTurnstileHeaders(turnstile.headers);
   if(missing.length > 0) throw new Error('/turnstile is missing the Turnstile security headers: ' + missing.join('; '));
-  if(turnstile.body !== page.body) throw new Error('/turnstile body differs from /turnstile.html');
+  if(!turnstile.body.equals(page.body)) throw new Error('/turnstile body differs from /turnstile.html');
 
   const root = await fetchRoute(base, '');
   if(root.status !== 200) throw new Error('/ returned HTTP ' + root.status + ', expected 200');
 
   const unknown = await fetchRoute(base, 'devices');
   if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
-  if(unknown.body !== root.body) throw new Error('/devices body differs from /');
+  if(!unknown.body.equals(root.body)) throw new Error('/devices body differs from /');
 }
 
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
