@@ -243,26 +243,26 @@ test('base search tracing preserves application RPC differences from the head bu
   assert.match(performanceClientBuild, /\(cd "\$base_directory" && VITE_PERF_RECONCILE_TRACE=1 VITE_PERF_SEARCH_TRACE=1 VITE_PERF_HISTORY_TRACE=1 pnpm exec vite build --outDir "\$RUNNER_TEMP\/teagram-web-base-dist"\)/);
 
   const baseApiManager = [
-    "import {PerformanceRpcTrace, performancePhaseTrace} from '@appManagers/performanceTrace';",
+    'import {PerformanceRpcTrace, performancePhaseTrace} from \'@appManagers/performanceTrace\';',
     '',
     'export class ApiManager {',
     '  private performanceRpcTrace?: PerformanceRpcTrace;',
     '  constructor() {',
-    "    if(import.meta.env.VITE_PERF_TRACE === '1') {",
+    '    if(import.meta.env.VITE_PERF_TRACE === \'1\') {',
     '      this.performanceRpcTrace = new PerformanceRpcTrace(true);',
     '    }',
     '  }',
     '  public resetPerformanceRpcTrace(recordSpans = true) {',
-    "    if(import.meta.env.VITE_PERF_TRACE === '1') this.performanceRpcTrace!.reset(recordSpans);",
+    '    if(import.meta.env.VITE_PERF_TRACE === \'1\') this.performanceRpcTrace!.reset(recordSpans);',
     '  }',
     '  public trackPerformanceRpcWait(method, request) {',
-    "    return import.meta.env.VITE_PERF_TRACE === '1' ?",
+    '    return import.meta.env.VITE_PERF_TRACE === \'1\' ?',
     '      this.performanceRpcTrace?.trackWait(method, request) ?? request :',
     '      request;',
     '  }',
     '  public invokeApi(method, params = {}, options = {}) {',
     '    const methodName = String(method);',
-    "    if(import.meta.env.VITE_PERF_TRACE === '1') this.performanceRpcTrace?.recordCall(methodName);",
+    '    if(import.meta.env.VITE_PERF_TRACE === \'1\') this.performanceRpcTrace?.recordCall(methodName);',
     '    if(!getAuthMethod(methodName, params)) {',
     '      return this.invokeApiInternal(method, params, options);',
     '    }',
@@ -278,7 +278,7 @@ test('base search tracing preserves application RPC differences from the head bu
     '    }',
     '  }',
     '  private invokeApiInternal(method, params, options) {',
-    "    return {implementation: 'base RPC handling', method, params, options};",
+    '    return {implementation: \'base RPC handling\', method, params, options};',
     '  }',
     '}'
   ].join('\n');
@@ -288,16 +288,16 @@ test('base search tracing preserves application RPC differences from the head bu
   const instrumentedHead = injectSearchRpcTracer(headApiManager);
   const searchAwareBase = baseApiManager
     .replace(
-      "    if(import.meta.env.VITE_PERF_TRACE === '1') {\n      this.performanceRpcTrace = new PerformanceRpcTrace(true);\n    }",
-      "    if(import.meta.env.VITE_PERF_TRACE === '1' || import.meta.env.VITE_PERF_SEARCH_TRACE === '1') {\n      this.performanceRpcTrace = new PerformanceRpcTrace(true);\n    }"
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\') {\n      this.performanceRpcTrace = new PerformanceRpcTrace(true);\n    }',
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\' || import.meta.env.VITE_PERF_SEARCH_TRACE === \'1\') {\n      this.performanceRpcTrace = new PerformanceRpcTrace(true);\n    }'
     )
     .replace(
-      "    if(import.meta.env.VITE_PERF_TRACE === '1') this.performanceRpcTrace!.reset(recordSpans);",
-      "    if(import.meta.env.VITE_PERF_TRACE === '1' || import.meta.env.VITE_PERF_SEARCH_TRACE === '1') {\n      this.performanceRpcTrace!.reset(recordSpans);\n    }"
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\') this.performanceRpcTrace!.reset(recordSpans);',
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\' || import.meta.env.VITE_PERF_SEARCH_TRACE === \'1\') {\n      this.performanceRpcTrace!.reset(recordSpans);\n    }'
     )
     .replace(
-      "    if(import.meta.env.VITE_PERF_TRACE === '1') this.performanceRpcTrace?.recordCall(methodName);",
-      "    if(import.meta.env.VITE_PERF_TRACE === '1') this.performanceRpcTrace?.recordCall(methodName);\n    const traceSearch = import.meta.env.VITE_PERF_SEARCH_TRACE === '1' && methodName === 'messages.searchGlobal';"
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\') this.performanceRpcTrace?.recordCall(methodName);',
+      '    if(import.meta.env.VITE_PERF_TRACE === \'1\') this.performanceRpcTrace?.recordCall(methodName);\n    const traceSearch = import.meta.env.VITE_PERF_SEARCH_TRACE === \'1\' && methodName === \'messages.searchGlobal\';'
     )
     .replace(
       '      return this.invokeApiInternal(method, params, options);',
@@ -305,7 +305,7 @@ test('base search tracing preserves application RPC differences from the head bu
     );
   const instrumentedSearchAwareBase = injectSearchRpcTracer(searchAwareBase);
   const priorHistoryBase = instrumentedBase
-    .replace("import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';\n", '')
+    .replace('import {trackHistoryPerformanceRpc} from \'@appManagers/performanceHistoryTrace\';\n', '')
     .replace(
       '      return traceHistory ? trackHistoryPerformanceRpc(this.performanceRpcTrace, request, params) :\n        traceSearch ? this.performanceRpcTrace?.trackWait(methodName, request) ?? request : request;',
       '      return traceSearch || traceHistory ? this.performanceRpcTrace?.trackWait(methodName, request) ?? request : request;'
@@ -438,7 +438,7 @@ test('gated presented-frame trace draining overlaps later scenarios and finishes
   assert.match(runVariant, /return withPresentedFrameCleanup\(/);
   assert.match(runVariant, /pendingPresentedFrameCounts = scroll\[pendingPresentedFrameCountsKey\]/);
   assert.match(runVariant, /await pendingPresentedFrameCounts/);
-  assert.ok(runVariant.indexOf('await pendingPresentedFrameCounts') > runVariant.indexOf("test.step('send a message'"));
+  assert.ok(runVariant.indexOf('await pendingPresentedFrameCounts') > runVariant.indexOf('test.step(\'send a message\''));
   assert.match(runVariant, /\(\) => context\.close\(\)/);
 });
 
@@ -653,7 +653,7 @@ test('chat-list metrics wait for the snapshot to be replaced by live rows', () =
   assert.ok(waitForChatList, 'the performance scenario must wait for its chat list');
   assert.match(performanceScale, /observeFirstVisibleChatList\.toString\(\)/, 'first-visible timing must be observed from document startup');
   const firstPaintWait = waitForChatList.indexOf('await waitForFirstVisibleChatList(page)');
-  const snapshotWait = waitForChatList.indexOf("page.locator('.chat-page-snapshot')");
+  const snapshotWait = waitForChatList.indexOf('page.locator(\'.chat-page-snapshot\')');
   const liveRowsWait = waitForChatList.indexOf('#page-chats #folders-container .chatlist-chat:visible');
   const fallbackLiveRowsWait = waitForChatList.indexOf('#page-chats #chatlist-container .chatlist-chat:visible');
   assert.ok(firstPaintWait >= 0 && firstPaintWait < snapshotWait, 'first paint must be recorded before waiting for replacement');
@@ -962,7 +962,7 @@ test('cold chat-open preparation is restricted to the RPC diagnostic', () => {
   assert.match(waitForPrefetch, /item\.div\?\.dataset\.peerId === String\(peerId\)/, 'wait for pending loads even if a fixture row was replaced');
   assert.match(prepare, /await \(window as any\)\.rootScope\.managers\.appMessagesManager\.flushStoragesByPeerId\(peerId\)/);
   assert.match(prepare, /await \(window as any\)\.apiManagerProxy\.invoke\('mirrorQueueBarrier', undefined\)/);
-  assert.ok(prepare.indexOf('flushStoragesByPeerId') < prepare.indexOf("invoke('mirrorQueueBarrier'"), 'the worker acknowledgement must follow the cache deletion request');
+  assert.ok(prepare.indexOf('flushStoragesByPeerId') < prepare.indexOf('invoke(\'mirrorQueueBarrier\''), 'the worker acknowledgement must follow the cache deletion request');
   assert.doesNotMatch(prepare, /Promise\.all/, 'do not acknowledge mirror deletions before the asynchronous manager call has completed');
   assert.doesNotMatch(prepare, /getMemoryStats/, 'the queue acknowledgement is the ordering barrier; do not scan worker state');
   assert.match(mainMessagePort, /mirrorQueueBarrier: \(payload: void\) => void/);
