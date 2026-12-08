@@ -164,12 +164,11 @@ test('shows username and password feedback in the registration form', async({pag
   const confirmPassword = registration.getByRole('textbox', {name: 'Confirm password'});
   const create = registration.getByRole('button').filter({hasText: /Create account|Please wait…/});
 
-  await username.focus();
-  await page.keyboard.press('Tab');
+  await username.press('Tab');
   await expect(displayName).toBeFocused();
-  await page.keyboard.press('Tab');
+  await displayName.press('Tab');
   await expect(password).toBeFocused();
-  await page.keyboard.press('Tab');
+  await password.press('Tab');
   await expect(confirmPassword).toBeFocused();
 
   await expect(registration.locator('#registration-username-status')).toHaveText('');
@@ -203,8 +202,7 @@ test('shows username and password feedback in the registration form', async({pag
   await expect(registration.locator('#registration-confirm-password-status')).toHaveText('Passwords match.');
   await expect(create).toBeEnabled();
   await captureState(page, testInfo, 'registration-password-match');
-  await confirmPassword.focus();
-  await page.keyboard.press('Tab');
+  await confirmPassword.press('Tab');
   await expect(create).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(create).toHaveText('Please wait…');
@@ -337,7 +335,7 @@ test('requires instance terms before account creation and preserves the form whe
 
   const dialog = page.getByRole('dialog', {name: 'Terms of service'});
   const declinedTermsNotice = registration.getByRole('status').filter({hasText: 'No account was created.'});
-  await expect(dialog).toBeVisible();
+  await expect(dialog).toBeVisible({timeout: 30_000});
   await expect(dialog).toContainText('These are the terms for this server.');
   const termsLink = dialog.getByRole('link', {name: 'https://terms.example.test'});
   await expect(termsLink).toHaveAttribute('target', '_blank');

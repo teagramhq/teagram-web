@@ -2,17 +2,16 @@ import partition from '@helpers/array/partition';
 import assumeType from '@helpers/assumeType';
 import {formatDate} from '@helpers/date';
 import htmlToDocumentFragment from '@helpers/dom/htmlToDocumentFragment';
-import {getRestrictionReason} from '@helpers/restrictions';
 import limitSymbols from '@helpers/string/limitSymbols';
-import {Message, DraftMessage, MessageMedia, Document, Photo} from '@layer';
+import {Message, MessageMedia, Document, Photo} from '@layer';
 import getAudioAttribute from '@appManagers/utils/docs/getAudioAttribute';
 import {MyDocument} from '@appManagers/appDocsManager';
 import {MyDraftMessage} from '@appManagers/appDraftsManager';
 import {MyMessage} from '@appManagers/appMessagesManager';
-import isMessageRestricted from '@appManagers/utils/messages/isMessageRestricted';
+import isMessageRestricted, {getMessageRestrictionReason} from '@appManagers/utils/messages/isMessageRestricted';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import I18n, {LangPackKey, i18n, UNSUPPORTED_LANG_PACK_KEY, FormatterArguments} from '@lib/langPack';
-import {SERVICE_PEER_ID, VERIFICATION_CODES_BOT_ID} from '@appManagers/constants';
+import getLoginCodeEntity from '@appManagers/utils/messages/getLoginCodeEntity';
 import parseEntities from '@lib/richTextProcessor/parseEntities';
 import sortEntities from '@lib/richTextProcessor/sortEntities';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
@@ -26,23 +25,30 @@ import TranslatableMessage from '@components/translatableMessage';
 import wrapMessageActionTextNew, {WrapMessageActionTextOptions} from '@components/wrappers/messageActionTextNew';
 import {wrapMessageGiveawayResults} from '@components/wrappers/messageActionTextNewUnsafe';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
-import {flattenRichMessageSummary} from '@lib/richMessage';
+import getMessagePreviewIcon from '@components/wrappers/messagePreviewIcon';
+import getMessageForReplyContent from '@components/wrappers/messageForReplyContent';
 
 export type WrapMessageForReplyOptions = Modify<WrapMessageActionTextOptions, {
   message: MyMessage | MyDraftMessage
 }> & {
   text?: string,
+  highlightWord?: string,
   usingMids?: number[],
   withoutMediaType?: boolean,
+  withoutMessageIcon?: boolean,
   canTranslate?: boolean
 };
 
 export default async function wrapMessageForReply<T extends WrapMessageForReplyOptions>(
   options: T
 ): Promise<T['plain'] extends true ? string : DocumentFragment> {
-  options.text ??= (options.message as Message.message).message;
+  const content = getMessageForReplyContent(options.message, options.text);
+  options.text = content.text;
+  if(!options.plain && options.highlightWord) {
+    options.highlightWord = options.highlightWord.trim();
+  }
 
-  const {message, usingMids, plain, withoutMediaType} = options;
+  const {message, usingMids, plain, withoutMediaType, withoutMessageIcon} = options;
 
   const parts: (Node | string)[] = [];
 
@@ -80,18 +86,24 @@ export default async function wrapMessageForReply<T extends WrapMessageForReplyO
     noTextFormat: true
   };
 
-  let entities = (message as Message.message).totalEntities ?? (message as DraftMessage.draftMessage).entities;
+  let entities = content.entities;
+  let isRichPreview = content.isRichPreview;
   const applyRichMessageSummary = () => {
     const richMessage = (message as Message.message).rich_message;
     if(!richMessage) {
       return false;
     }
 
-    const summary = flattenRichMessageSummary(richMessage);
+    const summary = getMessageForReplyContent(message);
     options.text = summary.text;
     entities = summary.entities;
+    isRichPreview = summary.isRichPreview;
     return true;
   };
+
+  const previewIcon = !plain && !withoutMediaType && !withoutMessageIcon ?
+    getMessagePreviewIcon(message) :
+    undefined;
 
   if((message as Message.message).media && !isRestricted) {
     assumeType<Message.message>(message);
@@ -165,14 +177,12 @@ export default async function wrapMessageForReply<T extends WrapMessageForReplyO
           addPart('AttachLiveLocation');
           break;
         case 'messageMediaPoll':
-          const pre = '📊' + ' ';
           if(plain) {
-            const f = pre + media.poll.question.text;
+            const f = '📊 ' + media.poll.question.text;
             addPart(undefined, f);
           } else {
             const textWithEntities = wrapTextWithEntities(media.poll.question);
             const fragment = wrapRichText(textWithEntities.text, {...someRichTextOptions, entities: textWithEntities.entities});
-            fragment.prepend(wrapEmojiText(pre));
             addPart(undefined, fragment);
           }
           break;
@@ -229,7 +239,8 @@ export default async function wrapMessageForReply<T extends WrapMessageForReplyO
           } else if(document.type === 'audio') {
             const attribute = getAudioAttribute(document);
             const names = [attribute?.title, attribute?.performer].filter(Boolean);
-            const f = '🎵' + ' ' + (names.length ? names.join(' - ') : document.file_name);
+            // The icon is drawn by `getMessagePreviewIcon` unless this is plain text.
+            const f = (plain ? '🎵 ' : '') + (names.length ? names.join(' - ') : document.file_name);
             addPart(undefined, plain ? f : wrapEmojiText(f));
           } else {
             addPart(undefined, plain ? document.file_name : wrapEmojiText(document.file_name));
@@ -363,47 +374,47 @@ export default async function wrapMessageForReply<T extends WrapMessageForReplyO
   }
 
   if(isRestricted) {
-    options.text = getRestrictionReason((message as Message.message).restriction_reason).text;
+    options.text = getMessageRestrictionReason(message as Message.message).text;
     entities = [];
+    isRichPreview = false;
   }
 
   if(options.text) {
-    options.text = limitSymbols(options.text, 100);
+    // a cut here would move no entity: the rich preview cuts itself, around its entities
+    if(!isRichPreview) options.text = limitSymbols(options.text, 100);
 
     entities ??= parseEntities(options.text);
+
+    // the code stays hidden in a notification too, as in tdesktop
+    const {peerId: messagePeerId, fromId} = message as Message.message;
+    const loginCodeEntity = fromId === messagePeerId && getLoginCodeEntity(messagePeerId, options.text);
+    if(loginCodeEntity) {
+      entities = [...entities, loginCodeEntity];
+      sortEntities(entities);
+    }
 
     if(plain) {
       parts.push(wrapPlainText(options.text, entities));
     } else {
       // let entities = parseEntities(text.replace(/\n/g, ' '));
 
-      const messagePeerId = (message as Message.message).peerId;
-      const shouldHideCode = [SERVICE_PEER_ID, VERIFICATION_CODES_BOT_ID].includes(messagePeerId);
-      const codeRegex = messagePeerId === SERVICE_PEER_ID ? /[\d\-]{5,7}/ : /[\d\-]{3,8}/;
-
-      if(shouldHideCode &&
-        (message as Message.message).fromId === (message as Message.message).peerId) {
-        const match = options.text.match(codeRegex);
-        if(match) {
-          entities = entities.slice();
-          entities.push({
-            _: 'messageEntitySpoiler',
-            offset: match.index,
-            length: match[0].length
-          });
-
-          sortEntities(entities);
-        }
-      }
-
       let what: DocumentFragment | HTMLElement;
       if(options.canTranslate) {
+        const richMessage = (message as Message.message).rich_message;
         what = TranslatableMessage({
           peerId: (message as Message.message).peerId,
-          message: message as Message.message,
+          ...(richMessage ? {
+            textWithEntities: {
+              _: 'textWithEntities',
+              text: options.text,
+              entities
+            }
+          } : {
+            message: message as Message.message
+          }),
           richTextOptions: someRichTextOptions,
           middleware: options.middleware,
-          onTextWithEntities: (textWithEntities) => {
+          onTextWithEntities: isRichPreview ? undefined : (textWithEntities) => {
             return {
               ...textWithEntities,
               text: limitSymbols(textWithEntities.text, 100)
@@ -427,7 +438,12 @@ export default async function wrapMessageForReply<T extends WrapMessageForReplyO
     return parts.join('') as any;
   } else {
     const fragment = document.createDocumentFragment();
-    fragment.append(...parts);
+    fragment.append(
+      ...[
+        previewIcon && Icon(previewIcon, 'message-preview-icon', 'inline-icon', 'inline-icon-left'),
+        ...parts
+      ].filter(Boolean)
+    );
     return fragment as any;
   }
 }

@@ -8,6 +8,11 @@ vi.hoisted(() => {
     public takeRecords(): IntersectionObserverEntry[] { return []; }
   }
 
+  const observerWindow = typeof window === 'undefined' ? globalThis : window;
+  Object.defineProperty(observerWindow, 'IntersectionObserver', {
+    configurable: true,
+    value: IntersectionObserverMock
+  });
   Object.defineProperty(globalThis, 'IntersectionObserver', {
     configurable: true,
     value: IntersectionObserverMock
@@ -136,7 +141,7 @@ describe('invited channel dialog rows', () => {
   });
 
   it('does not insert a queued dialog after it is excluded by the filter', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const {list} = createList();
     const create = await attachQueuedList(list);
     const dialog = createDialog(1);
@@ -151,7 +156,7 @@ describe('invited channel dialog rows', () => {
   });
 
   it('cancels a queued dialog when its community is collapsed', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const {list} = createList();
     const create = await attachQueuedList(list);
     const dialog = createDialog(1);
@@ -166,7 +171,7 @@ describe('invited channel dialog rows', () => {
   });
 
   it('discards a dialog excluded while row creation is in flight', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const {list} = createList();
     const create = await attachQueuedList(list);
     let finish!: (item: any) => void;
@@ -186,7 +191,7 @@ describe('invited channel dialog rows', () => {
   });
 
   it('revalidates queued dialogs when a filter changes without a dialog update', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const {list} = createList();
     const create = await attachQueuedList(list);
     const dialog = createDialog(1);
@@ -209,7 +214,7 @@ describe('invited channel dialog rows', () => {
   });
 
   it('cancels a queued dialog if it disappears during filter validation', async() => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     const {list} = createList();
     const create = await attachQueuedList(list);
     const dialog = createDialog(1);

@@ -18,7 +18,7 @@ type FragmentLinkRuntime = typeof globalThis & {
 };
 
 // Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
-async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
+async function openUsernameOrThrow(userName: string, lastMsgId?: number, wholeAlbum = true) {
   let peer;
   try {
     peer = await rootScope.managers.appUsersManager.resolveUsername(userName);
@@ -29,20 +29,22 @@ async function openUsernameOrThrow(userName: string, lastMsgId?: number) {
     return;
   }
 
-  return appImManager.op({peer, lastMsgId});
+  return appImManager.op({peer, lastMsgId, wholeAlbum});
 }
 
 function processFragmentLink(link: FragmentLink, fragment: string) {
+  const single = new URLSearchParams(location.search).has('single');
   switch(link.type) {
     case 1:
       return openUsernameOrThrow(link.username);
     case 2:
-      return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number);
+      return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number, !single);
     case 3:
       return internalLinkProcessor.processPrivatePostLink({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
         channel: link.channelId.toString(),
-        post: link.messageId.toString()
+        post: link.messageId.toString(),
+        single: single ? '' : undefined
       });
     case 4:
       return internalLinkProcessor.processJoinChatLink({

@@ -4,6 +4,7 @@ import type {Locator, Page, TestInfo} from '@playwright/test';
 export type PrivateAuthDiagnosticAction = 'server-selection-next' | 'registration-create-account';
 export type PrivateAuthDiagnosticScenario =
   | 'custom-server-guest-signup'
+  | 'hosted-invite-existing-account'
   | 'default-server-primary-signup'
   | 'default-server-target-signup'
   | 'refused-invite-registration'

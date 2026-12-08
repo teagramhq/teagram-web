@@ -118,7 +118,7 @@ vi.mock('@lib/logger', () => ({logger: () => mocks.log}));
 vi.mock('@lib/rootScope', () => ({default: mocks.rootScope}));
 
 import CALL_STATE from '@lib/calls/callState';
-import {CallsController} from '@lib/calls/callsController';
+import {CallsController} from '@lib/calls/callsControllerImpl';
 
 const MY_ID = 77;
 const CALLER_ID = 5;

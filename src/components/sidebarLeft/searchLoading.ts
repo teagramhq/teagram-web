@@ -1,12 +1,14 @@
 export type SearchActions = {
   open: (focus?: boolean) => void;
   openWithPeerId: (peerId: PeerId) => void;
+  openWithArchive: () => void;
   close: () => void;
 }
 
 export type SearchInitResult = {
   open: (focus?: boolean) => Promise<boolean>;
   openWithPeerId: (peerId: PeerId) => Promise<boolean>;
+  openWithArchive: () => Promise<boolean>;
   close: () => Promise<boolean>;
 }
 
@@ -39,6 +41,7 @@ export function createSearchInitResult(
   return {
     open: (focus = true) => run(({open}) => open(focus)),
     openWithPeerId: (peerId) => run(({openWithPeerId}) => openWithPeerId(peerId)),
+    openWithArchive: () => run(({openWithArchive}) => openWithArchive()),
     close: () => run(({close}) => close())
   };
 }

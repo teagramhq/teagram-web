@@ -8,14 +8,18 @@ import basicSsl from '@vitejs/plugin-basic-ssl';
 import autoprefixer from 'autoprefixer';
 import {resolve} from 'path';
 import {existsSync, copyFileSync, readFileSync, realpathSync} from 'fs';
+import {createHash} from 'crypto';
 import {Plugin, ServerOptions} from 'vite';
 import {watchLangFile} from './watch-lang.js';
 import {watchScssTypes} from './scss-types.js';
+import {vitestWorkers} from './scripts/testQueue';
 import devChecks from './scripts/dev-checks.mjs';
 import settingsSearchPlugin from './scripts/settings-search-plugin.mjs';
 import webVersionResourcePlugin from './src/scripts/webVersionResource';
 import {assertRunnableMtprotoTarget, resolveMtprotoTarget} from './scripts/mtproto-target.mjs';
 import {createPrivateArtifactPlugin} from './scripts/private-artifact.mjs';
+import {STARTUP_CHUNK_GROUPS} from './scripts/startupChunkGroups';
+import watchTransformCache from './scripts/watch-transform-cache.mjs';
 import path from 'path';
 
 const mtprotoTarget = resolveMtprotoTarget(process.env);
@@ -40,6 +44,12 @@ if(existsSync(NODE_MODULES_PATH)) {
 }
 
 const isDEV = process.env.NODE_ENV === 'development';
+const generateDevCssModuleScopedName = (name: string, filename: string) => {
+  const relativePath = path.relative(rootDir, filename).split(path.sep).join('/');
+  const fileHash = createHash('sha1').update(relativePath).digest('hex').slice(0, 10);
+  return `_${name}_${fileHash}`;
+};
+
 if(!existsSync(LANG_PACK_LOCAL_FILE_PATH)) {
   copyFileSync(path.join(rootDir, 'src', 'langPackLocalVersion.example.ts'), LANG_PACK_LOCAL_FILE_PATH);
 }
@@ -49,11 +59,16 @@ if(isDEV) {
     copyFileSync(path.join(rootDir, '.env.local.example'), ENV_LOCAL_FILE_PATH);
   }
 
-  watchLangFile();
-  // the dev server is what runs while the SCSS is being edited, so it is what keeps the generated
-  // `*.module.d.scss.ts` in step — otherwise the editor (and `typecheck:watch`) reports a class
-  // that was just renamed as missing until someone remembers to regenerate.
-  watchScssTypes();
+  // A Playwright suite's server (TWEB_E2E) only serves the tree: the lang watcher would hash the
+  // strings on every start and, after a lang.ts edit, run format-lang and rewrite files under the
+  // run, and nobody edits SCSS through it.
+  if(!process.env.TWEB_E2E) {
+    watchLangFile();
+    // the dev server is what runs while the SCSS is being edited, so it is what keeps the generated
+    // `*.module.d.scss.ts` in step — otherwise the editor (and `typecheck:watch`) reports a class
+    // that was just renamed as missing until someone remembers to regenerate.
+    watchScssTypes();
+  }
 }
 
 const handlebarsPlugin = handlebars({
@@ -94,7 +109,15 @@ const serverOptions: ServerOptions = {
   host,
   port: USE_SSL ? 443 : 8080,
   fs: {
-    allow: [...SERVER_FS_ALLOW]
+    allow: [...SERVER_FS_ALLOW],
+    // Vite's defaults plus tmp/: it holds auth seeds and other credentials, and bundles that boot
+    // already authorized, while a dev server behind a proxy answers any path under the root. The dep
+    // caches some configs keep in tmp/ must stay servable, and a deny pattern can't be negated —
+    // hence the extglob.
+    deny: [
+      '.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
+      '**/tmp/*', '**/tmp/!(vite-preview-cache|vite-e2e-cache)/**'
+    ]
   },
   watch: {
     // NB: anchor on rootDir. A worktree checkout's own path contains
@@ -110,6 +133,12 @@ const serverOptions: ServerOptions = {
       // in here (642 of 1157 when measured), i.e. a whole foreign worktree's
       // worth of fs watches on top of the store's own tree.
       resolve(rootDir, '.pnpm-store') + '/**',
+      // Scratch, and — since start-preview.sh builds a static bundle for remote
+      // requests into tmp/preview-dist — written to constantly. Watching it
+      // means every rebuild (this preview's or ANOTHER preview's) full-reloads
+      // the pages of every dev server in the repo: observed as
+      // `page reload tmp/preview-dist/<other id>/index.html`.
+      resolve(rootDir, 'tmp') + '/**',
       // nothing imports the generated `*.module.scss` types, but a rewritten one still wakes the
       // watcher — and anything listening for updates (the popup sandbox reloads on them) reacts
       '**/*.module.d.scss.ts'
@@ -195,12 +224,13 @@ const baseConfig = defineConfig({
     //   autoname: true // e.g. enable autoname
     // }),
     process.env.VITEST || process.env.TWEB_PREVIEW ? undefined : devChecks(rootDir),
-    process.env.VITEST ? undefined : settingsSearchPlugin(rootDir),
+    process.env.VITEST ? undefined : settingsSearchPlugin(),
     // The isolated mapped audit must not acquire the manifest that disables map checks.
     mtprotoTarget.mode === 'private' && !SOURCE_MAP_AUDIT ?
       createPrivateArtifactPlugin(rootDir, mtprotoTarget) : undefined,
     webVersionResourcePlugin(),
     workerFileQueryPlugin,
+    watchTransformCache(),
     solidPlugin(),
     handlebarsPlugin as any,
     USE_SELF_SIGNED_CERTS ? basicSsl(BASIC_SSL_CONFIG) : undefined,
@@ -256,6 +286,8 @@ const baseConfig = defineConfig({
     // otherwise, solid would be loaded twice:
     // deps: {registerNodeLoader: true},
     pool: 'forks',
+    // a full run waits for its turn in the machine-wide queue of heavy test runs (scripts/test-queue.sh)
+    maxWorkers: vitestWorkers(),
     globals: true,
     setupFiles: ['./src/tests/setup.ts']
   },
@@ -298,7 +330,8 @@ const baseConfig = defineConfig({
         turnstile: resolve(rootDir, 'turnstile.html')
       },
       output: {
-        sourcemapIgnoreList: serverOptions.sourcemapIgnoreList
+        sourcemapIgnoreList: serverOptions.sourcemapIgnoreList,
+        codeSplitting: {groups: STARTUP_CHUNK_GROUPS}
       }
     }
     // cssCodeSplit: true
@@ -308,6 +341,12 @@ const baseConfig = defineConfig({
   },
   css: {
     devSourcemap: true,
+    // Vite's default CSS Modules name hashes the entire stylesheet and its line
+    // numbers. Every SCSS edit would therefore rename all classes while
+    // imperative DOM (for example ProseMirror node views) kept the old names.
+    modules: isDEV ? {
+      generateScopedName: generateDevCssModuleScopedName
+    } : undefined,
     postcss: {
       plugins: [
         autoprefixer({}) // add options if needed

@@ -9,6 +9,7 @@ import type {Chat, Dialog as MTDialog, ForumTopic as MTForumTopic, DialogPeer, M
 import type {AppMessagesManager, Dialog, ForumTopic, MyMessage, SavedDialog} from '@appManagers/appMessagesManager';
 import type {AccountDatabase} from '@config/databases/state';
 import tsNow from '@helpers/tsNow';
+import noop from '@helpers/noop';
 import SearchIndex from '@lib/searchIndex';
 import {SliceEnd} from '@helpers/slicedArray';
 import {MyDialogFilter} from '@lib/storages/filters';
@@ -34,7 +35,6 @@ import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {performancePhaseTrace} from '@appManagers/performanceTrace';
 import {ConnectionStatus} from '@lib/mtproto/connectionStatus';
 import type {ConnectionStatusChange} from '@lib/mtproto/connectionStatus';
-import noop from '@helpers/noop';
 import pause from '@helpers/schedulers/pause';
 import {BroadcastEvents} from '@lib/rootScope';
 import assumeType from '@helpers/assumeType';
@@ -65,6 +65,11 @@ export enum FilterType {
 export type FolderDialog = {
   dialog: Dialog,
   index: number
+};
+
+export type FolderDialogsSearchResult = {
+  peerIds: PeerId[],
+  incomplete: boolean
 };
 
 export type Folder = {
@@ -485,6 +490,16 @@ export default class DialogsStorage extends AppManager {
     this.getPinnedOrders(folderId, filterType).length = 0;
   }
 
+  /**
+   * The pins of one list in visual order, topmost first, whichever kind of list it is - a real
+   * folder, a chat folder, a forum or the Saved Messages sublists. A chat folder carries its own
+   * pins; the real folders' local filters share the very array kept here.
+   */
+  public getPinnedOrderForFilter(filterId: number) {
+    const filter = this.filtersStorage.getFilter(filterId);
+    return ((filter ? filter.pinnedPeerIds : this.getPinnedOrders(filterId)) || []).slice();
+  }
+
   public getPinnedOrders(folderId: number, filterType = this.getFilterType(folderId)) {
     if(filterType === FilterType.Saved) {
       return this.savedDialogsPinnedOrder;
@@ -820,7 +835,7 @@ export default class DialogsStorage extends AppManager {
   65536
   */
   public generateDialogIndex(date?: number, isPinned?: boolean) {
-    date ??= tsNow(true) + this.timeManager.getServerTimeOffset();
+    date ??= this.timeManager.getServerTime();
     return (date * 0x10000) + (isPinned ? 0 : (++this.dialogsNum & 0xFFFF));
   }
 
@@ -2405,6 +2420,52 @@ export default class DialogsStorage extends AppManager {
     }
   }
 
+  /**
+   * The chats of a real folder whose titles match `query`. Only the loaded part of a folder is
+   * indexed, so until it is loaded in full the server's own matches are taken too, once their
+   * dialogs tell which folder they are in.
+   */
+  public async searchFolderDialogs(query: string, folderId: REAL_FOLDER_ID, limit = 20): Promise<FolderDialogsSearchResult> {
+    const loadedAll = this.isDialogsLoaded(folderId);
+    let incomplete = false;
+    const [{dialogs}, serverPeerIds] = await Promise.all([
+      this.getDialogs({query, filterId: folderId, limit}),
+      loadedAll ? [] as PeerId[] : this.appUsersManager.searchContacts(query, limit).then(
+        ({my_results}) => my_results,
+        (err) => {
+          incomplete = true;
+          this.log.error('folder dialog server search failed', err);
+          return [] as PeerId[];
+        }
+      )
+    ]);
+
+    const peerIds = new Set(dialogs.map((dialog) => dialog.peerId));
+    // * a dialog older than the loaded part of its folder is not kept, so its folder is read off the answer
+    const serverDialogs = await Promise.all(serverPeerIds.map(async(peerId) => {
+      const dialog = this.getDialogOnly(peerId);
+      if(dialog) return dialog;
+
+      try {
+        return await this.appMessagesManager.reloadConversationOrThrow(peerId);
+      } catch(err) {
+        incomplete = true;
+        this.log.error('folder dialog search result load failed', peerId, err);
+      }
+    }));
+
+    for(const dialog of serverDialogs) {
+      if(dialog && (dialog.folder_id ?? FOLDER_ID_ALL) === folderId) {
+        peerIds.add(dialog.peerId);
+      }
+    }
+
+    return {
+      peerIds: [...peerIds].slice(0, limit),
+      incomplete
+    };
+  }
+
   public async markFolderAsRead(
     folderId: number,
     excludeCollapsedCommunityPeers = false
@@ -2865,6 +2926,9 @@ export default class DialogsStorage extends AppManager {
         this.appMessagesManager.scheduleHandleNewDialogs(dialog.peerId, dialog);
       }
     }
+
+    // the Community rows of the main list take their places from its pins
+    this.appCommunitiesManager.handlePinnedDialogsOrder(folderId as REAL_FOLDER_ID);
   }
 
   // only 0 and 1 folders
