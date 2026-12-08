@@ -159,6 +159,23 @@ describe('AppSearchSuper archive search failures', () => {
     }
   });
 
+  it('hides the empty archive results group after a retry completes without matches', async() => {
+    const searchFolderDialogs = vi.fn()
+    .mockResolvedValueOnce({peerIds: [], incomplete: true})
+    .mockResolvedValueOnce({peerIds: [], incomplete: false});
+    const {group} = await searchArchive(searchFolderDialogs);
+    const retryButton = group.list.querySelector<HTMLButtonElement>('[role="alert"] button')!;
+
+    retryButton.click();
+
+    await vi.waitFor(() => {
+      expect(searchFolderDialogs).toHaveBeenCalledTimes(2);
+      expect(group.list.querySelector('[role="alert"]')).toBeNull();
+    });
+    expect(group.container.classList.contains('hide')).toBe(true);
+    expect(group.list.childElementCount).toBe(0);
+  });
+
   it('re-enables archive search retry after the retry request fails', async() => {
     const searchFolderDialogs = vi.fn()
     .mockResolvedValueOnce({peerIds: [], incomplete: true})

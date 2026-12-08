@@ -2447,7 +2447,7 @@ export default class DialogsStorage extends AppManager {
       if(dialog) return dialog;
 
       try {
-        return await this.appMessagesManager.reloadConversation(peerId);
+        return await this.appMessagesManager.reloadConversationOrThrow(peerId);
       } catch(err) {
         incomplete = true;
         this.log.error('folder dialog search result load failed', peerId, err);

@@ -766,7 +766,7 @@ export class AppMessagesManager extends AppManager {
   }} = {};
 
   private reloadConversationsPromise: Promise<void>;
-  private reloadConversationsPeers: Map<PeerId, {inputDialogPeer: InputDialogPeer, promise: CancellablePromise<Dialog>, sentRequest?: boolean}> = new Map();
+  private reloadConversationsPeers: Map<PeerId, {inputDialogPeer: InputDialogPeer, promise: CancellablePromise<Dialog>, sentRequest?: boolean, failed?: boolean, error?: unknown}> = new Map();
 
   private groupedTempId = 0;
   private mediaTempId = 0;
@@ -7085,6 +7085,10 @@ export class AppMessagesManager extends AppManager {
       };
 
       return invoke().catch((err) => {
+        for(const obj of reloadConversationsPeers.values()) {
+          obj.failed = true;
+          obj.error = err;
+        }
         log.error(err);
       }).then(() => {
         fullfillLeft();
@@ -7097,6 +7101,20 @@ export class AppMessagesManager extends AppManager {
     });
 
     return promise || this.reloadConversationsPromise;
+  }
+
+  /**
+   * Reload a conversation while preserving failures for callers that require an authoritative result.
+   * Most reload callers intentionally treat a missing dialog as a best-effort result.
+   */
+  public reloadConversationOrThrow(inputPeer: PeerId | InputPeer): Promise<Dialog> {
+    const peerId = this.appPeersManager.getPeerId(inputPeer);
+    const promise = this.reloadConversation(inputPeer);
+    const request = this.reloadConversationsPeers.get(peerId);
+    return promise.then((dialog) => {
+      if(request?.failed) throw request.error;
+      return dialog;
+    });
   }
 
   public getConversationPreviews(

@@ -1739,12 +1739,13 @@ export default class AppSearchSuper {
             const result = await this.managers.dialogsStorage.searchFolderDialogs(query, FOLDER_ID_ARCHIVE);
             if(!onLoad(result)) return;
 
+            if(!result.incomplete) {
+              incompleteStatus?.remove();
+              incompleteStatus = undefined;
+            }
             setResults(result.peerIds, group, true);
             if(result.incomplete) {
               showIncompleteStatus();
-            } else {
-              incompleteStatus?.remove();
-              incompleteStatus = undefined;
             }
           } catch(err) {
             this.log.error('archive search failed', err);
