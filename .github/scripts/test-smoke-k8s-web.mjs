@@ -69,7 +69,7 @@ async function withOrigin(root, callback, options = {}) {
     const path = relativePath || 'index.html';
     if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices') {
       const route = {
-        'turnstile.html': {status: 200, headers: {}, body: options.turnstilePageBody ?? turnstileBody},
+        'turnstile.html': {status: options.turnstilePageStatus ?? 200, headers: {}, body: turnstileBody},
         turnstile: {
           status: options.turnstileStatus ?? 200,
           headers: options.turnstileHeaders ?? turnstileHeaders,
@@ -388,6 +388,26 @@ test('rejects a Turnstile Cache-Control without no-store', async () => {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /cache-control is "max-age=60", want no-store/);
     }, {turnstileHeaders: {...turnstileHeaders, 'cache-control': 'max-age=60'}});
+  });
+});
+
+test('rejects a Turnstile route whose page is missing from the origin', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile\.html returned HTTP 404, expected 200/);
+    }, {turnstilePageStatus: 404});
+  });
+});
+
+test('rejects a Turnstile route that answers a non-200 status', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile returned HTTP 404, expected 200/);
+    }, {turnstileStatus: 404});
   });
 });
 

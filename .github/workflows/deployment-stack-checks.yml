@@ -187,10 +187,11 @@ jobs:
           fi
 
           marker=invite-capability-log-check-only
-          # The probe is an unknown path, so it answers 404; only its access-log line matters here.
-          docker exec "$container_name" wget --quiet --output-document=/dev/null \
+          # The probe is an unknown path, so busybox wget exits non-zero on its 404; the status line must still be 404.
+          probe_response="$(docker exec "$container_name" wget --server-response --output-document=/dev/null \
             --header "Referer: https://example.invalid/$marker" \
-            "http://127.0.0.1:8080/+${marker}?probe=${marker}" || true
+            "http://127.0.0.1:8080/+${marker}?probe=${marker}" 2>&1 || true)"
+          grep --fixed-strings --quiet 'HTTP/1.1 404' <<<"$probe_response"
           web_logs="$(docker logs "$container_name" 2>&1)"
           if grep --fixed-strings --quiet "$marker" <<<"$web_logs"; then
             echo "synthetic invite marker found in Web logs"
