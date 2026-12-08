@@ -33,6 +33,8 @@ vi.mock('@components/checkboxFieldTsx', () => ({default: (): null => null}));
 vi.mock('@components/iconTsx', () => ({IconTsx: (): null => null}));
 vi.mock('@components/inputFieldTsx', () => ({InputFieldTsx: (): null => null}));
 vi.mock('@components/openBoosts', () => ({default: vi.fn()}));
+vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
 vi.mock('@components/popups/channelsTooMuch', () => ({handleChannelsTooMuch: vi.fn()}));
 vi.mock('@components/rowTsx', () => {
   const Row = (props: any) => <div class="row">{props.children}</div>;
@@ -46,6 +48,8 @@ vi.mock('@components/section', () => ({
   default: (props: any) => <section>{props.children}</section>
 }));
 vi.mock('@components/solidJsTabs', () => ({AppDirectMessagesTab: {}}));
+vi.mock('@environment/standalone', () => ({default: false}));
+vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/solidJsTabs/promiseCollector', () => ({
   usePromiseCollector: () => ({
     collect: (promise: Promise<void>) => {
@@ -128,6 +132,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({
     wrapEmojiText: (text: string) => text
   })
 }));
+vi.mock('@lib/apiManagerProxy', () => ({default: new Proxy({}, {get: () => vi.fn()})}));
 vi.mock('@stores/appSettings', () => ({appSettings: {logsDiffView: false}}));
 
 import EditChatTab from '@components/sidebarRight/tabs/editChat';
@@ -206,6 +211,7 @@ describe('EditChat removed users summary', () => {
       container: document.createElement('div'),
       content: document.createElement('div'),
       managers: {
+        appMessagesManager: {getWelcomeMessages: vi.fn().mockResolvedValue([])},
         appChatsManager: {getChat: mocks.chat},
         appCommunitiesManager: {getJoinedCommunities: mocks.joinedCommunities},
         appProfileManager: {

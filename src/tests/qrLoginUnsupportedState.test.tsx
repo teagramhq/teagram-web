@@ -54,6 +54,7 @@ vi.mock('@/pages/authFlow', () => ({
 vi.mock('@config/mtprotoTarget', () => ({
   isPrivateMtprotoTarget: () => mocks.privateTarget
 }));
+vi.mock('@lib/apiManagerProxy', () => ({default: new Proxy({}, {get: () => vi.fn()})}));
 
 vi.mock('@lib/accounts/accountController', () => ({
   default: {getUserIds: mocks.getUserIds}
@@ -140,7 +141,7 @@ vi.mock('@/pages/authFlow.module.scss', () => ({
 vi.mock('@helpers/string/classNames', () => ({
   default: (...values: Array<string | undefined | false>) => values.filter(Boolean).join(' ')
 }));
-vi.mock('@config/app', () => ({default: {id: 1, hash: 'test'}}));
+vi.mock('@config/app', () => ({default: {id: 1, hash: 'test', domains: []}}));
 vi.mock('@helpers/bytes/bytesCmp', () => ({default: (a: ArrayLike<number>, b: ArrayLike<number>) => a.length === b.length && Array.from(a).every((byte, i) => byte === b[i])}));
 vi.mock('qr-code-styling', async() => {
   return {default: class QRCodeStyling {

@@ -678,8 +678,37 @@ describe('emoji tab skin tones', () => {
     document.getSelection().removeAllRanges();
     document.getSelection().addRange(range);
 
+    const replaceTextRange = (from: number, to: number, text: string) => {
+      const textNode = messageInput.firstChild as Text;
+      const range = document.createRange();
+      range.setStart(textNode, from);
+      range.setEnd(textNode, to);
+      range.deleteContents();
+      const inserted = document.createTextNode(text);
+      range.insertNode(inserted);
+      range.setStartAfter(inserted);
+      range.collapse(true);
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
+    const replaceSelection = (text: string) => {
+      const selection = document.getSelection();
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      const inserted = document.createTextNode(text);
+      range.insertNode(inserted);
+      range.setStartAfter(inserted);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    };
     const chatInput = new ChatInput({peerId: 2} as any, undefined, undefined, 'chat-input');
-    Object.assign(chatInput, {messageInput, chatInput: document.createElement('div')});
+    Object.assign(chatInput, {
+      messageInput,
+      chatInput: document.createElement('div'),
+      richMessageInput: {editor: {replaceTextRange, replaceSelection}}
+    });
     return {chatInput, getText: () => getRichValueWithCaret(messageInput).value};
   }
 

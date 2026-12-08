@@ -3,6 +3,7 @@ import {createStore, reconcile} from 'solid-js/store';
 import {render} from 'solid-js/web';
 import {Message, Page, PageBlock, RichText} from '@layer';
 import type {TextRevealFrameScheduler} from '@components/chat/bubbleParts/solidMessageText';
+import onQuoteClick from '@helpers/dom/onQuoteClick';
 
 const instantViewMocks = vi.hoisted(() => ({
   openMedia: vi.fn(),
@@ -294,7 +295,7 @@ describe('InstantViewBlocks streaming updates', () => {
     const textNode = inlineText.firstChild;
     const details = findDetails(container);
     const summary = details.firstElementChild as HTMLElement;
-    const detailsContent = details.children[2] as HTMLElement;
+    const detailsContent = details.querySelector<HTMLElement>('[role="region"]')!;
 
     summary.click();
     const openClass = detailsContent.className;
@@ -361,7 +362,7 @@ describe('InstantViewBlocks streaming updates', () => {
     const tailItem = items[1];
     const details = findDetails(container);
     const summary = details.firstElementChild as HTMLElement;
-    const content = details.children[2] as HTMLElement;
+    const content = details.querySelector<HTMLElement>('[role="region"]')!;
     summary.click();
     const openClass = content.className;
 
@@ -439,7 +440,17 @@ describe('InstantViewBlocks streaming updates', () => {
     expect(openQuote.container.querySelector('.quote-like-collapse')).toBeNull();
     const collapsedEl = collapsedQuote.container.querySelector('blockquote');
     expect(collapsedEl.classList.contains('quote-like-collapsable')).toBe(true);
-    expect(collapsedEl.querySelector('.quote-like-collapse')).not.toBeNull();
+    // its arrow is a disclosure button: a keyboard presses it, a screen reader hears its state
+    const collapseButton = collapsedEl.querySelector<HTMLButtonElement>(':scope > .quote-like-collapse');
+    expect(collapseButton.tagName).toBe('BUTTON');
+    expect(collapseButton.getAttribute('aria-label')).toBeTruthy();
+    expect(collapseButton.getAttribute('aria-expanded')).toBe('false');
+    // the resize observer marks a quote that does not fit; the press bubbles to the host's
+    // click, which unfolds it
+    collapsedEl.classList.add('is-truncated');
+    expect(onQuoteClick(new MouseEvent('click', {cancelable: true}), collapsedEl)).toBe(true);
+    expect(collapsedEl.classList.contains('is-expanded')).toBe(true);
+    expect(collapseButton.getAttribute('aria-expanded')).toBe('true');
     expect(collapsedEl.textContent).toContain('quote');
     openQuote.dispose();
     collapsedQuote.dispose();
@@ -566,7 +577,7 @@ describe('InstantViewBlocks streaming updates', () => {
 
     const details = findDetails(container);
     const summary = details.firstElementChild as HTMLElement;
-    const content = details.children[2] as HTMLElement;
+    const content = details.querySelector<HTMLElement>('[role="region"]')!;
     const closedClass = content.className;
 
     batch(() => {
@@ -1411,7 +1422,7 @@ describe('InstantViewBlocks streaming updates', () => {
     ), container);
 
     await vi.waitFor(() => {
-      expect((container.querySelector('[data-photo-id="1"]')?.parentElement as HTMLElement).style.left).toBe('0%');
+      expect((container.querySelector('[data-photo-id="1"]')?.parentElement as HTMLElement).style.insetInlineStart).toBe('0%');
     });
     const firstPhoto = container.querySelector('[data-photo-id="1"]');
     const secondPhoto = container.querySelector('[data-photo-id="2"]');
@@ -1425,8 +1436,8 @@ describe('InstantViewBlocks streaming updates', () => {
       const photos = container.querySelectorAll('[data-photo-id]');
       expect(photos[0]).toBe(secondPhoto);
       expect(photos[1]).toBe(firstPhoto);
-      expect((secondPhoto.parentElement as HTMLElement).style.left).toBe('0%');
-      expect((firstPhoto.parentElement as HTMLElement).style.left).not.toBe('0%');
+      expect((secondPhoto.parentElement as HTMLElement).style.insetInlineStart).toBe('0%');
+      expect((firstPhoto.parentElement as HTMLElement).style.insetInlineStart).not.toBe('0%');
     });
 
     dispose();
@@ -1468,6 +1479,36 @@ describe('InstantViewBlocks streaming updates', () => {
     expect(options.message.media.photo.id).toBe(2);
     expect(options.nextTargets.map((target) => target.message.media.photo.id)).toEqual([1]);
     expect(container.querySelectorAll('[data-photo-id]')[1]).toBe(firstPhoto);
+
+    dispose();
+    container.remove();
+  });
+
+  // * the viewer's album strip groups the items of one list by their index: the opened one has to carry it too
+  test('opens an album item with its place among the page media', async() => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const dispose = render(() => (
+      <InstantViewBlocks
+        webPageId={1}
+        page={makeMediaPage([1, 2, 3], true)}
+        sourceRevision={1}
+        openNewPage={() => {}}
+        collapse={() => {}}
+      />
+    ), container);
+    await Promise.resolve();
+
+    (container.querySelector('[data-photo-id="2"]') as HTMLElement).click();
+    await vi.waitFor(() => expect(instantViewMocks.openMedia).toHaveBeenCalledOnce());
+    const options = instantViewMocks.openMedia.mock.calls[0][0] as {
+      index: number,
+      prevTargets: Array<{index: number}>,
+      nextTargets: Array<{index: number}>
+    };
+    expect(options.index).toBe(1);
+    expect(options.prevTargets.map((target) => target.index)).toEqual([0]);
+    expect(options.nextTargets.map((target) => target.index)).toEqual([2]);
 
     dispose();
     container.remove();

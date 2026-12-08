@@ -1,3 +1,5 @@
+import buttonKeyDown from '@helpers/solid/buttonKeyDown';
+import makeMediaPreviewsAccessible from '@helpers/dom/mediaPreviewAccessibility';
 import type {AppImManager, ChatSavedPosition, ChatSetInnerPeerOptions, ChatSetPeerOptions} from '@lib/appImManager';
 import type {HistoryResult, MyEphemeralMessage, MyMessage} from '@appManagers/appMessagesManager';
 import type {MyDocument} from '@appManagers/appDocsManager';
@@ -47,7 +49,7 @@ import reflowScrollableElement from '@helpers/dom/reflowScrollableElement';
 import setInnerHTML, {setDirection} from '@helpers/dom/setInnerHTML';
 import highlightText, {findTextRect, TextHighlightMatch} from '@helpers/dom/textHighlight';
 import whichChild from '@helpers/dom/whichChild';
-import {animateSingle, cancelAnimationByKey} from '@helpers/animation';
+import {animateSingle, cancelAnimationByKey, getAnimationInstance} from '@helpers/animation';
 import assumeType from '@helpers/assumeType';
 import debounce, {DebounceReturnType} from '@helpers/schedulers/debounce';
 import windowSize from '@helpers/windowSize';
@@ -90,7 +92,7 @@ import {MESSAGE_LINK_ENTITY_SELECTOR} from '@lib/richTextProcessor/filterDisable
 import wrapMessageActionTextNew from '@components/wrappers/messageActionTextNew';
 import isMentionUnread from '@appManagers/utils/messages/isMentionUnread';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
-import {getPeerColorIndexByPeer} from '@appManagers/utils/peers/getPeerColorById';
+import {getFakeUserIdForJustName, getPeerColorIndexById, getPeerColorIndexByPeer} from '@appManagers/utils/peers/getPeerColorById';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {AppManagers} from '@lib/managers';
 import idleController from '@helpers/idleController';
@@ -108,7 +110,8 @@ import paymentsWrapCurrencyAmount, {GRAM_CURRENCY_SYMBOL, formatNanoton, nanoton
 import {createPaymentPopup} from '@components/popups/payment';
 import isInDOM from '@helpers/dom/isInDOM';
 import getStickerEffectThumb from '@appManagers/utils/stickers/getStickerEffectThumb';
-import attachStickerViewerListeners from '@components/stickerViewer';
+import attachMediaPeekListeners, {getMediaPeekDocSource, getMessageMediaPeekSource} from '@components/mediaPeek';
+import {findRegisteredMediaPeekElement, getRegisteredMediaPeekSource} from '@components/mediaPeek/sources';
 import {makeMediaSize, MediaSize} from '@helpers/mediaSize';
 import wrapSticker from '@components/wrappers/sticker';
 import computeStickerSetPreviewGrid from '@helpers/stickerSetPreviewGrid';
@@ -117,15 +120,15 @@ import wrapDocument from '@components/wrappers/document';
 import wrapGroupedDocuments from '@components/wrappers/groupedDocuments';
 import wrapPhoto from '@components/wrappers/photo';
 import wrapVideo, {USE_VIDEO_OBSERVER} from '@components/wrappers/video';
-import isRTL, {endsWithRTL} from '@helpers/string/isRTL';
+import isRTL from '@helpers/string/isRTL';
 import NBSP from '@helpers/string/nbsp';
 import DotRenderer from '@components/dotRenderer';
 import toHHMMSS from '@helpers/string/toHHMMSS';
 import {BatchProcessor} from '@helpers/sortedList';
 import wrapUrl from '@lib/richTextProcessor/wrapUrl';
+import {isMaskedUrlTrusted} from '@lib/richTextProcessor/isWhitelistedUrl';
 import getMessageThreadId from '@appManagers/utils/messages/getMessageThreadId';
-import wrapMediaSpoiler, {onMediaSpoilerClick} from '@components/wrappers/mediaSpoiler';
-import {copyTextToClipboard} from '@helpers/clipboard';
+import wrapMediaSpoiler, {hasMediaSpoiler, onMediaSpoilerClick} from '@components/wrappers/mediaSpoiler';
 import liteMode from '@helpers/liteMode';
 import getSelectionElementFromTarget from '@components/chat/getSelectionElementFromTarget';
 import getMediaDurationFromMessage from '@appManagers/utils/messages/getMediaDurationFromMessage';
@@ -138,13 +141,14 @@ import SwipeHandler from '@components/swipeHandler';
 import getSelectedText from '@helpers/dom/getSelectedText';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import {render} from 'solid-js/web';
-import {createRoot, createEffect, createSignal, Signal, onCleanup, batch} from 'solid-js';
+import {createRoot, createEffect, createSignal, Signal, onCleanup, batch, on} from 'solid-js';
 import {StoryPreview, wrapStoryMedia} from '@components/stories/preview';
 import wrapReply from '@components/wrappers/reply';
 import {modifyAckedPromise} from '@helpers/modifyAckedResult';
 import callbackify from '@helpers/callbackify';
 import {avatarNew, findUpAvatar} from '@components/avatarNew';
 import Icon from '@components/icon';
+import SendingStatusIcon, {SendingStatusIconState, setSendingStatusIconState} from '@components/sendingStatusIcon';
 import wrapCallBubble from '@components/wrappers/callBubble';
 import {FullMid, makeFullMid, splitFullMid} from '@appManagers/utils/messages/fullMid';
 import {getCurrentMessageFullMid} from './bubbles/renderQueue';
@@ -180,7 +184,12 @@ import numberThousandSplitter, {numberThousandSplitterForStars} from '@helpers/n
 import wrapGeo from '@components/wrappers/geo';
 import safePlay from '@helpers/dom/safePlay';
 import flatten from '@helpers/array/flatten';
-import WebPageBox from '@components/wrappers/webPage';
+import WebPageBox, {WebPageFooterButton} from '@components/wrappers/webPage';
+import {makeContactPhoneFormatter} from '@components/wrappers/formatUserPhone';
+import parseVcard, {isVcardPhoneType} from '@helpers/parseVcard';
+import showContactDetailsPopup from '@components/popups/contactDetails';
+import {copyPhoneNumber} from '@helpers/copyContact';
+import showCreateContactPopup from '@components/popups/createContact';
 import wrapPeerColorPattern from '@components/wrappers/peerColorPattern';
 import showTooltip from '@components/tooltip';
 import wrapTextWithEntities from '@lib/richTextProcessor/wrapTextWithEntities';
@@ -189,6 +198,7 @@ import {usePeer} from '@stores/peers';
 import {setAppSettings} from '@stores/appSettings';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
 import findAndSplice from '@helpers/array/findAndSplice';
+import partition from '@helpers/array/partition';
 import generatePhotoForExtendedMediaPreview from '@appManagers/utils/photos/generatePhotoForExtendedMediaPreview';
 import icon from '@components/icon';
 import {MediaSearchContext} from '@components/appMediaPlaybackController';
@@ -249,9 +259,11 @@ import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import {linkToPollOption} from './bubbleParts/pollMessageContent/pollToOptionLink';
 import {getSimulatedEvent} from '@helpers/dom/dispatchEvent';
 import {richMessageToPage} from '@lib/richMessage';
-import {RichMessageBubble} from '@components/chat/bubbles/richMessage';
+import {RichMessageBubble, isRichMessageButtonTarget, isRichMessageTarget} from '@components/chat/bubbles/richMessage';
+import {isPagingSlideshowTarget} from '@components/slideshow';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import isAnchoredEphemeralMessage from '@appManagers/utils/messages/isAnchoredEphemeralMessage';
+import canReplyToEphemeralMessage from '@appManagers/utils/messages/canReplyToEphemeralMessage';
 import isEphemeralMessageId from '@appManagers/utils/messageId/isEphemeralMessageId';
 import {
   CommunityChangedServiceBubble
@@ -266,6 +278,8 @@ import {
   hasMessageTextSpoilers
 } from '@components/chat/bubbleParts/solidMessageShell';
 import useReducedMotion from '@stores/reducedMotion';
+import wheelDeltaToPixels from '@helpers/dom/wheelDeltaToPixels';
+import {TEXT_LINK_ATTRIBUTE} from '@helpers/dom/linkPress';
 
 // TODO: fix new message won't be rendered if an old one is rendering in the moment
 
@@ -416,7 +430,8 @@ export function cancelPendingHiddenLinksEvent(event: Event) {
   const guardedBubble = target.closest(
     `[${HIDDEN_LINKS_PENDING_ATTRIBUTE}], [${HIDDEN_LINKS_FALLBACK_ATTRIBUTE}]`
   );
-  const navigationTarget = target.closest(`${MESSAGE_LINK_ENTITY_SELECTOR}, .webpage`);
+  // a shared contact is a web-page box too, but no link: it stays usable where links are held back
+  const navigationTarget = target.closest(`${MESSAGE_LINK_ENTITY_SELECTOR}, .webpage:not(.is-contact)`);
   if(!guardedBubble || !navigationTarget || !guardedBubble.contains(navigationTarget)) {
     return false;
   }
@@ -493,7 +508,7 @@ const BUBBLE_TEXT_HIGHLIGHT_SKIP = '.time, .reactions, .reply, .code-header, .we
 type MessageFocus = {
   /** the search query / the quote about to be lit up in the text */
   textHighlight?: TextHighlightMatch,
-  /** an element of the bubble: the answer a poll option link points at */
+  /** an element of the bubble: the answer a poll option link points at, the item of an album */
   element?: HTMLElement
 };
 
@@ -576,6 +591,7 @@ type EmptyPlaceholderType =
   | 'saved'
   | 'noMessages'
   | 'noScheduledMessages'
+  | 'welcomeMessages'
   | 'greeting'
   | 'restricted'
   | 'premiumRequired'
@@ -654,6 +670,13 @@ function getBubbleFullMid(bubble: HTMLElement) {
   return makeFullMid(bubble.dataset.peerId.toPeerId(), +bubble.dataset.mid);
 }
 
+// * the message a media item of a bubble shows: an item of grouped messages names its own, an item of
+// * one message's album (paid media) is an index into the bubble's
+function getGroupedItemFullMid(bubble: HTMLElement, groupedItem: HTMLElement) {
+  const index = groupedItem ? +(groupedItem.dataset.index ?? -1) : -1;
+  return {fullMid: getBubbleFullMid(index !== -1 ? bubble : groupedItem || bubble), index};
+}
+
 const EMPTY_FULL_MID = makeFullMid(NULL_PEER_ID, 0);
 
 const SimulatedClickSymbol = Symbol('simulatedClick');
@@ -661,6 +684,24 @@ const SimulatedClickSymbol = Symbol('simulatedClick');
 function appendBubbleTime(bubble: HTMLElement, element: HTMLElement, callback: () => void) {
   (bubble.timeAppenders ??= []).unshift({element, callback});
   callback();
+}
+
+// * The time floats at the end of the text's last line, so it shares that line only when the line runs
+// * the way the UI does — else it takes a line of its own. A message is `dir="auto"`: every paragraph
+// * runs by its own first strong letter, so in RTL it is the last paragraph's that counts (an Arabic
+// * sentence ending with a full stop or an emoji still runs right to left).
+function isBubbleTimeBlock(text: string) {
+  return I18n.getIsRTL() ?
+    !isRTL(text.slice(text.lastIndexOf('\n') + 1)) :
+    isRTL(text, true);
+}
+
+// * the text each time was placed by: a switch of direction on the fly places it anew
+const bubbleTimeTexts: WeakMap<HTMLElement, string> = new WeakMap();
+
+function placeBubbleTime(timeSpan: HTMLElement, text: string) {
+  bubbleTimeTexts.set(timeSpan, text);
+  timeSpan.classList.toggle('is-block', isBubbleTimeBlock(text));
 }
 
 function shouldShowUnknownUserPlaceholder(peerSettings?: PeerSettings) {
@@ -738,6 +779,11 @@ export default class ChatBubbles {
   private solidMessageBodies = new Map<HTMLElement, Map<number, SolidMessageBodyEntry>>();
   private pendingStreamedMessageUpdates = new Map<FullMid, Message.message>();
   private streamedMessageFinals = new Map<FullMid, StreamedMessageFinalMarker>();
+  /**
+   * Android's `welcomeTemplateFirst`: new members read the chat's welcome messages from the
+   * oldest, so only that one says who sees them.
+   */
+  private welcomeFirstMid: number;
   private streamFollowInvalidatedUntil = 0;
   private testPeerNonContactState: TestPeerNonContactState;
   private testPeerNonContactRequest = 0;
@@ -745,6 +791,7 @@ export default class ChatBubbles {
   private messageLinkPolicyStates = new Set<MessageLinkPolicyState>();
   private hiddenLinksPendingBubbles = new Set<HTMLElement>();
   private pendingSolidMessageBodyLayouts = new Set<SolidMessageBodyEntry>();
+  private laidOutSolidMessageBodies = new WeakSet<SolidMessageBodyEntry>();
   private solidMessageBodyLayoutFrame: {win: Window, id: number};
   private spoilerOverlayPromises = new WeakMap<HTMLElement, Promise<void>>();
 
@@ -850,6 +897,7 @@ export default class ChatBubbles {
   private reflowWasWidth: number;
   private saveReflowScrollDebounced: DebounceReturnType<ChatBubbles['saveReflowScroll']>;
   private appWindowUnsubs: (() => void)[] = [];
+  private disposeDirectionEffect: () => void;
 
   private renderingMessages: Set<FullMid> = new Set();
   private setPeerCached: boolean;
@@ -939,6 +987,10 @@ export default class ChatBubbles {
 
     // --- scroll preservation across viewport reflows (window/PiP-window resize, PiP pop-in/out) ---
     this.saveReflowScrollDebounced = debounce(this.saveReflowScroll, 200, false, true);
+    this.disposeDirectionEffect = createRoot((dispose) => {
+      createEffect(on(I18n.isRTL, this.placeBubbleTimesAnew, {defer: true}));
+      return dispose;
+    });
     // PiP pop-in/out: snapshot the scroll BEFORE the window flips (DOM still at the old size, nothing
     // reflowed), then re-pin once the moved DOM has settled in the new window (rAF; two frames safe).
     this.appWindowUnsubs.push(onBeforeAppWindowChange(this.saveReflowScroll));
@@ -1021,7 +1073,7 @@ export default class ChatBubbles {
     }
 
     // will call when sent for update pos
-    this.listenerSetter.add(rootScope)('history_update', async({storageKey, sequential, tempId, message}) => {
+    this.listenerSetter.add(rootScope)('history_update', async({storageKey, tempId, message}) => {
       if(this.chat.messagesStorageKey !== storageKey || this.chat.type === ChatType.Scheduled) {
         return;
       }
@@ -1091,76 +1143,11 @@ export default class ChatBubbles {
         return;
       }
 
-      if(sequential) {
-        const group = item.group;
-        const newItem = this.bubbleGroups.createItem(bubble, message, item.reverse);
-        // newItem.mid = item.mid;
-        const _items = this.bubbleGroups.itemsArr.slice();
-        indexOfAndSplice(_items, item);
-        const foundItem = this.bubbleGroups.findGroupSiblingByItem(newItem, _items);
-        if(
-          group === foundItem?.group ||
-          (group === this.bubbleGroups.lastGroup && group.items.length === 1 && newItem.dateTimestamp === item.dateTimestamp) ||
-          (this.peerId === rootScope.myId && sequential && newItem.dateTimestamp === item.dateTimestamp)
-        ) {
-          log && log('item has correct position', item);
-          this.bubbleGroups.changeBubbleMessage(bubble, message);
-          return;
-        }
-      }
-
-      // return;
-
-      // await fastRafPromise();
-      // if(this.bubbles[mid] !== bubble) return;
-
-      // const groupIndex = this.bubbleGroups.groups.indexOf(group);
-      this.bubbleGroups.removeAndUnmountBubble(bubble);
-      // if(!group.items.length) { // group has collapsed, next message can have higher mid so have to reposition them too
-      //   log && log('group has collapsed', item);
-
-      //   const siblingGroups = this.bubbleGroups.groups.slice(0, groupIndex + 1);
-      //   for(let length = siblingGroups.length, i = length - 2; i >= 0; --i) {
-      //     const siblingGroup = siblingGroups[i];
-      //     const siblingItems = siblingGroup.items;
-      //     const nextGroup = siblingGroups[i + 1];
-      //     const nextItems = nextGroup.items;
-
-      //     let _break = false, moved = false;
-      //     for(let j = siblingItems.length - 1; j >= 0; --j) {
-      //       const siblingItem = siblingItems[j];
-      //       const foundItem = this.bubbleGroups.findGroupSiblingByItem(siblingItem, nextItems);
-      //       if(!foundItem) {
-      //         _break = true;
-      //         break;
-      //       }
-
-      //       log('will move item', siblingItem, nextGroup);
-      //       this.bubbleGroups.removeAndUnmountBubble(siblingItem.bubble);
-      //       this.bubbleGroups.addItemToGroup(siblingItem, nextGroup);
-      //       moved = true;
-      //     }
-
-      //     if(moved) {
-      //       nextGroup.mount();
-      //     }
-
-      //     if(_break) {
-      //       break;
-      //     }
-      //   }
-      // }
-
-      const {groups} = this.groupBubbles([{bubble, message, reverse: item.reverse}]);
-      this.bubbleGroups.mountUnmountGroups(groups);
-
-      if(this.scrollingToBubble) {
+      if(this.updateGroupedMessage(bubble, message, {preserveScroll: false}) && this.scrollingToBubble) {
         this.scrollToEnd();
       }
 
       log && log('end');
-
-      // this.bubbleGroups.findIncorrentPositions();
     });
 
     this.listenerSetter.add(rootScope)('dialog_flush', ({peerId}) => {
@@ -1211,9 +1198,9 @@ export default class ChatBubbles {
             // grouping snapshot. Rebuild from the server message now; changing only `mid/message`
             // would leave date/from/single/group membership from the temporary item.
             bubble.dataset.timestamp = '' + message.date;
-            this.repositionMessageBubblePreservingScroll(bubble, message);
+            this.updateGroupedMessage(bubble, message, {regroup: true});
           } else if(this.chat.type === ChatType.Scheduled) {
-            this.bubbleGroups.changeBubbleMessage(bubble, message);
+            this.updateGroupedMessage(bubble, message);
           }
         }
 
@@ -1539,7 +1526,7 @@ export default class ChatBubbles {
 
     if(!DO_NOT_UPDATE_MESSAGE_REACTIONS/*  && false */) {
       this.listenerSetter.add(rootScope)('messages_reactions', async(arr) => {
-        if(this.chat.type === ChatType.Scheduled) {
+        if(this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome) {
           return;
         }
 
@@ -1619,16 +1606,29 @@ export default class ChatBubbles {
     !DO_NOT_UPDATE_MESSAGE_REPLY && this.listenerSetter.add(rootScope)('messages_downloaded', this.updateMessageReply);
     !DO_NOT_UPDATE_MESSAGE_REPLY && this.listenerSetter.add(rootScope)('stories_downloaded', this.updateMessageReply);
 
-    attachStickerViewerListeners({
+    attachMediaPeekListeners({
       listenTo: this.scrollable.container,
       listenerSetter: this.listenerSetter,
-      findTarget: (e) => {
-        const target = e.target as HTMLElement;
-        const found = target.closest('.attachment.media-sticker-wrapper, .attachment.media-gif-wrapper, .poll-option-sticker.media-sticker-wrapper') || (findUpClassName(target, 'attachment') && target.closest('.custom-emoji'));
-        return found as HTMLElement;
+      findTarget: (target) => {
+        // * a press while selecting selects
+        if(this.chat.selection.isSelecting) return;
+        const found = target.closest<HTMLElement>('.attachment.media-sticker-wrapper, .attachment.media-gif-wrapper, .poll-option-sticker.media-sticker-wrapper') ||
+          (findUpClassName(target, 'attachment') && target.closest<HTMLElement>('.custom-emoji')) ||
+          this.findMediaPeekTarget(target);
+        // * not what a spoiler hides: a GIF can have one too
+        if(found && !hasMediaSpoiler(found)) return found;
+      },
+      getSource: (element) => {
+        if(isRichMessageTarget(element)) return getRegisteredMediaPeekSource(element);
+        return element.dataset.docId ? getMediaPeekDocSource(element) : this.getMediaPeekSource(element);
       }
     });
     attachClickEvent(this.scrollable.container, this.onBubblesClick, {listenerSetter: this.listenerSetter});
+    this.listenerSetter.add(this.scrollable.container)('keydown', (e: KeyboardEvent) => {
+      const target = (e.target as HTMLElement).closest<HTMLElement>('[role="button"]');
+      if(!target || !this.scrollable.container.contains(target)) return;
+      buttonKeyDown(e, target);
+    });
     // this.listenerSetter.add(this.bubblesContainer)('click', this.onBubblesClick/* , {capture: true, passive: false} */);
 
     this.listenerSetter.add(this.scrollable.container)('mousedown', (e) => {
@@ -1883,12 +1883,14 @@ export default class ChatBubbles {
           findUpClassName(e.target, 'attachment') ||
           findUpClassName(e.target, 'audio') ||
           findUpClassName(e.target, 'document') ||
-          findUpClassName(e.target, 'contact') ||
+          findUpClassName(e.target, 'is-contact') ||
           findUpClassName(e.target, 'time') ||
           findUpClassName(e.target, 'code-header-button') ||
           findUpClassName(e.target, 'reaction') ||
           findUpClassName(e.target, 'bubble-beside-button') ||
-          findUpClassName(e.target, 'poll-message-content')
+          findUpClassName(e.target, 'poll-message-content') ||
+          isPagingSlideshowTarget(e.target) || // * pages on every click
+          isRichMessageButtonTarget(e.target)
         ) {
           return;
         }
@@ -1910,7 +1912,7 @@ export default class ChatBubbles {
           if(
             message.pFlags.is_outgoing ||
             message.peerId !== this.peerId ||
-            (isEphemeralMessage(message) && message.pFlags.out)
+            !this.canReplyToBubble(bubble)
           ) {
             return;
           }
@@ -1933,7 +1935,8 @@ export default class ChatBubbles {
           if(!bubble ||
             bubble.classList.contains('service') ||
             bubble.classList.contains('is-sending') ||
-            !this.canReplyToBubble(bubble)) {
+            !this.canReplyToBubble(bubble) ||
+            isPagingSlideshowTarget(e.target)) { // * pages through its items instead
             return false;
           }
 
@@ -1941,7 +1944,8 @@ export default class ChatBubbles {
           return true;
         },
         onSwipe: (xDiff) => {
-          controller.move(xDiff);
+          // * a reply is pulled toward the line's start: leftward, rightward in RTL
+          controller.move(I18n.getIsRTL() ? -xDiff : xDiff);
         },
         onReset: () => {
           controller.reset();
@@ -2026,7 +2030,7 @@ export default class ChatBubbles {
       }
       icon.style.opacity = '' + Math.min(1, xDiff / replyAfter);
 
-      const x = -Math.max(0, Math.min(MAX, xDiff));
+      const x = -Math.max(0, Math.min(MAX, xDiff)) * (I18n.getIsRTL() ? -1 : 1);
       const transform = `translateX(${x}px)`;
       target.style.transform = transform;
       if(swipeAvatar) {
@@ -2132,16 +2136,21 @@ export default class ChatBubbles {
     }, IDLE_DELAY, false);
 
     // Let an inner element (code block, wide table) consume the swipe if it can still scroll that way.
-    // The reply swipe only ever engages with deltaX > 0 (rightward), so we only care whether an inner
-    // element can still scroll right (i.e. isn't already at its right edge).
-    const childCanScrollX = (from: HTMLElement) => {
+    // The reply swipe only ever engages with a scroll toward the line's end (rightward, leftward in
+    // RTL), so we only care whether an inner element can still scroll that way. `scrollLeft` counts
+    // from the element's own start: 0 to max left to right, 0 to -max right to left.
+    const childCanScrollX = (from: HTMLElement, towardsRight: boolean) => {
       let element = from;
       while(element && element !== container) {
         if(element.scrollWidth > element.clientWidth) {
-          const overflowX = window.getComputedStyle(element).overflowX;
-          if((overflowX === 'auto' || overflowX === 'scroll') &&
-            element.scrollLeft < element.scrollWidth - element.clientWidth - 1) {
-            return true;
+          const style = window.getComputedStyle(element);
+          const overflowX = style.overflowX;
+          if(overflowX === 'auto' || overflowX === 'scroll') {
+            const max = element.scrollWidth - element.clientWidth;
+            const fromLeft = style.direction === 'rtl' ? max + element.scrollLeft : element.scrollLeft;
+            if(towardsRight ? fromLeft < max - 1 : fromLeft > 1) {
+              return true;
+            }
           }
         }
 
@@ -2158,20 +2167,23 @@ export default class ChatBubbles {
         return;
       }
 
-      // normalize line/page delta modes (horizontal tilt-wheel mice) to pixels
-      const deltaX = e.deltaX * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? container.clientWidth : 1);
+      // normalize line/page delta modes (horizontal tilt-wheel mice) to pixels, counted toward the
+      // line's end (rightward, leftward in RTL): that drags the bubble toward the start, as a reply
+      const isRTL = I18n.getIsRTL();
+      const deltaX = wheelDeltaToPixels(e.deltaX, e.deltaMode, container.clientWidth) * (isRTL ? -1 : 1);
 
       if(axis === undefined) {
         // Only a horizontal-dominant swipe in the reply direction (deltaX > 0, i.e. dragging the
-        // bubble left) engages; the opposite direction is left untouched so the browser's
-        // back/forward swipe still works over the chat.
+        // bubble toward the line's start) engages; the opposite direction is left untouched so the
+        // browser's back/forward swipe still works over the chat.
         if(deltaX <= 0 ||
           Math.abs(deltaX) <= Math.abs(e.deltaY) ||
           this.chat.type === ChatType.Pinned ||
           this.chat.type === ChatType.Logs ||
           this.chat.selection.isSelecting ||
           !this.chat.input.canSendPlain() ||
-          childCanScrollX(e.target as HTMLElement)) {
+          childCanScrollX(e.target as HTMLElement, !isRTL) ||
+          isPagingSlideshowTarget(e.target)) { // * pages through its items instead
           axis = 'y'; // vertical / wrong-direction / not repliable — ignore for the rest of the gesture
           idle();
           return;
@@ -2239,7 +2251,10 @@ export default class ChatBubbles {
 
   private canReplyToBubble(bubble: HTMLElement) {
     const message = this.chat.getMessage(getBubbleFullMid(bubble));
-    return !!message && !(isEphemeralMessage(message) && message.pFlags.out);
+    // a welcome template is replied to by nobody (desktop's welcome section has no Reply)
+    return !!message &&
+      !(isEphemeralMessage(message) && !canReplyToEphemeralMessage(message)) &&
+      !(message as Message.message).pFlags.welcome_template;
   }
 
   public constructPeerHelpers() {
@@ -2282,7 +2297,7 @@ export default class ChatBubbles {
     });
 
     this.listenerSetter.add(rootScope)('history_multiappend', (message) => {
-      if(this.peerId !== message.peerId || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs || this.chat.type === ChatType.Pinned) return;
+      if(this.peerId !== message.peerId || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs || this.chat.type === ChatType.Pinned) return;
       const streamedFinal = this.streamedMessageFinals.get(makeFullMid(message));
       if(streamedFinal) {
         window.clearTimeout(streamedFinal.timeout);
@@ -2303,7 +2318,7 @@ export default class ChatBubbles {
     });
 
     this.listenerSetter.add(rootScope)('history_delete', ({peerId, msgs}) => {
-      if((peerId !== this.peerId && !GLOBAL_MIDS) || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs) {
+      if((peerId !== this.peerId && !GLOBAL_MIDS) || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs) {
         return;
       }
 
@@ -2349,7 +2364,7 @@ export default class ChatBubbles {
     });
 
     this.listenerSetter.add(rootScope)('dialogs_multiupdate', (dialogs) => {
-      if(!dialogs.has(this.peerId) || this.chat.monoforumThreadId || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Saved) {
+      if(!dialogs.has(this.peerId) || this.chat.monoforumThreadId || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome || this.chat.type === ChatType.Saved) {
         return;
       }
 
@@ -2510,7 +2525,7 @@ export default class ChatBubbles {
     });
 
     !DO_NOT_UPDATE_MESSAGE_VIEWS && this.listenerSetter.add(rootScope)('messages_views', (arr) => {
-      if(this.chat.type === ChatType.Scheduled) return;
+      if(this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome) return;
 
       fastRaf(() => {
         let scrollSaver: ScrollSaver;
@@ -2599,6 +2614,30 @@ export default class ChatBubbles {
       onUpdate();
     });
     // * scheduled part end
+
+    // * welcome messages (layer 229): their own list, changed by any of the chat's admins
+    this.listenerSetter.add(rootScope)('welcome_message_new', (message) => {
+      if(this.chat.type !== ChatType.Welcome || message.peerId !== this.peerId) return;
+      this.welcomeFirstMid ??= message.mid;
+      this.renderNewMessage(message);
+    });
+
+    this.listenerSetter.add(rootScope)('welcome_messages_delete', async({peerId, mids}) => {
+      if(this.chat.type !== ChatType.Welcome || peerId !== this.peerId) return;
+
+      // the next one is read first now: it takes the chip over, before its neighbour's removal
+      // starts regrouping the bubbles under a re-render
+      if(mids.includes(this.welcomeFirstMid)) {
+        const [firstMid] = await this.managers.appMessagesManager.getWelcomeMessagesMids(peerId);
+        if(this.peerId !== peerId || this.chat.type !== ChatType.Welcome) return;
+        this.welcomeFirstMid = firstMid;
+        const bubble = firstMid && this.getBubble(makeFullMid(peerId, firstMid));
+        const message = bubble && this.chat.getMessage(firstMid);
+        if(message) await this.safeRenderMessage({message, bubble});
+      }
+
+      this.deleteMessagesByIds(mids.map((mid) => makeFullMid(peerId, mid)));
+    });
   }
 
   private get peerId() {
@@ -2610,6 +2649,12 @@ export default class ChatBubbles {
   }
 
   private async onHistoryReload() {
+    // welcome templates are not the chat's messages: reloading those says nothing about them, and
+    // their ids would name other messages there
+    if(this.chat.type === ChatType.Welcome) {
+      return;
+    }
+
     const {peerId} = this;
     const wasLikeGroup = this.chat.isLikeGroup;
     this.chat.isLikeGroup = await this.chat._isLikeGroup(peerId);
@@ -3136,6 +3181,7 @@ export default class ChatBubbles {
     const content = findUpClassName(e.target, 'bubble-content');
     if(!(
       this.chat.type !== ChatType.Scheduled &&
+      this.chat.type !== ChatType.Welcome &&
       content &&
       !this.chat.selection.isSelecting &&
       !findUpClassName(e.target, 'service') &&
@@ -3170,8 +3216,8 @@ export default class ChatBubbles {
       return;
     }
 
-    hoverReaction = this.hoverReaction = document.createElement('div');
-    hoverReaction.classList.add('bubble-hover-reaction');
+    // A native button only with the keyboard layer: it brings the browser's button box and takes the focus on click.
+    hoverReaction = this.hoverReaction = Button('bubble-hover-reaction', {noRipple: true, ariaLabel: 'DoubleTapSetting', asDiv: !Modes.a11y});
     const middlewareHelper = hoverReaction.middlewareHelper = this.getMiddleware().create();
     const middleware = middlewareHelper.get(() => this.hoverReaction === hoverReaction);
 
@@ -3205,6 +3251,8 @@ export default class ChatBubbles {
       if(!middleware()) {
         return;
       }
+      hoverReaction.setAttribute('aria-label', availableReaction?.title || doc?.stickerEmojiRaw || I18n.format('DoubleTapSetting', true));
+      stickerWrapper.setAttribute('aria-hidden', 'true');
 
       wrapSticker({
         div: stickerWrapper,
@@ -3583,7 +3631,8 @@ export default class ChatBubbles {
         return;
       }
 
-      cancelEvent(e);
+      const element = findUpClassName(target, 'grouped-item') || bubble;
+      this.chat.selection.cancelElementClick(e, element);
       // console.log('bubble click', e);
 
       if(IS_TOUCH_SUPPORTED && this.chat.selection.selectedText) {
@@ -3592,25 +3641,7 @@ export default class ChatBubbles {
       }
 
       // this.chatSelection.toggleByBubble(bubble);
-      this.chat.selection.toggleByElement(findUpClassName(target, 'grouped-item') || bubble);
-      return;
-    }
-
-    const contactDiv: HTMLElement = findUpClassName(target, 'contact');
-    if(contactDiv) {
-      const peerId = contactDiv.dataset.peerId.toPeerId();
-      if(peerId) {
-        this.chat.appImManager.setInnerPeer({
-          ...additionalSetPeerProps,
-          peerId
-        });
-      } else {
-        const phone = contactDiv.querySelector<HTMLElement>('.contact-number');
-        copyTextToClipboard(phone.innerText.replace(/\s/g, ''));
-        toastNew({langPackKey: 'PhoneCopied'});
-        cancelEvent(e);
-      }
-
+      this.chat.selection.toggleByElement(element);
       return;
     }
 
@@ -3719,7 +3750,9 @@ export default class ChatBubbles {
       return;
     }
 
-    const stickerEmojiEl = findUpAttribute(target, 'data-sticker-emoji');
+    const stickerEmojiEl = isRichMessageButtonTarget(target) ?
+      undefined :
+      findUpAttribute(target, 'data-sticker-emoji');
     if(
       stickerEmojiEl &&
       stickerEmojiEl.parentElement.querySelectorAll('[data-sticker-emoji]').length === 1 &&
@@ -3805,6 +3838,12 @@ export default class ChatBubbles {
       findUpAttribute(target, 'data-saved-from') ||
       findUpAttribute(target, 'data-follow');
     if(nameDiv && nameDiv !== bubble) {
+      // * a name or a mention is a link to its peer: with Ctrl or Cmd held, the browser opens it in a
+      // * new tab (PeerTitle `link` lets that click through)
+      if(nameDiv.tagName === 'A' && (nameDiv as HTMLAnchorElement).href && ((e as MouseEvent).ctrlKey || (e as MouseEvent).metaKey)) {
+        return;
+      }
+
       target = nameDiv || target;
       const peerIdStr = target.dataset.peerId || target.getAttribute('peer') || target.dataset.key || target.dataset.follow/*  || (target as AvatarElement).peerId */;
       const savedFrom = target.dataset.savedFrom as FullMid;
@@ -4086,11 +4125,28 @@ export default class ChatBubbles {
     });
   }
 
+  // * a photo or video the media viewer would open
+  private findMediaPeekTarget(target: HTMLElement) {
+    if(this.chat.type === ChatType.Logs) return;
+    // * a rich message's media is its page's, and the page has said what it shows
+    return isRichMessageTarget(target) ?
+      findRegisteredMediaPeekElement(target) :
+      target.closest<HTMLElement>('.album-item, .attachment.media-container, .webpage-preview.media-container');
+  }
+
+  private getMediaPeekSource(element: HTMLElement) {
+    const bubble = findUpClassName(element, 'bubble');
+    if(!bubble || bubble.classList.contains('story')) return;
+    const {fullMid, index} = getGroupedItemFullMid(bubble, element.classList.contains('album-item') ? element : undefined);
+    return getMessageMediaPeekSource(fullMid && this.chat.getMessage(fullMid), index === -1 ? undefined : index);
+  }
+
   public checkTargetForMediaViewer(target: HTMLElement, e?: Event, mediaTimestamp?: number) {
     const bubble = findUpClassName(target, 'bubble');
     const documentDiv = findUpClassName(target, 'document-with-thumb');
 
-    if(this.chat.type === ChatType.Logs) return;
+    // a rich message's media is not the message's own: its page opens the viewer for it
+    if(this.chat.type === ChatType.Logs || isRichMessageTarget(target)) return;
 
     // Prevent recursive click event simulation
 
@@ -4136,8 +4192,7 @@ export default class ChatBubbles {
       }
 
       cancelEvent(e);
-      const groupedItemIndex = groupedItem ? +(groupedItem.dataset.index ?? -1) : -1;
-      const fullMessageId = getBubbleFullMid(groupedItemIndex !== -1 ? bubble : groupedItem || bubble);
+      const {fullMid: fullMessageId, index: groupedItemIndex} = getGroupedItemFullMid(bubble, groupedItem);
       let message = this.chat.getMessage(fullMessageId), isSponsored = false;
       if(!message) {
         if(splitFullMid(fullMessageId).mid < 0) {
@@ -4822,6 +4877,13 @@ export default class ChatBubbles {
 
     this.scrollable = new Scrollable(null, 'IM', /* 10300 */300);
     this.scrollable.container.classList.add('bubbles-scrollable');
+    // The history is one of the scrolls that has to be in the tab order — it is
+    // where the arrows scroll the conversation rather than reaching the composer
+    // (see `shouldPreserveKeyboardFocus`). A stop with no role and no name
+    // announces nothing when it is reached, so it carries both.
+    if(Modes.a11y) this.scrollable.container.tabIndex = 0;
+    this.scrollable.container.setAttribute('role', 'region');
+    this.scrollable.container.setAttribute('aria-label', I18n.format('AccDescr.MessageHistory', true));
     this.setLoaded('top', false, false);
     this.setLoaded('bottom', false, false);
 
@@ -5543,6 +5605,11 @@ export default class ChatBubbles {
 
   /** the text a highlight applies to — `element` is either the bubble or an album/document item inside it */
   private getBubbleTextContainer(element: HTMLElement) {
+    // * an album has one caption, the bubble's — a document of a group has its own
+    if(element.classList.contains('album-item')) {
+      element = findUpClassName(element, 'bubble');
+    }
+
     return element.classList.contains('bubble') ? element.querySelector<HTMLElement>('.message') : element;
   }
 
@@ -5583,23 +5650,65 @@ export default class ChatBubbles {
     return {offset: rect.top - element.getBoundingClientRect().top, height: rect.height};
   }
 
-  /** what the jump is about inside the message: the text about to be lit up, or the poll answer */
+  /**
+   * What a jump to `fullMid` lands on — lights up, plays: the one item of an album (or of a group
+   * of documents) it points at, as the other clients do, or every item when a link names the album
+   * as a whole — a message link without `?single`. `element` is the bubble, or the item
+   * `getMountedBubble` found.
+   */
+  private getJumpTargets(element: HTMLElement, fullMid: FullMid, wholeAlbum?: boolean): HTMLElement[] {
+    const bubble = findUpClassName(element, 'bubble');
+    const items = bubble ? this.getBubbleGroupedItems(bubble) : [];
+    if(items.length < 2) {
+      return [element];
+    }
+
+    if(wholeAlbum) {
+      // * a group of documents paints no flash of its own, only its items do
+      return bubble.classList.contains('is-multiple-documents') ? items : [bubble];
+    }
+
+    const {peerId, mid} = splitFullMid(fullMid);
+    const item = items.find((item) => +item.dataset.mid === mid && item.dataset.peerId === '' + peerId);
+    return [item || element];
+  }
+
+  /**
+   * what the jump is about inside the message: the text about to be lit up, the poll answer, or
+   * the item of an album (`targets`, see `getJumpTargets`) — unless the text is, which is the
+   * album's caption then
+   */
   private getMessageFocus(
     bubble: HTMLElement,
     fullMid: FullMid,
     highlight?: TextHighlightMatch,
-    pollOption?: string | Uint8Array
+    pollOption?: string | Uint8Array,
+    targets?: HTMLElement[]
   ): MessageFocus {
     const index = this.getBubblePollAnswerIndex(bubble, fullMid, pollOption);
-    const element = index === -1 ? undefined : bubble.querySelector<HTMLElement>(`[data-poll-option-idx="${index}"]`);
+    let element = index === -1 ? undefined : bubble.querySelector<HTMLElement>(`[data-poll-option-idx="${index}"]`);
+    if(!element && !highlight && targets?.length === 1 && targets[0].classList.contains('album-item')) {
+      element = targets[0];
+    }
+
     return highlight || element ? {textHighlight: highlight, element} : undefined;
   }
 
   private createDateBubble(timestamp: number, date: Date = new Date(timestamp * 1000)) {
-    return createDateBubble(timestamp, date, this.chat.type === ChatType.Scheduled);
+    return createDateBubble(
+      timestamp,
+      date,
+      this.chat.type === ChatType.Scheduled,
+      this.chat.type === ChatType.Welcome ? i18n('WelcomeMessages.PreviewAbout') : undefined
+    );
   }
 
   public getDateForDateContainer(timestamp: number) {
+    // welcome messages are not a timeline: one heading over all of them, as on Android
+    if(this.chat.type === ChatType.Welcome) {
+      return {date: new Date(1000), dateTimestamp: 1000};
+    }
+
     const date = new Date(timestamp * 1000);
     if(timestamp !== SEND_WHEN_ONLINE_TIMESTAMP) {
       date.setHours(0, 0, 0);
@@ -5674,6 +5783,7 @@ export default class ChatBubbles {
 
     this.listenerSetter.removeAll();
     this.appWindowUnsubs.forEach((unsub) => unsub());
+    this.disposeDirectionEffect();
     this.saveReflowScrollDebounced?.clearTimeout();
 
     this.lazyLoadQueue.clear();
@@ -5684,6 +5794,14 @@ export default class ChatBubbles {
     this.observer && delete this.observer;
     this.stickyIntersector && delete this.stickyIntersector;
   }
+
+  private placeBubbleTimesAnew = () => {
+    for(const fullMid in this.bubbles) {
+      const timeSpan = this.bubbles[fullMid].timeSpan;
+      const text = timeSpan && bubbleTimeTexts.get(timeSpan);
+      if(text !== undefined) placeBubbleTime(timeSpan, text);
+    }
+  };
 
   public updateStickyIntersectorRootMargin = () => {
     const top = this.chat.chatPaddingTop[0]();
@@ -5826,19 +5944,29 @@ export default class ChatBubbles {
     }
   }
 
-  private tryToForceStartParam(middleware: () => boolean) {
-    // start bot instantly if have messages
-    const startParam = this.chat.input.startParam;
-    if(startParam === undefined) {
+  // * settles the bot START button once the history has loaded, like iOS and Android: shown only
+  // * for a chat that turned out empty, and never a /start sent on the user's behalf, while a start
+  // * parameter from a link goes out at once when the chat already has messages. A link to the
+  // * chat that is already open (`startAtOnce`) starts it even when it is empty, as every official
+  // * client does — but not a blocked bot (tdesktop): START unblocks it on a tap
+  private settleBotStart(middleware: () => boolean, startAtOnce?: boolean) {
+    if(!this.chat.isBot) {
       return;
     }
 
+    const startParam = this.chat.input.startParam;
     this.chat.isStartButtonNeeded().then((isNeeded) => {
-      if(!middleware() || isNeeded || this.chat.input.startParam !== startParam) {
+      if(!middleware() || this.chat.input.startParam !== startParam) {
         return;
       }
 
-      this.chat.input.startBot();
+      if(startParam === undefined || startParam === BOT_START_PARAM) {
+        this.chat.input.setStartParam(isNeeded ? BOT_START_PARAM : undefined);
+      } else if(!isNeeded || (startAtOnce && !this.chat.isUserBlocked)) {
+        this.chat.input.startBot();
+      } else { // * the parameter waits for a tap on START, which an empty history only now asks for
+        this.chat.input.center(true);
+      }
     });
   }
 
@@ -5900,7 +6028,7 @@ export default class ChatBubbles {
   }
 
   public async setPeer(options: ChatSetPeerOptions & {samePeer: boolean, sameSearch: boolean, forceIsFirstLoad?: boolean}): Promise<{cached?: boolean, promise: Chat['setPeerPromise']}> {
-    const {samePeer, sameSearch, peerId, stack, monoforumThreadId, forceIsFirstLoad, pollOption, highlight} = options;
+    const {samePeer, sameSearch, peerId, stack, monoforumThreadId, forceIsFirstLoad, pollOption, highlight, wholeAlbum} = options;
     let {lastMsgId, lastMsgPeerId, startParam} = options;
     const tempId = ++this.setPeerTempId;
     this.historyPrefetch = undefined;
@@ -5971,7 +6099,7 @@ export default class ChatBubbles {
 
     const chatType = this.chat.type;
 
-    if(chatType === ChatType.Scheduled || this.chat.isRestricted) {
+    if(chatType === ChatType.Scheduled || chatType === ChatType.Welcome || this.chat.isRestricted) {
       lastMsgFullMid = EMPTY_FULL_MID;
     } else if(lastMsgId) {
       lastMsgFullMid = makeFullMid(lastMsgPeerId ?? peerId, lastMsgId);
@@ -6037,6 +6165,9 @@ export default class ChatBubbles {
       }
     }
 
+    // * a start parameter from a link to the bot chat that is already open (`reload` re-renders
+    // * the same chat for an in-chat search and leaves the input alone)
+    const startsBotFromLink = samePeer && sameSearch && !!startParam;
     if(startParam === undefined && (samePeer || this.chat.isBot) && await m(this.chat.isStartButtonNeeded())) {
       startParam = BOT_START_PARAM;
     }
@@ -6044,6 +6175,12 @@ export default class ChatBubbles {
     if(samePeer && sameSearch) {
       if(stack && lastMsgFullMid !== EMPTY_FULL_MID && stack.peerId === peerId) {
         this.followStack.push(makeFullMid(stack.peerId, stack.mid));
+      }
+
+      // * the input is not rebuilt for the same chat, so a start parameter has to reach it here —
+      // * also when there is no bubble to land on (an empty chat is rendered again below)
+      if(startParam !== undefined) {
+        this.chat.input.setStartParam(startParam);
       }
 
       const mounted = await m(this.getMountedBubble(lastMsgFullMid));
@@ -6064,10 +6201,11 @@ export default class ChatBubbles {
         } else if(isTarget) {
           // * the highlight waits for the scroll to settle (iOS does the same) — otherwise it
           // * plays while the message is still travelling
-          const focusOn = this.getMessageFocus(bubble, lastMsgFullMid, highlight, pollOption);
+          const targets = this.getJumpTargets(bubble, lastMsgFullMid, wholeAlbum);
+          const focusOn = this.getMessageFocus(bubble, lastMsgFullMid, highlight, pollOption, targets);
           this.scrollToBubble(bubble, 'center', undefined, undefined, focusOn).then(() => {
             if(!middleware()) return;
-            this.highlightBubble(bubble, highlight);
+            targets.forEach((target) => this.highlightBubble(target, highlight));
             this.highlightBubblePollAnswer(bubble, lastMsgFullMid, pollOption);
           });
           this.chat.dispatchEvent('setPeer', lastMsgId, false);
@@ -6079,8 +6217,7 @@ export default class ChatBubbles {
         }
 
         if(startParam !== undefined) {
-          this.chat.input.setStartParam(startParam);
-          this.tryToForceStartParam(middleware);
+          this.settleBotStart(middleware, startsBotFromLink);
         }
 
         if(options.mediaTimestamp) {
@@ -6120,7 +6257,7 @@ export default class ChatBubbles {
     }
 
     // add last message, bc in getHistory will load < max_id
-    const additionalMid = isJump || [ChatType.Search, ChatType.Scheduled].includes(chatType) || this.chat.isRestricted ? undefined : overrideAdditionMsgId ?? splitFullMid(topMessageFullMid).mid;
+    const additionalMid = isJump || [ChatType.Search, ChatType.Scheduled, ChatType.Welcome].includes(chatType) || this.chat.isRestricted ? undefined : overrideAdditionMsgId ?? splitFullMid(topMessageFullMid).mid;
     const additionalFullMid = additionalMid ? makeFullMid(peerId, additionalMid) : undefined;
 
     let maxBubbleFullMid = EMPTY_FULL_MID;
@@ -6212,7 +6349,8 @@ export default class ChatBubbles {
         this.processRanks = undefined;
         this.canShowRanks = false;
 
-        let canShowRanks = this.chat.isMegagroup, chatId = this.peerId.toChatId();
+        // A welcome message is signed by nobody's role (Android drops the admin tag there).
+        let canShowRanks = this.chat.isMegagroup && this.chat.type !== ChatType.Welcome, chatId = this.peerId.toChatId();
         if(this.chat.type === ChatType.Saved && !this.chat.threadId.isUser()) {
           const chat = apiManagerProxy.getChat(chatId = this.chat.threadId.toChatId());
           canShowRanks = chat?._ === 'channel';
@@ -6516,6 +6654,7 @@ export default class ChatBubbles {
           const lastBubble = this.getLastBubble();
           const position: ScrollLogicalPosition = followingUnread ? 'start' : (!isJump && !isTarget && lastBubble === bubble ? 'end' : 'center');
           const willHighlight = !followingUnread && isTarget && foundTarget;
+          const targets = willHighlight && this.getJumpTargets(bubble, lastMsgFullMid, wholeAlbum);
 
           if(position === 'end' && lastBubble === bubble && samePeer) {
             promise = this.scrollToEnd();
@@ -6525,7 +6664,7 @@ export default class ChatBubbles {
               position,
               !samePeer ? FocusDirection.Static : undefined,
               undefined,
-              willHighlight ? this.getMessageFocus(bubble, lastMsgFullMid, highlight, pollOption) : undefined
+              willHighlight ? this.getMessageFocus(bubble, lastMsgFullMid, highlight, pollOption, targets) : undefined
             );
           }
 
@@ -6533,7 +6672,7 @@ export default class ChatBubbles {
             // * after the scroll settles, see the same-peer branch above
             promise.then(() => {
               if(!middleware()) return;
-              this.highlightBubble(bubble, highlight);
+              targets.forEach((target) => this.highlightBubble(target, highlight));
               this.highlightBubblePollAnswer(bubble, lastMsgFullMid, pollOption);
             });
           }
@@ -6585,7 +6724,7 @@ export default class ChatBubbles {
           });
         }
 
-        this.tryToForceStartParam(middleware);
+        this.settleBotStart(middleware, startsBotFromLink);
 
         // if(cached) {
         // this.onRenderScrollSet();
@@ -6656,7 +6795,7 @@ export default class ChatBubbles {
         return;
       }
 
-      this.playMediaWithTimestamp(mounted.bubble, mediaTimestamp);
+      this.playMediaWithTimestamp(this.getJumpTargets(mounted.bubble, lastMsgFullMid)[0], mediaTimestamp);
     });
   }
 
@@ -7168,9 +7307,11 @@ export default class ChatBubbles {
       });
     }
 
-    items.forEach(({bubble, message, reverse}) => {
+    // an ephemeral message takes its place from the history around it, so that history goes in first
+    const [ephemeralItems, historyItems] = partition(items, ({message}) => isEphemeralMessage(message));
+    for(const {bubble, message, reverse} of historyItems.concat(ephemeralItems)) {
       this.bubbleGroups.prepareForGrouping(bubble, message, reverse);
-    });
+    }
 
     const groups = this.bubbleGroups.groupUngrouped();
 
@@ -7438,7 +7579,10 @@ export default class ChatBubbles {
       (window as any)[callback](targetAnchor, event);
     }
 
-    const webPageCallback = this.webPageClickCallbacks.get(webPageContainer);
+    // * a footer button has an action of its own (a shared contact's MESSAGE / ADD)
+    const footerButton = target?.closest<HTMLElement>('.webpage-footer-button');
+    const webPageCallback = (footerButton && this.webPageClickCallbacks.get(footerButton)) ||
+      this.webPageClickCallbacks.get(webPageContainer);
     webPageCallback?.(event);
     return true;
   }
@@ -7554,6 +7698,11 @@ export default class ChatBubbles {
 
       // const groupedId = (message as Message.message).grouped_id;
       newBubble = document.createElement('div');
+      if(isMessage(message)) {
+        // a click on a focusable bubble takes the focus, and restoring it scrolls the chat
+        if(Modes.a11y) newBubble.tabIndex = 0;
+        newBubble.setAttribute('role', 'article');
+      }
       newBubble.middlewareHelper = middlewareHelper;
       newBubble.dataset.mid = '' + (isMessage(message) ? message.mid : message.id);
       newBubble.dataset.peerId = '' + (isMessage(message) ? message.peerId : this.chat.peerId);
@@ -7630,7 +7779,13 @@ export default class ChatBubbles {
         originalPromise = processResult(originalPromise, bubble);
       }
 
-      const promise = originalPromise.then((r) => ((r && realMiddleware() ? {...r, updatePosition, canAnimateLadder} : undefined) as typeof result));
+      const promise = originalPromise.then((r) => {
+        if(!r || !realMiddleware()) return;
+        // Both renderers use the delegated media click path. Expose only the
+        // innermost preview, leaving embedded players and their own controls alone.
+        makeMediaPreviewsAccessible(bubble);
+        return {...r, updatePosition, canAnimateLadder} as typeof result;
+      });
 
       this.renderMessagesQueue(promise.then((result) => {
         if(!result) discardUncommittedBubble();
@@ -7666,26 +7821,26 @@ export default class ChatBubbles {
     return result;
   }
 
-  private setBubbleSendingStatus(bubble: HTMLElement, status?: 'sending' | 'error' | 'sent' | 'read', first?: boolean) {
+  private setBubbleSendingStatus(bubble: HTMLElement, status?: SendingStatusIconState, first?: boolean) {
     !first && bubble.classList.remove('is-sending', 'is-error', 'is-sent', 'is-read');
     status && bubble.classList.add('is-' + status);
     bubble.querySelectorAll('.time, .time-inner').forEach((element) => {
       // * the status is not necessarily the first child anymore (the replies counter can be
       // * prepended after it), so look up the previous status itself instead of assuming
       // * its position - otherwise the new icon replaces a foreign element and the old status stays
-      const previous = element.querySelector(':scope > .time-sending-status');
+      const previous = element.querySelector<HTMLElement>(':scope > .time-sending-status');
       if(!status) {
         previous?.remove();
         return;
       }
 
-      let icon: Icon;
-      if(status === 'error') icon = 'sendingerror_filled';
-      else if(status === 'sending') icon = 'sending';
-      else if(status === 'sent') icon = 'check';
-      else icon = 'checks';
+      // * the icon that is there grows into the new status (the clock into a check and so on); the copy
+      // * in .time only holds the place (visibility: hidden), the one in .time-inner is the one seen
+      if(previous && setSendingStatusIconState(previous, status, !first && element.classList.contains('time-inner'))) {
+        return;
+      }
 
-      const newIcon = Icon(icon, 'time-sending-status');
+      const newIcon = SendingStatusIcon(status, 'time-sending-status');
       if(previous) {
         previous.replaceWith(newIcon);
       } else {
@@ -7893,18 +8048,78 @@ export default class ChatBubbles {
     const item = this.bubbleGroups.getItemByBubble(bubble);
     if(item) {
       if(identityChanged || item.mid !== message.mid) {
-        this.bubbleGroups.changeBubbleMessage(bubble, message);
+        // runs in `flushBubbleModifications`, which keeps the view in place around it
+        this.updateGroupedMessage(bubble, message, {preserveScroll: false});
       } else {
         item.message = message;
       }
     }
   }
 
-  private repositionMessageBubble(bubble: HTMLElement, message: Message.message, mount = true) {
+  /**
+   * Gives a bubble's grouping item its message's new identity, regrouping the bubble when that identity no
+   * longer fits where it stands. When it is a send taking its server id, the sends made after it go first
+   * (`BubbleGroups.raiseLaterSends`). Returns whether the bubble was regrouped.
+   *
+   * @param preserveScroll keep the view in place: saved once, before the first bubble moves. Off where the
+   * caller already keeps it (`flushBubbleModifications`)
+   * @param regroup regroup the bubble even when the new identity would fit in place
+   */
+  private updateGroupedMessage(
+    bubble: HTMLElement,
+    message: MyMessage,
+    {preserveScroll = true, regroup = false}: {preserveScroll?: boolean, regroup?: boolean} = {}
+  ) {
+    const scroll: {preserve: boolean, saver?: ScrollSaver} = {preserve: preserveScroll};
+    const regrouped = this.applyGroupedMessage(bubble, message, regroup, scroll);
+    scroll.saver?.restore();
+    return regrouped;
+  }
+
+  private applyGroupedMessage(
+    bubble: HTMLElement,
+    message: MyMessage,
+    regroup: boolean,
+    scroll: {preserve: boolean, saver?: ScrollSaver}
+  ) {
+    const before = this.bubbleGroups.getItemByBubble(bubble)?.timelineKey;
+    // the later sends go first, so that this one has nothing to step past on its way
+    if(before?.pending && !message.pending) {
+      for(const item of this.bubbleGroups.raiseLaterSends(before, message.mid)) {
+        this.applyGroupedMessage(item.bubble, item.message as MyMessage, false, scroll);
+      }
+    }
+
+    if(!regroup && this.bubbleGroups.changeBubbleMessage(bubble, message)) {
+      return false;
+    }
+
+    // a replacement still being staged keeps the visible bubble's place until its batch commits it, and
+    // the commit regroups it with the identity it has by then
+    const transaction = this.bubblesToReplace.get(bubble);
+    if(transaction && message._ === 'message') {
+      transaction.regroupMessage = message;
+      return false;
+    }
+
+    if(scroll.preserve && !scroll.saver) {
+      scroll.saver = this.createScrollSaver(false);
+      scroll.saver.save();
+    }
+
+    this.repositionMessageBubble(bubble, message);
+    return true;
+  }
+
+  /**
+   * Regroups a bubble by its message's identity. The ephemeral messages filed right after it go along
+   * (`BubbleGroups.takeEphemeralFollowers`), on every path that changes an identity this way.
+   */
+  private repositionMessageBubble(bubble: HTMLElement, message: MyMessage, mount = true) {
     const item = this.bubbleGroups.getItemByBubble(bubble);
     if(!item) return [];
 
-    const {reverse} = item;
+    const {reverse, timelineKey: before} = item;
     const deferredGroups = mount ? undefined :
       new Set<Parameters<BubbleGroups['mountUnmountGroups']>[0][number]>();
     this.bubbleGroups.removeAndUnmountBubble(bubble, deferredGroups);
@@ -7915,10 +8130,20 @@ export default class ChatBubbles {
       }
     }
     if(mount) this.bubbleGroups.mountUnmountGroups(groups);
+
+    const after = this.bubbleGroups.getItemByBubble(bubble)?.timelineKey;
+    if(after && after.position !== before.position) {
+      for(const follower of this.bubbleGroups.takeEphemeralFollowers(before.position, after.position, message.date)) {
+        for(const group of this.repositionMessageBubble(follower.bubble, follower.message as MyMessage, mount)) {
+          if(!groups.includes(group)) groups.push(group);
+        }
+      }
+    }
+
     return groups;
   }
 
-  private repositionMessageBubblePreservingScroll(bubble: HTMLElement, message: Message.message) {
+  private repositionMessageBubblePreservingScroll(bubble: HTMLElement, message: MyMessage) {
     const scrollSaver = this.createScrollSaver(false);
     scrollSaver.save();
     this.repositionMessageBubble(bubble, message);
@@ -7948,10 +8173,7 @@ export default class ChatBubbles {
       previous.setAttribute(attribute.name, attribute.value);
     }
     previous.replaceChildren(...Array.from(next.childNodes));
-    previous.classList.toggle(
-      'is-block',
-      I18n.getIsRTL() ? !endsWithRTL(message.message || '') : isRTL(message.message || '', true)
-    );
+    placeBubbleTime(previous, message.message || '');
     if(status) this.setBubbleSendingStatus(bubble, status);
   }
 
@@ -7967,12 +8189,21 @@ export default class ChatBubbles {
       this.solidMessageBodyLayoutFrame = undefined;
       const entries = Array.from(this.pendingSolidMessageBodyLayouts);
       this.pendingSolidMessageBodyLayouts.clear();
+      let grew = false;
       entries.forEach((entry) => {
         if(!this.isSolidMessageBodyRegistered(entry.bubble, entry)) return;
         if(hasMessageTextSpoilers(entry.controller.getSnapshot().message)) entry.ensureSpoilers?.();
         entry.updateSpoilers?.();
+        grew ||= this.laidOutSolidMessageBodies.has(entry);
+        this.laidOutSolidMessageBodies.add(entry);
       });
 
+      // Following is for a body that GROWS at the bottom — a streamed draft, late resources. A
+      // body's first layout is its bubble arriving, and whoever rendered it owns the scroll:
+      // renderNewMessage animates to the end, and a jump from here lands first and leaves that
+      // animation nothing to do, so every message of a burst snapped instead of gliding. Nor
+      // does it cut into a smooth scroll that is already on its way.
+      if(!grew || getAnimationInstance(container)) return;
       if(!this.scrolledDown || Date.now() < this.streamFollowInvalidatedUntil) return;
       if(container.scrollTop + container.clientHeight > container.scrollHeight - 120) {
         container.scrollTop = container.scrollHeight;
@@ -8714,7 +8945,7 @@ export default class ChatBubbles {
             asUpgrade: gift.isIncoming &&
               !(action._ === 'messageActionStarGift' && action.pFlags.upgraded) &&
               (gift.isUpgradedBySender || action.pFlags.prepaid_upgrade),
-            asPrepaidUpgrade: action._ === 'messageActionStarGift' && action.pFlags.upgrade_separate,
+            asPrepaidUpgrade: action._ === 'messageActionStarGift' && action.pFlags.prepaid_upgrade,
             ownerId: gift.isIncoming ? undefined : message.peerId,
             wrapStickerOptions: {
               middleware,
@@ -8772,6 +9003,8 @@ export default class ChatBubbles {
 
           const avatarContainer = document.createElement('div');
           avatarContainer.classList.add('bubble-story-mention-avatar-container');
+          // The adjacent StoryMentionView button exposes this same action.
+          avatarContainer.setAttribute('aria-hidden', 'true');
 
           const avatar = avatarNew({
             middleware,
@@ -9154,6 +9387,7 @@ export default class ChatBubbles {
         makeSolidMessageBodySnapshot(currentMessage, 1),
         {
           middleware,
+          chat: this.chat,
           richTextOptions: getPolicy(),
           reducedMotion: useReducedMotion(),
           translation: canTranslate ? {
@@ -9194,6 +9428,8 @@ export default class ChatBubbles {
       context.messageMedia?._ !== 'messageMediaPoll' &&
       context.messageMedia?._ !== 'messageMediaToDo';
     if(canUseSolidMessageBody) {
+      // * the text runs by its own direction, as the legacy path's `setInnerHTML` makes it
+      setDirection(messageDiv);
       const element = document.createElement('div');
       solidMessageBodyEntry = mountSolidMessageBody(
         element,
@@ -9244,6 +9480,7 @@ export default class ChatBubbles {
           Component: RichMessageBubble,
           props: {
             message: message as Message.message,
+            chat: this.chat,
             richMessage,
             page: richMessagePage,
             richTextOptions,
@@ -9261,13 +9498,16 @@ export default class ChatBubbles {
     }
 
     const isOut = context.isOut = this.chat.isOutMessage(message);
-    const haveRTLChar = isRTL(context.messageMessage, true);
 
     // A call bubble prints the message's time itself, at the head of its status
     // line, and has no delivery state worth showing — tdesktop says the same
     // with `customInfoLayout() = true` (history_view_call.h:39). So it gets no
     // message-info block at all, rather than one parked in a corner.
-    const noMessageInfo = isSponsored || context.messageMedia?._ === 'messageMediaCall';
+    // A welcome template is sent whenever someone joins, so its own date means nothing (Android
+    // draws no time there either).
+    const noMessageInfo = isSponsored ||
+      context.messageMedia?._ === 'messageMediaCall' ||
+      this.chat.type === ChatType.Welcome;
 
     let timeSpan: HTMLElement, _clearfix: HTMLElement;
     if(!noMessageInfo) {
@@ -9287,9 +9527,7 @@ export default class ChatBubbles {
         messageDiv.append(timeSpan, _clearfix ??= clearfix());
       });
 
-      if(I18n.getIsRTL() ? !endsWithRTL(context.messageMessage) : haveRTLChar) {
-        timeSpan.classList.add('is-block');
-      }
+      placeBubbleTime(timeSpan, context.messageMessage || '');
 
       if(isBroadcast) {
         setUnreadObserver?.(timeSpan);
@@ -9307,6 +9545,9 @@ export default class ChatBubbles {
       if(!message.fwd_from?.saved_from_msg_id && this.chat.type !== ChatType.Pinned) {
         const forward = document.createElement('div');
         forward.classList.add('bubble-beside-button', 'with-hover', 'forward');
+        forward.setAttribute('role', 'button');
+        forward.setAttribute('aria-label', I18n.format('Forward', true));
+        if(Modes.a11y) forward.tabIndex = 0;
         forward.append(Icon('forward_filled'));
         bubbleContainer.append(forward);
         bubble.classList.add('with-beside-button');
@@ -9343,6 +9584,9 @@ export default class ChatBubbles {
       container.classList.add('summarize-container');
       const btn = document.createElement('div');
       btn.classList.add('bubble-beside-button', 'summarize');
+      btn.setAttribute('role', 'button');
+      btn.setAttribute('aria-label', I18n.format('Summary.Title', true));
+      if(Modes.a11y) btn.tabIndex = 0;
       if(hasBesideButton) btn.classList.add('bubble-beside-button--not-last');
       else container.classList.add('is-last-button');
       const size = 38;
@@ -9706,7 +9950,7 @@ export default class ChatBubbles {
               });
             }
           } else {
-            const isUnsafe = !context.messageMedia.pFlags.safe;
+            const isUnsafe = !context.messageMedia.pFlags.safe && !isMaskedUrlTrusted(wrapped.url);
             boxRefs.push((box) => {
               setBlankToAnchor(box);
 
@@ -10021,8 +10265,7 @@ export default class ChatBubbles {
                   wrapPeerColorPattern({
                     peerId: (message as Message.message).fwdFromId || message.fromId,
                     container: box,
-                    middleware,
-                    canvasClassName: 'webpage-background-canvas'
+                    middleware
                   });
                 }
               },
@@ -10290,7 +10533,7 @@ export default class ChatBubbles {
             }
 
             const lastContainer = messageDiv.lastElementChild.querySelector('.document-message') || messageDiv.lastElementChild.querySelector('.document, .audio');
-            if(lastContainer) {
+            if(lastContainer && timeSpan) {
               appendBubbleTime(
                 bubble,
                 lastContainer as HTMLElement,
@@ -10337,52 +10580,16 @@ export default class ChatBubbles {
         }
 
         case 'messageMediaContact': {
-          const contact = context.messageMedia;
-          const contactDiv = document.createElement('div');
-          contactDiv.classList.add('contact');
-          contactDiv.dataset.peerId = '' + contact.user_id;
-
           noAttachmentDivNeeded = true;
-
-          const contactDetails = document.createElement('div');
-          contactDetails.className = 'contact-details';
-          const contactNameDiv = document.createElement('div');
-          contactNameDiv.className = 'contact-name';
-          const fullName = [
-            contact.first_name,
-            contact.last_name
-          ].filter(Boolean).join(' ');
-          contactNameDiv.append(
-            fullName.trim() ? wrapEmojiText(fullName) : i18n('AttachContact')
-          );
-
-          const contactNumberDiv = document.createElement('div');
-          contactNumberDiv.className = 'contact-number';
-          let contactNumberText = 'Unknown phone number';
-          if(contact.phone_number) {
-            // group the number under the viewer's country when it carries no explicit
-            // country code, prefixing '+' only when a country code is actually present
-            const {formatted, code} = formatPhoneNumber(contact.phone_number, {defaultCountryCode: this.myCountryCode});
-            contactNumberText = (code ? '+' : '') + formatted;
-          }
-          contactNumberDiv.textContent = contactNumberText;
-
-          contactDiv.append(contactDetails);
-          contactDetails.append(contactNameDiv, contactNumberDiv);
-
-          const avatarElem = avatarNew({
-            middleware,
-            size: 54,
-            lazyLoadQueue: this.lazyLoadQueue,
-            peerId: contact.user_id.toPeerId(),
-            peerTitle: contact.user_id ? undefined : (fullName.trim() ? fullName : I18n.format('AttachContact', true)[0])
-          });
-
-          contactDiv.prepend(avatarElem.node);
-
           context.mediaRequiresMessageDiv = true;
-          bubble.classList.add('contact-message');
-          messageDiv.append(contactDiv);
+          bubble.classList.add('has-webpage', 'contact-message');
+          this.renderSharedContact({
+            contact: context.messageMedia,
+            isOut,
+            messageDiv,
+            timeSpan,
+            middleware
+          });
 
           break;
         }
@@ -10693,8 +10900,8 @@ export default class ChatBubbles {
             editDate: geoMessage.edit_date,
             onLiveExpire: (footer) => {
               bubble.classList.add('is-message-empty');
-              timeSpan.classList.remove('hide');
-              footer.replaceWith(timeSpan);
+              timeSpan?.classList.remove('hide');
+              timeSpan ? footer.replaceWith(timeSpan) : footer.remove();
               this.updateLocalOnEdit.delete(bubble);
             }
           });
@@ -10705,10 +10912,10 @@ export default class ChatBubbles {
           }
 
           if(result.isLive && !result.isLiveExpired) {
-            timeSpan.classList.add('hide');
+            timeSpan?.classList.add('hide');
           }
 
-          if(result.address) {
+          if(result.address && timeSpan) {
             result.address.append(timeSpan);
           }
 
@@ -10920,10 +11127,10 @@ export default class ChatBubbles {
       let hideButton: HTMLElement;
       if(canReport) {
         buttons.classList.add('bubble-sponsored-buttons');
-        hideButton = ButtonIcon('close bubble-sponsored-buttons-button', {noRipple: true});
+        hideButton = ButtonIcon('close bubble-sponsored-buttons-button', {noRipple: true, ariaLabel: 'HideAd'});
         const hr = document.createElement('div');
         hr.classList.add('bubble-sponsored-buttons-delimiter');
-        const menu = ButtonIcon('more bubble-sponsored-buttons-button', {noRipple: true});
+        const menu = ButtonIcon('more bubble-sponsored-buttons-button', {noRipple: true, ariaLabel: 'MultiAccount.More'});
         buttons.append(hideButton, hr, menu);
 
         attachClickEvent(menu, (e) => {
@@ -10931,6 +11138,9 @@ export default class ChatBubbles {
         });
       } else {
         hideButton = buttons;
+        hideButton.setAttribute('role', 'button');
+        hideButton.setAttribute('aria-label', I18n.format('HideAd', true));
+        if(Modes.a11y) hideButton.tabIndex = 0;
         hideButton.append(Icon('close'));
         buttons.classList.add('bubble-sponsored-hide');
       }
@@ -10987,6 +11197,8 @@ export default class ChatBubbles {
         titleVia = document.createElement('span');
         titleVia.innerText = '@' + (await this.managers.appPeersManager.getPeerUsername(message.viaBotId));
         titleVia.classList.add('peer-title');
+        // * starts a draft to the bot on click (onBubblesClick): no link, but pressed as one
+        titleVia.setAttribute(TEXT_LINK_ATTRIBUTE, '');
       }
 
       let isForward = !!(storyFromPeerId || fwdFromId || fwdFrom) && !showNameForVerificationCodes;
@@ -10997,6 +11209,8 @@ export default class ChatBubbles {
       if(isHidden && !fwdFromId) {
         title = document.createElement('span');
         title.classList.add('peer-title');
+        // * a hidden account: no link, a click tells it is hidden (onBubblesClick)
+        title.setAttribute(TEXT_LINK_ATTRIBUTE, '');
         setInnerHTML(title, wrapEmojiText(fwdFrom.from_name || fwdFromName));
         bubble.classList.add('hidden-profile');
       } else {
@@ -11055,7 +11269,8 @@ export default class ChatBubbles {
 
         nameDiv = document.createElement('div');
         const titlePeerId = storyFromPeerId || fwdFromId;
-        title.dataset.peerId = '' + titlePeerId;
+        // * a hidden account has none: NULL_PEER_ID, whose click tells it is hidden
+        title.dataset.peerId = '' + (titlePeerId || NULL_PEER_ID);
 
         if(
           (isRegularSaved || this.peerId === REPLIES_PEER_ID || isForwardFromChannel) &&
@@ -11115,6 +11330,8 @@ export default class ChatBubbles {
               title.classList.add('peer-title');
               title.style.color = 'var(--message-primary-color)';
               title.dataset.peerId = '' + NULL_PEER_ID;
+              // * a hidden account: no link, a click tells it is hidden (onBubblesClick)
+              title.setAttribute(TEXT_LINK_ATTRIBUTE, '');
               title.append(wrapEmojiText(fwdFromName));
             } else {
               const peerId = getPeerId(fwdFrom.saved_from_id);
@@ -11180,7 +11397,7 @@ export default class ChatBubbles {
           nameDiv.append(' ');
         }
 
-        const visitorTitle = new PeerTitle({peerId: guestChatViaFromId, onlyFirstName: true, wrapOptions}).element;
+        const visitorTitle = new PeerTitle({peerId: guestChatViaFromId, onlyFirstName: true, link: true, wrapOptions}).element;
         const span = document.createElement('span');
         span.classList.add('is-guest-chat-for');
         span.append(i18n('GuestChatFor'), ' ', visitorTitle);
@@ -11276,14 +11493,20 @@ export default class ChatBubbles {
     if(savedFrom && (this.chat.type === ChatType.Pinned || fwdFrom.saved_from_msg_id) && this.peerId !== REPLIES_PEER_ID) {
       const goto = document.createElement('div');
       goto.classList.add('bubble-beside-button', 'with-hover', 'goto-original');
+      goto.setAttribute('role', 'button');
+      goto.setAttribute('aria-label', I18n.format('Message.Context.Goto', true));
+      if(Modes.a11y) goto.tabIndex = 0;
       goto.append(Icon('arrow_next'));
       bubbleContainer.append(goto);
       bubble.dataset.savedFrom = savedFrom;
       bubble.classList.add('with-beside-button');
     }
 
-    if(isEphemeral) {
-      const badge = this.createEphemeralBadge(message, wrapOptions);
+    const isWelcomeFirst = this.chat.type === ChatType.Welcome && message.mid === this.welcomeFirstMid;
+    if(isEphemeral || isWelcomeFirst) {
+      // the chip over a sticker is styled by what the bubble is, and a template is no ephemeral yet
+      bubble.classList.toggle('is-welcome-first', isWelcomeFirst);
+      const badge = this.createEphemeralBadge(message as Message.message, wrapOptions);
       placeEphemeralBadge(
         bubbleContainer,
         nameDiv,
@@ -11587,6 +11810,157 @@ export default class ChatBubbles {
     }
   }
 
+  /**
+   * A shared contact, drawn as tdesktop draws it (history/view/media/history_view_contact.cpp):
+   * a web-page box in the contact's colour holding the avatar, the name and the phone, with what
+   * can be done about the contact as the box's footer buttons — MESSAGE and, for someone not yet
+   * in the contacts, ADD; VIEW CONTACT for someone who is not on Telegram but brought a vCard.
+   */
+  private renderSharedContact({
+    contact,
+    isOut,
+    messageDiv,
+    timeSpan,
+    middleware
+  }: {
+    contact: MessageMedia.messageMediaContact,
+    isOut: boolean,
+    messageDiv: HTMLElement,
+    timeSpan: HTMLElement,
+    middleware: Middleware
+  }) {
+    const {user_id: userId, phone_number: phone} = contact;
+    const peer = userId ? apiManagerProxy.getUser(userId) : undefined;
+    const user = peer?._ === 'user' ? peer : undefined;
+    const fullName = [contact.first_name, contact.last_name].filter(Boolean).join(' ').trim();
+    // * someone not on Telegram has no colour of their own, so it comes from their name
+    const colorPeerId = (userId || getFakeUserIdForJustName(fullName)).toPeerId();
+    const vcardItems = parseVcard(contact.vcard);
+    const formatContactPhone = makeContactPhoneFormatter([user?.phone, userId && phone], this.myCountryCode);
+    const ownPhone = user?.phone || phone;
+    const phoneText = ownPhone ? formatContactPhone(ownPhone) : undefined;
+
+    // * Under the name, as iOS lists them (ChatMessageContactBubbleContentNode): every phone of the
+    // * vCard, else the message's own, then the emails and the organization — five lines at most.
+    // * A card with no name goes by its organization
+    const organization = vcardItems.find((item) => item.type === 'organization')?.value;
+    const displayName = fullName || organization;
+    const vcardPhones = vcardItems.filter((item) => isVcardPhoneType(item.type)).map((item) => formatContactPhone(item.value));
+    const infoLines = [
+      ...(vcardPhones.length ? vcardPhones : phoneText ? [phoneText] : []),
+      ...vcardItems.filter((item) => item.type === 'email').map((item) => item.value),
+      ...(organization && organization !== displayName ? [organization] : [])
+    ].slice(0, 5);
+
+    const openChat = (e: MouseEvent) => {
+      this.chat.appImManager.setInnerPeer({
+        stack: this.chat.appImManager.getStackFromElement(e.target as HTMLElement),
+        peerId: userId.toPeerId()
+      });
+    };
+    const showDetails = () => showContactDetailsPopup(vcardItems, formatContactPhone);
+    const addContact = () => showCreateContactPopup({
+      firstName: contact.first_name,
+      lastName: contact.last_name,
+      phone
+    });
+    const copyPhone = () => copyPhoneNumber(phoneText);
+
+    // * The box itself shows the vCard when there is one, as tdesktop's does; otherwise it opens
+    // * the chat, or copies the phone of someone who is not on Telegram
+    const mainCallback = vcardItems.length ? showDetails : user ? openChat : phone ? copyPhone : undefined;
+    const mainLabel = I18n.format(
+      vcardItems.length ? 'AccDescr.ContactDetails' : user ? 'AccDescr.OpenContact' : 'AccDescr.CopyContactPhone',
+      true,
+      [displayName || phoneText || '']
+    );
+
+    const footerButton = (
+      langKey: LangPackKey,
+      callback: (e: MouseEvent) => void,
+      visible?: () => boolean
+    ): WebPageFooterButton => ({
+      content: i18n(langKey),
+      ref: (element) => this.webPageClickCallbacks.set(element, callback),
+      visible
+    });
+
+    let footer: Parameters<typeof WebPageBox>[0]['footer'];
+    if(user) {
+      const buttons = [footerButton('SharedContactMessage', openChat)];
+      if(!user.pFlags.self) {
+        // * ADD goes away once they are in the contacts, and comes back if they leave them
+        const [isContact, setIsContact] = createSignal(!!user.pFlags.contact);
+        const onContactsUpdate = (updatedUserId: UserId) => {
+          if(updatedUserId !== userId) return;
+          this.managers.appUsersManager.isContact(userId).then(setIsContact);
+        };
+        rootScope.addEventListener('contacts_update', onContactsUpdate);
+        middleware.onDestroy(() => rootScope.removeEventListener('contacts_update', onContactsUpdate));
+
+        buttons.push(footerButton('SharedContactAdd', addContact, () => !isContact()));
+      }
+
+      footer = {buttons};
+    } else if(vcardItems.length) {
+      // * VIEW CONTACT does what the box does, so it is the box's caption, as INSTANT VIEW is
+      footer = {content: i18n('ViewContact')};
+    }
+
+    const avatar = avatarNew({
+      middleware,
+      size: 42,
+      lazyLoadQueue: this.lazyLoadQueue,
+      peerId: user ? colorPeerId : undefined,
+      peerTitle: user ? undefined : displayName || I18n.format('AttachContact', true),
+      peerTitleColorId: colorPeerId
+    });
+
+    createRoot((dispose) => {
+      middleware.onDestroy(dispose);
+      WebPageBox({
+        name: {content: displayName ? wrapEmojiText(displayName) : i18n('AttachContact')},
+        text: infoLines.join('\n'),
+        thumb: avatar.node,
+        footer,
+        clickable: !!mainCallback,
+        class: 'is-contact',
+        ref: (box) => {
+          if(timeSpan) timeSpan.before(box);
+          else messageDiv.append(box);
+          // * with no text, the box always heads the message: the margin a link preview gets above its text
+          messageDiv.classList.add('mt-bigger');
+
+          if(mainCallback) {
+            this.webPageClickCallbacks.set(box, mainCallback);
+            // * the row of avatar and text is the control for the box's own action: the footer
+            // * buttons sit beside it, not inside it
+            const main = box.querySelector<HTMLElement>('.webpage-with-thumb');
+            main.setAttribute('role', 'button');
+            main.setAttribute('aria-label', mainLabel);
+            if(Modes.a11y) main.tabIndex = 0;
+          }
+
+          // * in the contact's colour, an outgoing one in the bubble's own with the contact's stripes
+          setPeerColorToElement({
+            peerId: colorPeerId,
+            element: box,
+            colorAsOut: isOut,
+            color: user ? undefined : {_: 'peerColor', color: getPeerColorIndexById(colorPeerId)}
+          });
+
+          if(user) {
+            wrapPeerColorPattern({
+              peerId: colorPeerId,
+              container: box,
+              middleware
+            });
+          }
+        }
+      });
+    });
+  }
+
   private wrapSomeSolid(func: () => JSX.Element, container: HTMLElement, middleware: Middleware) {
     const dispose = render(func, container);
     middleware.onClean(dispose);
@@ -11677,9 +12051,11 @@ export default class ChatBubbles {
     }
 
     return {
+      // * a name in a message opens its peer on click (onBubblesClick)
       element: new PeerTitle({
         peerId,
         withPremiumIcon: !isForward,
+        link: true,
         wrapOptions: {
           ...wrapOptions,
           textColor: textColorProperty
@@ -11690,7 +12066,7 @@ export default class ChatBubbles {
   }
 
   private createEphemeralBadge(
-    message: MyEphemeralMessage,
+    message: MyEphemeralMessage | Message.message,
     wrapOptions: WrapSomethingOptions
   ) {
     const container = document.createElement('div');
@@ -11702,7 +12078,8 @@ export default class ChatBubbles {
     badge.title = I18n.format('Ephemeral.About', true);
     badge.append(Icon('eyecross', 'ephemeral-badge-icon'));
 
-    if(message.pFlags.out) {
+    // a welcome message is shown to whoever receives it, so it reads the way they will see it
+    if(message.pFlags.out && !message.pFlags.welcome_template) {
       const receiverPeerId = message.ephemeral_receiver_id.toPeerId(false);
       const receiver = apiManagerProxy.getPeer(receiverPeerId);
       const receiverTitle = new PeerTitle({
@@ -12185,6 +12562,24 @@ export default class ChatBubbles {
         limit,
         backLimit
       });
+    } else if(this.chat.type === ChatType.Welcome) {
+      return this.managers.acknowledged.appMessagesManager.getWelcomeMessages(this.peerId).then((ackedResult) => {
+        return {
+          cached: ackedResult.cached,
+          result: Promise.resolve(ackedResult.result).then((mids) => {
+            this.welcomeFirstMid = mids[0];
+            return {
+              history: mids.slice().reverse(),
+              count: mids.length,
+              isEnd: {
+                both: true,
+                bottom: true,
+                top: true
+              }
+            };
+          })
+        };
+      });
     } else if(this.chat.type === ChatType.Scheduled) {
       return this.managers.acknowledged.appMessagesManager.getScheduledMessages(this.peerId).then((ackedResult) => {
         return {
@@ -12372,6 +12767,7 @@ export default class ChatBubbles {
     else if(type === 'saved') title = i18n('ChatYourSelfTitle');
     else if(type === 'noMessages' || type === 'greeting') title = i18n('NoMessages');
     else if(type === 'noScheduledMessages') title = i18n('NoScheduledMessages');
+    else if(type === 'welcomeMessages') title = i18n('WelcomeMessages.EmptyTitle');
     else if(type === 'restricted') {
       title = document.createElement('span');
       const reason = getRestrictionReason(await this.managers.appPeersManager.getPeerRestrictions(this.peerId))
@@ -12393,7 +12789,9 @@ export default class ChatBubbles {
     }
 
     let listElements: HTMLElement[];
-    if(type === 'group') {
+    if(type === 'welcomeMessages') {
+      elements.push(i18n('WelcomeMessages.EmptyAbout'));
+    } else if(type === 'group') {
       elements.push(i18n('GroupEmptyTitle2'));
       listElements = [
         i18n('GroupDescription1'),
@@ -12726,6 +13124,9 @@ export default class ChatBubbles {
         appendTo = this.chatInner;
       } else if(this.chat.isMonoforum && !this.chat.canManageDirectMessages) {
         renderPromise = this.renderEmptyPlaceholder('directChannelMessages', bubble, message, elements);
+      } else if(this.chat.type === ChatType.Welcome) {
+        // before the group's own intro: the section is about its welcome messages, not the group
+        renderPromise = this.renderEmptyPlaceholder('welcomeMessages', bubble, message, elements);
       } else if(this.chat.isAnyGroup && (this.chat.peer as MTChat.chat).pFlags.creator) {
         renderPromise = this.renderEmptyPlaceholder('group', bubble, message, elements);
       } else if(this.chat.type === ChatType.Scheduled) {
@@ -12774,8 +13175,9 @@ export default class ChatBubbles {
         }
       }
 
+      // * the ladder's zoom runs with full animations only, and is waited for
       if(animate === undefined && !noTransition) {
-        animate = true;
+        animate = liteMode.isAvailable('motion');
       }
 
       if(isWaitingForAnimation || animate) {
@@ -13231,7 +13633,7 @@ export default class ChatBubbles {
           Object.keys(this.bubbles).length &&
           !this.getRenderedLength()
         ) ||
-        (this.chat.type === ChatType.Scheduled && !this.getRenderedLength()) ||
+        ((this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome) && !this.getRenderedLength()) ||
         !this.chat.getHistoryStorage().count
       )
     ) {
@@ -13484,7 +13886,7 @@ export default class ChatBubbles {
       if(failedResult) throw failedResult.reason;
     });
 
-    if(isFirstMessageRender && liteMode.isAvailable('animations')/*  && false */) {
+    if(isFirstMessageRender && liteMode.isAvailable('motion')/*  && false */) {
       let times = isAdditionRender ? 2 : 1;
       this.messagesQueueOnRenderAdditional = () => {
         this.log('messagesQueueOnRenderAdditional');
@@ -13899,8 +14301,10 @@ export default class ChatBubbles {
           if(this.getBubble(fullMid) === result.bubble) {
             // `changeBubbleByBubble` moves the existing item to the replacement before the batch
             // mounts it, but deliberately keeps its old message identity for rollback. Commit the
-            // final identity now so grouping/history observe the final mid during that same batch.
-            this.bubbleGroups.changeBubbleMessage(result.bubble, message);
+            // final identity now so grouping/history observe the final mid during that same batch —
+            // in place when it fits there; when it does not, the batch's regroup gives it the
+            // final identity and place at once.
+            this.updateGroupedMessage(result.bubble, message);
             const transaction = this.bubblesToReplace.get(result.bubble);
             if(transaction) transaction.regroupMessage = message;
             if(this.bubbles[fullTempMid] === bubble) delete this.bubbles[fullTempMid];
@@ -14036,8 +14440,8 @@ export default class ChatBubbles {
       isOut,
       makePeerTitle: promises ?
         (peerId) => {
-          const peerTitle = new PeerTitle;
-          promises.push(peerTitle.update({peerId}));
+          const peerTitle = new PeerTitle({peerId, link: true});
+          promises.push(peerTitle.ready);
           return peerTitle.element;
         } :
         () => document.createElement('span'),

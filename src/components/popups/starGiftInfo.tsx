@@ -2,7 +2,7 @@ import {createMemo, createSignal, Index, JSX, Match, onMount, Show, Switch, untr
 import PopupElement, {createPopup, PopupContext} from './indexTsx';
 import {Peer, PaymentsUniqueStarGiftValueInfo, StarGift, StarGiftAttribute, StarGiftAttributeRarity} from '@layer';
 import {MyDocument} from '@appManagers/appDocsManager';
-import {i18n, LangPackKey} from '@lib/langPack';
+import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import {StarsStar} from '@components/popups/stars';
 import {PeerTitleTsx} from '@components/peerTitleTsx';
 import Button from '@components/buttonTsx';
@@ -24,6 +24,8 @@ import {ButtonMenuToggleTsx} from '@components/buttonMenuToggleTsx';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {showSharingPicker2Popup} from '@components/popups/pickUser';
 import {I18nTsx} from '@helpers/solid/i18n';
+import buttonKeyDown from '@helpers/solid/buttonKeyDown';
+import Modes from '@config/modes';
 import tsNow from '@helpers/tsNow';
 import {useAppState} from '@stores/appState';
 import transferStarGift from '@components/popups/transferStarGift';
@@ -77,12 +79,14 @@ function AttributeTableButton(props: {rarity: StarGiftAttributeRarity}) {
     );
   }
 
+  // * the server rounds a rarity below 0.1% down to zero
+  const percent = props.rarity.permille > 0 ? `${props.rarity.permille / 10}%` : '< 0.1%';
   return (
     <TableButtonWithTooltip
-      tooltipTextElement={i18n('StarGiftAttributeTooltip', [`${props.rarity.permille / 10}%`])}
+      tooltipTextElement={i18n('StarGiftAttributeTooltip', [percent])}
       tooltipClass="popup-star-gift-info-tooltip"
     >
-      {props.rarity.permille / 10}%
+      <span dir="ltr">{percent}</span>
     </TableButtonWithTooltip>
   );
 }
@@ -91,10 +95,17 @@ export function AttributeValue(props: {name: string, rarity: StarGiftAttributeRa
   return (
     <div class="popup-star-gift-info-attribute-value">
       {props.onClick ? (
-        <span class="popup-star-gift-info-attribute-clickable" onClick={props.onClick}>
+        <span
+          class="popup-star-gift-info-attribute-clickable"
+          role="button"
+          tabindex={Modes.a11y ? 0 : undefined}
+          onClick={props.onClick}
+          onKeyDown={buttonKeyDown}
+          dir="auto"
+        >
           {props.name}
         </span>
-      ) : props.name}
+      ) : <span dir="auto">{props.name}</span>}
       <AttributeTableButton rarity={props.rarity} />
     </div>
   )
@@ -280,8 +291,11 @@ function UpgradeAnimation(props: {
 
     const containerWidth = modelsContainer.parentElement!.offsetWidth;
     const totalModelsWidth = MODELS_COUNT * MODEL_WIDTH + (MODELS_COUNT - 1) * MODEL_GAP;
-    const startOffset = (containerWidth - MODEL_WIDTH) / 2;
-    const endOffset = -(totalModelsWidth - containerWidth + startOffset);
+    // * the strip starts at the inline start and rolls toward it: rightward in a right-to-left layout
+    const reflect = I18n.getIsRTL() ? -1 : 1;
+    const startGap = (containerWidth - MODEL_WIDTH) / 2;
+    const startOffset = startGap * reflect;
+    const endOffset = -(totalModelsWidth - containerWidth + startGap) * reflect;
     const containerCenter = containerWidth / 2;
     const modelDivs = Array.from(modelsContainer.children) as HTMLDivElement[];
 
@@ -335,9 +349,10 @@ function UpgradeAnimation(props: {
       props.confetti.create({mode: 'poppers'});
     }, MODELS_DURATION - 750);
 
+    // * the colours follow the models: the gradient runs toward the inline end (see its style)
     setTimeout(() => backdropEl.animate([
-      {backgroundPosition: '0% 0%'},
-      {backgroundPosition: '100% 0%'}
+      {backgroundPosition: `${reflect > 0 ? 0 : 100}% 0%`},
+      {backgroundPosition: `${reflect > 0 ? 100 : 0}% 0%`}
     ], {
       duration: BACKDROPS_DURATION,
       easing: 'linear',
@@ -355,7 +370,7 @@ function UpgradeAnimation(props: {
         ref={backdropEl}
         class="popup-star-gift-info-upgrade-backdrops"
         style={{
-          'background': `linear-gradient(to right, ${gradientStopsStr})`,
+          'background': `linear-gradient(to ${I18n.getIsRTL() ? 'left' : 'right'}, ${gradientStopsStr})`,
           'background-size': `${totalSections * 100}% 100%`
         }}
       />
@@ -771,7 +786,7 @@ export default function showStarGiftInfoPopup(options: {
           rows.push([
             'StarGiftValue',
             <>
-              ~{paymentsWrapCurrencyAmount(props.value.value, props.value.currency)}
+              <span dir="ltr">~{paymentsWrapCurrencyAmount(props.value.value, props.value.currency)}</span>
               <TableButton
                 text="StarGiftValueLearnMore"
                 onClick={() => {
@@ -914,6 +929,7 @@ export default function showStarGiftInfoPopup(options: {
             {saved?.drop_original_details_stars && (
               <ButtonIconTsx
                 icon="delete"
+                aria-label={I18n.format('Delete', true)}
                 onClick={async() => {
                   const popup = await createPaymentPopup({
                     inputInvoice: {
@@ -1064,11 +1080,13 @@ export default function showStarGiftInfoPopup(options: {
           <ButtonIconTsx
             class="popup-star-gift-info-close"
             icon="close"
+            aria-label={I18n.format('Close', true)}
             onClick={() => context.hide()}
           />
           <ButtonMenuToggleTsx
             class="popup-star-gift-info-menu-toggle"
             icon="more"
+            buttonOptions={{ariaLabel: 'MultiAccount.More'}}
             direction="bottom-left"
             buttons={[
               {

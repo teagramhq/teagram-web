@@ -15,7 +15,6 @@ import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
 import classNames from '@helpers/string/classNames';
-import InputFieldMessage from '@components/inputFieldMessage';
 import PopupElement from '@components/popups/indexTsx';
 import InputFieldAnimated from '@components/inputFieldAnimated';
 import ChatInput from '@components/chat/input';
@@ -117,11 +116,11 @@ export default async function showForwardPopup(
   }
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await rootScope.managers.apiManager.getConfig();
+  const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();
   let sendMenu: SendMenu | undefined;
-  let sendMenuElement: HTMLElement | undefined;
   let silent = false;
   let scheduleDate: number | undefined;
   let scheduleRepeatPeriod: number | undefined;
@@ -243,11 +242,7 @@ export default async function showForwardPopup(
 
   const setupSendMenu = (btn: HTMLElement) => {
     if(!btn) return;
-    sendMenuElement?.remove();
-    sendMenuElement = undefined;
     sendMenuMiddleware.clean();
-
-    if(!popupContainerEl) return;
 
     sendMenu = new SendMenu({
       onSilentClick: () => {
@@ -290,10 +285,6 @@ export default async function showForwardPopup(
       onOpen: () => {
         const peerIds = (handle?.selector?.getSelected() ?? []).filter((k) => k.isPeerId());
         return peerIds.length > 0;
-      },
-      onRef: (element) => {
-        sendMenuElement = element;
-        popupContainerEl.appendChild(element);
       }
     });
 
@@ -357,10 +348,9 @@ export default async function showForwardPopup(
     };
   }
 
-  let btnRef: HTMLElement, inputField: InputFieldAnimated, popupContainerEl: HTMLElement;
+  let btnRef: HTMLElement, inputField: InputFieldAnimated;
   handle = showPickUserPopup({
     peerType: ['dialogs', 'contacts'],
-    containerProps: {ref: (el) => popupContainerEl = el},
     onSelect,
     onChange: () => {
       const selected = handle.selector.getSelected() ?? [];
@@ -427,7 +417,6 @@ export default async function showForwardPopup(
     },
     onClose: () => {
       listenerSetter.removeAll();
-      sendMenuElement?.remove();
       sendMenuMiddleware.destroy();
       starsStateDispose?.();
       handle.selector && (handle.selector.onStarsAmountUpdate = undefined);
