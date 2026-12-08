@@ -25,6 +25,7 @@ import {onBackgroundsFetch} from '@lib/serviceWorker/backgrounds';
 import {watchMtprotoOnDev} from '@lib/serviceWorker/watchMtprotoOnDev';
 import {watchCacheStoragesLifetime} from './clearOldCache';
 import {getActiveServerId} from '@config/serverContext';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
 import {isTelegramBotApiUrl} from '@config/telegramBotApi';
 import {IDB} from '@lib/files/idb';
 
@@ -34,7 +35,6 @@ import {IDB} from '@lib/files/idb';
 
 export const log = logger('SW', LogTypes.Error | LogTypes.Debug | LogTypes.Log | LogTypes.Warn, true);
 const ctx = self as any as ServiceWorkerGlobalScope;
-const connectedServerIds = new Map<string, string>();
 const pendingServerIds = new Map<string, string>();
 let connectServerClient = (_source: WindowClient, _from: string) => {};
 
@@ -167,7 +167,9 @@ serviceMessagePort.addMultipleEventsListeners({
   toggleStreamInUse,
 
   tabAccount: (accountNumber, source) => {
-    setClientAccount((source as any as WindowClient).id, accountNumber);
+    const client = source as any as WindowClient;
+    if(connectedServerIds.get(client.id) !== getActiveServerId()) return;
+    setClientAccount(client.id, accountNumber);
   },
 
   toggleCacheStorage: (enabled) => {

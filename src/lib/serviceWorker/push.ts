@@ -16,6 +16,8 @@ import {log, serviceMessagePort} from '@lib/serviceWorker/index.service';
 import {ServicePushPingTaskPayload} from '@lib/serviceWorker/serviceMessagePort';
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
 import getClientAccount from '@lib/serviceWorker/clientAccounts';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {getActiveServerId} from '@config/serverContext';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import pause from '@helpers/schedulers/pause';
@@ -322,6 +324,11 @@ function onNotificationClick(event: NotificationEvent) {
     for(let i = 0; i < clientList.length; ++i) {
       const client = clientList[i];
       if(!('focus' in client)) {
+        continue;
+      }
+
+      // * a window that has not proven it belongs to this server is not routed to
+      if(connectedServerIds.get(client.id) !== getActiveServerId()) {
         continue;
       }
 
