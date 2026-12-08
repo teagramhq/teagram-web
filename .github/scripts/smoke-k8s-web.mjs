@@ -2,25 +2,38 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fetchDeploymentResponse, verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 
-const turnstileMarker = 'id="turnstile-scrollable"';
-const appShellMarker = 'id="page-chats"';
+// Matches GitHub Pages: /turnstile serves turnstile.html, any other missing path answers 404 with the app shell.
+// Each route is compared with a route served the same way, so the service proxy's HTML rewriting cancels out.
+async function fetchRoute(base, path) {
+  const url = new URL(path || './', base);
+  const response = await fetchDeploymentResponse(url, {cache: 'no-store', redirect: 'error'});
+  return {status: response.status, headers: response.headers, body: await response.text()};
+}
 
-// Matches GitHub Pages: /turnstile serves the Turnstile page, any other missing path answers 404 with the app shell.
+function hasTurnstileHeaders(headers) {
+  return headers.get('cache-control') === 'no-store' &&
+    headers.get('x-content-type-options') === 'nosniff' &&
+    headers.get('x-frame-options') === 'DENY' &&
+    headers.get('referrer-policy') === 'no-referrer' &&
+    headers.get('cross-origin-opener-policy') === 'same-origin' &&
+    (headers.get('content-security-policy') || '').includes("frame-ancestors 'none'");
+}
+
 async function verifyRouteContract(base) {
-  const turnstile = await fetchDeploymentResponse(new URL('turnstile', base), {cache: 'no-store', redirect: 'error'});
-  const turnstileBody = await turnstile.text();
-  if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
-  if(!turnstileBody.includes(turnstileMarker)) throw new Error('/turnstile does not serve the Turnstile page');
-  if(turnstile.headers.get('x-frame-options') !== 'DENY' ||
-    turnstile.headers.get('cross-origin-opener-policy') !== 'same-origin' ||
-    !(turnstile.headers.get('content-security-policy') || '').includes("frame-ancestors 'none'")) {
-    throw new Error('/turnstile is missing the Turnstile security headers');
-  }
+  const page = await fetchRoute(base, 'turnstile.html');
+  if(page.status !== 200) throw new Error('/turnstile.html returned HTTP ' + page.status + ', expected 200');
 
-  const unknown = await fetchDeploymentResponse(new URL('devices', base), {cache: 'no-store', redirect: 'error'});
-  const unknownBody = await unknown.text();
+  const turnstile = await fetchRoute(base, 'turnstile');
+  if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
+  if(!hasTurnstileHeaders(turnstile.headers)) throw new Error('/turnstile is missing the Turnstile security headers');
+  if(turnstile.body !== page.body) throw new Error('/turnstile body differs from /turnstile.html');
+
+  const root = await fetchRoute(base, '');
+  if(root.status !== 200) throw new Error('/ returned HTTP ' + root.status + ', expected 200');
+
+  const unknown = await fetchRoute(base, 'devices');
   if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
-  if(!unknownBody.includes(appShellMarker)) throw new Error('/devices does not serve the app shell');
+  if(unknown.body !== root.body) throw new Error('/devices body differs from /');
 }
 
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
