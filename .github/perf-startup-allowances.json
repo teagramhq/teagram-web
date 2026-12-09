@@ -28,10 +28,5 @@
     "bytes": 282,
     "reason": "Emoji picker teardown handling adds 282 B at the chat-list boundary; it prevents late sticker rendering and contains renderer and thumbnail cancellation after teardown",
     "issue": "MAIN-4958"
-  },
-  {
-    "bytes": 300,
-    "reason": "The session-state accessor (sessionLeavingState, read-only, mounted beside switchAccount) that the e2e and real-client records read, at the chat-list boundary; it is diagnostic only",
-    "issue": "MAIN-3619"
   }
 ]
