@@ -1039,6 +1039,22 @@ export abstract class SendFlight {
     this.lateIn.push(...wrappers.flatMap((wrapper) => getAround(picture, wrapper)));
   }
 
+  /** what the copy is doing, for the real-client record: its phase and the times its ways run on, no text or ids */
+  public describePhase() {
+    const timeOf = (animation: Animation | undefined) => {
+      const time = animation?.currentTime;
+      return typeof time === 'number' ? Math.round(time) : null;
+    };
+    return {
+      phase: this.done ? 'done' : this.launched ? 'launched' : 'held',
+      bubbleConnected: !!this.bubble?.isConnected,
+      targetConnected: !!this.target?.isConnected,
+      wayTime: timeOf(this.animations[0]),
+      listMovementTime: this.listMovement ? timeOf(this.listMovement.animation) : null,
+      settling: !!this.settleTimeout
+    };
+  }
+
   /** takes the message's own picture into the box that flies it; where it was is followed from now on */
   protected takeOwn(into: HTMLElement) {
     if(!this.own) {
@@ -1721,6 +1737,9 @@ const findMediaTarget = (selector: string) => (bubble: HTMLElement): FlightTarge
   };
 };
 
+// the chats' send flights, for the real-client record of what each copy is doing at the group send (its build only)
+const realClientSendFlights = new Set<SendFlights>();
+
 export default class SendFlights {
   public origin: Point = {x: 0, y: 0};
   private overlay: HTMLElement;
@@ -1729,7 +1748,19 @@ export default class SendFlights {
   // copies on screen: held, flying or fading
   private shown: Set<SendFlight> = new Set();
 
-  constructor(public host: SendFlightsHost) {}
+  constructor(public host: SendFlightsHost) {
+    if(import.meta.env.VITE_REAL_CLIENT_ACK_TRACE === '1') {
+      realClientSendFlights.add(this);
+      (globalThis as {__realClientSendFlightState?: () => unknown}).__realClientSendFlightState = () => {
+        return [...realClientSendFlights].flatMap((flights) => flights.describeFlights());
+      };
+    }
+  }
+
+  /** each copy's phase and the times its ways run on, for the real-client record */
+  public describeFlights() {
+    return [...this.shown].map((flight) => flight.describePhase());
+  }
 
   public canCapture() {
     const container = this.host.container();
