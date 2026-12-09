@@ -2428,6 +2428,19 @@ function installRpcErrorCounter({limit, pattern, diagnosticLimit, diagnosticFiel
   const byType = new Map();
   let total = 0;
   const listened = new WeakSet();
+  // * the send-related answers of the window the group probe resets: the error type, or the result's constructor and message id
+  const outcomes = [];
+  const summarizeOutcome = (task) => {
+    const payload = task.payload || {};
+    const error = payload.error;
+    const result = payload.result;
+    const errorType = error && typeof error.type === 'string' && typePattern.test(error.type) ? error.type : null;
+    const resultType = result && typeof result._ === 'string' && /^[A-Za-z][A-Za-z0-9_.]{0,63}$/.test(result._) ? result._ : null;
+    const numericId = (value) => typeof value?.id === 'number' && Number.isSafeInteger(value.id) ? value.id : null;
+    const candidates = [result, result?.message, ...(Array.isArray(result?.updates) ? result.updates.map((update) => update?.message ?? update) : [])];
+    const messageId = candidates.map(numericId).find((id) => id !== null) ?? null;
+    return {kind: task.type, errorType, resultType, messageId};
+  };
   const pending = new Set();
   const emittedCounts = {thrown_value: 0, rpc_failure: 0};
   const emitDiagnostic = (diagnostic) => {
@@ -2494,6 +2507,10 @@ function installRpcErrorCounter({limit, pattern, diagnosticLimit, diagnosticFiel
       if(typeof type === 'string' && typePattern.test(type) && (byType.has(type) || byType.size < limit)) {
         byType.set(type, Math.min((byType.get(type) || 0) + 1, 1_000_000));
       }
+      if(outcomes.length < 16 && (task.type === 'result' || task.type === 'ack')) {
+        const outcome = summarizeOutcome(task);
+        if(outcome.errorType || /message|update/i.test(outcome.resultType || '')) outcomes.push(outcome);
+      }
       emitDiagnostic({kind: 'rpc_failure', fields: ownPrimitiveFields(task.payload.error)});
     }
   };
@@ -2512,6 +2529,8 @@ function installRpcErrorCounter({limit, pattern, diagnosticLimit, diagnosticFiel
   Object.defineProperty(window, '__realClientRpcErrors', {
     value: () => ({total, byType: Object.fromEntries(byType)})
   });
+  Object.defineProperty(window, '__realClientRpcOutcomes', {value: () => outcomes.splice(0)});
+  Object.defineProperty(window, '__realClientRpcOutcomesReset', {value: () => {outcomes.length = 0;}});
 }
 
 // Bounded so an unresponsive page cannot hold up the scenario or its report.
@@ -2779,6 +2798,7 @@ async function startGroupMessageTrace(page, stage) {
     stage,
     errorsAtStep: counts ? {...counts, rpc: await readRpcErrorCounts(page)} : undefined
   };
+  await page.evaluate(() => window.__realClientRpcOutcomesReset?.()).catch(() => undefined);
 }
 
 function groupMessageSampleResult(sample) {
@@ -2870,6 +2890,11 @@ async function captureGroupMessageState(trace = groupMessageTrace) {
       unavailable: typeof error?.name === 'string' && error.name.length <= 32 ? error.name : 'Error'
     }));
     console.info(`[session-leaving] group-send ${JSON.stringify(sessionLeaving)}`);
+    // * the send's answers since the group step began: the error type, or the constructor and message id of the answer
+    const sendOutcomes = await trace.page.evaluate(() => window.__realClientRpcOutcomes?.() ?? 'unavailable').catch((error) => ({
+      unavailable: typeof error?.name === 'string' && error.name.length <= 32 ? error.name : 'Error'
+    }));
+    console.info(`[send-rpc] group-send ${JSON.stringify(sendOutcomes)}`);
     const rpc = await readRpcErrorCounts(trace.page);
     const counts = clientErrorCounts.get(trace.page);
     const since = (key) => counts && trace.errorsAtStep ? Math.max(counts[key] - trace.errorsAtStep[key], 0) : null;

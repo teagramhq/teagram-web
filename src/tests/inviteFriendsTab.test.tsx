@@ -83,7 +83,8 @@ vi.mock('@lib/rootScope', () => ({
 vi.mock('@helpers/tsNow', () => ({default: () => mocks.now}));
 vi.mock('@stores/appState', () => ({useAppConfig: () => mocks.appConfig}));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
-vi.mock('@config/serverContext', () => ({getActiveServerHost: () => 'web.teagram.io'}));
+// * the logger's imports read the server context too: only the host is pinned, the rest is the real module
+vi.mock('@config/serverContext', async(importOriginal) => ({...(await importOriginal<object>()), getActiveServerHost: () => 'web.teagram.io'}));
 
 function deferred<T>() {
   let resolve: (value: T) => void;

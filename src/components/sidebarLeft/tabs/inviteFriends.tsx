@@ -25,6 +25,9 @@ import type {AppInviteFriendsTab} from '@components/solidJsTabs';
 import {getActiveServerHost} from '@config/serverContext';
 import type {TeagramUserInvite, TeagramUserInvites} from '@layer';
 import styles from '@components/sidebarLeft/tabs/inviteFriends.module.scss';
+import {logger} from '@lib/logger';
+
+const log = logger('INVITE-TAB');
 
 type Invite = TeagramUserInvite.teagramUserInvite;
 type InviteList = TeagramUserInvites.teagramUserInvites;
@@ -366,7 +369,8 @@ const InviteFriends = () => {
       applyInviteList(result);
       setListState('loaded');
       return result;
-    } catch{
+    } catch(error: any) {
+      log.error('list failed', error?.type, error?.message);
       if(!cancelled) setListState('failed');
       return;
     }

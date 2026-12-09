@@ -1,5 +1,18 @@
 import type {Page} from '@playwright/test';
 
+const listFailureLines = new WeakMap<Page, string[]>();
+
+/** Keeps the invite tab's list-failure log lines of this page, from the moment it is called. */
+export function watchInviteListFailures(page: Page) {
+  if(listFailureLines.has(page)) return;
+  const lines: string[] = [];
+  listFailureLines.set(page, lines);
+  page.on('console', (message) => {
+    const text = message.text();
+    if(text.includes('list failed') && lines.length < 8) lines.push(text.slice(0, 240));
+  });
+}
+
 /**
  * Logs the account session a tab is opened in, as the slider tab reads it: the tab's account, whether its session
  * ended, whether a switch to another account is pending, and which of the two refuses an open. Numbers and
@@ -46,6 +59,6 @@ export async function logInviteTabMount(page: Page, label: string) {
         element.textContent?.includes('Invite friends')).length
     };
   }).catch(() => 'unavailable');
-  console.info(`[invite-mount] ${label} ${JSON.stringify(state)}`);
+  console.info(`[invite-mount] ${label} ${JSON.stringify({...(typeof state === 'object' ? state : {}), listFailures: listFailureLines.get(page) ?? []})}`);
   return state;
 }
