@@ -2866,7 +2866,9 @@ async function captureGroupMessageState(trace = groupMessageTrace) {
   if(!trace.page) return 'unavailable';
   try {
     // * the session state the client read at the group send, as the slider tabs read it (sessionLeavingState)
-    const sessionLeaving = await trace.page.evaluate(() => window.sessionLeavingState?.() ?? 'unavailable').catch(() => 'unavailable');
+    const sessionLeaving = await trace.page.evaluate(() => window.sessionLeavingState?.() ?? 'unavailable').catch((error) => ({
+      unavailable: typeof error?.name === 'string' && error.name.length <= 32 ? error.name : 'Error'
+    }));
     console.info(`[session-leaving] group-send ${JSON.stringify(sessionLeaving)}`);
     const rpc = await readRpcErrorCounts(trace.page);
     const counts = clientErrorCounts.get(trace.page);
