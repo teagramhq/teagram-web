@@ -28,5 +28,10 @@
     "bytes": 282,
     "reason": "Emoji picker teardown handling adds 282 B at the chat-list boundary; it prevents late sticker rendering and contains renderer and thumbnail cancellation after teardown",
     "issue": "MAIN-4958"
+  },
+  {
+    "bytes": 440,
+    "reason": "Real-client record of each send copy at the group step: the chat-list boundary carries its 439 B (sendFlights phase and list-movement times); diagnostic, removed with the record",
+    "issue": "MAIN-3619"
   }
 ]

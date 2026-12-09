@@ -2869,7 +2869,8 @@ async function captureGroupMessageState(trace = groupMessageTrace) {
     const sendFlights = await trace.page.evaluate(() => globalThis.__realClientSendFlightState?.() ?? 'unavailable').catch((error) => ({
       unavailable: typeof error?.name === 'string' && error.name.length <= 32 ? error.name : 'Error'
     }));
-    console.info(`[send-flights] group-send ${JSON.stringify(sendFlights)}`);
+    // stderr: stdout carries the browser's one JSON report, which the runner parses whole
+    console.error(`[send-flights] group-send ${JSON.stringify(sendFlights)}`);
     const rpc = await readRpcErrorCounts(trace.page);
     const counts = clientErrorCounts.get(trace.page);
     const since = (key) => counts && trace.errorsAtStep ? Math.max(counts[key] - trace.errorsAtStep[key], 0) : null;
