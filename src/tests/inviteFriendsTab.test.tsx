@@ -148,6 +148,13 @@ describe('Invite friends tab', () => {
     expect(mocks.listUserInvites).toHaveBeenCalledOnce();
   });
 
+  it('shows the type of the rejection that failed the list on the failed state', async() => {
+    mocks.listUserInvites.mockRejectedValue({type: 'MIDDLEWARE'});
+    const container = mount();
+
+    await vi.waitFor(() => expect(container.querySelector('[data-list-error="MIDDLEWARE"]')).not.toBeNull());
+  });
+
   it('does not draw pending expiry rings when registration is closed', async() => {
     [mocks.appConfig, mocks.setAppConfig] = createStore({user_invites_enabled: true, registration_mode: 'closed'});
     mocks.listUserInvites.mockResolvedValue({

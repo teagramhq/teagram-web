@@ -52,6 +52,8 @@ export async function logInviteTabMount(page: Page, label: string) {
         return counts;
       })(),
       loadingStatusCount: document.querySelectorAll('[role="status"][aria-label="Please wait…"]').length,
+      // * the type of the rejection that failed the list, read from the failed state's attribute
+      listErrorTypes: [...document.querySelectorAll<HTMLElement>('[data-list-error]')].map((element) => element.dataset.listError ?? ''),
       // * the failed list renders a status without the loading label: a refused or rejected load shows here
       statusCount: document.querySelectorAll('[role="status"]').length,
       unlabelledStatusCount: [...document.querySelectorAll('[role="status"]')].filter((element) => !element.getAttribute('aria-label')).length,

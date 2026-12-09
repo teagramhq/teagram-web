@@ -300,6 +300,8 @@ const InviteFriends = () => {
   const appConfig = useAppConfig();
   const [invites, setInvites] = createSignal<Invite[]>([]);
   const [listState, setListState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
+  // * the type of the rejection that failed the list, shown on the failed state for diagnostics
+  const [listErrorType, setListErrorType] = createSignal('');
   const [quota, setQuota] = createSignal(0);
   const [weeklyCount, setWeeklyCount] = createSignal(0);
   const [nextAvailableAt, setNextAvailableAt] = createSignal<number>();
@@ -371,6 +373,8 @@ const InviteFriends = () => {
       return result;
     } catch(error: any) {
       log.error('list failed', error?.type, error?.message);
+      const type = typeof error?.type === 'string' ? error.type : typeof error?.name === 'string' ? error.name : '';
+      setListErrorType(/^[A-Za-z0-9_]{1,40}$/.test(type) ? type : 'unknown');
       if(!cancelled) setListState('failed');
       return;
     }
@@ -497,7 +501,7 @@ const InviteFriends = () => {
           </div>
         </Show>
         <Show when={listState() === 'failed'}>
-          <div class={styles.failed} role="status" aria-live="polite">
+          <div class={styles.failed} role="status" aria-live="polite" data-list-error={listErrorType() || undefined}>
             <div>{i18n('Teagram.Invite.ListFailed')}</div>
             <Button
               text="Teagram.Invite.TryAgain"
