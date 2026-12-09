@@ -28,6 +28,9 @@ export async function logInviteTabMount(page: Page, label: string) {
       lastClasses: last ? [...last.classList].slice(0, 8) : [],
       lastInLeftColumn: last ? !!last.closest('#column-left, .sidebar-left') : false,
       loadingStatusCount: document.querySelectorAll('[role="status"][aria-label="Please wait…"]').length,
+      // * the failed list renders a status without the loading label: a refused or rejected load shows here
+      statusCount: document.querySelectorAll('[role="status"]').length,
+      unlabelledStatusCount: [...document.querySelectorAll('[role="status"]')].filter((element) => !element.getAttribute('aria-label')).length,
       tabTitlesOpen: [...document.querySelectorAll<HTMLElement>('.sidebar-slider-item, .tabs-tab')].filter((element) =>
         element.textContent?.includes('Invite friends')).length
     };
