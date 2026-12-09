@@ -28,6 +28,11 @@ vi.mock('@lib/files/idb', () => ({
 }));
 
 import {onPing} from '@lib/serviceWorker/push';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {getActiveServerId} from '@config/serverContext';
+
+// * a tab takes part in routing once its handshake has proved it belongs to this worker's server
+const handshake = (tab: {id: string}) => connectedServerIds.set(tab.id, getActiveServerId());
 
 const ping = (source?: any) => onPing({
   localNotifications: true,
@@ -36,8 +41,10 @@ const ping = (source?: any) => onPing({
 
 describe('a notification click', () => {
   test('waits for the tabs\' accounts without handing the click to a tab that pings meanwhile', async() => {
-    const tabOfAccount1 = {focus: vi.fn()};
-    const tabOfAccount2 = {focus: vi.fn()};
+    const tabOfAccount1 = {id: 'tab-1', focus: vi.fn()};
+    const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};
+    handshake(tabOfAccount1);
+    handshake(tabOfAccount2);
     (window as any).clients = {
       matchAll: async() => [tabOfAccount1, tabOfAccount2],
       openWindow: vi.fn()
@@ -76,7 +83,8 @@ describe('a notification click', () => {
 
   test('delivered at once, it supersedes an earlier click still pending', async() => {
     mocks.getClientAccount.mockImplementation(async() => 2);
-    const tabOfAccount2 = {focus: vi.fn()};
+    const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};
+    handshake(tabOfAccount2);
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
     await ping();
     mocks.invokeVoid.mockClear();
@@ -100,6 +108,26 @@ describe('a notification click', () => {
 
     await ping(tabOfAccount2);
     expect(mocks.invokeVoid, 'the earlier click came again').toHaveBeenCalledTimes(1);
+  });
+
+  test('a tab of the account that has not handshaked is not focused', async() => {
+    mocks.getClientAccount.mockImplementation(async() => 2);
+    const unhandshakedTab = {id: 'tab-unknown', focus: vi.fn()};
+    (window as any).clients = {matchAll: async() => [unhandshakedTab], openWindow: vi.fn()};
+    await ping();
+    mocks.invokeVoid.mockClear();
+
+    const data = {user_id: 200, custom: {msg_id: '1'}};
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(unhandshakedTab.focus).not.toHaveBeenCalled();
+    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), unhandshakedTab);
   });
 
   test('an older click delivered late leaves a newer one pending for the window opened for it', async() => {
