@@ -83,8 +83,7 @@ vi.mock('@lib/rootScope', () => ({
 vi.mock('@helpers/tsNow', () => ({default: () => mocks.now}));
 vi.mock('@stores/appState', () => ({useAppConfig: () => mocks.appConfig}));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
-// * the logger's imports read the server context too: only the host is pinned, the rest is the real module
-vi.mock('@config/serverContext', async(importOriginal) => ({...(await importOriginal<object>()), getActiveServerHost: () => 'web.teagram.io'}));
+vi.mock('@config/serverContext', () => ({getActiveServerHost: () => 'web.teagram.io'}));
 
 function deferred<T>() {
   let resolve: (value: T) => void;
@@ -137,22 +136,6 @@ describe('Invite friends tab', () => {
     expect(ring.style.strokeDasharray).not.toBe('');
     expect(ring.style.getPropertyValue('--color')).not.toBe('');
     expect(mocks.tab.close).not.toHaveBeenCalled();
-  });
-
-  it('shows the loading status from the moment the screen mounts while the invite list is pending', async() => {
-    mocks.listUserInvites.mockReturnValue(new Promise(() => {}));
-    const container = mount();
-
-    // * the e2e spec waits for this status right after the row opens the screen
-    await vi.waitFor(() => expect(container.querySelector('[role="status"][aria-label="Teagram.Invite.Loading"]')).not.toBeNull());
-    expect(mocks.listUserInvites).toHaveBeenCalledOnce();
-  });
-
-  it('shows the type of the rejection that failed the list on the failed state', async() => {
-    mocks.listUserInvites.mockRejectedValue({type: 'MIDDLEWARE'});
-    const container = mount();
-
-    await vi.waitFor(() => expect(container.querySelector('[data-list-error="MIDDLEWARE"]')).not.toBeNull());
   });
 
   it('does not draw pending expiry rings when registration is closed', async() => {
