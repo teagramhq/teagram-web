@@ -1567,10 +1567,19 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       const originalSharedWorker = window.SharedWorker;
       const sharedWorkerUrlKey = '__invite_test_shared_private_worker_url';
       window.addEventListener('pagehide', () => localStorage.removeItem(sharedWorkerUrlKey), {once: true});
+      // * only the MTProto worker's blob is minted by this page; the crypto and lottie pool members mint theirs
+      // * in the shared worker and stay their own workers, as in production
+      const pageBlobURLs = new Set<string>();
+      const createObjectURL = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (object: Blob | MediaSource) => {
+        const url = createObjectURL(object);
+        pageBlobURLs.add(url);
+        return url;
+      };
       window.SharedWorker = new Proxy(originalSharedWorker, {
         construct(target, args) {
           const workerUrl = new URL(args[0].toString(), location.href);
-          if(workerUrl.protocol === 'blob:') {
+          if(workerUrl.protocol === 'blob:' && pageBlobURLs.has(workerUrl.href)) {
             const sharedWorkerUrl = localStorage.getItem(sharedWorkerUrlKey);
             if(sharedWorkerUrl) args[0] = sharedWorkerUrl;
             else localStorage.setItem(sharedWorkerUrlKey, workerUrl.href);
