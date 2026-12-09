@@ -19,6 +19,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * the chat-list boundary of the merged head, re-baselined until MAIN-5118 brings it back: upstream's accounts-in-place
 // * structure (e7fc6dd9c) loads 146 requests and 4,862,065 startup bytes where master loads 55 and 4,484,106
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_862_065});
+// * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
+// * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
+export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_295});
 const isChatListScenario = (key) => key === 'coldChatList' || key === 'warmChatList';
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
 export const PAIRED_CONFIDENCE_LEVEL = 0.95;
@@ -354,11 +357,12 @@ export function evaluatePerformance(report, history = []) {
           }
         }
 
-        const withinMergedChatList = isChatListScenario(scenario.key) && Number.isFinite(head.bundleBytes) &&
-          head.bundleBytes <= CHAT_LIST_MERGED_CEILING.bundleBytes;
+        const mergedBundleCeiling = isChatListScenario(scenario.key) ? CHAT_LIST_MERGED_CEILING.bundleBytes :
+          scenario.key === 'scrollBack2k' ? SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes : null;
+        const withinMergedBundle = mergedBundleCeiling !== null && Number.isFinite(head.bundleBytes) && head.bundleBytes <= mergedBundleCeiling;
         if(Number.isFinite(head.bundleBytes) && Number.isFinite(base.bundleBytes) && head.bundleBytes > base.bundleBytes * 1.02) {
-          if(withinMergedChatList) {
-            reportOnlyFailures.push(`${scale} ${scenario.key}: bundle grew to ${head.bundleBytes} bytes within the merged chat-list re-baseline (${CHAT_LIST_MERGED_CEILING.bundleBytes} bytes) until MAIN-5118`);
+          if(withinMergedBundle) {
+            reportOnlyFailures.push(`${scale} ${scenario.key}: bundle grew to ${head.bundleBytes} bytes within the merged re-baseline (${mergedBundleCeiling} bytes) until MAIN-5118`);
           } else {
             addFailure(blockingFailures, scale, scenario.key, `bundle grew from ${base.bundleBytes} to ${head.bundleBytes} bytes (over 2%)`);
             gateFailure = true;

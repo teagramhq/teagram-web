@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   CHAT_LIST_MERGED_CEILING,
+  SCROLL_BACK_MERGED_BUNDLE_CEILING,
   COLD_CHAT_LIST_REPEATS,
   evaluatePairedDifferences,
   evaluatePerformance,
@@ -461,10 +462,21 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
   const merged = scaleVariants({'1x': {coldChatList: {requests: CHAT_LIST_MERGED_CEILING.requests, rpcCallCount: 0, bundleBytes: CHAT_LIST_MERGED_CEILING.bundleBytes}}});
   const result = evaluatePerformance(report({base, head: merged}));
   assert.equal(result.blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:')).length, 0);
-  assert.ok(result.reportOnlyFailures.some((finding) => finding.includes('merged chat-list re-baseline')));
+  assert.ok(result.reportOnlyFailures.some((finding) => finding.includes('merged re-baseline')));
 
   const past = scaleVariants({'1x': {coldChatList: {requests: CHAT_LIST_MERGED_CEILING.requests + 1, rpcCallCount: 0, bundleBytes: CHAT_LIST_MERGED_CEILING.bundleBytes}}});
   assert.equal(evaluatePerformance(report({base, head: past})).blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes('requests')).length, 1);
+});
+
+test('the merged scroll bundle passes its re-baseline, and growth past it fails', () => {
+  const base = scaleVariants({'1x': {scrollBack2k: {bundleBytes: 32_704}}});
+  const merged = scaleVariants({'1x': {scrollBack2k: {bundleBytes: SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes}}});
+  const result = evaluatePerformance(report({base, head: merged}));
+  assert.equal(result.blockingFailures.filter((failure) => failure.startsWith('1x scrollBack2k:')).length, 0);
+  assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x scrollBack2k:') && finding.includes('merged re-baseline')));
+
+  const past = scaleVariants({'1x': {scrollBack2k: {bundleBytes: SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes + 1}}});
+  assert.ok(evaluatePerformance(report({base, head: past})).blockingFailures.some((failure) => failure.startsWith('1x scrollBack2k:') && failure.includes('over 2%')));
 });
 
 test('startup deterministic request, RPC, and bundle checks remain blocking past the merged ceiling', () => {
