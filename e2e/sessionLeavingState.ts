@@ -27,6 +27,17 @@ export async function logInviteTabMount(page: Page, label: string) {
       lastTag: last?.tagName.toLowerCase() ?? null,
       lastClasses: last ? [...last.classList].slice(0, 8) : [],
       lastInLeftColumn: last ? !!last.closest('#column-left, .sidebar-left') : false,
+      // * the registration mock records every account manager call that reached the proxy, by method name
+      managerCalls: (() => {
+        const counts: Record<string, number> = {};
+        for(const call of ((window as any).__registrationCalls ?? []) as Array<{method: string}>) {
+          const method = String(call.method).replace(/^appAccountManager\./, '');
+          if(method === 'listUserInvites' || method === 'createUserInvite' || method === 'revokeUserInvite') {
+            counts[method] = (counts[method] ?? 0) + 1;
+          }
+        }
+        return counts;
+      })(),
       loadingStatusCount: document.querySelectorAll('[role="status"][aria-label="Please wait…"]').length,
       // * the failed list renders a status without the loading label: a refused or rejected load shows here
       statusCount: document.querySelectorAll('[role="status"]').length,
