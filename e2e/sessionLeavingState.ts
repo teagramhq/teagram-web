@@ -10,3 +10,28 @@ export async function logSessionLeavingState(page: Page, label: string) {
   console.info(`[session-leaving] ${label} ${JSON.stringify(state)}`);
   return state;
 }
+
+/**
+ * Logs whether the invite screen mounted after its row was clicked: how many "Invite friends" labels there are,
+ * which one the spec's `.last()` locator reaches (its tag and class names, and whether it sits in the left
+ * column), and how many loading statuses are up a moment later. Counts, tags and class names only.
+ */
+export async function logInviteTabMount(page: Page, label: string) {
+  await page.waitForTimeout(600);
+  const state = await page.evaluate(() => {
+    const labels = [...document.querySelectorAll<HTMLElement>('*')].filter((element) =>
+      element.childElementCount === 0 && element.textContent?.trim() === 'Invite friends');
+    const last = labels[labels.length - 1];
+    return {
+      labelCount: labels.length,
+      lastTag: last?.tagName.toLowerCase() ?? null,
+      lastClasses: last ? [...last.classList].slice(0, 8) : [],
+      lastInLeftColumn: last ? !!last.closest('#column-left, .sidebar-left') : false,
+      loadingStatusCount: document.querySelectorAll('[role="status"][aria-label="Please wait…"]').length,
+      tabTitlesOpen: [...document.querySelectorAll<HTMLElement>('.sidebar-slider-item, .tabs-tab')].filter((element) =>
+        element.textContent?.includes('Invite friends')).length
+    };
+  }).catch(() => 'unavailable');
+  console.info(`[invite-mount] ${label} ${JSON.stringify(state)}`);
+  return state;
+}

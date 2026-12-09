@@ -138,6 +138,15 @@ describe('Invite friends tab', () => {
     expect(mocks.tab.close).not.toHaveBeenCalled();
   });
 
+  it('shows the loading status from the moment the screen mounts while the invite list is pending', async() => {
+    mocks.listUserInvites.mockReturnValue(new Promise(() => {}));
+    const container = mount();
+
+    // * the e2e spec waits for this status right after the row opens the screen
+    await vi.waitFor(() => expect(container.querySelector('[role="status"][aria-label="Teagram.Invite.Loading"]')).not.toBeNull());
+    expect(mocks.listUserInvites).toHaveBeenCalledOnce();
+  });
+
   it('does not draw pending expiry rings when registration is closed', async() => {
     [mocks.appConfig, mocks.setAppConfig] = createStore({user_invites_enabled: true, registration_mode: 'closed'});
     mocks.listUserInvites.mockResolvedValue({
