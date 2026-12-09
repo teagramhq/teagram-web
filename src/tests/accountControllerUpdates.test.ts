@@ -13,7 +13,11 @@ const storage = vi.hoisted(() => {
     }),
     set: vi.fn(async(obj: Record<string, any>) => {
       await tick();
-      Object.assign(values, structuredClone(obj));
+      // * a slot is written as Web A writes it: the user id as a string (as the localStorage layer does)
+      for(const key in obj) {
+        const value = obj[key];
+        values[key] = structuredClone(/^account\d+$/.test(key) && value?.userId !== undefined ? {...value, userId: '' + value.userId} : value);
+      }
     }),
     // * writes land at once in this mock
     flush: vi.fn(async() => {}),

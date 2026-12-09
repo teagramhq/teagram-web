@@ -230,11 +230,7 @@ export class AccountController extends StaticUtilityClass {
 
       this.fillMissingData(updatedData);
 
-      // * as Web A writes and compares it
       const stored: StoredAccountSessionData = {...updatedData};
-      if(updatedData.userId !== undefined) {
-        stored.userId = '' + updatedData.userId;
-      }
 
       await sessionStorage.set({
         [`account${accountNumber}`]: stored

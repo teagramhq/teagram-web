@@ -12,7 +12,9 @@ const storage = vi.hoisted(() => {
     getFresh: vi.fn(async(key: string) => clone(values[key])),
     set: vi.fn(async(obj: Record<string, any>) => {
       for(const key in obj) {
-        values[key] = clone(obj[key]);
+        // * the slot is written as Web A writes it: the user id as a string (as the localStorage layer does)
+        const value = obj[key];
+        values[key] = clone(/^account\d+$/.test(key) && value?.userId !== undefined ? {...value, userId: '' + value.userId} : value);
       }
     }),
     delete: vi.fn(async(key: string) => {
