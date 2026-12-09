@@ -26,8 +26,8 @@ function missingTurnstileHeaders(headers) {
   }
   const cacheControl = (headers.get('cache-control') || '').split(',').map((directive) => directive.trim());
   if(!cacheControl.includes('no-store')) missing.push('cache-control is ' + JSON.stringify(headers.get('cache-control')) + ', want no-store among its directives');
-  const csp = headers.get('content-security-policy') || '';
-  if(!csp.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks frame-ancestors 'none'");
+  const directives = (headers.get('content-security-policy') || '').split(';').map((directive) => directive.trim());
+  if(!directives.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks the frame-ancestors 'none' directive");
   return missing;
 }
 
@@ -39,6 +39,9 @@ async function verifyRouteContract(base) {
   if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
   const missing = missingTurnstileHeaders(turnstile.headers);
   if(missing.length > 0) throw new Error('/turnstile is missing the Turnstile security headers: ' + missing.join('; '));
+  if(turnstile.headers.get('content-security-policy') !== page.headers.get('content-security-policy')) {
+    throw new Error('/turnstile content-security-policy differs from /turnstile.html');
+  }
   if(!turnstile.body.equals(page.body)) throw new Error('/turnstile body differs from /turnstile.html');
 
   const root = await fetchRoute(base, '');

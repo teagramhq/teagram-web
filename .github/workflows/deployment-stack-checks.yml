@@ -130,27 +130,31 @@ jobs:
           document="$(docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/)"
           grep --fixed-strings --quiet '<!DOCTYPE html>' <<<"$document"
 
-          # Unknown paths answer 404 with the app shell, as GitHub Pages does. busybox wget drops
-          # the body of an error response, so read the raw response from nginx with nc.
+          # Unknown paths and directories answer 404 with the app shell, as GitHub Pages does. busybox wget drops
+          # the body of an error response, so read the raw response from nginx with nc and compare its body bytes.
           app_shell="$(mktemp)"
-          unknown_response="$(mktemp)"
           docker exec "$container_name" cat /usr/share/nginx/html/index.html >"$app_shell"
-          docker exec "$container_name" sh -c "printf 'GET /devices HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
-          python3 -c '
+          for unknown_path in /devices /assets/; do
+            unknown_response="$(mktemp)"
+            docker exec "$container_name" sh -c "printf 'GET ${unknown_path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
+            python3 -c '
           import sys
-          raw = open(sys.argv[1], "rb").read()
+          raw_path, index_path, expect, label = sys.argv[1:5]
+          raw = open(raw_path, "rb").read()
           head, separator, body = raw.partition(b"\r\n\r\n")
           if not separator or not head.startswith(b"HTTP/1.1 404 "):
-              sys.exit("/devices did not answer 404 with a complete HTTP response")
-          if body != open(sys.argv[2], "rb").read():
-              sys.exit("/devices body is not exactly the app shell")
-          ' "$unknown_response" "$app_shell"
+              sys.exit(label + " did not answer 404 with a complete HTTP response")
+          is_app_shell = body == open(index_path, "rb").read()
+          if is_app_shell != (expect == "equal"):
+              sys.exit(label + " body " + ("is not" if expect == "equal" else "is") + " the app shell")
+          ' "$unknown_response" "$app_shell" equal "$unknown_path"
+          done
 
           turnstile_route="$(mktemp)"
           docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/turnstile >"$turnstile_route"
           docker exec "$container_name" cat /usr/share/nginx/html/turnstile.html | cmp --silent - "$turnstile_route"
           turnstile_route_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/turnstile 2>&1)"
-          grep --fixed-strings --quiet "frame-ancestors 'none'" <<<"$turnstile_route_headers"
+          grep --extended-regexp --quiet "Content-Security-Policy: (.*; )?frame-ancestors 'none';" <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'Cache-Control: no-store' <<<"$turnstile_route_headers"
@@ -171,20 +175,32 @@ jobs:
           fi
 
           turnstile_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/turnstile.html 2>&1)"
-          grep --fixed-strings --quiet 'Content-Security-Policy:' <<<"$turnstile_headers"
-          grep --fixed-strings --quiet "frame-ancestors 'none'" <<<"$turnstile_headers"
+          grep --extended-regexp --quiet "Content-Security-Policy: (.*; )?frame-ancestors 'none';" <<<"$turnstile_headers"
           grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_headers"
           grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_headers"
+          # /turnstile must send the same CSP as the page it serves.
+          page_csp="$(grep --only-matching 'Content-Security-Policy: .*' <<<"$turnstile_headers")"
+          route_csp="$(grep --only-matching 'Content-Security-Policy: .*' <<<"$turnstile_route_headers")"
+          test -n "$page_csp" && test "$route_csp" = "$page_csp"
 
           docker exec "$container_name" rm -- /usr/share/nginx/html/turnstile.html
-          if docker exec "$container_name" wget --quiet --output-document=/dev/null http://127.0.0.1:8080/turnstile.html; then
-            echo "missing Turnstile page used the web client fallback"
-            exit 1
-          fi
-          if docker exec "$container_name" wget --quiet --output-document=/dev/null http://127.0.0.1:8080/turnstile; then
-            echo "missing Turnstile page used the web client fallback on /turnstile"
-            exit 1
-          fi
+          # A missing page must answer 404 with a body other than the app shell, on both URLs. A refused
+          # connection leaves the raw response empty, so it fails the status check.
+          for missing_path in /turnstile.html /turnstile; do
+            missing_response="$(mktemp)"
+            docker exec "$container_name" sh -c "printf 'GET ${missing_path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$missing_response"
+            python3 -c '
+          import sys
+          raw_path, index_path, expect, label = sys.argv[1:5]
+          raw = open(raw_path, "rb").read()
+          head, separator, body = raw.partition(b"\r\n\r\n")
+          if not separator or not head.startswith(b"HTTP/1.1 404 "):
+              sys.exit(label + " did not answer 404 with a complete HTTP response")
+          is_app_shell = body == open(index_path, "rb").read()
+          if is_app_shell != (expect == "equal"):
+              sys.exit(label + " body " + ("is not" if expect == "equal" else "is") + " the app shell")
+          ' "$missing_response" "$app_shell" differs "$missing_path"
+          done
 
           marker=invite-capability-log-check-only
           # The probe is an unknown path, so busybox wget exits non-zero on its 404; the status line must still be 404.

@@ -69,7 +69,11 @@ async function withOrigin(root, callback, options = {}) {
     const path = relativePath || 'index.html';
     if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices') {
       const route = {
-        'turnstile.html': {status: options.turnstilePageStatus ?? 200, headers: {}, body: turnstileBody},
+        'turnstile.html': {
+          status: options.turnstilePageStatus ?? 200,
+          headers: options.turnstilePageHeaders ?? turnstileHeaders,
+          body: turnstileBody
+        },
         turnstile: {
           status: options.turnstileStatus ?? 200,
           headers: options.turnstileHeaders ?? turnstileHeaders,
@@ -408,6 +412,26 @@ test('rejects a Turnstile route that answers a non-200 status', async () => {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /\/turnstile returned HTTP 404, expected 200/);
     }, {turnstileStatus: 404});
+  });
+});
+
+test('rejects a Turnstile CSP that adds a source after frame-ancestors none', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors 'none' https://evil.example"}});
+  });
+});
+
+test('rejects a Turnstile CSP that differs from the CSP of turnstile.html', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile content-security-policy differs from \/turnstile\.html/);
+    }, {turnstilePageHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors 'none'; frame-src 'self' https://challenges.cloudflare.com"}});
   });
 });
 

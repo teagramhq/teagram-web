@@ -131,8 +131,9 @@ describe('deployment artifact verification', () => {
     const nginx = readFileSync(resolve('deploy/teagram-web/nginx.conf'), 'utf8');
 
     expect(nginx).toContain('location = /turnstile {\n      rewrite ^ /turnstile.html last;\n    }');
-    expect(nginx).toContain('try_files $uri $uri/ =404;\n      error_page 404 /index.html;');
-    expect(nginx).not.toContain('try_files $uri $uri/ /index.html;');
+    expect(nginx).toContain('location = / {\n      try_files /index.html =404;\n    }');
+    expect(nginx).toContain('try_files $uri =404;\n      error_page 404 /index.html;');
+    expect(nginx).not.toContain('$uri/');
   });
 
   it('only records HEAD as the source commit when the build tree is clean', () => {
