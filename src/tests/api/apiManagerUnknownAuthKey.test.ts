@@ -454,6 +454,7 @@ describe('unknown auth keys', () => {
       dcConfigurator,
       networkerFactory,
       authorizer,
+      tempAuthKeys: {},
       performanceRpcTrace: new PerformanceRpcTrace(false),
       log
     });
