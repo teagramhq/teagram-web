@@ -330,6 +330,7 @@ async function pipeline(options = {}) {
     if (error?.message?.includes(PAGE.GLYPH_SET)) {
       console.log('perhaps some icon is invalid (e.g. contains a stroke)?')
     }
+    throw error;
   }
 }
 
