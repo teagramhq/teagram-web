@@ -22,7 +22,17 @@ export default defineConfig({
     {
       name: 'private-auth-chromium',
       testIgnore: /customServerLocalSignIn\.spec\.ts/,
-      use: {...devices['Desktop Chrome']}
+      use: {
+        ...devices['Desktop Chrome'],
+        // * a failed case keeps its trace, as the custom-server project does
+        trace: {
+          mode: 'retain-on-failure',
+          screenshots: false,
+          snapshots: false,
+          sources: false,
+          attachments: false
+        }
+      }
     },
     {
       name: 'chromium',
