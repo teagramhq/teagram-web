@@ -14,6 +14,15 @@ const sourceCommit = '1'.repeat(40);
 const artifactDigest = 'sha256:' + '2'.repeat(64);
 const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web:http/proxy/';
 const indexCheckPath = '.well-known/teagram-web/deployment-index.html';
+const turnstileBody = '<main id="turnstile-scrollable"></main>';
+const turnstileHeaders = {
+  'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+  'cache-control': 'no-store',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-opener-policy': 'same-origin'
+};
 
 function createArtifact() {
   const root = mkdtempSync(join(tmpdir(), 'teagram-web-asset-check-'));
@@ -58,6 +67,33 @@ async function withOrigin(root, callback, options = {}) {
 
     const relativePath = url.pathname.slice(proxyPrefix.length);
     const path = relativePath || 'index.html';
+    if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices' || path === 'assets/') {
+      const route = {
+        'turnstile.html': {
+          status: options.turnstilePageStatus ?? 200,
+          headers: options.turnstilePageHeaders ?? turnstileHeaders,
+          body: turnstileBody
+        },
+        turnstile: {
+          status: options.turnstileStatus ?? 200,
+          headers: options.turnstileHeaders ?? turnstileHeaders,
+          body: options.turnstileBody ?? turnstileBody
+        },
+        devices: {
+          status: options.devicesStatus ?? 404,
+          headers: {},
+          body: options.devicesBody ?? readFileSync(join(root, 'index.html'), 'utf8')
+        },
+        'assets/': {
+          status: options.assetsStatus ?? 404,
+          headers: {},
+          body: options.assetsBody ?? readFileSync(join(root, 'index.html'), 'utf8')
+        }
+      }[path];
+      const body = options.rewriteHtml ? route.body.replaceAll('"/', '"' + proxyPrefix) : route.body;
+      response.writeHead(route.status, {'content-type': 'text/html', ...route.headers}).end(body);
+      return;
+    }
     const artifactPath = path === indexCheckPath ? 'index.html' : path;
     let body;
     if(artifactPath === 'mtproto-target.json' && options.targetBody !== undefined) {
@@ -313,14 +349,174 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert.match(result.stdout, /deployment_assets=verified files=7/);
       assert.match(result.stdout, new RegExp('sha=' + sourceCommit));
       assert.equal(result.stderr, '');
-      assert.equal(requests.length, manifest.files.length + 1);
+      assert.equal(requests.length, manifest.files.length + 6);
       assert(requests.every((path) => path.startsWith(proxyPrefix)));
       assert(requests.includes(proxyPrefix + 'mtproto-target.json?deploy=' + sourceCommit));
       assert(requests.includes(proxyPrefix + indexCheckPath));
-      assert(!requests.includes(proxyPrefix));
+      assert.equal(requests.filter((path) => path === proxyPrefix).length, 1);
       assert(requests.includes(proxyPrefix + 'app.js'));
       assert(!requests.includes(proxyPrefix + 'app.js?deploy=' + sourceCommit));
     });
+  });
+});
+
+test('rejects a Turnstile route that serves the app shell instead', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile body differs from \/turnstile\.html/);
+    }, {turnstileBody: '<div id="page-chats"></div>'});
+  });
+});
+
+test('rejects a Turnstile route whose bytes differ from turnstile.html', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile body differs from \/turnstile\.html/);
+    }, {turnstileBody: turnstileBody.replace('</main>', '<p>changed</p></main>')});
+  });
+});
+
+test('accepts a Turnstile Cache-Control that the service proxy prefixes to no-store', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /routes verified/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'cache-control': 'no-cache, private, no-store'}});
+  });
+});
+
+test('rejects a Turnstile Cache-Control without no-store', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /cache-control is "max-age=60", want no-store/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'cache-control': 'max-age=60'}});
+  });
+});
+
+test('rejects a Turnstile route whose page is missing from the origin', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile\.html returned HTTP 404, expected 200/);
+    }, {turnstilePageStatus: 404});
+  });
+});
+
+test('rejects a Turnstile route that answers a non-200 status', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile returned HTTP 404, expected 200/);
+    }, {turnstileStatus: 404});
+  });
+});
+
+test('rejects a directory route that answers 403 instead of 404', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/assets\/ returned HTTP 403, expected 404/);
+    }, {assetsStatus: 403});
+  });
+});
+
+test('rejects a directory route whose 404 body differs from /', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/assets\/ body differs from \//);
+    }, {assetsBody: 'directory listing'});
+  });
+});
+
+test('rejects a Turnstile CSP that adds a source after frame-ancestors none', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors 'none' https://evil.example"}});
+  });
+});
+
+test('rejects a Turnstile CSP that differs from the CSP of turnstile.html', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile content-security-policy differs from \/turnstile\.html/);
+    }, {turnstilePageHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors 'none'; frame-src 'self' https://challenges.cloudflare.com"}});
+  });
+});
+
+test('rejects a Turnstile route that differs from turnstile.html only by a UTF-8 BOM', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile body differs from \/turnstile\.html/);
+    }, {turnstileBody: '﻿' + turnstileBody});
+  });
+});
+
+test('rejects a 404 route that differs from the root only by a UTF-8 BOM', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices body differs from \//);
+    }, {devicesBody: '﻿' + readFileSync(join(root, 'index.html'), 'utf8')});
+  });
+});
+
+test('rejects a Turnstile route without the baseline Cache-Control header', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: Object.fromEntries(Object.entries(turnstileHeaders).filter(([name]) => name !== 'cache-control'))});
+  });
+});
+
+test('rejects a Turnstile route without its security headers', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: Object.fromEntries(Object.entries(turnstileHeaders).filter(([name]) => name !== 'cross-origin-opener-policy'))});
+  });
+});
+
+test('rejects an unknown route that answers 200 instead of 404', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices returned HTTP 200, expected 404/);
+    }, {devicesStatus: 200});
+  });
+});
+
+test('rejects an unknown route whose 404 body is not the app shell', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/devices body differs from \//);
+    }, {devicesBody: 'not found'});
   });
 });
 
@@ -373,7 +569,7 @@ test('bypasses environment proxies for loopback smoke requests', async () => {
         assert.equal(result.status, 0, result.stderr);
         assert.equal(proxyRequests, 0);
         assert(acceptedEncodings.every((encoding) => encoding === 'identity'));
-        assert.equal(requests.length, manifest.files.length + 1);
+        assert.equal(requests.length, manifest.files.length + 6);
       });
     } finally {
       const closed = once(proxy, 'close');
