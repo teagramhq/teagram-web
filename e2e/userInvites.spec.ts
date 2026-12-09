@@ -10,6 +10,7 @@ import {expect, test} from '@playwright/test';
 import {WebSocketServer} from 'ws';
 import {clickWithPrivateAuthDiagnostics} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
+import {logSessionLeavingState} from './sessionLeavingState';
 
 async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
@@ -163,6 +164,8 @@ async function openInviteSettings(page: import('@playwright/test').Page) {
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();
   await expect(inviteRow).toBeVisible();
   await inviteRow.click({force: true});
+  // * the session state the slider tab read when it was asked to open the invite screen
+  await logSessionLeavingState(page, 'invite-settings-open');
   return inviteRow;
 }
 

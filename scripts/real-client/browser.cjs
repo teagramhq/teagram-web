@@ -2865,6 +2865,9 @@ async function waitForGroupMessageCount(page, chat, groupTitle, message, stage, 
 async function captureGroupMessageState(trace = groupMessageTrace) {
   if(!trace.page) return 'unavailable';
   try {
+    // * the session state the client read at the group send, as the slider tabs read it (sessionLeavingState)
+    const sessionLeaving = await trace.page.evaluate(() => window.sessionLeavingState?.() ?? 'unavailable').catch(() => 'unavailable');
+    console.info(`[session-leaving] group-send ${JSON.stringify(sessionLeaving)}`);
     const rpc = await readRpcErrorCounts(trace.page);
     const counts = clientErrorCounts.get(trace.page);
     const since = (key) => counts && trace.errorsAtStep ? Math.max(counts[key] - trace.errorsAtStep[key], 0) : null;

@@ -1,5 +1,6 @@
 import {getCurrentAccountFromURL} from '@lib/accounts/getCurrentAccountFromURL';
 import {getSessionOf} from '@lib/accounts/bindManagersToAccount';
+import {MOUNT_CLASS_TO} from '@config/debug';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 
 /**
@@ -57,3 +58,18 @@ export function getAccountSwitchingTo() {
 export function setAccountSwitchingTo(accountNumber: ActiveAccountNumber) {
   switchingTo = accountNumber;
 }
+
+// * read-only, for the harnesses' records of the session a tab is opened in: the same predicate the slider
+// * tab applies (isSessionLeaving), and which of its two terms refuses it
+MOUNT_CLASS_TO && (MOUNT_CLASS_TO.sessionLeavingState = () => {
+  const tabSession = getAccountSession();
+  const switchTarget = getAccountSwitchingTo();
+  const switchPending = switchTarget !== undefined && switchTarget !== tabSession.accountNumber;
+  return {
+    accountNumber: tabSession.accountNumber,
+    sessionEnded: tabSession.ended,
+    switchPending,
+    switchTarget: switchTarget ?? null,
+    refusedBy: tabSession.ended ? 'session-ended' : switchPending ? 'switch-pending' : 'none'
+  };
+});
