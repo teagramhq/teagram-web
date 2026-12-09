@@ -144,15 +144,22 @@ export class AccountController extends StaticUtilityClass {
     return Object.keys(changes).length ? changes as SessionUserFields : undefined;
   }
 
+  // * the stored slot, with the user id as the number account data keeps
+  private static toAccountData(stored: StoredAccountSessionData): AccountSessionData {
+    const data = {...stored} as AccountSessionData;
+    if(stored?.userId !== undefined) {
+      data.userId = +stored.userId;
+    }
+
+    return data;
+  }
+
   static async get(accountNumber: ActiveAccountNumber, updating?: boolean) {
     // * an update reads what the other tabs have written, not what this one has cached
     const stored: StoredAccountSessionData = updating ?
       await sessionStorage.getFresh(`account${accountNumber}`) :
       await sessionStorage.get(`account${accountNumber}`);
-    const data = {...stored} as AccountSessionData;
-    if(stored?.userId !== undefined) {
-      data.userId = +stored.userId;
-    }
+    const data = this.toAccountData(stored);
 
     if(!updating && !this.isForeign(data) && this.fillMissingData(data)) {
       await this.update(accountNumber, data);
@@ -212,7 +219,7 @@ export class AccountController extends StaticUtilityClass {
 
   private static async write(accountNumber: ActiveAccountNumber, changes: AccountDataChanges, overrideAll: boolean) {
     return this.withAccountWriteLock(accountNumber, async() => {
-      const prevData = await this.get(accountNumber, true);
+      const prevData = this.toAccountData(await sessionStorage.getFresh(`account${accountNumber}`));
       // * Web A's account of the other servers stays as Web A wrote it
       if(this.isForeign(prevData)) {
         return prevData;
