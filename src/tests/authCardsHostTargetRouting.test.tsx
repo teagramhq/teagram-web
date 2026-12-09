@@ -360,7 +360,8 @@ describe('AuthCardsHost target-specific routing', () => {
       await import('@/pages/AuthCardsHost?official-target-test');
     authFlow.navigateAuth(spec);
     mocks.navigateCard.mockClear();
-    dispose = render(() => <AuthCardsHost/>, document.body);
+    // * the mounter passes a back handler when there is an account to return to
+    dispose = render(() => <AuthCardsHost back={async() => {}}/>, document.body);
     return authFlow.navigateAuth;
   }
 

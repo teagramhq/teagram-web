@@ -30,6 +30,7 @@ import {
 import styles from '@/pages/authFlow.module.scss';
 import type {AuthFlowHost, AuthFlowOptions} from '@/pages/mountAuthFlow';
 import Button from '@components/buttonTsx';
+import rootScope from '@lib/rootScope';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -71,7 +72,7 @@ const SignImportCard = lazy(() => import('@/pages/cards/SignImportCard'));
  * for the leaving card's exit animation before the new card enters. There's
  * no keep-alive: every card runs `onMount` / `onCleanup` on each visit.
  */
-export default function AuthCardsHost(props: AuthFlowOptions & {ref: (host: AuthFlowHost) => void}): JSX.Element {
+export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: AuthFlowHost) => void}): JSX.Element {
   const showBackButton = getCurrentAccount() !== 1;
   const isNightTheme = useIsNightTheme();
 
@@ -84,7 +85,8 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref: (host: Auth
 
   const ctx: AuthFlowContextValue = {
     accountNumber: props.accountNumber,
-    managers: props.managers,
+    // * the tab's managers when no account session hands its own in
+    managers: props.managers ?? rootScope.managers,
     current: currentCard,
     navigate: navigateAuth,
     back,
@@ -94,7 +96,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref: (host: Auth
   };
 
   const host: AuthFlowHost = {leave, back};
-  props.ref(host);
+  props.ref?.(host);
 
   /* ---------- back button (returns to previous account) ---------- */
 
