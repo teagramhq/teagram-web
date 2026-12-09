@@ -67,7 +67,7 @@ async function withOrigin(root, callback, options = {}) {
 
     const relativePath = url.pathname.slice(proxyPrefix.length);
     const path = relativePath || 'index.html';
-    if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices') {
+    if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices' || path === 'assets/') {
       const route = {
         'turnstile.html': {
           status: options.turnstilePageStatus ?? 200,
@@ -83,6 +83,11 @@ async function withOrigin(root, callback, options = {}) {
           status: options.devicesStatus ?? 404,
           headers: {},
           body: options.devicesBody ?? readFileSync(join(root, 'index.html'), 'utf8')
+        },
+        'assets/': {
+          status: options.assetsStatus ?? 404,
+          headers: {},
+          body: options.assetsBody ?? readFileSync(join(root, 'index.html'), 'utf8')
         }
       }[path];
       const body = options.rewriteHtml ? route.body.replaceAll('"/', '"' + proxyPrefix) : route.body;
@@ -344,7 +349,7 @@ test('checks root-relative assets through the Kubernetes service proxy prefix', 
       assert.match(result.stdout, /deployment_assets=verified files=7/);
       assert.match(result.stdout, new RegExp('sha=' + sourceCommit));
       assert.equal(result.stderr, '');
-      assert.equal(requests.length, manifest.files.length + 5);
+      assert.equal(requests.length, manifest.files.length + 6);
       assert(requests.every((path) => path.startsWith(proxyPrefix)));
       assert(requests.includes(proxyPrefix + 'mtproto-target.json?deploy=' + sourceCommit));
       assert(requests.includes(proxyPrefix + indexCheckPath));
@@ -412,6 +417,26 @@ test('rejects a Turnstile route that answers a non-200 status', async () => {
       assert.notEqual(result.status, 0);
       assert.match(result.stderr, /\/turnstile returned HTTP 404, expected 200/);
     }, {turnstileStatus: 404});
+  });
+});
+
+test('rejects a directory route that answers 403 instead of 404', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/assets\/ returned HTTP 403, expected 404/);
+    }, {assetsStatus: 403});
+  });
+});
+
+test('rejects a directory route whose 404 body differs from /', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/assets\/ body differs from \//);
+    }, {assetsBody: 'directory listing'});
   });
 });
 
@@ -544,7 +569,7 @@ test('bypasses environment proxies for loopback smoke requests', async () => {
         assert.equal(result.status, 0, result.stderr);
         assert.equal(proxyRequests, 0);
         assert(acceptedEncodings.every((encoding) => encoding === 'identity'));
-        assert.equal(requests.length, manifest.files.length + 5);
+        assert.equal(requests.length, manifest.files.length + 6);
       });
     } finally {
       const closed = once(proxy, 'close');

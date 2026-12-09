@@ -50,6 +50,11 @@ async function verifyRouteContract(base) {
   const unknown = await fetchRoute(base, 'devices');
   if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
   if(!unknown.body.equals(root.body)) throw new Error('/devices body differs from /');
+
+  // A shipped directory has no index, so it must answer 404 with the app shell, not a listing or 403.
+  const directory = await fetchRoute(base, 'assets/');
+  if(directory.status !== 404) throw new Error('/assets/ returned HTTP ' + directory.status + ', expected 404');
+  if(!directory.body.equals(root.body)) throw new Error('/assets/ body differs from /');
 }
 
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
