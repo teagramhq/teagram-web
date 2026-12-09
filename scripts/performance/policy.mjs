@@ -344,13 +344,11 @@ export function evaluatePerformance(report, history = []) {
             ['bundleBytes', base.bundleBytes, head.bundleBytes]
           ];
           for(const [field, baseValue, headValue] of startupMetrics) {
-            // * the merged ceiling is measured without the feature's own granted bytes, which are added on top of it
-            const bytesAllowance = field === 'bundleBytes' ? startupBytesAllowance : 0;
-            const mergedCeiling = (CHAT_LIST_MERGED_CEILING[field] ?? -Infinity) + bytesAllowance;
+            const mergedCeiling = CHAT_LIST_MERGED_CEILING[field] ?? -Infinity;
             if(!Number.isFinite(baseValue) || !Number.isFinite(headValue)) {
               addFailure(blockingFailures, scale, scenario.key, `${field} is missing at the chat-list boundary`);
               gateFailure = true;
-            } else if(headValue > Math.max(baseValue + bytesAllowance, mergedCeiling)) {
+            } else if(headValue > Math.max(baseValue + (field === 'bundleBytes' ? startupBytesAllowance : 0), mergedCeiling)) {
               addFailure(blockingFailures, scale, scenario.key, `${field} increased from ${baseValue} to ${headValue} at the chat-list boundary`);
               gateFailure = true;
             } else if(field === 'bundleBytes' && headValue > baseValue) {
@@ -359,7 +357,7 @@ export function evaluatePerformance(report, history = []) {
           }
         }
 
-        const mergedBundleCeiling = isChatListScenario(scenario.key) ? CHAT_LIST_MERGED_CEILING.bundleBytes + startupBytesAllowance :
+        const mergedBundleCeiling = isChatListScenario(scenario.key) ? CHAT_LIST_MERGED_CEILING.bundleBytes :
           scenario.key === 'scrollBack2k' ? SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes : null;
         const withinMergedBundle = mergedBundleCeiling !== null && Number.isFinite(head.bundleBytes) && head.bundleBytes <= mergedBundleCeiling;
         if(Number.isFinite(head.bundleBytes) && Number.isFinite(base.bundleBytes) && head.bundleBytes > base.bundleBytes * 1.02) {

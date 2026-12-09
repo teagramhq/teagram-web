@@ -2865,12 +2865,6 @@ async function waitForGroupMessageCount(page, chat, groupTitle, message, stage, 
 async function captureGroupMessageState(trace = groupMessageTrace) {
   if(!trace.page) return 'unavailable';
   try {
-    // each send copy still on screen at the group send: its phase, and the times its ways run on
-    const sendFlights = await trace.page.evaluate(() => globalThis.__realClientSendFlightState?.() ?? 'unavailable').catch((error) => ({
-      unavailable: typeof error?.name === 'string' && error.name.length <= 32 ? error.name : 'Error'
-    }));
-    // stderr: stdout carries the browser's one JSON report, which the runner parses whole
-    console.error(`[send-flights] group-send ${JSON.stringify(sendFlights)}`);
     const rpc = await readRpcErrorCounts(trace.page);
     const counts = clientErrorCounts.get(trace.page);
     const since = (key) => counts && trace.errorsAtStep ? Math.max(counts[key] - trace.errorsAtStep[key], 0) : null;

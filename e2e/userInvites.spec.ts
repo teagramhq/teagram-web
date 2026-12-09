@@ -10,7 +10,6 @@ import {expect, test} from '@playwright/test';
 import {WebSocketServer} from 'ws';
 import {clickWithPrivateAuthDiagnostics} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
-import {logInviteTabMount, watchInviteListFailures} from './sessionLeavingState';
 
 async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
@@ -159,13 +158,11 @@ async function switchTheme(page: import('@playwright/test').Page, theme: 'day' |
 }
 
 async function openInviteSettings(page: import('@playwright/test').Page) {
-  watchInviteListFailures(page);
   await page.locator('.sidebar-tools-button').click();
   await page.getByRole('menuitem', {name: 'Settings', exact: true}).click();
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();
   await expect(inviteRow).toBeVisible();
   await inviteRow.click({force: true});
-  await logInviteTabMount(page, 'invite-settings-open');
   return inviteRow;
 }
 
