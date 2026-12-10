@@ -2,6 +2,61 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fetchDeploymentResponse, verifyDeploymentAssetManifest} from './deployment-assets.mjs';
 
+// Matches GitHub Pages: /turnstile serves turnstile.html, any other missing path answers 404 with the app shell.
+// Each route is compared with a route served the same way, so the service proxy's HTML rewriting cancels out.
+async function fetchRoute(base, path) {
+  const url = new URL(path || './', base);
+  const response = await fetchDeploymentResponse(url, {cache: 'no-store', redirect: 'error'});
+  return {status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer())};
+}
+
+// The service proxy prepends its own directives to Cache-Control, so it is checked as a list that contains no-store.
+const turnstileHeaderContract = {
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'cross-origin-opener-policy': 'same-origin'
+};
+
+// Names each header that differs from the contract, with the value received, so a failing deploy shows what the proxy sent.
+function missingTurnstileHeaders(headers) {
+  const missing = [];
+  for(const [name, value] of Object.entries(turnstileHeaderContract)) {
+    if(headers.get(name) !== value) missing.push(name + ' is ' + JSON.stringify(headers.get(name)) + ', want ' + value);
+  }
+  const cacheControl = (headers.get('cache-control') || '').split(',').map((directive) => directive.trim());
+  if(!cacheControl.includes('no-store')) missing.push('cache-control is ' + JSON.stringify(headers.get('cache-control')) + ', want no-store among its directives');
+  const directives = (headers.get('content-security-policy') || '').split(';').map((directive) => directive.trim());
+  if(!directives.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks the frame-ancestors 'none' directive");
+  return missing;
+}
+
+async function verifyRouteContract(base) {
+  const page = await fetchRoute(base, 'turnstile.html');
+  if(page.status !== 200) throw new Error('/turnstile.html returned HTTP ' + page.status + ', expected 200');
+
+  const turnstile = await fetchRoute(base, 'turnstile');
+  if(turnstile.status !== 200) throw new Error('/turnstile returned HTTP ' + turnstile.status + ', expected 200');
+  const missing = missingTurnstileHeaders(turnstile.headers);
+  if(missing.length > 0) throw new Error('/turnstile is missing the Turnstile security headers: ' + missing.join('; '));
+  if(turnstile.headers.get('content-security-policy') !== page.headers.get('content-security-policy')) {
+    throw new Error('/turnstile content-security-policy differs from /turnstile.html');
+  }
+  if(!turnstile.body.equals(page.body)) throw new Error('/turnstile body differs from /turnstile.html');
+
+  const root = await fetchRoute(base, '');
+  if(root.status !== 200) throw new Error('/ returned HTTP ' + root.status + ', expected 200');
+
+  const unknown = await fetchRoute(base, 'devices');
+  if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
+  if(!unknown.body.equals(root.body)) throw new Error('/devices body differs from /');
+
+  // A shipped directory has no index, so it must answer 404 with the app shell, not a listing or 403.
+  const directory = await fetchRoute(base, 'assets/');
+  if(directory.status !== 404) throw new Error('/assets/ returned HTTP ' + directory.status + ', expected 404');
+  if(!directory.body.equals(root.body)) throw new Error('/assets/ body differs from /');
+}
+
 const baseUrl = new URL(process.argv[2] || 'http://127.0.0.1:8080');
 if(!baseUrl.pathname.endsWith('/')) baseUrl.pathname += '/';
 const expectedSourceCommit = process.argv[3];
@@ -62,3 +117,6 @@ const verifiedAssets = await verifyDeploymentAssetManifest({
 });
 console.log('deployment_assets=verified files=' + verifiedAssets.length + ' sha=' + expectedSourceCommit);
 console.log('web root and its published assets verified: ' + baseUrl.pathname);
+
+await verifyRouteContract(baseUrl);
+console.log('routes verified: /turnstile serves the Turnstile page, unknown paths answer 404 with the app shell');
