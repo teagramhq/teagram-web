@@ -26,6 +26,7 @@ import {watchMtprotoOnDev} from '@lib/serviceWorker/watchMtprotoOnDev';
 import {watchCacheStoragesLifetime} from './clearOldCache';
 import {getActiveServerId} from '@config/serverContext';
 import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {isTelegramBotApiUrl} from '@config/telegramBotApi';
 import {IDB} from '@lib/files/idb';
 
@@ -87,6 +88,7 @@ ctx.addEventListener('message', (event: ExtendableMessageEvent) => {
 const sendMessagePort = (source: MessageSendPort) => {
   const channel = new MessageChannel();
   serviceMessagePort.attachPort(_mtprotoMessagePort = channel.port1);
+  setPortClient(channel.port1, source as any as Client);
   serviceMessagePort.invokeVoid('port', undefined, source, [channel.port2]);
 
   const channel2 = new MessageChannel();

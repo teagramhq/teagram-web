@@ -142,6 +142,18 @@ describe('service worker server gate', () => {
     expect(await getClientAccount(foreign as any)).toBe(1);
   });
 
+  it('takes a ping over the port sent to a window for that window', async() => {
+    const {getPingClient} = await import('@lib/serviceWorker/pingClients');
+    const client = {id: 'window-a', frameType: 'top-level'};
+    sendWorkerMessage({type: 'teagram:server-handshake', serverId: 'server-a'}, client);
+    sendWorkerMessage({type: 'teagram:server-handshake-ack', serverId: 'server-a'}, client);
+
+    const attachPort = serviceWorker.serviceMessagePort.attachPort as any;
+    expect(attachPort).toHaveBeenCalledTimes(1);
+    const [port] = attachPort.mock.calls[0];
+    expect(getPingClient(port)).toBe(client);
+  });
+
   it('broadcasts only to windows recorded as connected', async() => {
     const connected = {id: 'connected-window'};
     const unconnected = {id: 'unconnected-window'};

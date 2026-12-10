@@ -17,6 +17,7 @@ import {ServicePushPingTaskPayload} from '@lib/serviceWorker/serviceMessagePort'
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
 import getClientAccount from '@lib/serviceWorker/clientAccounts';
 import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {getPingClient} from '@lib/serviceWorker/pingClients';
 import {getActiveServerId} from '@config/serverContext';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
@@ -520,7 +521,8 @@ async function deliverPendingNotification(source: MessageEventSource) {
     return;
   }
 
-  const accountNumber = await getClientAccount(source as any as Client);
+  // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
+  const accountNumber = await getClientAccount(getPingClient(source));
   if(pendingNotification !== pending || (pending.accountNumber !== undefined && accountNumber !== pending.accountNumber)) {
     return;
   }

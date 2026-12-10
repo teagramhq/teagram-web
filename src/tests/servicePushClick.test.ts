@@ -29,6 +29,7 @@ vi.mock('@lib/files/idb', () => ({
 
 import {onPing} from '@lib/serviceWorker/push';
 import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {getActiveServerId} from '@config/serverContext';
 
 // * a tab takes part in routing once its handshake has proved it belongs to this worker's server
@@ -192,5 +193,31 @@ describe('a notification click', () => {
     await ping(tabOfAccount2);
     expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
     expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), tabOfAccount2);
+  });
+
+  test('a ping over the port of a tab takes the click for the account of that tab', async() => {
+    const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};
+    handshake(tabOfAccount2);
+    // * the worker sent its port to tab 2: pings over it come from that tab, not from a client
+    const port = {} as MessagePort;
+    setPortClient(port, tabOfAccount2 as any);
+    // * only a client can tell its account: a port asked for one gives none
+    mocks.getClientAccount.mockImplementation(async(client: any) => client === tabOfAccount2 ? 2 : undefined);
+
+    await ping();
+    mocks.invokeVoid.mockClear();
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: '1'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+    expect(mocks.invokeVoid).not.toHaveBeenCalled();
+
+    await ping(port);
+    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
+    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), port);
   });
 });
