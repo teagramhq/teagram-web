@@ -26,8 +26,12 @@ function missingTurnstileHeaders(headers) {
   }
   const cacheControl = (headers.get('cache-control') || '').split(',').map((directive) => directive.trim());
   if(!cacheControl.includes('no-store')) missing.push('cache-control is ' + JSON.stringify(headers.get('cache-control')) + ', want no-store among its directives');
+  // A browser keeps the first frame-ancestors and ignores any repeat, so the only one must be 'none'.
   const directives = (headers.get('content-security-policy') || '').split(';').map((directive) => directive.trim());
-  if(!directives.includes("frame-ancestors 'none'")) missing.push("content-security-policy lacks the frame-ancestors 'none' directive");
+  const frameAncestors = directives.filter((directive) => directive.split(/\s+/)[0].toLowerCase() === 'frame-ancestors');
+  if(frameAncestors.length !== 1 || frameAncestors[0] !== "frame-ancestors 'none'") {
+    missing.push("content-security-policy must have exactly one frame-ancestors directive, 'none'");
+  }
   return missing;
 }
 
