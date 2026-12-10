@@ -123,6 +123,25 @@ describe('service worker server gate', () => {
     expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
   });
 
+  it('does not take the account a window of another server reports', async() => {
+    const {connectedServerIds} = await import('@lib/serviceWorker/connectedServers');
+    const {default: getClientAccount} = await import('@lib/serviceWorker/clientAccounts');
+    const foreign = {id: 'window-b', frameType: 'top-level', url: 'https://web.teagram.io/?account=1'};
+    const own = {id: 'window-a', frameType: 'top-level', url: 'https://web.teagram.io/?account=1'};
+    connectedServerIds.set(foreign.id, 'server-b');
+    connectedServerIds.set(own.id, 'server-a');
+
+    const listeners = (serviceWorker.serviceMessagePort as any).listeners.tabAccount as Set<{callback: Function}>;
+    const [listener] = listeners;
+    if(!listener) throw new Error('service worker tabAccount handler was not registered');
+    listener.callback(2, foreign);
+    listener.callback(2, own);
+
+    expect(await getClientAccount(own as any)).toBe(2);
+    // * no report taken: the account falls back to the url's, after the answer timeout
+    expect(await getClientAccount(foreign as any)).toBe(1);
+  });
+
   it('broadcasts only to windows recorded as connected', async() => {
     const connected = {id: 'connected-window'};
     const unconnected = {id: 'unconnected-window'};

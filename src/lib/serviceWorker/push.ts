@@ -513,12 +513,27 @@ export async function canSaveAccounts() {
   return !isUsingPasscode/*  || !!encryptionKey */;
 }
 
+// * a click left for a tab of its account: a tab of another account that pings takes nothing and the click stays
+async function deliverPendingNotification(source: MessageEventSource) {
+  const pending = pendingNotification;
+  if(!pending) {
+    return;
+  }
+
+  const accountNumber = await getClientAccount(source as any as Client);
+  if(pendingNotification !== pending || (pending.accountNumber !== undefined && accountNumber !== pending.accountNumber)) {
+    return;
+  }
+
+  serviceMessagePort.invokeVoid('pushClick', pending, source);
+  pendingNotification = undefined;
+}
+
 export async function onPing(payload: ServicePushPingTaskPayload, source?: MessageEventSource) {
   localNotificationsAvailable = payload.localNotifications;
 
   if(pendingNotification && source) {
-    serviceMessagePort.invokeVoid('pushClick', pendingNotification, source);
-    pendingNotification = undefined;
+    await deliverPendingNotification(source);
   }
 
   if(payload.lang) {

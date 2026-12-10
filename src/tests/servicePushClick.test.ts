@@ -165,4 +165,32 @@ describe('a notification click', () => {
     await ping(newWindow);
     expect(mocks.invokeVoid, 'the newer click was lost').toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), newWindow);
   });
+
+  test('a click kept for another account is not taken by a tab of a different one', async() => {
+    const tabOfAccount1 = {id: 'tab-1', focus: vi.fn()};
+    const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};
+    handshake(tabOfAccount1);
+    handshake(tabOfAccount2);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client === tabOfAccount1 ? 1 : 2);
+
+    // * no tab of account 2 yet: the click waits for one, in a window opened for it
+    (window as any).clients = {matchAll: async() => [tabOfAccount1], openWindow: vi.fn()};
+    await ping();
+    mocks.invokeVoid.mockClear();
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: '1'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    // * account 1's tab pings first: the click is not its, and it stays for account 2's tab
+    await ping(tabOfAccount1);
+    expect(mocks.invokeVoid, 'another account\'s tab took the click').not.toHaveBeenCalledWith('pushClick', expect.anything(), tabOfAccount1);
+
+    await ping(tabOfAccount2);
+    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
+    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), tabOfAccount2);
+  });
 });
