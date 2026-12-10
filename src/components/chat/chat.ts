@@ -1369,6 +1369,8 @@ export default class Chat extends EventListenerBase<{
     const shouldPrepareSharedMedia = sharedMediaTab && (
       !hotReloadGuard.appSidebarRight.sidebarEl.inert || sharedMediaTab.isInitialized
     );
+    // * a load that throws outright and one that rejects both come back as a rejection, which the caller logs
+    const loadSharedMedia = async() => sharedMediaTab?.loadSidebarMedia(true);
     let didReportPeerChangeFailure = false;
     const failPeerChange = () => {
       if(!middleware()) {
@@ -1525,11 +1527,9 @@ export default class Chat extends EventListenerBase<{
           }
 
           if(middleware() && shouldPrepareSharedMedia) {
-            try {
-              sharedMediaTab?.loadSidebarMedia(true);
-            } catch(error) {
+            loadSharedMedia().catch((error) => {
               this.log.error('peer change apply part failed:', peerId, 'sharedMedia', error);
-            }
+            });
           }
           if(!middleware()) {
             return;
@@ -1556,10 +1556,14 @@ export default class Chat extends EventListenerBase<{
       throw error;
     }
     const callbacks = Object.entries(callbacksObj) as Array<[string, (() => void) | undefined]>;
-    if(shouldPrepareSharedMedia) sharedMediaTab?.loadSidebarMedia(true);
-
     if(!middleware()) {
       return;
+    }
+
+    if(shouldPrepareSharedMedia) {
+      loadSharedMedia().catch((error) => {
+        this.log.error('peer change apply part failed:', peerId, 'sharedMedia', error);
+      });
     }
 
     applyUiCallbacks(callbacks);

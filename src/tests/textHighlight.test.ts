@@ -425,8 +425,8 @@ describe('highlightText', () => {
     vi.advanceTimersByTime(30e3); // * noticed as detached
     expect(registered('tg-search')).toHaveLength(1);
     vi.advanceTimersByTime(30e3); // * still detached after the grace → released
-    await Promise.resolve();
     expect(registered('tg-search')).toEqual([]);
+    await Promise.resolve();
     expect(CSS.highlights.size).toBe(0);
     expect(highlightSheet()).toBeNull();
   });

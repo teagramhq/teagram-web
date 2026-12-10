@@ -1177,11 +1177,13 @@ export class AppUsersManager extends AppManager {
 
         return topPeers;
       }, (error: ApiError) => {
+        // * only a flood wait is answered with the list from before; any other failure is the caller's to see
         const wait = error?.code === 420 && error.type?.match(/^FLOOD_WAIT_(\d+)$/);
-        if(wait) {
-          this.topPeersFloods[type] = Date.now() + +wait[1] * 1000;
+        if(!wait) {
+          throw error;
         }
 
+        this.topPeersFloods[type] = Date.now() + +wait[1] * 1000;
         return getStalePeers();
       });
     }).catch((err) => {

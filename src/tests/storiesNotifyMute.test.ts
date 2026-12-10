@@ -166,7 +166,7 @@ describe('stories notifications mute', () => {
 });
 
 describe('top peers', () => {
-  test('a failed request answers an empty list and is asked again instead of staying cached', async() => {
+  test('a failed request is asked again instead of staying cached', async() => {
     const manager = new AppUsersManager();
     const invokeApi = vi.fn()
     .mockRejectedValueOnce(new Error('FLOOD_WAIT_X'))
@@ -178,7 +178,7 @@ describe('top peers', () => {
       apiManager: {invokeApi}
     });
 
-    await expect(manager.getTopPeers('correspondents')).resolves.toEqual([]);
+    await expect(manager.getTopPeers('correspondents')).rejects.toThrow('FLOOD_WAIT_X');
     await expect(manager.getTopPeers('correspondents')).resolves.toEqual([]);
     expect(invokeApi).toHaveBeenCalledTimes(2);
   });
