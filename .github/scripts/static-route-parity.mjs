@@ -76,9 +76,22 @@ function unknownProbe(pagesRoot, buildRoute) {
   throw new Error('no unknown probe path is free of Pages files; add a name to UNKNOWN_PROBE_NAMES');
 }
 
+// Pages must never answer these routes. Leaving them out of the comparison is only sound while it holds.
+const NEVER_PUBLISHED_ROUTES = ['/healthz'];
+
+function assertNeverPublished(pagesRoot) {
+  for(const route of NEVER_PUBLISHED_ROUTES) {
+    const response = pagesResponse(pagesRoot, route);
+    if(response.status === 200) {
+      throw new Error(`the Pages tree publishes ${route} from ${response.file}, which must never be a Pages route`);
+    }
+  }
+}
+
 // Every .html file in the web root is a route with and without its extension, and every <dir>/index.html is
 // also its directory route, so a new page needs no edit here.
 export function deriveRoutes(webRoot, pagesRoot) {
+  assertNeverPublished(pagesRoot);
   const routes = new Set(FIXED_ROUTES);
   routes.add(unknownProbe(pagesRoot, (name) => `/${name}`));
   routes.add(unknownProbe(pagesRoot, (name) => `/${name}/${name}/nested`));

@@ -133,6 +133,16 @@ test('excludes the routes Pages must never publish, with a reason', () => {
   assert.equal(excludedReason('/index'), null);
 });
 
+test('rejects a Pages tree that answers /healthz, so the exclusion cannot hide a k3s mismatch', () => {
+  for(const file of ['healthz.html', 'healthz/index.html']) {
+    assert.throws(
+      () => deriveRoutes(makeTree({...imageFiles, [file]: 'ok'}), makeTree({...pagesFiles, [file]: 'ok'})),
+      /\/healthz/,
+      `${file} publishes /healthz`
+    );
+  }
+});
+
 test('resolves a route like GitHub Pages: exact file, dir index, then path.html, else 404.html', () => {
   const pagesRoot = makeTree(pagesFiles);
 
