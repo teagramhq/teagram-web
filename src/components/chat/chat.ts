@@ -62,8 +62,6 @@ import usePeerTranslation from '@hooks/usePeerTranslation';
 import debounce from '@helpers/schedulers/debounce';
 import appNavigationController from '@components/appNavigationController';
 import {LEFT_COLUMN_ACTIVE_CLASSNAME, RIGHT_COLUMN_ACTIVE_CLASSNAME, APP_TABS} from '@lib/appColumns';
-import {doubleRaf} from '@helpers/schedulers';
-import {getHeavyAnimationPromise} from '@hooks/useHeavyAnimationCheck';
 import {AckedResult} from '@lib/superMessagePort';
 import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import hasRights from '@appManagers/utils/chats/hasRights';
@@ -1326,7 +1324,6 @@ export default class Chat extends EventListenerBase<{
     });
   }
 
-  /** the current profile and the previous ones kept until it is built (see loadHiddenSharedMedia) */
   private destroySharedMediaTabs() {
     this.sharedMediaTabs.slice().forEach((tab) => this.destroySharedMediaTab(tab));
   }
@@ -1588,19 +1585,6 @@ export default class Chat extends EventListenerBase<{
     return () => {
       void deferred.apply().catch(noop);
     };
-  }
-
-  private loadHiddenSharedMedia(tab: AppSharedMediaTab, onLoaded: () => void) {
-    const middleware = this.middlewareHelper.get();
-    Promise.all([this.setPeerPromise, getHeavyAnimationPromise()])
-    .then(() => doubleRaf())
-    .then(() => {
-      if(!middleware() || this.sharedMediaTab !== tab) return;
-      // * the profiles it replaces go once it listens to the updates itself: the shared media lists they keep are
-      // * common to all of them, and an update in between would be lost to them
-      return tab.ensureLoaded().catch(noop).then(() => middleware() && onLoaded());
-    })
-    .catch(noop);
   }
 
   public getMessage(mid: number | FullMid) {
