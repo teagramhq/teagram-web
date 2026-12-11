@@ -62,14 +62,46 @@ test('probes two unknown paths that Pages answers with 404 in the prepared tree'
   assert.ok(probes.some((route) => route.split('/').length === 4), `expected a nested 404 probe in ${probes.join(' ')}`);
 });
 
-test('keeps the top-level 404 probe when the web root has a page at the old probe path', () => {
-  const pagesRoot = makeTree({...pagesFiles, 'devices.html': '<html>devices</html>'});
-  const routes = deriveRoutes(makeTree({...imageFiles, 'devices.html': '<html>devices</html>'}), pagesRoot);
+test('skips a probe name that a Pages file takes, and probes the next free name', () => {
+  const pagesRoot = makeTree({...pagesFiles, 'unknown-page.html': '<html>taken</html>'});
+  const routes = deriveRoutes(makeTree({...imageFiles, 'unknown-page.html': '<html>taken</html>'}), pagesRoot);
 
-  assert.ok(routes.includes('/devices'), 'the real page is still checked');
-  assert.equal(pagesResponse(pagesRoot, '/devices').status, 200);
-  const probes = routes.filter((route) => route.split('/').length === 2 && pagesResponse(pagesRoot, route).status === 404);
-  assert.ok(probes.length > 0, `expected a top-level 404 probe in ${routes.join(' ')}`);
+  assert.ok(routes.includes('/unknown-page'), 'the real page is still checked');
+  assert.equal(pagesResponse(pagesRoot, '/unknown-page').status, 200);
+  assert.ok(routes.includes('/missing-page'), `expected the next free probe in ${routes.join(' ')}`);
+  assert.equal(pagesResponse(pagesRoot, '/missing-page').status, 404);
+  assert.ok(
+    routes.some((route) => route.split('/').length === 4 && pagesResponse(pagesRoot, route).status === 404),
+    `expected a nested 404 probe in ${routes.join(' ')}`
+  );
+});
+
+test('fails when every unknown probe name is taken by a Pages file', () => {
+  const taken = Object.fromEntries(
+    ['unknown-page', 'missing-page', 'absent-page', 'gone-page'].map((name) => [`${name}.html`, '<html>taken</html>'])
+  );
+
+  assert.throws(
+    () => deriveRoutes(makeTree({...imageFiles, ...taken}), makeTree({...pagesFiles, ...taken})),
+    /no unknown probe path is free of Pages files/
+  );
+});
+
+test('compares a route that only the Pages tree publishes', () => {
+  const routes = deriveRoutes(makeTree(imageFiles), makeTree({...pagesFiles, 'extra.html': '<html>extra</html>'}));
+
+  assert.ok(routes.includes('/extra'), `expected /extra in ${routes.join(' ')}`);
+  assert.ok(routes.includes('/extra.html'), `expected /extra.html in ${routes.join(' ')}`);
+});
+
+test('excludes the Pages-generated 404.html route with a reason, since its body is probed at 404', () => {
+  const routes = deriveRoutes(makeTree(imageFiles), makeTree(pagesFiles));
+
+  assert.equal(routes.includes('/404.html'), false);
+  assert.equal(routes.includes('/404'), false);
+  assert.match(excludedReason('/404.html'), /\S/);
+  assert.match(excludedReason('/404'), /\S/);
+  assert.equal(excludedReason('/devices'), null);
 });
 
 test('covers a nested directory index by its directory route', () => {

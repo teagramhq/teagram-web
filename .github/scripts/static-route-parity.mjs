@@ -27,6 +27,10 @@ const EXCLUDED_ROUTE_RULES = [
   {
     match: (route) => RETIRED_VERSION_URLS.includes(route),
     reason: 'retired version paths are dropped at Pages publish, and the k3s image keeps the audited artifact unchanged'
+  },
+  {
+    match: (route) => route === '/404.html' || route === '/404',
+    reason: 'the Pages-generated 404.html error page is not an app route; Pages serves it with 200 at both paths, and the unknown-path probes compare its body at 404'
   }
 ];
 
@@ -88,17 +92,21 @@ function assertNeverPublished(pagesRoot) {
   }
 }
 
-// Every .html file in the web root is a route with and without its extension, and every <dir>/index.html is
-// also its directory route, so a new page needs no edit here.
+function addFileRoutes(routes, file) {
+  routes.add(`/${file}`);
+  if(file.endsWith('.html')) routes.add(`/${file.slice(0, -'.html'.length)}`);
+  if(file.endsWith('/index.html')) routes.add(`/${file.slice(0, -'/index.html'.length)}`);
+}
+
+// Every .html file in either tree is a route with and without its extension, and every <dir>/index.html is
+// also its directory route, so a new page needs no edit here. The Pages tree adds the routes only it publishes.
 export function deriveRoutes(webRoot, pagesRoot) {
   assertNeverPublished(pagesRoot);
   const routes = new Set(FIXED_ROUTES);
   routes.add(unknownProbe(pagesRoot, (name) => `/${name}`));
   routes.add(unknownProbe(pagesRoot, (name) => `/${name}/${name}/nested`));
-  for(const file of walkFiles(resolve(webRoot))) {
-    routes.add(`/${file}`);
-    if(file.endsWith('.html')) routes.add(`/${file.slice(0, -'.html'.length)}`);
-    if(file.endsWith('/index.html')) routes.add(`/${file.slice(0, -'/index.html'.length)}`);
+  for(const file of [...walkFiles(resolve(webRoot)), ...walkFiles(resolve(pagesRoot))]) {
+    addFileRoutes(routes, file);
   }
   return [...routes]
     .filter((route) => excludedReason(route) === null)
