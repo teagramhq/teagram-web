@@ -10,6 +10,10 @@ async function fetchRoute(base, path) {
   return {status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer())};
 }
 
+// A path no build ships as a page, so it is unknown on every web root. A shipped page such as devices.html answers 200
+// at its own path, and the route parity check covers those paths.
+const unknownProbePath = 'no-such-route-probe';
+
 // The service proxy prepends its own directives to Cache-Control, so it is checked as a list that contains no-store.
 const turnstileHeaderContract = {
   'x-content-type-options': 'nosniff',
@@ -47,9 +51,9 @@ async function verifyRouteContract(base) {
   const root = await fetchRoute(base, '');
   if(root.status !== 200) throw new Error('/ returned HTTP ' + root.status + ', expected 200');
 
-  const unknown = await fetchRoute(base, 'devices');
-  if(unknown.status !== 404) throw new Error('/devices returned HTTP ' + unknown.status + ', expected 404');
-  if(!unknown.body.equals(root.body)) throw new Error('/devices body differs from /');
+  const unknown = await fetchRoute(base, unknownProbePath);
+  if(unknown.status !== 404) throw new Error('/' + unknownProbePath + ' returned HTTP ' + unknown.status + ', expected 404');
+  if(!unknown.body.equals(root.body)) throw new Error('/' + unknownProbePath + ' body differs from /');
 
   // A shipped directory has no index, so it must answer 404 with the app shell, not a listing or 403.
   const directory = await fetchRoute(base, 'assets/');
