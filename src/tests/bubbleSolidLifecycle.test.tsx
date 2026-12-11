@@ -188,10 +188,12 @@ function makeSetPeerHarness(pendingHistory: Promise<void>, finishPeerChangePromi
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
     setPeerTempId: 0,
     chat,
+    unreadedSeen: new Set<number>(),
     managers: {
       appPeersManager: {isAnyGroup},
       apiFileManager: {setQueueId: vi.fn()},
       appMessagesManager: {getReadMaxIdIfUnread: vi.fn(async() => 0), getInboxReadMaxId: vi.fn(async() => 0)},
+      appProfileManager: {getPeerSettings: vi.fn(() => new Promise<never>(() => undefined))},
       acknowledged: {appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: Promise.resolve(undefined)}))}}
     },
     log: Object.assign(vi.fn(), {bindPrefix: () => setPeerLogger}),
@@ -4314,6 +4316,7 @@ test('keeps a sender description poll in processBatch when message_sent rekeys i
   let committedBubbles: ReadonlySet<HTMLElement> = new Set();
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
     bubbles,
+    bubblesToReplace: new Map(),
     changedMids,
     bubbleGroups,
     chat: {selection: {isSelecting: false}, setPeerPromise: false},
@@ -4384,6 +4387,7 @@ test('passes viewport-slice group changes to its history batch', () => {
   });
   const bubbleGroups = {mountUnmountGroups: vi.fn()};
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
+    bubblesToReplace: new Map(),
     chat: {
       getMessageByPeer: vi.fn(() => undefined),
       selection: {isSelecting: false}
@@ -4426,6 +4430,7 @@ test('mounts viewport-slice groups with the history batch groups once', async() 
   });
   let queuedGroups: Set<object>;
   const harness = Object.assign(Object.create(ChatBubbles.prototype), {
+    bubblesToReplace: new Map(),
     changedMids: new Map(),
     bubbleGroups: {
       firstGroup: undefined,

@@ -6850,9 +6850,11 @@ export default class ChatBubbles {
       this.peerSettings,
       this.testPeerNonContactState
     );
+    const restoreHeldReads = samePeer && this.keepHeldReads();
     this.cleanup();
     if(samePeer) {
       this.peerSettings = retainedMessageLinkPolicy.peerSettings;
+      if(restoreHeldReads) restoreHeldReads();
       this.testPeerNonContactState = retainedMessageLinkPolicy.testPeerNonContactState;
     }
     this.refreshTestPeerNonContactState();
@@ -7289,6 +7291,9 @@ export default class ChatBubbles {
       this.onScroll();
       void this.loadEphemeralHistory();
 
+      // * once it has settled: for the next opening of a chat like it
+      afterSetPromise.then(() => pause(1000)).then(() => fastRaf(() => middleware() && this.rememberLayout())).catch(noop);
+
       afterSetPromise.then(() => { // check whether list isn't full
         if(!middleware()) {
           return;
@@ -7328,6 +7333,8 @@ export default class ChatBubbles {
           savedPosition
         })
       ]).then(() => {
+        if(!middleware()) return;
+        this.requestPeerSettingsForReads(peerId);
         log('scrolledAllDown:', scrollable.loadedAll.bottom);
         if(scrollable.loadedAll.bottom && topMessageFullMid !== EMPTY_FULL_MID && !this.unreaded.size) {
           this.onScrolledAllDown();
@@ -7342,7 +7349,7 @@ export default class ChatBubbles {
         );
 
         if(dialog?.pFlags.unread_mark) {
-          this.managers.appMessagesManager.markDialogUnread({peerId, monoforumThreadId: this.chat.monoforumThreadId, read: true});
+          this.readUnreadMark(dialog.top_message);
         }
       }
 
@@ -7868,11 +7875,12 @@ export default class ChatBubbles {
       this.messagesQueueOnRenderAdditional?.();
     }
 
-    this.commitBubbleReplacements(
-      new Set(loadQueue.map(({bubble}) => bubble)),
-      scrollSaver,
-      groups
-    );
+    const renderedBubbles = new Set(loadQueue.map(({bubble}) => bubble));
+    const replacementTransition = this.captureReplacementTransition(renderedBubbles);
+    // what it is shown changing from lives on till it is shown: its pictures may still be on their way (a sticker's
+    // frame, asked of the worker that draws it)
+    const replacedSources: HTMLElement[] = [];
+    this.commitBubbleReplacements(renderedBubbles, scrollSaver, groups, replacementTransition && replacedSources);
 
     if(this.chat.selection.isSelecting) {
       loadQueue.forEach(({bubble}) => {
@@ -7899,7 +7907,16 @@ export default class ChatBubbles {
 
     this.updatePlaceholderPosition?.();
 
-    await restoreScroll?.();
+    // * the restore starts before the change is shown, as the scroll is set before it there
+    const restored = restoreScroll?.();
+    this.showBubbleTransition(replacementTransition);
+    if(replacedSources.length) {
+      (this.bubbleTransitionPromise || Promise.resolve()).then(() => {
+        replacedSources.forEach((bubble) => bubble.middlewareHelper.destroy());
+      });
+    }
+
+    await restored;
 
     m(pause(!this.chat.setPeerPromise ? 0 : 1000))
     .then(() => m(getHeavyAnimationPromise()))
