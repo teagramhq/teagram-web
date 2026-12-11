@@ -62,12 +62,29 @@ describe('guest sign-out confirmation', () => {
     expect(mocks.logOut).not.toHaveBeenCalled();
   });
 
-  it('shows a general sign-out error when a regular account cannot log out', async() => {
+  it('shows a general sign-out error and logs it when a regular account cannot log out', async() => {
+    const error = new Error('offline');
     mocks.forgetGuest.mockResolvedValueOnce({kind: 'noGuest'});
-    mocks.logOut.mockRejectedValueOnce(new Error('offline'));
+    mocks.logOut.mockRejectedValueOnce(error);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     showLogOutPopup();
 
     await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.SignOutFailed'}));
+    expect(consoleError).toHaveBeenCalledWith('Could not sign out of the account', error);
+    consoleError.mockRestore();
+  });
+
+  it('shows the guest sign-out error and logs it when forgetting throws', async() => {
+    const error = new Error('storage unavailable');
+    mocks.forgetGuest.mockRejectedValueOnce(error);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    showLogOutPopup();
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Guest.SignOutFailed'}));
+    expect(consoleError).toHaveBeenCalledWith('Could not sign out of the guest account', error);
+    expect(mocks.logOut).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

@@ -25,10 +25,12 @@ export default function showLogOutPopup() {
       }
       try {
         await managers.apiManager.logOut();
-      } catch{
+      } catch(error) {
+        console.error('Could not sign out of the account', error);
         toastNew({langPackKey: 'Teagram.SignOutFailed'});
       }
-    } catch{
+    } catch(error) {
+      console.error('Could not sign out of the guest account', error);
       toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
     }
   }, (): undefined => undefined);
