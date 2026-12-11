@@ -1057,6 +1057,41 @@ test('logs the peer id when shared media loading fails during deferred apply', a
   expect(dispatchEvent).toHaveBeenCalledWith('peer_changed', chat);
 });
 
+test('logs the peer id when shared media loading rejects during deferred apply', async() => {
+  const failure = new Error('shared media load rejected');
+  const {chat, sharedMediaTab, events} = makePeerChangeChat();
+  sharedMediaTab.loadSidebarMedia = vi.fn(() => Promise.reject(failure));
+
+  const prepared = await Chat.prototype.finishPeerChange.call(chat, {
+    peerId,
+    middleware: () => true,
+    deferUiCallbacks: true
+  }) as {ready: Promise<{error: unknown, name: string} | undefined>, apply: () => Promise<void>};
+  await prepared.ready;
+  await prepared.apply();
+
+  await vi.waitFor(() => {
+    expect(chat.log.error).toHaveBeenCalledWith('peer change apply part failed:', peerId, 'sharedMedia', failure);
+  });
+  expect(events).toEqual(['topbar', 'bubbles', 'input', 'sharedMedia', 'backgrounds']);
+});
+
+test('logs the peer id when shared media loading rejects during direct apply', async() => {
+  const failure = new Error('shared media load rejected');
+  const {chat, sharedMediaTab, events} = makePeerChangeChat();
+  sharedMediaTab.loadSidebarMedia = vi.fn(() => Promise.reject(failure));
+
+  await Chat.prototype.finishPeerChange.call(chat, {
+    peerId,
+    middleware: () => true
+  });
+
+  await vi.waitFor(() => {
+    expect(chat.log.error).toHaveBeenCalledWith('peer change apply part failed:', peerId, 'sharedMedia', failure);
+  });
+  expect(events).toEqual(['topbar', 'bubbles', 'input', 'sharedMedia', 'backgrounds']);
+});
+
 test('defers uninitialized shared media work while the right sidebar is hidden', async() => {
   moduleMocks.sidebarRight.sidebarEl.inert = true;
   const {chat, sharedMediaTab} = makePeerChangeChat();
