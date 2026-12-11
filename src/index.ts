@@ -9,7 +9,6 @@ import '@helpers/dom/previewRaf';
 import '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
-import {backToPreviousAccount} from '@/pages/backToPreviousAccount';
 
 import App from '@config/app';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
@@ -529,6 +528,8 @@ const onDocumentReady = async() => {
       await commonStateStorage.set({settings: unwrap(settings)});
     };
     const accountNumber = getCurrentAccount();
+    // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
+    const {backToPreviousAccount} = await import('./pages/backToPreviousAccount');
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,
@@ -807,6 +808,7 @@ const onDocumentReady = async() => {
 
     const {mountAuthFlow} = await import('./pages/mountAuthFlow');
     const accountNumber = getCurrentAccount();
+    const {backToPreviousAccount} = await import('./pages/backToPreviousAccount');
     mountAuthFlow(authState, {
       accountNumber,
       managers: rootScope.managers,
