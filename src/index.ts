@@ -9,6 +9,7 @@ import '@helpers/dom/previewRaf';
 import '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
+import {backToPreviousAccount} from '@/pages/backToPreviousAccount';
 
 import App from '@config/app';
 import blurActiveElement from '@helpers/dom/blurActiveElement';
@@ -55,7 +56,6 @@ import {doubleRaf} from '@helpers/schedulers';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import AccountController from '@lib/accounts/accountController';
 import {changeAccount} from '@lib/accounts/changeAccount';
-import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
 import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import sessionStorage from '@lib/sessionStorage';
 import {scopeServerStorageKey} from '@config/serverContext';
@@ -532,6 +532,7 @@ const onDocumentReady = async() => {
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,
+      back: backToPreviousAccount(accountNumber),
       toIm: () => import('./pages/bootstrapIm').then(({bootstrapIm}) => bootstrapIm()),
       openAccount: (accountNumber) => changeAccount(accountNumber),
       persistTheme
@@ -809,14 +810,7 @@ const onDocumentReady = async() => {
     mountAuthFlow(authState, {
       accountNumber,
       managers: rootScope.managers,
-      // * a page opened on a slot of its own to add an account goes back to the account it was added from
-      back: accountNumber !== 1 ? async(host) => {
-        await sessionStorage.set({should_animate_main: 1});
-        const previousAccount = getValidatedAccount(await sessionStorage.get('previous_account'));
-        await sessionStorage.delete('previous_account');
-        await host.leave();
-        changeAccount(previousAccount);
-      } : undefined,
+      back: backToPreviousAccount(accountNumber),
       toIm: () => import('./pages/bootstrapIm').then(({bootstrapIm}) => bootstrapIm()),
       openAccount: (accountNumber) => changeAccount(accountNumber)
     });
