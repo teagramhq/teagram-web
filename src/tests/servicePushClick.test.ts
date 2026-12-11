@@ -162,7 +162,8 @@ describe('a notification click', () => {
     tellAccount();
     await older;
 
-    const newWindow = {};
+    const newWindow = {id: 'new-window', focus: vi.fn()};
+    handshake(newWindow);
     await ping(newWindow);
     expect(mocks.invokeVoid, 'the newer click was lost').toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), newWindow);
   });
@@ -219,5 +220,35 @@ describe('a notification click', () => {
     await ping(port);
     expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
     expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), port);
+  });
+
+  test('a click kept for an account is not given to a tab that has not proved it belongs to this server', async() => {
+    mocks.getClientAccount.mockImplementation(async() => 2);
+    const unhandshakedTab = {id: 'tab-unknown', focus: vi.fn()};
+    const otherServerTab = {id: 'tab-other-server', focus: vi.fn()};
+    const handshakedTab = {id: 'tab-2', focus: vi.fn()};
+    connectedServerIds.set(otherServerTab.id, 'other-server');
+    handshake(handshakedTab);
+
+    // * no tab of account 2 yet: the click waits for one
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
+    await ping();
+    mocks.invokeVoid.mockClear();
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: '1'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    // * a tab of account 2 that has not handshaked, or that belongs to another server, takes nothing
+    await ping(unhandshakedTab);
+    await ping(otherServerTab);
+    expect(mocks.invokeVoid, 'a tab outside this server took the click').not.toHaveBeenCalled();
+
+    await ping(handshakedTab);
+    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
+    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), handshakedTab);
   });
 });

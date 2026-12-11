@@ -522,7 +522,13 @@ async function deliverPendingNotification(source: MessageEventSource) {
   }
 
   // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
-  const accountNumber = await getClientAccount(getPingClient(source));
+  const pingClient = getPingClient(source);
+  // * a window that has not proven it belongs to this server gets no notification-click routing
+  if(connectedServerIds.get(pingClient.id) !== getActiveServerId()) {
+    return;
+  }
+
+  const accountNumber = await getClientAccount(pingClient);
   if(pendingNotification !== pending || (pending.accountNumber !== undefined && accountNumber !== pending.accountNumber)) {
     return;
   }
