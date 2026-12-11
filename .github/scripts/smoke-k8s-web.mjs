@@ -10,9 +10,11 @@ async function fetchRoute(base, path) {
   return {status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer())};
 }
 
-// A path no build ships as a page, so it is unknown on every web root. A shipped page such as devices.html answers 200
-// at its own path, and the route parity check covers those paths.
-const unknownProbePath = 'no-such-route-probe';
+// A path named for this build's commit, so no page the build ships can answer at it. A shipped page such as
+// devices.html answers 200 at its own path, and the route parity check covers those paths.
+function unknownProbePath(sourceCommit) {
+  return 'no-such-route-' + sourceCommit;
+}
 
 // The service proxy prepends its own directives to Cache-Control, so it is checked as a list that contains no-store.
 const turnstileHeaderContract = {
@@ -35,7 +37,7 @@ function missingTurnstileHeaders(headers) {
   return missing;
 }
 
-async function verifyRouteContract(base) {
+async function verifyRouteContract(base, probePath) {
   const page = await fetchRoute(base, 'turnstile.html');
   if(page.status !== 200) throw new Error('/turnstile.html returned HTTP ' + page.status + ', expected 200');
 
@@ -51,9 +53,9 @@ async function verifyRouteContract(base) {
   const root = await fetchRoute(base, '');
   if(root.status !== 200) throw new Error('/ returned HTTP ' + root.status + ', expected 200');
 
-  const unknown = await fetchRoute(base, unknownProbePath);
-  if(unknown.status !== 404) throw new Error('/' + unknownProbePath + ' returned HTTP ' + unknown.status + ', expected 404');
-  if(!unknown.body.equals(root.body)) throw new Error('/' + unknownProbePath + ' body differs from /');
+  const unknown = await fetchRoute(base, probePath);
+  if(unknown.status !== 404) throw new Error('/' + probePath + ' returned HTTP ' + unknown.status + ', expected 404');
+  if(!unknown.body.equals(root.body)) throw new Error('/' + probePath + ' body differs from /');
 
   // A shipped directory has no index, so it must answer 404 with the app shell, not a listing or 403.
   const directory = await fetchRoute(base, 'assets/');
@@ -122,5 +124,5 @@ const verifiedAssets = await verifyDeploymentAssetManifest({
 console.log('deployment_assets=verified files=' + verifiedAssets.length + ' sha=' + expectedSourceCommit);
 console.log('web root and its published assets verified: ' + baseUrl.pathname);
 
-await verifyRouteContract(baseUrl);
+await verifyRouteContract(baseUrl, unknownProbePath(assetManifest.sourceCommit));
 console.log('routes verified: /turnstile serves the Turnstile page, unknown paths answer 404 with the app shell');
