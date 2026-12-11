@@ -5,11 +5,10 @@ import {fileURLToPath} from 'node:url';
 import {RETIRED_VERSION_URLS, SOURCE_COMMIT_PATH} from './pages-paths.mjs';
 
 // Routes that every web root answers, whether or not a file backs them.
-const FIXED_ROUTES = [
-  '/',
-  '/devices',
-  '/devices/unknown/nested'
-];
+const FIXED_ROUTES = ['/'];
+
+// Names for the unknown-path probes; the first one Pages answers with 404 at each depth is used.
+const UNKNOWN_PROBE_NAMES = ['unknown-page', 'missing-page', 'absent-page', 'gone-page'];
 
 // Routes with no Pages answer to compare, each with the reason it is left out of the check.
 const EXCLUDED_ROUTE_RULES = [
@@ -58,18 +57,6 @@ function walkFiles(directory, prefix = '') {
   return files;
 }
 
-// Every .html file in the web root is a route with and without its extension, so a new page needs no edit here.
-export function deriveRoutes(webRoot) {
-  const routes = new Set(FIXED_ROUTES);
-  for(const file of walkFiles(resolve(webRoot))) {
-    routes.add(`/${file}`);
-    if(file.endsWith('.html')) routes.add(`/${file.slice(0, -'.html'.length)}`);
-  }
-  return [...routes]
-    .filter((route) => excludedReason(route) === null)
-    .sort();
-}
-
 // Follows GitHub Pages: an exact file, then <dir>/index.html, then <path>.html, else 404.html with status 404.
 export function pagesResponse(pagesRoot, route) {
   const relative = route.slice(1);
@@ -78,6 +65,31 @@ export function pagesResponse(pagesRoot, route) {
     if(isRegularFile(join(pagesRoot, candidate))) return {status: 200, file: candidate};
   }
   return {status: 404, file: '404.html'};
+}
+
+// A probe is a path Pages answers with 404, so a page in the web root at the same path cannot hide the 404 coverage.
+function unknownProbe(pagesRoot, buildRoute) {
+  for(const name of UNKNOWN_PROBE_NAMES) {
+    const route = buildRoute(name);
+    if(pagesResponse(pagesRoot, route).status === 404) return route;
+  }
+  throw new Error('no unknown probe path is free of Pages files; add a name to UNKNOWN_PROBE_NAMES');
+}
+
+// Every .html file in the web root is a route with and without its extension, and every <dir>/index.html is
+// also its directory route, so a new page needs no edit here.
+export function deriveRoutes(webRoot, pagesRoot) {
+  const routes = new Set(FIXED_ROUTES);
+  routes.add(unknownProbe(pagesRoot, (name) => `/${name}`));
+  routes.add(unknownProbe(pagesRoot, (name) => `/${name}/${name}/nested`));
+  for(const file of walkFiles(resolve(webRoot))) {
+    routes.add(`/${file}`);
+    if(file.endsWith('.html')) routes.add(`/${file.slice(0, -'.html'.length)}`);
+    if(file.endsWith('/index.html')) routes.add(`/${file.slice(0, -'/index.html'.length)}`);
+  }
+  return [...routes]
+    .filter((route) => excludedReason(route) === null)
+    .sort();
 }
 
 function digest(body) {
@@ -125,7 +137,7 @@ async function main() {
   const pagesRoot = option(args, '--pages-site');
   const baseUrl = option(args, '--base-url');
 
-  const routes = deriveRoutes(imageRoot);
+  const routes = deriveRoutes(imageRoot, resolve(pagesRoot));
   const mismatches = await compareRoutes({
     routes,
     pagesRoot: resolve(pagesRoot),

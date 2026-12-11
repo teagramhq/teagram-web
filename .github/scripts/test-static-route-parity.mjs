@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
@@ -38,7 +38,7 @@ const pagesFiles = {
 };
 
 test('derives the required route set from the built web root', () => {
-  const routes = deriveRoutes(makeTree(imageFiles));
+  const routes = deriveRoutes(makeTree(imageFiles), makeTree(pagesFiles));
 
   for(const route of [
     '/',
@@ -46,8 +46,6 @@ test('derives the required route set from the built web root', () => {
     '/index',
     '/turnstile.html',
     '/turnstile',
-    '/devices',
-    '/devices/unknown/nested',
     '/assets/app.js',
     '/mtproto-target.json'
   ]) {
@@ -55,14 +53,55 @@ test('derives the required route set from the built web root', () => {
   }
 });
 
+test('probes two unknown paths that Pages answers with 404 in the prepared tree', () => {
+  const pagesRoot = makeTree(pagesFiles);
+  const probes = deriveRoutes(makeTree(imageFiles), pagesRoot)
+    .filter((route) => pagesResponse(pagesRoot, route).status === 404);
+
+  assert.ok(probes.some((route) => route.split('/').length === 2), `expected a top-level 404 probe in ${probes.join(' ')}`);
+  assert.ok(probes.some((route) => route.split('/').length === 4), `expected a nested 404 probe in ${probes.join(' ')}`);
+});
+
+test('keeps the top-level 404 probe when the web root has a page at the old probe path', () => {
+  const pagesRoot = makeTree({...pagesFiles, 'devices.html': '<html>devices</html>'});
+  const routes = deriveRoutes(makeTree({...imageFiles, 'devices.html': '<html>devices</html>'}), pagesRoot);
+
+  assert.ok(routes.includes('/devices'), 'the real page is still checked');
+  assert.equal(pagesResponse(pagesRoot, '/devices').status, 200);
+  const probes = routes.filter((route) => route.split('/').length === 2 && pagesResponse(pagesRoot, route).status === 404);
+  assert.ok(probes.length > 0, `expected a top-level 404 probe in ${routes.join(' ')}`);
+});
+
+test('covers a nested directory index by its directory route', () => {
+  const routes = deriveRoutes(makeTree({...imageFiles, 'docs/index.html': '<html>docs</html>'}), makeTree(pagesFiles));
+
+  assert.ok(routes.includes('/docs'), `expected /docs in ${routes.join(' ')}`);
+  assert.ok(routes.includes('/docs/index.html'));
+  assert.ok(routes.includes('/docs/index'));
+});
+
+test('compares a nested directory route found by discovery', async() => {
+  const pagesRoot = makeTree(pagesFiles);
+  const routes = deriveRoutes(makeTree({...imageFiles, 'docs/index.html': '<html>docs</html>'}), pagesRoot);
+  const mismatches = await compareRoutes({
+    routes,
+    pagesRoot,
+    fetchK3s: async(route) => route === '/docs'
+      ? {status: 404, body: Buffer.from('<html>app</html>')}
+      : {status: pagesResponse(pagesRoot, route).status, body: readFileSync(join(pagesRoot, pagesResponse(pagesRoot, route).file))}
+  });
+
+  assert.deepEqual(mismatches.map((mismatch) => mismatch.route), ['/docs']);
+});
+
 test('covers every .well-known file of the web root', () => {
-  const routes = deriveRoutes(makeTree({...imageFiles, '.well-known/teagram-web/build.json': '{}'}));
+  const routes = deriveRoutes(makeTree({...imageFiles, '.well-known/teagram-web/build.json': '{}'}), makeTree(pagesFiles));
 
   assert.ok(routes.includes('/.well-known/teagram-web/build.json'));
 });
 
 test('covers a new top-level page without editing the check', () => {
-  const routes = deriveRoutes(makeTree({...imageFiles, 'about.html': '<html>about</html>'}));
+  const routes = deriveRoutes(makeTree({...imageFiles, 'about.html': '<html>about</html>'}), makeTree(pagesFiles));
 
   assert.ok(routes.includes('/about'));
   assert.ok(routes.includes('/about.html'));
@@ -73,7 +112,7 @@ test('excludes the routes Pages must never publish, with a reason', () => {
     ...imageFiles,
     'healthz': 'ok',
     'invite.html': '<html>invite</html>'
-  }));
+  }), makeTree(pagesFiles));
 
   assert.equal(routes.includes('/healthz'), false);
   assert.equal(routes.includes('/invite.html'), false);
