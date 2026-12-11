@@ -8,6 +8,7 @@ import {
   deriveRoutes,
   excludedReason,
   formatMismatch,
+  k3sRouteUrl,
   pagesResponse
 } from './static-route-parity.mjs';
 
@@ -234,5 +235,36 @@ test('reports no mismatch when every route answers alike', async() => {
       : {status: 200, body: Buffer.from('<html>app</html>')}
   });
 
+  assert.deepEqual(mismatches, []);
+});
+
+test('requests a route with its path characters percent-encoded', () => {
+  const base = 'http://127.0.0.1:18080/';
+
+  assert.equal(k3sRouteUrl(base, '/release#notes.html').pathname, '/release%23notes.html');
+  assert.equal(k3sRouteUrl(base, '/release#notes.html').hash, '');
+  assert.equal(k3sRouteUrl(base, '/what?x.html').pathname, '/what%3Fx.html');
+  assert.equal(k3sRouteUrl(base, '/what?x.html').search, '');
+  assert.equal(k3sRouteUrl(base, '/100%.html').pathname, '/100%25.html');
+  assert.equal(k3sRouteUrl(base, '/docs/a#b/c.html').pathname, '/docs/a%23b/c.html');
+  assert.equal(k3sRouteUrl(base, '/turnstile').pathname, '/turnstile');
+});
+
+test('compares a route whose file name holds a URL delimiter against its own file', async() => {
+  const pagesRoot = makeTree({'release#notes.html': '<html>notes</html>'});
+  const routes = deriveRoutes(pagesRoot, pagesRoot);
+  assert.ok(routes.includes('/release#notes.html'));
+
+  const requested = [];
+  const mismatches = await compareRoutes({
+    routes: ['/release#notes.html'],
+    pagesRoot,
+    fetchK3s: async(route) => {
+      requested.push(k3sRouteUrl('http://127.0.0.1:18080/', route).pathname);
+      return {status: 200, body: Buffer.from('<html>notes</html>')};
+    }
+  });
+
+  assert.deepEqual(requested, ['/release%23notes.html']);
   assert.deepEqual(mismatches, []);
 });

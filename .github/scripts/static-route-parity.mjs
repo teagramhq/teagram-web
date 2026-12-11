@@ -113,6 +113,12 @@ export function deriveRoutes(webRoot, pagesRoot) {
     .sort();
 }
 
+// A file name may hold '#' or '?', which a URL reads as a fragment or query, so each segment is encoded.
+export function k3sRouteUrl(baseUrl, route) {
+  const path = route.split('/').map((segment) => encodeURIComponent(segment)).join('/');
+  return new URL(path, baseUrl);
+}
+
 function digest(body) {
   return createHash('sha256').update(body).digest('hex');
 }
@@ -163,7 +169,7 @@ async function main() {
     routes,
     pagesRoot: resolve(pagesRoot),
     fetchK3s: async(route) => {
-      const response = await fetch(new URL(route, baseUrl), {cache: 'no-store', redirect: 'manual'});
+      const response = await fetch(k3sRouteUrl(baseUrl, route), {cache: 'no-store', redirect: 'manual'});
       return {status: response.status, body: Buffer.from(await response.arrayBuffer())};
     }
   });

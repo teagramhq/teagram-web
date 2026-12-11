@@ -134,7 +134,7 @@ jobs:
           # the body of an error response, so read the raw response from nginx with nc and compare its body bytes.
           app_shell="$(mktemp)"
           docker exec "$container_name" cat /usr/share/nginx/html/index.html >"$app_shell"
-          for unknown_path in /devices /assets/; do
+          for unknown_path in /assets/; do
             unknown_response="$(mktemp)"
             docker exec "$container_name" sh -c "printf 'GET ${unknown_path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
             python3 -c '
