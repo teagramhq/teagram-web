@@ -17,7 +17,9 @@ export const PERFORMANCE_REPEATS = 9;
 // bounded amount. Only entries the base commit does not already have count, so later PRs are back at zero.
 export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * the chat-list boundary of the merged head, re-baselined until MAIN-5118 brings it back: upstream's accounts-in-place
-// * structure (e7fc6dd9c) loads 146 requests and 4,862,803 startup bytes where master loads 55 and 4,484,106
+// * structure (e7fc6dd9c) loads 146 requests and 4,862,136 startup bytes where master loads 55 and 4,484,106. The
+// * ceiling adds 667 bytes of local growth: the signed-out boot back handler, which keeps the back button on account
+// * slots 2 and later, lives in the entry chunk, so the merged head measures 4,862,803
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_862_803});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
