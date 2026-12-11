@@ -405,6 +405,24 @@ test('immediate preloader dismissal removes its nodes before the next frame', as
   container.remove();
 });
 
+test('the cached settings of a new peer go into its first render, and a same-peer jump keeps the peer they are for', async() => {
+  const settings = {_: 'peerSettings', pFlags: {}} as any;
+  const {harness} = makeMountableSetPeerHarness();
+  harness.chat.getMessageByPeer = (): undefined => undefined;
+  harness.skippedMids = new Set();
+  harness.getMountedBubble = vi.fn(async() => ({bubble: document.createElement('div')}));
+  harness.managers.acknowledged.appProfileManager.getPeerSettings = vi.fn(async() => ({cached: true, result: settings}));
+
+  const first = await harness.setPeer({peerId, samePeer: false, sameSearch: false});
+  expect(harness.peerSettings).toBe(settings);
+  expect(harness.peerSettingsPeerId).toBe(peerId);
+
+  await harness.setPeer({peerId, samePeer: true, sameSearch: true});
+  await expect(first.promise).rejects.toBe(PEER_CHANGED_ERROR);
+  expect(harness.peerSettings).toBe(settings);
+  expect(harness.peerSettingsPeerId).toBe(peerId);
+});
+
 test('prepares cached peer completion while initial history renders', async() => {
   const pendingHistory = new Promise<void>(() => {});
   const {harness, finishPeerChange} = makeSetPeerHarness(pendingHistory);
@@ -5557,7 +5575,7 @@ describe('first history page asked for during a peer change', () => {
       setPeerTempId: 1,
       isFirstLoad: true,
       bubbleGroups: {groups: []},
-      managers: {acknowledged: {appMessagesManager: {getHistory}}},
+      managers: {acknowledged: {appMessagesManager: {getHistory}, appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: undefined}))}}},
       chat: {
         peerId,
         type: ChatType.Chat,
@@ -5658,7 +5676,7 @@ describe('first history page asked for during a peer change', () => {
 
   test('a prefetch nobody takes does not leave an unhandled rejection, and says why it failed', async() => {
     const failure = new Error('worker gone');
-    const {harness} = createHarness({managers: {acknowledged: {appMessagesManager: {getHistory: vi.fn(() => Promise.reject(failure))}}}});
+    const {harness} = createHarness({managers: {acknowledged: {appMessagesManager: {getHistory: vi.fn(() => Promise.reject(failure))}, appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: undefined}))}}}});
     const unhandled: unknown[] = [];
     const onUnhandledRejection = (reason: unknown) => unhandled.push(reason);
     process.on('unhandledRejection', onUnhandledRejection);
@@ -5720,7 +5738,7 @@ describe('peer changes racing over the prefetched first page', () => {
     });
     harness.log.warn = vi.fn();
     harness.log.error = vi.fn();
-    harness.managers.acknowledged = {appMessagesManager: {getHistory}};
+    harness.managers.acknowledged = {appMessagesManager: {getHistory}, appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: undefined}))}};
     harness.managers.appMessagesManager.getReadMaxIdIfUnread = vi.fn(async() => 0);
 
     const open = (peer: PeerId, samePeer = false) => {

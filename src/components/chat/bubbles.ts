@@ -6620,10 +6620,17 @@ export default class ChatBubbles {
     let hasReadInfo = false;
     let savedPosition: ReturnType<AppImManager['getChatSavedPosition']>;
     let hasSavedPosition = false;
+    // * the sender's settings the worker already has go into the first render: put up with the chat's other parts,
+    // * after the bubbles are built, they would take an unknown sender's links away a frame later
+    let cachedPeerSettings: PeerSettings;
     if(!samePeer) {
       // onChangePeer updates the peer type synchronously, then awaits its metadata lookups.
       // Start the independent unread/dialog reads during that wait for ordinary chat opens.
       const peerChange = this.chat.onChangePeer(options, m);
+      const peerSettingsPromise = peerId.isUser() ? this.managers.acknowledged.appProfileManager.getPeerSettings(peerId).then(
+        (acked) => acked.cached ? acked.result : undefined,
+        (): PeerSettings => undefined
+      ) : undefined;
       if(!options.lastMsgId) {
         savedPosition = this.chat.appImManager.getChatSavedPosition(this.chat);
         hasSavedPosition = true;
@@ -6655,6 +6662,8 @@ export default class ChatBubbles {
       } else {
         await m(peerChange);
       }
+
+      cachedPeerSettings = await m(peerSettingsPromise);
     }
 
     /* if(samePeer && this.chat.setPeerPromise) {
@@ -6850,12 +6859,18 @@ export default class ChatBubbles {
       this.peerSettings,
       this.testPeerNonContactState
     );
+    const retainedPeerSettingsPeerId = this.peerSettingsPeerId;
     const restoreHeldReads = samePeer && this.keepHeldReads();
     this.cleanup();
     if(samePeer) {
       this.peerSettings = retainedMessageLinkPolicy.peerSettings;
+      this.peerSettingsPeerId = retainedPeerSettingsPeerId;
       if(restoreHeldReads) restoreHeldReads();
       this.testPeerNonContactState = retainedMessageLinkPolicy.testPeerNonContactState;
+    } else {
+      this.peerSettings = cachedPeerSettings;
+      // * `setPeerSettings` skips the same settings coming again, so these are the ones the reads are held by
+      if(cachedPeerSettings) this.peerSettingsPeerId = peerId;
     }
     this.refreshTestPeerNonContactState();
     const chatInner = this.chatInner = this.createChatInner();
