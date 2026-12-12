@@ -71,7 +71,7 @@ describe('guest sign-out confirmation', () => {
     showLogOutPopup();
 
     await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.SignOutFailed'}));
-    expect(consoleError).toHaveBeenCalledWith('Could not sign out of the account', error);
+    expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not sign out of the account', error);
     consoleError.mockRestore();
   });
 
@@ -83,7 +83,7 @@ describe('guest sign-out confirmation', () => {
     showLogOutPopup();
 
     await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Guest.SignOutFailed'}));
-    expect(consoleError).toHaveBeenCalledWith('Could not sign out of the guest account', error);
+    expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not sign out of the guest account', error);
     expect(mocks.logOut).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });

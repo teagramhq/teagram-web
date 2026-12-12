@@ -9,6 +9,9 @@ import {SuperTabProvider} from '@components/solidJsTabs/superTabProvider';
 import {openThenPrepareSharedMediaTab} from './sharedMediaTabHelpers';
 import type {ChatSetPeerOptions} from '@lib/appImManager';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
+import {logger} from '@lib/logger';
+
+const log = logger('SharedMediaTab');
 
 export type SharedMediaImpl = {
   setQuery: () => void;
@@ -133,7 +136,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
       this.init = null;
       if(result instanceof Promise) await result;
     } catch(error) {
-      console.error('open tab error', error);
+      log.error('open tab error', error);
     }
   }
 
@@ -198,7 +201,7 @@ export default class AppSharedMediaTab extends SliderSuperTab {
             this._initialLoadPromise = undefined;
             this._initialLoadContext = undefined;
           }
-          console.error('open tab error', error);
+          log.error('open tab error', error);
         }
       })();
       this._initialLoadPromise = initialLoadPromise;

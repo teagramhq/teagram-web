@@ -1003,7 +1003,10 @@ export async function checkLangPackForUpdates() {
   // * a pack stored before its language's direction was kept asks the server once
   if(storedLangPack.rtl === undefined) {
     // oxlint-disable-next-line tweb/managers-before-await -- the pack is the app's, any account fetches it
-    const language = await rootScope.managers.appLangPackManager.getLanguage(storedLangPack.lang_code, 'web').catch((): undefined => undefined);
+    const language = await rootScope.managers.appLangPackManager.getLanguage(storedLangPack.lang_code, 'web').catch((error): undefined => {
+      console.warn('Could not read the language direction', error);
+      return undefined;
+    });
     if(language && storedLangPack.lang_code === I18n.getLastRequestedLangCode()) {
       storedLangPack.rtl = !!language.pFlags.rtl;
       await I18n.saveLangPack(storedLangPack, true);

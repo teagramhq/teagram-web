@@ -1,4 +1,7 @@
+import {logger} from '@lib/logger';
+
 const PATH = '/cds/v1/tokenize/card';
+const log = logger('SmartGlocal');
 
 /**
  * Where Smart Glocal turns a card into a token. The payment form may name its own endpoint, which is
@@ -11,7 +14,7 @@ export default function getSmartGlocalTokenizeUrl(tokenizeUrl: unknown, isTest?:
     url = new URL(tokenizeUrl as string);
   } catch(err) {
     // no endpoint named is the usual case; a named one that is not a URL is a misconfigured invoice
-    if(tokenizeUrl) console.warn('Smart Glocal tokenize_url is not a URL, the default endpoint is used', tokenizeUrl, err);
+    if(tokenizeUrl) log.warn('tokenize_url is not a URL, the default endpoint is used', tokenizeUrl, err);
   }
 
   if(

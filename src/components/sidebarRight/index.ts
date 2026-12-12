@@ -12,6 +12,9 @@ import installColumnResize from '@helpers/installColumnResize';
 import animationIntersector from '@components/animationIntersector';
 import {APP_TABS, RIGHT_COLUMN_ACTIVE_CLASSNAME} from '@lib/appColumns';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {logger} from '@lib/logger';
+
+const log = logger('SidebarRight');
 
 
 export class AppSidebarRight extends SidebarSlider {
@@ -71,7 +74,7 @@ export class AppSidebarRight extends SidebarSlider {
     if(tab && shown) {
       // * one that fails to fill goes up as it is: the column would keep another chat's profile otherwise
       tab.ensureLoaded().catch((error) => {
-        console.error('shared media profile failed to load', error);
+        log.error('shared media profile failed to load', error);
         this.mountCurrentSharedMediaTab(tab);
       });
     }
@@ -188,7 +191,7 @@ export class AppSidebarRight extends SidebarSlider {
     const tab = this.sharedMediaTab;
     if(!active && tab && !tab.isLoaded) {
       const pending = this.pendingOpening = {};
-      return tab.ensureLoaded().catch((error) => console.error('shared media profile failed to load', error)).then(() => {
+      return tab.ensureLoaded().catch((error) => log.error('shared media profile failed to load', error)).then(() => {
         if(this.pendingOpening !== pending) return;
         this.pendingOpening = undefined;
         // * the chat was closed meanwhile: nothing to show
