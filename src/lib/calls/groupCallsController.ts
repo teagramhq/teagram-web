@@ -1,8 +1,9 @@
 import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import EventListenerBase from '@helpers/eventListenerBase';
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
-import type {AppManagers} from '@lib/managers';
+import type {TabManagers} from '@lib/managers';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
 import type {GroupCallsController} from '@lib/calls/groupCallsControllerImpl';
 import type {PendingGroupCallEvent} from '@lib/calls/groupCallsControllerTypes';
@@ -13,12 +14,12 @@ type GroupCallsControllerEvents = {
 
 /** Load the group-call engine on its first update or user action. */
 export class GroupCallsControllerFacade extends EventListenerBase<GroupCallsControllerEvents> {
-  private managers?: AppManagers;
+  private managers?: TabManagers;
   private controller?: GroupCallsController;
   private loading?: Promise<GroupCallsController>;
   private pendingEvents: PendingGroupCallEvent[] = [];
 
-  public construct(managers: AppManagers) {
+  public construct(managers: TabManagers) {
     if(this.managers) return;
     this.managers = managers;
 
@@ -39,6 +40,8 @@ export class GroupCallsControllerFacade extends EventListenerBase<GroupCallsCont
     if(this.controller) return Promise.resolve(this.controller);
     if(this.loading) return this.loading;
     if(!this.managers) return Promise.reject(new Error('group call engine requested before managers were constructed'));
+    // * the account this engine was started for: read once, before the chunk loads
+    const managers = bindManagersToSession(this.managers);
 
     this.loading = import('@lib/calls/groupCallsControllerImpl').then(({default: controller}) => {
       controller.addEventListener('instance', (instance, isRecovery) => {
@@ -46,7 +49,7 @@ export class GroupCallsControllerFacade extends EventListenerBase<GroupCallsCont
       });
 
       this.controller = controller;
-      controller.construct(this.managers!);
+      controller.construct(managers);
 
       const pendingEvents = this.pendingEvents;
       this.pendingEvents = [];

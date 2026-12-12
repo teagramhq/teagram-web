@@ -10,6 +10,7 @@ import Section from '@components/section';
 import {toastNew} from '@components/toast';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppTwoStepVerificationHintTab} from '@components/solidJsTabs/tabs';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const TwoStepVerificationHint: Component = () => {
   const [tab] = useSuperTab<typeof AppTwoStepVerificationHintTab>();

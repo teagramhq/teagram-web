@@ -48,7 +48,7 @@ function createHarness() {
       getDateForDateContainer: () => ({dateTimestamp: 100000}),
       getDateContainerByTimestamp: () => dateContainer,
       deleteEmptyDateGroups: vi.fn(),
-      getMiddleware: () => ({create: () => ({get: vi.fn(), clean: vi.fn()})})
+      getMiddleware: () => ({create: () => ({get: vi.fn(), clean: vi.fn(), destroy: vi.fn()})})
     }
   } as any;
   const groups = new BubbleGroups(chat);

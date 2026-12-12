@@ -42,7 +42,7 @@ import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/auth
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
-import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
+import TempAuthKeys, {StoredTempAuthKey} from '@lib/mtproto/tempAuthKeys';
 /**
  * To not be used in an ApiManager instance as there is no account number attached to it
  */
@@ -73,6 +73,7 @@ export class ApiManager extends ApiManagerMethods {
   private nextAuthKeyRecoveryId: number;
   // * Perfect Forward Secrecy: temporary keys per DC, and per its media cluster
   private tempAuthKeys: {[dcIdAndCluster: string]: TempAuthKeys};
+  private droppedTempAuthKeys: boolean;
   private baseDcId: DcId;
   private finishFirstDialogsDispatchTrace?: () => void;
 
@@ -405,7 +406,8 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     const accountData = await AccountController.get(this.getAccountNumber());
-    const baseDcId = accountData.dcId ? assertValidDcId(accountData.dcId) : undefined;
+    const storedDcId = accountData.dcId || accountData.sign_in_dc_id;
+    const baseDcId = storedDcId ? assertValidDcId(storedDcId) : undefined;
     if(!this.baseDcId) {
       if(!baseDcId) {
         this.setBaseDcId(App.baseDcId);
@@ -433,13 +435,17 @@ export class ApiManager extends ApiManagerMethods {
 
     const accountNumber = this.getAccountNumber();
     const accountData = isNewAccount ? undefined : await AccountController.get(accountNumber);
+    // * a sign-in is over once the account is recorded: a tab that switches to it right after reads it
     await AccountController.update(accountNumber, {
       date: (userAuth as UserAuth).date,
       userId: (userAuth as UserAuth).id,
       dcId: (userAuth as UserAuth).dcID as TrueDcId,
+      sign_in_dc_id: undefined,
       newAccountUserId: isNewAccount ? userAuth.id :
         accountData?.newAccountUserId === userAuth.id ? userAuth.id : null
     });
+
+    this.appAccountManager.saveSessionUser();
   }
 
   public setBaseDcId(dcId: DcId) {
@@ -457,8 +463,15 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = dcId;
 
-    AccountController.update(this.getAccountNumber(), {
-      dcId: this.baseDcId as TrueDcId
+    // * a slot with a DC is a signed-in account to Web A, which opens it as one: until the sign-in records it
+    // * (setUserAuth), the DC is kept apart, for a sign-in that goes on after a reload
+    AccountController.update(this.getAccountNumber(), (data) => {
+      const dcId = this.baseDcId as TrueDcId;
+      if(data.userId) {
+        return data.dcId === dcId ? undefined : {dcId};
+      }
+
+      return data.sign_in_dc_id === dcId ? undefined : {sign_in_dc_id: dcId};
     });
   }
 
@@ -514,6 +527,7 @@ export class ApiManager extends ApiManagerMethods {
   private async logOutLocally() {
     if(this.loggingOut) return;
 
+
     this.loggingOut = true;
     const accountNumber = this.getAccountNumber();
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
@@ -554,6 +568,9 @@ export class ApiManager extends ApiManagerMethods {
         accountNumberOnlyCredentialCleanup = true;
       }
     }
+
+    // * a write still on its way would bring the data back after it is gone
+    await AccountController.whenUpdated(accountNumber);
 
     try {
       await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
@@ -695,6 +712,10 @@ export class ApiManager extends ApiManagerMethods {
       };
     }
 
+    if(!Modes.pfs) {
+      this.dropTempAuthKeys();
+    }
+
     let transport = this.chooseServer(dcId, connectionType, transportType);
     return this.gettingNetworkers[getKey] = AccountController
     .get(this.getAccountNumber())
@@ -794,8 +815,45 @@ export class ApiManager extends ApiManagerMethods {
         ...options,
         dcId,
         serverSalt: options.authKey.serverSalt
-      })
+      }),
+      load: async() => (await AccountController.get(this.getAccountNumber())).temp_auth_keys?.[key],
+      store: (stored) => this.storeTempAuthKey(key, stored)
     });
+  }
+
+  // * Kept in the account's data next to the permanent keys they are bound to: encrypted with them
+  // * under a passcode, and gone with them at log out
+  private storeTempAuthKey(key: string, stored: StoredTempAuthKey) {
+    AccountController.update(this.getAccountNumber(), (data) => {
+      // * nothing is written for an account that is logging out, nor while the accounts move to
+      // * other slots after a log out - this one may no longer be in its own
+      if(this.loggingOut || AccountController.shifting) {
+        return;
+      }
+
+      const keys = {...data.temp_auth_keys};
+      if(stored) {
+        keys[key] = stored;
+      } else {
+        delete keys[key];
+      }
+
+      return {temp_auth_keys: keys};
+    }).catch((err) => {
+      this.log.error('can\'t keep temporary auth key', err);
+    });
+  }
+
+  // * with PFS off (?noPfs=1) the kept keys have no use, and are not kept
+  private dropTempAuthKeys() {
+    if(this.droppedTempAuthKeys) {
+      return;
+    }
+
+    this.droppedTempAuthKeys = true;
+    AccountController.update(this.getAccountNumber(), (data) => {
+      return !this.loggingOut && !AccountController.shifting && data.temp_auth_keys ? {temp_auth_keys: undefined} : undefined;
+    }).catch(noop);
   }
 
   private changeNetworkerTransport(networker: MTPNetworker, transport?: MTTransport) {

@@ -27,7 +27,8 @@ vi.mock('@lib/sessionStorage', () => ({default: {get: mocks.get, set: mocks.set,
 vi.mock('@lib/accounts/accountController', () => ({default: {
   getTotalAccounts: mocks.getTotalAccounts,
   get: mocks.getAccount,
-  hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts
+  hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts,
+  whenUpdated: vi.fn(async() => {})
 }}));
 vi.mock('@lib/guestAccountLocalCleanup', () => ({
   clearGuestAccountLocalState: mocks.clearAccountLocalState,

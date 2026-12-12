@@ -36,6 +36,8 @@ export type LoadStateResult = {
 
 const TEST_MULTI_MIGRATION = false;
 
+const DC_IDS: TrueDcId[] = [1, 2, 3, 4, 5];
+
 const REFRESH_EVERY = 24 * 60 * 60 * 1000; // 1 day
 // const REFRESH_EVERY = 1e3;
 // const REFRESH_EVERY_WEEK = 24 * 60 * 60 * 1000 * 7; // 7 days
@@ -224,6 +226,22 @@ const STATE_STEPS = {
 
     return {newVersion, oldVersion};
   },
+  /**
+   * Web A signs accounts in and out of the same slots, and knows nothing of what is kept of them here: what
+   * was kept for another user, or for one signed out of the slot since, is dropped
+   */
+  CHANGED_USER: (writer: ReturnType<typeof StateWriter>, userId: UserId) => {
+    const {state} = writer;
+    const wasSignedIn = state.authState._ === 'authStateSignedIn';
+    // * a state from before it was kept whose user it is can only be told by being signed in
+    if(state.userId === undefined ? !userId && wasSignedIn : state.userId !== userId) {
+      writer.log.warn('the account has changed', state.userId, userId);
+      writer.reset();
+      if(!userId) {
+        writer.push('authState', copy(STATE_INIT.authState));
+      }
+    }
+  },
   CHANGED_AUTH: async(writer: ReturnType<typeof StateWriter>) => {
     const [authKeyFingerprint, baseDcAuthKey] = await Promise.all([
       sessionStorage.get('auth_key_fingerprint'),
@@ -277,7 +295,19 @@ async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<
   const writer = StateWriter(log);
   writer.readFromArray(arr);
 
-  if(accountData.userId) {
+  // * Web A's account of the test servers is not one this client can open
+  const userId = AccountController.isSignedIn(accountData) ? accountData.userId : undefined;
+  STATE_STEPS.CHANGED_USER(writer, userId);
+
+  // * a slot with a DC is a signed-in account to Web A: what an older version kept of a sign-in, finished or
+  // * not, goes where a sign-in keeps it now (see ApiManager.setBaseDcId). Web A's own slots are left alone
+  if(!accountData.userId && accountData.dcId && !AccountController.isForeign(accountData)) {
+    await AccountController.update(accountNumber, (data) => {
+      return !data.userId && data.dcId ? {dcId: undefined, sign_in_dc_id: data.sign_in_dc_id || data.dcId} : undefined;
+    });
+  }
+
+  if(userId) {
     writer.state.authState = {_: 'authStateSignedIn'};
   }
 
@@ -293,6 +323,10 @@ async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<
     return undefined;
   });
 
+  if(writer.state.userId !== userId) {
+    writer.push('userId', userId);
+  }
+
   return {
     state: writer.state,
     pushedKeys: writer.pushedKeys,
@@ -300,7 +334,7 @@ async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<
     oldVersion,
     resetStorages: writer.resetStorages,
     common: commonWriter.state,
-    userId: accountData.userId,
+    userId,
     snapshotOwner
   };
 }
@@ -347,6 +381,9 @@ async function loadOldState(): Promise<LoadStateResult> {
   if(auth) {
     // ! Warning ! DON'T delete this
     writer.state.authState = {_: 'authStateSignedIn'};
+  } else {
+    // * signed out, maybe by Web A, which knows nothing of what is kept of the first account: none of it
+    writer.reset();
   }
 
   // await STATE_STEPS.STATE_ID(writer);
@@ -418,9 +455,10 @@ async function moveAccessKeysToMultiAccountFormat() {
     };
   })();
 
-  const [userAuth, fingerprint, resetKeys] = await Promise.all([
+  const [userAuth, fingerprint, dc, resetKeys] = await Promise.all([
     sessionStorage.get(`user_auth`),
     sessionStorage.get(`auth_key_fingerprint`),
+    sessionStorage.get('dc'),
     resetKeysPromise
   ]);
 
@@ -434,6 +472,11 @@ async function moveAccessKeysToMultiAccountFormat() {
 
   data['auth_key_fingerprint'] = fingerprint;
   data['userId'] = typeof(userAuth) === 'string' || typeof(userAuth) === 'number' ? +userAuth : (userAuth?.id ? +userAuth.id : undefined);
+  // * without it the base DC would be asked, where an account of another one is not signed in
+  const dcId = +(isObject<UserAuth>(userAuth) && userAuth.dcID) || +dc;
+  if(dcId) {
+    data['dcId'] = dcId as TrueDcId;
+  }
 
   await AccountController.update(1, data, true);
 }
@@ -461,8 +504,14 @@ async function moveStoragesToMultiAccountFormat() {
   ]);
 }
 
+/**
+ * Whether the first account is kept in its slot already, and not only the old way (`user_auth`,
+ * `dc2_auth_key`), which Web A writes beside the slot too. Its slot may lack a key of the base DC: an
+ * account it signs in to by a link from another app starts at its own DC
+ */
 async function checkIfHasMultiAccount() {
-  return !!(await AccountController.get(1))[`dc${App.baseDcId}_auth_key`];
+  const accountData = await AccountController.get(1);
+  return !!accountData.userId || DC_IDS.some((dcId) => accountData[`dc${dcId}_auth_key`]);
 }
 
 function deleteOldDatabase() {

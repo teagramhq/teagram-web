@@ -23,6 +23,7 @@ const APP_HOST = 'web.teagram.io';
 const DEFAULT_DISCOVERY_HOST = 'server.teagram.io';
 const SERVER_WSS_ENDPOINT = `wss://${SERVER_HOST}/apiws`;
 const SERVER_USER = process.env.TEAGRAM_CUSTOM_SERVER_TEST_USER || 'custom_server_user';
+const SERVER_USER_TWO = process.env.TEAGRAM_CUSTOM_SERVER_TEST_USER_TWO || 'custom_server_user_two';
 const SERVER_PASSWORD = process.env.TEAGRAM_CUSTOM_SERVER_TEST_PASSWORD || 'Teagram-Test-Password-123!';
 
 const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
@@ -1567,10 +1568,19 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       const originalSharedWorker = window.SharedWorker;
       const sharedWorkerUrlKey = '__invite_test_shared_private_worker_url';
       window.addEventListener('pagehide', () => localStorage.removeItem(sharedWorkerUrlKey), {once: true});
+      // * only the MTProto worker's blob is minted by this page; the crypto and lottie pool members mint theirs
+      // * in the shared worker and stay their own workers, as in production
+      const pageBlobURLs = new Set<string>();
+      const createObjectURL = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (object: Blob | MediaSource) => {
+        const url = createObjectURL(object);
+        pageBlobURLs.add(url);
+        return url;
+      };
       window.SharedWorker = new Proxy(originalSharedWorker, {
         construct(target, args) {
           const workerUrl = new URL(args[0].toString(), location.href);
-          if(workerUrl.protocol === 'blob:') {
+          if(workerUrl.protocol === 'blob:' && pageBlobURLs.has(workerUrl.href)) {
             const sharedWorkerUrl = localStorage.getItem(sharedWorkerUrlKey);
             if(sharedWorkerUrl) args[0] = sharedWorkerUrl;
             else localStorage.setItem(sharedWorkerUrlKey, workerUrl.href);
@@ -3092,6 +3102,12 @@ test('opens a hosted invite only after consent and signs up on its named server'
   }
 });
 
+async function switchAccountFromMenu(page: Page, expectedMyId: number) {
+  await page.locator('#column-left .sidebar-tools-button').click();
+  await page.locator('.btn-menu-account-item').first().click();
+  await expect.poll(() => page.evaluate(() => (window as any).rootScope.myId), {timeout: 60_000}).toBe(expectedMyId);
+}
+
 test('adds a hosted invite account in the reserved slot on its manually selected server', async({page}, testInfo) => {
   test.setTimeout(240_000);
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
@@ -3128,6 +3144,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     await expect.poll(() => page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''))).toMatch(/^custom-/);
     await expect.poll(() => page.evaluate(() => Boolean((window as any).rootScope?.myId))).toBe(true);
     await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    const firstAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
     const trafficBeforeInvite = guestFlow.backendTraffic.length;
     await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
     // This confirmation is a plain popup without a dialog role.
@@ -3198,7 +3215,77 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     ]);
     expect(guestFlow.backendTraffic.slice(trafficBeforeInvite).every(({host}) => host === SERVER_HOST)).toBe(true);
     expect(browserRequests.some((request) => request.includes(inviteSecret))).toBe(false);
+    // * both accounts sit on the same server: the tab switches between them from the menu, in place, both ways
+    const addedAccountMyId = await target.evaluate(() => (window as any).rootScope.myId);
+    expect(addedAccountMyId).not.toBe(firstAccountMyId);
+    await target.evaluate(() => (window as any).__sameDocument = true);
+    await switchAccountFromMenu(target, firstAccountMyId);
+    expect(await target.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+    await switchAccountFromMenu(target, addedAccountMyId);
+    expect(await target.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
     await target.screenshot({path: testInfo.outputPath('hosted-invite-reserved-account-signed-in.png')});
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
+test('signs in to a second account over the app in the same tab and switches between them', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  await expectCustomServerFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-add-account-sign-in-'
+  });
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signInUser(page, SERVER_HOST, testInfo);
+    await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    const firstAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
+    await page.evaluate(() => { (window as any).__sameDocument = true; });
+
+    // * the sidebar menu adds the account over the app, in this tab: the sign-in screens come up over it
+    await page.locator('#column-left .sidebar-tools-button').click();
+    await page.locator('.btn-menu-item').filter({hasText: 'Add Account'}).click();
+    const auth = page.locator('#auth-pages');
+    const username = auth.getByRole('textbox', {name: 'Username'});
+    await expect(username).toBeVisible({timeout: 30_000});
+    await expect(username).toBeEnabled({timeout: 60_000});
+    await username.fill(SERVER_USER_TWO);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    const password = auth.locator('input[name="notsearch_password"]');
+    await expect(password).toBeVisible({timeout: 30_000});
+    await password.fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+
+    // * signed in: the tab switches to the new account in place, and the sign-in screens give way to it
+    await expect.poll(() => page.evaluate(() => (window as any).rootScope.myId), {timeout: 90_000}).not.toBe(firstAccountMyId);
+    const addedAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
+    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await expect(page.locator('#auth-pages')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+
+    await switchAccountFromMenu(page, firstAccountMyId);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+    await switchAccountFromMenu(page, addedAccountMyId);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
   } finally {
     try {
       await page.close();

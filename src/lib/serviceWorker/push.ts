@@ -15,6 +15,10 @@ import IDBStorage from '@lib/files/idb';
 import {log, serviceMessagePort} from '@lib/serviceWorker/index.service';
 import {ServicePushPingTaskPayload} from '@lib/serviceWorker/serviceMessagePort';
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
+import getClientAccount from '@lib/serviceWorker/clientAccounts';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {getPingClient} from '@lib/serviceWorker/pingClients';
+import {getActiveServerId} from '@config/serverContext';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import pause from '@helpers/schedulers/pause';
@@ -297,12 +301,15 @@ function onNotificationClick(event: NotificationEvent) {
     return;
   }
 
+  // * clicks can overlap while the tabs' accounts are looked up: the order tells which one is newer
+  const clickId = ++lastClickId;
+
   const promise = Promise.all([
     ctx.clients.matchAll({type: 'window'}),
     getter.get('push_settings'),
     getter.get('push_accounts'),
     isPasscodeLocked()
-  ]).then(([clientList, settings, accounts, isLocked]) => {
+  ]).then(async([clientList, settings, accounts, isLocked]) => {
     data.action = action;
     for(const _accountNumber in accounts) { // * find correct account number for this notification
       const accountNumber = +_accountNumber as ActiveAccountNumber;
@@ -312,29 +319,41 @@ function onNotificationClick(event: NotificationEvent) {
       }
     }
 
-    pendingNotification = data;
+    // * all at once: a tab that has not said its account yet is waited for, and the focus must come soon.
+    // * The click stays here meanwhile: a tab pinging in that time would take it as pending
+    const clientAccounts = await Promise.all(clientList.map((client) => getClientAccount(client)));
     for(let i = 0; i < clientList.length; ++i) {
       const client = clientList[i];
       if(!('focus' in client)) {
         continue;
       }
 
+      // * a window that has not proven it belongs to this server is not routed to
+      if(connectedServerIds.get(client.id) !== getActiveServerId()) {
+        continue;
+      }
+
       // * verify account number
-      const url = new URL(client.url);
-      if((+url.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM) || 1) !== data.accountNumber) {
+      if(clientAccounts[i] !== data.accountNumber) {
         continue;
       }
 
       client.focus();
-      if(isLocked) { // * wait until app is unlocked
+      if(isLocked) { // * wait until app is unlocked: the tab pings for it then
+        setPendingNotification(data, clickId);
         return;
       }
 
-      serviceMessagePort.invokeVoid('pushClick', pendingNotification, client);
-      pendingNotification = undefined;
+      serviceMessagePort.invokeVoid('pushClick', data, client);
+      // * and an earlier click still pending is superseded by this one - not a newer one
+      if(pendingNotificationClickId < clickId) {
+        pendingNotification = undefined;
+      }
       return;
     }
 
+    // * for the tab opened now, or the next one to ping
+    setPendingNotification(data, clickId);
     if(ctx.clients.openWindow) {
       const url = new URL(settings.baseUrl || defaultBaseUrl);
       if(data.accountNumber && data.accountNumber > 1) { // * set account number
@@ -351,7 +370,16 @@ function onNotificationClick(event: NotificationEvent) {
 }
 
 const notifications: Set<Notification> = new Set();
-let pendingNotification: PushNotificationObject;
+let pendingNotification: PushNotificationObject, pendingNotificationClickId = 0, lastClickId = 0;
+// * a click left for a tab to ping for: an older one does not take the place of a newer
+function setPendingNotification(data: PushNotificationObject, clickId: number) {
+  if(pendingNotification && pendingNotificationClickId > clickId) {
+    return;
+  }
+
+  pendingNotification = data;
+  pendingNotificationClickId = clickId;
+}
 function pushToNotifications(notification: Notification) {
   if(!notifications.has(notification)) {
     notifications.add(notification);
@@ -486,12 +514,34 @@ export async function canSaveAccounts() {
   return !isUsingPasscode/*  || !!encryptionKey */;
 }
 
+// * a click left for a tab of its account: a tab of another account that pings takes nothing and the click stays
+async function deliverPendingNotification(source: MessageEventSource) {
+  const pending = pendingNotification;
+  if(!pending) {
+    return;
+  }
+
+  // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
+  const pingClient = getPingClient(source);
+  // * a window that has not proven it belongs to this server gets no notification-click routing
+  if(connectedServerIds.get(pingClient.id) !== getActiveServerId()) {
+    return;
+  }
+
+  const accountNumber = await getClientAccount(pingClient);
+  if(pendingNotification !== pending || (pending.accountNumber !== undefined && accountNumber !== pending.accountNumber)) {
+    return;
+  }
+
+  serviceMessagePort.invokeVoid('pushClick', pending, source);
+  pendingNotification = undefined;
+}
+
 export async function onPing(payload: ServicePushPingTaskPayload, source?: MessageEventSource) {
   localNotificationsAvailable = payload.localNotifications;
 
   if(pendingNotification && source) {
-    serviceMessagePort.invokeVoid('pushClick', pendingNotification, source);
-    pendingNotification = undefined;
+    await deliverPendingNotification(source);
   }
 
   if(payload.lang) {

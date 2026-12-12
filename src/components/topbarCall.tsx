@@ -1,4 +1,4 @@
-import type {AppManagers} from '@lib/managers';
+import type {TabManagers} from '@lib/managers';
 import ListenerSetter from '@helpers/listenerSetter';
 import {logger} from '@lib/logger';
 import {createTopbarPlate} from '@components/chat/topbarPlate';
@@ -11,7 +11,7 @@ export type TopbarCallController = {
   destroy: () => void
 };
 
-export default function createTopbarCall(managers: AppManagers): TopbarCallController {
+export default function createTopbarCall(managers: TabManagers): TopbarCallController {
   const listenerSetter = new ListenerSetter();
   const shell = createTopbarPlate({
     modifier: 'call',

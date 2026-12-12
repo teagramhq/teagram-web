@@ -5,8 +5,9 @@ import {closeAllNotifications, fillPushObject, onPing, onShownNotification, rese
 import CacheStorageController from '@lib/files/cacheStorage';
 import {IS_SAFARI} from '@environment/userAgent';
 import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
-import {getLogEntries, setLogBufferEnabled} from '@lib/debug/logsBuffer';
+import {clearLogBuffer, getLogEntries, setLogBufferEnabled} from '@lib/debug/logsBuffer';
 import listenMessagePort from '@helpers/listenMessagePort';
+import {deleteClientAccount, setClientAccount} from '@lib/serviceWorker/clientAccounts';
 import {getWindowClients} from '@helpers/context';
 import {MessageSendPort} from '@lib/superMessagePort';
 import handleDownload from '@lib/serviceWorker/download';
@@ -24,6 +25,8 @@ import {onBackgroundsFetch} from '@lib/serviceWorker/backgrounds';
 import {watchMtprotoOnDev} from '@lib/serviceWorker/watchMtprotoOnDev';
 import {watchCacheStoragesLifetime} from './clearOldCache';
 import {getActiveServerId} from '@config/serverContext';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {isTelegramBotApiUrl} from '@config/telegramBotApi';
 import {IDB} from '@lib/files/idb';
 
@@ -33,7 +36,6 @@ import {IDB} from '@lib/files/idb';
 
 export const log = logger('SW', LogTypes.Error | LogTypes.Debug | LogTypes.Log | LogTypes.Warn, true);
 const ctx = self as any as ServiceWorkerGlobalScope;
-const connectedServerIds = new Map<string, string>();
 const pendingServerIds = new Map<string, string>();
 let connectServerClient = (_source: WindowClient, _from: string) => {};
 
@@ -86,6 +88,7 @@ ctx.addEventListener('message', (event: ExtendableMessageEvent) => {
 const sendMessagePort = (source: MessageSendPort) => {
   const channel = new MessageChannel();
   serviceMessagePort.attachPort(_mtprotoMessagePort = channel.port1);
+  setPortClient(channel.port1, source as any as Client);
   serviceMessagePort.invokeVoid('port', undefined, source, [channel.port2]);
 
   const channel2 = new MessageChannel();
@@ -142,6 +145,8 @@ serviceMessagePort.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
+  clearLogs: () => clearLogBuffer(),
+
   notificationsClear: closeAllNotifications,
 
   toggleStorages: ({enabled, clearWrite}) => {
@@ -162,6 +167,12 @@ serviceMessagePort.addMultipleEventsListeners({
   leaveRtmpCall: onRtmpLeftCall,
 
   toggleStreamInUse,
+
+  tabAccount: (accountNumber, source) => {
+    const client = source as any as WindowClient;
+    if(connectedServerIds.get(client.id) !== getActiveServerId()) return;
+    setClientAccount(client.id, accountNumber);
+  },
 
   toggleCacheStorage: (enabled) => {
     CacheStorageController.temporarilyToggle(enabled);
@@ -214,6 +225,7 @@ listenMessagePort(serviceMessagePort, undefined, (source) => {
   }
 
   connectedWindows.delete(source.id);
+  deleteClientAccount(source.id);
   connectedServerIds.delete(source.id);
   log('window disconnected, left', connectedWindows.size);
   if(!connectedWindows.size) {

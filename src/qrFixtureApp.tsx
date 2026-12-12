@@ -223,7 +223,10 @@ export async function mountQrFixtureApp(
   host.dataset.qrFixtureMarker = QR_FIXTURE_ARTIFACT_MARKER;
 
   const flowContext: AuthFlowContextValue = {
+    accountNumber: 1,
     managers,
+    openAccount: () => undefined,
+    isLeaving: () => false,
     current: () => ({name: 'signQR'}),
     navigate: (spec: CardSpec) => actions.push(`navigate:${spec.name}`),
     back: () => actions.push('back'),

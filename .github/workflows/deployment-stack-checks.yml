@@ -154,7 +154,8 @@ jobs:
           docker exec "$container_name" wget --quiet --output-document=- http://127.0.0.1:8080/turnstile >"$turnstile_route"
           docker exec "$container_name" cat /usr/share/nginx/html/turnstile.html | cmp --silent - "$turnstile_route"
           turnstile_route_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/turnstile 2>&1)"
-          grep --extended-regexp --quiet "Content-Security-Policy: (.*; )?frame-ancestors 'none';" <<<"$turnstile_route_headers"
+          # A browser keeps the first frame-ancestors and ignores a repeat, so the CSP's only one must be 'none'.
+          test "$(grep --only-matching 'Content-Security-Policy: .*' <<<"$turnstile_route_headers" | grep --only-matching --extended-regexp 'frame-ancestors [^;]*')" = "frame-ancestors 'none'"
           grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_route_headers"
           grep --fixed-strings --quiet 'Cache-Control: no-store' <<<"$turnstile_route_headers"
@@ -175,7 +176,7 @@ jobs:
           fi
 
           turnstile_headers="$(docker exec "$container_name" wget --quiet --server-response --output-document=/dev/null http://127.0.0.1:8080/turnstile.html 2>&1)"
-          grep --extended-regexp --quiet "Content-Security-Policy: (.*; )?frame-ancestors 'none';" <<<"$turnstile_headers"
+          test "$(grep --only-matching 'Content-Security-Policy: .*' <<<"$turnstile_headers" | grep --only-matching --extended-regexp 'frame-ancestors [^;]*')" = "frame-ancestors 'none'"
           grep --fixed-strings --quiet 'X-Frame-Options: DENY' <<<"$turnstile_headers"
           grep --fixed-strings --quiet 'Cross-Origin-Opener-Policy: same-origin' <<<"$turnstile_headers"
           # /turnstile must send the same CSP as the page it serves.

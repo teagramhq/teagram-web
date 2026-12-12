@@ -1,5 +1,4 @@
 import {Component, createEffect, createSignal, lazy, onCleanup, onMount, Show} from 'solid-js';
-import appDialogsManager from '@lib/appDialogsManager';
 import InputSearch from '@components/inputSearch';
 import {IS_MOBILE} from '@environment/userAgent';
 import {canFocus} from '@helpers/dom/canFocus';
@@ -15,6 +14,7 @@ import replaceContent from '@helpers/dom/replaceContent';
 import rootScope from '@lib/rootScope';
 import {useAppSettings} from '@stores/appSettings';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {AppContactsTab, AppContactsTabOptions} from '@components/solidJsTabs/tabs';
 
 type PendingContextMenu = {
@@ -83,7 +83,7 @@ const Contacts: Component = () => {
     });
     list.list.id = 'contacts';
     list.list.classList.add('contacts-container');
-    appDialogsManager.setListClickListener({
+    hotReloadGuard.appDialogsManager.setListClickListener({
       list: list.list,
       autonomous: true
     });

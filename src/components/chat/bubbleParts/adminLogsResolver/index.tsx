@@ -21,7 +21,7 @@ import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {isMessage, linkColor} from '@components/chat/utils';
 import {MinimalBubbleMessageContent} from '@components/chat/bubbleParts/minimalBubbleMessageContent';
 import {Reply} from '@components/chat/bubbleParts/adminLogsResolver/reply';
-import {CopyTextResult, createMessageCopyText, createMessageWithPreviousCopyText, createPreviousValueCopyText, createSimpleServiceCopyText, createTwoPeerCopyText, createUsernameChangeCopyText, extractAdminChanges, extractBanChanges, extractDefaultRightsChanges, formatDurationAsText, getDateTextForCopy, getMessageTextForCopy} from '@components/chat/bubbleParts/adminLogsResolver/copyTextHelpers';
+import {CopyTextResult, createUsernameChangeCopyText, createMessageCopyText, createMessageWithPreviousCopyText, createMultiLineCopyText, createPreviousValueCopyText, createSimpleServiceCopyText, createTwoPeerCopyText, extractAdminChanges, extractBanChanges, extractDefaultRightsChanges, formatDurationAsText, getDateTextForCopy} from '@components/chat/bubbleParts/adminLogsResolver/copyTextHelpers';
 import AdminLogUsernameLink from '@components/chat/bubbleParts/adminLogsResolver/usernameLink';
 
 

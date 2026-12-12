@@ -37,16 +37,19 @@ overrides:
   'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
   'glob@<14.0.6': 14.0.6
   'minimatch@<11.0.10': 11.0.10
+  # the chat input's tests are typed against the prosemirror-view that base resolved (its posAtCoords has affinity)
+  prosemirror-view: 1.44.1
+  # one copy of the model for the editor and the chat code: the one base resolved
+  prosemirror-model: 1.25.13
+  # typed-scss-modules still asks for esbuild ^0.17, a line no security fix reaches any more.
+  # It only uses it, through bundle-require, to load an optional config file we do not have,
+  # so it gets the app's own esbuild instead (keep in step with package.json)
   'typed-scss-modules>esbuild': 0.28.2
 
 allowBuilds:
   '@parcel/watcher@2.6.0': true
   'cpu-features@0.0.10': true
   'esbuild@0.28.2': true
-  # typed-scss-modules pulls esbuild 0.17 only to bundle an optional config file we
-  # do not have, so its native binary never runs and never needs building
-  'esbuild@0.17.19': false
-  'esbuild@0.27.4': true
   'ssh2@1.17.0': true
 minimumReleaseAgeExclude:
   - 'baseline-browser-mapping@2.11.0'

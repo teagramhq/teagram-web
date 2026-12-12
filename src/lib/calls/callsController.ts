@@ -1,4 +1,5 @@
 import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import EventListenerBase from '@helpers/eventListenerBase';
 import type {PhoneCall} from '@layer';
@@ -8,7 +9,9 @@ import type {CallsController} from '@lib/calls/callsControllerImpl';
 import GROUP_CALL_STATE from '@lib/calls/groupCallState';
 import groupCallsController from '@lib/calls/groupCallsController';
 import rtmpCallsController from '@lib/calls/rtmpCallsController';
-import type {AppManagers} from '@lib/managers';
+import type {TabManagers} from '@lib/managers';
+import type {CallAccount} from '@lib/calls/callAccount';
+import type {ActiveAccountNumber} from '@lib/accounts/types';
 import rootScope from '@lib/rootScope';
 import {logger} from '@lib/logger';
 
@@ -33,12 +36,12 @@ type PendingCallEvent =
  * replayed in order after the implementation has attached its listeners.
  */
 export class CallsControllerFacade extends EventListenerBase<CallsControllerEvents> {
-  private managers!: AppManagers;
+  private managers!: TabManagers;
   private controller?: CallsController;
   private loading?: Promise<CallsController>;
   private pendingEvents: PendingCallEvent[] = [];
 
-  public construct(managers: AppManagers) {
+  public construct(managers: TabManagers) {
     this.managers = managers;
     if(!IS_CALL_SUPPORTED) return;
 
@@ -59,6 +62,8 @@ export class CallsControllerFacade extends EventListenerBase<CallsControllerEven
     if(this.controller) return Promise.resolve(this.controller);
     if(this.loading) return this.loading;
     if(!this.managers) return Promise.reject(new Error('call engine requested before managers were constructed'));
+    // * the account this engine was started for: read once, before the chunk loads
+    const managers = bindManagersToSession(this.managers);
 
     this.loading = import('@lib/calls/callsControllerImpl').then(({default: controller}) => {
       controller.addEventListener('instance', (details) => this.dispatchEvent('instance', details));
@@ -66,7 +71,7 @@ export class CallsControllerFacade extends EventListenerBase<CallsControllerEven
       controller.addEventListener('incompatible', (userId) => this.dispatchEvent('incompatible', userId));
       controller.addEventListener('conferenceMigration', (details) => this.dispatchEvent('conferenceMigration', details));
 
-      controller.construct(this.managers);
+      controller.construct(managers);
       this.controller = controller;
 
       const pendingEvents = this.pendingEvents;
@@ -93,16 +98,20 @@ export class CallsControllerFacade extends EventListenerBase<CallsControllerEven
     return (await this.getController()).currentCall;
   }
 
-  public getCallByUserId(userId: UserId) {
-    return this.controller?.getCallByUserId(userId);
+  public getCallByUserId(userId: UserId, accountNumber?: ActiveAccountNumber) {
+    return this.controller?.getCallByUserId(userId, accountNumber);
+  }
+
+  public wouldUnloadEndCall() {
+    return !!this.controller?.wouldUnloadEndCall();
   }
 
   public async ringRequestedCall(callId: CallId) {
     return (await this.getController()).ringRequestedCall(callId);
   }
 
-  public async startCallInternal(userId: UserId, isVideo: boolean) {
-    return (await this.getController()).startCallInternal(userId, isVideo);
+  public async startCallInternal(userId: UserId, isVideo: boolean, account?: CallAccount) {
+    return (await this.getController()).startCallInternal(userId, isVideo, account);
   }
 
   public isOtherCallActive(exclude?: CallInstance) {

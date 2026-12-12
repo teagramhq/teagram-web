@@ -358,6 +358,9 @@ describe('unknown auth keys', () => {
   });
 
   it('uses the production networker wiring to send req_pq after repeated idle WebSocket rejections', async() => {
+    // * PFS is on by default after the merge; this scenario is the one base ran, without temporary keys
+    const previousPfsForScenario = Modes.pfs;
+    Modes.pfs = false;
     vi.stubGlobal('navigator', {...navigator, locks: {request: (_name: string, callback: () => Promise<unknown>) => callback()}});
     const rejectedKey = 'aa'.repeat(256);
     const firstReplacementKey = 'bb'.repeat(256);
@@ -483,6 +486,7 @@ describe('unknown auth keys', () => {
     expect(auth).toHaveBeenNthCalledWith(2, 2, true);
     expect(networkers).toHaveLength(2);
     expect(getAccount).toHaveBeenCalledTimes(2);
+    Modes.pfs = previousPfsForScenario;
   });
 
   it('ignores an unknown-key error from a stale networker', async() => {
