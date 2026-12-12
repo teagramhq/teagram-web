@@ -89,4 +89,24 @@ describe('Smart Glocal tokenize URL', () => {
   test('a test invoice goes to the playground', () => {
     expect(getSmartGlocalTokenizeUrl(undefined, true)).toEqual('https://tgb-playground.smart-glocal.com/cds/v1/tokenize/card');
   });
+
+  test('a malformed endpoint falls back to the default one and is logged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(getSmartGlocalTokenizeUrl('not a url')).toEqual(OWN);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('no endpoint is the usual case and is not logged', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(getSmartGlocalTokenizeUrl(undefined)).toEqual(OWN);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

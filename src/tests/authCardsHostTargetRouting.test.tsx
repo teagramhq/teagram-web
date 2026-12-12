@@ -1,7 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
 import deferred from './helpers/deferred';
-import {backToPreviousAccount} from '@/pages/backToPreviousAccount';
 
 const mocks = vi.hoisted(() => ({
   privateTarget: false,
@@ -361,8 +360,8 @@ describe('AuthCardsHost target-specific routing', () => {
       await import('@/pages/AuthCardsHost?official-target-test');
     authFlow.navigateAuth(spec);
     mocks.navigateCard.mockClear();
-    // * the back handler the boot mount passes, so the back button is there exactly when the boot path shows it
-    dispose = render(() => <AuthCardsHost back={backToPreviousAccount(currentAccount)}/>, document.body);
+    // * a back handler, so the back button is shown: which slots get one is backToPreviousAccount's test
+    dispose = render(() => <AuthCardsHost back={async() => {}}/>, document.body);
     return authFlow.navigateAuth;
   }
 

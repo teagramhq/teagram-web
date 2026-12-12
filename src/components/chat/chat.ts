@@ -1583,7 +1583,7 @@ export default class Chat extends EventListenerBase<{
     const ready = await deferred.ready;
     if(ready && 'error' in ready) throw ready.error;
     return () => {
-      void deferred.apply().catch(noop);
+      void deferred.apply().catch((error) => this.log.error('finish peer change: deferred callbacks failed', error));
     };
   }
 

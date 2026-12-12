@@ -9,7 +9,10 @@ export default function getSmartGlocalTokenizeUrl(tokenizeUrl: unknown, isTest?:
   let url: URL;
   try {
     url = new URL(tokenizeUrl as string);
-  } catch(err) {}
+  } catch(err) {
+    // no endpoint named is the usual case; a named one that is not a URL is a misconfigured invoice
+    if(tokenizeUrl) console.warn('Smart Glocal tokenize_url is not a URL, the default endpoint is used', tokenizeUrl, err);
+  }
 
   if(
     url &&
