@@ -41,37 +41,14 @@ describe('adding an account when its sign-in screens fail to open', () => {
     mocks.confirmationPopup.mockClear();
   });
 
-  it('says the account was not added and offers to try again', async() => {
+  it('hands the failure to the caller, which says the account was not added and offers to try again', async() => {
     mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => {
       throw new Error('state unavailable');
     }));
 
-    await addAccount(2);
+    await expect(addAccount(2)).rejects.toThrow('state unavailable');
 
-    await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledTimes(1));
-    expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
-      titleLangKey: 'Teagram.AddAccount.FailedTitle',
-      descriptionLangKey: 'Teagram.AddAccount.Failed',
-      button: expect.objectContaining({langKey: 'Teagram.AddAccount.Retry'})
-    }));
+    expect(mocks.confirmationPopup).not.toHaveBeenCalled();
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
-  });
-
-  it('runs the add again when the user chooses to try again', async() => {
-    let attempts = 0;
-    mocks.createProxiedManagersForAccount.mockImplementation(() => managersWithState(async() => {
-      if(++attempts === 1) throw new Error('state unavailable');
-      return {authState: {_: 'authStateSignIn'}};
-    }));
-    // * the user confirms the retry
-    mocks.confirmationPopup.mockResolvedValueOnce(undefined);
-
-    await addAccount(2);
-
-    await vi.waitFor(() => expect(mocks.mountAuthFlow).toHaveBeenCalledTimes(1));
-    expect(mocks.confirmationPopup).toHaveBeenCalledTimes(1);
-    // * the add starts over for the same account
-    expect(mocks.createProxiedManagersForAccount).toHaveBeenCalledTimes(2);
-    expect(mocks.createProxiedManagersForAccount).toHaveBeenLastCalledWith(2, expect.any(Function), true);
   });
 });

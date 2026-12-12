@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
   changeAccount: vi.fn(),
   changeAccountWithPrivateInviteHandoff: vi.fn(async() => true),
   addAccount: vi.fn(async() => {}),
-  isUsingPasscode: vi.fn(async() => false)
+  isUsingPasscode: vi.fn(async() => false),
+  // * pending until a test decides what the user answered
+  confirmationPopup: vi.fn((_options: unknown) => new Promise<void>(() => {}))
 }));
 
 vi.mock('@lib/accounts/accountController', () => ({
@@ -30,6 +32,7 @@ vi.mock('@lib/accounts/changeAccount', () => ({
   changeAccountWithPrivateInviteHandoff: mocks.changeAccountWithPrivateInviteHandoff
 }));
 vi.mock('@lib/accounts/addAccount', () => ({default: mocks.addAccount}));
+vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/clientPip', () => ({
   default: vi.fn(),
   closeClientPip: vi.fn(),
@@ -57,6 +60,23 @@ describe('adding an account from the sidebar picks a free slot', () => {
     mocks.changeAccount.mockClear();
     mocks.changeAccountWithPrivateInviteHandoff.mockClear();
     mocks.addAccount.mockClear();
+    mocks.confirmationPopup.mockClear();
+  });
+
+  it('says the account was not added and offers to try again when its sign-in code does not load', async() => {
+    mocks.addAccount.mockRejectedValueOnce(new Error('chunk failed to load'));
+    // * the user chooses to try again
+    mocks.confirmationPopup.mockResolvedValueOnce(undefined);
+
+    await expect(appSidebarLeft.addAccount(sameTabClick)).resolves.toBe('failed');
+
+    await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+      titleLangKey: 'Teagram.AddAccount.FailedTitle',
+      button: expect.objectContaining({langKey: 'Teagram.AddAccount.Retry'})
+    })));
+    // * the add starts over for the same slot
+    await vi.waitFor(() => expect(mocks.addAccount).toHaveBeenCalledTimes(2));
+    expect(mocks.addAccount).toHaveBeenLastCalledWith(2);
   });
 
   it('signs in over the app in place when clicked in the same tab, without reloading it', async() => {

@@ -1962,7 +1962,7 @@ export class AppSidebarLeft extends SidebarSlider {
     });
   }
 
-  public addAccount = async(e?: MouseEvent | TouchEvent, forceSameTab = false, hash?: string, inviteHandoff?: PrivateUsernameInviteAccountHandoff): Promise<'added' | 'limit' | 'max' | 'handoff-failed'> => {
+  public addAccount = async(e?: MouseEvent | TouchEvent, forceSameTab = false, hash?: string, inviteHandoff?: PrivateUsernameInviteAccountHandoff): Promise<'added' | 'limit' | 'max' | 'handoff-failed' | 'failed'> => {
     const [totalAccounts, accountNumber] = await Promise.all([
       AccountController.getTotalAccounts(),
       AccountController.getFreeAccountNumber()
@@ -2011,7 +2011,18 @@ export class AppSidebarLeft extends SidebarSlider {
     // * the same-tab sign-in a user starts happens in place, over the app of this account (addAccount); an invite
     // * the reload path carries (forceSameTab) keeps the reload
     if(!newTab && !hash && !forceSameTab) {
-      await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber);
+      // * the sign-in code loads on demand: when it does not load, nothing was added, so say so and let the user try again
+      try {
+        await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber);
+      } catch(err) {
+        console.error('add account: the sign-in did not open', err);
+        confirmationPopup({
+          titleLangKey: 'Teagram.AddAccount.FailedTitle',
+          descriptionLangKey: 'Teagram.AddAccount.Failed',
+          button: {langKey: 'Teagram.AddAccount.Retry'}
+        }).then(() => this.addAccount(e, forceSameTab, hash, inviteHandoff), noop);
+        return 'failed';
+      }
       return 'added';
     }
 
