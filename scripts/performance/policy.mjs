@@ -18,10 +18,10 @@ export const PERFORMANCE_REPEATS = 9;
 export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * the chat-list boundary of the merged head, re-baselined until MAIN-5118 brings it back: upstream's accounts-in-place
 // * structure (e7fc6dd9c) loads 146 requests and 4,862,136 startup bytes where master loads 55 and 4,484,106. The
-// * ceiling adds 667 bytes of local growth: the signed-out boot back handler, which keeps the back button on account
-// * slots 2 and later, lives in the entry chunk, so the merged head measured 4,862,803. The restored a45fcc76 call sites
-// * in bubbles.ts (held reads, layout memory, the replacement transition, the cached peer settings of the first render)
-// * are the growth past it, and the head with them measures the ceiling: re-baselined until MAIN-5118 brings it back
+// * ceiling adds 980 bytes of local growth over upstream: 667 from the signed-out boot back handler, which keeps the back
+// * button on account slots 2 and later and lives in the entry chunk (4,862,803 with it), and 313 from the restored
+// * a45fcc76 call sites in bubbles.ts (held reads, layout memory, the replacement transition, the cached peer settings
+// * of the first render). The measured merged head is 4,863,116, the ceiling: re-baselined until MAIN-5118 brings it back
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_863_116});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
