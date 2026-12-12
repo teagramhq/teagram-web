@@ -1994,12 +1994,6 @@ export class AppSidebarLeft extends SidebarSlider {
     const openTabs = apiManagerProxy.getOpenTabsCount();
 
     const newTab = !!inviteHandoff || (!forceSameTab && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode)));
-    if(!newTab) {
-      localStorage.setItem(scopeServerStorageKey('previous-account'), getCurrentAccount() + '');
-      appImManager.goOffline();
-
-      localStorage.setItem(scopeServerStorageKey('should-animate-auth'), 'true');
-    }
 
     // * the sign-in is a screen of the whole tab: the client comes back from Picture-in-Picture for it
     if(isClientPipOpen()) {
@@ -2007,14 +2001,28 @@ export class AppSidebarLeft extends SidebarSlider {
     }
 
     if(inviteHandoff) {
-      const transferred = await changeAccountWithPrivateInviteHandoff((totalAccounts + 1) as ActiveAccountNumber, inviteHandoff);
+      const transferred = await changeAccountWithPrivateInviteHandoff(accountNumber as ActiveAccountNumber, inviteHandoff);
       if(!transferred) {
         inviteHandoff.cancel();
         return 'handoff-failed';
       }
-    } else {
-      changeAccount((totalAccounts + 1) as ActiveAccountNumber, newTab, undefined, hash);
+      return 'added';
     }
+
+    // * the normal same-tab sign-in happens in place, over the app of this account (addAccount)
+    if(!newTab && !hash) {
+      await addAccount(accountNumber as ActiveAccountNumber);
+      return 'added';
+    }
+
+    if(!newTab) {
+      localStorage.setItem(scopeServerStorageKey('previous-account'), getCurrentAccount() + '');
+      appImManager.goOffline();
+
+      localStorage.setItem(scopeServerStorageKey('should-animate-auth'), 'true');
+    }
+
+    changeAccount(accountNumber as ActiveAccountNumber, newTab, undefined, hash);
     return 'added';
   };
 }

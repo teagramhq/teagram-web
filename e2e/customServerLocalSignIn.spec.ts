@@ -3101,6 +3101,12 @@ test('opens a hosted invite only after consent and signs up on its named server'
   }
 });
 
+async function switchAccountFromMenu(page: Page, expectedMyId: number) {
+  await page.locator('#column-left .sidebar-tools-button').click();
+  await page.locator('.btn-menu-account-item').first().click();
+  await expect.poll(() => page.evaluate(() => (window as any).rootScope.myId), {timeout: 60_000}).toBe(expectedMyId);
+}
+
 test('adds a hosted invite account in the reserved slot on its manually selected server', async({page}, testInfo) => {
   test.setTimeout(240_000);
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
@@ -3137,6 +3143,7 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     await expect.poll(() => page.evaluate(() => String((window as any).__TEAGRAM_ACTIVE_SERVER_ID__ || ''))).toMatch(/^custom-/);
     await expect.poll(() => page.evaluate(() => Boolean((window as any).rootScope?.myId))).toBe(true);
     await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    const firstAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
     const trafficBeforeInvite = guestFlow.backendTraffic.length;
     await page.evaluate((hostedFragment) => { location.hash = hostedFragment; }, fragment);
     // This confirmation is a plain popup without a dialog role.
@@ -3207,6 +3214,14 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     ]);
     expect(guestFlow.backendTraffic.slice(trafficBeforeInvite).every(({host}) => host === SERVER_HOST)).toBe(true);
     expect(browserRequests.some((request) => request.includes(inviteSecret))).toBe(false);
+    // * both accounts sit on the same server: the tab switches between them from the menu, in place, both ways
+    const addedAccountMyId = await target.evaluate(() => (window as any).rootScope.myId);
+    expect(addedAccountMyId).not.toBe(firstAccountMyId);
+    await target.evaluate(() => (window as any).__sameDocument = true);
+    await switchAccountFromMenu(target, firstAccountMyId);
+    expect(await target.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+    await switchAccountFromMenu(target, addedAccountMyId);
+    expect(await target.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
     await target.screenshot({path: testInfo.outputPath('hosted-invite-reserved-account-signed-in.png')});
   } finally {
     try {

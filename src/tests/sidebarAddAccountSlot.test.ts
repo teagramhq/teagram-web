@@ -1,0 +1,83 @@
+import {beforeEach, describe, expect, it, vi} from 'vitest';
+
+vi.hoisted(() => {
+  document.body.innerHTML = '<div id="main-columns"><div id="column-left"><div class="item-main"><div class="sidebar-header"></div></div><div class="sidebar-slider"><button class="sidebar-back-button"></button></div></div><div id="chatlist-container"></div></div>';
+  if(!window.matchMedia) {
+    window.matchMedia = ((query: string) => ({matches: false, media: query, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => false})) as any;
+  }
+});
+
+const mocks = vi.hoisted(() => ({
+  getTotalAccounts: vi.fn(async() => 1),
+  getFreeAccountNumber: vi.fn(async() => 2),
+  hasSomeonePremium: vi.fn(async() => true),
+  getOpenTabsCount: vi.fn(() => 1),
+  changeAccount: vi.fn(),
+  changeAccountWithPrivateInviteHandoff: vi.fn(async() => true),
+  addAccount: vi.fn(async() => {}),
+  isUsingPasscode: vi.fn(async() => false)
+}));
+
+vi.mock('@lib/accounts/accountController', () => ({
+  default: {getTotalAccounts: mocks.getTotalAccounts, getFreeAccountNumber: mocks.getFreeAccountNumber}
+}));
+vi.mock('@lib/apiManagerProxy', () => ({
+  default: {hasSomeonePremium: mocks.hasSomeonePremium, getOpenTabsCount: mocks.getOpenTabsCount}
+}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
+vi.mock('@lib/accounts/changeAccount', () => ({
+  changeAccount: mocks.changeAccount,
+  changeAccountWithPrivateInviteHandoff: mocks.changeAccountWithPrivateInviteHandoff
+}));
+vi.mock('@lib/accounts/addAccount', () => ({default: mocks.addAccount}));
+vi.mock('@components/clientPip', () => ({
+  default: vi.fn(),
+  closeClientPip: vi.fn(),
+  isClientPipOpen: () => false
+}));
+
+vi.mock('@lib/appImManager', () => ({default: {goOffline: vi.fn()}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
+
+import appSidebarLeft from '@components/sidebarLeft';
+
+const sameTabClick = {ctrlKey: false, metaKey: false} as MouseEvent;
+const ctrlClick = {ctrlKey: true, metaKey: false} as MouseEvent;
+
+describe('adding an account from the sidebar picks a free slot', () => {
+  beforeEach(() => {
+    mocks.getTotalAccounts.mockResolvedValue(1);
+    mocks.getFreeAccountNumber.mockResolvedValue(2);
+    mocks.hasSomeonePremium.mockResolvedValue(true);
+    mocks.getOpenTabsCount.mockReturnValue(1);
+    mocks.isUsingPasscode.mockResolvedValue(false);
+    mocks.changeAccount.mockClear();
+    mocks.changeAccountWithPrivateInviteHandoff.mockClear();
+    mocks.addAccount.mockClear();
+  });
+
+  it('signs in over the app in place when clicked in the same tab, without reloading it', async() => {
+    await appSidebarLeft.addAccount(sameTabClick);
+
+    expect(mocks.addAccount).toHaveBeenCalledWith(2);
+    expect(mocks.changeAccount).not.toHaveBeenCalled();
+  });
+
+  it('opens a new tab for the account when clicked with ctrl', async() => {
+    await appSidebarLeft.addAccount(ctrlClick);
+
+    expect(mocks.changeAccount).toHaveBeenCalledWith(2, true);
+    expect(mocks.addAccount).not.toHaveBeenCalled();
+  });
+
+  it('hands an invite to the free slot, not the one after the last account when Web A left a gap', async() => {
+    // * accounts in slots 1 and 3: slot 2 is free, and total + 1 (3) is occupied
+    mocks.getTotalAccounts.mockResolvedValue(2);
+    mocks.getFreeAccountNumber.mockResolvedValue(2);
+    const inviteHandoff = {cancel: vi.fn()} as any;
+
+    await appSidebarLeft.addAccount(undefined, false, undefined, inviteHandoff);
+
+    expect(mocks.changeAccountWithPrivateInviteHandoff).toHaveBeenCalledWith(2, inviteHandoff);
+  });
+});
