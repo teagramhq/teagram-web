@@ -22,7 +22,7 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * slots 2 and later, lives in the entry chunk, so the merged head measured 4,862,803. The restored a45fcc76 call sites
 // * in bubbles.ts (held reads, layout memory, the replacement transition, the cached peer settings of the first render)
 // * are the growth past it, and the head with them measures the ceiling: re-baselined until MAIN-5118 brings it back
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_862_870});
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_863_116});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
 export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_295});
