@@ -185,6 +185,8 @@ describe('shared media is loaded when it becomes visible', () => {
 
     // * the media the open waited for does not open the hidden sidebar again
     expect(mocks.open).toHaveBeenCalledOnce();
+    await tab.open();
+    expect(mocks.open).toHaveBeenCalledTimes(2);
     tab.destroy();
   });
 
