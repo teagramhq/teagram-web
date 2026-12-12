@@ -23,6 +23,7 @@ const APP_HOST = 'web.teagram.io';
 const DEFAULT_DISCOVERY_HOST = 'server.teagram.io';
 const SERVER_WSS_ENDPOINT = `wss://${SERVER_HOST}/apiws`;
 const SERVER_USER = process.env.TEAGRAM_CUSTOM_SERVER_TEST_USER || 'custom_server_user';
+const SERVER_USER_TWO = process.env.TEAGRAM_CUSTOM_SERVER_TEST_USER_TWO || 'custom_server_user_two';
 const SERVER_PASSWORD = process.env.TEAGRAM_CUSTOM_SERVER_TEST_PASSWORD || 'Teagram-Test-Password-123!';
 
 const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
@@ -3223,6 +3224,68 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     await switchAccountFromMenu(target, addedAccountMyId);
     expect(await target.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
     await target.screenshot({path: testInfo.outputPath('hosted-invite-reserved-account-signed-in.png')});
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
+test('signs in to a second account over the app in the same tab and switches between them', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  await expectCustomServerFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-add-account-sign-in-'
+  });
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signInUser(page, SERVER_HOST, testInfo);
+    await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    const firstAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
+    await page.evaluate(() => { (window as any).__sameDocument = true; });
+
+    // * the sidebar menu adds the account over the app, in this tab: the sign-in screens come up over it
+    await page.locator('#column-left .sidebar-tools-button').click();
+    await page.locator('.btn-menu-item').filter({hasText: 'Add Account'}).click();
+    const auth = page.locator('#auth-pages');
+    const username = auth.getByRole('textbox', {name: 'Username'});
+    await expect(username).toBeVisible({timeout: 30_000});
+    await expect(username).toBeEnabled({timeout: 60_000});
+    await username.fill(SERVER_USER_TWO);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    const password = auth.locator('input[name="notsearch_password"]');
+    await expect(password).toBeVisible({timeout: 30_000});
+    await password.fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+
+    // * signed in: the tab switches to the new account in place, and the sign-in screens give way to it
+    await expect.poll(() => page.evaluate(() => (window as any).rootScope.myId), {timeout: 90_000}).not.toBe(firstAccountMyId);
+    const addedAccountMyId = await page.evaluate(() => (window as any).rootScope.myId);
+    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    await expect(page.locator('#auth-pages')).toHaveCount(0);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+
+    await switchAccountFromMenu(page, firstAccountMyId);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
+    await switchAccountFromMenu(page, addedAccountMyId);
+    expect(await page.evaluate(() => (window as any).__sameDocument), 'the tab reloaded').toBe(true);
   } finally {
     try {
       await page.close();
