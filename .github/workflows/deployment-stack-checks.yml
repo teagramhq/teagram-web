@@ -134,7 +134,7 @@ jobs:
           # the body of an error response, so read the raw response from nginx with nc and compare its body bytes.
           app_shell="$(mktemp)"
           docker exec "$container_name" cat /usr/share/nginx/html/index.html >"$app_shell"
-          for unknown_path in /devices /assets/; do
+          for unknown_path in /assets/; do
             unknown_response="$(mktemp)"
             docker exec "$container_name" sh -c "printf 'GET ${unknown_path} HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' | nc 127.0.0.1 8080" >"$unknown_response"
             python3 -c '
@@ -225,6 +225,54 @@ jobs:
             grep --fixed-strings --quiet 'Content-Security-Policy:' <<<"$worker_headers"
             grep --fixed-strings --quiet "connect-src 'self'" <<<"$worker_headers"
           done <<<"$worker_paths"
+
+      - name: Set up Node.js for the route parity contract
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.18.0
+
+      - name: Exercise the route parity contract
+        run: node --test .github/scripts/test-static-route-parity.mjs
+
+      - name: Prepare the Pages site from the image web root
+        env:
+          IMAGE_REF: teagram-web:ci
+        run: |
+          set -euo pipefail
+          container_id="$(docker create "$IMAGE_REF")"
+          trap 'docker rm "$container_id" >/dev/null' EXIT
+          mkdir -p "$RUNNER_TEMP/k3s-web-root"
+          docker cp "$container_id:/usr/share/nginx/html/." "$RUNNER_TEMP/k3s-web-root/"
+          node .github/scripts/prepare-pages-site.mjs prepare \
+            --source "$RUNNER_TEMP/k3s-web-root" \
+            --output "$RUNNER_TEMP/pages-site" \
+            --commit "$PRIVATE_ARTIFACT_COMMIT"
+
+      - name: Compare every static route of the k3s web image with the Pages site
+        env:
+          IMAGE_REF: teagram-web:ci
+        run: |
+          set -euo pipefail
+          container_name=teagram-web-route-parity
+          docker run --detach --name "$container_name" --publish 127.0.0.1:18080:8080 "$IMAGE_REF" >/dev/null
+          trap 'docker rm --force "$container_name" >/dev/null' EXIT
+          ready=0
+          for _ in $(seq 1 30); do
+            if curl -q --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:18080/healthz >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          [[ "$ready" -eq 1 ]] || {
+            docker logs "$container_name" >&2
+            echo '::error::the k3s web image did not answer on its health route'
+            exit 1
+          }
+          node .github/scripts/static-route-parity.mjs \
+            --image-root "$RUNNER_TEMP/k3s-web-root" \
+            --pages-site "$RUNNER_TEMP/pages-site" \
+            --base-url http://127.0.0.1:18080/
 
   test-compose:
     name: 'test: compose'

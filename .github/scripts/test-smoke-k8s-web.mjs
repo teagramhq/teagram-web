@@ -15,6 +15,7 @@ const artifactDigest = 'sha256:' + '2'.repeat(64);
 const proxyPrefix = '/api/v1/namespaces/teagram/services/teagram-web:http/proxy/';
 const indexCheckPath = '.well-known/teagram-web/deployment-index.html';
 const turnstileBody = '<main id="turnstile-scrollable"></main>';
+const unknownProbePath = 'no-such-route-' + sourceCommit;
 const turnstileHeaders = {
   'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
   'cache-control': 'no-store',
@@ -67,7 +68,12 @@ async function withOrigin(root, callback, options = {}) {
 
     const relativePath = url.pathname.slice(proxyPrefix.length);
     const path = relativePath || 'index.html';
-    if(path === 'turnstile' || path === 'turnstile.html' || path === 'devices' || path === 'assets/') {
+    // nginx serves /<path> from <path>.html when that page ships in the web root.
+    if(!path.endsWith('/') && !path.endsWith('.html') && existsSync(join(root, path + '.html'))) {
+      response.writeHead(200, {'content-type': 'text/html'}).end(readFileSync(join(root, path + '.html')));
+      return;
+    }
+    if(path === 'turnstile' || path === 'turnstile.html' || path === unknownProbePath || path === 'assets/') {
       const route = {
         'turnstile.html': {
           status: options.turnstilePageStatus ?? 200,
@@ -79,10 +85,10 @@ async function withOrigin(root, callback, options = {}) {
           headers: options.turnstileHeaders ?? turnstileHeaders,
           body: options.turnstileBody ?? turnstileBody
         },
-        devices: {
-          status: options.devicesStatus ?? 404,
+        [unknownProbePath]: {
+          status: options.probeStatus ?? 404,
           headers: {},
-          body: options.devicesBody ?? readFileSync(join(root, 'index.html'), 'utf8')
+          body: options.probeBody ?? readFileSync(join(root, 'index.html'), 'utf8')
         },
         'assets/': {
           status: options.assetsStatus ?? 404,
@@ -495,8 +501,8 @@ test('rejects a 404 route that differs from the root only by a UTF-8 BOM', async
     await withOrigin(root, async (url) => {
       const result = await runSmoke(url, manifestPath);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /\/devices body differs from \//);
-    }, {devicesBody: '﻿' + readFileSync(join(root, 'index.html'), 'utf8')});
+      assert.match(result.stderr, new RegExp('\\/' + unknownProbePath + ' body differs from \\/'));
+    }, {probeBody: '﻿' + readFileSync(join(root, 'index.html'), 'utf8')});
   });
 });
 
@@ -525,8 +531,28 @@ test('rejects an unknown route that answers 200 instead of 404', async () => {
     await withOrigin(root, async (url) => {
       const result = await runSmoke(url, manifestPath);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /\/devices returned HTTP 200, expected 404/);
-    }, {devicesStatus: 200});
+      assert.match(result.stderr, new RegExp('\\/' + unknownProbePath + ' returned HTTP 200, expected 404'));
+    }, {probeStatus: 200});
+  });
+});
+
+test('accepts the unknown-path probe when devices.html ships, since /devices is then a page', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    writeFileSync(join(root, 'devices.html'), '<main>devices page</main>');
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.equal(result.status, 0, result.stderr);
+    });
+  });
+});
+
+test('accepts a web root that ships a page at the old fixed probe name', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    writeFileSync(join(root, 'no-such-route-probe.html'), '<main>page</main>');
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.equal(result.status, 0, result.stderr);
+    });
   });
 });
 
@@ -535,8 +561,8 @@ test('rejects an unknown route whose 404 body is not the app shell', async () =>
     await withOrigin(root, async (url) => {
       const result = await runSmoke(url, manifestPath);
       assert.notEqual(result.status, 0);
-      assert.match(result.stderr, /\/devices body differs from \//);
-    }, {devicesBody: 'not found'});
+      assert.match(result.stderr, new RegExp('\\/' + unknownProbePath + ' body differs from \\/'));
+    }, {probeBody: 'not found'});
   });
 });
 
