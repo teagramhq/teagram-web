@@ -423,6 +423,131 @@ test('the cached settings of a new peer go into its first render, and a same-pee
   expect(harness.peerSettingsPeerId).toBe(peerId);
 });
 
+describe('what a chat change restores of the reads it holds', () => {
+  const CLEAN_SETTINGS = {_: 'peerSettings', pFlags: {add_contact: true}} as PeerSettings;
+  const pendingSettings = () => new Promise<never>(() => undefined);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  // * a non-contact's chat holds its reads (`isReadHeld`) until the settings come; the cleanup drops what it holds
+  function makeHeldChatHarness() {
+    const setup = makeMountableSetPeerHarness();
+    const {harness} = setup;
+    harness.chat.getMessageByPeer = (): undefined => undefined;
+    harness.skippedMids = new Set();
+    harness.getMountedBubble = vi.fn(async() => ({bubble: document.createElement('div')}));
+    harness.cleanup = vi.fn(() => {
+      harness.heldRead = undefined;
+      harness.unreadedSeen.clear();
+      harness.unreadedChat = undefined;
+    });
+    harness.managers.appProfileManager.getPeerSettings = vi.fn(pendingSettings);
+    harness.scrollable.container = document.createElement('div');
+    harness.bubbleGroups = {groups: [], firstGroup: undefined, lastGroup: undefined};
+    harness.messageLinkPolicyStates = new Set();
+    harness.hiddenLinksPendingBubbles = new Set();
+    return setup;
+  }
+
+  test('a same-peer jump keeps the reads the chat holds', async() => {
+    const {harness} = makeHeldChatHarness();
+    harness.heldRead = {peerId, threadId: undefined, monoforumThreadId: undefined, maxId: 150};
+    harness.unreadedSeen = new Set([160]);
+    harness.unreadedChat = {peerId};
+
+    // * another search in the same chat: it goes on to the cleanup, which is what drops the reads
+    await harness.setPeer({peerId, samePeer: true, sameSearch: false});
+    expect(harness.heldRead).toEqual(expect.objectContaining({peerId, maxId: 150}));
+    expect([...harness.unreadedSeen]).toEqual([160]);
+    expect(harness.unreadedChat).toEqual({peerId});
+  });
+
+  test('a new peer that has no settings yet asks for them once its history is rendered', async() => {
+    const {harness} = makeHeldChatHarness();
+
+    await harness.setPeer({peerId, samePeer: false, sameSearch: false});
+    await settle();
+    expect(harness.managers.appProfileManager.getPeerSettings).toHaveBeenCalledWith(peerId);
+  });
+
+  test('a chat marked unread is read once the hold goes, not when it opens', async() => {
+    const {harness} = makeHeldChatHarness();
+    const markDialogUnread = vi.fn();
+    harness.managers.appMessagesManager.markDialogUnread = markDialogUnread;
+    harness.managers.appMessagesManager.getDialogOnly = vi.fn(async() => ({_: 'dialog', top_message: 160, pFlags: {unread_mark: true}}));
+
+    await harness.setPeer({peerId, samePeer: false, sameSearch: false});
+    await settle();
+    expect(markDialogUnread).not.toHaveBeenCalled();
+    expect(harness.heldRead).toEqual(expect.objectContaining({peerId, maxId: 160, unreadMark: true}));
+
+    harness.setPeerSettings(peerId, CLEAN_SETTINGS);
+    await settle();
+    expect(markDialogUnread).toHaveBeenCalledOnce();
+    expect(markDialogUnread).toHaveBeenCalledWith(expect.objectContaining({peerId, read: true, maxId: 160}));
+  });
+
+  test('the layout of a chat that has settled is remembered for its next opening', async() => {
+    const {harness} = makeMountableSetPeerHarness();
+    const rememberLayout = harness.rememberLayout = vi.fn();
+
+    await harness.setPeer({peerId, samePeer: false, sameSearch: false});
+    // * once the chat has settled for a second, in the frame after
+    await vi.waitFor(() => expect(rememberLayout).toHaveBeenCalledOnce(), {timeout: 3000});
+  });
+
+  test('a bubble replacing one on screen is shown changing into it, and the one it replaces goes once that is shown', async() => {
+    const message = descriptionPollMessage(3.0001);
+    const fullMid = makeFullMid(message);
+    const bubble = document.createElement('div');
+    const source = document.createElement('div');
+    document.body.append(source);
+    const destroy = vi.fn();
+    source.middlewareHelper = {destroy} as any;
+    const bubbles: Record<string, HTMLElement> = {[fullMid]: bubble};
+    // * the change is shown once this is settled
+    let shown: () => void = () => undefined;
+    const transition = {play: vi.fn(() => Promise.resolve())};
+    const bubbleGroups = {
+      firstGroup: undefined as {firstMid?: string} | undefined,
+      lastGroup: undefined as {lastMid?: string} | undefined,
+      mountUnmountGroups: vi.fn()
+    };
+    const harness = Object.assign(Object.create(ChatBubbles.prototype), {
+      bubbles,
+      bubblesToReplace: new Map([[bubble, {source, fullMid, previousFullMidSkipped: false}]]),
+      changedMids: new Map(),
+      bubbleGroups: {...bubbleGroups, getItemByBubble: (): undefined => undefined},
+      chat: {selection: {isSelecting: false}, setPeerPromise: false},
+      preloader: {detached: true},
+      hiddenLinksPendingBubbles: new Set(),
+      log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()}),
+      lazyLoadQueue: {setAllSeen: vi.fn()},
+      getBubble: (fullMid: string) => bubbles[fullMid],
+      makeFullMid: (currentMessage: Message.message) => makeFullMid(currentMessage),
+      groupBubbles: vi.fn(() => ({groups: [], avatarPromises: []})),
+      setUnreadDelimiter: vi.fn(() => Promise.resolve()),
+      prepareToSaveScroll: vi.fn(() => ({restoreScroll: vi.fn(), scrollSaver: {replaceSaved: vi.fn()}})),
+      captureReplacementTransition: vi.fn(() => transition),
+      showBubbleTransition: vi.fn(() => {
+        harness.bubbleTransitionPromise = new Promise<void>((resolve) => shown = resolve);
+      })
+    }) as any;
+    const log = Object.assign(vi.fn(), {groupCollapsed: vi.fn(), groupEnd: vi.fn()});
+
+    await harness.processBatch([{message, bubble, promises: [], updatePosition: true}], (promise: Promise<unknown>) => promise, log);
+    expect(harness.captureReplacementTransition).toHaveBeenCalledWith(new Set([bubble]));
+    expect(harness.showBubbleTransition).toHaveBeenCalledWith(transition);
+    // * the source is taken out of the list, but kept until the change has been shown
+    expect(source.isConnected).toBe(false);
+    await settle();
+    expect(destroy).not.toHaveBeenCalled();
+
+    shown();
+    await settle();
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+});
+
 test('prepares cached peer completion while initial history renders', async() => {
   const pendingHistory = new Promise<void>(() => {});
   const {harness, finishPeerChange} = makeSetPeerHarness(pendingHistory);
