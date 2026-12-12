@@ -43,6 +43,7 @@ vi.mock('@lib/appImManager', () => ({default: {goOffline: vi.fn()}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
 
 import appSidebarLeft from '@components/sidebarLeft';
+import appNavigationController from '@components/appNavigationController';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 registerHotReloadGuard({addAccount: mocks.addAccount as any});
@@ -63,7 +64,8 @@ describe('adding an account from the sidebar picks a free slot', () => {
     mocks.confirmationPopup.mockClear();
   });
 
-  it('says the account was not added and offers to try again when its sign-in code does not load', async() => {
+  it('says the account was not added and reloads the page when the user tries again, since a failed chunk is not requested again', async() => {
+    const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
     mocks.addAccount.mockRejectedValueOnce(new Error('chunk failed to load'));
     // * the user chooses to try again
     mocks.confirmationPopup.mockResolvedValueOnce(undefined);
@@ -74,9 +76,10 @@ describe('adding an account from the sidebar picks a free slot', () => {
       titleLangKey: 'Teagram.AddAccount.FailedTitle',
       button: expect.objectContaining({langKey: 'Teagram.AddAccount.Retry'})
     })));
-    // * the add starts over for the same slot
-    await vi.waitFor(() => expect(mocks.addAccount).toHaveBeenCalledTimes(2));
-    expect(mocks.addAccount).toHaveBeenLastCalledWith(2);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledWith(false));
+    // * no in-place retry of the same import: it would get the same rejection back
+    expect(mocks.addAccount).toHaveBeenCalledTimes(1);
+    reload.mockRestore();
   });
 
   it('signs in over the app in place when clicked in the same tab, without reloading it', async() => {

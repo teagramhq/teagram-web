@@ -2016,11 +2016,12 @@ export class AppSidebarLeft extends SidebarSlider {
         await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber);
       } catch(err) {
         console.error('add account: the sign-in did not open', err);
+        // * a chunk that failed to load stays failed for this page: only a reload asks for it again
         confirmationPopup({
           titleLangKey: 'Teagram.AddAccount.FailedTitle',
           descriptionLangKey: 'Teagram.AddAccount.Failed',
           button: {langKey: 'Teagram.AddAccount.Retry'}
-        }).then(() => this.addAccount(e, forceSameTab, hash, inviteHandoff), noop);
+        }).then(() => appNavigationController.reload(false), noop);
         return 'failed';
       }
       return 'added';
