@@ -96,10 +96,9 @@ import showAccountsLimitPopup from '@components/sidebarLeft/accountsLimitPopup';
 import {changeAccount, changeAccountWithPrivateInviteHandoff} from '@lib/accounts/changeAccount';
 import type {PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 import switchAccount from '@lib/accounts/switchAccount';
-import addAccount from '@lib/accounts/addAccount';
 import uiNotificationsManager from '@lib/uiNotificationsManager';
 import {renderFoldersSidebarContent} from '@components/sidebarLeft/foldersSidebarContent';
-import SolidJSHotReloadGuardProvider, {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import SolidJSHotReloadGuardProvider, {hotReloadGuard, registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {AppChatFoldersTab} from '@components/solidJsTabs/tabs';
 import {SliderSuperTabConstructable} from '@components/sliderTab';
 import showSliderPopup from '@components/sliderPopup';
@@ -2009,9 +2008,10 @@ export class AppSidebarLeft extends SidebarSlider {
       return 'added';
     }
 
-    // * the normal same-tab sign-in happens in place, over the app of this account (addAccount)
-    if(!newTab && !hash) {
-      await addAccount(accountNumber as ActiveAccountNumber);
+    // * the same-tab sign-in a user starts happens in place, over the app of this account (addAccount); an invite
+    // * the reload path carries (forceSameTab) keeps the reload
+    if(!newTab && !hash && !forceSameTab) {
+      await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber);
       return 'added';
     }
 

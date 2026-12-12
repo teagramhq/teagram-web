@@ -40,6 +40,9 @@ vi.mock('@lib/appImManager', () => ({default: {goOffline: vi.fn()}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
 
 import appSidebarLeft from '@components/sidebarLeft';
+import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+
+registerHotReloadGuard({addAccount: mocks.addAccount as any});
 
 const sameTabClick = {ctrlKey: false, metaKey: false} as MouseEvent;
 const ctrlClick = {ctrlKey: true, metaKey: false} as MouseEvent;
@@ -61,6 +64,13 @@ describe('adding an account from the sidebar picks a free slot', () => {
 
     expect(mocks.addAccount).toHaveBeenCalledWith(2);
     expect(mocks.changeAccount).not.toHaveBeenCalled();
+  });
+
+  it('keeps the reload for a legacy invite that asks for the same tab', async() => {
+    await appSidebarLeft.addAccount(undefined, true);
+
+    expect(mocks.changeAccount).toHaveBeenCalledWith(2, false, undefined, undefined);
+    expect(mocks.addAccount).not.toHaveBeenCalled();
   });
 
   it('opens a new tab for the account when clicked with ctrl', async() => {
