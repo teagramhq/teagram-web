@@ -81,11 +81,14 @@ The monitor creates its runtime state ConfigMap on first use. It is excluded
 from the applied overlay so a redeploy preserves the recorded target and hourly
 change history.
 
-The deployment starts with `WRITES_ENABLED=false`. It reads and validates the
-configured DNS record at startup and before every write. `FAILBACK_ENABLED`
-starts false and can be switched independently after the Pages certificate has
-been verified. The probe dials the secret-configured Pages IP directly and
-uses the configured record name for SNI and HTTP Host. Go's built-in verifier
+Live failover is on: the `failover` overlay sets `WRITES_ENABLED="true"` and
+`FAILBACK_ENABLED="true"` (both since 2026-12-08, after the isolated drill
+passed). The monitor reads and validates the configured DNS record at startup
+and before every write. To turn writes or failback off again, set that variable
+to `"false"` in `deploy/k8s/failover/deployment.yaml`, render and apply the
+overlay, and follow the monitor rollback order below. The two variables can be
+switched independently. The probe dials the secret-configured Pages IP
+directly and uses the configured record name for SNI and HTTP Host. Go's built-in verifier
 checks one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
 callback replaces it with full X.509 validation against the image's system
 roots, validity period, and server-auth usage. It checks the configured record
