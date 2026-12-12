@@ -194,6 +194,66 @@ describe('password cards', () => {
     expect(document.querySelector('button')?.textContent).toBe('PASSWORD_HASH_INVALID');
   });
 
+  it('shows the rate-limit text for FLOOD_WAIT after username sign-in, not INCORRECT PASSWORD', async() => {
+    markPrivateUsernameLogin();
+    mocks.invokeApi.mockRejectedValue({type: 'FLOOD_WAIT_359'});
+    const input = await mount();
+    input.value = 'mock-password';
+    (document.querySelector('button') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('button')?.textContent).toBe('PasscodeLock.TooManyAttempts'));
+
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('PASSWORD_HASH_INVALID');
+    expect(input.disabled).toBe(false);
+  });
+
+  it('shows the generic error for a failure that is not a wrong password on the private password card', async() => {
+    markPrivateUsernameLogin();
+    mocks.invokeApi.mockRejectedValue(new TypeError('network down'));
+    const input = await mount();
+    input.value = 'mock-password';
+    (document.querySelector('button') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('button')?.textContent).toBe('Error.AnError'));
+
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('PASSWORD_HASH_INVALID');
+    expect(input.disabled).toBe(false);
+  });
+
+  it('shows the credential error after a rate limit, not the rate-limit text left over from before', async() => {
+    markPrivateUsernameLogin();
+    mocks.invokeApi
+    .mockRejectedValueOnce({type: 'FLOOD_WAIT_359'})
+    .mockRejectedValueOnce({type: 'PASSWORD_HASH_INVALID'});
+    const input = await mount();
+    input.value = 'mock-password';
+    const submit = document.querySelector('button') as HTMLButtonElement;
+    submit.click();
+    await vi.waitFor(() => expect(submit.textContent).toBe('PasscodeLock.TooManyAttempts'));
+
+    submit.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('invalid username or password'));
+
+    expect(submit.textContent).toBe('Login.Next');
+    expect(document.body.textContent).not.toContain('PasscodeLock.TooManyAttempts');
+  });
+
+  it('shows INCORRECT PASSWORD for a wrong password without username sign-in after a rate limit', async() => {
+    mocks.invokeApi
+    .mockRejectedValueOnce({type: 'FLOOD_WAIT_359'})
+    .mockRejectedValueOnce({type: 'PASSWORD_HASH_INVALID'});
+    const input = await mount();
+    input.value = 'mock-password';
+    const submit = document.querySelector('button') as HTMLButtonElement;
+    submit.click();
+    await vi.waitFor(() => expect(submit.textContent).toBe('PasscodeLock.TooManyAttempts'));
+
+    submit.click();
+    await vi.waitFor(() => expect(submit.textContent).toBe('PASSWORD_HASH_INVALID'));
+
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('keeps the existing SRP success path', async() => {
     const user = {_: 'user', id: 42};
     mocks.invokeApi.mockResolvedValue({_: 'auth.authorization', user});
