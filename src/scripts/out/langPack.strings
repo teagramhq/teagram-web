@@ -4190,6 +4190,9 @@
 "Teagram.Invite.RetryUnavailable" = "Invite storage is unavailable. Open the original invite link again to try again.";
 "Teagram.Invite.DefaultRetry" = "Invite needs the default server. Switch back to retry.";
 "Teagram.Invite.DefaultRetryUnavailable" = "Invite needs the default server. Reopen its link there.";
+"Teagram.AddAccount.FailedTitle" = "Couldn't add account";
+"Teagram.AddAccount.Failed" = "Sign-in for the new account didn't open. Check your connection and try again.";
+"Teagram.AddAccount.Retry" = "Try again";
 "Teagram.Import.Pack" = "Import pack";
 "Teagram.Import.Title" = "Import a sticker pack";
 "Teagram.Import.Type" = "Pack type";

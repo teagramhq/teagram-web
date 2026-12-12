@@ -200,6 +200,16 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
     });
   } catch(err) {
     console.error('add account: the sign-in screens did not open', err);
+    if(!open) {
+      return;
+    }
+
     close(true);
+    // * the app is back underneath: say the account was not added, and let the user try again from here
+    import('@components/confirmationPopup').then(({default: confirmationPopup}) => confirmationPopup({
+      titleLangKey: 'Teagram.AddAccount.FailedTitle',
+      descriptionLangKey: 'Teagram.AddAccount.Failed',
+      button: {langKey: 'Teagram.AddAccount.Retry'}
+    })).then(() => addAccount(accountNumber), noop);
   }
 }
