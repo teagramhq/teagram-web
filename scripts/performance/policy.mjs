@@ -29,8 +29,10 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * CI measurement within that cap
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_867_652});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
-// * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
-export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_295});
+// * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
+// * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
+// * 37,000 bytes. Growth above it is trimmed, and a later push re-pins it to its own CI measurement within that cap
+export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_649});
 const isChatListScenario = (key) => key === 'coldChatList' || key === 'warmChatList';
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
 export const PAIRED_CONFIDENCE_LEVEL = 0.95;
