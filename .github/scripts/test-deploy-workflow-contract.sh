@@ -95,6 +95,8 @@ check_publication_call_graph() {
   done
   [[ "$(publication_query "$repository_ci_workflow" '.jobs.check-security.steps[] | select(.name == "Check out code") | .with."fetch-depth"')" == 1 ]] ||
     fail 'check: security must check out shallowly; its Gitleaks step fetches the pull request range itself'
+  [[ "$(publication_query "$repository_ci_workflow" '[.jobs.check-k8s-manifests.steps[] | select((.run // "") | contains("bash .github/scripts/check-failover-monitor-flags.sh \"$RUNNER_TEMP/web-failover-prod.yaml\"")) ] | length')" == 1 ]] ||
+    fail 'check: k8s-manifests must run the failover monitor flag guard on the rendered production failover overlay'
 }
 
 publication_call_graph_self_test() (

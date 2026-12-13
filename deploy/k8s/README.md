@@ -86,7 +86,7 @@ Live failover is on: the `failover` overlay sets `WRITES_ENABLED="true"` and
 passed). The monitor reads and validates the configured DNS record at startup
 and before every write. To turn writes or failback off again, set that variable
 to `"false"` in `deploy/k8s/failover/deployment.yaml`. In the same change, update
-the expected `"true"` value for that flag in `.github/scripts/check-failover-monitor-flags.sh`.
+that flag's entry in the `expected` array in `.github/scripts/check-failover-monitor-flags.sh` to `"false"`.
 In `check_failover_monitor_flags_behavior` in `.github/scripts/test-deploy-workflow-contract.sh`,
 make the both-flags fixture match the new expected values, and make the matching
 `writes-off` or `failback-off` negative fixture hold the value the guard now rejects.
@@ -96,8 +96,8 @@ confirm the rollout completes.
 Those steps are the whole change for one flag. Stopping the monitor is a full
 shutdown, not a flag change. It needs the same guard and fixture updates, for
 both flags at once: set both variables to `"false"` in
-`deploy/k8s/failover/deployment.yaml`, update the expected value for both flags
-in `.github/scripts/check-failover-monitor-flags.sh`, make the both-flags fixture
+`deploy/k8s/failover/deployment.yaml`, set both entries in the `expected` array
+in `.github/scripts/check-failover-monitor-flags.sh` to `"false"`, make the both-flags fixture
 in `check_failover_monitor_flags_behavior` match, and make each negative fixture
 hold the value the guard now rejects. Without those changes the guard rejects the
 rendered overlay, and `check: k8s-manifests` and the deploy workflow contract stay
