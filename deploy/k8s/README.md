@@ -88,9 +88,12 @@ and before every write. To turn writes or failback off again, set that variable
 to `"false"` in `deploy/k8s/failover/deployment.yaml`, update the matching
 `check: k8s-manifests` assertion in `.github/workflows/ci.yml` in the same
 change, then render and apply the overlay and confirm the rollout completes.
-Those steps are the whole change for one flag. The full shutdown order below
-also scales the monitor to zero, so use it only to stop the monitor. The two
-variables can be switched independently. The probe dials the secret-configured Pages IP
+Those steps are the whole change for one flag. Stopping the monitor is a full
+shutdown, not a flag change: set both variables to `"false"`, wait for the
+rollout, then scale the monitor to zero with
+`kubectl scale deployment web-failover-monitor -n web-failover --replicas=0`.
+Use that only to stop the monitor. The two variables can be switched
+independently. The probe dials the secret-configured Pages IP
 directly and uses the configured record name for SNI and HTTP Host. Go's built-in verifier
 checks one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
 callback replaces it with full X.509 validation against the image's system
@@ -272,7 +275,7 @@ Confirm the pod is ready and no state-loss or
 deployment configuration and verify `web_failover_safety_locked` is `0`; if it
 is `1`, disable writes and keep investigating.
 
-For a full monitor shutdown (not a single flag change), first set `WRITES_ENABLED=false` and
+For a monitor rollback, first set `WRITES_ENABLED=false` and
 `FAILBACK_ENABLED=false`, wait for the rollout, then scale
 `web-failover-monitor` to zero in `web-failover`. The web deployment and tunnel
 route remain available, and the monitor state and Secrets stay in place for
