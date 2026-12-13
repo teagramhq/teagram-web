@@ -23,10 +23,11 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * a45fcc76 call sites in bubbles.ts (held reads, layout memory, the replacement transition, the cached peer settings
 // * of the first render), and 2,406 from the in-place sign-in of the same-tab add account (the accepted deviation of
 // * Tech Lead for this stage), and 612 from the add-account retry popup, and 154 from the error logging added in
-// * review (measured at 5d13f181e). The ceiling is that measurement, 4,866,418. The head measured 4,866,629 at 26f56340e,
-// * 211 bytes above it: growth since 5d13f181e that has to be trimmed, or covered by an exception from Tech Lead, before
-// * the chat-list gate passes again
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_866_418});
+// * review (measured at 5d13f181e, 4,866,418). The head measured 4,866,629 at 26f56340e, and 4,867,652 at 9e67c808a: the
+// * review's isolation and slot fixes, granted as an exception by Tech Lead up to 4,868,000 bytes. The ceiling is the
+// * 9e67c808a measurement; growth above it is trimmed, and a later push that changes these bytes re-pins it to its own
+// * CI measurement within that cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_867_652});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one)
 export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_295});
