@@ -730,4 +730,73 @@ describe('guest account lifecycle', () => {
     expect(logOut).toHaveBeenCalledWith(2);
     expect(state.records).toHaveLength(0);
   });
+
+  it('does not forget another guest when the tab switched accounts while the sign-out waited', async() => {
+    const state = makeDependencies();
+    state.accountUserId = 43;
+    state.currentAccountNumber = 2;
+    state.records = [
+      {version: 1, serverId: IDENTITY.serverId, keyFingerprint: IDENTITY.keyFingerprint, username: `guest_${'a'.repeat(16)}`,
+        password: 'P'.repeat(43), status: 'committed', accountUserId: 42, accountNumber: 1},
+      {version: 1, serverId: IDENTITY.serverId, keyFingerprint: IDENTITY.keyFingerprint, username: `guest_${'b'.repeat(16)}`,
+        password: 'Q'.repeat(43), status: 'committed', accountUserId: 43, accountNumber: 2}
+    ];
+    const logOut = vi.fn().mockResolvedValue(undefined);
+    state.dependencies.logOut = logOut;
+
+    await expect(createGuestAccountLifecycle(state.dependencies).forget({accountNumber: 1, accountUserId: 42}))
+      .resolves.toEqual({kind: 'cancelled'});
+
+    expect(logOut).not.toHaveBeenCalled();
+    expect(state.records.map((record) => record.accountUserId)).toEqual([42, 43]);
+    expect(state.records[1].password).toBe('Q'.repeat(43));
+  });
+
+  it('keeps a guest that a sign-out shifted into another slot out of the slot the sign-out left empty', async() => {
+    const state = makeDependencies();
+    // * slot 1 holds guest A, slot 2 guest B; signing out of slot 1 shifts B into slot 1 and leaves slot 2 empty
+    let slots: Partial<Record<1 | 2 | 3 | 4, number>> = {1: 42, 2: 43};
+    state.dependencies.getAccountUserId = async(accountNumber) => slots[accountNumber];
+    state.records = [
+      {version: 1, serverId: IDENTITY.serverId, keyFingerprint: IDENTITY.keyFingerprint, username: `guest_${'a'.repeat(16)}`,
+        password: 'P'.repeat(43), status: 'committed', accountUserId: 42, accountNumber: 1},
+      {version: 1, serverId: IDENTITY.serverId, keyFingerprint: IDENTITY.keyFingerprint, username: `guest_${'b'.repeat(16)}`,
+        password: 'Q'.repeat(43), status: 'committed', accountUserId: 43, accountNumber: 2}
+    ];
+    state.dependencies.logOut = vi.fn(async(accountNumber: 1 | 2 | 3 | 4) => {
+      slots = accountNumber === 1 ? {1: 43} : slots;
+    });
+    const lifecycle = createGuestAccountLifecycle(state.dependencies);
+
+    state.currentAccountNumber = 1;
+    await expect(lifecycle.forget()).resolves.toEqual({kind: 'forgotten'});
+    expect(state.records.map((record) => record.accountUserId)).toEqual([43]);
+
+    state.currentAccountNumber = 2;
+    await expect(lifecycle.reauthenticate()).resolves.toEqual({kind: 'noGuest'});
+    await expect(lifecycle.create()).resolves.toEqual({kind: 'accountInUse'});
+    expect(state.invokeApi).not.toHaveBeenCalled();
+    expect(state.generateCredentials).not.toHaveBeenCalled();
+    expect(state.records).toHaveLength(1);
+  });
+
+  it('reports an account in use, not an existing guest, when the server\'s only guest is signed in on another slot', async() => {
+    const state = makeDependencies();
+    state.currentAccountNumber = 2;
+    state.dependencies.getAccountUserId = async(accountNumber) => (accountNumber === 1 ? 42 : undefined);
+    state.records = [{
+      version: 1,
+      serverId: IDENTITY.serverId,
+      keyFingerprint: IDENTITY.keyFingerprint,
+      username: `guest_${'a'.repeat(16)}`,
+      password: 'P'.repeat(43),
+      status: 'committed',
+      accountUserId: 42,
+      accountNumber: 1
+    }];
+
+    await expect(createGuestAccountLifecycle(state.dependencies).create()).resolves.toEqual({kind: 'accountInUse'});
+    expect(state.invokeApi).not.toHaveBeenCalled();
+    expect(state.generateCredentials).not.toHaveBeenCalled();
+  });
 });

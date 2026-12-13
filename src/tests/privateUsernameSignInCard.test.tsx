@@ -871,6 +871,22 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalledOnce());
   });
 
+  it('shows the account in use, and stays on the card, when the only guest of this server is signed in on another slot', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', demo: {guest_sign_up: false}});
+    (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
+    (window as any).__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = 'validated-site-key';
+    mocks.createGuest.mockResolvedValueOnce({kind: 'accountInUse'});
+
+    mount();
+    await flushAuthFlow();
+
+    const guestButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Try it as a guest') as HTMLButtonElement;
+    guestButton.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('This account is already in use. Sign out before creating a guest account.'));
+    expect(mocks.toIm).not.toHaveBeenCalled();
+  });
+
   it('signs a returning guest in as soon as the auth card opens', async() => {
     mocks.reauthenticateGuest.mockResolvedValueOnce({kind: 'authorized', user: {_: 'user', id: 42}});
 

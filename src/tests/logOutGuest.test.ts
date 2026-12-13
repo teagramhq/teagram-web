@@ -5,11 +5,17 @@ const mocks = vi.hoisted(() => ({
   logOut: vi.fn(),
   forgetGuest: vi.fn(),
   lifecycleImportCount: 0,
-  toastNew: vi.fn()
+  toastNew: vi.fn(),
+  currentAccount: 1 as 1 | 2,
+  userIds: {1: 42, 2: 43} as Record<number, number>
 }));
 
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => mocks.currentAccount}));
+vi.mock('@lib/accounts/accountController', () => ({
+  default: {get: async(accountNumber: number) => ({userId: mocks.userIds[accountNumber]})}
+}));
 vi.mock('@lib/rootScope', () => ({default: {managers: {apiManager: {logOut: mocks.logOut}}}}));
 vi.mock('@lib/guestAccountLifecycle', () => {
   mocks.lifecycleImportCount++;
@@ -24,6 +30,7 @@ describe('guest sign-out confirmation', () => {
     mocks.logOut.mockReset();
     mocks.forgetGuest.mockReset().mockResolvedValue({kind: 'forgotten'});
     mocks.toastNew.mockReset();
+    mocks.currentAccount = 1;
   });
 
   it('loads the guest lifecycle only after sign-out confirmation', async() => {
@@ -86,5 +93,27 @@ describe('guest sign-out confirmation', () => {
     expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not sign out of the guest account', error);
     expect(mocks.logOut).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it('signs out the account it was confirmed on when the tab switched accounts while the popup waited', async() => {
+    let confirm!: () => void;
+    mocks.confirmationPopup.mockReturnValueOnce(new Promise<void>((resolve) => { confirm = resolve; }));
+
+    showLogOutPopup();
+    mocks.currentAccount = 2;
+    confirm();
+
+    await vi.waitFor(() => expect(mocks.forgetGuest).toHaveBeenCalledOnce());
+    expect(mocks.forgetGuest).toHaveBeenCalledWith({accountNumber: 1, accountUserId: 42});
+  });
+
+  it('does not sign out the account the tab is on now when the confirmed one has changed', async() => {
+    mocks.forgetGuest.mockResolvedValueOnce({kind: 'cancelled'});
+
+    showLogOutPopup();
+
+    await vi.waitFor(() => expect(mocks.forgetGuest).toHaveBeenCalledOnce());
+    expect(mocks.logOut).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 });

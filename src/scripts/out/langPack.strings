@@ -5637,11 +5637,11 @@
 "ChatTips.NextTip" = "Next Tip";
 "EmptyPeer.Description" = "Select a chat to start messaging";
 "Experimental.Title" = "Experimental";
-"Experimental.Info" = "Tools for testing and debugging. They can make Telegram slower or less stable, so change them only if you know what they do.";
+"Experimental.Info" = "Tools for testing and debugging. They can make Teagram slower or less stable, so change them only if you know what they do.";
 "Experimental.OnNotice" = "Experimental settings are on";
 "Experimental.Logs" = "Debug Logs";
 "Experimental.Logs.Collect" = "Collect Logs";
-"Experimental.Logs.Collect.Subtitle" = "What Telegram does, kept in this device's memory";
+"Experimental.Logs.Collect.Subtitle" = "What Teagram does, kept in this device's memory";
 "Experimental.Logs.Collect.Debug" = "Always on in debug mode";
 "Experimental.Logs.Send" = "Send Logs to a Chat";
 "Experimental.Logs.Share" = "Share Logs";
@@ -5669,7 +5669,7 @@
 "Experimental.Pfs" = "Perfect Forward Secrecy";
 "Experimental.Pfs.Subtitle" = "Temporary encryption keys, replaced every 24 hours";
 "Experimental.TestServer" = "Test Server";
-"Experimental.TestServer.Subtitle" = "Telegram's test servers, with accounts of their own. In this tab only";
+"Experimental.TestServer.Subtitle" = "Teagram's test servers, with accounts of their own. In this tab only";
 "Experimental.Engine" = "Engine";
 "Experimental.SharedWorker" = "Shared Connection";
 "Experimental.SharedWorker.Subtitle" = "All tabs share one connection and one cache";
@@ -5697,8 +5697,8 @@
 "Experimental.DebugInfoCopied" = "Debug info copied to clipboard.";
 "Experimental.ResetAll" = "Reset All";
 "Experimental.Restart" = "Restart";
-"Experimental.Restart.Title" = "Restart Telegram";
-"Experimental.Restart.EveryTab" = "The changes apply after a restart: every Telegram tab of this site reloads.";
+"Experimental.Restart.Title" = "Restart Teagram";
+"Experimental.Restart.EveryTab" = "The changes apply after a restart: every Teagram tab of this site reloads.";
 "Experimental.Restart.ThisTab" = "The changes apply after this tab reloads.";
 "UnsavedChangesDescription.Experimental" = "Some settings you have changed apply only after a restart. Restart now?";
 "Apply" = "Apply";

@@ -17,6 +17,7 @@ import {getAppVersionText} from '@config/app';
 import DEBUG from '@config/debug';
 import Modes, {getKeptFlags, getURLWithoutFlags, isFlagInURL, isFlagOn, KEPT_FLAGS, KeptFlag, setKeptFlag, setKeptFlags} from '@config/modes';
 import IS_SHARED_WORKER_SUPPORTED from '@environment/sharedWorkerSupport';
+import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import liteMode from '@helpers/liteMode';
 import noop from '@helpers/noop';
@@ -50,7 +51,10 @@ const FORCED: Partial<Record<RestartFlag, boolean>> = {
 
 const isStartedWith = (flag: RestartFlag) => !!FORCED[flag] || (flag === 'test' ? isFlagInURL(flag) : isFlagOn(flag));
 
-const TRANSPORTS_AVAILABLE = !!(
+// * the private target has its own route: WebSocket only, PFS always on, no test servers (src/config/modes.ts)
+const PRIVATE_TARGET = isPrivateMtprotoTarget();
+
+const TRANSPORTS_AVAILABLE = !PRIVATE_TARGET && !!(
   import.meta.env.VITE_MTPROTO_AUTO &&
   import.meta.env.VITE_MTPROTO_HAS_HTTP &&
   import.meta.env.VITE_MTPROTO_HAS_WS
@@ -417,10 +421,12 @@ const ExperimentalTab = () => {
         <RestartToggle flag="a11y" title="Experimental.A11y" subtitle="Experimental.A11y.Subtitle" />
       </Section>
 
-      <Section name="Experimental.Connection">
-        <RestartToggle flag="noPfs" title="Experimental.Pfs" subtitle="Experimental.Pfs.Subtitle" inverted />
-        <RestartToggle flag="test" title="Experimental.TestServer" subtitle="Experimental.TestServer.Subtitle" />
-      </Section>
+      <Show when={!PRIVATE_TARGET}>
+        <Section name="Experimental.Connection">
+          <RestartToggle flag="noPfs" title="Experimental.Pfs" subtitle="Experimental.Pfs.Subtitle" inverted />
+          <RestartToggle flag="test" title="Experimental.TestServer" subtitle="Experimental.TestServer.Subtitle" />
+        </Section>
+      </Show>
 
       <Show when={TRANSPORTS_AVAILABLE}>
         <Section name="Experimental.Transport">

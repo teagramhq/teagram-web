@@ -18,6 +18,7 @@ export {createGuestAccountServerLock} from '@lib/guestAccountLock';
 export {isCurrentAccountGuest} from '@lib/currentGuestAccountSnapshotIdentity';
 
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+const ACCOUNT_NUMBERS: ActiveAccountNumber[] = [1, 2, 3, 4];
 
 export type GuestAccountLifecycleResult =
   | {kind: 'authorized', user: User, username: string}
@@ -33,6 +34,12 @@ export type GuestAccountLifecycleResult =
   | {kind: 'termsDeclined'}
   | {kind: 'cancelled'}
   | {kind: 'error', errorType?: string};
+
+/** The slot and the account in it that a sign-out was confirmed for: it does nothing when the tab is on another one by the time it runs */
+export type GuestAccountSession = {
+  accountNumber: ActiveAccountNumber,
+  accountUserId?: PeerId
+};
 
 export type GuestCredentialPair = {
   username: string,
@@ -144,6 +151,21 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
     notifyInvalidation(context.serverId);
   }
 
+  // * the accounts signed in on the other slots: a guest one of them holds is that slot's, whatever its record says
+  async function activeUserIdsElsewhere(accountNumber: ActiveAccountNumber) {
+    const userIds = await Promise.all(ACCOUNT_NUMBERS
+    .filter((otherAccountNumber) => otherAccountNumber !== accountNumber)
+    .map((otherAccountNumber) => dependencies.getAccountUserId(otherAccountNumber)));
+    return userIds.filter((userId): userId is PeerId => userId !== undefined);
+  }
+
+  // * the other slots are read only when a guest of this server could be one of theirs: an unbound slot with a guest on record
+  async function chooseRecordFor(records: GuestCredentialRecords, context: GuestAccountContext) {
+    const mayBeElsewhere = context.accountUserId === undefined &&
+      matchingRecords(records, context).some((record) => record.accountUserId !== undefined);
+    return chooseRecord(records, context, mayBeElsewhere ? await activeUserIdsElsewhere(context.accountNumber) : []);
+  }
+
   function isContextCurrent(context: GuestAccountContext) {
     return dependencies.getCurrentAccountNumber() === context.accountNumber &&
       dependencies.isServerIdentityCurrent(context);
@@ -181,7 +203,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
 
     const records = await readRecords();
     if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-    let record = chooseRecord(records, context);
+    let record = await chooseRecordFor(records, context);
     const resumingStoredRecord = !!record;
     if(record?.status === 'committed') {
       return {kind: 'existing', username: record.username, userId: record.accountUserId} as const;
@@ -191,13 +213,8 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
     }
 
     if(!record) {
-      const scoped = matchingRecords(records, identity);
-      if(scoped.length) {
-        const existing = accountUserId === undefined ? scoped[0] :
-          scoped.find((candidate) => sameUserId(candidate.accountUserId, accountUserId));
-        if(!existing) return {kind: 'accountInUse'} as const;
-        return {kind: 'existing', username: existing.username, userId: existing.accountUserId} as const;
-      }
+      // * a guest of this server that this slot does not hold is signed in elsewhere: neither resumed nor replaced here
+      if(matchingRecords(records, identity).length) return {kind: 'accountInUse'} as const;
       const generated = generate();
       record = {
         version: 1,
@@ -418,7 +435,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
           if(!isContextCurrent(context)) return {kind: 'cancelled'} as const;
           const records = await readRecords();
           if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-          const record = chooseRecord(records, context);
+          const record = await chooseRecordFor(records, context);
           if(!record) {
             return accountUserId !== undefined && matchingRecords(records, identity).length ?
               {kind: 'accountInUse'} as const : {kind: 'noGuest'} as const;
@@ -505,7 +522,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
       }
     },
 
-    async forget() {
+    async forget(expected?: GuestAccountSession) {
       let identity: GuestServerIdentity;
       try {
         identity = dependencies.getServerIdentity();
@@ -519,9 +536,13 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
           const accountUserId = await dependencies.getAccountUserId(accountNumber);
           const context: GuestAccountContext = {...identity, accountNumber, accountUserId};
           if(!isContextCurrent(context)) return {kind: 'cancelled'} as const;
+          // * the tab may have switched accounts since the sign-out was confirmed: that guest is not this one to forget
+          if(expected && (expected.accountNumber !== accountNumber || !sameUserId(expected.accountUserId, accountUserId))) {
+            return {kind: 'cancelled'} as const;
+          }
           const records = await readRecords();
           if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-          const record = chooseRecord(records, context);
+          const record = await chooseRecordFor(records, context);
           if(!record) return {kind: 'noGuest'} as const;
           cancelled.record = record;
           const targetAccount = accountUserId !== undefined && sameUserId(accountUserId, record.accountUserId) ?

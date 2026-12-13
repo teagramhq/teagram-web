@@ -2,13 +2,23 @@ import rootScope from '@lib/rootScope';
 import confirmationPopup from '@components/confirmationPopup';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {toastNew} from '@components/toast';
-import type {GuestAccountManagers} from '@lib/guestAccountLifecycle';
+import type {GuestAccountManagers, GuestAccountSession} from '@lib/guestAccountLifecycle';
 import {logger} from '@lib/logger';
+import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import AccountController from '@lib/accounts/accountController';
 
 const log = logger('LogOutPopup');
 
+// * the session the sign-out is asked for, taken as the popup opens: the tab may switch accounts while it waits
+async function captureSession(): Promise<GuestAccountSession> {
+  const accountNumber = getCurrentAccount();
+  const account = await AccountController.get(accountNumber);
+  return {accountNumber, accountUserId: account.userId};
+}
+
 export default function showLogOutPopup() {
   const managers = bindManagersToSession(rootScope.managers);
+  const session = captureSession().catch((): undefined => undefined);
   return confirmationPopup({
     titleLangKey: 'LogOut',
     descriptionLangKey: 'Teagram.Guest.SignOutWarning',
@@ -20,7 +30,13 @@ export default function showLogOutPopup() {
     try {
       const {createCurrentGuestAccountLifecycle} = await import('@lib/guestAccountLifecycle');
       const lifecycle = createCurrentGuestAccountLifecycle(managers as unknown as GuestAccountManagers);
-      const result = await lifecycle.forget();
+      const expected = await session;
+      // * without the session it was asked on, nothing is forgotten: it could be another account's
+      if(!expected) {
+        toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
+        return;
+      }
+      const result = await lifecycle.forget(expected);
       if(result.kind === 'forgotten' || result.kind === 'cancelled') return;
       if(result.kind !== 'noGuest') {
         toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
