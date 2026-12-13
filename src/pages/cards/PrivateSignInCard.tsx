@@ -85,7 +85,7 @@ type PrivateUsernameUiError =
   | 'guestSetupPending'
   | 'guestChallenge';
 
-export default function PrivateSignInCard(_props: {spec: Spec}) {
+export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}) {
   const {accountNumber, managers, navigate, toIm} = useAuthFlow();
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
@@ -1187,8 +1187,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         </MediaHeader>
       }
     >
+      {/* over the app, the tab's server is the one this account is added to: no field to change it, no Change button */}
       <ServerSelectionField
-        readOnly={creatingAccount()}
+        readOnly={creatingAccount() || !!props.overApp}
         continueLabel="Next"
         canContinue={() => {
           const state = serverSelectionAction?.getState();

@@ -77,6 +77,27 @@ describe('the guest sign-in of an account added over another one', () => {
     expect(written.every((record) => record.accountNumber === 2)).toBe(true);
   });
 
+  it('does not take over the only guest kept for slot 1 when slot 2 adds an account', async() => {
+    mocks.userIds = {1: 111, 2: undefined};
+    const slotOneGuest = {
+      version: 1,
+      serverId: mocks.identity.serverId,
+      keyFingerprint: mocks.identity.keyFingerprint,
+      username: 'guest_aaaaaaaaaaaaaaaa',
+      password: 'P'.repeat(43),
+      status: 'committed',
+      accountUserId: 111,
+      accountNumber: 1
+    };
+    mocks.stored = [slotOneGuest];
+    const lifecycle = createCurrentGuestAccountLifecycle(makeManagers() as any, {accountNumber: 2});
+
+    await expect(lifecycle.reauthenticate()).resolves.toEqual({kind: 'noGuest'});
+    // * slot 1's credentials are neither rewritten to slot 2 nor dropped
+    expect(mocks.saveGuestCredentials).not.toHaveBeenCalled();
+    expect(mocks.stored).toEqual([slotOneGuest]);
+  });
+
   it('restores the guest kept for its own slot, whatever the regular account in the tab is', async() => {
     mocks.userIds = {1: 111, 2: 222};
     mocks.stored = [{

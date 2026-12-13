@@ -737,6 +737,24 @@ describe('private username sign-in card', () => {
     expect(serverInput.readOnly).toBe(true);
   });
 
+  it('over the app, the server cannot be switched: no field to change it and no Change button', () => {
+    const action = createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'web.teagram.io'});
+    const change = vi.spyOn(action, 'change');
+    setServerSelectionAction(action);
+
+    dispose = render(() => <PrivateSignInCard spec={{name: 'signIn'}} overApp/>, document.body);
+
+    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
+    expect(serverInput.readOnly).toBe(true);
+    expect(document.querySelector('button[aria-label="Change server"]')).toBeNull();
+
+    serverInput.click();
+    serverInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+
+    expect(change).not.toHaveBeenCalled();
+    expect(serverInput.readOnly).toBe(true);
+  });
+
   it('opens account creation after the first server is confirmed', async() => {
     sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
     sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, USERNAME);

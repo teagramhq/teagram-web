@@ -114,10 +114,11 @@ export async function downloadLogs(filename?: string): Promise<void> {
 
 /**
  * Logs collected without the rest of debug mode, in every thread of this tab and from now on in every tab of the
- * site (Modes.logs). Debug mode collects them whatever this says.
+ * site (Modes.logs). Debug mode collects them whatever this says. Nothing changes when the choice cannot be saved,
+ * so the next start keeps what was there before.
  */
-export function setLogsCollected(collected: boolean) {
-  setKeptFlag('logs', collected);
+export function setLogsCollected(collected: boolean): boolean {
+  if(!setKeptFlag('logs', collected)) return false;
 
   const enabled = DEBUG || collected;
   setLogBufferEnabled(enabled);
@@ -126,6 +127,7 @@ export function setLogsCollected(collected: boolean) {
   }
 
   apiManagerProxy.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
+  return true;
 }
 
 /**

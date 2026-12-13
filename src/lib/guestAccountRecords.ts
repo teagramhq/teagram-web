@@ -43,5 +43,7 @@ export function chooseGuestCredentialRecord(records: GuestCredentialRecords, con
     if(accountRecord) return accountRecord;
     return undefined;
   }
-  return scoped.find((record) => record.accountNumber === context.accountNumber) || (scoped.length === 1 ? scoped[0] : undefined);
+  // * a guest bound to another slot is that slot's, signed in or not: taking it over would rewrite the slot it is kept for
+  return scoped.find((record) => record.accountNumber === context.accountNumber) ||
+    (scoped.length === 1 && scoped[0].accountNumber === undefined ? scoped[0] : undefined);
 }

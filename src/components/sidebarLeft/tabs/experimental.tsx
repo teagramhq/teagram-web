@@ -1,6 +1,7 @@
 import {createMemo, createSignal, For, JSX, Show} from 'solid-js';
 import {Portal} from 'solid-js/web';
 import appNavigationController from '@components/appNavigationController';
+import type CheckboxField from '@components/checkboxField';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import confirmationPopup from '@components/confirmationPopup';
 import MediaHeader from '@components/mediaHeader';
@@ -116,7 +117,13 @@ const ExperimentalTab = () => {
       url.hash = '';
     }
 
-    setKeptFlags(kept);
+    if(!setKeptFlags(kept)) {
+      // * nothing was stored, so the next start keeps what this tab started with: the switches show that again
+      setFlags(new Set(startedWith));
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
+
     tab.isConfirmationNeededOnClose = undefined;
     if(isEveryTabRestarted()) {
       apiManagerProxy.reloadEveryTab(dropped, url);
@@ -158,16 +165,29 @@ const ExperimentalTab = () => {
 
   // * what is kept, under which debug mode collects anyway: Reset All clears it even then
   const [logs, setLogs] = createSignal(getKeptFlags().has('logs') || isFlagInURL('logs'));
+  let logsField: CheckboxField | undefined;
   const onLogsChange = (on: boolean) => {
+    if(!setLogsCollected(on)) {
+      // * not saved, so collection stays as it was: the switch goes back to it
+      logsField?.setValueSilently(DEBUG || logs());
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
+
     setLogs(on);
-    setLogsCollected(on);
     if(!on) dropFromURL('logs');
   };
 
   const [rtl, setRtl] = createSignal(getKeptFlags().has('rtl') || isFlagInURL('rtl'));
+  let rtlField: CheckboxField | undefined;
   const onRtlChange = (on: boolean) => {
+    if(!setKeptFlag('rtl', on)) {
+      rtlField?.setValueSilently(rtl());
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
+
     setRtl(on);
-    setKeptFlag('rtl', on);
     I18n.forceRTL(on || undefined);
     if(!on) dropFromURL('rtl');
   };
@@ -321,6 +341,7 @@ const ExperimentalTab = () => {
   const LiveToggle = (props: {
     checked: boolean,
     onChange: (checked: boolean) => void,
+    ref?: (checkboxField: CheckboxField) => void,
     title: LangPackKey,
     subtitle: LangPackKey,
     icon?: Icon,
@@ -329,7 +350,7 @@ const ExperimentalTab = () => {
     <Row disabled={props.disabled}>
       {props.icon && <Row.Icon icon={props.icon} />}
       <Row.CheckboxFieldToggle>
-        <CheckboxFieldTsx toggle checked={props.checked} disabled={props.disabled} onChange={props.onChange} />
+        <CheckboxFieldTsx toggle checked={props.checked} disabled={props.disabled} onChange={props.onChange} ref={props.ref} />
       </Row.CheckboxFieldToggle>
       <Row.Title>{i18n(props.title)}</Row.Title>
       <Row.Subtitle>{i18n(props.subtitle)}</Row.Subtitle>
@@ -369,6 +390,7 @@ const ExperimentalTab = () => {
           checked={DEBUG || logs()}
           disabled={DEBUG}
           onChange={onLogsChange}
+          ref={(field) => logsField = field}
         />
         <ActionRow icon="send_filled" title="Experimental.Logs.Send" onClick={sendLogs} />
         <Show when={canShareFiles}>
@@ -390,6 +412,7 @@ const ExperimentalTab = () => {
           subtitle="Experimental.RTL.Subtitle"
           checked={rtl()}
           onChange={onRtlChange}
+          ref={(field) => rtlField = field}
         />
         <RestartToggle flag="a11y" title="Experimental.A11y" subtitle="Experimental.A11y.Subtitle" />
       </Section>

@@ -7,7 +7,7 @@
 
 import type {TransportType} from '@lib/mtproto/dcConfigurator';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
-import {isCrossServerProfileSearch} from '@config/serverContext';
+import {isCrossServerProfileSearch, scopeServerStorageKey} from '@config/serverContext';
 
 const PRIVATE_TARGET = isPrivateMtprotoTarget();
 const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
@@ -17,6 +17,7 @@ const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
  * tab of the origin starts with them. Raw localStorage on purpose - Modes is made of them while the modules are
  * still being evaluated, long before the app's own storage exists. A worker has no localStorage: its page hands
  * them over in the worker's URL (makeWorkerURL), the way it hands over its own URL's flags.
+ * Kept per server (scopeServerStorageKey): two servers on the same origin keep their own, as their accounts do.
  */
 
 const KEPT_FLAGS_KEY = 'experimental_flags';
@@ -54,7 +55,7 @@ const isWorkerFlag = (flag: KeptFlag) => flag !== 'logs' && !isPageOnlyFlag(flag
 
 export function getKeptFlags(): Set<KeptFlag> {
   try {
-    const flags = JSON.parse(localStorage.getItem(KEPT_FLAGS_KEY));
+    const flags = JSON.parse(localStorage.getItem(scopeServerStorageKey(KEPT_FLAGS_KEY)));
     if(Array.isArray(flags)) {
       return new Set(KEPT_FLAGS.filter((flag) => flags.includes(flag)));
     }
@@ -63,19 +64,25 @@ export function getKeptFlags(): Set<KeptFlag> {
   return new Set();
 }
 
-export function setKeptFlags(flags: ReadonlySet<KeptFlag>) {
+/** Whether the flags were saved: false when the browser refused the write, and the stored ones stay as they were */
+export function setKeptFlags(flags: ReadonlySet<KeptFlag>): boolean {
   const list = KEPT_FLAGS.filter((flag) => flags.has(flag));
+  const key = scopeServerStorageKey(KEPT_FLAGS_KEY);
   try {
-    if(list.length) localStorage.setItem(KEPT_FLAGS_KEY, JSON.stringify(list));
-    else localStorage.removeItem(KEPT_FLAGS_KEY);
-  } catch(err) {}
+    if(list.length) localStorage.setItem(key, JSON.stringify(list));
+    else localStorage.removeItem(key);
+    return true;
+  } catch(err) {
+    console.error('could not save the experimental flags', err);
+    return false;
+  }
 }
 
-export function setKeptFlag(flag: KeptFlag, on: boolean) {
+export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
   const flags = getKeptFlags();
   if(on) flags.add(flag);
   else flags.delete(flag);
-  setKeptFlags(flags);
+  return setKeptFlags(flags);
 }
 
 // * what this page started with: Modes is made of it, and the workers it starts get the same - a change made later

@@ -2036,7 +2036,8 @@ export class AppSidebarLeft extends SidebarSlider {
       localStorage.setItem(scopeServerStorageKey('should-animate-auth'), 'true');
     }
 
-    changeAccount(accountNumber as ActiveAccountNumber, newTab, undefined, hash);
+    // * a legacy invite (forceSameTab) keeps its slot named in the reload, the first one too
+    changeAccount(accountNumber as ActiveAccountNumber, newTab, undefined, hash, forceSameTab);
     return 'added';
   };
 }

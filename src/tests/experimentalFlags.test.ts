@@ -99,3 +99,64 @@ describe('experimental flags', () => {
     }
   });
 });
+
+describe('experimental flags per server', () => {
+  const runtime = globalThis as any;
+  const customServer = (character: string) => `custom-${character.repeat(64)}`;
+
+  afterEach(() => {
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  test('two servers on the origin keep their own flags, and the default server keeps the plain key', async() => {
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('a');
+    const {flags, modes} = await loadFresh();
+    expect(flags.setKeptFlags(new Set(['debug']))).toBe(true);
+    expect(localStorage.getItem(`teagram-${customServer('a')}:${STORAGE_KEY}`)).toBe('["debug"]');
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(modes.debug).toBe(false);
+
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('b');
+    const other = await loadFresh();
+    expect(other.flags.getKeptFlags().size).toBe(0);
+    expect(other.modes.debug).toBe(false);
+    other.flags.setKeptFlag('logs', false);
+    expect(localStorage.getItem(`teagram-${customServer('a')}:${STORAGE_KEY}`)).toBe('["debug"]');
+
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    const defaults = await loadFresh();
+    expect(defaults.flags.getKeptFlags().size).toBe(0);
+    expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+  });
+
+  test('a flag saved for one server does not turn logging on for another', async() => {
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('a');
+    const first = await loadFresh();
+    first.flags.setKeptFlag('logs', true);
+
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('b');
+    const second = await loadFresh();
+    expect(second.flags.getKeptFlags().has('logs')).toBe(false);
+    expect(second.modes.logs).toBe(false);
+  });
+
+  test('a save the browser refuses reports so, and the stored flags stay as they were', async() => {
+    const {flags} = await loadFresh();
+    expect(flags.setKeptFlags(new Set(['noPfs']))).toBe(true);
+
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    expect(flags.setKeptFlag('logs', true)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
+    vi.restoreAllMocks();
+
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+    expect(flags.setKeptFlags(new Set())).toBe(false);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
+  });
+});

@@ -92,7 +92,8 @@ describe('adding an account from the sidebar picks a free slot', () => {
   it('keeps the reload for a legacy invite that asks for the same tab', async() => {
     await appSidebarLeft.addAccount(undefined, true);
 
-    expect(mocks.changeAccount).toHaveBeenCalledWith(2, false, undefined, undefined);
+    // * the reload names the slot the legacy invite was added to
+    expect(mocks.changeAccount).toHaveBeenCalledWith(2, false, undefined, undefined, true);
     expect(mocks.addAccount).not.toHaveBeenCalled();
   });
 
@@ -134,7 +135,7 @@ describe('adding an account from the sidebar picks a free slot', () => {
     expect(mocks.changeAccount).toHaveBeenLastCalledWith(2, true);
 
     await appSidebarLeft.addAccount(sameTabClick);
-    expect(mocks.changeAccount).toHaveBeenLastCalledWith(2, true, undefined, undefined);
+    expect(mocks.changeAccount).toHaveBeenLastCalledWith(2, true, undefined, undefined, false);
     expect(mocks.addAccount).not.toHaveBeenCalled();
   });
 

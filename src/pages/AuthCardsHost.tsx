@@ -218,7 +218,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
         >
           <div class={classNames(styles.placeholder, styles.placeholderTop)} />
           <div class={styles.cardsContainer}>
-            <CardsTransition />
+            <CardsTransition overApp={props.overApp} />
           </div>
           <div class={styles.placeholder} />
         </Scrollable>
@@ -243,17 +243,17 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
  *   card during the new card's lazy-load window, so `<Transition>` never sees
  *   a transient empty state mid-navigation either.
  */
-function CardsTransition(): JSX.Element {
+function CardsTransition(props: {overApp?: boolean}): JSX.Element {
   const cardChild = children(() => (
     <Switch>
       <Match when={matchCard('signIn')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={spec} /> :
+          <PrivateSignInCard spec={spec} overApp={props.overApp} /> :
           <SignInCard spec={spec} />}
       </Match>
       <Match when={matchCard('authCode')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <AuthCodeCard spec={spec} />}
       </Match>
       <Match when={matchCard('emailSetup')} keyed>
@@ -269,7 +269,7 @@ function CardsTransition(): JSX.Element {
       </Match>
       <Match when={matchCard('signUp')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignUpCard spec={spec} />}
       </Match>
       <Match when={matchCard('emailRecover')} keyed>
@@ -277,12 +277,12 @@ function CardsTransition(): JSX.Element {
       </Match>
       <Match when={matchCard('signQR')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignQRCard spec={spec} />}
       </Match>
       <Match when={matchCard('signImport')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignImportCard spec={spec} />}
       </Match>
     </Switch>
