@@ -584,6 +584,7 @@ jobs:
             "$RUNNER_TEMP/web-failover-prod.yaml"
           grep -Fq "ghcr.io/teagramhq/teagram-web@sha256:$image_digest" \
             "$RUNNER_TEMP/web-failover-test-prod.yaml"
+          bash .github/scripts/check-failover-monitor-flags.sh "$RUNNER_TEMP/web-failover-prod.yaml"
           ci_manifest="$RUNNER_TEMP/teagram-web-ci.yaml"
           kubectl kustomize deploy/k8s/overlays/ci >"$ci_manifest"
           "$(go env GOPATH)/bin/kubeconform" \

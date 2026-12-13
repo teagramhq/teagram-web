@@ -81,11 +81,33 @@ The monitor creates its runtime state ConfigMap on first use. It is excluded
 from the applied overlay so a redeploy preserves the recorded target and hourly
 change history.
 
-The deployment starts with `WRITES_ENABLED=false`. It reads and validates the
-configured DNS record at startup and before every write. `FAILBACK_ENABLED`
-starts false and can be switched independently after the Pages certificate has
-been verified. The probe dials the secret-configured Pages IP directly and
-uses the configured record name for SNI and HTTP Host. Go's built-in verifier
+Live failover is on: the `failover` overlay sets `WRITES_ENABLED="true"` and
+`FAILBACK_ENABLED="true"` (both since 2026-12-08, after the isolated drill
+passed). The monitor reads and validates the configured DNS record at startup
+and before every write. To turn writes or failback off again, set that variable
+to `"false"` in `deploy/k8s/failover/deployment.yaml`. In the same change, update
+that flag's entry in the `expected` array in `.github/scripts/check-failover-monitor-flags.sh` to `"false"`.
+In `check_failover_monitor_flags_behavior` in `.github/scripts/test-deploy-workflow-contract.sh`,
+make the both-flags fixture match the new expected values, and make the matching
+`writes-off` or `failback-off` negative fixture hold the value the guard now rejects.
+Otherwise `check: k8s-manifests`
+and the deploy workflow contract stay red. Then render and apply the overlay and
+confirm the rollout completes.
+Those steps are the whole change for one flag. Stopping the monitor is a full
+shutdown, not a flag change. It needs the same guard and fixture updates, for
+both flags at once: set both variables to `"false"` in
+`deploy/k8s/failover/deployment.yaml`, set both entries in the `expected` array
+in `.github/scripts/check-failover-monitor-flags.sh` to `"false"`, make the both-flags fixture
+in `check_failover_monitor_flags_behavior` match, and make each negative fixture
+hold the value the guard now rejects. Without those changes the guard rejects the
+rendered overlay, and `check: k8s-manifests` and the deploy workflow contract stay
+red. Then render and apply the overlay, wait for the rollout, and scale the
+monitor to zero with
+`kubectl scale deployment web-failover-monitor -n web-failover --replicas=0`.
+Use that only to stop the monitor. The two variables can be switched
+independently, and failback can be switched on only after the Pages certificate
+has been verified. The probe dials the secret-configured Pages IP
+directly and uses the configured record name for SNI and HTTP Host. Go's built-in verifier
 checks one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
 callback replaces it with full X.509 validation against the image's system
 roots, validity period, and server-auth usage. It checks the configured record

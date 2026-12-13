@@ -82,9 +82,9 @@ spec:
                   name: web-failover-config
                   key: initial-target
             - name: WRITES_ENABLED
-              value: "false"
+              value: "true"
             - name: FAILBACK_ENABLED
-              value: "false"
+              value: "true"
           resources:
             requests:
               cpu: 20m

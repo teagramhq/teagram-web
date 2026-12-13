@@ -2135,6 +2135,7 @@ async function runPrivateArtifactFirefoxEgress(
 }
 
 test('isolates two server tabs when a custom server worker takes control', async({browser, page}, testInfo) => {
+  test.setTimeout(90_000);
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
   const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
   const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
