@@ -48,6 +48,8 @@ export async function setupRegistrationMocks(
     createInviteDelay?: number,
     revokeInviteError?: string,
     failSignedInInviteLookup?: boolean,
+    passwordNeeded?: boolean,
+    checkError?: string,
     allowedRequestOrigins?: string[],
     allowedWebSocketEndpoints?: string[]
   } = {}
@@ -260,7 +262,7 @@ export async function setupRegistrationMocks(
                 case 'auth.signIn':
                   if(options.signInAsExistingUser && new URL(location.href).searchParams.get('account') !== '2') return Promise.resolve({_ : 'auth.authorization', user});
                   if(options.requireSignInTurnstile) return Promise.resolve({_ : 'auth.authorization', user});
-                  if(options.requirePasswordTurnstile) return Promise.reject({type: 'SESSION_PASSWORD_NEEDED'});
+                  if(options.requirePasswordTurnstile || options.passwordNeeded) return Promise.reject({type: 'SESSION_PASSWORD_NEEDED'});
                   return Promise.resolve({_ : 'auth.authorizationSignUpRequired', terms_of_service: options.termsText ? {
                     _: 'help.termsOfService',
                     id: {_ : 'dataJSON', data: '{"terms":"registration"}'},
@@ -270,6 +272,7 @@ export async function setupRegistrationMocks(
                   } : {}});
                 case 'auth.checkPassword':
                   if(options.requirePasswordTurnstile) return Promise.reject({type: `RECAPTCHA_CHECK_signin__${options.turnstileSiteKey}`});
+                  if(options.checkError) return Promise.reject({type: options.checkError});
                   return Promise.reject({type: 'PASSWORD_HASH_INVALID'});
                 case 'auth.signUp':
                   if(options.signUpError) return Promise.reject({type: options.signUpError});

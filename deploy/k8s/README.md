@@ -177,9 +177,9 @@ with the tunnel target within about one minute. Check the Cloudflare record's
 content in the dashboard or API; a proxied record's public DNS answer is the
 Cloudflare edge, not its configured target.
 
-While it points to the tunnel, request `/`, `/turnstile`, and `/devices` on
+While it points to the tunnel, request `/`, `/turnstile`, and an unknown path on
 `https://failover-test.teagram.io`. `/` and `/turnstile` should return HTTP 200,
-and `/devices` (an unknown path) should return HTTP 404 with the app shell, as
+and the unknown path (`/no-such-route-<source commit>`, the same probe the deploy smoke uses) should return HTTP 404 with the app shell, as
 GitHub Pages does. Every response should carry the baseline headers from
 `deploy/teagram-web/security-headers.conf`: `Content-Security-Policy`,
 `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
@@ -187,7 +187,8 @@ GitHub Pages does. Every response should carry the baseline headers from
 carries `Cross-Origin-Opener-Policy: same-origin`.
 
 ```sh
-for path in / /turnstile /devices; do
+commit=<source-commit-sha>
+for path in / /turnstile "/no-such-route-$commit"; do
   curl -sS -D - -o /dev/null "https://failover-test.teagram.io$path"
 done
 ```

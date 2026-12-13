@@ -132,7 +132,7 @@ describe('deployment artifact verification', () => {
 
     expect(nginx).toContain('location = /turnstile {\n      rewrite ^ /turnstile.html last;\n    }');
     expect(nginx).toContain('location = / {\n      try_files /index.html =404;\n    }');
-    expect(nginx).toContain('try_files $uri =404;\n      error_page 404 /index.html;');
+    expect(nginx).toContain('try_files $uri $uri.html =404;\n      error_page 404 /index.html;');
     expect(nginx).not.toContain('$uri/');
   });
 
