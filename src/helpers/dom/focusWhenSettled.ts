@@ -20,6 +20,10 @@ import pause from '@helpers/schedulers/pause';
  *   A transition is only attached a frame or two after insertion, hence the
  *   `doubleRaf` before sampling, and the loop for animations that chain.
  *
+ * - **The user.** The wait is up to a second, and the user may tab into another
+ *   field meanwhile. Whatever takes focus after the call is the user's choice, so
+ *   the deferred focus is dropped rather than moved over it.
+ *
  * Pass `signal: () => boolean` to cancel — useful when the host may be unmounted
  * before it ever attaches (e.g. the user clicks back during enter).
  *
@@ -58,7 +62,14 @@ export default function focusWhenSettled(
   let cancelled = false;
   let rafId = 0;
 
-  const alive = () => !cancelled && (!signal || signal());
+  const focusedAtCall = document.activeElement;
+  // focus that went somewhere else since the call, and is not just the page losing it
+  const userMovedFocus = () => {
+    const active = document.activeElement;
+    return !!active && active !== document.body && active !== focusedAtCall;
+  };
+
+  const alive = () => !cancelled && !userMovedFocus() && (!signal || signal());
 
   const settle = async() => {
     const deadline = Date.now() + SETTLE_TIMEOUT;

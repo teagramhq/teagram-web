@@ -1,0 +1,67 @@
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+describe('focusWhenSettled', () => {
+  let host: HTMLDivElement;
+  let serverInput: HTMLInputElement;
+  let usernameInput: HTMLInputElement;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    serverInput = document.createElement('input');
+    serverInput.id = 'server-address';
+    usernameInput = document.createElement('input');
+    usernameInput.id = 'username';
+    host.append(serverInput, usernameInput);
+    document.body.append(host);
+  });
+
+  afterEach(() => {
+    host.remove();
+  });
+
+  it('focuses the element once it is attached when nothing else has focus', async() => {
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(200);
+
+    expect(document.activeElement).toBe(serverInput);
+    cancel();
+  });
+
+  it('keeps a field the user focused before the deferred focus fires', async() => {
+    const cancel = focusWhenSettled(serverInput);
+
+    // the user tabs into Username before the card's deferred focus has fired
+    usernameInput.focus();
+    usernameInput.value = 'Guest_Test_123';
+
+    await wait(200);
+
+    expect(document.activeElement).toBe(usernameInput);
+    expect(usernameInput.value).toBe('Guest_Test_123');
+    expect(serverInput.value).toBe('');
+    cancel();
+  });
+
+  it('keeps a field the user focused while the entrance animation is still running', async() => {
+    // stand-in for the card's entrance: an animation that ends after 200 ms
+    const entrance = {
+      effect: {getTiming: () => ({iterations: 1})},
+      finished: wait(200)
+    } as unknown as Animation;
+    host.getAnimations = () => [entrance];
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(20);
+    usernameInput.focus();
+
+    await wait(300);
+
+    expect(document.activeElement).toBe(usernameInput);
+    cancel();
+  });
+});
