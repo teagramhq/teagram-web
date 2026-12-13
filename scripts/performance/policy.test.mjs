@@ -448,13 +448,43 @@ test('scale slowdown compares paired base and head ratios against the unchanged 
 
 test('scale ratio gate preserves 15 percent tolerance when base is already above the ceiling', () => {
   const base = scaleVariants({'1x': {chatOpen: {ms: 148}}, '100x': {chatOpen: {ms: 310.8}}});
-  const withinRelativeMinimum = scaleVariants({'1x': {chatOpen: {ms: 310.8 / 2.3}}, '100x': {chatOpen: {ms: 310.8}}});
-  const beyondRelativeMinimum = scaleVariants({'1x': {chatOpen: {ms: 310.8 / 2.5}}, '100x': {chatOpen: {ms: 310.8}}});
+  const withinRelativeMinimum = scaleVariants({'1x': {chatOpen: {ms: 310.8 / 2.3}}, '100x': {chatOpen: {ms: 312}}});
+  const beyondRelativeMinimum = scaleVariants({'1x': {chatOpen: {ms: 310.8 / 2.5}}, '100x': {chatOpen: {ms: 312}}});
   const withinResult = evaluatePerformance(report({base, head: withinRelativeMinimum}));
   const beyondResult = evaluatePerformance(report({base, head: beyondRelativeMinimum}));
 
   assert.equal(withinResult.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')), false);
   assert.ok(beyondResult.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')));
+});
+
+test('the 100x/1x chatOpen ratio is report-only while the head 100x open is no slower than base', () => {
+  const base = scaleVariants({'1x': {chatOpen: {ms: 110}}, '100x': {chatOpen: {ms: 150}}});
+  const faster = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 120}}});
+  const equal = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 150}}});
+
+  for(const head of [faster, equal]) {
+    const result = evaluatePerformance(report({base, head}));
+    assert.equal(result.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')), false);
+    assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x chatOpen:') && finding.includes('MAIN-5118')));
+  }
+});
+
+test('the 100x/1x chatOpen ratio blocks when the head 100x open is slower than base', () => {
+  const base = scaleVariants({'1x': {chatOpen: {ms: 110}}, '100x': {chatOpen: {ms: 150}}});
+  const slower = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 160}}});
+  const result = evaluatePerformance(report({base, head: slower}));
+
+  assert.ok(result.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')));
+  assert.equal(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x chatOpen:')), false);
+});
+
+test('the chatOpen exemption covers only chatOpen: other scale ratios still block when the head 100x is no slower', () => {
+  const base = scaleVariants({'1x': {contactsList: {ms: 100}}, '100x': {contactsList: {ms: 120}}});
+  const head = scaleVariants({'1x': {contactsList: {ms: 50}}, '100x': {contactsList: {ms: 100}}});
+  const result = evaluatePerformance(report({base, head}));
+
+  assert.ok(result.blockingFailures.some((failure) => failure.startsWith('100x/1x contactsList:')));
+  assert.equal(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x contactsList:')), false);
 });
 
 test('the merged chat-list values pass and growth past them fails, until MAIN-5118 brings them back', () => {
