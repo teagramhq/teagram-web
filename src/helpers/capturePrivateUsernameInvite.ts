@@ -1,9 +1,21 @@
+import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
+
 export const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 // Version 1, type 5 (invite), with or without a host: the first two code characters.
 export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
 export const PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
+
+/**
+ * Whether this tab was handed a private username invite on a slot the URL names, the first one included: the
+ * slot is reserved for that sign-in, so the empty first slot does not send the tab on to the accounts after it.
+ */
+export function isInviteReservedSlot(href = window.location.href, name = window.name) {
+  return name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) &&
+    new URL(href).searchParams.has(CURRENT_ACCOUNT_QUERY_PARAM);
+}
+
 const HISTORY_CAPTURE_INSTALLED_KEY = '__teagramPrivateUsernameInviteHistoryCaptureInstalled';
 
 export type PrivateUsernameInviteAccountProfileContext = {

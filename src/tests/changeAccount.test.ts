@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({reload: vi.fn()}));
 vi.mock('@components/appNavigationController', () => ({default: {reload: mocks.reload}}));
 
 import {changeAccount, changeAccountWithPrivateInviteHandoff} from '@lib/accounts/changeAccount';
-import {isInviteReservedSlot} from '@lib/accounts/inviteReservedSlot';
+import {isInviteReservedSlot} from '@helpers/capturePrivateUsernameInvite';
 import {
   storePrivateUsernameInviteSecretForAccountSwitch,
   takePrivateUsernameInviteSecretFromFragment
