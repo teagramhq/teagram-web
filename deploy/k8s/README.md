@@ -85,9 +85,12 @@ Live failover is on: the `failover` overlay sets `WRITES_ENABLED="true"` and
 `FAILBACK_ENABLED="true"` (both since 2026-12-08, after the isolated drill
 passed). The monitor reads and validates the configured DNS record at startup
 and before every write. To turn writes or failback off again, set that variable
-to `"false"` in `deploy/k8s/failover/deployment.yaml`, update the matching
-`check: k8s-manifests` assertion in `.github/workflows/ci.yml` in the same
-change, then render and apply the overlay and confirm the rollout completes.
+to `"false"` in `deploy/k8s/failover/deployment.yaml`. In the same change, update
+the expected `"true"` value for that flag in `.github/scripts/check-failover-monitor-flags.sh`
+and the both-flags-true fixture in `check_failover_monitor_flags_behavior` in
+`.github/scripts/test-deploy-workflow-contract.sh`; otherwise `check: k8s-manifests`
+and the deploy workflow contract stay red. Then render and apply the overlay and
+confirm the rollout completes.
 Those steps are the whole change for one flag. Stopping the monitor is a full
 shutdown, not a flag change: set both variables to `"false"`, wait for the
 rollout, then scale the monitor to zero with
