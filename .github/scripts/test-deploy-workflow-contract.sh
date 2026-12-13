@@ -931,7 +931,7 @@ check_contract() {
   [[ "$(query '[.jobs[] | select(.permissions.pages == "write")] | length')" == 1 &&
     "$(query '[.jobs[] | select(.permissions."id-token" == "write")] | length')" == 1 ]] ||
     fail 'Pages write and OIDC permissions must be scoped to the Pages job'
-  if query '.jobs.deploy-pages | tostring' | grep -Eiq 'k3s-prod|K3S_|tailscale|kubeconfig'; then
+  if grep -Eiq 'k3s-prod|K3S_|tailscale|kubeconfig' <<<"$(query '.jobs.deploy-pages | tostring')"; then
     fail 'the Pages job must not access k3s environments, credentials, or tailnet configuration'
   fi
   [[ "$(query '.jobs.check-published-image-pin.environment // ""')" == '' ]] ||
@@ -1050,6 +1050,7 @@ check_contract() {
   grep -Fq 'node .github/scripts/smoke-k8s-web.mjs "$smoke_url" "$deploy_sha" "$artifact_digest" "$asset_manifest_path"' \
     .github/scripts/deploy-k8s-web.sh ||
     fail 'the rollout smoke must compare the selected artifact assets by byte hash'
+  # shellcheck disable=SC2015 # all three greps must pass; any miss takes the fail branch
   grep -Fq 'asset_smoke_timeout_seconds=${ASSET_SMOKE_TIMEOUT_SECONDS:-600}' .github/scripts/deploy-k8s-web.sh &&
     grep -Fq '(( asset_smoke_timeout_seconds <= 600 ))' .github/scripts/deploy-k8s-web.sh &&
     grep -Fq 'timeout --kill-after=5s "${asset_smoke_timeout_seconds}s"' .github/scripts/deploy-k8s-web.sh ||
@@ -1230,10 +1231,10 @@ check_contract() {
       "$resolver" == *' =~ ^${pin_prefix}'* ]] ||
       fail 'deploy pin lookup must use the literal prefix from the publisher artifact name'
   done
-  if query '.jobs.deploy-web.steps[].run // ""' | grep -Fq '${{'; then
+  if grep -Fq '${{' <<<"$(query '.jobs.deploy-web.steps[].run // ""')"; then
     fail 'run blocks must pass GitHub values through environment variables'
   fi
-  if query '.jobs.deploy-web.steps[].run // ""' | grep -Eiq '(^|[[:space:]])ssh[[:space:]]'; then
+  if grep -Eiq '(^|[[:space:]])ssh[[:space:]]' <<<"$(query '.jobs.deploy-web.steps[].run // ""')"; then
     fail 'the k3s deployment must not use the legacy SSH deploy path'
   fi
 
@@ -1387,9 +1388,40 @@ check_pages_origin_result_behavior() (
     fail 'k3s origin result gate changed validated output'
 )
 
+check_failover_monitor_flags_behavior() (
+  set -euo pipefail
+  local tmp validator='.github/scripts/check-failover-monitor-flags.sh'
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  printf '%s\n' \
+    '        - name: WRITES_ENABLED' '          value: "true"' \
+    '        - name: FAILBACK_ENABLED' '          value: "true"' >"$tmp/enabled.yaml"
+  printf '%s\n' \
+    '        - name: WRITES_ENABLED' '          value: "false"' \
+    '        - name: FAILBACK_ENABLED' '          value: "true"' >"$tmp/writes-off.yaml"
+  printf '%s\n' \
+    '        - name: WRITES_ENABLED' '          value: "true"' \
+    '        - name: FAILBACK_ENABLED' '          value: "false"' >"$tmp/failback-off.yaml"
+
+  bash "$validator" "$tmp/enabled.yaml" >/dev/null 2>&1 ||
+    fail 'failover monitor flag check rejected a render with both flags true'
+  if bash "$validator" "$tmp/writes-off.yaml" >/dev/null 2>&1; then
+    fail 'failover monitor flag check accepted WRITES_ENABLED=false'
+  fi
+  if bash "$validator" "$tmp/failback-off.yaml" >/dev/null 2>&1; then
+    fail 'failover monitor flag check accepted FAILBACK_ENABLED=false'
+  fi
+  if bash "$validator" "$tmp/missing.yaml" >/dev/null 2>"$tmp/missing.err"; then
+    fail 'failover monitor flag check accepted an unreadable render'
+  fi
+  grep -Fq 'could not verify WRITES_ENABLED' "$tmp/missing.err" ||
+    fail 'an unreadable render must be reported as unverifiable, not as a flag value'
+)
+
 check_contract
 if [[ "${1:-}" != '--contract-only' ]]; then
   check_pages_origin_result_behavior
+  check_failover_monitor_flags_behavior
   check_deploy_identity_guard_behavior
   legacy_route_self_test
   publication_call_graph_self_test

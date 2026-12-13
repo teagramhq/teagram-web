@@ -576,18 +576,7 @@ jobs:
             "$RUNNER_TEMP/web-failover-prod.yaml"
           grep -Fq "ghcr.io/teagramhq/teagram-web@sha256:$image_digest" \
             "$RUNNER_TEMP/web-failover-test-prod.yaml"
-          for flag in WRITES_ENABLED FAILBACK_ENABLED; do
-            awk -v flag="$flag" '
-              { line = $0; sub(/^[ \t]*(- )?/, "", line) }
-              line == ("name: " flag) { want = 1; next }
-              want && line == "value: \"true\"" { found = 1 }
-              { want = 0 }
-              END { exit found ? 0 : 1 }
-            ' "$RUNNER_TEMP/web-failover-prod.yaml" || {
-              printf '%s must be "true" in the rendered production failover monitor\n' "$flag" >&2
-              exit 1
-            }
-          done
+          bash .github/scripts/check-failover-monitor-flags.sh "$RUNNER_TEMP/web-failover-prod.yaml"
           ci_manifest="$RUNNER_TEMP/teagram-web-ci.yaml"
           kubectl kustomize deploy/k8s/overlays/ci >"$ci_manifest"
           "$(go env GOPATH)/bin/kubeconform" \

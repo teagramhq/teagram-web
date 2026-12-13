@@ -93,7 +93,8 @@ shutdown, not a flag change: set both variables to `"false"`, wait for the
 rollout, then scale the monitor to zero with
 `kubectl scale deployment web-failover-monitor -n web-failover --replicas=0`.
 Use that only to stop the monitor. The two variables can be switched
-independently. The probe dials the secret-configured Pages IP
+independently, and failback can be switched on only after the Pages certificate
+has been verified. The probe dials the secret-configured Pages IP
 directly and uses the configured record name for SNI and HTTP Host. Go's built-in verifier
 checks one DNS name. `InsecureSkipVerify` disables that built-in check; the TLS
 callback replaces it with full X.509 validation against the image's system
