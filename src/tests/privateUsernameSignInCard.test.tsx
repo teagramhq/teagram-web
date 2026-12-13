@@ -152,7 +152,12 @@ vi.mock('@lib/langPack', async(importOriginal) => {
     }
   };
 });
-vi.mock('@environment/touchSupport', () => ({default: true}));
+const touchEnv = vi.hoisted(() => ({supported: true}));
+vi.mock('@environment/touchSupport', () => ({
+  get default() {
+    return touchEnv.supported;
+  }
+}));
 vi.mock('@helpers/dom/focusWhenConnected', () => ({default: vi.fn(() => () => {})}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => 1}));
 vi.mock('@lib/customEmoji/renderer', () => ({
@@ -780,6 +785,38 @@ describe('private username sign-in card', () => {
     expect(sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(document.getElementById('registration-invite-secret-status')?.textContent).toBe('Filled in from your invite link.');
     finishSelection();
+  });
+
+  it('keeps the username the invite flow focuses once the server connects, not the deferred server focus', async() => {
+    // the deferred initial focus only runs on a non-touch device
+    touchEnv.supported = false;
+    const focused: Element[] = [];
+    const recordFocus = (event: FocusEvent) => focused.push(event.target as Element);
+    document.addEventListener('focusin', recordFocus, true);
+    try {
+      const secret = 'f'.repeat(64);
+      window.history.replaceState(window.history.state, '', `/invite#${secret}`);
+      capturePrivateUsernameInviteSecretFromFragment();
+      const selection = createSelectionAction(vi.fn(async() => {}), {phase: 'selecting', host: ''});
+      setServerSelectionAction(selection);
+      mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+      const usernameInput = mount();
+      const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]');
+      expect(serverInput).toBeInstanceOf(HTMLInputElement);
+
+      // the server connects while the card's deferred focus on Server address is still waiting
+      focused.length = 0;
+      selection.publishState({phase: 'connected', host: 'second-server.example'});
+
+      await vi.waitFor(() => expect(document.activeElement).toBe(usernameInput));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+
+      expect(document.activeElement).toBe(usernameInput);
+      expect(focused).not.toContain(serverInput);
+    } finally {
+      document.removeEventListener('focusin', recordFocus, true);
+      touchEnv.supported = true;
+    }
   });
 
   it('keeps the invite flow on the current screen and explains how to retry when storage is unavailable', async() => {
