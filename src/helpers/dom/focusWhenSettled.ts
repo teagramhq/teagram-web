@@ -56,12 +56,8 @@ function runningAnimations(el: HTMLElement): Animation[] {
 }
 
 // set while a deferred focus is calling `focus()`, so the `focusin` it causes is
-// not taken for the user's; `lastFocusByDeferral` says whether the latest focus change was one
+// not taken for the user's
 let focusingForDeferral = false;
-let lastFocusByDeferral = false;
-document.addEventListener('focusin', () => {
-  lastFocusByDeferral = focusingForDeferral;
-}, true);
 
 function focusForDeferral(el: HTMLElement) {
   focusingForDeferral = true;
@@ -78,15 +74,17 @@ export default function focusWhenSettled(
 ): () => void {
   let cancelled = false;
   let rafId = 0;
+  // latched by the user's first focus on another element after the call, so leaving
+  // that field again does not hand the focus back to this one
+  let userFocused = false;
 
-  const focusedAtCall = document.activeElement;
-  // focus that went somewhere else since the call, and was not moved by another deferred focus
-  const userMovedFocus = () => {
-    const active = document.activeElement;
-    return !!active && active !== document.body && active !== focusedAtCall && !lastFocusByDeferral;
+  const onFocusIn = (event: FocusEvent) => {
+    if(!focusingForDeferral && event.target !== el) userFocused = true;
   };
+  document.addEventListener('focusin', onFocusIn, true);
+  const stopListening = () => document.removeEventListener('focusin', onFocusIn, true);
 
-  const alive = () => !cancelled && !userMovedFocus() && (!signal || signal());
+  const alive = () => !cancelled && !userFocused && (!signal || signal());
 
   const settle = async() => {
     const deadline = Date.now() + SETTLE_TIMEOUT;
@@ -105,10 +103,14 @@ export default function focusWhenSettled(
     }
 
     if(alive()) focusForDeferral(el);
+    stopListening();
   };
 
   const tick = () => {
-    if(!alive()) return;
+    if(!alive()) {
+      stopListening();
+      return;
+    }
     if(el.isConnected) {
       settle();
       return;
@@ -121,5 +123,6 @@ export default function focusWhenSettled(
   return () => {
     cancelled = true;
     cancelAnimationFrame(rafId);
+    stopListening();
   };
 }

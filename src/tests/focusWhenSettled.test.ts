@@ -65,6 +65,19 @@ describe('focusWhenSettled', () => {
     cancel();
   });
 
+  it('keeps the choice when the user focuses a field and then leaves it before the deferred focus fires', async() => {
+    const cancel = focusWhenSettled(serverInput);
+
+    usernameInput.focus();
+    usernameInput.blur();
+
+    await wait(200);
+
+    expect(document.activeElement).toBe(document.body);
+    expect(serverInput.matches(':focus')).toBe(false);
+    cancel();
+  });
+
   it('lets a later deferred focus land over an earlier one, as the Change server button does', async() => {
     // the card focuses its input on mount; a button that mounts after it is meant to take focus last
     const cardFocus = focusWhenSettled(usernameInput);
