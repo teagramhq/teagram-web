@@ -55,6 +55,23 @@ function runningAnimations(el: HTMLElement): Animation[] {
   return animations;
 }
 
+// set while a deferred focus is calling `focus()`, so the `focusin` it causes is
+// not taken for the user's; `lastFocusByDeferral` says whether the latest focus change was one
+let focusingForDeferral = false;
+let lastFocusByDeferral = false;
+document.addEventListener('focusin', () => {
+  lastFocusByDeferral = focusingForDeferral;
+}, true);
+
+function focusForDeferral(el: HTMLElement) {
+  focusingForDeferral = true;
+  try {
+    el.focus();
+  } finally {
+    focusingForDeferral = false;
+  }
+}
+
 export default function focusWhenSettled(
   el: HTMLElement,
   signal?: () => boolean
@@ -63,10 +80,10 @@ export default function focusWhenSettled(
   let rafId = 0;
 
   const focusedAtCall = document.activeElement;
-  // focus that went somewhere else since the call, and is not just the page losing it
+  // focus that went somewhere else since the call, and was not moved by another deferred focus
   const userMovedFocus = () => {
     const active = document.activeElement;
-    return !!active && active !== document.body && active !== focusedAtCall;
+    return !!active && active !== document.body && active !== focusedAtCall && !lastFocusByDeferral;
   };
 
   const alive = () => !cancelled && !userMovedFocus() && (!signal || signal());
@@ -87,7 +104,7 @@ export default function focusWhenSettled(
       ]);
     }
 
-    if(alive()) el.focus();
+    if(alive()) focusForDeferral(el);
   };
 
   const tick = () => {

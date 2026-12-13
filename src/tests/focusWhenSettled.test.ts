@@ -64,4 +64,16 @@ describe('focusWhenSettled', () => {
     expect(document.activeElement).toBe(usernameInput);
     cancel();
   });
+
+  it('lets a later deferred focus land over an earlier one, as the Change server button does', async() => {
+    // the card focuses its input on mount; a button that mounts after it is meant to take focus last
+    const cardFocus = focusWhenSettled(usernameInput);
+    const changeServerFocus = focusWhenSettled(serverInput);
+
+    await wait(200);
+
+    expect(document.activeElement).toBe(serverInput);
+    cardFocus();
+    changeServerFocus();
+  });
 });
