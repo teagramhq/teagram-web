@@ -38,6 +38,17 @@ const TEST = false;
 const log = logger('PrivatePasswordCard');
 
 /**
+ * The button label for a failed password check. Only a wrong password reads as
+ * "INCORRECT PASSWORD"; a rate limit or any other failure gets its own text.
+ */
+function passwordErrorKey(err: any): LangPackKey {
+  const type = typeof err?.type === 'string' ? err.type : '';
+  if(type === 'PASSWORD_HASH_INVALID') return 'PASSWORD_HASH_INVALID';
+  if(type.startsWith('FLOOD_WAIT_')) return 'PasscodeLock.TooManyAttempts';
+  return 'Error.AnError';
+}
+
+/**
  * Card variant of `pagePassword`. Single password input over a `PasswordMonkey`
  * animation, with a "forgot password" link that leads to `emailRecover` or
  * explains when recovery isn't available on the server.
@@ -189,7 +200,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
         passwordInputField.container.after(privateCredentialErrorLabel);
         setNextKey('Login.Next');
       } else {
-        setNextKey('PASSWORD_HASH_INVALID');
+        setNextKey(passwordErrorKey(err));
       }
       passwordInput.select();
 
