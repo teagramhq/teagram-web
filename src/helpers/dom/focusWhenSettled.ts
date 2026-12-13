@@ -20,9 +20,10 @@ import pause from '@helpers/schedulers/pause';
  *   A transition is only attached a frame or two after insertion, hence the
  *   `doubleRaf` before sampling, and the loop for animations that chain.
  *
- * - **The user.** The wait is up to a second, and the user may tab into another
- *   field meanwhile. Whatever takes focus after the call is the user's choice, so
- *   the deferred focus is dropped rather than moved over it.
+ * - **The user.** The wait is up to a second, and the user may tab or click into
+ *   another field meanwhile. Whatever takes focus after the call, the user's own
+ *   or the page's `focus()`, is taken as the choice, so the deferred focus is
+ *   dropped rather than moved over it.
  *
  * Pass `signal: () => boolean` to cancel — useful when the host may be unmounted
  * before it ever attaches (e.g. the user clicks back during enter).
@@ -74,8 +75,8 @@ export default function focusWhenSettled(
 ): () => void {
   let cancelled = false;
   let rafId = 0;
-  // latched by the user's first focus on another element after the call, so leaving
-  // that field again does not hand the focus back to this one
+  // latched by the first focus on another element after the call (the user's or the
+  // page's), so leaving that field again does not hand the focus back to this one
   let userFocused = false;
 
   const onFocusIn = (event: FocusEvent) => {
@@ -87,23 +88,26 @@ export default function focusWhenSettled(
   const alive = () => !cancelled && !userFocused && (!signal || signal());
 
   const settle = async() => {
-    const deadline = Date.now() + SETTLE_TIMEOUT;
+    try {
+      const deadline = Date.now() + SETTLE_TIMEOUT;
 
-    await doubleRaf();
+      await doubleRaf();
 
-    while(alive() && Date.now() < deadline) {
-      const animations = runningAnimations(el);
-      if(!animations.length) break;
+      while(alive() && Date.now() < deadline) {
+        const animations = runningAnimations(el);
+        if(!animations.length) break;
 
-      await Promise.race([
-        // an interrupted transition rejects its `finished` — that is still "done"
-        Promise.all(animations.map((animation) => animation.finished.catch(() => {}))),
-        pause(Math.max(0, deadline - Date.now()))
-      ]);
+        await Promise.race([
+          // an interrupted transition rejects its `finished` — that is still "done"
+          Promise.all(animations.map((animation) => animation.finished.catch(() => {}))),
+          pause(Math.max(0, deadline - Date.now()))
+        ]);
+      }
+
+      if(alive()) focusForDeferral(el);
+    } finally {
+      stopListening();
     }
-
-    if(alive()) focusForDeferral(el);
-    stopListening();
   };
 
   const tick = () => {
@@ -112,7 +116,7 @@ export default function focusWhenSettled(
       return;
     }
     if(el.isConnected) {
-      settle();
+      settle().catch((err) => console.error('focusWhenSettled:', err));
       return;
     }
     rafId = requestAnimationFrame(tick);

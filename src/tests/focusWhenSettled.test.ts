@@ -46,22 +46,59 @@ describe('focusWhenSettled', () => {
     cancel();
   });
 
-  it('keeps a field the user focused while the entrance animation is still running', async() => {
-    // stand-in for the card's entrance: an animation that ends after 200 ms
+  // stand-in for the card's entrance: an animation on the input that ends after `ms`
+  const stubEntrance = (el: HTMLElement, ms: number) => {
     const entrance = {
       effect: {getTiming: () => ({iterations: 1})},
-      finished: wait(200)
+      finished: wait(ms)
     } as unknown as Animation;
-    host.getAnimations = () => [entrance];
+    el.getAnimations = () => [entrance];
+  };
+
+  it('keeps a field the user focused while the entrance animation is still running', async() => {
+    stubEntrance(serverInput, 200);
+    const serverFocus = vi.fn();
+    serverInput.addEventListener('focus', serverFocus);
 
     const cancel = focusWhenSettled(serverInput);
 
-    await wait(20);
+    // without the entrance wait the deferred focus would land on the input at about 30 ms
+    await wait(100);
     usernameInput.focus();
 
     await wait(300);
 
+    expect(serverFocus).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(usernameInput);
+    cancel();
+  });
+
+  it('waits out the entrance animation before focusing when nothing else has focus', async() => {
+    stubEntrance(serverInput, 200);
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(100);
+    expect(document.activeElement).not.toBe(serverInput);
+
+    await wait(150);
+    expect(document.activeElement).toBe(serverInput);
+    cancel();
+  });
+
+  it('drops its focus listener and logs the error when settling fails', async() => {
+    const removeListener = vi.spyOn(document, 'removeEventListener');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    serverInput.getAnimations = () => {
+      throw new Error('no animation timeline');
+    };
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('focusWhenSettled:', expect.any(Error)));
+    expect(removeListener).toHaveBeenCalledWith('focusin', expect.any(Function), true);
+    removeListener.mockRestore();
+    logError.mockRestore();
     cancel();
   });
 
