@@ -46,13 +46,20 @@ describe('focusWhenSettled', () => {
     cancel();
   });
 
-  // stand-in for the card's entrance: an animation on the input that ends after `ms`
-  const stubEntrance = (el: HTMLElement, ms: number) => {
+  // stand-in for the card's entrance: an animation that runs for `ms`, then is no longer listed
+  const entranceOf = (ms: number) => {
+    let done = false;
     const entrance = {
       effect: {getTiming: () => ({iterations: 1})},
-      finished: wait(ms)
+      finished: wait(ms).then(() => {
+        done = true;
+      })
     } as unknown as Animation;
-    el.getAnimations = () => [entrance];
+    return () => (done ? [] : [entrance]);
+  };
+
+  const stubEntrance = (el: HTMLElement, ms: number) => {
+    el.getAnimations = entranceOf(ms);
   };
 
   it('keeps a field the user focused while the entrance animation is still running', async() => {
@@ -82,6 +89,53 @@ describe('focusWhenSettled', () => {
     expect(document.activeElement).not.toBe(serverInput);
 
     await wait(150);
+    expect(document.activeElement).toBe(serverInput);
+    cancel();
+  });
+
+  it('waits out an ancestor entrance, the card sliding in around the field', async() => {
+    host.getAnimations = entranceOf(200);
+    serverInput.getAnimations = () => [];
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(100);
+    expect(document.activeElement).not.toBe(serverInput);
+
+    await wait(150);
+    expect(document.activeElement).toBe(serverInput);
+    cancel();
+  });
+
+  it('releases the focus at the settle timeout when an animation never finishes', async() => {
+    serverInput.getAnimations = () => [{
+      effect: {getTiming: () => ({iterations: 1})},
+      finished: new Promise<void>(() => {})
+    } as unknown as Animation];
+    const focusedAt: number[] = [];
+    serverInput.addEventListener('focus', () => focusedAt.push(Date.now()));
+    const start = Date.now();
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(800);
+    expect(document.activeElement).not.toBe(serverInput);
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(serverInput), {timeout: 1000});
+    expect(focusedAt[0] - start).toBeGreaterThanOrEqual(950);
+    expect(focusedAt[0] - start).toBeLessThan(1500);
+    cancel();
+  });
+
+  it('ignores an endless animation and focuses at once', async() => {
+    serverInput.getAnimations = () => [{
+      effect: {getTiming: () => ({iterations: Infinity})},
+      finished: new Promise<void>(() => {})
+    } as unknown as Animation];
+
+    const cancel = focusWhenSettled(serverInput);
+
+    await wait(300);
     expect(document.activeElement).toBe(serverInput);
     cancel();
   });
