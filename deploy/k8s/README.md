@@ -94,8 +94,15 @@ Otherwise `check: k8s-manifests`
 and the deploy workflow contract stay red. Then render and apply the overlay and
 confirm the rollout completes.
 Those steps are the whole change for one flag. Stopping the monitor is a full
-shutdown, not a flag change: set both variables to `"false"`, wait for the
-rollout, then scale the monitor to zero with
+shutdown, not a flag change. It needs the same guard and fixture updates, for
+both flags at once: set both variables to `"false"` in
+`deploy/k8s/failover/deployment.yaml`, update the expected value for both flags
+in `.github/scripts/check-failover-monitor-flags.sh`, make the both-flags fixture
+in `check_failover_monitor_flags_behavior` match, and make each negative fixture
+hold the value the guard now rejects. Without those changes the guard rejects the
+rendered overlay, and `check: k8s-manifests` and the deploy workflow contract stay
+red. Then render and apply the overlay, wait for the rollout, and scale the
+monitor to zero with
 `kubectl scale deployment web-failover-monitor -n web-failover --replicas=0`.
 Use that only to stop the monitor. The two variables can be switched
 independently, and failback can be switched on only after the Pages certificate
