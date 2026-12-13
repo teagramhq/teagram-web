@@ -27,6 +27,8 @@ vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
 
 vi.mock('@/pages/authFlow', () => ({
   useAuthFlow: () => ({
+    // * a sign-in for the second slot, while the tab shows the first (getCurrentAccount below)
+    accountNumber: 2,
     managers: {
       apiManager: {
         invokeApi: mocks.invokeApi,
@@ -843,6 +845,7 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(guestButton.disabled).toBe(true));
     expect(guestButton.textContent).toBe('Creating a guest account…');
     expect(mocks.guestLifecycleOptions).toHaveBeenCalledWith(expect.objectContaining({
+      accountNumber: 2,
       requestTurnstile: expect.any(Function),
       turnstileSiteKey: 'validated-site-key'
     }));

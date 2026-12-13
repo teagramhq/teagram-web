@@ -1992,7 +1992,9 @@ export class AppSidebarLeft extends SidebarSlider {
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     const openTabs = apiManagerProxy.getOpenTabsCount();
 
-    const newTab = !!inviteHandoff || (!forceSameTab && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode)));
+    // * an ordinary first slot is signed in over the app in place, with ctrl or passcode as with any other: a tab
+    // * of its own would be sent on to the accounts after it (see index.ts)
+    const newTab = !!inviteHandoff || (!forceSameTab && accountNumber !== 1 && (e?.ctrlKey || e?.metaKey || (openTabs <= 1 && isUsingPasscode)));
 
     // * the sign-in is a screen of the whole tab: the client comes back from Picture-in-Picture for it
     if(isClientPipOpen()) {

@@ -53,6 +53,7 @@ import IMAGE_MIME_TYPES_SUPPORTED, {IMAGE_MIME_TYPES_SUPPORTED_PROMISE} from '@e
 import MEDIA_MIME_TYPES_SUPPORTED from '@environment/mediaMimeTypesSupport';
 import {doubleRaf} from '@helpers/schedulers';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {isInviteReservedSlot} from '@lib/accounts/inviteReservedSlot';
 import AccountController from '@lib/accounts/accountController';
 import {changeAccount} from '@lib/accounts/changeAccount';
 import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
@@ -782,8 +783,10 @@ const onDocumentReady = async() => {
 
       const currentAccount = getCurrentAccount();
       // * the first slot is left empty when Web A signs its account out, with its other accounts still there:
-      // * the tab goes on to them with the link it was opened by, unless that link signs in here
-      const isEmptyFirstSlot = currentAccount === 1 && !!accountNumbers.length && authState._ !== 'authStateSignImport';
+      // * the tab goes on to them with the link it was opened by, unless that link signs in here or an invite
+      // * handed it the slot (its URL names the slot, see changeAccountWithPrivateInviteHandoff)
+      const isEmptyFirstSlot = currentAccount === 1 && !!accountNumbers.length && authState._ !== 'authStateSignImport' &&
+        !isInviteReservedSlot();
       const canSignInHere = currentAccount === freeAccountNumber &&
         accountNumbers.length < maxAccountNumber &&
         !isEmptyFirstSlot;

@@ -103,6 +103,51 @@ describe('adding an account from the sidebar picks a free slot', () => {
     expect(mocks.addAccount).not.toHaveBeenCalled();
   });
 
+  // * the first slot is free with the second one signed in: the layout of an account Web A signed out of
+  it('signs the empty first slot in over the app with ctrl, without a tab the redirect would send on', async() => {
+    mocks.getTotalAccounts.mockResolvedValue(1);
+    mocks.getFreeAccountNumber.mockResolvedValue(1);
+
+    await appSidebarLeft.addAccount(ctrlClick);
+
+    expect(mocks.addAccount).toHaveBeenCalledWith(1);
+    expect(mocks.changeAccount).not.toHaveBeenCalled();
+  });
+
+  it('signs the empty first slot in over the app in single-tab passcode mode, without a new tab', async() => {
+    mocks.getTotalAccounts.mockResolvedValue(1);
+    mocks.getFreeAccountNumber.mockResolvedValue(1);
+    mocks.isUsingPasscode.mockResolvedValue(true);
+    mocks.getOpenTabsCount.mockReturnValue(1);
+
+    await appSidebarLeft.addAccount(sameTabClick);
+
+    expect(mocks.addAccount).toHaveBeenCalledWith(1);
+    expect(mocks.changeAccount).not.toHaveBeenCalled();
+  });
+
+  it('still opens another slot in a new tab with ctrl and in single-tab passcode mode', async() => {
+    mocks.isUsingPasscode.mockResolvedValue(true);
+    mocks.getOpenTabsCount.mockReturnValue(1);
+
+    await appSidebarLeft.addAccount(ctrlClick);
+    expect(mocks.changeAccount).toHaveBeenLastCalledWith(2, true);
+
+    await appSidebarLeft.addAccount(sameTabClick);
+    expect(mocks.changeAccount).toHaveBeenLastCalledWith(2, true, undefined, undefined);
+    expect(mocks.addAccount).not.toHaveBeenCalled();
+  });
+
+  it('hands an invite to the empty first slot when the second one is signed in, naming that slot in the URL', async() => {
+    mocks.getTotalAccounts.mockResolvedValue(1);
+    mocks.getFreeAccountNumber.mockResolvedValue(1);
+    const inviteHandoff = {cancel: vi.fn()} as any;
+
+    await expect(appSidebarLeft.addAccount(undefined, false, undefined, inviteHandoff)).resolves.toBe('added');
+
+    expect(mocks.changeAccountWithPrivateInviteHandoff).toHaveBeenCalledWith(1, inviteHandoff);
+  });
+
   it('hands an invite to the free slot, not the one after the last account when Web A left a gap', async() => {
     // * accounts in slots 1 and 3: slot 2 is free, and total + 1 (3) is occupied
     mocks.getTotalAccounts.mockResolvedValue(2);

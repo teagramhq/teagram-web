@@ -559,6 +559,8 @@ export type GuestAccountManagers = {
 export function createCurrentGuestAccountLifecycle(
   managers: GuestAccountManagers,
   options: {
+    /** The slot the sign-in screens are for; the tab's own account when there is none. An account added over another's app is not the tab's. */
+    accountNumber?: ActiveAccountNumber,
     requestTurnstile?: RequestTurnstileChallenge,
     turnstileSiteKey?: string,
     requestTermsAcceptance?: (terms: HelpTermsOfService) => Promise<boolean>
@@ -575,7 +577,7 @@ export function createCurrentGuestAccountLifecycle(
   return createGuestAccountLifecycle({
     getServerIdentity: getActiveGuestServerIdentity,
     isServerIdentityCurrent: isGuestServerIdentityCurrent,
-    getCurrentAccountNumber: getCurrentAccount,
+    getCurrentAccountNumber: () => options.accountNumber ?? getCurrentAccount(),
     getAccountUserId: async(accountNumber) => (await AccountController.get(accountNumber)).userId,
     readCredentials: () => sessionStorage.get('guestCredentials', false),
     writeCredentials: saveGuestCredentials,

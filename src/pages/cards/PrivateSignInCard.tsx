@@ -86,7 +86,7 @@ type PrivateUsernameUiError =
   | 'guestChallenge';
 
 export default function PrivateSignInCard(_props: {spec: Spec}) {
-  const {managers, navigate, toIm} = useAuthFlow();
+  const {accountNumber, managers, navigate, toIm} = useAuthFlow();
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
   const [v1InviteHostFromLink, setV1InviteHostFromLink] = createSignal<string>();
@@ -139,6 +139,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   const guestLifecycle = createCurrentGuestAccountLifecycle(managers as unknown as GuestAccountManagers, {
+    accountNumber,
     requestTurnstile: turnstile.request,
     turnstileSiteKey: getActiveTurnstileSiteKey(),
     requestTermsAcceptance
