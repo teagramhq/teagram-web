@@ -28,6 +28,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   getTotalAccounts: mocks.getTotalAccounts,
   get: mocks.getAccount,
   hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts,
+  holds: vi.fn(async() => true),
   whenUpdated: vi.fn(async() => {})
 }}));
 vi.mock('@lib/guestAccountLocalCleanup', () => ({

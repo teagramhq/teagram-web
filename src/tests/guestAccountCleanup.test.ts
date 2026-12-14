@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   hasUserIdInOtherAccounts: vi.fn(async() => false),
   shiftAccounts: vi.fn(async() => {}),
   hasForeignAccount: vi.fn(async() => false),
+  hasOtherAccounts: vi.fn(async() => false),
+  holds: vi.fn(async() => true),
   getOwnSlotsFrom: vi.fn(async() => [1]),
   clearAccountStores: vi.fn(async() => {}),
   clearSessionStores: vi.fn(async() => {}),
@@ -22,6 +24,8 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts,
   shiftAccounts: mocks.shiftAccounts,
   hasForeignAccount: mocks.hasForeignAccount,
+  hasOtherAccounts: mocks.hasOtherAccounts,
+  holds: mocks.holds,
   getOwnSlotsFrom: mocks.getOwnSlotsFrom,
   getSlotMoves: () => ({})
 }}));
