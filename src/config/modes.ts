@@ -93,8 +93,14 @@ export function getLoadedWorkerFlags(): KeptFlag[] {
   return [...LOADED_KEPT_FLAGS].filter(isWorkerFlag);
 }
 
+// * a private worker runs from a blob: URL, which has no query: its page hands the query of the URL it imports over
+// * (createPrivateWorkerBlobURL), and the flags are read from that
+function getSearch(): string {
+  return (globalThis as {__TEAGRAM_WORKER_SEARCH__?: string}).__TEAGRAM_WORKER_SEARCH__ ?? location.search;
+}
+
 export function isFlagInURL(flag: string) {
-  return location.search.indexOf(flag + '=1') > 0;
+  return getSearch().indexOf(flag + '=1') > 0;
 }
 
 // * this page's URL without those of the flags it has, or nothing when it has none: a flag switched off leaves the URL
