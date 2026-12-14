@@ -137,7 +137,8 @@ describe('a notification click', () => {
     mocks.invokeVoid.mockClear();
 
     // * the first click's tab is slow to say its account; the second click finds no tab and opens one
-    const slowTab = {focus: vi.fn()};
+    const slowTab = {id: 'slow-tab', focus: vi.fn()};
+    handshake(slowTab);
     let tellAccount: () => void;
     const accountTold = new Promise<void>((resolve) => tellAccount = resolve);
     mocks.getClientAccount.mockImplementation(async() => {
@@ -161,11 +162,15 @@ describe('a notification click', () => {
     await click({user_id: 200, custom: {msg_id: '2'}});
     tellAccount();
     await older;
+    // * the older click goes to the tab it was for, and only that one; the newer click waits for its window
+    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
+    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), slowTab);
 
     const newWindow = {id: 'new-window', focus: vi.fn()};
     handshake(newWindow);
     await ping(newWindow);
     expect(mocks.invokeVoid, 'the newer click was lost').toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), newWindow);
+    expect(mocks.invokeVoid).toHaveBeenCalledTimes(2);
   });
 
   test('a click kept for another account is not taken by a tab of a different one', async() => {
