@@ -66,10 +66,15 @@ function getErrorType(error: unknown): unknown {
   return isRecord(error) ? error.type : undefined;
 }
 
+/** A rate limit the sign-in card may name. Only these two types pass through on the sign-in path. */
+export function isPrivateUsernameRateLimitError(errorType: unknown): boolean {
+  return errorType === 'AUTH_KEY_RATE_LIMIT' || (typeof errorType === 'string' && /^FLOOD_WAIT_[1-9]\d*$/.test(errorType));
+}
+
 function getAuthErrorResult(error: unknown, includeType: boolean, authKeyRecoveryFailed = false): PrivateUsernameAuthResult {
   if(authKeyRecoveryFailed) return {kind: 'error', authKeyRecoveryFailed: true};
   const errorType = getErrorType(error);
-  const shouldIncludeType = includeType || errorType === 'AUTH_KEY_UNKNOWN' || errorType === 'AUTH_KEY_RATE_LIMIT';
+  const shouldIncludeType = includeType || errorType === 'AUTH_KEY_UNKNOWN' || isPrivateUsernameRateLimitError(errorType);
   return shouldIncludeType && typeof errorType === 'string' ? {kind: 'error', errorType} : {kind: 'error'};
 }
 

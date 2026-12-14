@@ -793,6 +793,35 @@ describe('private username sign-in', () => {
     expect(invokeApi.mock.calls[0][0]).toBe('auth.sendCode');
   });
 
+  it.each([
+    [{code: 420, type: 'FLOOD_WAIT_600'}, 'FLOOD_WAIT_600'],
+    [{code: 420, type: 'FLOOD_WAIT_1'}, 'FLOOD_WAIT_1']
+  ])('passes a flood wait through on the sign-in path for %s, from auth.sendCode', async(error, errorType) => {
+    const invokeApi = vi.fn().mockRejectedValue(error);
+
+    await expect(authenticatePrivateUsername(USERNAME, invokeApi)).resolves.toEqual({kind: 'error', errorType});
+    expect(invokeApi).toHaveBeenCalledOnce();
+  });
+
+  it('passes a flood wait through on the sign-in path from auth.signIn', async() => {
+    const invokeApi = vi.fn()
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockRejectedValueOnce({code: 420, type: 'FLOOD_WAIT_60'});
+
+    await expect(authenticatePrivateUsername(USERNAME, invokeApi)).resolves.toEqual({kind: 'error', errorType: 'FLOOD_WAIT_60'});
+  });
+
+  it.each([
+    {code: 420, type: 'FLOOD_WAIT_0'},
+    {code: 420, type: 'FLOOD_WAIT_'},
+    {code: 400, type: 'PHONE_NUMBER_FLOOD'},
+    {code: 500, type: 'MTPROTO_TRANSPORT_ERROR'}
+  ])('does not pass $type through on the sign-in path', async(error) => {
+    const invokeApi = vi.fn().mockRejectedValue(error);
+
+    await expect(authenticatePrivateUsername(USERNAME, invokeApi)).resolves.toEqual({kind: 'error'});
+  });
+
   it('rekeys once after AUTH_KEY_UNKNOWN and retries only the rejected sign-in call', async() => {
     const unknownKey = {code: -404, type: 'AUTH_KEY_UNKNOWN', authKeyRecoveryId: 17};
     const invokeApi = vi.fn()

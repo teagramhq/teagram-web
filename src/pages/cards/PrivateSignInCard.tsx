@@ -40,6 +40,7 @@ import {
   authenticatePrivateUsername,
   getPrivateUsernameRegistrationError,
   isPrivateUsername,
+  isPrivateUsernameRateLimitError,
   isV1PrivateUsernameInvite,
   parsePrivateUsernameInvite,
   parsePrivateUsernameInviteSecret
@@ -63,6 +64,7 @@ const log = logger('PrivateSignInCard');
 type PrivateUsernameUiError =
   | 'credentials'
   | 'network'
+  | 'tooManyAttempts'
   | 'usernameTaken'
   | 'invalidUsername'
   | 'invalidDisplayName'
@@ -768,11 +770,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           }
           break;
         case 'error':
-          if(!isCreatingAccount && (result.authKeyRecoveryFailed || result.errorType === 'AUTH_KEY_UNKNOWN' || result.errorType === 'AUTH_KEY_RATE_LIMIT')) {
+          if(!isCreatingAccount && (result.authKeyRecoveryFailed || result.errorType === 'AUTH_KEY_UNKNOWN' || isPrivateUsernameRateLimitError(result.errorType))) {
             if(!usernameField.value) usernameField.setValueSilently(username);
             updateSignInValidity();
           }
-          showError('network');
+          showError(!isCreatingAccount && isPrivateUsernameRateLimitError(result.errorType) ? 'tooManyAttempts' : 'network');
           break;
       }
     } catch{
@@ -1025,6 +1027,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         return 'invalid username or password';
       case 'network':
         return creatingAccount() ? i18n('Teagram.Registration.Network') : 'Unable to sign in. Try again.';
+      case 'tooManyAttempts':
+        return i18n('PasscodeLock.TooManyAttempts');
       case 'usernameTaken':
         return i18n('Teagram.Registration.UsernameTaken');
       case 'invalidUsername':
