@@ -47,7 +47,10 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
 vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
 vi.mock('@lib/logger', () => ({
-  logger: () => (...args: unknown[]) => encryptedStore.logs.push(args)
+  logger: () => Object.assign((...args: unknown[]) => encryptedStore.logs.push(args), {
+    warn: (): void => undefined,
+    error: (): void => undefined
+  })
 }));
 
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';

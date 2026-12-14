@@ -1,5 +1,6 @@
 import {Database} from '@config/databases';
 import DEBUG from '@config/debug';
+import {getServerStoragePrefix} from '@config/serverContext';
 import toArray from '@helpers/array/toArray';
 import convertToUint8Array from '@helpers/bytes/convertToUint8Array';
 import {IS_WORKER} from '@helpers/context';
@@ -41,6 +42,16 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private data: StoredData;
   private dirtyEntries = new Map<string, number>();
   private dirtyEntryVersion = 0;
+  /**
+   * Whether the last read or write of this instance found the record in storage. Every tab has its own copy of
+   * this layer, so it is only what this tab has seen, not what is stored now
+   */
+  private recordSeen = false;
+  /**
+   * The key the stored record is under, as far as this tab knows. The passcode change sets the new key before it
+   * re-encrypts, so the record can be under the previous one for a moment
+   */
+  private recordKey: CryptoKey;
 
   private log: Logger;
 
@@ -83,9 +94,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return result;
   }
 
-  private static async decrypt(data: Uint8Array): Promise<StoredData> {
-    const key = await EncryptionKeyStore.get();
-
+  private static async decrypt(data: Uint8Array, key: CryptoKey): Promise<StoredData> {
     const result = await cryptoMessagePort.invokeCryptoNew({
       method: 'aes-local-decrypt',
       args: [{
@@ -97,6 +106,25 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     const decoded = new TextDecoder().decode(result);
     return JSON.parse(decoded);
+  }
+
+  /**
+   * Shared by every tab for this store. It is the innermost lock: nothing taken while it is held may wait for an
+   * account slot lock (AccountController), or the two orders would deadlock
+   */
+  private get storeLockName() {
+    return `${getServerStoragePrefix()}encrypted-store:${this.db.name}:${this.encryptedStoreName}`;
+  }
+
+  /**
+   * Without `navigator.locks` there is no other tab to wait for, the operation queue of this instance is the only guard
+   */
+  private withStoreLock<Result>(callback: () => Promise<Result>): Promise<Result> {
+    if(typeof navigator !== 'undefined' && navigator.locks) {
+      return navigator.locks.request(this.storeLockName, callback);
+    }
+
+    return callback();
   }
 
   public loadEncrypted(): Promise<StoredData> {
@@ -129,7 +157,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(async() => {
       this.log('loading decrypted');
       this.data = data;
-      await this.saveToIDB();
+      await this.replaceIDB();
     });
   }
 
@@ -142,8 +170,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     await this.queueOperation(async() => {
       this.log('merging decrypted');
-      this.data = {...data, ...this.data};
-      await this.saveToIDB();
+      await this.saveToIDB(undefined, data);
     });
   }
 
@@ -151,27 +178,45 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(this.loadingDataPromise) return this.loadingDataPromise;
   }
 
-  private saveToIDB = async(encryptionKey?: CryptoKey) => {
+  /**
+   * Read-modify-write under the store lock: the record is read as it is stored now, and only the entries this tab
+   * changed are put over it. Entries this tab did not touch never come from its cache, so a write from another tab
+   * is kept, and a delete stays a delete
+   */
+  private saveToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData) => {
     await this.waitToLoad();
 
-    const data = {...this.data};
     const dirtyEntries = new Map(this.dirtyEntries);
 
     const startTime = performance.now();
 
+    const written = await this.withStoreLock(async() => {
+      const stored = await this.readRecord();
+      if(stored === null && this.recordSeen) return; // another tab cleared the record, it must not come back from this cache
 
-    const encryptedData = await EncryptedStorageLayer.encrypt(data, encryptionKey);
-    const encryptedDataSize = encryptedData?.length || 0;
+      const next = this.applyDirtyEntries({...leftovers, ...stored}, dirtyEntries);
+      const encryptedData = await EncryptedStorageLayer.encrypt(next, encryptionKey);
+      const encryptionTime = performance.now();
 
-    const encryptionTime = performance.now();
+      // * a record is only encrypted once the key is known, so it is safe to ask for it here
+      const writeKey = encryptedData ? encryptionKey ?? await EncryptionKeyStore.get() : undefined;
+      await this.writeRecord(encryptedData, writeKey);
 
-    if(encryptedData) await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-    else await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
-
-    dirtyEntries.forEach((version, entryName) => {
-      if(this.dirtyEntries.get(entryName) === version) this.dirtyEntries.delete(entryName);
+      return {next, encryptedData, encryptionTime};
     });
 
+    if(!written) {
+      if(leftovers) throw new Error('Encrypted store was cleared by another tab');
+
+      this.log.warn('encrypted store was cleared by another tab, the save is dropped');
+      this.data = {};
+      this.recordSeen = false;
+      this.dirtyEntries.clear();
+      return;
+    }
+
+    this.data = written.next;
+    this.clearDirtyEntries(dirtyEntries);
 
     const endTime = performance.now();
 
@@ -182,13 +227,53 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
        * Can be a log for 5.5 KB in 8ms, and then another for 40 KB in just 3ms
        * Or a whole MegaByte in just 20ms which is not proportional at all
        */
+      const encryptedDataSize = written.encryptedData?.length || 0;
       const f = (n: number) => n.toFixed(2);
       const port = MTProtoMessagePort.getInstance<false>();
       port.invokeVoid('log', `[${this.db.name}-${this.encryptedStoreName}] Encrypted and saved ` +
         `${encryptedDataSize} bytes (${formatBytesPure(encryptedDataSize, 2)}) of data in ${f(endTime - startTime)}ms ` +
-        `-- (encrypted in ${f(encryptionTime - startTime)}ms, saved in ${f(endTime - encryptionTime)}ms)`)
+        `-- (encrypted in ${f(written.encryptionTime - startTime)}ms, saved in ${f(endTime - written.encryptionTime)}ms)`)
     }
   };
+
+  /**
+   * Writes this instance's data as it is, for the paths that replace the record (`loadDecrypted`)
+   */
+  private async replaceIDB() {
+    const dirtyEntries = new Map(this.dirtyEntries);
+    const encryptedData = await EncryptedStorageLayer.encrypt({...this.data});
+    const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
+
+    await this.withStoreLock(() => this.writeRecord(encryptedData, writeKey));
+
+    this.clearDirtyEntries(dirtyEntries);
+  }
+
+  /**
+   * Puts this instance's own changes over `base`: a set wins, a delete removes the entry
+   */
+  private applyDirtyEntries(base: StoredData, dirtyEntries: Map<string, number>) {
+    dirtyEntries.forEach((_version, entryName) => {
+      if(Object.prototype.hasOwnProperty.call(this.data, entryName)) base[entryName] = this.data[entryName];
+      else delete base[entryName];
+    });
+
+    return base;
+  }
+
+  private clearDirtyEntries(dirtyEntries: Map<string, number>) {
+    dirtyEntries.forEach((version, entryName) => {
+      if(this.dirtyEntries.get(entryName) === version) this.dirtyEntries.delete(entryName);
+    });
+  }
+
+  private async writeRecord(encryptedData: Uint8Array | null, encryptionKey: CryptoKey) {
+    if(encryptedData) await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
+    else await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
+
+    this.recordSeen = !!encryptedData;
+    this.recordKey = encryptedData ? encryptionKey : undefined;
+  }
 
   private queueOperation<Result>(operation: () => Promise<Result>) {
     const result = this.saveQueue.then(operation);
@@ -200,44 +285,50 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(() => this.saveToIDB());
   };
 
+  /**
+   * A failed save is logged rather than thrown: an error here would leave the throttle stuck and drop every later save
+   */
   private saveToIDBThrottled = asyncThrottle(
-    () => this.queueSaveToIDB(),
+    () => this.queueSaveToIDB().catch((error) => {
+      this.log.error('could not save encrypted data', error);
+    }),
     EncryptedStorageLayer.STORAGE_THROTTLE_TIME_MS
   );
 
-  private async readFromIDB() {
+  /**
+   * `null` when there is no record in storage. Throws when the record cannot be decrypted with the key it is under
+   */
+  private async readRecord(): Promise<StoredData | null> {
     const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
-    if(storageData === null || storageData === undefined) return {};
+    if(storageData === null || storageData === undefined) return null;
     if(!(storageData instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
-    return EncryptedStorageLayer.decrypt(storageData);
+
+    const activeKey = await EncryptionKeyStore.get();
+    const recordKey = activeKey ? this.recordKey ?? activeKey : activeKey;
+    const stored = await EncryptedStorageLayer.decrypt(storageData, recordKey);
+    this.recordKey = recordKey;
+    return stored;
   }
 
   private async loadFromIDB() {
-    this.data = await this.readFromIDB();
+    const stored = await this.readRecord();
+    this.recordSeen = stored !== null;
+    this.data = stored ?? {};
     return this.data;
   }
 
   private async refreshFromIDB() {
     (this.saveToIDBThrottled as any).clear();
     await this.queueOperation(async() => {
-      const storedData = await this.readFromIDB();
-      const dirtyEntries = new Map(this.dirtyEntries);
-      const dirtyValues = new Map<string, {exists: boolean, value: unknown}>();
+      // with changes of its own pending, the save reads the record and puts them over it
+      if(this.dirtyEntries.size) {
+        await this.saveToIDB();
+        return;
+      }
 
-      dirtyEntries.forEach((_version, entryName) => {
-        dirtyValues.set(entryName, {
-          exists: Object.prototype.hasOwnProperty.call(this.data, entryName),
-          value: this.data[entryName]
-        });
-      });
-
-      this.data = storedData;
-      dirtyValues.forEach(({exists, value}, entryName) => {
-        if(exists) this.data[entryName] = value;
-        else delete this.data[entryName];
-      });
-
-      if(this.dirtyEntries.size) await this.saveToIDB();
+      const stored = await this.readRecord();
+      this.recordSeen = stored !== null;
+      this.data = stored ?? {};
     });
   }
 
@@ -311,7 +402,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(async() => {
       this.data = {};
       this.dirtyEntries.clear();
-      await this.storage.clear();
+      await this.withStoreLock(async() => {
+        await this.storage.clear();
+        this.recordSeen = false;
+        this.recordKey = undefined;
+      });
     });
   }
 }

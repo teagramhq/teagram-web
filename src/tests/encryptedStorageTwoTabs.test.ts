@@ -1,0 +1,202 @@
+import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
+
+import {getServerStoragePrefix} from '@config/serverContext';
+
+/**
+ * Each tab runs its own copy of the storage layer over one IndexedDB record. `vi.resetModules` gives every tab
+ * its own module instances, and the lock table below is shared by all of them, the way `navigator.locks` is shared
+ * by every tab of an origin.
+ */
+const shared = vi.hoisted(() => {
+  const idb = new Map<string, Uint8Array>();
+  const locks = new Map<string, Promise<unknown>>();
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+  return {idb, locks, tick};
+});
+
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    async save(key: string, value: Uint8Array) { await shared.tick(); shared.idb.set(key, value.slice()); }
+    async get(key: string) { await shared.tick(); const v = shared.idb.get(key); return v ? new Uint8Array(Array.from(v)) : undefined; }
+    async delete(key: string) { await shared.tick(); shared.idb.delete(key); }
+    async clear() { await shared.tick(); shared.idb.clear(); }
+  }
+}));
+
+// * the first byte names the key, so a record read with another key fails to decrypt, as the real cipher does
+vi.mock('@lib/crypto/cryptoMessagePort', () => ({
+  default: {
+    invokeCryptoNew: async({method, args}: any) => {
+      await shared.tick();
+      const {key, data, encryptedData} = args[0];
+      if(method === 'aes-local-encrypt') {
+        const bytes = new Uint8Array(data);
+        const encrypted = new Uint8Array(bytes.length + 1);
+        encrypted[0] = key.id;
+        encrypted.set(bytes.map((byte) => byte ^ key.id), 1);
+        return encrypted;
+      }
+
+      const bytes = new Uint8Array(encryptedData);
+      if(bytes[0] !== key.id) throw new Error('Record is not decryptable with this key');
+      return bytes.slice(1).map((byte) => byte ^ key.id);
+    }
+  }
+}));
+vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({invokeVoid: () => {}})}}));
+
+const KEY_OLD = {id: 0x2b} as any as CryptoKey;
+const KEY_NEW = {id: 0x5d} as any as CryptoKey;
+
+const db = {name: 'tweb-common', stores: []} as any;
+const ENCRYPTED_STORE = 'localStorage__encrypted' as any;
+
+function requestLock<T>(name: string, callback: () => Promise<T>): Promise<T> {
+  const previous = shared.locks.get(name) ?? Promise.resolve();
+  const run = previous.then(() => callback());
+  shared.locks.set(name, run.then((): void => undefined, (): void => undefined));
+  return run;
+}
+
+async function openTab(key: CryptoKey) {
+  vi.resetModules();
+  const {default: EncryptionKeyStore} = await import('@lib/passcode/keyStore');
+  EncryptionKeyStore.save(key);
+
+  const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
+  const tab = EncryptedStorageLayer.getInstance(db, ENCRYPTED_STORE) as any;
+  await tab.ensureLoaded();
+  return tab;
+}
+
+function encryptWith(data: Record<string, unknown>, key: CryptoKey) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  const encrypted = new Uint8Array(bytes.length + 1);
+  encrypted[0] = (key as any).id;
+  encrypted.set(bytes.map((byte) => byte ^ (key as any).id), 1);
+  return encrypted;
+}
+
+function seedRecord(data: Record<string, unknown>, key: CryptoKey) {
+  shared.idb.set('data', encryptWith(data, key));
+}
+
+/** What is stored now, read with `key`. Throws when the stored record is not decryptable with it */
+function readRecord(key: CryptoKey) {
+  const bytes = shared.idb.get('data');
+  if(!bytes) return undefined;
+  if(bytes[0] !== (key as any).id) throw new Error('Record is not decryptable with this key');
+  return JSON.parse(new TextDecoder().decode(bytes.slice(1).map((byte) => byte ^ (key as any).id)));
+}
+
+const seeded = () => ({
+  account1: {dc2_server_salt: 'a1-old'},
+  account2: {dc4_auth_key: 'a2-old'},
+  account3: {dc4_auth_key: 'b3-old'}
+});
+
+beforeEach(() => {
+  shared.idb.clear();
+  shared.locks.clear();
+  Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
+});
+
+afterEach(() => {
+  delete (navigator as any).locks;
+});
+
+describe('two tabs, one encrypted record (passcode on)', () => {
+  test('writes of two tabs that overlap to different entries are both kept', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await Promise.all([
+      tabA.save('account1', {dc2_server_salt: 'a1'}).then(() => tabA.flush()),
+      tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush())
+    ]);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a delete in one tab stays deleted when another tab saves', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await Promise.all([
+      tabA.delete('account2').then(() => tabA.flush()),
+      tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush())
+    ]);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-old'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a later save from a tab with an older cache keeps the other tab\'s earlier write', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await tabB.flush();
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    await tabA.flush();
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a tab still holding the old key after a passcode change writes nothing and leaves the record readable with the new key', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.reEncrypt(KEY_NEW);
+    await tabB.save('account3', {dc4_auth_key: 'b3-stale'});
+    await expect(tabB.flush()).rejects.toThrow();
+
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('a record another tab cleared is not brought back from this tab\'s cache', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await tabB.save('account3', {note: 'written-after-logout'});
+    await tabB.flush();
+
+    expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a save made while its caller holds an account slot lock finishes while another tab saves', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await Promise.all([
+      requestLock(`${getServerStoragePrefix()}account-write:1`, async() => {
+        await tabA.save('account1', {dc2_server_salt: 'a1'});
+        await tabA.flush();
+      }),
+      tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush())
+    ]);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+});
