@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 1348,
-    "reason": "Performance CI at a6293c3 measured 1,348 B chat-list growth over base d3501f3 (4,484,370 to 4,485,718 B): the encrypted store's cross-tab lock and the read-merge-write that keeps other tabs' entries, on the chat-list path",
+    "bytes": 2224,
+    "reason": "Performance CI at 83da559 measured 2,224 B chat-list growth over base d3501f3 (4,484,370 to 4,486,594 B): the encrypted store's cross-tab lock, the read-merge-write that keeps other tabs' entries and the save rejection on failed writes, on the chat-list path",
     "issue": "MAIN-5169"
   }
 ]
