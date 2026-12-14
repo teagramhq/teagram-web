@@ -29,7 +29,7 @@ test('shows the rate-limit text after server selection, keeps the username, then
       const response = await route.fetch({url: url.toString(), maxRetries: 1});
       if(url.pathname === '/') {
         const headers = await response.headers();
-        headers['content-security-policy'] = "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:";
+        headers['content-security-policy'] = 'script-src \'self\' \'wasm-unsafe-eval\'; worker-src \'self\' blob:';
         await route.fulfill({response, headers});
       } else {
         await route.fulfill({response});
