@@ -50,6 +50,7 @@ import {
   StateContext
 } from './states';
 import styles from './bubbleSandbox.module.scss';
+import {readStored, store} from '@components/bubbleSandbox/storedSettings';
 
 type Target = {
   storageKey: Chat['messagesStorageKey'],
@@ -70,7 +71,6 @@ type Target = {
   edited?: Message.message
 };
 
-const STORAGE_KEY = 'bubble-sandbox';
 // what a streamed answer says, and how much of it comes at a time and how often, as a bot's pieces come
 const STREAM_TEXT = 'Sure! The train leaves at a quarter past seven from the second platform, so be there by seven. ' +
   'Take the tickets, the charger and something to eat: there is no buffet car on this one. ' +
@@ -84,22 +84,6 @@ const LEVELS: AnimationLevel[] = [0, 1, 2];
 // as long as a change is shown (`bubbleTransitions`), and a moment to look at the end of it
 const AUTO_CHANGE = 250;
 const AUTO_PAUSE = 700;
-
-type Stored = {speed?: number, shuffled?: DimensionId[], collapsed?: boolean, customText?: string};
-
-function readStored(): Stored {
-  try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
-  } catch{
-    return {};
-  }
-}
-
-function store(patch: Stored) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({...readStored(), ...patch}));
-  } catch{}
-}
 
 const getKey = (target: {peerId: PeerId, mid: number}) => `${target.peerId}_${target.mid}`;
 
