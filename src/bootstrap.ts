@@ -28,6 +28,7 @@ import type {ServerSelectionAction, ServerSelectionState} from '@config/serverSe
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import type {FormatterArguments, LangPackKey} from '@lib/langPack';
 import {i18n} from '@lib/langPack';
+import {applyServerKeptFlags} from '@config/modes';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 
 import styles from '@/pages/authFlow.module.scss';
@@ -86,6 +87,8 @@ function setActiveContext(id: string, host: string, target: MtprotoTarget, disco
   runtime.__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = discovered?.turnstileSiteKey;
   runtime.__TEAGRAM_ACTIVE_DEMO_WIPE_GENERATION__ = discovered?.wipeGeneration;
   runtime.__TEAGRAM_AUTO_GUEST__ = autoGuest === true;
+  // * the kept flags of this server take effect now, and only from the first server set on the page
+  applyServerKeptFlags();
 }
 
 function setConnectPolicy(host: string, target?: MtprotoTarget, enforceInCurrentDocument?: boolean) {

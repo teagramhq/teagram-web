@@ -23,7 +23,7 @@ vi.mock('@helpers/overlayCounter', () => ({default: {isOverlayActive: false}}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: vi.fn(async() => {})}));
 vi.mock('@helpers/schedulers/pause', () => ({default: vi.fn(async() => {})}));
-vi.mock('@config/modes', () => ({default: {a11y: false}}));
+vi.mock('@config/modes', () => ({default: {a11y: false}, onKeptFlagsApplied: () => {}}));
 vi.mock('@config/state', () => ({STATE_INIT: {authState: {_: 'authStateSignIn'}}}));
 vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
 

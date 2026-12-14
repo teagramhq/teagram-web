@@ -123,7 +123,7 @@ vi.mock('@components/call/getAudioAsset', () => ({
   CALL_AUDIO_ASSETS: {incoming: 'call_incoming.mp3'}
 }));
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: undefined}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: undefined}));
 vi.mock('@environment/callSupport', () => ({default: true}));
 vi.mock('@environment/conferenceCallSupport', () => ({default: true}));
 vi.mock('@helpers/audioAssetPlayer', () => ({default: mocks.FakeAudioAssetPlayer}));

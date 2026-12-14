@@ -144,7 +144,7 @@ vi.mock('@components/toast', () => ({
 }));
 
 vi.mock('@config/debug', () => ({
-  default: false,
+  DEBUG: false,
   MOUNT_CLASS_TO: undefined
 }));
 

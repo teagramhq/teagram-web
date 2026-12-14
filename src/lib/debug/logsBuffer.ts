@@ -9,8 +9,8 @@
  * lives in a separate module that is only loaded lazily, on demand.
  */
 
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
-import Modes from '@config/modes';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import Modes, {onKeptFlagsApplied} from '@config/modes';
 import {IS_SERVICE_WORKER, IS_WEB_WORKER} from '@helpers/context';
 import type {LogTypes} from '@lib/logger';
 
@@ -52,6 +52,11 @@ const MAX_KEYS = 64;
 
 // * or on its own (Modes.logs, Settings → Experimental); a worker follows what its page tells it (setLogBufferEnabled)
 let enabled = DEBUG || Modes.logs;
+// * set by setLogBufferEnabled: the kept flags then leave it alone
+let enabledExplicitly = false;
+onKeptFlagsApplied(() => {
+  if(!enabledExplicitly) enabled = DEBUG || Modes.logs;
+});
 
 type Ring = {entries: LogEntry[], head: number, count: number};
 const createRing = (): Ring => ({entries: new Array(RING_SIZE), head: 0, count: 0});
@@ -240,6 +245,7 @@ export function clearLogBuffer(): void {
 
 export function setLogBufferEnabled(value: boolean): void {
   enabled = !!value;
+  enabledExplicitly = true;
 }
 
 export function isLogBufferEnabled(): boolean {

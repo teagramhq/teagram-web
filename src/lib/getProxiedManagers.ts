@@ -2,7 +2,7 @@ import type createManagers from '@appManagers/createManagers';
 import type {AckedResult} from '@lib/superMessagePort';
 import {ModifyFunctionsToAsync} from '@types';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import {AccountSession, getAccountSession, getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';

@@ -1,5 +1,5 @@
 import App from '@config/app';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {LangPackKey, i18n} from '@lib/langPack';
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';

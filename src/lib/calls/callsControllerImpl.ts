@@ -1,5 +1,5 @@
 import getCallAudioAsset, {CALL_AUDIO_ASSETS} from '@components/call/getAudioAsset';
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import insertInDescendSortedArray from '@helpers/array/insertInDescendSortedArray';

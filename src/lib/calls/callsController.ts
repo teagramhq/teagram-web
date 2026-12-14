@@ -1,4 +1,4 @@
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import EventListenerBase from '@helpers/eventListenerBase';

@@ -3,7 +3,7 @@ import RangeSettingSelector from '@components/rangeSettingSelector';
 import Section from '@components/section';
 import Space from '@components/space';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import lastItem from '@helpers/array/lastItem';
 import formatBytes from '@helpers/formatBytes';
 import {DurationType} from '@helpers/formatDuration';

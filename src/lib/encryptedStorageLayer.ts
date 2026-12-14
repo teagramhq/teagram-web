@@ -1,5 +1,5 @@
 import {Database} from '@config/databases';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import toArray from '@helpers/array/toArray';
 import convertToUint8Array from '@helpers/bytes/convertToUint8Array';
 import {IS_WORKER} from '@helpers/context';

@@ -23,7 +23,7 @@ import {setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {logger} from '@lib/logger';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
 import appDownloadManager from '@lib/appDownloadManager';
 import pause from '@helpers/schedulers/pause';

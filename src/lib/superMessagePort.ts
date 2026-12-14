@@ -1,4 +1,4 @@
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import tabId from '@config/tabId';
 import ctx from '@environment/ctx';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';

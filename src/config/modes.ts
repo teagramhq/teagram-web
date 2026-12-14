@@ -85,9 +85,18 @@ export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
   return setKeptFlags(flags);
 }
 
-// * what this page started with: Modes is made of it, and the workers it starts get the same - a change made later
-// * applies from the next start
-export const LOADED_KEPT_FLAGS: ReadonlySet<KeptFlag> = getKeptFlags();
+// * what this page started with: the flags kept for its server, once that server's id is set (applyServerKeptFlags).
+// * Nothing is kept before that, so the picker and the code before the app runs on URL flags alone. A worker keeps
+// * none: it has no localStorage, and its page hands it the flags in its URL. A change made later applies from the
+// * next start.
+export let LOADED_KEPT_FLAGS: ReadonlySet<KeptFlag> = new Set();
+let keptFlagsApplied = false;
+const keptFlagsListeners = new Set<() => void>();
+
+/** Calls `listener` once the kept flags take effect, so a value made from them when a module is evaluated can follow */
+export function onKeptFlagsApplied(listener: () => void) {
+  keptFlagsListeners.add(listener);
+}
 
 export function getLoadedWorkerFlags(): KeptFlag[] {
   return [...LOADED_KEPT_FLAGS].filter(isWorkerFlag);
@@ -121,77 +130,95 @@ export function isFlagOn(flag: KeptFlag) {
   return isFlagInURL(flag) || LOADED_KEPT_FLAGS.has(flag);
 }
 
-const Modes = {
-  // * or a preview whose account lives on the test DCs (VITE_TEST_DC, from its seed - see
-  // * vite.preview.config.ts), so that no link to it needs ?test=1 to work. The URL alone: the test
-  // * servers have storage of their own, so the switch is the tab's, never the whole site's
-  test: !PRIVATE_TARGET && (isFlagInURL('test') || !!import.meta.env.VITE_TEST_DC),
-  debug: isFlagOn('debug'),
-  // * the log ring buffers without the rest of debug mode (see lib/debug/logsBuffer)
-  logs: isFlagOn('logs'),
-  // Preview-only QA override: exercise the non-contact link gate even when
-  // the server does not expose report_spam / block_contact for the peer.
-  forceHideNonContactLinks: !!import.meta.env.VITE_PREVIEW &&
-    isFlagOn('forceHideNonContactLinks'),
-  http: false,
-  ssl: true, // location.search.indexOf('ssl=1') > 0 || location.protocol === 'https:' && location.search.indexOf('ssl=0') === -1,
-  asServiceWorker: !!import.meta.env.VITE_MTPROTO_SW,
-  transport: 'websocket' as TransportType,
-  crossServerProfile: CROSS_SERVER_PROFILE,
-  noSharedWorker: isFlagOn('noSharedWorker'),
-  noServiceWorker: isFlagOn('noServiceWorker') || CROSS_SERVER_PROFILE,
-  noOffscreenCanvas: isFlagOn('noOffscreenCanvas'),
-  // Kill switch for the SHARED object-URL lifecycle: with it on, worker-minted
-  // blob URLs are never evicted from the caches, never revoked, and pins are
-  // not reported — the old leak-forever behaviour for shared media.
-  // Tab-local one-off URLs (ObjectURLScope: editor previews, upload previews,
-  // decoded voice) are NOT covered: disposing those is self-contained and was
-  // a plain leak fix, so it stays active even here. Neither are the handful of
-  // pre-existing raw URL.revokeObjectURL call sites (recording, rtmp, download).
-  // * OFF everywhere by default — the lifecycle is live in production too.
-  // * ?noObjectUrlRevoke=1 forces it on to fall back to the old behaviour
-  //   (it reaches the worker too — makeWorkerURL forwards query params).
-  noObjectUrlRevoke: isFlagOn('noObjectUrlRevoke'),
-  // Run MTProto + crypto entirely in the main thread (debug only). Loops the
-  // worker entries back through a MessageChannel in the same realm so
-  // breakpoints / call stacks span the whole pipeline. Multi-tab features
-  // (SharedWorker dedup, auto-lock cross-tab) silently degrade.
-  // Triggers: ?noWorker=1 in the URL, or VITE_NO_WORKER injected at build time
-  // by `bash scripts/start-preview.sh --no-worker`.
-  noWorker: isFlagOn('noWorker') || !!import.meta.env.VITE_NO_WORKER,
-  multipleTransports: !PRIVATE_TARGET && !!(import.meta.env.VITE_MTPROTO_AUTO && import.meta.env.VITE_MTPROTO_HAS_HTTP && import.meta.env.VITE_MTPROTO_HAS_WS) && !isFlagOn('noMultipleTransports'),
-  // Perfect Forward Secrecy: every networker talks over a temporary auth key
-  // bound to the stored permanent one (auth.bindTempAuthKey), replaced once it
-  // expires or the server forgets it. On by default; ?noPfs=1 turns it off (the
-  // worker sees it too — makeWorkerURL forwards query params).
-  pfs: !PRIVATE_TARGET && !isFlagOn('noPfs'),
-  // The keyboard and screen-reader layer: focus traps, roving tab stops, focus
-  // rings, key routing, inert off-screen columns, pinch zoom. Off by default
-  // until it settles; ?a11y=1 turns it on. ARIA names and roles stay either way,
-  // since nobody without assistive technology can tell they are there.
-  a11y: isFlagOn('a11y'),
-  // Lays the app out right to left in whatever language is loaded, to check a layout in RTL
-  // without switching to Arabic, Persian or Hebrew; the real switch follows the language.
-  rtl: isFlagOn('rtl'),
-  // Keeps a memory history of this tab (lib/debug/memoryWatch) for as long as the URL carries it -
-  // a developer's own long-lived tab, never anyone else's.
-  memoryWatch: isFlagInURL('memoryWatch')
-};
+function deriveModes() {
+  const modes = {
+    // * or a preview whose account lives on the test DCs (VITE_TEST_DC, from its seed - see
+    // * vite.preview.config.ts), so that no link to it needs ?test=1 to work. The URL alone: the test
+    // * servers have storage of their own, so the switch is the tab's, never the whole site's
+    test: !PRIVATE_TARGET && (isFlagInURL('test') || !!import.meta.env.VITE_TEST_DC),
+    debug: isFlagOn('debug'),
+    // * the log ring buffers without the rest of debug mode (see lib/debug/logsBuffer)
+    logs: isFlagOn('logs'),
+    // Preview-only QA override: exercise the non-contact link gate even when
+    // the server does not expose report_spam / block_contact for the peer.
+    forceHideNonContactLinks: !!import.meta.env.VITE_PREVIEW &&
+      isFlagOn('forceHideNonContactLinks'),
+    http: false,
+    ssl: true, // location.search.indexOf('ssl=1') > 0 || location.protocol === 'https:' && location.search.indexOf('ssl=0') === -1,
+    asServiceWorker: !!import.meta.env.VITE_MTPROTO_SW,
+    transport: 'websocket' as TransportType,
+    crossServerProfile: CROSS_SERVER_PROFILE,
+    noSharedWorker: isFlagOn('noSharedWorker'),
+    noServiceWorker: isFlagOn('noServiceWorker') || CROSS_SERVER_PROFILE,
+    noOffscreenCanvas: isFlagOn('noOffscreenCanvas'),
+    // Kill switch for the SHARED object-URL lifecycle: with it on, worker-minted
+    // blob URLs are never evicted from the caches, never revoked, and pins are
+    // not reported — the old leak-forever behaviour for shared media.
+    // Tab-local one-off URLs (ObjectURLScope: editor previews, upload previews,
+    // decoded voice) are NOT covered: disposing those is self-contained and was
+    // a plain leak fix, so it stays active even here. Neither are the handful of
+    // pre-existing raw URL.revokeObjectURL call sites (recording, rtmp, download).
+    // * OFF everywhere by default — the lifecycle is live in production too.
+    // * ?noObjectUrlRevoke=1 forces it on to fall back to the old behaviour
+    //   (it reaches the worker too — makeWorkerURL forwards query params).
+    noObjectUrlRevoke: isFlagOn('noObjectUrlRevoke'),
+    // Run MTProto + crypto entirely in the main thread (debug only). Loops the
+    // worker entries back through a MessageChannel in the same realm so
+    // breakpoints / call stacks span the whole pipeline. Multi-tab features
+    // (SharedWorker dedup, auto-lock cross-tab) silently degrade.
+    // Triggers: ?noWorker=1 in the URL, or VITE_NO_WORKER injected at build time
+    // by `bash scripts/start-preview.sh --no-worker`.
+    noWorker: isFlagOn('noWorker') || !!import.meta.env.VITE_NO_WORKER,
+    multipleTransports: !PRIVATE_TARGET && !!(import.meta.env.VITE_MTPROTO_AUTO && import.meta.env.VITE_MTPROTO_HAS_HTTP && import.meta.env.VITE_MTPROTO_HAS_WS) && !isFlagOn('noMultipleTransports'),
+    // Perfect Forward Secrecy: every networker talks over a temporary auth key
+    // bound to the stored permanent one (auth.bindTempAuthKey), replaced once it
+    // expires or the server forgets it. On by default; ?noPfs=1 turns it off (the
+    // worker sees it too — makeWorkerURL forwards query params).
+    pfs: !PRIVATE_TARGET && !isFlagOn('noPfs'),
+    // The keyboard and screen-reader layer: focus traps, roving tab stops, focus
+    // rings, key routing, inert off-screen columns, pinch zoom. Off by default
+    // until it settles; ?a11y=1 turns it on. ARIA names and roles stay either way,
+    // since nobody without assistive technology can tell they are there.
+    a11y: isFlagOn('a11y'),
+    // Lays the app out right to left in whatever language is loaded, to check a layout in RTL
+    // without switching to Arabic, Persian or Hebrew; the real switch follows the language.
+    rtl: isFlagOn('rtl'),
+    // Keeps a memory history of this tab (lib/debug/memoryWatch) for as long as the URL carries it -
+    // a developer's own long-lived tab, never anyone else's.
+    memoryWatch: isFlagInURL('memoryWatch')
+  };
 
-if(import.meta.env.VITE_MTPROTO_HAS_HTTP) {
-  const httpOnly = !PRIVATE_TARGET && (Modes.http = isFlagOn('http'));
-  if(httpOnly) {
-    Modes.multipleTransports = false;
+  if(import.meta.env.VITE_MTPROTO_HAS_HTTP) {
+    const httpOnly = !PRIVATE_TARGET && (modes.http = isFlagOn('http'));
+    if(httpOnly) {
+      modes.multipleTransports = false;
+    }
   }
+
+  // * start with HTTP first
+  if(modes.multipleTransports) {
+    modes.http = true;
+  }
+
+  if(modes.http) {
+    modes.transport = 'https';
+  }
+
+  return modes;
 }
 
-// * start with HTTP first
-if(Modes.multipleTransports) {
-  Modes.http = true;
-}
+const Modes = deriveModes();
 
-if(Modes.http) {
-  Modes.transport = 'https';
+/**
+ * Takes the flags kept for the page's server into effect. Called once the page's server id is set (setActiveContext):
+ * the first server a page is set to is the one it starts with, and a later one keeps those flags until the next start.
+ */
+export function applyServerKeptFlags() {
+  if(keptFlagsApplied || !(globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__) return;
+  keptFlagsApplied = true;
+  LOADED_KEPT_FLAGS = getKeptFlags();
+  Object.assign(Modes, deriveModes());
+  keptFlagsListeners.forEach((listener) => listener());
 }
 
 export function shouldRewriteAuthTestMode(requestedTestMode: boolean) {

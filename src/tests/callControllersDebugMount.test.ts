@@ -7,7 +7,7 @@ import {describe, expect, it, vi} from 'vitest';
 
 const mounted = vi.hoisted(() => ({} as Record<string, unknown>));
 
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: mounted}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: mounted}));
 vi.mock('@stores/appSettings', () => ({appSettings: {}, setAppSettings: vi.fn()}));
 vi.mock('@lib/calls/helpers/getScreenStream', () => ({default: vi.fn()}));
 vi.mock('@lib/apiManagerProxy', () => ({
@@ -32,7 +32,7 @@ describe('call helpers on the global object', () => {
   it('mount under DEBUG, under the same names as before', async() => {
     const debugMounted: Record<string, unknown> = {};
     vi.resetModules();
-    vi.doMock('@config/debug', () => ({default: true, MOUNT_CLASS_TO: debugMounted}));
+    vi.doMock('@config/debug', () => ({DEBUG: true, MOUNT_CLASS_TO: debugMounted}));
 
     await import('@lib/calls/helpers/getStream');
     await import('@lib/calls/helpers/getStreamCached');

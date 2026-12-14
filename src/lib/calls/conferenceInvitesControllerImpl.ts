@@ -13,7 +13,7 @@
  * by whoever listens to the `instance` event, exactly like `CallsController`.
  */
 
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
 import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
 import getCallAudioAsset from '@components/call/getAudioAsset';

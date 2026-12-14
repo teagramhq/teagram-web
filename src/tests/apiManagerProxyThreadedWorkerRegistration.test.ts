@@ -31,7 +31,7 @@ const workerState = vi.hoisted(() => {
 vi.mock('@helpers/setWorkerProxy', () => ({makeWorkerURL: (url: string | URL) => new URL(url, location.href)}));
 vi.mock('@helpers/createPrivateWorkerBlobURL', () => ({rewritePrivateWorkerImports: (text: string) => text}));
 vi.mock('@components/animationIntersector', () => ({default: {}}));
-vi.mock('@environment/sharedWorkerSupport', () => ({default: false}));
+vi.mock('@environment/sharedWorkerSupport', () => ({IS_SHARED_WORKER_SUPPORTED: false}));
 vi.mock('@environment/webpSupport', () => ({default: false}));
 vi.mock('@environment/userAgent', async(importOriginal) => ({
   ...await importOriginal<typeof import('@environment/userAgent')>(),

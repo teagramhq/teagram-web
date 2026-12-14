@@ -22,7 +22,7 @@ vi.mock('@helpers/dom/createContextMenu', () => ({
   }
 }));
 
-vi.mock('@environment/sharedWorkerSupport', () => ({default: true}));
+vi.mock('@environment/sharedWorkerSupport', () => ({IS_SHARED_WORKER_SUPPORTED: true}));
 
 vi.mock('@lib/appDialogsManager', () => ({
   default: {

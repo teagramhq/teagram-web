@@ -1,5 +1,5 @@
 import App from '@config/app';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {CommonState as StateCommon, State, COMMON_STATE_INIT, STATE_INIT, AppTheme} from '@config/state';
 import compareVersion from '@helpers/compareVersion';
 import copy from '@helpers/object/copy';

@@ -88,7 +88,7 @@ vi.mock('@components/call/getAudioAsset', () => ({
   default: () => ({play: vi.fn(), playIfDifferent: vi.fn(), stop: vi.fn()})
 }));
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: undefined}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: undefined}));
 vi.mock('@environment/callSupport', () => ({default: true}));
 vi.mock('@environment/conferenceCallSupport', () => ({default: true}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {invokeCrypto: mocks.invokeCrypto}}));

@@ -34,7 +34,7 @@ import withTimeout from '@helpers/schedulers/withTimeout';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import memoizeAsyncWithTTL from '@helpers/memoizeAsyncWithTTL';
 import RepliesElement from '@components/chat/replies';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import Modes from '@config/modes';
 import {SliceEnd} from '@helpers/slicedArray';
 import PeerTitle from '@components/peerTitle';

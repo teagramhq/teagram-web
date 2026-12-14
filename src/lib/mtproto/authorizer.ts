@@ -13,7 +13,7 @@ import {TLSerialization, TLDeserialization} from '@lib/mtproto/tl_utils';
 import rsaKeysManager from '@lib/mtproto/rsaKeysManager';
 import CryptoWorker from '@lib/crypto/cryptoMessagePort';
 import {logger} from '@lib/logger';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {DcId, Modify} from '@types';
 import addPadding from '@helpers/bytes/addPadding';
 import bufferConcats from '@helpers/bytes/bufferConcats';

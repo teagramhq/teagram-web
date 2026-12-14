@@ -6,7 +6,7 @@
  */
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: undefined}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: undefined}));
 vi.mock('@lib/apiManagerProxy', () => ({
   default: {serviceMessagePort: {addEventListener: vi.fn(), invokeVoid: vi.fn()}}
 }));

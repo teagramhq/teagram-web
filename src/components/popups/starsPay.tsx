@@ -36,7 +36,7 @@ import {getStarsTransactionPresentation, getStarsTransactionMessagePeerId, getSt
 import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
 import anchorCallback from '@helpers/dom/anchorCallback';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import makeError from '@helpers/makeError';
 import bigInt from 'big-integer';
 import paymentsWrapCurrencyAmount, {formatNanoton} from '@helpers/paymentsWrapCurrencyAmount';

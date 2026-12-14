@@ -1,4 +1,4 @@
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import EventListenerBase from '@helpers/eventListenerBase';
 import noop from '@helpers/noop';
 import {nextRandomUint} from '@helpers/random';

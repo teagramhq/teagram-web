@@ -42,7 +42,7 @@ import blockUserWithConfirmation, {unblockUser} from '@components/blockUser';
 import shareContact, {canShareContact} from '@components/shareContact';
 import addContact from '@components/addContact';
 import canClearHistory from '@appManagers/utils/chats/canClearHistory';
-import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
+import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
 import {avatarNew, findUpAvatar} from '@components/avatarNew';
 import {Middleware, MiddlewareHelper, getMiddleware} from '@helpers/middleware';
 import {setBadgeCount} from '@helpers/setBadgeContent';

@@ -91,7 +91,7 @@ import Icon from '@components/icon';
 import {isDialog, isForumTopic, isMonoforumDialog, isSavedDialog} from '@appManagers/utils/dialogs/isDialog';
 import {ChatType} from '@components/chat/chatType';
 import rtmpCallsController from '@lib/calls/rtmpCallsController';
-import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
+import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
 import createFolderContextMenu from '@helpers/dom/createFolderContextMenu';
 import {useAppSettings} from '@stores/appSettings';
 import {unwrap} from 'solid-js/store';

@@ -1,4 +1,4 @@
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import getScreenStream from '@lib/calls/helpers/getScreenStream';
 import getCallStream from '@lib/calls/helpers/getCallStream';
 

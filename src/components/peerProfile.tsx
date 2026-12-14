@@ -84,7 +84,7 @@ import hasRights from '@appManagers/utils/chats/hasRights';
 import joinChat from '@components/chat/joinChat';
 import showDeleteDialogPopup from '@components/popups/deleteDialog';
 import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
-import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
+import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
 import noop from '@helpers/noop';
 import {useCurrentGroupCall} from '@components/groupCall/hooks';
 import {useCurrentRtmpCall} from '@components/rtmp/hooks';

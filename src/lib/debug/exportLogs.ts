@@ -7,7 +7,7 @@
  * Offline symbolication of the captured stacks: src/scripts/symbolicate-logs.js
  */
 
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import Modes, {setKeptFlag} from '@config/modes';
 import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';

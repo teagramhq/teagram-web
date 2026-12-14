@@ -16,6 +16,7 @@ async function loadFresh() {
 describe('experimental flags', () => {
   afterEach(() => {
     localStorage.removeItem(STORAGE_KEY);
+    delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
   });
 
   test('keeps only the flags it knows, in its own order, and forgets the key when none is left', async() => {
@@ -39,9 +40,12 @@ describe('experimental flags', () => {
     expect(modes.debug).toBe(false);
   });
 
-  test('Modes starts with the kept flags, as it does with the URL\'s', async() => {
+  test('Modes starts with the kept flags once its server is set, as it does with the URL\'s', async() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['debug', 'logs', 'noPfs', 'a11y', 'noMultipleTransports']));
-    const {modes} = await loadFresh();
+    const {flags, modes} = await loadFresh();
+    expect(modes.debug).toBe(false);
+    (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
+    flags.applyServerKeptFlags();
     expect(modes.debug).toBe(true);
     expect(modes.logs).toBe(true);
     expect(modes.pfs).toBe(false);
@@ -76,7 +80,9 @@ describe('experimental flags', () => {
 
   test('a worker gets the kept flags in its URL, but not the ones only the page reads', async() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['debug', 'logs', 'rtl', 'noObjectUrlRevoke']));
-    const {workerProxy} = await loadFresh();
+    const {flags, workerProxy} = await loadFresh();
+    (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
+    flags.applyServerKeptFlags();
     const url = workerProxy.makeWorkerURL('https://web.telegram.org/k/worker.js');
     expect(url.searchParams.get('debug')).toBe('1');
     expect(url.searchParams.get('noObjectUrlRevoke')).toBe('1');
