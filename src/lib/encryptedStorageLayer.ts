@@ -57,6 +57,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private loadingDataPromise: Promise<StoredData>;
   private saveQueue: Promise<void> = Promise.resolve();
+  /**
+   * Saves waiting for the write that persists them. Each one settles with that write's outcome
+   */
+  private pendingSaves: {resolve: () => void, reject: (error: unknown) => void}[] = [];
 
   private constructor(private db: T, private encryptedStoreName: T['stores'][number]['encryptedName']) {
     this.storage = new IDBStorage(db, encryptedStoreName);
@@ -156,8 +160,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.waitToLoad();
     await this.queueOperation(async() => {
       this.log('loading decrypted');
+      const previous = this.data ?? {};
       this.data = data;
-      await this.replaceIDB();
+      await this.replaceIDB(previous);
     });
   }
 
@@ -183,7 +188,31 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * changed are put over it. Entries this tab did not touch never come from its cache, so a write from another tab
    * is kept, and a delete stays a delete
    */
-  private saveToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false) => {
+  private saveToIDB = (encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false) => {
+    return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey));
+  };
+
+  /**
+   * Takes the saves queued so far, and settles them with the outcome of `operation`. A save queued after the take
+   * is settled by the write that follows it
+   */
+  private async settlePendingSaves<Result>(operation: () => Promise<Result>): Promise<Result> {
+    const pendingSaves = this.pendingSaves;
+    this.pendingSaves = [];
+
+    let result: Result;
+    try {
+      result = await operation();
+    } catch(error) {
+      pendingSaves.forEach((save) => save.reject(error));
+      throw error;
+    }
+
+    pendingSaves.forEach((save) => save.resolve());
+    return result;
+  }
+
+  private writeToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false) => {
     await this.waitToLoad();
 
     const dirtyEntries = new Map(this.dirtyEntries);
@@ -239,16 +268,46 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   };
 
   /**
-   * Writes this instance's data as it is, for the paths that replace the record (`loadDecrypted`)
+   * Replaces the record with this instance's data, for the paths that restore it (`loadDecrypted`). The record is read
+   * under the store lock, together with the encryption, and what another tab wrote since this one last saw it is kept
    */
-  private async replaceIDB() {
+  private async replaceIDB(previous: StoredData) {
     const dirtyEntries = new Map(this.dirtyEntries);
-    const encryptedData = await EncryptedStorageLayer.encrypt({...this.data});
-    const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
+    const replacement = this.data;
 
-    await this.withStoreLock(() => this.writeRecord(encryptedData, writeKey));
+    await this.withStoreLock(async() => {
+      const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
+      // * a record that cannot be decrypted is replaced, as it always was: there is nothing in it to merge
+      const stored = await this.decryptRecord(storageData).catch((): StoredData | null => null);
+      const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
+      const encryptedData = await EncryptedStorageLayer.encrypt(next);
+      const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
+
+      await this.writeRecord(encryptedData, writeKey);
+      this.data = next;
+    });
 
     this.clearDirtyEntries(dirtyEntries);
+  }
+
+  /**
+   * The entries of the stored record that the replacement leaves out, and that this tab did not hold as they are
+   * stored now: they were written by another tab. An entry this tab held as it was, which the replacement leaves
+   * out, is meant to go
+   */
+  private foreignEntries(stored: StoredData | null, previous: StoredData, replacement: StoredData) {
+    const foreign: StoredData = {};
+    if(!stored) return foreign;
+
+    Object.entries(stored).forEach(([name, value]) => {
+      if(Object.prototype.hasOwnProperty.call(replacement, name)) return;
+
+      const heldAsStored = Object.prototype.hasOwnProperty.call(previous, name) &&
+        JSON.stringify(previous[name]) === JSON.stringify(value);
+      if(!heldAsStored) foreign[name] = value;
+    });
+
+    return foreign;
   }
 
   /**
@@ -302,6 +361,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private async readRecord(): Promise<StoredData | null> {
     const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
+    return this.decryptRecord(storageData);
+  }
+
+  /**
+   * Decrypts the record as read from storage. Throws the same way as `readRecord`
+   */
+  private async decryptRecord(storageData: unknown): Promise<StoredData | null> {
     if(storageData === null || storageData === undefined) return null;
     if(!(storageData instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
 
@@ -343,6 +409,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         return;
       }
 
+      // nothing is pending, so the saves still waiting were persisted: the throttled write that would have settled
+      // them is cancelled above
+      await this.settlePendingSaves(async(): Promise<void> => undefined);
       const stored = await this.readRecord();
       this.recordSeen = stored !== null;
       this.data = stored ?? {};
@@ -358,6 +427,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(() => this.saveToIDB(encryptionKey, undefined, true));
   }
 
+  /**
+   * Resolves once the write that persists this save has finished, and rejects when that write fails
+   */
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {
     await this.waitToLoad();
 
@@ -371,7 +443,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     });
 
+    const persisted = new Promise<void>((resolve, reject) => {
+      this.pendingSaves.push({resolve, reject});
+    });
     this.saveToIDBThrottled();
+    await persisted;
   }
 
   public async get<T>(entryNames: string[], useCache = true): Promise<T[]> {
@@ -419,11 +495,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(async() => {
       this.data = {};
       this.dirtyEntries.clear();
-      await this.withStoreLock(async() => {
+      // the saves waiting here were dropped with the record
+      await this.settlePendingSaves(() => this.withStoreLock(async() => {
         await this.storage.clear();
         this.recordSeen = false;
         this.recordKey = undefined;
-      });
+      }));
     });
   }
 }

@@ -137,8 +137,10 @@ describe('passcode guest credential persistence', () => {
 
     vi.useFakeTimers();
     try {
-      await tab.encrypted.save('account2', {state_id: 2});
+      // * a save resolves once its write is done, so the authoritative read goes first, while the write is pending
+      const saving = tab.encrypted.save('account2', {state_id: 2});
       await tab.encrypted.get(['guestCredentials'], false);
+      await saving;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.encrypted.get(['account2'])).resolves.toEqual([{state_id: 2}]);
@@ -156,8 +158,9 @@ describe('passcode guest credential persistence', () => {
     vi.useFakeTimers();
     try {
       const updated = [{username: 'guest_updated', password: 'new-secret'}];
-      await tab.storage.set({guestCredentials: updated});
+      const setting = tab.storage.set({guestCredentials: updated});
       await expect(tab.storage.get('guestCredentials', false)).resolves.toEqual(updated);
+      await setting;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.storage.get('guestCredentials')).resolves.toEqual(updated);
@@ -222,7 +225,7 @@ describe('passcode guest credential persistence', () => {
     encryptedStore.writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
     const tab = createPasscodeStorage();
 
-    await tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
+    const setting = tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
     await vi.waitFor(() => expect(encryptedStore.writeStarted).toBeGreaterThan(0));
 
     let flushed = false;
@@ -232,6 +235,7 @@ describe('passcode guest credential persistence', () => {
 
     releaseWrite();
     await flushPromise;
+    await setting;
     expect(encryptedStore.values.has(`${tab.db.name}:encrypted:data`)).toBe(true);
 
     await tab.storage.delete('guestCredentials');

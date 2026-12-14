@@ -164,7 +164,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const tabB = await openTab(KEY_OLD);
 
     await tabA.reEncrypt(KEY_NEW);
-    await tabB.save('account3', {dc4_auth_key: 'b3-stale'});
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
     await expect(tabB.flush()).rejects.toThrow();
 
     expect(readRecord(KEY_NEW)).toEqual(seeded());
@@ -214,5 +214,63 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       account1: {dc2_server_salt: 'a1'},
       account3: {dc4_auth_key: 'b3'}
     });
+  });
+
+  test('a replacement written while its record is being encrypted keeps a write another tab makes meanwhile', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    // * holds tab A inside the encryption of its replacement, the window in which another tab can write
+    const originalEncrypt = tabA.constructor.encrypt.bind(tabA.constructor);
+    let encryptionReached: () => void;
+    const reached = new Promise<void>((resolve) => encryptionReached = resolve);
+    let releaseEncryption: () => void;
+    const released = new Promise<void>((resolve) => releaseEncryption = resolve);
+    let held = false;
+    vi.spyOn(tabA.constructor, 'encrypt').mockImplementation(async(data: any, key?: any) => {
+      if(!held) {
+        held = true;
+        encryptionReached();
+        await released;
+      }
+      return originalEncrypt(data, key);
+    });
+
+    const replacing = tabA.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}, account2: {dc4_auth_key: 'a2-old'}});
+    await reached;
+    const saving = tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush());
+    // * tab B's write lands while tab A still holds the store lock, if it is not held for the encryption too
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseEncryption();
+    await Promise.all([replacing, saving]);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-restored'},
+      account2: {dc4_auth_key: 'a2-old'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a save whose stored record cannot be read rejects, and the record is left as it was', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    // * stored under a key this tab no longer holds
+    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+
+    await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('a save after a rejected one persists once the record can be read again', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+    await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
+
+    shared.idb.set('data', encryptWith(seeded(), KEY_OLD));
+    await tab.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toMatchObject({account3: {dc4_auth_key: 'b3'}});
   });
 });
