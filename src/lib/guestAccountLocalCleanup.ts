@@ -45,8 +45,10 @@ export async function clearGuestAccountLocalState(
       CacheStorageController.deleteAllStorages()
     ]);
   } else {
-    await AccountController.shiftAccounts(accountNumber);
-    await AppStoragesManager.shiftStorages(accountNumber);
+    // * the slots are read before either shifts: the databases move with the accounts they were shifted with
+    const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
+    await AccountController.shiftAccounts(accountNumber, ownSlots);
+    await AppStoragesManager.shiftStorages(ownSlots);
 
     if(await DeferredIsUsingPasscode.isUsingPasscode()) {
       // Keep the screen unlocked even if the user logs out: tab scoped, never on disk.

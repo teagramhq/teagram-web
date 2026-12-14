@@ -260,25 +260,51 @@ export class AccountController extends StaticUtilityClass {
   }
 
   /**
-   * Shifts 4 -> 3, 3 -> 2 ... depending on which account you need to delete
-   * @param upTo Account to delete basically
+   * The slots from `upTo` on that are this client's, in order. A Web A account of the test servers keeps its slot
+   * when accounts shift, so the shift plans only over the others
    */
-  static async shiftAccounts(upTo: ActiveAccountNumber) {
-    this.shifting = true;
-    // * what is already on its way to any of the moving slots lands first, then they move
+  static async getOwnSlotsFrom(upTo: ActiveAccountNumber) {
     const slots: ActiveAccountNumber[] = [];
     for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-      slots.push(i as ActiveAccountNumber);
+      const accountNumber = i as ActiveAccountNumber;
+      if(!this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) {
+        slots.push(accountNumber);
+      }
     }
 
-    await Promise.all(slots.map((accountNumber) => this.whenUpdated(accountNumber)));
+    return slots;
+  }
 
+  /**
+   * Shifts the accounts of `slots` (see getOwnSlotsFrom) down: each one takes the account of the next slot in the
+   * list, and the last one is left empty. A slot left empty by a sign-out of slot 1 takes its legacy keys with it
+   * @param upTo Account to delete basically
+   */
+  static async shiftAccounts(upTo: ActiveAccountNumber, slots?: ActiveAccountNumber[]) {
+    this.shifting = true;
+    const ownSlots = slots ?? await this.getOwnSlotsFrom(upTo);
+    // * what is already on its way to any of the moving slots lands first, then they move
+    const movingSlots: ActiveAccountNumber[] = [];
     for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-      await sessionStorage.delete(`account${i as ActiveAccountNumber}`);
-      if(i < MAX_ACCOUNTS) {
-        const toMove = await this.get((i + 1) as ActiveAccountNumber);
-        toMove.userId && (await this.update(i as ActiveAccountNumber, toMove, true));
+      movingSlots.push(i as ActiveAccountNumber);
+    }
+
+    await Promise.all(movingSlots.map((accountNumber) => this.whenUpdated(accountNumber)));
+
+    for(let index = 0; index < ownSlots.length; index++) {
+      const slot = ownSlots[index];
+      await sessionStorage.delete(`account${slot}`);
+      const source = ownSlots[index + 1];
+      if(source !== undefined) {
+        const toMove = await this.get(source);
+        toMove.userId && (await this.update(slot, toMove, true));
       }
+    }
+
+    // * the legacy keys are what Web A and the first slot read: with no account left in slot 1 they go too, or the
+    // * next start would import them back into it
+    if(upTo === 1 && !this.toAccountData(await sessionStorage.get('account1'))?.userId) {
+      await this.updateStorageForLegacy(null);
     }
 
     await sessionStorage.flush();

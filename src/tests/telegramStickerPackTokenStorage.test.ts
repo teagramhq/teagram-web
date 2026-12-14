@@ -171,10 +171,23 @@ describe('Telegram bot token storage', () => {
   it('moves saved tokens with account session data when account slots shift', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
 
-    await AppStoragesManager.shiftStorages(3);
+    await AppStoragesManager.shiftStorages([3, 4]);
 
     expect(await getSavedTelegramBotToken(3)).toBe(savedToken);
     expect(await getSavedTelegramBotToken(accountNumber)).toBeUndefined();
+  });
+
+  it('leaves the databases of a Web A slot in place when accounts shift around it', async() => {
+    const webAToken = `111111111:${'C'.repeat(35)}`;
+    await saveTelegramBotToken(2, webAToken);
+    await saveTelegramBotToken(3, savedToken);
+
+    // * slot 2 belongs to Web A's test account: slot 3's database moves into slot 1, and slot 2 is untouched
+    await AppStoragesManager.shiftStorages([1, 3, 4]);
+
+    expect(await getSavedTelegramBotToken(1)).toBe(savedToken);
+    expect(await getSavedTelegramBotToken(2)).toBe(webAToken);
+    expect(await getSavedTelegramBotToken(3)).toBeUndefined();
   });
 
   it('removes a plaintext token from session, localStorage, and encrypted storage', async() => {

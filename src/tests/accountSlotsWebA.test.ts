@@ -1,29 +1,24 @@
 // * Web A (web.telegram.org/a) keeps its accounts in the same slots of localStorage (`account${n}`): switching
-// * between the versions keeps the accounts signed in only while both read what the other one writes there
-const storage = vi.hoisted(() => {
-  const values: Record<string, any> = {};
-  // * as localStorage keeps it: JSON
-  const clone = (value: any) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-  return {
-    values,
-    get: vi.fn(async(key: string) => clone(values[key])),
-    // * writes land at once in this mock
-    flush: vi.fn(async() => {}),
-    getFresh: vi.fn(async(key: string) => clone(values[key])),
-    set: vi.fn(async(obj: Record<string, any>) => {
-      for(const key in obj) {
-        // * the slot is written as Web A writes it: the user id as a string (as the localStorage layer does)
-        const value = obj[key];
-        values[key] = clone(/^account\d+$/.test(key) && value?.userId !== undefined ? {...value, userId: '' + value.userId} : value);
-      }
-    }),
-    delete: vi.fn(async(key: string) => {
-      delete values[key];
-    })
-  };
-});
+// * between the versions keeps the accounts signed in only while both read what the other one writes there.
+// * The real storage runs here, so a slot holds what localStorage holds: the user id as the string Web A compares.
+// * Writes made here go to localStorage too, and drop what the storage cached.
+const dropCache = () => window.dispatchEvent(new StorageEvent('storage', {key: null}));
+const storage = {
+  // * the raw JSON of each localStorage key, as Web A reads it
+  values: new Proxy({} as Record<string, any>, {
+    get: (_target, key) => {
+      if(typeof key !== 'string') return undefined;
+      const raw = localStorage.getItem(key);
+      return raw === null ? undefined : JSON.parse(raw);
+    },
+    set: (_target, key, value) => {
+      localStorage.setItem(key as string, JSON.stringify(value));
+      dropCache();
+      return true;
+    }
+  })
+};
 
-vi.mock('@lib/sessionStorage', () => ({default: storage}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, resolveDeferred: () => {}}}));
 
 import '@helpers/peerIdPolyfill';
@@ -34,7 +29,8 @@ import type {User} from '@layer';
 const AUTH_KEY = 'ab'.repeat(256);
 
 function clearStorage() {
-  for(const key in storage.values) delete storage.values[key];
+  localStorage.clear();
+  dropCache();
 }
 
 describe('account slots shared with Web A', () => {
@@ -43,8 +39,11 @@ describe('account slots shared with Web A', () => {
   test('the user id is written as the string Web A compares, and read back as a number', async() => {
     await AccountController.update(1, {userId: 1234567, dcId: 2, dc2_auth_key: AUTH_KEY});
 
+    expect(localStorage.getItem('account1')).toContain('"userId":"1234567"');
     expect(storage.values.account1.userId).toBe('1234567');
     expect((await AccountController.get(1)).userId).toBe(1234567);
+    // * an uncached read, which is what the next write starts from, reads the number too
+    expect((await AccountController.get(1, true)).userId).toBe(1234567);
     expect(await AccountController.getUserIds()).toEqual([1234567]);
   });
 
@@ -240,5 +239,47 @@ describe('who the account is, for Web A\'s menu of accounts', () => {
     await AccountController.whenUpdated(2);
 
     expect(storage.values.account2).toEqual({userId: '999', dcId: 2, push_key: expect.any(String)});
+  });
+});
+
+describe('signing out of slot 1 shifts the accounts this client keeps', () => {
+  beforeEach(clearStorage);
+
+  const TEST_AUTH_KEY = 'cd'.repeat(256);
+  const THIRD_AUTH_KEY = 'ef'.repeat(256);
+
+  test('with slot 2 empty, the legacy keys of the signed-out account are gone, so a reload does not bring them back', async() => {
+    await AccountController.update(1, {userId: 1, dcId: 2, dc2_auth_key: AUTH_KEY});
+    await AccountController.update(3, {userId: 3, dcId: 2, dc2_auth_key: THIRD_AUTH_KEY});
+    expect(localStorage.getItem('user_auth')).not.toBeNull();
+
+    await AccountController.shiftAccounts(1);
+
+    // * the next start reads what is left: slot 1 is empty, and no legacy key is there to import into it
+    dropCache();
+    expect(await AccountController.getAccountNumbers()).toEqual([2]);
+    expect((await AccountController.get(1)).userId).toBeUndefined();
+    expect(localStorage.getItem('user_auth')).toBeNull();
+    expect(localStorage.getItem('dc')).toBeNull();
+    expect(localStorage.getItem('dc2_auth_key')).toBeNull();
+  });
+
+  test('a Web A account of the test servers keeps its slot between the accounts this client shifts', async() => {
+    storage.values.account1 = {userId: '1', dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account2 = {userId: '5', isTest: true, dcId: 2, dc2_auth_key: TEST_AUTH_KEY};
+    storage.values.account3 = {userId: '3', dcId: 4, dc4_auth_key: THIRD_AUTH_KEY};
+    const testAccount = structuredClone(storage.values.account2);
+
+    await AccountController.shiftAccounts(1, await AccountController.getOwnSlotsFrom(1));
+
+    // * the production account of slot 3 moves into slot 1; the test account in slot 2 is as Web A left it
+    expect(storage.values.account1).toMatchObject({userId: '3', dcId: 4});
+    expect(storage.values.account2).toEqual(testAccount);
+    expect(storage.values.account3).toBeUndefined();
+    // * the legacy keys follow slot 1, and never take the test account's key
+    expect(storage.values.user_auth).toMatchObject({id: 3, dcID: 4});
+    expect(storage.values.dc).toBe(4);
+    expect(storage.values.dc4_auth_key).toBe(THIRD_AUTH_KEY);
+    expect(storage.values.dc2_auth_key).toBeUndefined();
   });
 });
