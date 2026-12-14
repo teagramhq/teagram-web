@@ -295,7 +295,8 @@ export class AccountController extends StaticUtilityClass {
   }
 
   /**
-   * Whether a Web A account of the test servers is in any slot: a sign-out must then keep the slots as they are
+   * Whether a Web A account of the test servers is in any slot: a sign-out must then skip the full wipe, and Web A's
+   * slots stay where they are (this client's own slots still shift)
    */
   static async hasForeignAccount() {
     for(const accountNumber of ACCOUNT_NUMBERS) {
