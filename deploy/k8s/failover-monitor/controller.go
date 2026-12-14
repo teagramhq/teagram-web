@@ -575,6 +575,7 @@ func (controller *Controller) metricsHandler() *Metrics {
 
 func (controller *Controller) updateMetrics(now time.Time) {
 	controller.metrics.setSafety(controller.config.WritesEnabled && !controller.recordSafe, targetLabel(controller.target, controller.config), len(recentChanges(controller.history, now)))
+	controller.metrics.setModes(controller.config.WritesEnabled, controller.config.FailbackEnabled)
 }
 
 func targetLabel(target string, config Config) string {

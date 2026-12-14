@@ -99,7 +99,9 @@ Cloudflare's edge certificate. After TLS, it still requires HTTP 200 and a
 valid `mtproto-target.json` deployment identity.
 Logs use structured `level=alert` entries and Kubernetes Warning Events for a
 denied write or exhausted change cap; the metrics Service exposes probe status,
-current origin, change count, and the safety lock on port 9090.
+current origin, change count, the safety lock, and whether writes and failback
+were enabled at startup (`web_failover_writes_enabled` and
+`web_failover_failback_enabled`) on port 9090.
 
 ## Isolated failover drill
 
