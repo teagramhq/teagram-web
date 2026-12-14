@@ -33,5 +33,10 @@
     "bytes": 264,
     "reason": "Performance CI at 375d3f4 measured 264 B chat-list growth over base a2eff94 (4,484,106 to 4,484,370 B): the focus helper that keeps a field the user focused during the entrance from being taken over, shared by the sign-in cards",
     "issue": "MAIN-5153"
+  },
+  {
+    "bytes": 1215,
+    "reason": "Performance CI at 1007d6b measured 1,215 B chat-list growth over base 671cc66 (4,484,370 to 4,485,585 B): the encrypted store's cross-tab lock and the read-merge-write that keeps other tabs' entries, on the chat-list path",
+    "issue": "MAIN-5169"
   }
 ]
