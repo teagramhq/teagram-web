@@ -928,13 +928,22 @@ test('a later route cancels a deferred startup fragment link', async({page}, tes
   await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
   await expect(page.locator('.sidebar-tools-button')).toBeVisible({timeout: 90_000});
 
-  const fragment = await page.evaluate(async() => {
+  // The app's own startup completion may land after this override and set 'ready' again. Note whether it has already
+  // landed (startup completes once), then, if it has not, let it land before routing and hold 'starting' for the route.
+  const {fragment, startupSettled} = await page.evaluate(async() => {
     const manager = (window as any).appImManager;
+    const startupSettled = manager.startupLink.phase === 'ready';
     manager.startupLink.phase = 'starting';
     // @ts-expect-error The Vite dev server resolves this browser-only module URL.
     const {createFragmentLink, encodeFragmentLink} = await import('/src/lib/fragmentLink.ts');
-    return encodeFragmentLink(createFragmentLink({type: 1, username: 'stale_profile'}));
+    return {fragment: encodeFragmentLink(createFragmentLink({type: 1, username: 'stale_profile'})), startupSettled};
   });
+  if(!startupSettled) {
+    await expect.poll(() => page.evaluate(() => (window as any).appImManager.startupLink.phase), {timeout: 90_000}).toBe('ready');
+    await page.evaluate(() => {
+      (window as any).appImManager.startupLink.phase = 'starting';
+    });
+  }
   await page.evaluate((value) => {
     location.hash = value;
   }, fragment);
