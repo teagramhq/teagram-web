@@ -752,6 +752,35 @@ describe('guest account lifecycle', () => {
     expect(state.records[1].password).toBe('Q'.repeat(43));
   });
 
+  it('keeps guest A when the tab left A and came back to it while the confirmed sign-out waited for the lock', async() => {
+    const state = makeDependencies();
+    state.accountUserId = 42;
+    state.currentAccountNumber = 1;
+    const guestA: GuestCredentialRecords[number] = {version: 1, serverId: IDENTITY.serverId, keyFingerprint: IDENTITY.keyFingerprint,
+      username: `guest_${'a'.repeat(16)}`, password: 'P'.repeat(43), status: 'committed', accountUserId: 42, accountNumber: 1};
+    state.records = [{...guestA}];
+    const logOut = vi.fn().mockResolvedValue(undefined);
+    state.dependencies.logOut = logOut;
+    const lock = createDeferred<void>();
+    state.dependencies.withServerLock = async(_name, callback) => {
+      await lock.promise;
+      return callback();
+    };
+    // * the session A was confirmed in: the tab switches to B, which ends it, and back to A before the lock is free
+    const session = {ended: false};
+    const pending = createGuestAccountLifecycle(state.dependencies).forget({
+      accountNumber: 1,
+      accountUserId: 42,
+      isLeaving: () => session.ended
+    });
+    session.ended = true;
+    lock.resolve();
+
+    await expect(pending).resolves.toEqual({kind: 'cancelled'});
+    expect(logOut).not.toHaveBeenCalled();
+    expect(state.records).toEqual([guestA]);
+  });
+
   it('keeps a guest that a sign-out shifted into another slot out of the slot the sign-out left empty', async() => {
     const state = makeDependencies();
     // * slot 1 holds guest A, slot 2 guest B; signing out of slot 1 shifts B into slot 1 and leaves slot 2 empty

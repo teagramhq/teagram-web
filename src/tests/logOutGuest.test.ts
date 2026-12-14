@@ -8,12 +8,17 @@ const mocks = vi.hoisted(() => ({
   toastNew: vi.fn(),
   currentAccount: 1 as 1 | 2,
   accountReadError: undefined as Error | undefined,
+  session: {accountNumber: 1, ended: false},
   userIds: {1: 42, 2: 43} as Record<number, number>
 }));
 
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
-vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => mocks.currentAccount}));
+vi.mock('@lib/accounts/getCurrentAccount', () => ({
+  getCurrentAccount: () => mocks.currentAccount,
+  getAccountSession: () => mocks.session,
+  isSessionLeaving: (session: {ended: boolean}) => session.ended
+}));
 vi.mock('@lib/accounts/accountController', () => ({
   default: {
     get: async(accountNumber: number) => {
@@ -38,6 +43,7 @@ describe('guest sign-out confirmation', () => {
     mocks.toastNew.mockReset();
     mocks.currentAccount = 1;
     mocks.accountReadError = undefined;
+    mocks.session = {accountNumber: 1, ended: false};
   });
 
   it('loads the guest lifecycle only after sign-out confirmation', async() => {
@@ -111,7 +117,19 @@ describe('guest sign-out confirmation', () => {
     confirm();
 
     await vi.waitFor(() => expect(mocks.forgetGuest).toHaveBeenCalledOnce());
-    expect(mocks.forgetGuest).toHaveBeenCalledWith({accountNumber: 1, accountUserId: 42});
+    expect(mocks.forgetGuest).toHaveBeenCalledWith({accountNumber: 1, accountUserId: 42, isLeaving: expect.any(Function)});
+  });
+
+  it('lets the lifecycle see that the session the sign-out was confirmed in ended, even if the tab came back to that account', async() => {
+    let confirm!: () => void;
+    mocks.confirmationPopup.mockReturnValueOnce(new Promise<void>((resolve) => { confirm = resolve; }));
+
+    showLogOutPopup();
+    mocks.session.ended = true;
+    confirm();
+
+    await vi.waitFor(() => expect(mocks.forgetGuest).toHaveBeenCalledOnce());
+    expect(mocks.forgetGuest.mock.calls[0][0].isLeaving()).toBe(true);
   });
 
   it('does not sign out the account the tab is on now when the confirmed one has changed, and says the sign-out did not happen', async() => {

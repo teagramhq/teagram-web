@@ -4,16 +4,21 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {toastNew} from '@components/toast';
 import type {GuestAccountManagers, GuestAccountSession} from '@lib/guestAccountLifecycle';
 import {logger} from '@lib/logger';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import AccountController from '@lib/accounts/accountController';
 
 const log = logger('LogOutPopup');
 
-// * the session the sign-out is asked for, taken as the popup opens: the tab may switch accounts while it waits
+// * the session the sign-out is asked for, taken as the popup opens: the tab may switch accounts while it waits,
+// * and back to this one, which is a new session that the lifecycle must not take for this one
 async function captureSession(): Promise<GuestAccountSession> {
-  const accountNumber = getCurrentAccount();
-  const account = await AccountController.get(accountNumber);
-  return {accountNumber, accountUserId: account.userId};
+  const accountSession = getAccountSession();
+  const account = await AccountController.get(accountSession.accountNumber);
+  return {
+    accountNumber: accountSession.accountNumber,
+    accountUserId: account.userId,
+    isLeaving: () => isSessionLeaving(accountSession)
+  };
 }
 
 export default function showLogOutPopup() {

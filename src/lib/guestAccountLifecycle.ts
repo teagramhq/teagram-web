@@ -38,7 +38,9 @@ export type GuestAccountLifecycleResult =
 /** The slot and the account in it that a sign-out was confirmed for: it does nothing when the tab is on another one by the time it runs */
 export type GuestAccountSession = {
   accountNumber: ActiveAccountNumber,
-  accountUserId?: PeerId
+  accountUserId?: PeerId,
+  // * true once the tab has left that session, for good: a switch back to the same account is a new session
+  isLeaving?: () => boolean
 };
 
 export type GuestCredentialPair = {
@@ -544,6 +546,8 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
           if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
           const record = await chooseRecordFor(records, context);
           if(!record) return {kind: 'noGuest'} as const;
+          // * the slot and user can match again after a switch away and back while the lock was pending: the session is what counts
+          if(expected?.isLeaving?.()) return {kind: 'cancelled'} as const;
           cancelled.record = record;
           const targetAccount = accountUserId !== undefined && sameUserId(accountUserId, record.accountUserId) ?
             context.accountNumber : record.accountUserId === undefined && accountUserId === undefined &&
