@@ -265,9 +265,8 @@ export class AccountController extends StaticUtilityClass {
    */
   static async getOwnSlotsFrom(upTo: ActiveAccountNumber) {
     const slots: ActiveAccountNumber[] = [];
-    for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-      const accountNumber = i as ActiveAccountNumber;
-      if(!this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) {
+    for(const accountNumber of ACCOUNT_NUMBERS) {
+      if(accountNumber >= upTo && !this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) {
         slots.push(accountNumber);
       }
     }
@@ -277,33 +276,22 @@ export class AccountController extends StaticUtilityClass {
 
   /**
    * Shifts the accounts of `slots` (see getOwnSlotsFrom) down: each one takes the account of the next slot in the
-   * list, and the last one is left empty. A slot left empty by a sign-out of slot 1 takes its legacy keys with it
+   * list, and the last one is left empty. With no account left in slot 1, its legacy keys go too: the next start
+   * would import them back into it
    * @param upTo Account to delete basically
    */
-  static async shiftAccounts(upTo: ActiveAccountNumber, slots?: ActiveAccountNumber[]) {
+  static async shiftAccounts(upTo: ActiveAccountNumber, slots: ActiveAccountNumber[]) {
     this.shifting = true;
-    const ownSlots = slots ?? await this.getOwnSlotsFrom(upTo);
     // * what is already on its way to any of the moving slots lands first, then they move
-    const movingSlots: ActiveAccountNumber[] = [];
-    for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-      movingSlots.push(i as ActiveAccountNumber);
-    }
+    await Promise.all(ACCOUNT_NUMBERS.filter((accountNumber) => accountNumber >= upTo).map((accountNumber) => this.whenUpdated(accountNumber)));
 
-    await Promise.all(movingSlots.map((accountNumber) => this.whenUpdated(accountNumber)));
-
-    for(let index = 0; index < ownSlots.length; index++) {
-      const slot = ownSlots[index];
+    for(const [index, slot] of slots.entries()) {
       await sessionStorage.delete(`account${slot}`);
-      const source = ownSlots[index + 1];
-      if(source !== undefined) {
-        const toMove = await this.get(source);
-        toMove.userId && (await this.update(slot, toMove, true));
-      }
+      const toMove = slots[index + 1] && await this.get(slots[index + 1]);
+      toMove?.userId && (await this.update(slot, toMove, true));
     }
 
-    // * the legacy keys are what Web A and the first slot read: with no account left in slot 1 they go too, or the
-    // * next start would import them back into it
-    if(upTo === 1 && !this.toAccountData(await sessionStorage.get('account1'))?.userId) {
+    if(upTo === 1 && !(await sessionStorage.get('account1'))?.userId) {
       await this.updateStorageForLegacy(null);
     }
 

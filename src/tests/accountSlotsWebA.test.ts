@@ -253,7 +253,7 @@ describe('signing out of slot 1 shifts the accounts this client keeps', () => {
     await AccountController.update(3, {userId: 3, dcId: 2, dc2_auth_key: THIRD_AUTH_KEY});
     expect(localStorage.getItem('user_auth')).not.toBeNull();
 
-    await AccountController.shiftAccounts(1);
+    await AccountController.shiftAccounts(1, await AccountController.getOwnSlotsFrom(1));
 
     // * the next start reads what is left: slot 1 is empty, and no legacy key is there to import into it
     dropCache();

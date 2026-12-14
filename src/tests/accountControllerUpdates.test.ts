@@ -76,7 +76,7 @@ describe('AccountController.update', () => {
     await AccountController.update(2, {userId: 2, dcId: 2});
     // * still in flight when account 1 logs out and account 2 moves into its slot
     const late = AccountController.update(2, {temp_auth_keys: {'2': {key: 'bb', salt: 'cc', expiresAt: 1, permKeyId: 'dd'}}});
-    await AccountController.shiftAccounts(1);
+    await AccountController.shiftAccounts(1, await AccountController.getOwnSlotsFrom(1));
     await late;
 
     expect(AccountController.shifting).toBe(true);
