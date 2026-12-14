@@ -95,6 +95,11 @@ describe('settings search index', () => {
     }
   });
 
+  it('opens the Two-Step Verification recovery email link on its own screen', () => {
+    const link = generated.links.find((entry) => entry.path === 'privacy/2sv/change-email');
+    expect(link?.sectionId).toBe('AppTwoStepVerificationTab');
+  });
+
   it('covers the settings a user would look for', () => {
     const byKey = new Set(generated.entries.map((entry) => entry.titleLangKey));
     for(const key of ['ChatBackground', 'BlockedUsers', 'TwoStepVerification', 'AutoDeleteMessages', 'TextSize', 'GeneralSettings.IncreaseContrast']) {
