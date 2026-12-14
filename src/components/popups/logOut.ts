@@ -18,7 +18,10 @@ async function captureSession(): Promise<GuestAccountSession> {
 
 export default function showLogOutPopup() {
   const managers = bindManagersToSession(rootScope.managers);
-  const session = captureSession().catch((): undefined => undefined);
+  const session = captureSession().catch((error): undefined => {
+    log.error('Could not read the account to sign out of', error);
+    return undefined;
+  });
   return confirmationPopup({
     titleLangKey: 'LogOut',
     descriptionLangKey: 'Teagram.Guest.SignOutWarning',
@@ -37,7 +40,8 @@ export default function showLogOutPopup() {
         return;
       }
       const result = await lifecycle.forget(expected);
-      if(result.kind === 'forgotten' || result.kind === 'cancelled') return;
+      if(result.kind === 'forgotten') return;
+      // * cancelled: the session changed while the popup waited, so the confirmed sign-out did not happen and the user is told
       if(result.kind !== 'noGuest') {
         toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
         return;
