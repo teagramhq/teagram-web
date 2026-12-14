@@ -183,7 +183,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * changed are put over it. Entries this tab did not touch never come from its cache, so a write from another tab
    * is kept, and a delete stays a delete
    */
-  private saveToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData) => {
+  private saveToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false) => {
     await this.waitToLoad();
 
     const dirtyEntries = new Map(this.dirtyEntries);
@@ -195,11 +195,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       if(stored === null && this.recordSeen) return; // another tab cleared the record, it must not come back from this cache
 
       const next = this.applyDirtyEntries({...leftovers, ...stored}, dirtyEntries);
-      const encryptedData = await EncryptedStorageLayer.encrypt(next, encryptionKey);
+      // * a save keeps the key the record is under, so it never switches the record's key mid passcode change.
+      // * only a re-encrypt (`rekey`) moves the record to the active key
+      const keepsRecordKey = !rekey && stored !== null;
+      const writeKey = encryptionKey ?? (keepsRecordKey ? this.recordKey : undefined) ?? await EncryptionKeyStore.get();
+      const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
       const encryptionTime = performance.now();
 
-      // * a record is only encrypted once the key is known, so it is safe to ask for it here
-      const writeKey = encryptedData ? encryptionKey ?? await EncryptionKeyStore.get() : undefined;
       await this.writeRecord(encryptedData, writeKey);
 
       return {next, encryptedData, encryptionTime};
@@ -303,11 +305,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(storageData === null || storageData === undefined) return null;
     if(!(storageData instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
 
+    // * the active key first: another tab may have changed the passcode since this one last read the record.
+    // * the key this tab last saw the record under is only a fallback for the change in flight here. A locked
+    // * tab (no active key) never tries it
     const activeKey = await EncryptionKeyStore.get();
-    const recordKey = activeKey ? this.recordKey ?? activeKey : activeKey;
-    const stored = await EncryptedStorageLayer.decrypt(storageData, recordKey);
-    this.recordKey = recordKey;
-    return stored;
+    const candidates = activeKey && this.recordKey && this.recordKey !== activeKey ?
+      [activeKey, this.recordKey] :
+      [activeKey];
+
+    let firstError: unknown;
+    for(const key of candidates) {
+      try {
+        const stored = await EncryptedStorageLayer.decrypt(storageData, key);
+        this.recordKey = key;
+        return stored;
+      } catch(error) {
+        firstError ??= error;
+      }
+    }
+
+    throw firstError;
   }
 
   private async loadFromIDB() {
@@ -338,7 +355,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   public async flush(encryptionKey?: CryptoKey) {
     (this.saveToIDBThrottled as any).clear();
-    await this.queueOperation(() => this.saveToIDB(encryptionKey));
+    await this.queueOperation(() => this.saveToIDB(encryptionKey, undefined, true));
   }
 
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {

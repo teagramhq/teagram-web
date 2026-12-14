@@ -66,6 +66,8 @@ async function openTab(key: CryptoKey) {
   const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
   const tab = EncryptedStorageLayer.getInstance(db, ENCRYPTED_STORE) as any;
   await tab.ensureLoaded();
+  // * the tab's own key store, to hand a changed key over to it the way the worker does
+  tab.keyStore = EncryptionKeyStore;
   return tab;
 }
 
@@ -166,6 +168,20 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(tabB.flush()).rejects.toThrow();
 
     expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('a tab that loaded the record before a passcode change saves after the change', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.reEncrypt(KEY_NEW);
+    // * the new key reaches tab B the way the worker hands it over
+    tabB.keyStore.save(KEY_NEW);
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await tabB.flush();
+
+    expect(readRecord(KEY_NEW)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
   test('a record another tab cleared is not brought back from this tab\'s cache', async() => {
