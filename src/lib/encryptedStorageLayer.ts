@@ -285,6 +285,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // * a record that cannot be decrypted with this tab's keys is not replaced: another tab may have stored it under
       // * a key this tab no longer holds, and writing over it would lose that tab's data
       const stored = await this.decryptRecord(storageData);
+      // * a record this tab saw and that is gone now was cleared by another tab: the replacement must not bring it back
+      if(stored === null && this.recordSeen) throw new Error('Encrypted store was cleared by another tab');
+
       const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
       const encryptedData = await EncryptedStorageLayer.encrypt(next);
       const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
@@ -501,12 +504,21 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.queueOperation(async() => {
       this.data = {};
       this.dirtyEntries.clear();
-      // the saves waiting here were dropped with the record
-      await this.settlePendingSaves(() => this.withStoreLock(async() => {
-        await this.storage.clear();
-        this.recordSeen = false;
-        this.recordKey = undefined;
-      }));
+      // the saves waiting here are dropped with the record, so they must not resolve as persisted
+      const droppedSaves = this.pendingSaves;
+      this.pendingSaves = [];
+      try {
+        await this.withStoreLock(async() => {
+          await this.storage.clear();
+          this.recordSeen = false;
+          this.recordKey = undefined;
+        });
+      } catch(error) {
+        droppedSaves.forEach((save) => save.reject(error));
+        throw error;
+      }
+
+      droppedSaves.forEach((save) => save.reject(new Error('Encrypted store was cleared, the save is dropped')));
     });
   }
 }

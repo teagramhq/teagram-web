@@ -196,6 +196,29 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('a replacement from a tab that saw the record before another tab cleared it is rejected and does not bring it back', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await expect(tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-resurrected'}})).rejects.toThrow();
+
+    expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a save pending when its tab clears the record rejects instead of resolving as persisted', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    const saving = tab.save('account3', {dc4_auth_key: 'b3'});
+    const clearing = tab.clear();
+
+    await expect(saving).rejects.toThrow();
+    await clearing;
+    expect(shared.idb.get('data')).toBeUndefined();
+  });
+
   test('a replacement from a tab still holding the old key after a passcode change is rejected, and the record stays readable with the new key', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
