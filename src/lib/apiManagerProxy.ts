@@ -627,6 +627,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
       appNavigationController.reload(payload ? getURLWithoutFlags(payload.dropFlags) : undefined);
     });
 
+    this.mainBroadcastChannel.on('logging_out', (payload) => this.onLoggingOut(payload));
+
     this.cacheStorageThreadedControls = createCacheStorageThreadedControls({apiManagerProxy: this});
 
     // this.addTaskListener('socketProxy', (task) => {
@@ -697,23 +699,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       rootScope.managers.networkerFactory.forceReconnectTimeout();
     });
 
-    rootScope.addEventListener('logging_out', ({accountNumber, migrateTo, moves}) => {
-      forgetLoadedChatPageSnapshot();
-      // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
-      Promise.all([
-        toggleStorages(false, true),
-        Promise.race([
-          // TODO: Check here
-          telegramMeWebManager.setAuthorized(false),
-          pause(3000)
-        ]),
-        webPushApiManager.unsubscribe(),
-        this.invokeVoid('terminate', undefined), // * terminate mtproto worker
-        this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
-      ]).finally(() => {
-        this.onLoggedOut(accountNumber, migrateTo, moves);
-      });
-    });
+    rootScope.addEventListener('logging_out', (payload) => this.onLoggingOut(payload));
 
     rootScope.addEventListener('settings_updated', ({key, settings}) => {
       const path = splitDeepPath(key).slice(1);
@@ -753,6 +739,29 @@ class ApiManagerProxy extends MTProtoMessagePort {
       readMaxId: undefined,
       readOutboxMaxId: undefined,
       triedToReadMaxId: undefined
+    });
+  }
+
+  // * a sign-out reaches this tab from its worker and from the other tabs' broadcast: one reload is enough
+  private loggingOutHandled = false;
+  private onLoggingOut({accountNumber, migrateTo, moves}: BroadcastEvents['logging_out']) {
+    if(this.loggingOutHandled) return;
+    this.loggingOutHandled = true;
+
+    forgetLoadedChatPageSnapshot();
+    // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
+    Promise.all([
+      toggleStorages(false, true),
+      Promise.race([
+        // TODO: Check here
+        telegramMeWebManager.setAuthorized(false),
+        pause(3000)
+      ]),
+      webPushApiManager.unsubscribe(),
+      this.invokeVoid('terminate', undefined), // * terminate mtproto worker
+      this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
+    ]).finally(() => {
+      this.onLoggedOut(accountNumber, migrateTo, moves);
     });
   }
 
@@ -1493,6 +1502,11 @@ class ApiManagerProxy extends MTProtoMessagePort {
     // * who the account is goes in with it: its events are let in from here on, and what they bring is checked
     // * against it (an incoming call is the account's only when it is addressed to it)
     const accountData = await AccountController.get(accountNumber);
+    // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
+    if(!AccountController.isSignedIn(accountData)) {
+      throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});
+    }
+
     setCurrentAccount(accountNumber);
     void this.dispatchUserAuth(true, accountData);
     // * the session of the account switched to, which begins here

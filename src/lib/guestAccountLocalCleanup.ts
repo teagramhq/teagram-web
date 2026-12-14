@@ -17,6 +17,13 @@ import {clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
  */
 export type SlotMoves = Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>;
 
+/**
+ * The sign-out found its slot changed (Web A took it for its own account) before anything was removed
+ */
+export function createSlotChangedError() {
+  return Object.assign(new Error('Account slot changed before local cleanup'), {type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+}
+
 export async function clearGuestAccountLocalState(
   accountNumber: ActiveAccountNumber,
   totalAccounts: number,
@@ -24,8 +31,15 @@ export async function clearGuestAccountLocalState(
   beforeClose?: () => Promise<void>
 ): Promise<SlotMoves> {
   let moves: SlotMoves = {};
-  // * a Web A account of the test servers in another slot is not signed in here, but its slot is kept all the same
-  if(totalAccounts <= 1 && accountNumber === 1 && !migrateAccountTo && !(await AccountController.hasForeignAccount())) {
+  // * the full wipe clears what every slot shares, so only a sign-out with no other account left in any slot takes it.
+  // * A Web A account of the test servers in another slot is not signed in here, but its slot is kept all the same
+  if(
+    totalAccounts <= 1 &&
+    accountNumber === 1 &&
+    !migrateAccountTo &&
+    !(await AccountController.hasForeignAccount()) &&
+    !(await AccountController.hasOtherAccounts(accountNumber))
+  ) {
     const keys: Parameters<typeof sessionStorage['delete']>[0][] = [
       'account1',
       'dc',
@@ -54,6 +68,8 @@ export async function clearGuestAccountLocalState(
   } else {
     // * the slots are read before either shifts: the databases move with the accounts they were shifted with
     const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
+    // * the plan is only for a slot still this client's: a Web A account in it means the slots read are not the ones to shift
+    if(ownSlots[0] !== accountNumber) throw createSlotChangedError();
     moves = AccountController.getSlotMoves(ownSlots);
     await AccountController.shiftAccounts(accountNumber, ownSlots);
     await AppStoragesManager.shiftStorages(ownSlots);

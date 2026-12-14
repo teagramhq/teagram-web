@@ -40,7 +40,9 @@ import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
-import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
+import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, createSlotChangedError, SlotMoves} from '@lib/guestAccountLocalCleanup';
+import {createBroadcastChannelWrapper} from '@lib/broadcastChannelWrapper';
+import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys, {StoredTempAuthKey} from '@lib/mtproto/tempAuthKeys';
 /**
@@ -55,6 +57,20 @@ import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';
 const PREMIUM_FILE_NETWORKERS_COUNT = 6;
 const REGULAR_FILE_NETWORKERS_COUNT = 3;
 const DESTROY_NETWORKERS = true;
+
+// * `moves` is sent only when a slot moved: a sign-out that shifts nothing says just which account it was
+const slotMovesPayload = (moves?: SlotMoves) => Object.keys(moves ?? {}).length ? {moves} : {};
+
+/**
+ * The other tabs of this server: a private tab has a worker of its own, which never hears this one's sign-out. Sent
+ * once, by the worker that signed out, next to its own `logging_out` event. The message stays queued after the
+ * channel closes, so it is closed right away
+ */
+export function broadcastLoggingOut(payload: MainBroadcastChannelEvents['logging_out']) {
+  const channel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
+  channel.emit('logging_out', payload);
+  channel.close();
+}
 
 export class ApiManager extends ApiManagerMethods {
   private static fillTimeManagerOffsetPromise: Promise<void>;
@@ -571,6 +587,8 @@ export class ApiManager extends ApiManagerMethods {
 
     // * a write still on its way would bring the data back after it is gone
     await AccountController.whenUpdated(accountNumber);
+    // * the account signed out must still be in its slot: Web A may have taken the slot while the server answered
+    if(!(await AccountController.holds(accountNumber, accountData.userId))) throw createSlotChangedError();
 
     try {
       await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
@@ -581,13 +599,16 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = undefined;
     const moves = await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
-    this.rootScope.dispatchEvent('logging_out', {accountNumber, migrateTo: migrateAccountTo, moves});
+    const payload = {accountNumber, migrateTo: migrateAccountTo, ...slotMovesPayload(moves)};
+    this.rootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
   public async clearInvalidatedGuestAccount(accountNumber: ActiveAccountNumber, userId?: PeerId) {
     if(this.getAccountNumber() !== accountNumber) {
       throw Object.assign(new Error('Guest account context changed before local cleanup'), {type: 'GUEST_ACCOUNT_CONTEXT_CHANGED'});
     }
+    if(userId !== undefined && !(await AccountController.holds(accountNumber, userId))) throw createSlotChangedError();
 
     const held = await beginChatPageSnapshotShift(accountNumber);
     let released = false;
@@ -603,7 +624,9 @@ export class ApiManager extends ApiManagerMethods {
       await release();
     }
     this.baseDcId = undefined;
-    this.rootScope.dispatchEvent('logging_out', {accountNumber, moves});
+    const payload = {accountNumber, ...slotMovesPayload(moves)};
+    this.rootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
   public static async forceLogOutAll() {
@@ -626,6 +649,7 @@ export class ApiManager extends ApiManagerMethods {
 
     IDB.closeDatabases();
     globalRootScope.dispatchEvent('logging_out', {});
+    broadcastLoggingOut({});
   }
 
   private generateNetworkerGetKey(dcId: DcId, transportType: TransportType, connectionType: ConnectionType) {

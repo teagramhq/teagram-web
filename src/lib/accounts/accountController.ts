@@ -295,6 +295,27 @@ export class AccountController extends StaticUtilityClass {
   }
 
   /**
+   * Whether `accountNumber` still holds the account `userId` (none for a slot without one): Web A may have
+   * replaced it since the sign-out began
+   */
+  static async holds(accountNumber: ActiveAccountNumber, userId?: PeerId) {
+    const data = await this.get(accountNumber, true);
+    return !this.isForeign(data) && String(data.userId) === String(userId);
+  }
+
+  /**
+   * Whether a slot other than `accountNumber` holds an account, signed in or Web A's: a full wipe would take it too
+   */
+  static async hasOtherAccounts(accountNumber: ActiveAccountNumber) {
+    for(const otherAccountNumber of ACCOUNT_NUMBERS) {
+      if(otherAccountNumber === accountNumber) continue;
+      if(this.toAccountData(await sessionStorage.get(`account${otherAccountNumber}`)).userId !== undefined) return true;
+    }
+
+    return false;
+  }
+
+  /**
    * Whether a Web A account of the test servers is in any slot: a sign-out must then skip the full wipe, and Web A's
    * slots stay where they are (this client's own slots still shift)
    */
