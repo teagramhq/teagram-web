@@ -50,6 +50,7 @@ export async function setupRegistrationMocks(
     failSignedInInviteLookup?: boolean,
     passwordNeeded?: boolean,
     checkError?: string,
+    sendCodeError?: string,
     allowedRequestOrigins?: string[],
     allowedWebSocketEndpoints?: string[]
   } = {}
@@ -242,6 +243,7 @@ export async function setupRegistrationMocks(
                   if(createdInvite && String(params?.id) === String(createdInvite.id)) createdInvite.state = 'revoked';
                   return Promise.resolve(true);
                 case 'auth.sendCode':
+                  if(options.sendCodeError) return Promise.reject({type: options.sendCodeError});
                   if(options.delayAuthResponse) {
                     return new Promise((resolve) => window.setTimeout(() => resolve({
                       _: 'auth.sentCode',

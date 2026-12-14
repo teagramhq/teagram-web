@@ -14,6 +14,8 @@ type Metrics struct {
 	currentTarget     string
 	changesInLastHour int
 	safetyLocked      bool
+	writesEnabled     bool
+	failbackEnabled   bool
 	dryRunSwitches    map[string]uint64
 	writeSwitches     map[string]uint64
 }
@@ -58,6 +60,13 @@ func (metrics *Metrics) setSafety(locked bool, shortTarget string, changes int) 
 	metrics.changesInLastHour = changes
 }
 
+func (metrics *Metrics) setModes(writesEnabled, failbackEnabled bool) {
+	metrics.mu.Lock()
+	defer metrics.mu.Unlock()
+	metrics.writesEnabled = writesEnabled
+	metrics.failbackEnabled = failbackEnabled
+}
+
 func (metrics *Metrics) ServeHTTP(response http.ResponseWriter, _ *http.Request) {
 	metrics.mu.RLock()
 	defer metrics.mu.RUnlock()
@@ -95,7 +104,13 @@ func (metrics *Metrics) ServeHTTP(response http.ResponseWriter, _ *http.Request)
 			"web_failover_switches_total{target=\"pages\",mode=\"dry_run\"} %d\n"+
 			"web_failover_switches_total{target=\"tunnel\",mode=\"dry_run\"} %d\n"+
 			"web_failover_switches_total{target=\"pages\",mode=\"write\"} %d\n"+
-			"web_failover_switches_total{target=\"tunnel\",mode=\"write\"} %d\n",
+			"web_failover_switches_total{target=\"tunnel\",mode=\"write\"} %d\n"+
+			"# HELP web_failover_writes_enabled Whether the monitor started with DNS writes enabled.\n"+
+			"# TYPE web_failover_writes_enabled gauge\n"+
+			"web_failover_writes_enabled %d\n"+
+			"# HELP web_failover_failback_enabled Whether the monitor started with automatic failback enabled.\n"+
+			"# TYPE web_failover_failback_enabled gauge\n"+
+			"web_failover_failback_enabled %d\n",
 		probe,
 		boolInt(metrics.currentTarget == "pages"),
 		boolInt(metrics.currentTarget == "tunnel"),
@@ -104,6 +119,8 @@ func (metrics *Metrics) ServeHTTP(response http.ResponseWriter, _ *http.Request)
 		lastProbe,
 		metrics.dryRunSwitches["pages"], metrics.dryRunSwitches["tunnel"],
 		metrics.writeSwitches["pages"], metrics.writeSwitches["tunnel"],
+		boolInt(metrics.writesEnabled),
+		boolInt(metrics.failbackEnabled),
 	)
 }
 
