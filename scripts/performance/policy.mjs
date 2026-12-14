@@ -27,8 +27,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * review's isolation and slot fixes, granted as an exception by Tech Lead up to 4,868,000 bytes. The ceiling is the
 // * 9e67c808a measurement; growth above it is trimmed, and a later push that changes these bytes re-pins it to its own
 // * CI measurement within that cap. It is re-pinned to the 4,867,739 bytes CI measured at 64265e782 (master's focus helper
-// * merged in), within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_867_739});
+// * merged in), within the same cap. It is re-pinned to the 4,867,952 bytes CI measured at b4a992cfc (run 49207608614,
+// * the kept experimental flags read per server), within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_867_952});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
