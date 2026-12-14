@@ -215,6 +215,8 @@ test('passcode enable preserves plaintext if the encrypted session store is unre
 test('passcode disable restores existing plaintext if clearing the encrypted session store fails', async() => {
   const db = getCommonDatabaseState();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  // * a record an earlier test left under another key is not replaced by a load, so the test starts from none
+  await encryptedStorage.clear();
   await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
 
   const plainKey = `${(await import('@config/modes')).default.test ? 't_' : ''}secret`;

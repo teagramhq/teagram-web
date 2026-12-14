@@ -184,16 +184,29 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_NEW)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
-  test('a record another tab cleared is not brought back from this tab\'s cache', async() => {
+  test('a record another tab cleared is not brought back from this tab\'s cache, and the save says so', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.clear();
-    await tabB.save('account3', {note: 'written-after-logout'});
+    await expect(tabB.save('account3', {note: 'written-after-logout'})).rejects.toThrow();
     await tabB.flush();
 
     expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a replacement from a tab still holding the old key after a passcode change is rejected, and the record stays readable with the new key', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.reEncrypt(KEY_NEW);
+    await expect(tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-stale'}})).rejects.toThrow();
+
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+    // * the tab keeps the record it last saw, not the replacement that was never stored
+    await expect(tabB.loadEncrypted()).resolves.toEqual(seeded());
   });
 
   test('a save made while its caller holds an account slot lock finishes while another tab saves', async() => {

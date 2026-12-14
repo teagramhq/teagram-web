@@ -162,7 +162,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.log('loading decrypted');
       const previous = this.data ?? {};
       this.data = data;
-      await this.replaceIDB(previous);
+      await this.replaceIDB(previous).catch((error) => {
+        // * the replacement was not stored, so this tab keeps the data it last saw
+        this.data = previous;
+        throw error;
+      });
     });
   }
 
@@ -243,7 +247,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.data = {};
       this.recordSeen = false;
       this.dirtyEntries.clear();
-      return;
+      // * the saves waiting on this write must not resolve as persisted
+      throw new Error('Encrypted store was cleared by another tab, the save is dropped');
     }
 
     this.data = written.next;
@@ -277,8 +282,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     await this.withStoreLock(async() => {
       const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
-      // * a record that cannot be decrypted is replaced, as it always was: there is nothing in it to merge
-      const stored = await this.decryptRecord(storageData).catch((): StoredData | null => null);
+      // * a record that cannot be decrypted with this tab's keys is not replaced: another tab may have stored it under
+      // * a key this tab no longer holds, and writing over it would lose that tab's data
+      const stored = await this.decryptRecord(storageData);
       const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
       const encryptedData = await EncryptedStorageLayer.encrypt(next);
       const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
