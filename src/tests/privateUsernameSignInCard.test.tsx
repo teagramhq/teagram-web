@@ -1415,7 +1415,11 @@ describe('private username sign-in card', () => {
     expect(interimState).toEqual({invite: undefined, displayNameVisible: false});
   });
 
-  it.each(['AUTH_KEY_UNKNOWN', 'AUTH_KEY_RATE_LIMIT'])('shows a retryable sign-in error and re-enables submit after %s', async(type) => {
+  it.each([
+    {type: 'AUTH_KEY_UNKNOWN', code: -404, text: 'Unable to sign in. Try again.'},
+    {type: 'AUTH_KEY_RATE_LIMIT', code: -429, text: 'PasscodeLock.TooManyAttempts'},
+    {type: 'FLOOD_WAIT_600', code: 420, text: 'PasscodeLock.TooManyAttempts'}
+  ])('shows a retryable sign-in error and re-enables submit after $type', async({type, code, text}) => {
     let rejectRequest!: (error: unknown) => void;
     mocks.invokeApi.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRequest = reject; }));
     const input = mount();
@@ -1429,8 +1433,8 @@ describe('private username sign-in card', () => {
       expect(next.textContent).toBe('Please wait…');
     });
 
-    rejectRequest({code: type === 'AUTH_KEY_UNKNOWN' ? -404 : -429, type});
-    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Unable to sign in. Try again.'));
+    rejectRequest({code, type});
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe(text));
 
     expect(input.value).toBe(USERNAME);
     expect(next.disabled).toBe(false);
@@ -1440,6 +1444,22 @@ describe('private username sign-in card', () => {
 
     next.click();
     await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledTimes(2));
+  });
+
+  it('replaces the rate-limit text when a later sign-in attempt fails for another reason', async() => {
+    mocks.invokeApi
+    .mockRejectedValueOnce({code: 420, type: 'FLOOD_WAIT_600'})
+    .mockRejectedValueOnce(new Error('offline'));
+    const input = mount();
+    const next = document.querySelector('button') as HTMLButtonElement;
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    next.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('PasscodeLock.TooManyAttempts'));
+
+    next.click();
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Unable to sign in. Try again.'));
   });
 
   it('preserves the username when auth-key recovery exchange fails', async() => {
