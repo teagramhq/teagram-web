@@ -56,8 +56,10 @@ describe('the last sign-out with a Web A account of the test servers in another 
     expect(await AccountController.hasForeignAccount()).toBe(true);
     const clearCredentials = vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
 
-    await clearInvalidatedGuestAccount(1, 42);
+    const moves = await clearInvalidatedGuestAccount(1, 42);
 
+    // * the shift moves slot 3 to 1 and slot 4 to 3, and the slot 2 Web A account is not in the moves
+    expect(moves).toEqual({3: 1, 4: 3});
     // * no full wipe: the sessions, the common and encrypted stores and the caches of slot 2 stay
     expect(mocks.clearSessionStores).not.toHaveBeenCalled();
     expect(mocks.commonClear).not.toHaveBeenCalled();
