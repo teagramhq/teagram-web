@@ -697,7 +697,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       rootScope.managers.networkerFactory.forceReconnectTimeout();
     });
 
-    rootScope.addEventListener('logging_out', ({accountNumber, migrateTo}) => {
+    rootScope.addEventListener('logging_out', ({accountNumber, migrateTo, moves}) => {
       forgetLoadedChatPageSnapshot();
       // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
       Promise.all([
@@ -711,7 +711,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.invokeVoid('terminate', undefined), // * terminate mtproto worker
         this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
       ]).finally(() => {
-        this.onLoggedOut(accountNumber, migrateTo);
+        this.onLoggedOut(accountNumber, migrateTo, moves);
       });
     });
 
@@ -758,7 +758,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
   private onLoggedOut(
     accountNumber?: ActiveAccountNumber,
-    migrateTo?: ActiveAccountNumber
+    migrateTo?: ActiveAccountNumber,
+    moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>
   ) {
     let url = new URL(location.href);
     // A link opened while signed out must survive this reload; an invite secret never does.
@@ -768,9 +769,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
     if(!accountNumber) {
       url.hash = keptFragment;
       url.search = '';
-    } else if(currentAccount > accountNumber) {
-      const newAccountNumber = currentAccount - 1;
-      url = createAppURLForAccount(newAccountNumber as ActiveAccountNumber, undefined, true);
+    } else if(moves?.[currentAccount]) {
+      // * the account of this tab moved down to the slot the sign-out's shift gave it, which need not be the one before
+      url = createAppURLForAccount(moves[currentAccount], undefined, true);
     } else if(currentAccount === accountNumber) {
       if(migrateTo) url = createAppURLForAccount(migrateTo);
       else {
@@ -1473,7 +1474,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
   private async dispatchUserAuth(single?: boolean, accountData?: Awaited<ReturnType<typeof AccountController.get>>) {
     accountData ??= await AccountController.get(getCurrentAccount());
-    if(accountData.userId) {
+    // * a Web A account of the test servers is not this tab's identity: the state loader reads it as signed out
+    if(AccountController.isSignedIn(accountData)) {
       rootScope[single ? 'dispatchEventSingle' : 'dispatchEvent']('user_auth', {
         dcID: accountData.dcId || 0,
         date: accountData.date || (Date.now() / 1000 | 0),

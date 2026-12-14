@@ -580,8 +580,8 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     this.baseDcId = undefined;
-    await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
-    this.rootScope.dispatchEvent('logging_out', {accountNumber, migrateTo: migrateAccountTo});
+    const moves = await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
+    this.rootScope.dispatchEvent('logging_out', {accountNumber, migrateTo: migrateAccountTo, moves});
   }
 
   public async clearInvalidatedGuestAccount(accountNumber: ActiveAccountNumber, userId?: PeerId) {
@@ -596,13 +596,14 @@ export class ApiManager extends ApiManagerMethods {
       await finishChatPageSnapshotShift(held);
       released = true;
     };
+    let moves: Awaited<ReturnType<typeof clearInvalidatedGuestAccountLocally>>;
     try {
-      await clearInvalidatedGuestAccountLocally(accountNumber, userId, release);
+      moves = await clearInvalidatedGuestAccountLocally(accountNumber, userId, release);
     } finally {
       await release();
     }
     this.baseDcId = undefined;
-    this.rootScope.dispatchEvent('logging_out', {accountNumber});
+    this.rootScope.dispatchEvent('logging_out', {accountNumber, moves});
   }
 
   public static async forceLogOutAll() {

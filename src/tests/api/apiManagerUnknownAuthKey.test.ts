@@ -242,6 +242,7 @@ describe('unknown auth keys', () => {
     vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
     const clearLocalState = vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async() => {
       accountData = {};
+      return {};
     });
     const invokeApi = vi.spyOn(manager, 'invokeApi').mockResolvedValue(undefined as any);
     const recoverUnknownAuthKey = vi.spyOn(manager, 'recoverUnknownAuthKey');
@@ -270,7 +271,7 @@ describe('unknown auth keys', () => {
     });
 
     (networker as any).onTransportError(-404, transport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1, moves: {}}));
     (networker as any).onTransportError(-404, transport);
 
     expect(drainNetworker).toHaveBeenCalledOnce();
@@ -302,6 +303,7 @@ describe('unknown auth keys', () => {
       cleanupAttempts++;
       if(cleanupAttempts === 1) throw cleanupError;
       accountData = {};
+      return {};
     });
     const invokeApi = vi.spyOn(manager, 'invokeApi').mockResolvedValue(undefined as any);
     Object.assign(manager, {authKeyRecoveryTargets: new Map(), nextAuthKeyRecoveryId: 0});
@@ -347,7 +349,7 @@ describe('unknown auth keys', () => {
     const secondNetworker = createIdleNetworker(secondTransport);
     currentNetworker = secondNetworker;
     (secondNetworker as any).onTransportError(-404, secondTransport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1, moves: {}}));
 
     expect(isCurrentForDc).toHaveBeenCalled();
     expect(drainNetworker).toHaveBeenCalledTimes(2);

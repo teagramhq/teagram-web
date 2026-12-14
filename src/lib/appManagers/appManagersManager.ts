@@ -167,9 +167,9 @@ export class AppManagersManager {
       if(existing) {
         const [otherAccountNumber] = existing;
         const managersByAccount = await this.getManagersByAccount();
-        // * the slots after the one signed out move down by one
+        // * the account it duplicates is where the sign-out's shift leaves it, which Web A's slots can make other than one down
         managersByAccount[accountNumber].apiManager.logOut(
-          (otherAccountNumber > accountNumber ? otherAccountNumber - 1 : otherAccountNumber) as ActiveAccountNumber
+          await AccountController.getSlotAfterSignOut(otherAccountNumber, accountNumber)
         );
       }
     });

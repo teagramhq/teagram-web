@@ -283,3 +283,31 @@ describe('signing out of slot 1 shifts the accounts this client keeps', () => {
     expect(storage.values.dc2_auth_key).toBeUndefined();
   });
 });
+
+describe('the slots a sign-out leaves', () => {
+  beforeEach(clearStorage);
+
+  test('1, 2 and 4 are production and 3 is Web A\'s: the shift moves 2 to 1 and 4 to 2, and Web A\'s slot stays', async() => {
+    storage.values.account1 = {userId: '1', dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account2 = {userId: '2', dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account3 = {userId: '5', isTest: true, dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account4 = {userId: '4', dcId: 2, dc2_auth_key: AUTH_KEY};
+
+    const own = await AccountController.getOwnSlotsFrom(1);
+    expect(own).toEqual([1, 2, 4]);
+    expect(AccountController.getSlotMoves(own)).toEqual({2: 1, 4: 2});
+  });
+
+  test('a duplicate signed in again in slot 2 goes where the shift leaves it, not one slot before it past Web A\'s', async() => {
+    storage.values.account1 = {userId: '1', dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account2 = {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account3 = {userId: '5', isTest: true, dcId: 2, dc2_auth_key: AUTH_KEY};
+    storage.values.account4 = {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY};
+
+    // * signing into account 4 again in slot 2 makes slot 4 the duplicate: it moves to slot 2, not to 3
+    expect(await AccountController.getSlotAfterSignOut(4, 2)).toBe(2);
+    // * Web A's account stays where it is, and accounts above the signed-out slot that did not move keep their slots
+    expect(await AccountController.getSlotAfterSignOut(3, 2)).toBe(3);
+    expect(await AccountController.getSlotAfterSignOut(1, 2)).toBe(1);
+  });
+});

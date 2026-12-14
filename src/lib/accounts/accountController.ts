@@ -275,6 +275,37 @@ export class AccountController extends StaticUtilityClass {
   }
 
   /**
+   * Where the accounts of `slots` (see getOwnSlotsFrom, which starts at the account signed out) go when shiftAccounts
+   * moves them: each takes the slot before it. The signed-out account has no slot after the shift
+   */
+  static getSlotMoves(slots: ActiveAccountNumber[]) {
+    const moves: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>> = {};
+    slots.forEach((slot, index) => {
+      if(index) moves[slot] = slots[index - 1];
+    });
+
+    return moves;
+  }
+
+  /**
+   * Where the account in `slot` is once the one in `signedOut` is signed out: where it was, unless it moves down
+   */
+  static async getSlotAfterSignOut(slot: ActiveAccountNumber, signedOut: ActiveAccountNumber) {
+    return this.getSlotMoves(await this.getOwnSlotsFrom(signedOut))[slot] ?? slot;
+  }
+
+  /**
+   * Whether a Web A account of the test servers is in any slot: a sign-out must then keep the slots as they are
+   */
+  static async hasForeignAccount() {
+    for(const accountNumber of ACCOUNT_NUMBERS) {
+      if(this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) return true;
+    }
+
+    return false;
+  }
+
+  /**
    * Shifts the accounts of `slots` (see getOwnSlotsFrom) down: each one takes the account of the next slot in the
    * list, and the last one is left empty. With no account left in slot 1, its legacy keys go too: the next start
    * would import them back into it

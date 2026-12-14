@@ -12,13 +12,20 @@ import sessionStorage from '@lib/sessionStorage';
 import type {TrueDcId} from '@types';
 import {clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
 
+/**
+ * Where the accounts that stayed signed in moved to when the slots shifted (see AccountController.getSlotMoves)
+ */
+export type SlotMoves = Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>;
+
 export async function clearGuestAccountLocalState(
   accountNumber: ActiveAccountNumber,
   totalAccounts: number,
   migrateAccountTo?: ActiveAccountNumber,
   beforeClose?: () => Promise<void>
-) {
-  if(totalAccounts <= 1 && accountNumber === 1 && !migrateAccountTo) {
+): Promise<SlotMoves> {
+  let moves: SlotMoves = {};
+  // * a Web A account of the test servers in another slot is not signed in here, but its slot is kept all the same
+  if(totalAccounts <= 1 && accountNumber === 1 && !migrateAccountTo && !(await AccountController.hasForeignAccount())) {
     const keys: Parameters<typeof sessionStorage['delete']>[0][] = [
       'account1',
       'dc',
@@ -47,6 +54,7 @@ export async function clearGuestAccountLocalState(
   } else {
     // * the slots are read before either shifts: the databases move with the accounts they were shifted with
     const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
+    moves = AccountController.getSlotMoves(ownSlots);
     await AccountController.shiftAccounts(accountNumber, ownSlots);
     await AppStoragesManager.shiftStorages(ownSlots);
 
@@ -58,14 +66,20 @@ export async function clearGuestAccountLocalState(
 
   await beforeClose?.();
   IDB.closeDatabases();
+  return moves;
 }
 
-export async function clearInvalidatedGuestAccount(accountNumber: ActiveAccountNumber, userId?: PeerId, beforeClose?: () => Promise<void>) {
+export async function clearInvalidatedGuestAccount(
+  accountNumber: ActiveAccountNumber,
+  userId?: PeerId,
+  beforeClose?: () => Promise<void>
+): Promise<SlotMoves> {
   const totalAccounts = await AccountController.getTotalAccounts();
   const accountNumberOnlyCredentialCleanup = userId === undefined ? false :
     await AccountController.hasUserIdInOtherAccounts(accountNumber, userId);
-  await Promise.all([
+  const [, moves] = await Promise.all([
     clearGuestCredentialsForAccount(userId, accountNumber, accountNumberOnlyCredentialCleanup),
     clearGuestAccountLocalState(accountNumber, totalAccounts, undefined, beforeClose)
   ]);
+  return moves;
 }
