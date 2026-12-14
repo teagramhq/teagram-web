@@ -26,6 +26,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   hasForeignAccount: mocks.hasForeignAccount,
   hasOtherAccounts: mocks.hasOtherAccounts,
   holds: mocks.holds,
+  withSlotsLocked: (_upTo: number, callback: () => Promise<unknown>) => callback(),
   getOwnSlotsFrom: mocks.getOwnSlotsFrom,
   getSlotMoves: () => ({})
 }}));

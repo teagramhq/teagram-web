@@ -72,6 +72,28 @@ describe('sign-out of a guest slot', () => {
     expect((await AccountController.get(4)).userId).toBe(4);
   });
 
+  test('a slot Web A takes while the shift waits for pending writes is not shifted', async() => {
+    localStorage.setItem('account1', JSON.stringify(signedIn(1)));
+    localStorage.setItem('account2', JSON.stringify(signedIn(2)));
+    dropCache();
+    const realWhenUpdated = AccountController.whenUpdated.bind(AccountController);
+    let takenOver = false;
+    vi.spyOn(AccountController, 'whenUpdated').mockImplementation(async(accountNumber) => {
+      if(!takenOver) {
+        takenOver = true;
+        localStorage.setItem('account1', JSON.stringify({dcId: 2, dc2_auth_key: AUTH_KEY, userId: '99', isTest: true}));
+        dropCache();
+      }
+      return realWhenUpdated(accountNumber);
+    });
+
+    await expect(clearGuestAccountLocalState(1, 2)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+
+    expect(shifted).not.toHaveBeenCalled();
+    expect((await AccountController.get(1, true)).userId).toBe(99);
+    expect((await AccountController.get(2, true)).userId).toBe(2);
+  });
+
   test('holds tells whether a slot still has the account a sign-out began with', async() => {
     localStorage.setItem('account1', JSON.stringify(signedIn(7)));
     dropCache();

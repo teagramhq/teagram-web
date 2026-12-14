@@ -66,13 +66,17 @@ export async function clearGuestAccountLocalState(
       CacheStorageController.deleteAllStorages()
     ]);
   } else {
-    // * the slots are read before either shifts: the databases move with the accounts they were shifted with
-    const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
-    // * the plan is only for a slot still this client's: a Web A account in it means the slots read are not the ones to shift
-    if(ownSlots[0] !== accountNumber) throw createSlotChangedError();
-    moves = AccountController.getSlotMoves(ownSlots);
-    await AccountController.shiftAccounts(accountNumber, ownSlots);
-    await AppStoragesManager.shiftStorages(ownSlots);
+    // * the slots are read under the write locks from this one on, after the writes already asked for have landed, and
+    // * the shift runs under them too: a Web A account that takes a slot while this waits is seen by the check below
+    moves = await AccountController.withSlotsLocked(accountNumber, async() => {
+      // * the plan is only for a slot still this client's: a Web A account in it means the slots read are not the ones to shift
+      const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
+      if(ownSlots[0] !== accountNumber) throw createSlotChangedError();
+      await AccountController.shiftAccounts(accountNumber, ownSlots);
+      // * the databases move with the accounts they were shifted with
+      await AppStoragesManager.shiftStorages(ownSlots);
+      return AccountController.getSlotMoves(ownSlots);
+    });
 
     if(await DeferredIsUsingPasscode.isUsingPasscode()) {
       // Keep the screen unlocked even if the user logs out: tab scoped, never on disk.

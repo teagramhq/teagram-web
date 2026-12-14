@@ -217,46 +217,70 @@ export class AccountController extends StaticUtilityClass {
     await this.updates.get(accountNumber)?.catch(noop);
   }
 
-  private static async write(accountNumber: ActiveAccountNumber, changes: AccountDataChanges, overrideAll: boolean) {
-    return this.withAccountWriteLock(accountNumber, async() => {
-      const prevData = this.toAccountData(await sessionStorage.getFresh(`account${accountNumber}`));
-      // * Web A's account of the other servers stays as Web A wrote it
-      if(this.isForeign(prevData)) {
-        return prevData;
-      }
+  /**
+   * Runs `callback` with the write locks of the slots from `upTo` on held, in slot order, once the writes already asked
+   * for on those slots have landed. A write made under them goes through `writeUnlocked`: `update` would wait for a lock
+   * this holds
+   */
+  static async withSlotsLocked<T>(upTo: ActiveAccountNumber, callback: () => Promise<T>): Promise<T> {
+    const slots = ACCOUNT_NUMBERS.filter((accountNumber) => accountNumber >= upTo);
+    await Promise.all(slots.map((accountNumber) => this.whenUpdated(accountNumber)));
 
-      const data = typeof(changes) === 'function' ? changes(prevData) : changes;
-      if(!data) {
-        return prevData;
-      }
+    const run = (index: number): Promise<T> => index === slots.length ?
+      callback() :
+      this.withAccountWriteLock(slots[index], () => run(index + 1));
+    return run(0);
+  }
 
-      const updatedData = {
-        ...(overrideAll ? {} : prevData),
-        ...data
-      };
+  private static write(accountNumber: ActiveAccountNumber, changes: AccountDataChanges, overrideAll: boolean) {
+    return this.withAccountWriteLock(accountNumber, () => this.writeUnlocked(accountNumber, changes, overrideAll));
+  }
 
-      this.fillMissingData(updatedData);
+  private static async writeUnlocked(
+    accountNumber: ActiveAccountNumber,
+    changes: AccountDataChanges,
+    overrideAll: boolean,
+    countAccounts = true
+  ) {
+    const prevData = this.toAccountData(await sessionStorage.getFresh(`account${accountNumber}`));
+    // * Web A's account of the other servers stays as Web A wrote it
+    if(this.isForeign(prevData)) {
+      return prevData;
+    }
 
-      const stored: StoredAccountSessionData = {...updatedData};
+    const data = typeof(changes) === 'function' ? changes(prevData) : changes;
+    if(!data) {
+      return prevData;
+    }
 
-      await sessionStorage.set({
-        [`account${accountNumber}`]: stored
-      });
+    const updatedData = {
+      ...(overrideAll ? {} : prevData),
+      ...data
+    };
 
-      if(accountNumber === 1) {
-        await this.updateStorageForLegacy(updatedData);
-      }
+    this.fillMissingData(updatedData);
 
-      await sessionStorage.flush();
+    const stored: StoredAccountSessionData = {...updatedData};
 
+    await sessionStorage.set({
+      [`account${accountNumber}`]: stored
+    });
+
+    if(accountNumber === 1) {
+      await this.updateStorageForLegacy(updatedData);
+    }
+
+    await sessionStorage.flush();
+
+    if(countAccounts) {
       (async() => {
         sessionStorage.set({
           number_of_accounts: await this.getTotalAccounts()
         });
       })();
+    }
 
-      return updatedData;
-    });
+    return updatedData;
   }
 
   /**
@@ -330,24 +354,28 @@ export class AccountController extends StaticUtilityClass {
   /**
    * Shifts the accounts of `slots` (see getOwnSlotsFrom) down: each one takes the account of the next slot in the
    * list, and the last one is left empty. With no account left in slot 1, its legacy keys go too: the next start
-   * would import them back into it
+   * would import them back into it. Runs under withSlotsLocked, which has landed the writes on those slots first
    * @param upTo Account to delete basically
    */
   static async shiftAccounts(upTo: ActiveAccountNumber, slots: ActiveAccountNumber[]) {
     this.shifting = true;
-    // * what is already on its way to any of the moving slots lands first, then they move
-    await Promise.all(ACCOUNT_NUMBERS.filter((accountNumber) => accountNumber >= upTo).map((accountNumber) => this.whenUpdated(accountNumber)));
 
     for(const [index, slot] of slots.entries()) {
       await sessionStorage.delete(`account${slot}`);
-      const toMove = slots[index + 1] && await this.get(slots[index + 1]);
-      toMove?.userId && (await this.update(slot, toMove, true));
+      // * read as it is: a fill is a write, which waits for the lock this holds. The count is set once, below: a
+      // * background count would fill a slot about to be deleted, and write it back
+      const toMove = slots[index + 1] && this.toAccountData(await sessionStorage.get(`account${slots[index + 1]}`));
+      toMove?.userId && (await this.writeUnlocked(slot, toMove, true, false));
     }
 
     if(upTo === 1 && !(await sessionStorage.get('account1'))?.userId) {
       await this.updateStorageForLegacy(null);
     }
 
+    const signedIn = await Promise.all(ACCOUNT_NUMBERS.map(async(accountNumber) => {
+      return this.isSignedIn(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)));
+    }));
+    await sessionStorage.set({number_of_accounts: signedIn.filter(Boolean).length});
     await sessionStorage.flush();
   }
 
