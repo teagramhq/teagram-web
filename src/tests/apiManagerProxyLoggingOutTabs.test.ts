@@ -30,9 +30,8 @@ afterEach(() => {
 
 async function resetLogoutState() {
   const proxy = (await import('@lib/apiManagerProxy')).default as any;
-  proxy.loggingOutHandled = new Set();
-  proxy.pendingLoggingOut = [];
-  proxy.loggingOutPromise = undefined;
+  proxy.loggingOutStateKey = {};
+  vi.mocked(toggleStorages).mockClear();
   vi.mocked(toggleStorages).mockResolvedValue(undefined);
   return proxy;
 }
@@ -60,6 +59,7 @@ test('the same sign-out arriving from the worker and from the channel reloads th
   proxy.onLoggingOut(payload);
   proxy.onLoggingOut(payload);
 
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
   await vi.waitFor(() => expect(reload).toHaveBeenCalled());
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(reload).toHaveBeenCalledOnce();
@@ -79,6 +79,7 @@ test('two distinct sign-outs queued before reload apply both slot moves', async(
   proxy.onLoggingOut({eventId: 'sign-out-2', accountNumber: 2, moves: {3: 2, 4: 3}});
   proxy.onLoggingOut({eventId: 'sign-out-1', accountNumber: 1, moves: {2: 1, 3: 2}});
 
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
   expect(reload).not.toHaveBeenCalled();
   finishStorageToggle();
 

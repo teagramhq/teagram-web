@@ -33,6 +33,7 @@ async function loggedOut(accountNumber: 1 | 2 | 3 | 4, migrateTo: 1 | 2 | 3 | 4 
   const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
   reload.mockClear();
   proxy.onLoggedOut(accountNumber, migrateTo, moves);
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect(reload).toHaveBeenCalledOnce();
   return new URL(String(reload.mock.calls[0][0])).searchParams.get('account');
 }

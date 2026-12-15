@@ -14,8 +14,6 @@ import {isLogBufferEnabled} from '@lib/debug/logsBuffer';
 import sessionStorage from '@lib/sessionStorage';
 import {writeEncryptionKeyHandoff} from '@lib/passcode/keyHandoff';
 import webPushApiManager from '@lib/webPushApiManager';
-import telegramMeWebManager from '@lib/telegramMeWebManager';
-import pause from '@helpers/schedulers/pause';
 import ENVIRONMENT from '@environment/index';
 import loadStateForAllAccountsOnce from '@appManagers/utils/state/loadState';
 import {forgetLoadedChatPageSnapshot, getChatPageKey, loadChatPageSnapshot, readChatPageSnapshot, recoverPasscodeSnapshots, setChatPageAccountGuard} from '@lib/chatPageSnapshot';
@@ -45,12 +43,12 @@ import callbackify from '@helpers/callbackify';
 import isLegacyMessageId from '@appManagers/utils/messageId/isLegacyMessageId';
 import {forgetLoadedURL} from '@helpers/dom/loadedUrlCache';
 import type {SharedObjectURLUpdate} from '@helpers/objectUrlUtils';
-import {replaceAppStateSilent, setAppStateSilent} from '@stores/appState';
+import {setAppStateSilent} from '@stores/appState';
 // * keeps the page's ignored restriction reasons in step with the mirrored state from the start
 import '@stores/contentSettings';
 import getObjectKeysAndSort from '@helpers/object/getObjectKeysAndSort';
 import {reconcilePeer, reconcilePeers, resetPeers} from '@stores/peers';
-import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import {createProxiedManagersForAccount, getAccountManagers, getOtherAccountManagers} from '@lib/getProxiedManagers';
 import {takesCallEvent} from '@lib/calls/callAccount';
@@ -120,6 +118,7 @@ import type {
   CommunityPeerLinkRequestsState
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
@@ -743,52 +742,21 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   // * The worker and broadcast channel deliver the same event; separate sign-outs can arrive before this tab reloads.
-  private loggingOutHandled = new Set<string>();
-  private pendingLoggingOut: BroadcastEvents['logging_out'][] = [];
-  private loggingOutPromise?: Promise<void>;
+  private loggingOutStateKey = {};
   private onLoggingOut(payload: BroadcastEvents['logging_out']) {
-    const eventKey = payload.eventId ? `event:${payload.eventId}` : `payload:${JSON.stringify([
-      payload.accountNumber ?? null,
-      payload.migrateTo ?? null,
-      Object.entries(payload.moves ?? {}).sort(([a], [b]) => Number(a) - Number(b))
-    ])}`;
-    if(this.loggingOutHandled.has(eventKey)) return;
-    this.loggingOutHandled.add(eventKey);
-    this.pendingLoggingOut.push(payload);
-    if(this.loggingOutPromise) return;
-
     const initialAccount = getCurrentAccount();
     forgetLoadedChatPageSnapshot();
-    // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
-    this.loggingOutPromise = Promise.all([
-      toggleStorages(false, true),
-      Promise.race([
-        // TODO: Check here
-        telegramMeWebManager.setAuthorized(false),
-        pause(3000)
-      ]),
-      webPushApiManager.unsubscribe(),
-      this.invokeVoid('terminate', undefined), // * terminate mtproto worker
-      this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
-    ]).catch(noop).then(() => {
-      let destinationAccount: ActiveAccountNumber | undefined = initialAccount;
-      let shouldClearLocation = false;
-      for(const event of this.pendingLoggingOut.splice(0)) {
-        if(event.accountNumber === undefined) {
-          destinationAccount = undefined;
-          shouldClearLocation = true;
-        } else if(destinationAccount !== undefined && event.moves?.[destinationAccount]) {
-          destinationAccount = event.moves[destinationAccount];
-        } else if(destinationAccount === event.accountNumber) {
-          destinationAccount = event.migrateTo;
-          shouldClearLocation = !event.migrateTo;
-        }
+    // Load account-transition handling only when a transition occurs, after chat-list startup.
+    void import('./apiManagerProxyAccountEvents').then(({handleLoggingOut}) => handleLoggingOut(
+      this.loggingOutStateKey,
+      payload,
+      initialAccount,
+      {
+        terminate: () => this.invokeVoid('terminate', undefined),
+        unregister: () => this.serviceWorkerRegistration?.unregister(),
+        closeWorker: () => this.closeMTProtoWorker()
       }
-
-      this.reloadAfterLoggedOut(initialAccount, destinationAccount, shouldClearLocation);
-    }).finally(() => {
-      this.loggingOutPromise = undefined;
-    });
+    )).catch(() => this.reloadSignedOut());
   }
 
   private onLoggedOut(
@@ -797,44 +765,18 @@ class ApiManagerProxy extends MTProtoMessagePort {
     moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>
   ) {
     const currentAccount = getCurrentAccount();
-    let destinationAccount: ActiveAccountNumber | undefined = currentAccount;
-    let shouldClearLocation = false;
-    if(!accountNumber) {
-      destinationAccount = undefined;
-      shouldClearLocation = true;
-    } else if(moves?.[currentAccount]) {
-      // * the account of this tab moved down to the slot the sign-out's shift gave it, which need not be the one before
-      destinationAccount = moves[currentAccount];
-    } else if(currentAccount === accountNumber) {
-      destinationAccount = migrateTo;
-      shouldClearLocation = !migrateTo;
-    }
-
-    this.reloadAfterLoggedOut(currentAccount, destinationAccount, shouldClearLocation);
+    void import('./apiManagerProxyAccountEvents').then(({reloadLoggedOut}) => reloadLoggedOut(
+      currentAccount,
+      accountNumber,
+      migrateTo,
+      moves,
+      () => this.closeMTProtoWorker()
+    )).catch(() => this.reloadSignedOut());
   }
 
-  private reloadAfterLoggedOut(
-    currentAccount: ActiveAccountNumber,
-    destinationAccount: ActiveAccountNumber | undefined,
-    shouldClearLocation: boolean
-  ) {
-    let url = new URL(location.href);
-    if(shouldClearLocation) {
-      // A link opened while signed out must survive this reload; an invite secret never does.
-      url.hash = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
-      url.search = '';
-    } else if(destinationAccount !== undefined && destinationAccount !== currentAccount) {
-      url = createAppURLForAccount(destinationAccount, undefined, true);
-    }
-
-    if(Modes.test) {
-      url.searchParams.set('test', '1');
-    }
-
-    // Make sure managers don't have any obsolete data
-    this.closeMTProtoWorker(); // might be useless because of the above `this.invokeVoid('terminate', undefined)` ⬆️
-
-    appNavigationController.reload(url);
+  private reloadSignedOut() {
+    this.closeMTProtoWorker();
+    appNavigationController.reload(new URL('/', location.href));
   }
 
   public onLanguageChange = (language: string) => {
@@ -1537,51 +1479,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
    * The UI of the previous account must be gone by now.
    */
   public async switchAccount(accountNumber: ActiveAccountNumber) {
-    // * who the account is goes in with it: its events are let in from here on, and what they bring is checked
-    // * against it (an incoming call is the account's only when it is addressed to it)
-    const accountData = await AccountController.get(accountNumber, true);
-    // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
-    if(!AccountController.isSignedIn(accountData)) {
-      throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});
-    }
-
-    const workerUserId = await this.invoke('getAccountUserId', {accountNumber});
-    if(!(await AccountController.holds(accountNumber, accountData.userId))) {
-      throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});
-    }
-
-    // * Web A can replace a production slot while its worker still holds the previous user's managers and mirrors.
-    if(String(workerUserId) !== String(accountData.userId)) {
-      this.invokeVoid('terminate', undefined);
-      this.closeMTProtoWorker();
-      appNavigationController.reload(createAppURLForAccount(accountNumber));
-      return;
-    }
-
-    setCurrentAccount(accountNumber);
-    void this.dispatchUserAuth(true, accountData);
-    // * the session of the account switched to, which begins here
-    // oxlint-disable-next-line tweb/managers-before-await -- the new account's session, begun just above
-    const managers = bindManagersToSession(rootScope.managers);
-    this.updateTabState('accountNumber', accountNumber);
-    // * the service worker streams media for the account of the tab, and the tab's url would not tell it
-    this.serviceMessagePort?.invokeVoid('tabAccount', accountNumber);
-    this.resetAccountMirrors();
-
-    const [state] = await Promise.all([
-      managers.appStateManager.getState(),
-      this.invoke('mirrorAll', {accountNumber})
-    ]);
-
-    this.mirrors.state = state;
-    replaceAppStateSilent(state);
-
-    // * an account this tab has not shown yet can lack even itself, and the screens read it at once
-    if(!this.mirrors.peers[rootScope.myId]) {
-      await managers.appUsersManager.getApiUsers([{_: 'inputUserSelf'}]).catch(noop);
-    }
-
-    rootScope.premium = await managers.rootScope.getPremium();
+    const {switchAccount} = await import('./apiManagerProxyAccountEvents');
+    return switchAccount(this as unknown as AccountSwitchHost, accountNumber);
   }
 
   private resetAccountMirrors() {
