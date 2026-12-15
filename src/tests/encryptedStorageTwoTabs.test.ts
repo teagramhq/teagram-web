@@ -10,8 +10,19 @@ import {getServerStoragePrefix} from '@config/serverContext';
 const shared = vi.hoisted(() => {
   const idb = new Map<string, Uint8Array>();
   const locks = new Map<string, Promise<unknown>>();
+  const logs: {level: string, prefix: string, args: unknown[]}[] = [];
+  const writeLog = (level: string, prefix: string, args: unknown[]) => {
+    logs.push({level, prefix, args});
+  };
+  const createLogger = (prefix: string) => Object.assign(
+    (...args: unknown[]) => writeLog('log', prefix, args),
+    {
+      warn: (...args: unknown[]) => writeLog('warn', prefix, args),
+      error: (...args: unknown[]) => writeLog('error', prefix, args)
+    }
+  );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
-  return {idb, locks, tick, saveCalls: 0};
+  return {idb, locks, logs, createLogger, tick, saveCalls: 0};
 });
 
 vi.mock('@lib/files/idb', () => ({
@@ -45,6 +56,7 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   }
 }));
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({invokeVoid: () => {}})}}));
+vi.mock('@lib/logger', () => ({logger: shared.createLogger}));
 
 const KEY_OLD = {id: 0x2b} as any as CryptoKey;
 const KEY_NEW = {id: 0x5d} as any as CryptoKey;
@@ -101,6 +113,7 @@ const seeded = () => ({
 beforeEach(() => {
   shared.idb.clear();
   shared.locks.clear();
+  shared.logs.length = 0;
   shared.saveCalls = 0;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
@@ -139,6 +152,23 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     expect(readRecord(KEY_OLD)).toEqual({
       account1: {dc2_server_salt: 'a1-old'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a guest credential and an account slot written by different tabs are both kept', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await Promise.all([
+      tabA.save('guestCredentials', {token: 'guest-token'}),
+      tabB.save('account3', {dc4_auth_key: 'b3'})
+    ]);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      guestCredentials: {token: 'guest-token'},
       account3: {dc4_auth_key: 'b3'}
     });
   });
@@ -205,6 +235,26 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.flush();
 
     expect(readRecord(KEY_NEW)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('a save under the previous key survives re-encryption after the active key changes', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    tabB.keyStore.save(KEY_NEW);
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    const merged = {
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    };
+    expect(readRecord(KEY_OLD)).toEqual(merged);
+
+    await tabB.reEncrypt(KEY_NEW);
+    expect(readRecord(KEY_NEW)).toEqual(merged);
   });
 
   test('a record another tab cleared is not brought back from this tab\'s cache, and the save says so', async() => {
@@ -303,13 +353,45 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
-    await Promise.all([
-      requestLock(`${getServerStoragePrefix()}account-write:1`, async() => {
-        await tabA.save('account1', {dc2_server_salt: 'a1'});
-        await tabA.flush();
-      }),
-      tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush())
-    ]);
+    const prefix = getServerStoragePrefix();
+    const storeLockName = `${prefix}encrypted-store:${db.name}:${ENCRYPTED_STORE}`;
+    let storeLockReached: () => void;
+    const reached = new Promise<void>((resolve) => storeLockReached = resolve);
+    let releaseStoreLock: () => void;
+    const released = new Promise<void>((resolve) => releaseStoreLock = resolve);
+    let storeLockRequests = 0;
+    let secondStoreLockRequest: () => void;
+    const secondRequestReached = new Promise<void>((resolve) => secondStoreLockRequest = resolve);
+    Object.defineProperty(navigator, 'locks', {
+      value: {
+        request: (name: string, callback: () => Promise<unknown>) => {
+          if(name === storeLockName && ++storeLockRequests === 2) secondStoreLockRequest();
+          return requestLock(name, async() => {
+            if(name === storeLockName && storeLockRequests === 1) {
+              storeLockReached();
+              await released;
+            }
+            return callback();
+          });
+        }
+      },
+      configurable: true
+    });
+
+    const savingB = requestLock(`${prefix}account-write:3`, () => tabB.save('account3', {dc4_auth_key: 'b3'}));
+    await reached;
+    let tabASaved = false;
+    const savingA = requestLock(`${prefix}account-write:1`, async() => {
+      await tabA.save('account1', {dc2_server_salt: 'a1'});
+      tabASaved = true;
+    });
+    await secondRequestReached;
+    await shared.tick();
+    expect(tabASaved).toBe(false);
+
+    releaseStoreLock();
+    await Promise.all([savingA, savingB]);
+    expect(tabASaved).toBe(true);
 
     expect(readRecord(KEY_OLD)).toEqual({
       ...seeded(),
@@ -374,5 +456,56 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tab.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toMatchObject({account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('a delete rejects when the stored record cannot be read', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+
+    await expect(tab.delete('account3')).rejects.toThrow();
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('a missing navigator lock warns only once for this store', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    delete (navigator as any).locks;
+
+    await tab.save('account1', {dc2_server_salt: 'a1'});
+    await tab.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(shared.logs.filter(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('navigator.locks is unavailable'))).toHaveLength(1);
+  });
+
+  test('each failed key candidate is logged with its store and key role', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    tab.keyStore.save(KEY_NEW);
+    shared.idb.set('data', encryptWith(seeded(), {id: 0x79} as any));
+
+    await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
+
+    const failures = shared.logs.filter(({level, args}) => level === 'error' &&
+      String(args[0]).includes('could not decrypt encrypted store'));
+    expect(failures).toHaveLength(2);
+    expect(failures.map(({args}) => String(args[0]))).toEqual([
+      expect.stringContaining('active key'),
+      expect.stringContaining('previous record key')
+    ]);
+    expect(failures.every(({args}) => String(args[0]).includes('localStorage__encrypted'))).toBe(true);
+  });
+
+  test('refreshing after another tab cleared the record logs the clear', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    await tabA.clear();
+
+    await tabB.get(['account1'], false);
+
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('encrypted store was cleared by another tab'))).toBe(true);
   });
 });

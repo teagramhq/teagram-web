@@ -57,6 +57,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * re-encrypts, so the record can be under the previous one for a moment
    */
   private recordKey: CryptoKey;
+  private warnedMissingStoreLock = false;
 
   private log: Logger;
 
@@ -131,6 +132,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private withStoreLock<Result>(callback: () => Promise<Result>): Promise<Result> {
     if(typeof navigator !== 'undefined' && navigator.locks) {
       return navigator.locks.request(this.storeLockName, callback);
+    }
+
+    if(!this.warnedMissingStoreLock) {
+      this.warnedMissingStoreLock = true;
+      this.log.warn(`navigator.locks is unavailable for encrypted store ${this.encryptedStoreName}; cross-tab writes are not serialized`);
     }
 
     return callback();
@@ -401,13 +407,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       [activeKey];
 
     let firstError: unknown;
-    for(const key of candidates) {
+    for(const [index, key] of candidates.entries()) {
       try {
         // * each attempt transfers its input buffer, so a failed key must not detach the retry's ciphertext
         const stored = await EncryptedStorageLayer.decrypt(storageData.slice(), key);
         this.recordKey = key;
         return stored;
       } catch(error) {
+        const keyRole = index === 0 ? 'active key' : 'previous record key';
+        this.log.error(`could not decrypt encrypted store ${this.encryptedStoreName} with ${keyRole}`, error);
         firstError ??= error;
       }
     }
@@ -437,7 +445,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       await this.settlePendingSaves(async(): Promise<void> => undefined);
       const stored = await this.readRecord();
       if(stored !== null) this.recordCleared = false;
-      else if(this.recordSeen) this.recordCleared = true;
+      else if(this.recordSeen) {
+        this.log.warn(`encrypted store was cleared by another tab: ${this.encryptedStoreName}`);
+        this.recordCleared = true;
+      }
       this.recordSeen = stored !== null;
       this.data = stored ?? {};
     });
@@ -518,7 +529,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     });
 
+    const persisted = new Promise<void>((resolve, reject) => {
+      this.pendingSaves.push({resolve, reject});
+    });
     this.saveToIDBThrottled();
+    await persisted;
   }
 
   public async clear(): Promise<void> {
