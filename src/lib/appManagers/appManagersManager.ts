@@ -224,7 +224,16 @@ export class AppManagersManager {
   }
 
   public getManagersByAccount() {
-    return this.managersByAccount ??= this.createManagers();
+    const managersByAccount = this.managersByAccount ??= this.createManagers();
+    if(managersByAccount instanceof Promise) {
+      void managersByAccount.catch(() => {
+        if(this.managersByAccount === managersByAccount) {
+          this.managersByAccount = undefined;
+        }
+      });
+    }
+
+    return managersByAccount;
   }
 
   // * For diagnostics only (see memoryStats): reading a report must never be what CREATES the

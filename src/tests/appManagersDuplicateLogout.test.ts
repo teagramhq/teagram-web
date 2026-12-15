@@ -36,6 +36,19 @@ beforeEach(() => {
 });
 
 describe('a duplicate account signed in again', () => {
+  it('clears a rejected manager creation promise so a later request retries', async() => {
+    const error = new Error('manager initialization failed');
+    const managers = {1: {apiManager: {}}};
+    const createManagers = vi.fn().mockRejectedValueOnce(error).mockResolvedValueOnce(managers);
+    const manager = Object.create(AppManagersManager.prototype) as any;
+    manager.createManagers = createManagers;
+
+    await expect(manager.getManagersByAccount()).rejects.toBe(error);
+    expect(manager.managersByAccount).toBeUndefined();
+    await expect(manager.getManagersByAccount()).resolves.toBe(managers);
+    expect(createManagers).toHaveBeenCalledTimes(2);
+  });
+
   it('passes the original duplicate slot so the locked shift determines the migration target', async() => {
     // * slot 2 is the duplicate, slot 3 is Web A's, and the original duplicate is in slot 4
     writeSlot('account2', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});

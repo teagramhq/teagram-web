@@ -43,6 +43,7 @@ export function handleLoggingOut(
   payload: LoggingOutPayload,
   initialAccount: ActiveAccountNumber,
   actions: {
+    log: {error: (message: string, error: unknown) => void},
     setAuthorized: () => Promise<unknown> | void,
     terminate: () => unknown,
     unregister: () => Promise<unknown> | undefined,
@@ -65,27 +66,34 @@ export function handleLoggingOut(
   state.pending.push(payload);
   if(state.promise) return;
 
+  let keepHash = false;
+  const runCleanup = (action: () => unknown) => Promise.resolve().then(action).catch((error) => {
+    actions.log.error('sign-out cleanup failed', error);
+  });
   state.promise = Promise.all([
-    toggleStorages(false, true),
-    Promise.race([actions.setAuthorized(), pause(3000)]),
-    webPushApiManager.unsubscribe(),
-    actions.terminate(),
-    actions.unregister()
-  ]).catch(noop).then(() => {
+    runCleanup(() => toggleStorages(false, true)),
+    Promise.race([runCleanup(() => actions.setAuthorized()), pause(3000)]),
+    runCleanup(() => webPushApiManager.unsubscribe()),
+    runCleanup(() => actions.terminate()),
+    runCleanup(() => actions.unregister())
+  ]).then(() => {
     let destination: ActiveAccountNumber | undefined = initialAccount;
     let shouldClear = false;
     for(const event of state!.pending.splice(0)) {
       if(event.accountNumber === undefined) {
         destination = undefined;
         shouldClear = true;
+        keepHash = false;
       } else if(destination !== undefined && event.moves?.[destination]) {
         destination = event.moves[destination];
+        keepHash = true;
       } else if(destination === event.accountNumber) {
         destination = event.migrateTo;
         shouldClear = !event.migrateTo;
+        keepHash = false;
       }
     }
-    reloadAfterLoggedOut(initialAccount, destination, shouldClear, actions.closeWorker);
+    reloadAfterLoggedOut(initialAccount, destination, shouldClear, keepHash, actions.closeWorker);
   }).finally(() => {
     state!.promise = undefined;
   });
@@ -100,22 +108,25 @@ export function reloadLoggedOut(
 ) {
   let destination: ActiveAccountNumber | undefined = currentAccount;
   let shouldClear = false;
+  let keepHash = false;
   if(!accountNumber) {
     destination = undefined;
     shouldClear = true;
   } else if(moves?.[currentAccount]) {
     destination = moves[currentAccount];
+    keepHash = true;
   } else if(currentAccount === accountNumber) {
     destination = migrateTo;
     shouldClear = !migrateTo;
   }
-  reloadAfterLoggedOut(currentAccount, destination, shouldClear, closeWorker);
+  reloadAfterLoggedOut(currentAccount, destination, shouldClear, keepHash, closeWorker);
 }
 
 function reloadAfterLoggedOut(
   currentAccount: ActiveAccountNumber,
   destination: ActiveAccountNumber | undefined,
   shouldClear: boolean,
+  keepHash: boolean,
   closeWorker: () => void
 ) {
   let url = new URL(location.href);
@@ -123,7 +134,7 @@ function reloadAfterLoggedOut(
     url.hash = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
     url.search = '';
   } else if(destination !== undefined && destination !== currentAccount) {
-    url = createAppURLForAccount(destination, undefined, true);
+    url = createAppURLForAccount(destination, undefined, keepHash);
   }
   if(Modes.test) url.searchParams.set('test', '1');
   closeWorker();

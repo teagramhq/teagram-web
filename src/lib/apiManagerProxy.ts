@@ -753,6 +753,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       payload,
       initialAccount,
       {
+        log: this.log,
         setAuthorized: () => telegramMeWebManager.setAuthorized(false),
         terminate: () => this.invokeVoid('terminate', undefined),
         unregister: () => this.serviceWorkerRegistration?.unregister(),

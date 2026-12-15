@@ -73,6 +73,7 @@ describe('account reauthorization', () => {
     await manager.setUserAuth({id: 42, dcID: 2, date: 1} as any, true);
 
     expect(accountData.userId).toBe(42);
+    expect(accountData.newAccountUserId).toBe(42);
     expect(dispatchEvent).toHaveBeenCalledWith('user_auth', expect.objectContaining({id: 42}));
   });
 

@@ -6,9 +6,8 @@ type StartupLog = {
 export function recoverFromManagerStartupFailure(error: unknown, log: StartupLog, restart: () => void) {
   if((error as {type?: string} | null)?.type === 'GUEST_ACCOUNT_SLOT_CHANGED') {
     log.warn('account changed during worker startup; reloading tabs', error);
+    restart();
   } else {
     log.error('failed to initialize account managers', error);
   }
-
-  restart();
 }

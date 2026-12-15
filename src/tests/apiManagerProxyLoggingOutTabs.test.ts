@@ -26,6 +26,7 @@ vi.stubGlobal('fetch', () => new Promise(() => {}));
 
 afterEach(() => {
   vi.restoreAllMocks();
+  window.history.replaceState(window.history.state, '', '/');
 });
 
 async function resetLogoutState() {
@@ -37,16 +38,60 @@ async function resetLogoutState() {
 }
 
 test('a private tab whose account moved reloads into its new slot when another tab signs out', async() => {
+  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.location.hash = '#open-chat';
+  expect(location.hash).toBe('#open-chat');
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+
+  handleLoggingOut({}, {accountNumber: 2, moves: {4: 2}}, 4, {
+    log: {error: vi.fn()},
+    setAuthorized: async() => {},
+    terminate: () => undefined,
+    unregister: async() => undefined,
+    closeWorker: vi.fn()
+  });
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect((reload.mock.calls[0][0] as URL).hash).toBe('#open-chat');
+});
+
+test('a migrate-to sign-out clears a private username invite hash', async() => {
+  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.location.hash = invite;
+  expect(location.hash).toBe(invite);
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+
+  handleLoggingOut({}, {accountNumber: 2, migrateTo: 1}, 2, {
+    log: {error: vi.fn()},
+    setAuthorized: async() => {},
+    terminate: () => undefined,
+    unregister: async() => undefined,
+    closeWorker: vi.fn()
+  });
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+  expect((reload.mock.calls[0][0] as URL).hash).toBe('');
+});
+
+test('logs a failed sign-out cleanup action', async() => {
   mocks.currentAccount = 4;
   const proxy = await resetLogoutState();
   const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
   vi.spyOn(proxy, 'invokeVoid').mockResolvedValue(undefined);
+  const log = {error: vi.fn()};
+  (proxy as any).log = log;
+  const error = new Error('storage cleanup failed');
+  vi.mocked(toggleStorages).mockRejectedValue(error);
 
-  // * the other tab's sign-out, as the main broadcast channel delivers it here
   proxy.onLoggingOut({accountNumber: 2, moves: {4: 2}});
 
+  await vi.waitFor(() => expect(log.error).toHaveBeenCalledWith('sign-out cleanup failed', error));
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
 });
 
 test('the same sign-out arriving from the worker and from the channel reloads the tab once', async() => {
