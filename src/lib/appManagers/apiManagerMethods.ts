@@ -70,7 +70,7 @@ export default abstract class ApiManagerMethods extends AppManager {
     return promise;
   }
 
-  abstract setUserAuth(userAuth: UserAuth | UserId, isNewAccount?: boolean, expectedSlotUserId?: PeerId): Promise<void>;
+  abstract setUserAuth(userAuth: UserAuth | UserId, isNewAccount?: boolean, expectedSlotUserId?: PeerId, dispatchBeforeWrite?: boolean): Promise<void>;
 
   public async setUser(user: User, isNewAccount = false) {
     this.appUsersManager.saveApiUser(user);

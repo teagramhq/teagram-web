@@ -186,7 +186,7 @@ export default function createManagers(
   }
 
   if(userId) {
-    managers.apiManager.setUserAuth(userId, false, userId.toPeerId(false)).catch((error) => {
+    managers.apiManager.setUserAuth(userId, false, userId.toPeerId(false), true).catch((error) => {
       if(error?.type === 'GUEST_ACCOUNT_SLOT_CHANGED') {
         managers.apiManager.log.warn('account changed before worker authorization was initialized', error);
       } else {

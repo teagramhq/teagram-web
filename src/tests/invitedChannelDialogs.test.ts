@@ -1,4 +1,7 @@
 import {createTestClient} from './api/harness';
+import {ApiManager} from '@appManagers/apiManager';
+import AppAccountManager from '@appManagers/appAccountManager';
+import AppThemesManager from '@appManagers/appThemesManager';
 import type {Message} from '@layer';
 import {FOLDER_ID_ARCHIVE} from '@appManagers/constants';
 import {GLOBAL_FOLDER_ID} from '@lib/storages/dialogs';
@@ -7,6 +10,9 @@ describe('invited channel dialogs', () => {
   let client: Awaited<ReturnType<typeof createTestClient>>;
 
   beforeAll(async() => {
+    vi.spyOn(ApiManager.prototype, 'setUserAuth').mockResolvedValue();
+    vi.spyOn(AppAccountManager.prototype, 'getAuthorizations').mockResolvedValue({authorizations: []} as any);
+    vi.spyOn(AppThemesManager.prototype, 'getThemes').mockResolvedValue([]);
     client = await createTestClient({
       seed: {userId: 990000, dcId: 2, authKeys: {}},
       testDc: true

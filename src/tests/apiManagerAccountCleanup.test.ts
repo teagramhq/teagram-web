@@ -228,6 +228,28 @@ describe('API manager account cleanup', () => {
     expect(manager.rootScope.dispatchEvent).not.toHaveBeenCalledWith('logging_out', expect.anything());
   });
 
+  it('starts session restore before its guarded account write', async() => {
+    writeSlot('account1', {userId: '42', dcId: 2});
+    const manager = createManager(1, 42) as any;
+    let finishBaseDcId!: (dcId: number) => void;
+    manager.getBaseDcId = vi.fn(() => new Promise((resolve) => {
+      finishBaseDcId = resolve;
+    }));
+
+    const restoring = manager.setUserAuth(42, false, 42, true);
+    await vi.waitFor(() => expect(finishBaseDcId).toBeDefined());
+    const dispatchedBeforeWrite = manager.rootScope.dispatchEvent.mock.calls.some(([event]: [string]) => event === 'user_auth');
+
+    writeSlot('account1', {userId: '9', dcId: 2, dc2_auth_key: 'cd'.repeat(256)});
+    finishBaseDcId(2);
+
+    await expect(restoring).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    expect(dispatchedBeforeWrite).toBe(true);
+    expect((await AccountController.get(1, true)).userId).toBe(9);
+    expect((await AccountController.get(1, true)).dc2_auth_key).toBe('cd'.repeat(256));
+    expect(manager.appAccountManager.saveSessionUser).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a replacement production account', {userId: '9', dcId: 2, dc2_auth_key: 'cd'.repeat(256)}],
     ['a replacement foreign account', {userId: '9', isTest: true, dcId: 2, dc2_auth_key: 'cd'.repeat(256)}]

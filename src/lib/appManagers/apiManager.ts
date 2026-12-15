@@ -440,13 +440,14 @@ export class ApiManager extends ApiManagerMethods {
     return this.baseDcId as TrueDcId;
   }
 
-  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false, expectedSlotUserId?: PeerId) {
+  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false, expectedSlotUserId?: PeerId, dispatchBeforeWrite = false) {
     if(typeof(userAuth) === 'string' || typeof(userAuth) === 'number') {
       userAuth = {dcID: 0, date: tsNow(true), id: userAuth.toPeerId(false)};
     }
 
     // * The auth response may wait on the DC lookup while another tab takes this slot.
     expectedSlotUserId ??= this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
+    if(dispatchBeforeWrite) this.rootScope.dispatchEvent('user_auth', userAuth);
 
     if(!userAuth.dcID) {
       const baseDcId = await this.getBaseDcId();
@@ -475,7 +476,7 @@ export class ApiManager extends ApiManagerMethods {
       throw createSlotChangedError();
     }
 
-    this.rootScope.dispatchEvent('user_auth', userAuth);
+    if(!dispatchBeforeWrite) this.rootScope.dispatchEvent('user_auth', userAuth);
     this.appAccountManager.saveSessionUser();
   }
 
