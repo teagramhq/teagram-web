@@ -529,7 +529,7 @@ export class ApiManager extends ApiManagerMethods {
         }
       })());
 
-      setTimeout(clear, 1e3);
+      setTimeout(() => clear().catch((error) => this.log.error('failed to clear account locally', error)), 1e3);
       return await Promise.all(logoutPromises).catch((error) => {
         error.handled = true;
       }).finally(clear);
@@ -601,6 +601,7 @@ export class ApiManager extends ApiManagerMethods {
       beforeClose
     });
     this.baseDcId = undefined;
+    // * getSlotMoves maps every slot that moved, so this fallback keeps the account in its unchanged slot.
     const migrateTo = migrateAccountFrom === undefined ? undefined : moves[migrateAccountFrom] ?? migrateAccountFrom;
     const payload = {accountNumber, migrateTo, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);

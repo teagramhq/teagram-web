@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({proxySwitch: vi.fn(async() => {})}));
+const mocks = vi.hoisted(() => ({proxySwitch: vi.fn(async() => {}), logWarn: vi.fn()}));
 
 vi.mock('@config/debug', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/debug')>(),
@@ -12,6 +12,17 @@ vi.mock('@config/modes', async(importOriginal) => {
 });
 vi.mock('@lib/accounts/changeAccount', () => ({changeAccount: vi.fn()}));
 vi.mock('@lib/accounts/createAppURLForAccount', () => ({createAppURLForAccount: vi.fn()}));
+vi.mock('@lib/logger', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/logger')>();
+  return {
+    ...actual,
+    logger: (...args: Parameters<typeof actual.logger>) => {
+      const log = actual.logger(...args);
+      log.warn = mocks.logWarn;
+      return log;
+    }
+  };
+});
 vi.mock('@lib/accounts/getCurrentAccount', () => ({
   getCurrentAccount: () => 1,
   getAccountSwitchingTo: (): undefined => undefined,
@@ -69,4 +80,5 @@ it('does not switch into a cached production slot after Web A takes it without a
   await expect(switchAccount(2)).resolves.toBeUndefined();
 
   expect(mocks.proxySwitch).not.toHaveBeenCalled();
+  expect(mocks.logWarn).toHaveBeenCalledWith('account switch target was replaced by a foreign account', 2);
 });

@@ -20,8 +20,10 @@ import SuperMessagePort from '@lib/superMessagePort';
 import objectUrlRegistry from '@lib/mainWorker/objectUrlRegistry';
 import {makeObjectUrlOwner, parseObjectUrlOwner} from '@helpers/objectUrlUtils';
 import {releaseSharedObjectURLsWhere} from '@lib/mainWorker/sharedObjectUrlCache';
+import {logger} from '@lib/logger';
 
 type Managers = Awaited<ReturnType<typeof createManagers>>;
+const log = logger('AppManagersManager');
 
 // for testing cases without video streaming
 let CAN_USE_SERVICE_WORKER = !Modes.noServiceWorker;
@@ -168,7 +170,8 @@ export class AppManagersManager {
         const [otherAccountNumber] = existing;
         const managersByAccount = await this.getManagersByAccount();
         // * the account it duplicates is where the sign-out's shift leaves it, which Web A's slots can make other than one down
-        managersByAccount[accountNumber].apiManager.logOut(otherAccountNumber);
+        managersByAccount[accountNumber].apiManager.logOut(otherAccountNumber)
+        .catch((error) => log.error('Could not sign out the duplicate account', error));
       }
     });
 

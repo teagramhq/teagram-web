@@ -34,6 +34,7 @@ vi.mock('@lib/guestCredentialBroadcast', () => ({
 import '@helpers/peerIdPolyfill';
 import {ApiManager} from '@appManagers/apiManager';
 import AccountController from '@lib/accounts/accountController';
+import type {ActiveAccountNumber} from '@lib/accounts/types';
 import {createGuestAccountLifecycle, type GuestServerIdentity} from '@lib/guestAccountLifecycle';
 import {saveGuestCredentials} from '@lib/guestCredentialStorage';
 import sessionStorage from '@lib/sessionStorage';
@@ -48,7 +49,7 @@ function writeSlot(key: string, value: unknown) {
   window.dispatchEvent(new StorageEvent('storage', {key: null}));
 }
 
-function createManager(accountNumber: 1 | 2) {
+function createManager(accountNumber: ActiveAccountNumber) {
   const manager = Object.create(ApiManager.prototype) as any;
   Object.assign(manager, {
     accountNumber,
@@ -123,13 +124,79 @@ describe('API manager account cleanup', () => {
 
     // * Web A vacates slot 3 after the predicted destination was read, before the locked shift
     localStorage.removeItem('account3');
-    const manager = createManager(2) as any;
-    await manager.clearAccountLocally(2, 2, {userId: 9}, 4);
+    const manager = createManager(2);
+    await manager.logOut(4);
 
-    const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]: [string]) => event === 'logging_out');
+    const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
     expect(loggingOut?.[1]).toEqual({accountNumber: 2, migrateTo: 3, moves: {3: 2, 4: 3}});
     expect((await AccountController.get(3, true)).userId).toBe(9);
     expect((await AccountController.get(4, true)).userId).toBeUndefined();
     expect(mocks.shiftStorages).toHaveBeenCalledWith([2, 3, 4]);
+  });
+
+  it('keeps a duplicate in its original earlier slot when that slot is outside the shift', async() => {
+    writeSlot('account1', {userId: '9', dcId: 2});
+    writeSlot('account3', {userId: '9', dcId: 2});
+
+    const manager = createManager(3);
+    await manager.logOut(1);
+
+    const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
+    expect(loggingOut?.[1]).toEqual({accountNumber: 3, migrateTo: 1, moves: {4: 3}});
+    expect((await AccountController.get(1, true)).userId).toBe(9);
+    expect((await AccountController.get(3, true)).userId).toBeUndefined();
+    expect(mocks.shiftStorages).toHaveBeenCalledWith([3, 4]);
+  });
+
+  it('clears stale guest credentials and shifts the next signed-in account into an empty slot', async() => {
+    writeSlot('account2', {userId: '9', dcId: 2});
+    expect((await AccountController.get(1, true)).userId).toBeUndefined();
+    expect((await AccountController.get(2, true)).userId).toBe(9);
+    await saveGuestCredentials([{
+      version: 1,
+      serverId: identity.serverId,
+      keyFingerprint: identity.keyFingerprint,
+      username: `guest_${'a'.repeat(16)}`,
+      password: 'P'.repeat(43),
+      status: 'committed',
+      accountUserId: 42,
+      accountNumber: 1
+    }]);
+
+    const manager = createManager(1);
+    await manager.clearInvalidatedGuestAccount(1, 42, undefined);
+
+    expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
+    expect((await AccountController.get(1, true)).userId).toBe(9);
+    expect((await AccountController.get(2, true)).userId).toBeUndefined();
+    expect(mocks.shiftStorages).toHaveBeenCalledWith([1, 2, 3, 4]);
+  });
+
+  it('logs a local cleanup failure when the timeout clears before auth logout finishes', async() => {
+    writeSlot('account1', {userId: '42', dcId: 2, dc2_auth_key: 'ab'.repeat(256)});
+    const manager = createManager(1);
+    const cleanupError = new Error('account slot changed');
+    vi.spyOn(AccountController, 'whenUpdated').mockRejectedValue(cleanupError);
+
+    let finishAuthLogout!: () => void;
+    manager.invokeApi = vi.fn(() => new Promise<void>((resolve) => { finishAuthLogout = resolve; })) as any;
+
+    const originalSetTimeout = globalThis.setTimeout;
+    let clearOnTimeout: (() => void) | undefined;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: TimerHandler, delay?: number, ...args: any[]) => {
+      if(delay === 1e3 && typeof callback === 'function') {
+        clearOnTimeout = () => { void callback(...args); };
+        return 0 as any;
+      }
+      return originalSetTimeout(callback as any, delay, ...args);
+    }) as typeof globalThis.setTimeout);
+
+    const loggingOut = manager.logOut();
+    await vi.waitFor(() => expect(clearOnTimeout).toBeDefined());
+    clearOnTimeout!();
+    await vi.waitFor(() => expect(manager.log.error).toHaveBeenCalledWith('failed to clear account locally', cleanupError));
+
+    finishAuthLogout();
+    await expect(loggingOut).rejects.toBe(cleanupError);
   });
 });

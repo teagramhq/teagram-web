@@ -1,8 +1,21 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+const mocks = vi.hoisted(() => ({logError: vi.fn()}));
+
 // * The real AccountController and rootScope run here: the accounts are written to localStorage the way Web A keeps
 // * them, and the duplicate's logout goes to the manager the listener picks for the account that signed in again.
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({addEventListener: vi.fn(), invokeVoid: vi.fn()})}}));
+vi.mock('@lib/logger', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/logger')>();
+  return {
+    ...actual,
+    logger: (...args: Parameters<typeof actual.logger>) => {
+      const log = actual.logger(...args);
+      log.error = mocks.logError;
+      return log;
+    }
+  };
+});
 
 import '@helpers/peerIdPolyfill';
 import AccountController from '@lib/accounts/accountController';
@@ -38,6 +51,22 @@ describe('a duplicate account signed in again', () => {
     rootScope.dispatchEvent('account_logged_in', {accountNumber: 2, userId: 9, isNewAccount: false} as any);
 
     await vi.waitFor(() => expect(logOut).toHaveBeenCalledOnce());
+    expect(logOut).toHaveBeenCalledWith(4);
+  });
+
+  it('logs a failed sign-out of the duplicate account', async() => {
+    writeSlot('account2', {userId: '9', dcId: 2});
+    writeSlot('account4', {userId: '9', dcId: 2});
+
+    const error = new Error('duplicate sign-out failed');
+    const logOut = vi.fn().mockRejectedValue(error);
+    const manager = Object.create(AppManagersManager.prototype);
+    manager.getManagersByAccount = async() => ({2: {apiManager: {logOut}}});
+    manager.start();
+
+    rootScope.dispatchEvent('account_logged_in', {accountNumber: 2, userId: 9, isNewAccount: false} as any);
+
+    await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('Could not sign out the duplicate account', error));
     expect(logOut).toHaveBeenCalledWith(4);
   });
 });

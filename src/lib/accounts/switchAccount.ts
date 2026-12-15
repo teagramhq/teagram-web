@@ -28,6 +28,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {saveEncryptionKeyForHandoff} from '@lib/passcode/keyHandoff';
 import getPeerTitle from '@components/wrappers/getPeerTitle';
 import {i18n} from '@lib/langPack';
+import {logger} from '@lib/logger';
 import liteMode from '@helpers/liteMode';
 import pause from '@helpers/schedulers/pause';
 import {doubleRaf} from '@helpers/schedulers';
@@ -37,6 +38,7 @@ import type AppMediaViewerBase from '@components/mediaViewer/base';
 // * how long the switch waits at most for what closed screens save on their way out: a save that hangs
 // * must not keep the tab between accounts
 const CLOSED_SCREENS_SAVE_TIMEOUT = 3000;
+const log = logger('SwitchAccount');
 
 export type SwitchAccountOptions = {
   // * the app is out of sight behind the sign-in screens of the account switched to (see addAccount): its
@@ -99,6 +101,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   const accountData = await AccountController.get(to, true);
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
+    log.warn('account switch target was replaced by a foreign account', to);
     return;
   }
 

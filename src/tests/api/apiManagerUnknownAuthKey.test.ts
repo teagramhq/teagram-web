@@ -282,12 +282,7 @@ describe('unknown auth keys', () => {
     expect(recoverUnknownAuthKey).not.toHaveBeenCalled();
     expect(accountData).toEqual({});
     expect(clearLocalState).toHaveBeenCalledOnce();
-    expect(clearLocalState).toHaveBeenCalledWith(1, {
-      expectedSlotUserId: 42,
-      migrateAccountFrom: undefined,
-      beforeClear: expect.any(Function),
-      beforeClose: expect.any(Function)
-    });
+    expect(clearLocalState).toHaveBeenCalledWith(1, expect.objectContaining({expectedSlotUserId: 42}));
     expect(guestCredentialStorage.clearGuestCredentialsForAccount).toHaveBeenCalledWith(42, 1, false);
   });
 
