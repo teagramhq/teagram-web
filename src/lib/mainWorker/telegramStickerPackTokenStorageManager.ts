@@ -41,8 +41,8 @@ export class TelegramStickerPackTokenStorageManager {
 
   public async removeTelegramBotToken(accountNumber: ActiveAccountNumber) {
     const storage = this.getStorage(accountNumber);
-    await storage.delete('telegramBotToken');
     await storage.flush();
+    await storage.delete('telegramBotToken');
 
     if(await storage.get('telegramBotToken', false) !== undefined) {
       throw new Error('Could not remove the saved Telegram bot token.');
