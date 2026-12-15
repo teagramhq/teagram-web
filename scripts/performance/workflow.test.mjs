@@ -651,17 +651,17 @@ test('snapshot date formatting does not request the lazy date chunk', () => {
 test('chat-list metrics wait for the snapshot to be replaced by live rows', () => {
   const waitForChatList = performanceScale.match(/async function waitForChatList\(page: Page\)[^{]*\{([\s\S]*?)\n\}/)?.[1];
   assert.ok(waitForChatList, 'the performance scenario must wait for its chat list');
+  const waitForLiveChatList = performanceScale.match(/async function waitForLiveChatList\(page: Page\)[^{]*\{([\s\S]*?)\n\}/)?.[1];
+  assert.ok(waitForLiveChatList, 'the performance scenario must wait for live rows after the snapshot');
   assert.match(performanceScale, /observeFirstVisibleChatList\.toString\(\)/, 'first-visible timing must be observed from document startup');
   const firstPaintWait = waitForChatList.indexOf('await waitForFirstVisibleChatList(page)');
-  const snapshotWait = waitForChatList.indexOf('page.locator(\'.chat-page-snapshot\')');
-  const liveRowsWait = waitForChatList.indexOf('#page-chats #folders-container .chatlist-chat:visible');
-  const fallbackLiveRowsWait = waitForChatList.indexOf('#page-chats #chatlist-container .chatlist-chat:visible');
-  assert.ok(firstPaintWait >= 0 && firstPaintWait < snapshotWait, 'first paint must be recorded before waiting for replacement');
-  assert.ok(snapshotWait >= 0, 'snapshot rows must be absent before sampling');
-  assert.ok(liveRowsWait > snapshotWait, 'live rows must be visible after the snapshot is gone');
-  assert.ok(fallbackLiveRowsWait > snapshotWait, 'the chat list fallback must also be visible after the snapshot is gone');
-  assert.match(waitForChatList.slice(snapshotWait), /toHaveCount\(0/);
-  assert.match(waitForChatList.slice(liveRowsWait), /toBeVisible/);
+  const liveListWait = waitForChatList.indexOf('await waitForLiveChatList(page)');
+  assert.ok(firstPaintWait >= 0 && firstPaintWait < liveListWait, 'first paint must be recorded before waiting for replacement');
+  assert.ok(waitForLiveChatList.indexOf('#page-chats #folders-container .chatlist-chat:visible') >= 0, 'folder rows must be considered');
+  assert.ok(waitForLiveChatList.indexOf('#page-chats #chatlist-container .chatlist-chat:visible') >= 0, 'chat-list rows must be considered');
+  assert.match(waitForLiveChatList, /rows\.some\(\(row\) => !row\.closest\('\.chat-page-snapshot'\)\)/, 'a visible live row must exist outside the snapshot');
+  assert.match(waitForLiveChatList, /toBe\(true\)/);
+  assert.match(waitForLiveChatList, /page\.locator\('\.chat-page-snapshot'\)[\s\S]*?toHaveCount\(0/);
   assert.match(performanceScale, /ms: boundary\.firstVisibleChatListMs \?\? boundary\.ms/);
   assert.match(performanceScale, /liveBoundaryMs: boundary\.ms/);
   assert.match(performanceScale, /requestBreakdownByPath\?\.clear\(\)/, 'request diagnostics must be sampled and reset per measurement');
