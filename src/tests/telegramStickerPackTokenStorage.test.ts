@@ -164,7 +164,7 @@ describe('Telegram bot token storage', () => {
     expect(containsBytes(encryptedData as Uint8Array, new TextEncoder().encode(savedToken))).toBe(false);
     expect(localStorageValues()).not.toContain(savedToken);
     expect(await accountSession.get('telegramBotToken')).toBeUndefined();
-    expect(await encryptedSession.getAllEntries()).toHaveLength(1);
+    expect((await encryptedSession.getAllEntries()).map(([key]) => key).sort()).toEqual(['data', 'data_revision']);
     expect(await getSavedTelegramBotToken(accountNumber)).toBe(savedToken);
   });
 

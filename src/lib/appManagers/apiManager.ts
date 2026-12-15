@@ -34,7 +34,6 @@ import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';
-import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {getCommonDatabaseState} from '@config/databases/state';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
@@ -595,6 +594,7 @@ export class ApiManager extends ApiManagerMethods {
 
     try {
       await sessionStorage.localStorageProxy('clear');
+      const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
       await Promise.all([
         clearAllGuestCredentials(),
         commonStateStorage.clear(),

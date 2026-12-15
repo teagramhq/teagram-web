@@ -11,7 +11,7 @@ import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {IS_WORKER} from '@helpers/context';
 import makeError from '@helpers/makeError';
 import {StringKey, WorkerTaskTemplate} from '@types';
-import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
@@ -225,9 +225,12 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   }
 
   private async getEncryptedStorage() {
-    this.encryptedStorage ??= EncryptedStorageLayer.getInstance(
-      LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
-    );
+    if(!this.encryptedStorage) {
+      const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
+      this.encryptedStorage = EncryptedStorageLayer.getInstance(
+        LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
+      );
+    }
 
     await this.encryptedStorage.ensureLoaded();
 
@@ -357,10 +360,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
       const data = Object.fromEntries(filteredEntries);
 
-      this.encryptedStorage = EncryptedStorageLayer.getInstance(
-        LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
-      );
-      await this.encryptedStorage.ensureLoaded();
+      this.encryptedStorage = await this.getEncryptedStorage();
       const encryptedEntries = await this.encryptedStorage.getAllEntries();
 
       try {

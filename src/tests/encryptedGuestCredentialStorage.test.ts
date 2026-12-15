@@ -1,7 +1,8 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const encryptedStore = vi.hoisted(() => ({
-  values: new Map<string, Uint8Array>(),
+  values: new Map<string, unknown>(),
+  encryptionKey: {} as CryptoKey,
   writeGate: undefined as Promise<void> | undefined,
   writeStarted: 0,
   readGate: undefined as Promise<void> | undefined,
@@ -11,31 +12,43 @@ const encryptedStore = vi.hoisted(() => ({
 
 vi.mock('@lib/files/idb', () => ({
   default: class {
-    private key: string;
+    private keyPrefix: string;
 
     constructor(db: {name: string}, storeName: string) {
-      this.key = `${db.name}:${storeName}:data`;
+      this.keyPrefix = `${db.name}:${storeName}:`;
     }
 
-    async get() {
-      const value = encryptedStore.values.get(this.key);
+    async get(entryName = 'data') {
+      const value = encryptedStore.values.get(`${this.keyPrefix}${entryName}`);
       encryptedStore.readStarted++;
       if(encryptedStore.readGate) await encryptedStore.readGate;
-      return value && new Uint8Array(value);
+      return Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value as Uint8Array) : value;
     }
 
-    async save(_entryName: string, value: Uint8Array) {
+    async save(entryName: string | string[], value: any) {
+      const names = Array.isArray(entryName) ? entryName : [entryName];
+      const values = Array.isArray(entryName) ? value : [value];
       encryptedStore.writeStarted++;
       if(encryptedStore.writeGate) await encryptedStore.writeGate;
-      encryptedStore.values.set(this.key, new Uint8Array(value));
+      names.forEach((name, index) => {
+        const entry = values[index];
+        encryptedStore.values.set(
+          `${this.keyPrefix}${name}`,
+          Object.prototype.toString.call(entry) === '[object Uint8Array]' ? new Uint8Array(entry as Uint8Array) : entry
+        );
+      });
     }
 
-    async delete() {
-      encryptedStore.values.delete(this.key);
+    async delete(entryName: string | string[] = 'data') {
+      (Array.isArray(entryName) ? entryName : [entryName]).forEach((name) => {
+        encryptedStore.values.delete(`${this.keyPrefix}${name}`);
+      });
     }
 
     async clear() {
-      encryptedStore.values.clear();
+      for(const key of encryptedStore.values.keys()) {
+        if(key.startsWith(this.keyPrefix)) encryptedStore.values.delete(key);
+      }
     }
   }
 }));
@@ -44,7 +57,7 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {invokeCryptoNew: async({args}: any) => args[0].data || args[0].encryptedData}
 }));
 
-vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
+vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<CryptoKey> => encryptedStore.encryptionKey}}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
 vi.mock('@lib/logger', () => ({
   logger: () => Object.assign((...args: unknown[]) => encryptedStore.logs.push(args), {
