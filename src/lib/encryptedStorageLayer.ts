@@ -391,7 +391,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     let firstError: unknown;
     for(const key of candidates) {
       try {
-        const stored = await EncryptedStorageLayer.decrypt(storageData, key);
+        // * each attempt transfers its input buffer, so a failed key must not detach the retry's ciphertext
+        const stored = await EncryptedStorageLayer.decrypt(storageData.slice(), key);
         this.recordKey = key;
         return stored;
       } catch(error) {

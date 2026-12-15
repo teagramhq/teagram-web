@@ -38,6 +38,7 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
       }
 
       const bytes = new Uint8Array(encryptedData);
+      structuredClone(encryptedData.buffer, {transfer: [encryptedData.buffer]});
       if(bytes[0] !== key.id) throw new Error('Record is not decryptable with this key');
       return bytes.slice(1).map((byte) => byte ^ key.id);
     }
@@ -156,6 +157,15 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       account1: {dc2_server_salt: 'a1'},
       account3: {dc4_auth_key: 'b3'}
     });
+  });
+
+  test('re-encrypting after a key change retries with a fresh ciphertext after the active key fails', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    tab.keyStore.save(KEY_NEW);
+
+    await expect(tab.reEncrypt(KEY_NEW)).resolves.toBeUndefined();
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
 
   test('a tab still holding the old key after a passcode change writes nothing and leaves the record readable with the new key', async() => {
