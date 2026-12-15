@@ -12,6 +12,7 @@ describe('dialog filter with the user\'s own id', () => {
       seed: {userId: 990000, dcId: 2, authKeys: {}},
       testDc: true
     });
+    client.managers.rootScope.myId = (990000 as UserId).toPeerId();
   }, 60_000);
 
   afterAll(() => {
@@ -88,6 +89,7 @@ describe('dialog filter with the user\'s own id', () => {
     const filter = addSelfIdFilter();
 
     try {
+      expect(dialogsStorage.getDialogIndex(peerId, 'index_0')).toBeGreaterThan(0);
       client.managers.rootScope.dispatchEvent('filter_delete', filter);
 
       expect(dialogsStorage.getDialogIndex(peerId, 'index_0')).toBeGreaterThan(0);

@@ -1,4 +1,5 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
 import type {GuestCredentialRecord} from '@lib/guestAccountTypes';
 import {createGuestAccountLifecycle, type GuestAccountLifecycleDependencies} from '@lib/guestAccountLifecycle';
 
@@ -31,10 +32,14 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   holds: vi.fn(async() => true),
   whenUpdated: vi.fn(async() => {})
 }}));
-vi.mock('@lib/guestAccountLocalCleanup', () => ({
-  clearGuestAccountLocalState: mocks.clearAccountLocalState,
-  clearInvalidatedGuestAccount: vi.fn()
-}));
+vi.mock('@lib/guestAccountLocalCleanup', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/guestAccountLocalCleanup')>();
+  return {
+    ...actual,
+    clearGuestAccountLocalState: mocks.clearAccountLocalState,
+    clearInvalidatedGuestAccount: vi.fn()
+  };
+});
 vi.mock('@lib/guestCredentialBroadcast', () => ({notifyGuestCredentialInvalidation: mocks.notify}));
 vi.mock('@lib/chatPageSnapshot', async(importOriginal) => ({
   ...await importOriginal<typeof import('@lib/chatPageSnapshot')>(),
@@ -112,7 +117,7 @@ describe('guest credential cleanup', () => {
       baseDcId: 2,
       invokeApi: vi.fn(async() => undefined),
       log: {error: vi.fn()},
-      rootScope: {dispatchEvent: vi.fn()}
+      rootScope: {myId: 17, dispatchEvent: vi.fn()}
     });
 
     vi.useFakeTimers();

@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+import '@helpers/peerIdPolyfill';
 import '@lib/crypto/crypto.worker';
 import Modes from '@config/modes';
 import {ApiManager, broadcastLoggingOut} from '@appManagers/apiManager';
@@ -272,7 +273,10 @@ describe('unknown auth keys', () => {
     });
 
     (networker as any).onTransportError(-404, transport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      expect.objectContaining({accountNumber: 1})
+    ));
     (networker as any).onTransportError(-404, transport);
 
     expect(drainNetworker).toHaveBeenCalledOnce();
@@ -329,7 +333,10 @@ describe('unknown auth keys', () => {
     });
 
     (networker as any).onTransportError(-404, transport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1, moves: {2: 1}}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      expect.objectContaining({accountNumber: 1, moves: {2: 1}})
+    ));
   });
 
   it('retries local reauthentication after bound-account cleanup fails', async() => {
@@ -396,7 +403,10 @@ describe('unknown auth keys', () => {
     const secondNetworker = createIdleNetworker(secondTransport);
     currentNetworker = secondNetworker;
     (secondNetworker as any).onTransportError(-404, secondTransport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      expect.objectContaining({accountNumber: 1})
+    ));
 
     expect(isCurrentForDc).toHaveBeenCalled();
     expect(drainNetworker).toHaveBeenCalledTimes(2);

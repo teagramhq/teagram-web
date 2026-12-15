@@ -446,7 +446,7 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     // * The auth response may wait on the DC lookup while another tab takes this slot.
-    expectedSlotUserId ??= this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
+    expectedSlotUserId ??= this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
 
     if(!userAuth.dcID) {
       const baseDcId = await this.getBaseDcId();
@@ -514,7 +514,7 @@ export class ApiManager extends ApiManagerMethods {
     this.loggingOut = true;
 
     const accountNumber = this.getAccountNumber();
-    const expectedSlotUserId = this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
+    const expectedSlotUserId = this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
@@ -565,7 +565,7 @@ export class ApiManager extends ApiManagerMethods {
 
     this.loggingOut = true;
     const accountNumber = this.getAccountNumber();
-    const expectedSlotUserId = this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
+    const expectedSlotUserId = this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
