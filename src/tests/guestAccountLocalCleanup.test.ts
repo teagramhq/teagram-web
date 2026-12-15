@@ -43,10 +43,10 @@ describe('sign-out of a guest slot', () => {
   });
 
   test('with only slot 2 signed in, a failed guest in empty slot 1 wipes nothing and slot 2 moves down', async() => {
+    await AccountController.update(2, {});
     localStorage.setItem('account2', JSON.stringify(signedIn(2)));
-    dropCache();
 
-    const moves = await clearGuestAccountLocalState(1, 1);
+    const moves = await clearGuestAccountLocalState(1);
 
     expect(wipedSessionStores).not.toHaveBeenCalled();
     expect(wipedCommonState).not.toHaveBeenCalled();
@@ -63,7 +63,7 @@ describe('sign-out of a guest slot', () => {
     localStorage.setItem('account4', JSON.stringify(signedIn(4)));
     dropCache();
 
-    await expect(clearGuestAccountLocalState(1, 3)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    await expect(clearGuestAccountLocalState(1)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
 
     expect(shifted).not.toHaveBeenCalled();
     expect(wipedSessionStores).not.toHaveBeenCalled();
@@ -72,26 +72,57 @@ describe('sign-out of a guest slot', () => {
     expect((await AccountController.get(4)).userId).toBe(4);
   });
 
-  test('a slot Web A takes while the shift waits for pending writes is not shifted', async() => {
+  test('a slot Web A takes while the shift waits for pending writes is not shifted before the storage event', async() => {
     localStorage.setItem('account1', JSON.stringify(signedIn(1)));
     localStorage.setItem('account2', JSON.stringify(signedIn(2)));
     dropCache();
+    await AccountController.get(1);
     const realWhenUpdated = AccountController.whenUpdated.bind(AccountController);
     let takenOver = false;
     vi.spyOn(AccountController, 'whenUpdated').mockImplementation(async(accountNumber) => {
       if(!takenOver) {
         takenOver = true;
         localStorage.setItem('account1', JSON.stringify({dcId: 2, dc2_auth_key: AUTH_KEY, userId: '99', isTest: true}));
-        dropCache();
       }
       return realWhenUpdated(accountNumber);
     });
 
-    await expect(clearGuestAccountLocalState(1, 2)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    await expect(clearGuestAccountLocalState(1)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
 
     expect(shifted).not.toHaveBeenCalled();
     expect((await AccountController.get(1, true)).userId).toBe(99);
     expect((await AccountController.get(2, true)).userId).toBe(2);
+  });
+
+  test('a sign-in racing the full wipe writes its account after the stores are cleared', async() => {
+    localStorage.setItem('account1', JSON.stringify(signedIn(1)));
+    dropCache();
+
+    let startClear!: () => void;
+    let finishClear!: () => void;
+    const clearStarted = new Promise<void>((resolve) => { startClear = resolve; });
+    const clearGate = new Promise<void>((resolve) => { finishClear = resolve; });
+    let accountStore: 'old' | 'cleared' | 'new' = 'old';
+    vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockImplementation(async() => {
+      startClear();
+      await clearGate;
+      accountStore = 'cleared';
+    });
+
+    const cleanup = clearGuestAccountLocalState(1);
+    await clearStarted;
+    const signIn = AccountController.update(1, {userId: 2, dcId: 2}).then(() => {
+      accountStore = 'new';
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const storeDuringWipe = accountStore;
+    finishClear();
+
+    await Promise.all([cleanup, signIn]);
+
+    expect(storeDuringWipe).toBe('old');
+    expect(accountStore).toBe('new');
+    expect((await AccountController.get(1, true)).userId).toBe(2);
   });
 
   test('holds tells whether a slot still has the account a sign-out began with', async() => {

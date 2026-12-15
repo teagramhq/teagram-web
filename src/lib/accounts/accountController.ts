@@ -290,7 +290,7 @@ export class AccountController extends StaticUtilityClass {
   static async getOwnSlotsFrom(upTo: ActiveAccountNumber) {
     const slots: ActiveAccountNumber[] = [];
     for(const accountNumber of ACCOUNT_NUMBERS) {
-      if(accountNumber >= upTo && !this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) {
+      if(accountNumber >= upTo && !this.isForeign(this.toAccountData(await sessionStorage.getFresh(`account${accountNumber}`)))) {
         slots.push(accountNumber);
       }
     }
@@ -333,7 +333,7 @@ export class AccountController extends StaticUtilityClass {
   static async hasOtherAccounts(accountNumber: ActiveAccountNumber) {
     for(const otherAccountNumber of ACCOUNT_NUMBERS) {
       if(otherAccountNumber === accountNumber) continue;
-      if(this.toAccountData(await sessionStorage.get(`account${otherAccountNumber}`)).userId !== undefined) return true;
+      if(this.toAccountData(await sessionStorage.getFresh(`account${otherAccountNumber}`)).userId !== undefined) return true;
     }
 
     return false;
@@ -345,7 +345,7 @@ export class AccountController extends StaticUtilityClass {
    */
   static async hasForeignAccount() {
     for(const accountNumber of ACCOUNT_NUMBERS) {
-      if(this.isForeign(this.toAccountData(await sessionStorage.get(`account${accountNumber}`)))) return true;
+      if(this.isForeign(this.toAccountData(await sessionStorage.getFresh(`account${accountNumber}`)))) return true;
     }
 
     return false;

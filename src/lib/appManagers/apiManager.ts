@@ -598,7 +598,7 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     this.baseDcId = undefined;
-    const moves = await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
+    const moves = await clearGuestAccountLocalState(accountNumber, migrateAccountTo, beforeClose);
     const payload = {accountNumber, migrateTo: migrateAccountTo, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);
     broadcastLoggingOut(payload);
