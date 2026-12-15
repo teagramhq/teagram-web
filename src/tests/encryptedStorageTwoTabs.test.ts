@@ -22,7 +22,7 @@ const shared = vi.hoisted(() => {
     }
   );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
-  return {idb, locks, logs, createLogger, tick, saveCalls: 0};
+  return {idb, locks, logs, createLogger, tick, saveCalls: 0, decryptCalls: 0};
 });
 
 vi.mock('@lib/files/idb', () => ({
@@ -48,6 +48,7 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
         return encrypted;
       }
 
+      shared.decryptCalls++;
       const bytes = new Uint8Array(encryptedData);
       structuredClone(encryptedData.buffer, {transfer: [encryptedData.buffer]});
       if(bytes[0] !== key.id) throw new Error('Record is not decryptable with this key');
@@ -115,6 +116,7 @@ beforeEach(() => {
   shared.locks.clear();
   shared.logs.length = 0;
   shared.saveCalls = 0;
+  shared.decryptCalls = 0;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
 
@@ -200,6 +202,79 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tab.flush();
     expect(shared.saveCalls).toBe(1);
     expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('reuses the last written plaintext while the active key and ciphertext match', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.decryptCalls = 0;
+    const parse = vi.spyOn(JSON, 'parse');
+
+    try {
+      await tab.save('account1', {dc2_server_salt: 'a1'});
+      expect(shared.decryptCalls).toBe(1);
+      const parsesAfterDecrypt = parse.mock.calls.length;
+
+      await tab.save('account2', {dc4_auth_key: 'a2'});
+      expect(shared.decryptCalls).toBe(1);
+      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt);
+    } finally {
+      parse.mockRestore();
+    }
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account2: {dc4_auth_key: 'a2'}
+    });
+  });
+
+  test('does not expose cached plaintext to mutations of this tab data', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    await tab.save('account1', {dc2_server_salt: 'a1'});
+    const [account1] = await tab.get(['account1']);
+    account1.dc2_server_salt = 'unpersisted';
+    await tab.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('decrypts when another tab replaces the ciphertext', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    shared.decryptCalls = 0;
+
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await tabA.save('account2', {dc4_auth_key: 'a2'});
+
+    expect(shared.decryptCalls).toBe(3);
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account2: {dc4_auth_key: 'a2'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('does not reuse cached plaintext after the active key changes', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.decryptCalls = 0;
+
+    await tab.save('account1', {dc2_server_salt: 'a1'});
+    tab.keyStore.save(KEY_NEW);
+    await expect(tab.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow();
+
+    expect(shared.decryptCalls).toBe(2);
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1'}});
   });
 
   test('re-encrypting after a key change retries with a fresh ciphertext after the active key fails', async() => {

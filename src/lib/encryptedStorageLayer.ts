@@ -57,6 +57,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * re-encrypts, so the record can be under the previous one for a moment
    */
   private recordKey: CryptoKey;
+  /**
+   * The plaintext for this tab's last write. It is reusable only while storage still has the exact ciphertext under
+   * the same active key; the byte snapshot keeps mutations to `data` from changing the cached record
+   */
+  private lastWrittenRecord?: {ciphertext: Uint8Array, key: CryptoKey, plaintext: StoredData};
   private warnedMissingStoreLock = false;
 
   private log: Logger;
@@ -247,7 +252,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
       const encryptionTime = performance.now();
 
-      await this.writeRecord(encryptedData, writeKey);
+      await this.writeRecord(encryptedData, writeKey, next);
 
       return {next, encryptedData, encryptionTime};
     });
@@ -309,7 +314,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const encryptedData = await EncryptedStorageLayer.encrypt(next);
       const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
 
-      await this.writeRecord(encryptedData, writeKey);
+      await this.writeRecord(encryptedData, writeKey, next);
       this.data = next;
       this.recordCleared = false;
     });
@@ -355,9 +360,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  private async writeRecord(encryptedData: Uint8Array | null, encryptionKey: CryptoKey) {
-    if(encryptedData) await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-    else await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
+  private async writeRecord(encryptedData: Uint8Array | null, encryptionKey: CryptoKey, plaintext: StoredData) {
+    if(encryptedData) {
+      const cachedRecord = {ciphertext: encryptedData.slice(), key: encryptionKey, plaintext: structuredClone(plaintext)};
+      await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
+      this.lastWrittenRecord = cachedRecord;
+    } else {
+      await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
+      this.lastWrittenRecord = undefined;
+    }
 
     this.recordSeen = !!encryptedData;
     this.recordKey = encryptedData ? encryptionKey : undefined;
@@ -402,6 +413,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     // * only a re-encrypt write may fall back to the key this tab last saw the record under, to finish a change in flight.
     // * all other reads fail closed when the active key cannot decrypt the record
     const activeKey = await EncryptionKeyStore.get();
+    const lastWrittenRecord = this.lastWrittenRecord;
+    if(activeKey && lastWrittenRecord?.key === activeKey &&
+      storageData.length === lastWrittenRecord.ciphertext.length &&
+      storageData.every((byte, index) => byte === lastWrittenRecord.ciphertext[index])) {
+      return lastWrittenRecord.plaintext;
+    }
+
     const candidates = allowPreviousKey && activeKey && this.recordKey && this.recordKey !== activeKey ?
       [activeKey, this.recordKey] :
       [activeKey];
@@ -450,7 +468,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         this.recordCleared = true;
       }
       this.recordSeen = stored !== null;
-      this.data = stored ?? {};
+      this.data = stored ? structuredClone(stored) : {};
     });
   }
 
@@ -548,6 +566,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       try {
         await this.withStoreLock(async() => {
           await this.storage.clear();
+          this.lastWrittenRecord = undefined;
           this.recordCleared = false;
           this.recordSeen = false;
           this.recordKey = undefined;
