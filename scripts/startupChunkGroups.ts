@@ -36,6 +36,7 @@ const isStartupSupportModule = (id: string) => {
     'src/helpers/dom/isKeyboardControl.ts',
     'src/lib/logger.ts',
     'src/lib/crypto/cryptoMessagePort.ts',
+    'src/lib/passcode/keyStore.ts',
     'src/lib/richTextProcessor/mergeEntities.ts',
     'src/lib/superMessagePort.ts',
     'src/helpers/themeController.ts',
