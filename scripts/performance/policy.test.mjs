@@ -504,8 +504,8 @@ test('the account race fixes stay within the approved chat-list bundle cap', () 
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
   }])));
   const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_595},
-    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_595}
+    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_688},
+    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_688}
   }])));
   const result = evaluatePerformance(report({base, head}));
 
