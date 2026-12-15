@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 2675,
-    "reason": "Performance CI at 2d5a778 measured 2,675 B chat-list growth over base c7363bd (4,484,370 to 4,487,045 B): the encrypted store's cross-tab lock, read-merge-write, failed-write handling, rejection after a clear, fresh ciphertext for key retries and redundant-flush prevention, on the chat-list path",
+    "bytes": 2972,
+    "reason": "Performance CI at 395e88e measured 2,972 B chat-list growth over base c7363bd (4,484,370 to 4,487,342 B): the encrypted store's cross-tab lock, read-merge-write, failed-write handling, sticky clear-state rejection, explicit restore, fresh ciphertext for key retries and redundant-flush prevention, on the chat-list path",
     "issue": "MAIN-5169"
   }
 ]
