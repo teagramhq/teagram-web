@@ -49,7 +49,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private recordSeen = false;
   /**
    * A tab that observed its record disappear must not recreate it from stale caller data. This remains set until
-   * the tab explicitly restores data or refreshes from a record another session has restored.
+   * the tab explicitly clears or restores data, or refreshes from a record another session has restored.
    */
   private recordCleared = false;
   /**
@@ -533,6 +533,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       try {
         await this.withStoreLock(async() => {
           await this.storage.clear();
+          this.recordCleared = false;
           this.recordSeen = false;
           this.recordKey = undefined;
         });
