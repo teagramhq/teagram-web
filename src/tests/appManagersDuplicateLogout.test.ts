@@ -1,10 +1,18 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({logError: vi.fn()}));
+const mocks = vi.hoisted(() => ({logError: vi.fn(), loadStorages: vi.fn(), createManagers: vi.fn()}));
 
 // * The real AccountController and rootScope run here: the accounts are written to localStorage the way Web A keeps
 // * them, and the duplicate's logout goes to the manager the listener picks for the account that signed in again.
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({addEventListener: vi.fn(), invokeVoid: vi.fn()})}}));
+vi.mock('@appManagers/appStoragesManager', () => ({
+  AppStoragesManager: class {
+    loadStorages() {
+      return mocks.loadStorages();
+    }
+  }
+}));
+vi.mock('@appManagers/createManagers', () => ({default: (...args: unknown[]) => mocks.createManagers(...args)}));
 vi.mock('@lib/logger', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@lib/logger')>();
   return {
@@ -18,6 +26,7 @@ vi.mock('@lib/logger', async(importOriginal) => {
 });
 
 import '@helpers/peerIdPolyfill';
+import deferredPromise from '@helpers/cancellablePromise';
 import AccountController from '@lib/accounts/accountController';
 import {AppManagersManager} from '@appManagers/appManagersManager';
 import rootScope from '@lib/rootScope';
@@ -36,6 +45,41 @@ beforeEach(() => {
 });
 
 describe('a duplicate account signed in again', () => {
+  it('retries the real manager creation path after storage fails and crypto has connected', async() => {
+    const manager = Object.create(AppManagersManager.prototype) as any;
+    manager.managersByAccount = undefined;
+    manager.stateManagersByAccount = Object.fromEntries([1, 2, 3, 4].map((accountNumber) => [accountNumber, {
+      resetStoragesPromise: {},
+      userId: undefined as UserId | undefined
+    }]));
+    const cryptoReady = deferredPromise<void>();
+    manager.threadedSharedWorkers = {crypto: {promise: cryptoReady}};
+    cryptoReady.then(() => {
+      manager.threadedSharedWorkers.crypto.promise = undefined;
+    });
+
+    const storageError = new Error('storage load failed');
+    const failedStorageLoad = deferredPromise<unknown>();
+    const managers = {appStateManager: {}};
+    mocks.loadStorages.mockReset();
+    mocks.loadStorages.mockImplementationOnce(() => failedStorageLoad).mockResolvedValue({});
+    mocks.createManagers.mockReset().mockResolvedValue(managers);
+
+    const firstCreation = manager.getManagersByAccount();
+    await vi.waitFor(() => expect(mocks.loadStorages).toHaveBeenCalledTimes(4));
+    cryptoReady.resolve();
+    await vi.waitFor(() => expect(manager.threadedSharedWorkers.crypto.promise).toBeUndefined());
+    failedStorageLoad.reject(storageError);
+
+    await expect(firstCreation).rejects.toBe(storageError);
+    await expect(manager.getManagersByAccount()).resolves.toEqual({
+      1: managers,
+      2: managers,
+      3: managers,
+      4: managers
+    });
+  });
+
   it('clears a rejected manager creation promise so a later request retries', async() => {
     const error = new Error('manager initialization failed');
     const managers = {1: {apiManager: {}}};

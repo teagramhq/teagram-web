@@ -138,6 +138,31 @@ describe('API manager account cleanup', () => {
     expect(mocks.shiftStorages).toHaveBeenCalledWith([2, 3, 4]);
   });
 
+  it('does not migrate a duplicate to a replacement account written during auth logout', async() => {
+    writeSlot('account2', {userId: '9', dcId: 2, dc2_auth_key: 'ab'.repeat(256)});
+    writeSlot('account4', {userId: '9', dcId: 2});
+    const manager = createManager(2, 9) as any;
+    let finishAuthLogout!: () => void;
+    manager.invokeApi = vi.fn(() => new Promise<void>((resolve) => { finishAuthLogout = resolve; }));
+
+    const originalSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: TimerHandler, delay?: number, ...args: any[]) => {
+      if(delay === 1e3 && typeof callback === 'function') return 0 as any;
+      return originalSetTimeout(callback as any, delay, ...args);
+    }) as typeof globalThis.setTimeout);
+
+    const loggingOut = manager.logOut(4);
+    await vi.waitFor(() => expect(finishAuthLogout).toBeDefined());
+    writeSlot('account4', {userId: '8', dcId: 2});
+    finishAuthLogout();
+    await loggingOut;
+
+    const event = manager.rootScope.dispatchEvent.mock.calls.find(([name]: [string]) => name === 'logging_out')?.[1];
+    expect(event).toEqual({eventId: expect.any(String), accountNumber: 2, moves: {3: 2, 4: 3}});
+    expect((await AccountController.get(3, true)).userId).toBe(8);
+    expect((await AccountController.get(4, true)).userId).toBeUndefined();
+  });
+
   it('keeps a duplicate in its original earlier slot when that slot is outside the shift', async() => {
     writeSlot('account1', {userId: '9', dcId: 2});
     writeSlot('account3', {userId: '9', dcId: 2});

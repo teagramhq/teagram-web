@@ -85,7 +85,7 @@ export async function clearGuestAccountLocalState(
     // * the databases move with the accounts they were shifted with
     await AppStoragesManager.shiftStorages(ownSlots);
     return AccountController.getSlotMoves(ownSlots);
-  });
+  }, migrateAccountFrom === undefined ? [] : [migrateAccountFrom]);
 
   if(!fullWipe && await DeferredIsUsingPasscode.isUsingPasscode()) {
     // Keep the screen unlocked even if the user logs out: tab scoped, never on disk.

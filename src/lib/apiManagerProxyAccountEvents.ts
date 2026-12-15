@@ -26,6 +26,7 @@ type LoggingOutState = {
 const loggingOutStates = new WeakMap<object, LoggingOutState>();
 
 type AccountData = Awaited<ReturnType<typeof AccountController.get>>;
+export type AccountSwitchResult = 'switched' | 'reload';
 
 export type AccountSwitchHost = {
   invoke: (method: string, params?: unknown) => Promise<unknown>,
@@ -67,6 +68,7 @@ export function handleLoggingOut(
   if(state.promise) return;
 
   let keepHash = false;
+  let clearSameSlotHash = false;
   const runCleanup = (action: () => unknown) => Promise.resolve().then(action).catch((error) => {
     actions.log.error('sign-out cleanup failed', error);
   });
@@ -84,16 +86,19 @@ export function handleLoggingOut(
         destination = undefined;
         shouldClear = true;
         keepHash = false;
+        clearSameSlotHash = false;
       } else if(destination !== undefined && event.moves?.[destination]) {
         destination = event.moves[destination];
         keepHash = true;
+        clearSameSlotHash = false;
       } else if(destination === event.accountNumber) {
         destination = event.migrateTo;
         shouldClear = !event.migrateTo;
         keepHash = false;
+        clearSameSlotHash = event.migrateTo === initialAccount;
       }
     }
-    reloadAfterLoggedOut(initialAccount, destination, shouldClear, keepHash, actions.closeWorker);
+    reloadAfterLoggedOut(initialAccount, destination, shouldClear, keepHash, actions.closeWorker, clearSameSlotHash);
   }).finally(() => {
     state!.promise = undefined;
   });
@@ -109,6 +114,7 @@ export function reloadLoggedOut(
   let destination: ActiveAccountNumber | undefined = currentAccount;
   let shouldClear = false;
   let keepHash = false;
+  let clearSameSlotHash = false;
   if(!accountNumber) {
     destination = undefined;
     shouldClear = true;
@@ -118,8 +124,9 @@ export function reloadLoggedOut(
   } else if(currentAccount === accountNumber) {
     destination = migrateTo;
     shouldClear = !migrateTo;
+    clearSameSlotHash = migrateTo === currentAccount;
   }
-  reloadAfterLoggedOut(currentAccount, destination, shouldClear, keepHash, closeWorker);
+  reloadAfterLoggedOut(currentAccount, destination, shouldClear, keepHash, closeWorker, clearSameSlotHash);
 }
 
 function reloadAfterLoggedOut(
@@ -127,7 +134,8 @@ function reloadAfterLoggedOut(
   destination: ActiveAccountNumber | undefined,
   shouldClear: boolean,
   keepHash: boolean,
-  closeWorker: () => void
+  closeWorker: () => void,
+  clearSameSlotHash = false
 ) {
   let url = new URL(location.href);
   if(shouldClear) {
@@ -135,8 +143,10 @@ function reloadAfterLoggedOut(
     url.search = '';
   } else if(destination !== undefined && destination !== currentAccount) {
     url = createAppURLForAccount(destination, undefined, keepHash);
-    if(keepHash && isPrivateUsernameV1InviteFragment(url.hash)) url.hash = '';
+  } else if(clearSameSlotHash) {
+    url.hash = '';
   }
+  if(isPrivateUsernameV1InviteFragment(url.hash)) url.hash = '';
   if(Modes.test) url.searchParams.set('test', '1');
   closeWorker();
   appNavigationController.reload(url);
@@ -154,7 +164,7 @@ async function workerUserMatches(
   return String(workerUserId) === String(userId);
 }
 
-export async function switchAccount(proxy: AccountSwitchHost, accountNumber: ActiveAccountNumber) {
+export async function switchAccount(proxy: AccountSwitchHost, accountNumber: ActiveAccountNumber): Promise<AccountSwitchResult> {
   const accountData = await AccountController.get(accountNumber, true);
   // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
   if(!AccountController.isSignedIn(accountData)) {
@@ -166,7 +176,7 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
     proxy.invokeVoid('terminate', undefined);
     proxy.closeMTProtoWorker();
     appNavigationController.reload(createAppURLForAccount(accountNumber));
-    return;
+    return 'reload';
   }
 
   setCurrentAccount(accountNumber);
@@ -193,6 +203,7 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
   }
 
   rootScope.premium = await managers.rootScope.getPremium();
+  return 'switched';
 }
 
 if(import.meta.hot) import.meta.hot.accept();

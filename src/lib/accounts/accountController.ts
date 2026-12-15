@@ -218,12 +218,15 @@ export class AccountController extends StaticUtilityClass {
   }
 
   /**
-   * Runs `callback` with the write locks of the slots from `upTo` on held, in slot order, once the writes already asked
-   * for on those slots have landed. A write made under them goes through `writeUnlocked`: `update` would wait for a lock
-   * this holds
+   * Runs `callback` with the write locks of the slots from `upTo` on and any additional slots held, in slot order, once
+   * the writes already asked for on those slots have landed. A write made under them goes through `writeUnlocked`:
+   * `update` would wait for a lock this holds
    */
-  static async withSlotsLocked<T>(upTo: ActiveAccountNumber, callback: () => Promise<T>): Promise<T> {
-    const slots = ACCOUNT_NUMBERS.filter((accountNumber) => accountNumber >= upTo);
+  static async withSlotsLocked<T>(upTo: ActiveAccountNumber, callback: () => Promise<T>, additionalSlots: ActiveAccountNumber[] = []): Promise<T> {
+    const slots = [...new Set([
+      ...ACCOUNT_NUMBERS.filter((accountNumber) => accountNumber >= upTo),
+      ...additionalSlots
+    ])].sort((a, b) => a - b);
     await Promise.all(slots.map((accountNumber) => this.whenUpdated(accountNumber)));
 
     const run = (index: number): Promise<T> => index === slots.length ?

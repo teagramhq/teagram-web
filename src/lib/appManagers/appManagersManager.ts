@@ -200,7 +200,8 @@ export class AppManagersManager {
         // same-realm callers via invokeCryptoNew's early-out. There's nothing
         // to wait for and the threadedPort handshake never resolves, so skip.
         const finishCryptoReady = performancePhaseTrace.start('worker.crypto.ready', {accountNumber});
-        const cryptoReady = (Modes.noWorker ? Promise.resolve() : this.threadedSharedWorkers.crypto.promise).finally(finishCryptoReady);
+        const cryptoPromise = this.threadedSharedWorkers.crypto.promise;
+        const cryptoReady = (Modes.noWorker || !cryptoPromise ? Promise.resolve() : cryptoPromise).finally(finishCryptoReady);
         await Promise.all([storageLoad, cryptoReady]);
 
         const finishManagerCreation = performancePhaseTrace.start('worker.managers.create', {accountNumber});

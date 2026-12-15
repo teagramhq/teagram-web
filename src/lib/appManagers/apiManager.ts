@@ -612,10 +612,15 @@ export class ApiManager extends ApiManagerMethods {
 
     // * a write still on its way would bring the data back after it is gone
     await AccountController.whenUpdated(accountNumber);
+    let migrationSourceIsOriginal = migrateAccountFrom === undefined;
     const moves = await clearGuestAccountLocalState(accountNumber, {
       expectedSlotUserId,
       migrateAccountFrom,
       beforeClear: async() => {
+        if(migrateAccountFrom !== undefined) {
+          migrationSourceIsOriginal = expectedSlotUserId !== undefined &&
+            await AccountController.holds(migrateAccountFrom, expectedSlotUserId);
+        }
         try {
           await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
         } catch(error) {
@@ -627,7 +632,8 @@ export class ApiManager extends ApiManagerMethods {
     });
     this.baseDcId = undefined;
     // * getSlotMoves maps every slot that moved, so this fallback keeps the account in its unchanged slot.
-    const migrateTo = migrateAccountFrom === undefined ? undefined : moves[migrateAccountFrom] ?? migrateAccountFrom;
+    const migrateTo = migrateAccountFrom === undefined || !migrationSourceIsOriginal ? undefined :
+      moves[migrateAccountFrom] ?? migrateAccountFrom;
     const payload = {eventId: createLoggingOutEventId(), accountNumber, migrateTo, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);
     broadcastLoggingOut(payload);

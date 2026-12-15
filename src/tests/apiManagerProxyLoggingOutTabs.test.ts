@@ -10,6 +10,7 @@ vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => mock
 vi.mock('@helpers/toggleStorages', () => ({default: vi.fn().mockResolvedValue(undefined)}));
 vi.mock('@lib/telegramMeWebManager', () => ({default: {setAuthorized: vi.fn().mockResolvedValue(undefined)}}));
 vi.mock('@lib/webPushApiManager', () => ({default: {unsubscribe: vi.fn().mockResolvedValue(undefined)}}));
+vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
 vi.mock('@environment/webpSupport', () => ({default: true}));
 vi.mock('@helpers/setWorkerProxy', () => ({makeWorkerURL: (url: string) => new URL(url, location.href)}));
 vi.mock('@components/animationIntersector', () => ({default: {}}));
@@ -99,6 +100,27 @@ test('a migrate-to sign-out clears a private username invite hash', async() => {
   expect((reload.mock.calls[0][0] as URL).hash).toBe('');
 });
 
+test('a same-slot migration clears the signed-out account hash', async() => {
+  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+
+  handleLoggingOut({}, {accountNumber: 2, migrateTo: 2}, 2, {
+    log: {error: vi.fn()},
+    setAuthorized: async() => {},
+    terminate: () => undefined,
+    unregister: async() => undefined,
+    closeWorker: vi.fn()
+  });
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect(destination.searchParams.get('keep')).toBe('1');
+  expect(destination.hash).toBe('');
+});
+
 test('logs a failed sign-out cleanup action', async() => {
   mocks.currentAccount = 4;
   const proxy = await resetLogoutState();
@@ -113,6 +135,34 @@ test('logs a failed sign-out cleanup action', async() => {
 
   await vi.waitFor(() => expect(log.error).toHaveBeenCalledWith('sign-out cleanup failed', error));
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+});
+
+test('logs a failed account transition chunk load and still cleans up and follows slot moves', async() => {
+  mocks.currentAccount = 4;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const closeWorker = vi.fn();
+  const unregister = vi.fn().mockResolvedValue(undefined);
+  const invokeVoid = vi.spyOn(proxy, 'invokeVoid').mockResolvedValue(undefined);
+  const log = {error: vi.fn()};
+  const importError = new Error('account transition chunk failed');
+  (proxy as any).log = log;
+  (proxy as any).closeMTProtoWorker = closeWorker;
+  (proxy as any).serviceWorkerRegistration = {unregister};
+  vi.spyOn(proxy as any, 'loadAccountTransitionHandlers').mockRejectedValue(importError);
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.location.hash = '#open-chat';
+
+  proxy.onLoggingOut({eventId: 'chunk-failed', accountNumber: 2, moves: {4: 2}});
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(log.error).toHaveBeenCalledWith('failed to load account transition handlers', importError);
+  expect(toggleStorages).toHaveBeenCalledWith(false, true);
+  expect(invokeVoid).toHaveBeenCalledWith('terminate', undefined);
+  expect(unregister).toHaveBeenCalledOnce();
+  expect(closeWorker).toHaveBeenCalledOnce();
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect((reload.mock.calls[0][0] as URL).hash).toBe('#open-chat');
 });
 
 test('the same sign-out arriving from the worker and from the channel reloads the tab once', async() => {

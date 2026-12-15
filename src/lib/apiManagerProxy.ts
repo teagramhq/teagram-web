@@ -26,6 +26,7 @@ import SuperMessagePort from '@lib/superMessagePort';
 import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import {IS_SAFARI} from '@environment/userAgent';
 import toggleStorages from '@helpers/toggleStorages';
+import pause from '@helpers/schedulers/pause';
 import idleController from '@helpers/idleController';
 import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
@@ -266,6 +267,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
   private cacheStorageThreadedControls: CacheStorageThreadedControls;
   private sharedObjectURLUpdateListeners = new Set<(update: SharedObjectURLUpdate) => void>();
+  private failedLoggingOutEventKeys = new Set<string>();
+  private failedLoggingOutPending: Array<{payload: BroadcastEvents['logging_out'], initialAccount: ActiveAccountNumber}> = [];
+  private failedLoggingOutPromise?: Promise<void>;
 
   constructor() {
     super();
@@ -748,7 +752,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     const initialAccount = getCurrentAccount();
     forgetLoadedChatPageSnapshot();
     // Load account-transition handling only when a transition occurs, after chat-list startup.
-    void import('./apiManagerProxyAccountEvents').then(({handleLoggingOut}) => handleLoggingOut(
+    void this.loadAccountTransitionHandlers().then(({handleLoggingOut}) => handleLoggingOut(
       this.loggingOutStateKey,
       payload,
       initialAccount,
@@ -759,7 +763,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
         unregister: () => this.serviceWorkerRegistration?.unregister(),
         closeWorker: () => this.closeMTProtoWorker()
       }
-    )).catch(() => this.reloadSignedOut());
+    )).catch((error) => {
+      this.log.error('failed to load account transition handlers', error);
+      return this.recoverLoggingOutWithoutAccountEvents(payload, initialAccount);
+    });
   }
 
   private onLoggedOut(
@@ -768,18 +775,134 @@ class ApiManagerProxy extends MTProtoMessagePort {
     moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>
   ) {
     const currentAccount = getCurrentAccount();
-    void import('./apiManagerProxyAccountEvents').then(({reloadLoggedOut}) => reloadLoggedOut(
+    void this.loadAccountTransitionHandlers().then(({reloadLoggedOut}) => reloadLoggedOut(
       currentAccount,
       accountNumber,
       migrateTo,
       moves,
       () => this.closeMTProtoWorker()
-    )).catch(() => this.reloadSignedOut());
+    )).catch((error) => {
+      this.log.error('failed to load account transition handlers', error);
+      const {destination, shouldClear, keepHash, clearSameSlotHash} = this.getLoggedOutDestination(
+        currentAccount,
+        accountNumber,
+        migrateTo,
+        moves
+      );
+      this.closeMTProtoWorker();
+      appNavigationController.reload(this.createLoggedOutURL(currentAccount, destination, shouldClear, keepHash, clearSameSlotHash));
+    });
   }
 
-  private reloadSignedOut() {
-    this.closeMTProtoWorker();
-    appNavigationController.reload(new URL('/', location.href));
+  private loadAccountTransitionHandlers() {
+    return import('./apiManagerProxyAccountEvents');
+  }
+
+  private getLoggedOutDestination(
+    currentAccount: ActiveAccountNumber,
+    accountNumber: ActiveAccountNumber | undefined,
+    migrateTo: ActiveAccountNumber | undefined,
+    moves: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>> | undefined
+  ) {
+    let destination: ActiveAccountNumber | undefined = currentAccount;
+    let shouldClear = false;
+    let keepHash = false;
+    let clearSameSlotHash = false;
+    if(!accountNumber) {
+      destination = undefined;
+      shouldClear = true;
+    } else if(moves?.[currentAccount]) {
+      destination = moves[currentAccount];
+      keepHash = true;
+    } else if(currentAccount === accountNumber) {
+      destination = migrateTo;
+      shouldClear = !migrateTo;
+      clearSameSlotHash = migrateTo === currentAccount;
+    }
+    return {destination, shouldClear, keepHash, clearSameSlotHash};
+  }
+
+  private createLoggedOutURL(
+    currentAccount: ActiveAccountNumber,
+    destination: ActiveAccountNumber | undefined,
+    shouldClear: boolean,
+    keepHash: boolean,
+    clearSameSlotHash = false
+  ) {
+    let url = new URL(location.href);
+    if(shouldClear) {
+      url.hash = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
+      url.search = '';
+    } else if(destination !== undefined && destination !== currentAccount) {
+      url = createAppURLForAccount(destination, undefined, keepHash);
+    } else if(clearSameSlotHash) {
+      url.hash = '';
+    }
+    if(isPrivateUsernameV1InviteFragment(url.hash)) url.hash = '';
+    if(Modes.test) url.searchParams.set('test', '1');
+    return url;
+  }
+
+  private recoverLoggingOutWithoutAccountEvents(
+    payload: BroadcastEvents['logging_out'],
+    initialAccount: ActiveAccountNumber
+  ) {
+    const eventKey = payload.eventId ? `event:${payload.eventId}` : `payload:${JSON.stringify([
+      payload.accountNumber ?? null,
+      payload.migrateTo ?? null,
+      Object.entries(payload.moves ?? {}).sort(([a], [b]) => Number(a) - Number(b))
+    ])}`;
+    if(this.failedLoggingOutEventKeys.has(eventKey)) return this.failedLoggingOutPromise;
+    this.failedLoggingOutEventKeys.add(eventKey);
+    this.failedLoggingOutPending.push({payload, initialAccount});
+    if(this.failedLoggingOutPromise) return this.failedLoggingOutPromise;
+
+    const runCleanup = (action: () => unknown) => Promise.resolve().then(action).catch((error) => {
+      this.log.error('sign-out cleanup failed', error);
+    });
+    const cleanup = Promise.all([
+      runCleanup(() => toggleStorages(false, true)),
+      Promise.race([runCleanup(() => telegramMeWebManager.setAuthorized(false)), pause(3000)]),
+      runCleanup(() => webPushApiManager.unsubscribe()),
+      runCleanup(() => this.invokeVoid('terminate', undefined)),
+      runCleanup(() => this.serviceWorkerRegistration?.unregister())
+    ]).then(() => {
+      const pending = this.failedLoggingOutPending.splice(0);
+      const currentAccount = pending[0]?.initialAccount ?? initialAccount;
+      let destination: ActiveAccountNumber | undefined = currentAccount;
+      let shouldClear = false;
+      let keepHash = false;
+      let clearSameSlotHash = false;
+      for(const {payload: event} of pending) {
+        if(event.accountNumber === undefined) {
+          destination = undefined;
+          shouldClear = true;
+          keepHash = false;
+          clearSameSlotHash = false;
+        } else if(destination !== undefined && event.moves?.[destination]) {
+          destination = event.moves[destination];
+          keepHash = true;
+          clearSameSlotHash = false;
+        } else if(destination === event.accountNumber) {
+          destination = event.migrateTo;
+          shouldClear = !event.migrateTo;
+          keepHash = false;
+          clearSameSlotHash = event.migrateTo === currentAccount;
+        }
+      }
+      this.closeMTProtoWorker();
+      appNavigationController.reload(this.createLoggedOutURL(
+        currentAccount,
+        destination,
+        shouldClear,
+        keepHash,
+        clearSameSlotHash
+      ));
+    }).finally(() => {
+      this.failedLoggingOutPromise = undefined;
+    });
+    this.failedLoggingOutPromise = cleanup;
+    return cleanup;
   }
 
   public onLanguageChange = (language: string) => {

@@ -125,7 +125,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   }
 }
 
-async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber, {underCover}: SwitchAccountOptions) {
+export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber, {underCover}: SwitchAccountOptions): Promise<boolean> {
   // * in the document before anything changes, or the first announcement is not read
   const announcement = getAnnouncementRegion();
 
@@ -149,7 +149,7 @@ async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber,
   appImManager.closeForAccountSwitch(to);
   appDialogsManager.closeForAccountSwitch();
 
-  await apiManagerProxy.switchAccount(to);
+  if(await apiManagerProxy.switchAccount(to) === 'reload') return false;
 
   // * a call's panels stay, and so does what Escape and Back do to them
   appNavigationController.resetForAccountSwitch(createAppURLForAccount(to), [
@@ -175,6 +175,7 @@ async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber,
   getPeerTitle({peerId: rootScope.myId, plainText: true}).then((name) => {
     announcement.replaceChildren(i18n('MultiAccount.Switched', [name]));
   }, noop);
+  return true;
 }
 
 // * the reload into the account: what a switch in place cannot do, or failed doing

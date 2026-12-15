@@ -275,7 +275,7 @@ describe('unknown auth keys', () => {
     (networker as any).onTransportError(-404, transport);
     await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
       'logging_out',
-      expect.objectContaining({accountNumber: 1})
+      {eventId: expect.any(String), accountNumber: 1}
     ));
     (networker as any).onTransportError(-404, transport);
 
@@ -405,7 +405,7 @@ describe('unknown auth keys', () => {
     (secondNetworker as any).onTransportError(-404, secondTransport);
     await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
       'logging_out',
-      expect.objectContaining({accountNumber: 1})
+      {eventId: expect.any(String), accountNumber: 1}
     ));
 
     expect(isCurrentForDc).toHaveBeenCalled();
