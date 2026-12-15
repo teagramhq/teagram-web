@@ -18,6 +18,7 @@ test('startup support group keeps the selected shared modules and their dependen
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
+    'src/helpers/array/toArray.ts',
     'src/helpers/bytes/convertToUint8Array.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',
