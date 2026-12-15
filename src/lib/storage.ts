@@ -202,7 +202,8 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
+        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
+          this.storage instanceof EncryptedStorageLayer || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
         } else {
@@ -242,11 +243,12 @@ export default class AppStorage<
         if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
           await storage.delete(keys);
         } else {
-          storage.delete(keys);
+          await storage.delete(keys);
         }
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
+          this.storage instanceof EncryptedStorageLayer || e instanceof AppStorageMigrationError) {
           deferred.reject(e);
         }
       }

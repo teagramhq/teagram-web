@@ -30,7 +30,8 @@ const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new Tex
 const flush = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 const plainEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp').getAllEntries();
-const encryptedEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp__encrypted').getAllEntries();
+const encryptedEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp__encrypted')
+.getAllEntries().then((entries) => entries.filter(([key]) => key === 'data'));
 
 beforeAll(() => {
   (globalThis as any).indexedDB = indexedDB;
@@ -131,4 +132,27 @@ test('clears both stores without waiting for the passcode key', async() => {
 
   expect(await plainEntries(3)).toEqual([]);
   expect(await encryptedEntries(3)).toEqual([]);
+});
+
+test('encrypted storage write errors reject the AppStorage save promise', async() => {
+  const db = {...getDatabaseState(1), name: `${getDatabaseState(1).name}_lockFailure`} as any;
+  DeferredIsUsingPasscode.resolveDeferred(true);
+  EncryptionKeyStore.save(KEY_A);
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  delete (navigator as any).locks;
+
+  try {
+    await expect(storage.set({'bot:device:token': 'secret'})).rejects.toThrow(
+      'Web Locks are required to write encrypted store webapp__encrypted'
+    );
+    await expect(storage.delete('bot:device:token')).rejects.toThrow(
+      'Web Locks are required to write encrypted store webapp__encrypted'
+    );
+  } finally {
+    if(originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+    else delete (navigator as any).locks;
+  }
+
+  expect(await new IDBStorage(db, 'webapp__encrypted').getAllEntries()).toEqual([]);
 });

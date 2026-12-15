@@ -297,8 +297,8 @@ test('passcode migration rolls back earlier stores when a later store cannot be 
 
   expect(await firstPlain.get('secret')).toBe('first plaintext');
   expect(await secondPlain.get('secret')).toBe('second plaintext');
-  expect(await new IDBStorage(db, 'first__encrypted').getAllEntries()).toEqual([]);
-  expect(await new IDBStorage(db, 'second__encrypted').getAllEntries()).toEqual([]);
+  expect(await new IDBStorage(db, 'first__encrypted').get('data')).toBeUndefined();
+  expect(await new IDBStorage(db, 'second__encrypted').get('data')).toBeUndefined();
   await expect(firstStorage.get('secret', false)).resolves.toBe('first plaintext');
   await expect(secondStorage.get('secret', false)).resolves.toBe('second plaintext');
 });

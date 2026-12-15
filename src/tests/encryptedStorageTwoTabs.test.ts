@@ -8,7 +8,7 @@ import {getServerStoragePrefix} from '@config/serverContext';
  * by every tab of an origin.
  */
 const shared = vi.hoisted(() => {
-  const idb = new Map<string, Uint8Array>();
+  const idb = new Map<string, any>();
   const locks = new Map<string, Promise<unknown>>();
   const logs: {level: string, prefix: string, args: unknown[]}[] = [];
   const writeLog = (level: string, prefix: string, args: unknown[]) => {
@@ -22,13 +22,28 @@ const shared = vi.hoisted(() => {
     }
   );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
-  return {idb, locks, logs, createLogger, tick, saveCalls: 0, decryptCalls: 0};
+  return {idb, locks, logs, createLogger, tick, saveCalls: 0, decryptCalls: 0, recordReadCalls: 0, revisionReadCalls: 0};
 });
 
 vi.mock('@lib/files/idb', () => ({
   default: class {
-    async save(key: string, value: Uint8Array) { await shared.tick(); shared.saveCalls++; shared.idb.set(key, value.slice()); }
-    async get(key: string) { await shared.tick(); const v = shared.idb.get(key); return v ? new Uint8Array(Array.from(v)) : undefined; }
+    async save(entryName: string | string[], value: any) {
+      await shared.tick();
+      const entries = Array.isArray(entryName) ? entryName : [entryName];
+      const values = Array.isArray(entryName) ? value : [value];
+      entries.forEach((key, index) => {
+        if(key === 'data') shared.saveCalls++;
+        const storedValue = values[index];
+        shared.idb.set(key, storedValue instanceof Uint8Array ? storedValue.slice() : storedValue);
+      });
+    }
+    async get(key: string) {
+      await shared.tick();
+      if(key === 'data') shared.recordReadCalls++;
+      if(key === 'data_revision') shared.revisionReadCalls++;
+      const value = shared.idb.get(key);
+      return value instanceof Uint8Array ? new Uint8Array(Array.from(value)) : value;
+    }
     async delete(key: string) { await shared.tick(); shared.idb.delete(key); }
     async clear() { await shared.tick(); shared.idb.clear(); }
   }
@@ -97,9 +112,15 @@ function seedRecord(data: Record<string, unknown>, key: CryptoKey) {
   shared.idb.set('data', encryptWith(data, key));
 }
 
+function replaceRecord(data: Record<string, unknown>, key: CryptoKey) {
+  const revision = Number(shared.idb.get('data_revision') ?? 0) + 1;
+  shared.idb.set('data_revision', revision);
+  shared.idb.set('data', encryptWith(data, key));
+}
+
 /** What is stored now, read with `key`. Throws when the stored record is not decryptable with it */
 function readRecord(key: CryptoKey) {
-  const bytes = shared.idb.get('data');
+  const bytes = shared.idb.get('data') as Uint8Array | undefined;
   if(!bytes) return undefined;
   if(bytes[0] !== (key as any).id) throw new Error('Record is not decryptable with this key');
   return JSON.parse(new TextDecoder().decode(bytes.slice(1).map((byte) => byte ^ (key as any).id)));
@@ -117,6 +138,8 @@ beforeEach(() => {
   shared.logs.length = 0;
   shared.saveCalls = 0;
   shared.decryptCalls = 0;
+  shared.recordReadCalls = 0;
+  shared.revisionReadCalls = 0;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
 
@@ -212,6 +235,23 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const encryptedUnderNewKey = shared.idb.get('data')?.slice();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
 
+    tab.data.account1 = {dc2_server_salt: 'a1-before-key-switch'};
+    tab.dirtyEntries.add('account1');
+    await expect(tab.flush()).rejects.toThrow();
+    expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
+
+    tab.keyStore.save(KEY_NEW);
+    await tab.flush();
+    expect(readRecord(KEY_NEW)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1-before-key-switch'}});
+  });
+
+  test('an idle flush does not rewrite a re-encrypted record before the active key switches', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    await tab.reEncrypt(KEY_NEW);
+    const encryptedUnderNewKey = shared.idb.get('data')?.slice();
+
     await tab.flush();
     expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
 
@@ -237,20 +277,26 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('reuses the last-write marker without decrypting or parsing when the ciphertext matches', async() => {
+  test('warm saves skip full-record reads, decryption and parsing when the revision matches', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     shared.decryptCalls = 0;
+    shared.recordReadCalls = 0;
+    shared.revisionReadCalls = 0;
     const parse = vi.spyOn(JSON, 'parse');
 
     try {
       await tab.save('account1', {dc2_server_salt: 'a1'});
-      expect(shared.decryptCalls).toBe(1);
-      const parsesAfterDecrypt = parse.mock.calls.length;
+      expect(shared.recordReadCalls).toBe(0);
+      expect(shared.decryptCalls).toBe(0);
+      const parsesAfterSave = parse.mock.calls.length;
 
       await tab.save('account2', {dc4_auth_key: 'a2'});
-      expect(shared.decryptCalls).toBe(1);
-      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt);
+      await tab.flush();
+      expect(shared.recordReadCalls).toBe(0);
+      expect(shared.decryptCalls).toBe(0);
+      expect(shared.revisionReadCalls).toBe(2);
+      expect(parse).toHaveBeenCalledTimes(parsesAfterSave);
     } finally {
       parse.mockRestore();
     }
@@ -283,12 +329,14 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
     shared.decryptCalls = 0;
+    shared.recordReadCalls = 0;
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     await tabB.save('account3', {dc4_auth_key: 'b3'});
     await tabA.save('account2', {dc4_auth_key: 'a2'});
 
-    expect(shared.decryptCalls).toBe(3);
+    expect(shared.decryptCalls).toBe(2);
+    expect(shared.recordReadCalls).toBe(2);
     expect(readRecord(KEY_OLD)).toEqual({
       ...seeded(),
       account1: {dc2_server_salt: 'a1'},
@@ -306,7 +354,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     tab.keyStore.save(KEY_NEW);
     await expect(tab.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow();
 
-    expect(shared.decryptCalls).toBe(2);
+    expect(shared.decryptCalls).toBe(1);
     expect(readRecord(KEY_OLD)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1'}});
   });
 
@@ -555,7 +603,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     // * stored under a key this tab no longer holds
-    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+    replaceRecord(seeded(), KEY_NEW);
 
     await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
@@ -564,10 +612,10 @@ describe('two tabs, one encrypted record (passcode on)', () => {
   test('a save after a rejected one persists once the record can be read again', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
-    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+    replaceRecord(seeded(), KEY_NEW);
     await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
 
-    shared.idb.set('data', encryptWith(seeded(), KEY_OLD));
+    replaceRecord(seeded(), KEY_OLD);
     await tab.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toMatchObject({account3: {dc4_auth_key: 'b3'}});
@@ -576,29 +624,43 @@ describe('two tabs, one encrypted record (passcode on)', () => {
   test('a delete rejects when the stored record cannot be read', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
-    shared.idb.set('data', encryptWith(seeded(), KEY_NEW));
+    replaceRecord(seeded(), KEY_NEW);
 
     await expect(tab.delete('account3')).rejects.toThrow();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
 
-  test('a missing navigator lock warns only once for this store', async() => {
+  test('writes fail closed when navigator locks are unavailable', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     delete (navigator as any).locks;
 
-    await tab.save('account1', {dc2_server_salt: 'a1'});
-    await tab.save('account3', {dc4_auth_key: 'b3'});
+    await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow(
+      'Web Locks are required to write encrypted store localStorage__encrypted'
+    );
 
-    expect(shared.logs.filter(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('navigator.locks is unavailable'))).toHaveLength(1);
+    expect(shared.saveCalls).toBe(0);
+    expect(readRecord(KEY_OLD)).toEqual(seeded());
+  });
+
+  test('clear without navigator locks preserves the local and persisted record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    delete (navigator as any).locks;
+
+    await expect(tab.clear()).rejects.toThrow(
+      'Web Locks are required to write encrypted store localStorage__encrypted'
+    );
+
+    expect(await tab.get(['account1'])).toEqual([{dc2_server_salt: 'a1-old'}]);
+    expect(readRecord(KEY_OLD)).toEqual(seeded());
   });
 
   test('each failed key candidate is logged with its store and key role', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     tab.keyStore.save(KEY_NEW);
-    shared.idb.set('data', encryptWith(seeded(), {id: 0x79} as any));
+    replaceRecord(seeded(), {id: 0x79} as any);
 
     await expect(tab.reEncrypt(KEY_NEW)).rejects.toThrow();
 
@@ -622,5 +684,20 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
       String(args[0]).includes('encrypted store was cleared by another tab'))).toBe(true);
+  });
+
+  test('mergeDecrypted rejects and does not recreate a record another tab cleared', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    await tabA.clear();
+
+    await expect(tabB.mergeDecrypted({leftover: 'plaintext'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+
+    expect(shared.idb.has('data')).toBe(false);
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('encrypted store localStorage__encrypted was cleared by another tab'))).toBe(true);
   });
 });
