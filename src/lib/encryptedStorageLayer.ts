@@ -48,6 +48,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private recordSeen = false;
   /**
+   * A tab that observed its record disappear must not recreate it from stale caller data. This remains set until
+   * the tab explicitly restores data or refreshes from a record another session has restored.
+   */
+  private recordCleared = false;
+  /**
    * The key the stored record is under, as far as this tab knows. The passcode change sets the new key before it
    * re-encrypts, so the record can be under the previous one for a moment
    */
@@ -225,7 +230,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     const written = await this.withStoreLock(async() => {
       const stored = await this.readRecord();
-      if(stored === null && this.recordSeen) return; // another tab cleared the record, it must not come back from this cache
+      // Another tab cleared the record, or this tab already detected that clear: neither may restore cached data.
+      if(this.recordCleared || (stored === null && this.recordSeen)) return;
 
       const next = this.applyDirtyEntries({...leftovers, ...stored}, dirtyEntries);
       // * a save keeps the key the record is under, so it never switches the record's key mid passcode change.
@@ -244,8 +250,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       if(leftovers) throw new Error('Encrypted store was cleared by another tab');
 
       this.log.warn('encrypted store was cleared by another tab, the save is dropped');
+      this.recordCleared = true;
       this.data = {};
       this.recordSeen = false;
+      this.recordKey = undefined;
       this.dirtyEntries.clear();
       // * the saves waiting on this write must not resolve as persisted
       throw new Error('Encrypted store was cleared by another tab, the save is dropped');
@@ -286,7 +294,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // * a key this tab no longer holds, and writing over it would lose that tab's data
       const stored = await this.decryptRecord(storageData);
       // * a record this tab saw and that is gone now was cleared by another tab: the replacement must not bring it back
-      if(stored === null && this.recordSeen) throw new Error('Encrypted store was cleared by another tab');
+      if(stored === null && this.recordSeen) {
+        this.recordCleared = true;
+        throw new Error('Encrypted store was cleared by another tab');
+      }
 
       const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
       const encryptedData = await EncryptedStorageLayer.encrypt(next);
@@ -294,6 +305,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
       await this.writeRecord(encryptedData, writeKey);
       this.data = next;
+      this.recordCleared = false;
     });
 
     this.clearDirtyEntries(dirtyEntries);
@@ -405,6 +417,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private async loadFromIDB() {
     const stored = await this.readRecord();
+    this.recordCleared = false;
     this.recordSeen = stored !== null;
     this.data = stored ?? {};
     return this.data;
@@ -423,6 +436,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // them is cancelled above
       await this.settlePendingSaves(async(): Promise<void> => undefined);
       const stored = await this.readRecord();
+      if(stored !== null) this.recordCleared = false;
+      else if(this.recordSeen) this.recordCleared = true;
       this.recordSeen = stored !== null;
       this.data = stored ?? {};
     });
@@ -436,6 +451,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     (this.saveToIDBThrottled as any).clear();
     await this.queueOperation(async() => {
       const requestedKey = encryptionKey ?? await EncryptionKeyStore.get();
+      if(this.recordCleared && !this.dirtyEntries.size && !this.pendingSaves.length) return;
       // * saves often persist before callers flush; do not repeat an idle write under the same key
       if(!this.dirtyEntries.size && !this.pendingSaves.length && this.recordSeen && this.recordKey === requestedKey) return;
 

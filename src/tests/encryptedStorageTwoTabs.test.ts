@@ -219,6 +219,35 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('multiple stale saves cannot recreate a record after another tab cleared it', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
+    await expect(tabB.save('account1', {dc2_server_salt: 'a1-stale'})).rejects.toThrow();
+
+    expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('an explicit restore lets a tab save again after a cross-tab clear', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
+
+    await tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}});
+    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-restored'},
+      account3: {dc4_auth_key: 'b3-new'}
+    });
+  });
+
   test('a replacement from a tab that saw the record before another tab cleared it is rejected and does not bring it back', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
