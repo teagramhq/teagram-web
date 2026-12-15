@@ -11,12 +11,12 @@ const shared = vi.hoisted(() => {
   const idb = new Map<string, Uint8Array>();
   const locks = new Map<string, Promise<unknown>>();
   const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
-  return {idb, locks, tick};
+  return {idb, locks, tick, saveCalls: 0};
 });
 
 vi.mock('@lib/files/idb', () => ({
   default: class {
-    async save(key: string, value: Uint8Array) { await shared.tick(); shared.idb.set(key, value.slice()); }
+    async save(key: string, value: Uint8Array) { await shared.tick(); shared.saveCalls++; shared.idb.set(key, value.slice()); }
     async get(key: string) { await shared.tick(); const v = shared.idb.get(key); return v ? new Uint8Array(Array.from(v)) : undefined; }
     async delete(key: string) { await shared.tick(); shared.idb.delete(key); }
     async clear() { await shared.tick(); shared.idb.clear(); }
@@ -101,6 +101,7 @@ const seeded = () => ({
 beforeEach(() => {
   shared.idb.clear();
   shared.locks.clear();
+  shared.saveCalls = 0;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
 
@@ -157,6 +158,18 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       account1: {dc2_server_salt: 'a1'},
       account3: {dc4_auth_key: 'b3'}
     });
+  });
+
+  test('flush after a persisted save does not rewrite the encrypted record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    await tab.save('account3', {dc4_auth_key: 'b3'});
+    expect(shared.saveCalls).toBe(1);
+
+    await tab.flush();
+    expect(shared.saveCalls).toBe(1);
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
   test('re-encrypting after a key change retries with a fresh ciphertext after the active key fails', async() => {

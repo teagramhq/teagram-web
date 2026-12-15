@@ -434,7 +434,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   public async flush(encryptionKey?: CryptoKey) {
     (this.saveToIDBThrottled as any).clear();
-    await this.queueOperation(() => this.saveToIDB(encryptionKey, undefined, true));
+    await this.queueOperation(async() => {
+      const requestedKey = encryptionKey ?? await EncryptionKeyStore.get();
+      // * saves often persist before callers flush; do not repeat an idle write under the same key
+      if(!this.dirtyEntries.size && !this.pendingSaves.length && this.recordSeen && this.recordKey === requestedKey) return;
+
+      await this.saveToIDB(encryptionKey, undefined, true);
+    });
   }
 
   /**
