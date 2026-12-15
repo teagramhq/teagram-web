@@ -135,6 +135,7 @@ function reloadAfterLoggedOut(
     url.search = '';
   } else if(destination !== undefined && destination !== currentAccount) {
     url = createAppURLForAccount(destination, undefined, keepHash);
+    if(keepHash && isPrivateUsernameV1InviteFragment(url.hash)) url.hash = '';
   }
   if(Modes.test) url.searchParams.set('test', '1');
   closeWorker();

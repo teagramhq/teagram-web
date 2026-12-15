@@ -57,6 +57,27 @@ test('a private tab whose account moved reloads into its new slot when another t
   expect((reload.mock.calls[0][0] as URL).hash).toBe('#open-chat');
 });
 
+test('a moved account does not carry a private username invite hash into the new slot', async() => {
+  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+  window.history.replaceState(window.history.state, '', '/?keep=1');
+  window.location.hash = invite;
+  expect(location.hash).toBe(invite);
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+
+  handleLoggingOut({}, {accountNumber: 2, moves: {4: 2}}, 4, {
+    log: {error: vi.fn()},
+    setAuthorized: async() => {},
+    terminate: () => undefined,
+    unregister: async() => undefined,
+    closeWorker: vi.fn()
+  });
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect((reload.mock.calls[0][0] as URL).hash).toBe('');
+});
+
 test('a migrate-to sign-out clears a private username invite hash', async() => {
   const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
   const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
