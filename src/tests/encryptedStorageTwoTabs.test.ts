@@ -204,7 +204,40 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
-  test('reuses the last written plaintext while the active key and ciphertext match', async() => {
+  test('an ordinary flush leaves a re-encrypted record under its new key until the active key switches', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    await tab.reEncrypt(KEY_NEW);
+    const encryptedUnderNewKey = shared.idb.get('data')?.slice();
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+
+    await tab.flush();
+    expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
+
+    tab.keyStore.save(KEY_NEW);
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('patches cached serialized properties with escaped names and nested JSON values', async() => {
+    const initial = {
+      'quoted"account': {message: 'original'},
+      account2: {nested: [{message: 'comma, brace } quote " slash \\'}]}
+    };
+    seedRecord(initial, KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    await tab.save('quoted"account', {message: 'updated, brace } quote " slash \\'});
+    await tab.delete('account2');
+    await tab.save('new"account', {nested: {values: ['comma, value', 'brace } and quote "']}});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      'quoted"account': {message: 'updated, brace } quote " slash \\'},
+      'new"account': {nested: {values: ['comma, value', 'brace } and quote "']}}
+    });
+  });
+
+  test('reuses the last written serialized plaintext while the active key and ciphertext match', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     shared.decryptCalls = 0;
