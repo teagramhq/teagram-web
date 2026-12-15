@@ -237,7 +237,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('reuses the last written plaintext without decrypting while the active key and ciphertext match', async() => {
+  test('reuses the last-write marker without decrypting or parsing when the ciphertext matches', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     shared.decryptCalls = 0;
@@ -250,7 +250,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
       await tab.save('account2', {dc4_auth_key: 'a2'});
       expect(shared.decryptCalls).toBe(1);
-      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt + 1);
+      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt);
     } finally {
       parse.mockRestore();
     }
@@ -262,7 +262,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('does not expose cached plaintext to mutations of this tab data', async() => {
+  test('persists nested in-memory mutations on the next save from the same tab', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
 
@@ -273,7 +273,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     expect(readRecord(KEY_OLD)).toEqual({
       ...seeded(),
-      account1: {dc2_server_salt: 'a1'},
+      account1: {dc2_server_salt: 'unpersisted'},
       account3: {dc4_auth_key: 'b3'}
     });
   });

@@ -36,7 +36,7 @@
   },
   {
     "bytes": 3871,
-    "reason": "Performance CI at 3da0cb8 measured 3,871 B chat-list growth over base c7363bd (4,484,370 to 4,488,241 B): the encrypted store's cross-tab write safety and cached plaintext reuse, within the 4,000 B policy cap",
+    "reason": "Performance CI at 3da0cb8 measured 3,871 B chat-list growth over base c7363bd (4,484,370 to 4,488,241 B): encrypted-store cross-tab safety reuses the same tab's in-memory plaintext, within the 4,000 B policy cap",
     "issue": "MAIN-5169"
   }
 ]

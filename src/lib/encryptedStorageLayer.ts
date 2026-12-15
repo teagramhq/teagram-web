@@ -28,27 +28,13 @@ type StoredData = Record<string, any>;
 
 function byteArraysEqual(left: Uint8Array, right: Uint8Array) {
   if(left.length !== right.length) return false;
+  if(left.byteOffset % 4 || right.byteOffset % 4) return left.every((byte, index) => byte === right[index]);
 
-  const wordSize = Uint32Array.BYTES_PER_ELEMENT;
-  if(left.byteOffset % wordSize === 0 && right.byteOffset % wordSize === 0) {
-    const wordLength = Math.floor(left.length / wordSize);
-    const leftWords = new Uint32Array(left.buffer, left.byteOffset, wordLength);
-    const rightWords = new Uint32Array(right.buffer, right.byteOffset, wordLength);
-    for(let index = 0; index < wordLength; ++index) {
-      if(leftWords[index] !== rightWords[index]) return false;
-    }
-
-    for(let index = wordLength * wordSize; index < left.length; ++index) {
-      if(left[index] !== right[index]) return false;
-    }
-
-    return true;
-  }
-
-  for(let index = 0; index < left.length; ++index) {
-    if(left[index] !== right[index]) return false;
-  }
-
+  const wordLength = left.length >>> 2;
+  const leftWords = new Uint32Array(left.buffer, left.byteOffset, wordLength);
+  const rightWords = new Uint32Array(right.buffer, right.byteOffset, wordLength);
+  for(let index = 0; index < wordLength; ++index) if(leftWords[index] !== rightWords[index]) return false;
+  for(let index = wordLength * 4; index < left.length; ++index) if(left[index] !== right[index]) return false;
   return true;
 }
 
@@ -84,10 +70,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private recordKey: CryptoKey;
   /**
-   * The serialized plaintext and ciphertext for this tab's last write. They are reusable only while storage still
-   * has the exact ciphertext under the same active key
+   * This tab's last ciphertext. It is reusable only while storage still has the exact bytes under the same active key
    */
-  private lastWrittenRecord?: {ciphertext: Uint8Array, key: CryptoKey, plaintext: string};
+  private lastWrittenRecord?: {ciphertext: Uint8Array, key: CryptoKey};
   private warnedMissingStoreLock = false;
 
   private log: Logger;
@@ -117,20 +102,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return `${dbName}**${storeName}`;
   }
 
-  private static async encrypt(data: StoredData, encryptionKey?: CryptoKey): Promise<{
-    encryptedData: Uint8Array | null,
-    plaintext: string | null
-  }> {
-    if(!Object.keys(data).length) return {encryptedData: null, plaintext: null};
+  private static async encrypt(data: StoredData, encryptionKey?: CryptoKey): Promise<Uint8Array | null> {
+    if(!Object.keys(data).length) return null;
 
-    const plaintext = JSON.stringify(data);
-    const encryptedData = await this.encryptSerialized(plaintext, encryptionKey);
-    return {encryptedData, plaintext};
-  }
-
-  private static async encryptSerialized(plaintext: string, encryptionKey?: CryptoKey) {
     const key = encryptionKey ?? await EncryptionKeyStore.get();
-    const dataAsBuffer = convertToUint8Array(plaintext);
+    const dataAsBuffer = convertToUint8Array(JSON.stringify(data));
 
     const result = await cryptoMessagePort.invokeCryptoNew({
       method: 'aes-local-encrypt',
@@ -278,37 +254,24 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
       const activeKey = await EncryptionKeyStore.get();
       const lastWrittenRecord = this.lastWrittenRecord;
-      const matchesLastWrittenRecord = !this.recordCleared && storageData instanceof Uint8Array && activeKey &&
+      const usedLastWrittenRecord = !this.recordCleared && !leftovers && storageData instanceof Uint8Array && activeKey &&
         lastWrittenRecord?.key === activeKey &&
         byteArraysEqual(storageData, lastWrittenRecord.ciphertext);
-
-      if(matchesLastWrittenRecord && lastWrittenRecord && !leftovers) {
-        const next = this.applyDirtyEntries(JSON.parse(lastWrittenRecord.plaintext), dirtyEntries);
-        const keepsRecordKey = !rekey;
-        const writeKey = encryptionKey ?? (keepsRecordKey ? this.recordKey : undefined) ?? activeKey;
-        const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next, writeKey);
-        const encryptionTime = performance.now();
-
-        await this.writeRecord(encryptedData, writeKey, plaintext);
-
-        return {next, encryptedData, encryptionTime, usedLastWrittenRecord: true};
-      }
-
-      const stored = await this.decryptRecord(storageData, rekey);
+      const stored = usedLastWrittenRecord ? this.data : await this.decryptRecord(storageData, rekey);
       // Another tab cleared the record, or this tab already detected that clear: neither may restore cached data.
       if(this.recordCleared || (stored === null && this.recordSeen)) return;
 
-      const next = this.applyDirtyEntries({...leftovers, ...stored}, dirtyEntries);
+      const next = usedLastWrittenRecord ? this.data : this.applyDirtyEntries({...leftovers, ...stored}, dirtyEntries);
       // * a save keeps the key the record is under, so it never switches the record's key mid passcode change.
       // * only a re-encrypt (`rekey`) moves the record to the active key
       const keepsRecordKey = !rekey && stored !== null;
       const writeKey = encryptionKey ?? (keepsRecordKey ? this.recordKey : undefined) ?? await EncryptionKeyStore.get();
-      const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next, writeKey);
+      const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
       const encryptionTime = performance.now();
 
-      await this.writeRecord(encryptedData, writeKey, plaintext);
+      await this.writeRecord(encryptedData, writeKey);
 
-      return {next, encryptedData, encryptionTime, usedLastWrittenRecord: false};
+      return {next, encryptedData, encryptionTime, usedLastWrittenRecord};
     });
 
     if(!written) {
@@ -365,10 +328,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
 
       const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
-      const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next);
+      const encryptedData = await EncryptedStorageLayer.encrypt(next);
       const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
 
-      await this.writeRecord(encryptedData, writeKey, plaintext);
+      await this.writeRecord(encryptedData, writeKey);
       this.data = next;
       this.recordCleared = false;
     });
@@ -414,16 +377,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  private async writeRecord(
-    encryptedData: Uint8Array | null,
-    encryptionKey: CryptoKey,
-    plaintext: string | null
-  ) {
+  private async writeRecord(encryptedData: Uint8Array | null, encryptionKey: CryptoKey) {
     if(encryptedData) {
-      if(plaintext === null) throw new Error('Encrypted record is missing its plaintext');
-
       await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-      this.lastWrittenRecord = {ciphertext: encryptedData.slice(), key: encryptionKey, plaintext};
+      this.lastWrittenRecord = {ciphertext: encryptedData.slice(), key: encryptionKey};
     } else {
       await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
       this.lastWrittenRecord = undefined;
@@ -472,12 +429,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     // * only a re-encrypt write may fall back to the key this tab last saw the record under, to finish a change in flight.
     // * all other reads fail closed when the active key cannot decrypt the record
     const activeKey = await EncryptionKeyStore.get();
-    const lastWrittenRecord = this.lastWrittenRecord;
-    if(activeKey && lastWrittenRecord?.key === activeKey &&
-      byteArraysEqual(storageData, lastWrittenRecord.ciphertext)) {
-      return JSON.parse(lastWrittenRecord.plaintext);
-    }
-
     const candidates = allowPreviousKey && activeKey && this.recordKey && this.recordKey !== activeKey ?
       [activeKey, this.recordKey] :
       [activeKey];
