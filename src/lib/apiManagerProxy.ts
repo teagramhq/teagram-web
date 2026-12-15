@@ -14,6 +14,7 @@ import {isLogBufferEnabled} from '@lib/debug/logsBuffer';
 import sessionStorage from '@lib/sessionStorage';
 import {writeEncryptionKeyHandoff} from '@lib/passcode/keyHandoff';
 import webPushApiManager from '@lib/webPushApiManager';
+import telegramMeWebManager from '@lib/telegramMeWebManager';
 import ENVIRONMENT from '@environment/index';
 import loadStateForAllAccountsOnce from '@appManagers/utils/state/loadState';
 import {forgetLoadedChatPageSnapshot, getChatPageKey, loadChatPageSnapshot, readChatPageSnapshot, recoverPasscodeSnapshots, setChatPageAccountGuard} from '@lib/chatPageSnapshot';
@@ -752,6 +753,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       payload,
       initialAccount,
       {
+        setAuthorized: () => telegramMeWebManager.setAuthorized(false),
         terminate: () => this.invokeVoid('terminate', undefined),
         unregister: () => this.serviceWorkerRegistration?.unregister(),
         closeWorker: () => this.closeMTProtoWorker()

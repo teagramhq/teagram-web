@@ -4,7 +4,6 @@ import type {BroadcastEvents} from '@lib/rootScope';
 import rootScope from '@lib/rootScope';
 import type {State} from '@config/state';
 import toggleStorages from '@helpers/toggleStorages';
-import telegramMeWebManager from '@lib/telegramMeWebManager';
 import webPushApiManager from '@lib/webPushApiManager';
 import pause from '@helpers/schedulers/pause';
 import noop from '@helpers/noop';
@@ -44,6 +43,7 @@ export function handleLoggingOut(
   payload: LoggingOutPayload,
   initialAccount: ActiveAccountNumber,
   actions: {
+    setAuthorized: () => Promise<unknown> | void,
     terminate: () => unknown,
     unregister: () => Promise<unknown> | undefined,
     closeWorker: () => void
@@ -67,7 +67,7 @@ export function handleLoggingOut(
 
   state.promise = Promise.all([
     toggleStorages(false, true),
-    Promise.race([telegramMeWebManager.setAuthorized(false), pause(3000)]),
+    Promise.race([actions.setAuthorized(), pause(3000)]),
     webPushApiManager.unsubscribe(),
     actions.terminate(),
     actions.unregister()
@@ -182,3 +182,5 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
 
   rootScope.premium = await managers.rootScope.getPremium();
 }
+
+if(import.meta.hot) import.meta.hot.accept();
