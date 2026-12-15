@@ -585,6 +585,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.pendingSaves = [];
       try {
         await this.withStoreLock(async() => {
+          this.recordRevision = await this.readRecordRevision();
           await this.writeRecord(null);
           this.data = {};
           this.dirtyEntries.clear();

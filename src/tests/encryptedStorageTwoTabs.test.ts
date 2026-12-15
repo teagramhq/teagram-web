@@ -429,6 +429,23 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('clear advances the shared revision so another tab cannot reuse its stale cache', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.save('account1', {dc2_server_salt: 'a1-revision-1'});
+    await tabB.save('account3', {dc4_auth_key: 'b3-revision-2'});
+    expect(shared.idb.get('data_revision')).toBe(2);
+
+    await tabA.clear();
+    await expect(tabB.save('account2', {dc4_auth_key: 'a2-after-clear'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+
+    expect(shared.idb.get('data')).toBeUndefined();
+  });
+
   test('an explicit clear resets the stale-record guard for a later login', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
