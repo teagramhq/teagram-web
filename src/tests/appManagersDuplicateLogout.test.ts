@@ -69,4 +69,24 @@ describe('a duplicate account signed in again', () => {
     await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('Could not sign out the duplicate account', error));
     expect(logOut).toHaveBeenCalledWith(4);
   });
+
+  it('does not sign out a cached duplicate after its original slot was replaced before the storage event', async() => {
+    writeSlot('account1', {userId: '9', dcId: 2});
+    await AccountController.getAccounts();
+    // * Web A replaced the account, but its storage event has not invalidated the worker cache yet
+    localStorage.setItem('account1', JSON.stringify({userId: '8', dcId: 2}));
+    localStorage.setItem('account2', JSON.stringify({userId: '9', dcId: 2}));
+
+    const logOut = vi.fn(async() => {});
+    const getManagersByAccount = vi.fn(async() => ({2: {apiManager: {logOut}}}));
+    const manager = Object.create(AppManagersManager.prototype);
+    manager.getManagersByAccount = getManagersByAccount;
+    manager.start();
+
+    rootScope.dispatchEvent('account_logged_in', {accountNumber: 2, userId: 9, isNewAccount: false} as any);
+
+    await vi.waitFor(() => expect(getManagersByAccount).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(logOut).not.toHaveBeenCalled();
+  });
 });

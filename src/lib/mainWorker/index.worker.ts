@@ -214,6 +214,13 @@ port.addMultipleEventsListeners({
     return toggleStorages(enabled, clearWrite);
   },
 
+  getAccountUserId: ({accountNumber}) => {
+    return callbackify(appManagersManager.getManagersByAccount(), (managers) => {
+      const workerUserId = managers[accountNumber].rootScope.myId.toUserId();
+      return workerUserId || appManagersManager.stateManagersByAccount[accountNumber].userId || undefined;
+    });
+  },
+
   // * the snapshots travel the same port ahead of the reply, so they are in place when it resolves
   mirrorAll: ({accountNumber}, source) => {
     return callbackify(appManagersManager.getManagersByAccount(), (managers) => {

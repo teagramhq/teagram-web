@@ -1,6 +1,9 @@
 import {afterEach, expect, test, vi} from 'vitest';
+import appNavigationController from '@components/appNavigationController';
+import '@helpers/peerIdPolyfill';
 import AccountController from '@lib/accounts/accountController';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import rootScope from '@lib/rootScope';
 
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => 1, setCurrentAccount: vi.fn(), setAccountSwitchingTo: vi.fn()}));
 vi.mock('@environment/webpSupport', () => ({default: true}));
@@ -60,4 +63,39 @@ test('switching ignores a cached production account after Web A takes the slot b
   expect(setCurrentAccount).not.toHaveBeenCalled();
   expect(tabAccount).not.toHaveBeenCalled();
   expect(updateTabState).not.toHaveBeenCalled();
+});
+
+test('a worker account mismatch reloads before publishing the new tab account', async() => {
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  localStorage.setItem('account2', JSON.stringify({userId: '42', dcId: 2}));
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  expect((await AccountController.get(2)).userId).toBe(42);
+  // * Web A replaces the production user before this tab receives its storage event
+  localStorage.setItem('account2', JSON.stringify({userId: '9', dcId: 2}));
+
+  const proxy = (await import('@lib/apiManagerProxy')).default as any;
+  const previousMyId = rootScope.myId;
+  rootScope.myId = 42 as any;
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const invoke = vi.spyOn(proxy, 'invoke').mockResolvedValue(42 as any);
+  const invokeVoid = vi.spyOn(proxy, 'invokeVoid').mockResolvedValue(undefined);
+  const tabAccount = vi.fn();
+  proxy.serviceMessagePort = {invokeVoid: tabAccount};
+  proxy.closeMTProtoWorker = vi.fn();
+  const updateTabState = vi.spyOn(proxy, 'updateTabState').mockImplementation(() => {});
+
+  try {
+    await proxy.switchAccount(2);
+
+    expect(invoke).toHaveBeenCalledWith('getAccountUserId', {accountNumber: 2});
+    expect(reload).toHaveBeenCalledOnce();
+    expect((reload.mock.calls[0][0] as URL).searchParams.get('account')).toBe('2');
+    expect(invokeVoid).toHaveBeenCalledWith('terminate', undefined);
+    expect(tabAccount).not.toHaveBeenCalled();
+    expect(updateTabState).not.toHaveBeenCalled();
+    expect(setCurrentAccount).not.toHaveBeenCalled();
+  } finally {
+    rootScope.myId = previousMyId;
+  }
 });

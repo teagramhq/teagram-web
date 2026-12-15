@@ -23,6 +23,7 @@ import type {UnconfirmedAuthorization} from '@appManagers/appAccountManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import type {BotConnectionReview} from '@appManagers/appBusinessManager';
 import type {StreamedMessageDraft, StreamedMessageDraftRemovalReason} from '@appManagers/utils/messages/streamedMessageDrafts';
+import type {LoggingOutPayload} from '@config/broadcastChannel';
 import {NULL_PEER_ID, UserAuth} from '@appManagers/constants';
 import EventListenerBase, {EventListenerListeners} from '@helpers/eventListenerBase';
 import {MOUNT_CLASS_TO} from '@config/debug';
@@ -214,7 +215,7 @@ export type BroadcastEvents = {
 
   'service_notification': Update.updateServiceNotification,
 
-  'logging_out': {accountNumber?: ActiveAccountNumber, migrateTo?: ActiveAccountNumber, moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>},
+  'logging_out': LoggingOutPayload,
 
   'payment_sent': {peerId: PeerId, mid: number, receiptMessage: Message.messageService},
 

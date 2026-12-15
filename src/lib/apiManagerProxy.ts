@@ -742,15 +742,25 @@ class ApiManagerProxy extends MTProtoMessagePort {
     });
   }
 
-  // * a sign-out reaches this tab from its worker and from the other tabs' broadcast: one reload is enough
-  private loggingOutHandled = false;
-  private onLoggingOut({accountNumber, migrateTo, moves}: BroadcastEvents['logging_out']) {
-    if(this.loggingOutHandled) return;
-    this.loggingOutHandled = true;
+  // * The worker and broadcast channel deliver the same event; separate sign-outs can arrive before this tab reloads.
+  private loggingOutHandled = new Set<string>();
+  private pendingLoggingOut: BroadcastEvents['logging_out'][] = [];
+  private loggingOutPromise?: Promise<void>;
+  private onLoggingOut(payload: BroadcastEvents['logging_out']) {
+    const eventKey = payload.eventId ? `event:${payload.eventId}` : `payload:${JSON.stringify([
+      payload.accountNumber ?? null,
+      payload.migrateTo ?? null,
+      Object.entries(payload.moves ?? {}).sort(([a], [b]) => Number(a) - Number(b))
+    ])}`;
+    if(this.loggingOutHandled.has(eventKey)) return;
+    this.loggingOutHandled.add(eventKey);
+    this.pendingLoggingOut.push(payload);
+    if(this.loggingOutPromise) return;
 
+    const initialAccount = getCurrentAccount();
     forgetLoadedChatPageSnapshot();
     // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
-    Promise.all([
+    this.loggingOutPromise = Promise.all([
       toggleStorages(false, true),
       Promise.race([
         // TODO: Check here
@@ -760,8 +770,24 @@ class ApiManagerProxy extends MTProtoMessagePort {
       webPushApiManager.unsubscribe(),
       this.invokeVoid('terminate', undefined), // * terminate mtproto worker
       this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
-    ]).finally(() => {
-      this.onLoggedOut(accountNumber, migrateTo, moves);
+    ]).catch(noop).then(() => {
+      let destinationAccount: ActiveAccountNumber | undefined = initialAccount;
+      let shouldClearLocation = false;
+      for(const event of this.pendingLoggingOut.splice(0)) {
+        if(event.accountNumber === undefined) {
+          destinationAccount = undefined;
+          shouldClearLocation = true;
+        } else if(destinationAccount !== undefined && event.moves?.[destinationAccount]) {
+          destinationAccount = event.moves[destinationAccount];
+        } else if(destinationAccount === event.accountNumber) {
+          destinationAccount = event.migrateTo;
+          shouldClearLocation = !event.migrateTo;
+        }
+      }
+
+      this.reloadAfterLoggedOut(initialAccount, destinationAccount, shouldClearLocation);
+    }).finally(() => {
+      this.loggingOutPromise = undefined;
     });
   }
 
@@ -770,23 +796,35 @@ class ApiManagerProxy extends MTProtoMessagePort {
     migrateTo?: ActiveAccountNumber,
     moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>
   ) {
-    let url = new URL(location.href);
-    // A link opened while signed out must survive this reload; an invite secret never does.
-    const keptFragment = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
-
     const currentAccount = getCurrentAccount();
+    let destinationAccount: ActiveAccountNumber | undefined = currentAccount;
+    let shouldClearLocation = false;
     if(!accountNumber) {
-      url.hash = keptFragment;
-      url.search = '';
+      destinationAccount = undefined;
+      shouldClearLocation = true;
     } else if(moves?.[currentAccount]) {
       // * the account of this tab moved down to the slot the sign-out's shift gave it, which need not be the one before
-      url = createAppURLForAccount(moves[currentAccount], undefined, true);
+      destinationAccount = moves[currentAccount];
     } else if(currentAccount === accountNumber) {
-      if(migrateTo) url = createAppURLForAccount(migrateTo);
-      else {
-        url.hash = keptFragment;
-        url.search = '';
-      }
+      destinationAccount = migrateTo;
+      shouldClearLocation = !migrateTo;
+    }
+
+    this.reloadAfterLoggedOut(currentAccount, destinationAccount, shouldClearLocation);
+  }
+
+  private reloadAfterLoggedOut(
+    currentAccount: ActiveAccountNumber,
+    destinationAccount: ActiveAccountNumber | undefined,
+    shouldClearLocation: boolean
+  ) {
+    let url = new URL(location.href);
+    if(shouldClearLocation) {
+      // A link opened while signed out must survive this reload; an invite secret never does.
+      url.hash = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
+      url.search = '';
+    } else if(destinationAccount !== undefined && destinationAccount !== currentAccount) {
+      url = createAppURLForAccount(destinationAccount, undefined, true);
     }
 
     if(Modes.test) {
@@ -1505,6 +1543,19 @@ class ApiManagerProxy extends MTProtoMessagePort {
     // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
     if(!AccountController.isSignedIn(accountData)) {
       throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});
+    }
+
+    const workerUserId = await this.invoke('getAccountUserId', {accountNumber});
+    if(!(await AccountController.holds(accountNumber, accountData.userId))) {
+      throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});
+    }
+
+    // * Web A can replace a production slot while its worker still holds the previous user's managers and mirrors.
+    if(String(workerUserId) !== String(accountData.userId)) {
+      this.invokeVoid('terminate', undefined);
+      this.closeMTProtoWorker();
+      appNavigationController.reload(createAppURLForAccount(accountNumber));
+      return;
     }
 
     setCurrentAccount(accountNumber);

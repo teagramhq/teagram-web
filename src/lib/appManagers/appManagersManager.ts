@@ -169,6 +169,7 @@ export class AppManagersManager {
       if(existing) {
         const [otherAccountNumber] = existing;
         const managersByAccount = await this.getManagersByAccount();
+        if(!(await AccountController.holds(otherAccountNumber, userId.toPeerId(false)))) return;
         // * the account it duplicates is where the sign-out's shift leaves it, which Web A's slots can make other than one down
         managersByAccount[accountNumber].apiManager.logOut(otherAccountNumber)
         .catch((error) => log.error('Could not sign out the duplicate account', error));

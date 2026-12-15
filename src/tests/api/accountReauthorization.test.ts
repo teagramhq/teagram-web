@@ -1,5 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+import '@helpers/peerIdPolyfill';
 import {ApiManager} from '@appManagers/apiManager';
 import AccountController from '@lib/accounts/accountController';
 import rootScope from '@lib/rootScope';
@@ -43,6 +44,7 @@ describe('account reauthorization', () => {
 
     await manager.setUserAuth({id: 42, dcID: 2, date: 1} as any, true);
     expect(accountData.newAccountUserId).toBe(42);
+    (manager as any).rootScope.myId = 42 as any;
 
     await manager.setUserAuth({id: 42, dcID: 2, date: 2} as any);
 

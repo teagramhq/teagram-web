@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   clearAccountStores: vi.fn(async() => {}),
   clearSessionStores: vi.fn(async() => {}),
   shiftStorages: vi.fn(async() => {}),
+  beginSnapshotShift: vi.fn(async(): Promise<never[]> => []),
   commonClear: vi.fn(async() => {}),
   encryptedClear: vi.fn(async() => {}),
   cacheDeleteAll: vi.fn(async() => {})
@@ -22,7 +23,7 @@ vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: vi.fn()}}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
 vi.mock('@lib/chatPageSnapshot', () => ({
-  beginChatPageSnapshotShift: async(): Promise<never[]> => [],
+  beginChatPageSnapshotShift: mocks.beginSnapshotShift,
   finishChatPageSnapshotShift: async() => {}
 }));
 vi.mock('@lib/broadcastChannelWrapper', () => ({createBroadcastChannelWrapper: () => ({emit: vi.fn(), close: vi.fn()})}));
@@ -35,6 +36,7 @@ import '@helpers/peerIdPolyfill';
 import {ApiManager} from '@appManagers/apiManager';
 import AccountController from '@lib/accounts/accountController';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
+import rootScope from '@lib/rootScope';
 import {createGuestAccountLifecycle, type GuestServerIdentity} from '@lib/guestAccountLifecycle';
 import {saveGuestCredentials} from '@lib/guestCredentialStorage';
 import sessionStorage from '@lib/sessionStorage';
@@ -49,12 +51,14 @@ function writeSlot(key: string, value: unknown) {
   window.dispatchEvent(new StorageEvent('storage', {key: null}));
 }
 
-function createManager(accountNumber: ActiveAccountNumber) {
+function createManager(accountNumber: ActiveAccountNumber, userId?: number) {
   const manager = Object.create(ApiManager.prototype) as any;
   Object.assign(manager, {
     accountNumber,
-    rootScope: {dispatchEvent: vi.fn()},
-    log: {error: vi.fn()}
+    rootScope: {myId: (userId || 0) as any, dispatchEvent: vi.fn()},
+    log: {error: vi.fn()},
+    appUsersManager: {saveApiUser: vi.fn()},
+    appAccountManager: {saveSessionUser: vi.fn()}
   });
   return manager as ApiManager & {rootScope: {dispatchEvent: ReturnType<typeof vi.fn>}};
 }
@@ -124,11 +128,11 @@ describe('API manager account cleanup', () => {
 
     // * Web A vacates slot 3 after the predicted destination was read, before the locked shift
     localStorage.removeItem('account3');
-    const manager = createManager(2);
+    const manager = createManager(2, 9);
     await manager.logOut(4);
 
     const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
-    expect(loggingOut?.[1]).toEqual({accountNumber: 2, migrateTo: 3, moves: {3: 2, 4: 3}});
+    expect(loggingOut?.[1]).toMatchObject({accountNumber: 2, migrateTo: 3, moves: {3: 2, 4: 3}});
     expect((await AccountController.get(3, true)).userId).toBe(9);
     expect((await AccountController.get(4, true)).userId).toBeUndefined();
     expect(mocks.shiftStorages).toHaveBeenCalledWith([2, 3, 4]);
@@ -138,11 +142,11 @@ describe('API manager account cleanup', () => {
     writeSlot('account1', {userId: '9', dcId: 2});
     writeSlot('account3', {userId: '9', dcId: 2});
 
-    const manager = createManager(3);
+    const manager = createManager(3, 9);
     await manager.logOut(1);
 
     const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
-    expect(loggingOut?.[1]).toEqual({accountNumber: 3, migrateTo: 1, moves: {4: 3}});
+    expect(loggingOut?.[1]).toMatchObject({accountNumber: 3, migrateTo: 1, moves: {4: 3}});
     expect((await AccountController.get(1, true)).userId).toBe(9);
     expect((await AccountController.get(3, true)).userId).toBeUndefined();
     expect(mocks.shiftStorages).toHaveBeenCalledWith([3, 4]);
@@ -174,7 +178,7 @@ describe('API manager account cleanup', () => {
 
   it('logs a local cleanup failure when the timeout clears before auth logout finishes', async() => {
     writeSlot('account1', {userId: '42', dcId: 2, dc2_auth_key: 'ab'.repeat(256)});
-    const manager = createManager(1);
+    const manager = createManager(1, 42);
     const cleanupError = new Error('account slot changed');
     vi.spyOn(AccountController, 'whenUpdated').mockRejectedValue(cleanupError);
 
@@ -198,5 +202,52 @@ describe('API manager account cleanup', () => {
 
     finishAuthLogout();
     await expect(loggingOut).rejects.toBe(cleanupError);
+  });
+
+  it.each(['remote logout', 'local logout'])('does not clear a replacement account after %s waits for snapshots', async(path) => {
+    writeSlot('account1', {userId: '42', dcId: 2, dc2_auth_key: 'ab'.repeat(256)});
+    const manager = createManager(1, 42) as any;
+    manager.invokeApi = vi.fn().mockResolvedValue(undefined);
+
+    let finishSnapshotShift!: (held: never[]) => void;
+    mocks.beginSnapshotShift.mockImplementationOnce(() => new Promise((resolve) => {
+      finishSnapshotShift = resolve;
+    }));
+
+    const loggingOut = path === 'remote logout' ? manager.logOut() : manager.logOutLocally();
+    await vi.waitFor(() => expect(finishSnapshotShift).toBeDefined());
+
+    // * another tab replaces the initiating user while the snapshot worker is still holding the shift
+    localStorage.setItem('account1', JSON.stringify({userId: '9', dcId: 2, dc2_auth_key: 'cd'.repeat(256)}));
+    finishSnapshotShift([]);
+
+    await expect(loggingOut).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    expect(manager.invokeApi).not.toHaveBeenCalled();
+    expect((await AccountController.get(1, true)).userId).toBe(9);
+    expect(mocks.shiftStorages).not.toHaveBeenCalled();
+    expect(manager.rootScope.dispatchEvent).not.toHaveBeenCalledWith('logging_out', expect.anything());
+  });
+
+  it.each([
+    ['a replacement production account', {userId: '9', dcId: 2, dc2_auth_key: 'cd'.repeat(256)}],
+    ['a replacement foreign account', {userId: '9', isTest: true, dcId: 2, dc2_auth_key: 'cd'.repeat(256)}]
+  ])('rejects sign-in when another tab fills Add Account slot with %s', async(_name, replacement) => {
+    const manager = createManager(2) as any;
+    let finishBaseDcId!: (dcId: number) => void;
+    manager.getBaseDcId = vi.fn(() => new Promise((resolve) => {
+      finishBaseDcId = resolve;
+    }));
+
+    const dispatchEvent = vi.spyOn(rootScope, 'dispatchEvent');
+    const signingIn = manager.setUser({_: 'user', id: 42} as any, true);
+    await vi.waitFor(() => expect(finishBaseDcId).toBeDefined());
+    writeSlot('account2', replacement);
+    finishBaseDcId(2);
+
+    await expect(signingIn).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    expect(manager.rootScope.dispatchEvent).not.toHaveBeenCalledWith('user_auth', expect.anything());
+    expect(dispatchEvent).not.toHaveBeenCalledWith('account_logged_in', expect.anything());
+    expect((await AccountController.get(2, true)).userId).toBe(9);
+    expect((await AccountController.get(2, true)).dc2_auth_key).toBe('cd'.repeat(256));
   });
 });

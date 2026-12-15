@@ -40,7 +40,7 @@ import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
-import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, SlotMoves} from '@lib/guestAccountLocalCleanup';
+import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, createSlotChangedError, SlotMoves} from '@lib/guestAccountLocalCleanup';
 import {createBroadcastChannelWrapper} from '@lib/broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
@@ -57,6 +57,11 @@ import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';
 const PREMIUM_FILE_NETWORKERS_COUNT = 6;
 const REGULAR_FILE_NETWORKERS_COUNT = 3;
 const DESTROY_NETWORKERS = true;
+let loggingOutEventCounter = 0;
+
+function createLoggingOutEventId() {
+  return `${Date.now().toString(36)}-${(++loggingOutEventCounter).toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 // * `moves` is sent only when a slot moved: a sign-out that shifts nothing says just which account it was
 const slotMovesPayload = (moves?: SlotMoves) => Object.keys(moves ?? {}).length ? {moves} : {};
@@ -435,12 +440,13 @@ export class ApiManager extends ApiManagerMethods {
     return this.baseDcId as TrueDcId;
   }
 
-  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false) {
+  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false, expectedSlotUserId?: PeerId) {
     if(typeof(userAuth) === 'string' || typeof(userAuth) === 'number') {
       userAuth = {dcID: 0, date: tsNow(true), id: userAuth.toPeerId(false)};
     }
 
-    this.rootScope.dispatchEvent('user_auth', userAuth);
+    // * The auth response may wait on the DC lookup while another tab takes this slot.
+    expectedSlotUserId ??= this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
 
     if(!userAuth.dcID) {
       const baseDcId = await this.getBaseDcId();
@@ -450,17 +456,26 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     const accountNumber = this.getAccountNumber();
-    const accountData = isNewAccount ? undefined : await AccountController.get(accountNumber);
     // * a sign-in is over once the account is recorded: a tab that switches to it right after reads it
-    await AccountController.update(accountNumber, {
-      date: (userAuth as UserAuth).date,
-      userId: (userAuth as UserAuth).id,
-      dcId: (userAuth as UserAuth).dcID as TrueDcId,
-      sign_in_dc_id: undefined,
-      newAccountUserId: isNewAccount ? userAuth.id :
-        accountData?.newAccountUserId === userAuth.id ? userAuth.id : null
+    const updatedAccount = await AccountController.update(accountNumber, (accountData) => {
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
+
+      return {
+        date: (userAuth as UserAuth).date,
+        userId: (userAuth as UserAuth).id,
+        dcId: (userAuth as UserAuth).dcID as TrueDcId,
+        sign_in_dc_id: undefined,
+        newAccountUserId: isNewAccount ? userAuth.id :
+          accountData.newAccountUserId === userAuth.id ? userAuth.id : null
+      };
     });
 
+    // * AccountController leaves foreign slots untouched before invoking the update callback.
+    if(AccountController.isForeign(updatedAccount) || String(updatedAccount.userId) !== String(userAuth.id)) {
+      throw createSlotChangedError();
+    }
+
+    this.rootScope.dispatchEvent('user_auth', userAuth);
     this.appAccountManager.saveSessionUser();
   }
 
@@ -499,6 +514,7 @@ export class ApiManager extends ApiManagerMethods {
     this.loggingOut = true;
 
     const accountNumber = this.getAccountNumber();
+    const expectedSlotUserId = this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
@@ -507,9 +523,12 @@ export class ApiManager extends ApiManagerMethods {
       released = true;
     };
     try {
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       held = await beginChatPageSnapshotShift(accountNumber);
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       const totalAccounts = await AccountController.getTotalAccounts();
       const accountData = await AccountController.get(accountNumber);
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
 
       const logoutPromises: Promise<any>[] = [];
 
@@ -523,7 +542,7 @@ export class ApiManager extends ApiManagerMethods {
       let clearing: Promise<void>;
       const clear = () => (clearing ??= (async() => {
         try {
-          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, migrateAccountFrom, release);
+          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, expectedSlotUserId, migrateAccountFrom, release);
         } finally {
           await release();
         }
@@ -546,6 +565,7 @@ export class ApiManager extends ApiManagerMethods {
 
     this.loggingOut = true;
     const accountNumber = this.getAccountNumber();
+    const expectedSlotUserId = this.rootScope.myId?.toUserId().toPeerId(false) || undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
@@ -554,12 +574,15 @@ export class ApiManager extends ApiManagerMethods {
       released = true;
     };
     try {
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       held = await beginChatPageSnapshotShift(accountNumber);
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       const [totalAccounts, accountData] = await Promise.all([
         AccountController.getTotalAccounts(),
         AccountController.get(accountNumber)
       ]);
-      await this.clearAccountLocally(accountNumber, totalAccounts, accountData, undefined, release);
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
+      await this.clearAccountLocally(accountNumber, totalAccounts, accountData, expectedSlotUserId, undefined, release);
     } catch(error) {
       this.loggingOut = false;
       throw error;
@@ -572,6 +595,7 @@ export class ApiManager extends ApiManagerMethods {
     accountNumber: ActiveAccountNumber,
     totalAccounts: number,
     accountData: Awaited<ReturnType<typeof AccountController.get>>,
+    expectedSlotUserId: PeerId | undefined,
     migrateAccountFrom?: ActiveAccountNumber,
     beforeClose?: () => Promise<void>
   ) {
@@ -588,7 +612,7 @@ export class ApiManager extends ApiManagerMethods {
     // * a write still on its way would bring the data back after it is gone
     await AccountController.whenUpdated(accountNumber);
     const moves = await clearGuestAccountLocalState(accountNumber, {
-      expectedSlotUserId: accountData.userId,
+      expectedSlotUserId,
       migrateAccountFrom,
       beforeClear: async() => {
         try {
@@ -603,7 +627,7 @@ export class ApiManager extends ApiManagerMethods {
     this.baseDcId = undefined;
     // * getSlotMoves maps every slot that moved, so this fallback keeps the account in its unchanged slot.
     const migrateTo = migrateAccountFrom === undefined ? undefined : moves[migrateAccountFrom] ?? migrateAccountFrom;
-    const payload = {accountNumber, migrateTo, ...slotMovesPayload(moves)};
+    const payload = {eventId: createLoggingOutEventId(), accountNumber, migrateTo, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);
     broadcastLoggingOut(payload);
   }
@@ -630,7 +654,7 @@ export class ApiManager extends ApiManagerMethods {
       await release();
     }
     this.baseDcId = undefined;
-    const payload = {accountNumber, ...slotMovesPayload(moves)};
+    const payload = {eventId: createLoggingOutEventId(), accountNumber, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);
     broadcastLoggingOut(payload);
   }
@@ -654,8 +678,9 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     IDB.closeDatabases();
-    globalRootScope.dispatchEvent('logging_out', {});
-    broadcastLoggingOut({});
+    const payload = {eventId: createLoggingOutEventId()};
+    globalRootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
   private generateNetworkerGetKey(dcId: DcId, transportType: TransportType, connectionType: ConnectionType) {

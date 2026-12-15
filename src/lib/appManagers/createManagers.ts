@@ -155,6 +155,9 @@ export default function createManagers(
   }
 
   Object.assign(managers.rootScope, {managers});
+  managers.rootScope.addEventListener('user_auth', ({id}) => {
+    stateManager.userId = id.toUserId();
+  });
 
   const promises: Array<Promise<(() => void) | void> | void>[] = [];
   let names = Object.keys(managers) as (keyof T)[];
@@ -183,7 +186,13 @@ export default function createManagers(
   }
 
   if(userId) {
-    managers.apiManager.setUserAuth(userId);
+    managers.apiManager.setUserAuth(userId, false, userId.toPeerId(false)).catch((error) => {
+      if(error?.type === 'GUEST_ACCOUNT_SLOT_CHANGED') {
+        managers.apiManager.log.warn('account changed before worker authorization was initialized', error);
+      } else {
+        managers.apiManager.log.error('failed to initialize account authorization', error);
+      }
+    });
   }
 
   return Promise.all(promises).then(() => {
