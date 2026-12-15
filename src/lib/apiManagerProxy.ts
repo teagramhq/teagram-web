@@ -1501,7 +1501,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
   public async switchAccount(accountNumber: ActiveAccountNumber) {
     // * who the account is goes in with it: its events are let in from here on, and what they bring is checked
     // * against it (an incoming call is the account's only when it is addressed to it)
-    const accountData = await AccountController.get(accountNumber);
+    const accountData = await AccountController.get(accountNumber, true);
     // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
     if(!AccountController.isSignedIn(accountData)) {
       throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});

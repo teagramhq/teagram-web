@@ -518,7 +518,7 @@ describe('guest account lifecycle', () => {
 
     expect(state.invokeApi).not.toHaveBeenCalled();
     expect(state.records).toHaveLength(0);
-    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42);
+    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42, 42);
   });
 
   it.each([
@@ -567,7 +567,7 @@ describe('guest account lifecycle', () => {
     await expect(createGuestAccountLifecycle(state.dependencies).reauthenticate()).resolves.toEqual({kind: 'unrecoverable', username: invalidatedRecord.username});
     expect(state.records).toHaveLength(0);
     expect(invalidatedRecord.password).toBe('');
-    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42);
+    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42, undefined);
     expect(state.dependencies.setUser).not.toHaveBeenCalled();
     expect(state.invokeApi.mock.calls.map(([method]) => method)).toEqual(['auth.sendCode', 'auth.signIn']);
   });
@@ -599,7 +599,7 @@ describe('guest account lifecycle', () => {
     expect(state.dependencies.setUser).not.toHaveBeenCalled();
     expect(state.records).toHaveLength(0);
     expect(invalidatedRecord.password).toBe('');
-    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42);
+    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42, undefined);
   });
 
   it('clears credentials after SRP confirms the saved password is invalid', async() => {
@@ -629,7 +629,7 @@ describe('guest account lifecycle', () => {
 
     expect(state.records).toHaveLength(0);
     expect(invalidatedRecord.password).toBe('');
-    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42);
+    expect(state.clearInvalidatedAccount).toHaveBeenCalledWith(1, 42, undefined);
   });
 
   it('preserves saved credentials when password verification fails in transport', async() => {

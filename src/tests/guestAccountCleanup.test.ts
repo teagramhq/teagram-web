@@ -75,8 +75,8 @@ function createLifecycle(overrides: Partial<GuestAccountLifecycleDependencies> =
     getAccountUserId: async() => undefined,
     readCredentials: () => sessionStorage.get('guestCredentials', false),
     writeCredentials: async(records) => { await sessionStorage.set({guestCredentials: records}); },
-    clearInvalidatedAccount: async(accountNumber, userId) => {
-      await clearInvalidatedGuestAccount(accountNumber, userId);
+    clearInvalidatedAccount: async(accountNumber, userId, expectedSlotUserId) => {
+      await clearInvalidatedGuestAccount(accountNumber, userId, expectedSlotUserId);
     },
     withServerLock: async(_name, callback) => callback(),
     invokeApi,
@@ -178,7 +178,7 @@ describe('a Web A account in another slot', () => {
     const clearCredentials = vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
 
     try {
-      await clearInvalidatedGuestAccount(1, 42);
+      await clearInvalidatedGuestAccount(1, 42, 42);
     } finally {
       clearCredentials.mockRestore();
     }

@@ -40,7 +40,7 @@ import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
-import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, createSlotChangedError, SlotMoves} from '@lib/guestAccountLocalCleanup';
+import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, SlotMoves} from '@lib/guestAccountLocalCleanup';
 import {createBroadcastChannelWrapper} from '@lib/broadcastChannelWrapper';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
@@ -491,7 +491,7 @@ export class ApiManager extends ApiManagerMethods {
     });
   }
 
-  public async logOut(migrateAccountTo?: ActiveAccountNumber) {
+  public async logOut(migrateAccountFrom?: ActiveAccountNumber) {
     if(this.loggingOut) {
       return;
     }
@@ -523,7 +523,7 @@ export class ApiManager extends ApiManagerMethods {
       let clearing: Promise<void>;
       const clear = () => (clearing ??= (async() => {
         try {
-          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, migrateAccountTo, release);
+          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, migrateAccountFrom, release);
         } finally {
           await release();
         }
@@ -572,7 +572,7 @@ export class ApiManager extends ApiManagerMethods {
     accountNumber: ActiveAccountNumber,
     totalAccounts: number,
     accountData: Awaited<ReturnType<typeof AccountController.get>>,
-    migrateAccountTo?: ActiveAccountNumber,
+    migrateAccountFrom?: ActiveAccountNumber,
     beforeClose?: () => Promise<void>
   ) {
     let accountNumberOnlyCredentialCleanup = false;
@@ -587,29 +587,34 @@ export class ApiManager extends ApiManagerMethods {
 
     // * a write still on its way would bring the data back after it is gone
     await AccountController.whenUpdated(accountNumber);
-    // * the account signed out must still be in its slot: Web A may have taken the slot while the server answered
-    if(!(await AccountController.holds(accountNumber, accountData.userId))) throw createSlotChangedError();
-
-    try {
-      await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
-    } catch(error) {
-      this.log.error('failed to clear guest credentials during logout', error);
-      await clearAllGuestCredentials();
-    }
-
+    const moves = await clearGuestAccountLocalState(accountNumber, {
+      expectedSlotUserId: accountData.userId,
+      migrateAccountFrom,
+      beforeClear: async() => {
+        try {
+          await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
+        } catch(error) {
+          this.log.error('failed to clear guest credentials during logout', error);
+          await clearAllGuestCredentials();
+        }
+      },
+      beforeClose
+    });
     this.baseDcId = undefined;
-    const moves = await clearGuestAccountLocalState(accountNumber, migrateAccountTo, beforeClose);
-    const payload = {accountNumber, migrateTo: migrateAccountTo, ...slotMovesPayload(moves)};
+    const migrateTo = migrateAccountFrom === undefined ? undefined : moves[migrateAccountFrom] ?? migrateAccountFrom;
+    const payload = {accountNumber, migrateTo, ...slotMovesPayload(moves)};
     this.rootScope.dispatchEvent('logging_out', payload);
     broadcastLoggingOut(payload);
   }
 
-  public async clearInvalidatedGuestAccount(accountNumber: ActiveAccountNumber, userId?: PeerId) {
+  public async clearInvalidatedGuestAccount(
+    accountNumber: ActiveAccountNumber,
+    userId: PeerId | undefined,
+    expectedSlotUserId: PeerId | undefined
+  ) {
     if(this.getAccountNumber() !== accountNumber) {
       throw Object.assign(new Error('Guest account context changed before local cleanup'), {type: 'GUEST_ACCOUNT_CONTEXT_CHANGED'});
     }
-    if(userId !== undefined && !(await AccountController.holds(accountNumber, userId))) throw createSlotChangedError();
-
     const held = await beginChatPageSnapshotShift(accountNumber);
     let released = false;
     const release = async() => {
@@ -619,7 +624,7 @@ export class ApiManager extends ApiManagerMethods {
     };
     let moves: Awaited<ReturnType<typeof clearInvalidatedGuestAccountLocally>>;
     try {
-      moves = await clearInvalidatedGuestAccountLocally(accountNumber, userId, release);
+      moves = await clearInvalidatedGuestAccountLocally(accountNumber, userId, expectedSlotUserId, release);
     } finally {
       await release();
     }

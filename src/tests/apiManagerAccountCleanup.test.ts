@@ -1,0 +1,135 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  clearAccountStores: vi.fn(async() => {}),
+  clearSessionStores: vi.fn(async() => {}),
+  shiftStorages: vi.fn(async() => {}),
+  commonClear: vi.fn(async() => {}),
+  encryptedClear: vi.fn(async() => {}),
+  cacheDeleteAll: vi.fn(async() => {})
+}));
+
+vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
+  clearAllStoresForAccount: mocks.clearAccountStores,
+  clearSessionStores: mocks.clearSessionStores,
+  shiftStorages: mocks.shiftStorages
+}}));
+vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
+vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
+vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
+vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: vi.fn()}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
+vi.mock('@lib/chatPageSnapshot', () => ({
+  beginChatPageSnapshotShift: async(): Promise<never[]> => [],
+  finishChatPageSnapshotShift: async() => {}
+}));
+vi.mock('@lib/broadcastChannelWrapper', () => ({createBroadcastChannelWrapper: () => ({emit: vi.fn(), close: vi.fn()})}));
+vi.mock('@lib/guestCredentialBroadcast', () => ({
+  notifyGuestCredentialInvalidation: vi.fn(),
+  listenForGuestCredentialInvalidation: () => () => {}
+}));
+
+import '@helpers/peerIdPolyfill';
+import {ApiManager} from '@appManagers/apiManager';
+import AccountController from '@lib/accounts/accountController';
+import {createGuestAccountLifecycle, type GuestServerIdentity} from '@lib/guestAccountLifecycle';
+import {saveGuestCredentials} from '@lib/guestCredentialStorage';
+import sessionStorage from '@lib/sessionStorage';
+
+const identity: GuestServerIdentity = {
+  serverId: `custom-${'a'.repeat(64)}`,
+  keyFingerprint: 'b'.repeat(64)
+};
+
+function writeSlot(key: string, value: unknown) {
+  localStorage.setItem(key, JSON.stringify(value));
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+}
+
+function createManager(accountNumber: 1 | 2) {
+  const manager = Object.create(ApiManager.prototype) as any;
+  Object.assign(manager, {
+    accountNumber,
+    rootScope: {dispatchEvent: vi.fn()},
+    log: {error: vi.fn()}
+  });
+  return manager as ApiManager & {rootScope: {dispatchEvent: ReturnType<typeof vi.fn>}};
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  vi.clearAllMocks();
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('API manager account cleanup', () => {
+  it('clears an invalid saved guest through the manager when its slot is empty', async() => {
+    const manager = createManager(1);
+    const clearInvalidated = vi.spyOn(manager, 'clearInvalidatedGuestAccount');
+    await saveGuestCredentials([{
+      version: 1,
+      serverId: identity.serverId,
+      keyFingerprint: identity.keyFingerprint,
+      username: `guest_${'a'.repeat(16)}`,
+      password: 'P'.repeat(43),
+      status: 'committed',
+      accountUserId: 42,
+      accountNumber: 1
+    }]);
+
+    const lifecycle = createGuestAccountLifecycle({
+      getServerIdentity: () => identity,
+      isServerIdentityCurrent: () => true,
+      getCurrentAccountNumber: () => 1,
+      getAccountUserId: async(accountNumber) => (await AccountController.get(accountNumber)).userId,
+      readCredentials: () => sessionStorage.get('guestCredentials', false),
+      writeCredentials: saveGuestCredentials,
+      clearInvalidatedAccount: (accountNumber, userId, expectedSlotUserId) =>
+        manager.clearInvalidatedGuestAccount(accountNumber, userId, expectedSlotUserId),
+      withServerLock: async(_name, callback) => callback(),
+      invokeApi: async(method) => {
+        if(method === 'auth.sendCode') return {_: 'auth.sentCode', phone_code_hash: 'code-hash'};
+        if(method === 'auth.signIn') throw {type: 'SESSION_PASSWORD_NEEDED'};
+        throw new Error(`Unexpected API method ${method}`);
+      },
+      setUser: async() => {},
+      updatePasswordSettings: async() => true,
+      verifyPassword: async() => true,
+      signInWithPassword: async() => { throw {type: 'PASSWORD_HASH_INVALID'}; },
+      notifyInvalidation: vi.fn(),
+      subscribeInvalidation: () => () => {}
+    });
+
+    await expect(lifecycle.reauthenticate()).resolves.toMatchObject({kind: 'unrecoverable'});
+
+    expect(clearInvalidated).toHaveBeenCalledWith(1, 42, undefined);
+    expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
+    expect(await AccountController.get(1, true)).toEqual({});
+    expect(mocks.clearSessionStores).toHaveBeenCalledOnce();
+    expect(mocks.commonClear).toHaveBeenCalledOnce();
+    expect(mocks.encryptedClear).toHaveBeenCalledOnce();
+    expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
+  });
+
+  it('migrates a duplicate to the slot its account actually moves to under the lock', async() => {
+    writeSlot('account2', {userId: '9', dcId: 2});
+    writeSlot('account3', {userId: '5', isTest: true, dcId: 2});
+    writeSlot('account4', {userId: '9', dcId: 2});
+    expect(await AccountController.getSlotAfterSignOut(4, 2)).toBe(2);
+
+    // * Web A vacates slot 3 after the predicted destination was read, before the locked shift
+    localStorage.removeItem('account3');
+    const manager = createManager(2) as any;
+    await manager.clearAccountLocally(2, 2, {userId: 9}, 4);
+
+    const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]: [string]) => event === 'logging_out');
+    expect(loggingOut?.[1]).toEqual({accountNumber: 2, migrateTo: 3, moves: {3: 2, 4: 3}});
+    expect((await AccountController.get(3, true)).userId).toBe(9);
+    expect((await AccountController.get(4, true)).userId).toBeUndefined();
+    expect(mocks.shiftStorages).toHaveBeenCalledWith([2, 3, 4]);
+  });
+});

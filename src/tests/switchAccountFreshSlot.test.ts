@@ -1,0 +1,72 @@
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+
+const mocks = vi.hoisted(() => ({proxySwitch: vi.fn(async() => {})}));
+
+vi.mock('@config/debug', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/debug')>(),
+  MOUNT_CLASS_TO: {}
+}));
+vi.mock('@config/modes', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@config/modes')>();
+  return {...actual, default: {...actual.default, test: false}};
+});
+vi.mock('@lib/accounts/changeAccount', () => ({changeAccount: vi.fn()}));
+vi.mock('@lib/accounts/createAppURLForAccount', () => ({createAppURLForAccount: vi.fn()}));
+vi.mock('@lib/accounts/getCurrentAccount', () => ({
+  getCurrentAccount: () => 1,
+  getAccountSwitchingTo: (): undefined => undefined,
+  setAccountSwitchingTo: vi.fn(),
+  setCurrentAccount: vi.fn(),
+  getAccountSession: () => ({accountNumber: 1, ended: false}),
+  getManagersSession: () => ({accountNumber: 1, ended: false}),
+  isSessionLeaving: () => false
+}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {switchAccount: mocks.proxySwitch}}));
+vi.mock('@lib/appImManager', () => ({default: {}}));
+vi.mock('@lib/appDialogsManager', () => ({default: {}}));
+vi.mock('@lib/rootScope', () => ({default: {}}));
+vi.mock('@lib/singleInstance', () => ({default: {}}));
+vi.mock('@lib/uiNotificationsManager', () => ({default: {}}));
+vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
+vi.mock('@components/appNavigationController', () => ({default: {}}));
+vi.mock('@components/appMediaPlaybackController', () => ({default: {}}));
+vi.mock('@lib/calls/callAccount', () => ({hasCallInTab: () => false}));
+vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
+vi.mock('@components/mediaViewer/rtmp', () => ({AppMediaViewerRtmp: class {}}));
+vi.mock('@components/browser', () => ({closeInAppBrowser: vi.fn()}));
+vi.mock('@components/toast', () => ({hideToast: vi.fn()}));
+vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.fn()}));
+vi.mock('@components/slider', () => ({whenTabsDestroyed: async() => {}}));
+vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
+vi.mock('@helpers/tooltipController', () => ({default: {closeAll: vi.fn()}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
+vi.mock('@components/wrappers/getPeerTitle', () => ({default: async() => ''}));
+vi.mock('@lib/langPack', () => ({i18n: () => ''}));
+vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
+vi.mock('@helpers/schedulers/pause', () => ({default: async() => {}}));
+vi.mock('@helpers/schedulers', () => ({doubleRaf: async() => {}}));
+
+import AccountController from '@lib/accounts/accountController';
+import switchAccount from '@lib/accounts/switchAccount';
+
+beforeEach(() => {
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  mocks.proxySwitch.mockClear();
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it('does not switch into a cached production slot after Web A takes it without a storage event', async() => {
+  localStorage.setItem('account2', JSON.stringify({userId: '42', dcId: 2}));
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  expect((await AccountController.get(2)).userId).toBe(42);
+
+  localStorage.setItem('account2', JSON.stringify({userId: '9', isTest: true, dcId: 2}));
+
+  await expect(switchAccount(2)).resolves.toBeUndefined();
+
+  expect(mocks.proxySwitch).not.toHaveBeenCalled();
+});

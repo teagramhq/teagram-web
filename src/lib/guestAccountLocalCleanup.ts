@@ -17,6 +17,13 @@ import {clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
  */
 export type SlotMoves = Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>;
 
+export type GuestAccountLocalCleanupOptions = {
+  expectedSlotUserId?: PeerId,
+  migrateAccountFrom?: ActiveAccountNumber,
+  beforeClear?: () => Promise<void>,
+  beforeClose?: () => Promise<void>
+};
+
 /**
  * The sign-out found its slot changed (Web A took it for its own account) before anything was removed
  */
@@ -26,16 +33,19 @@ export function createSlotChangedError() {
 
 export async function clearGuestAccountLocalState(
   accountNumber: ActiveAccountNumber,
-  migrateAccountTo?: ActiveAccountNumber,
-  beforeClose?: () => Promise<void>
+  {expectedSlotUserId, migrateAccountFrom, beforeClear, beforeClose}: GuestAccountLocalCleanupOptions = {}
 ): Promise<SlotMoves> {
   let fullWipe = false;
   const moves = await AccountController.withSlotsLocked(accountNumber, async() => {
+    // * the slot can move while this tab waits for the locks: only clear the account captured by its caller
+    if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
+    await beforeClear?.();
+
     // * The shared wipe is safe only while every slot is locked and still empty of another account's data.
     // * Recheck here because another tab can sign in after the caller counted accounts.
     if(
       accountNumber === 1 &&
-      !migrateAccountTo &&
+      !migrateAccountFrom &&
       !(await AccountController.hasForeignAccount()) &&
       !(await AccountController.hasOtherAccounts(accountNumber))
     ) {
@@ -68,7 +78,7 @@ export async function clearGuestAccountLocalState(
       return {};
     }
 
-    // * The plan is only for a slot still this client's: a Web A account in it means the slots read are not the ones to shift.
+    // * A Web A account in the slot is not this client's to shift.
     const ownSlots = await AccountController.getOwnSlotsFrom(accountNumber);
     if(ownSlots[0] !== accountNumber) throw createSlotChangedError();
     await AccountController.shiftAccounts(accountNumber, ownSlots);
@@ -89,14 +99,16 @@ export async function clearGuestAccountLocalState(
 
 export async function clearInvalidatedGuestAccount(
   accountNumber: ActiveAccountNumber,
-  userId?: PeerId,
+  userId: PeerId | undefined,
+  expectedSlotUserId: PeerId | undefined,
   beforeClose?: () => Promise<void>
 ): Promise<SlotMoves> {
   const accountNumberOnlyCredentialCleanup = userId === undefined ? false :
     await AccountController.hasUserIdInOtherAccounts(accountNumber, userId);
-  const [, moves] = await Promise.all([
-    clearGuestCredentialsForAccount(userId, accountNumber, accountNumberOnlyCredentialCleanup),
-    clearGuestAccountLocalState(accountNumber, undefined, beforeClose)
-  ]);
+  const moves = await clearGuestAccountLocalState(accountNumber, {
+    expectedSlotUserId,
+    beforeClear: () => clearGuestCredentialsForAccount(userId, accountNumber, accountNumberOnlyCredentialCleanup),
+    beforeClose
+  });
   return moves;
 }

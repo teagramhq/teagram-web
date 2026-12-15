@@ -87,7 +87,7 @@ describe('sign-out of a guest slot', () => {
       return realWhenUpdated(accountNumber);
     });
 
-    await expect(clearGuestAccountLocalState(1)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    await expect(clearGuestAccountLocalState(1, {expectedSlotUserId: 1})).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
 
     expect(shifted).not.toHaveBeenCalled();
     expect((await AccountController.get(1, true)).userId).toBe(99);
@@ -109,7 +109,7 @@ describe('sign-out of a guest slot', () => {
       accountStore = 'cleared';
     });
 
-    const cleanup = clearGuestAccountLocalState(1);
+    const cleanup = clearGuestAccountLocalState(1, {expectedSlotUserId: 1});
     await clearStarted;
     const signIn = AccountController.update(1, {userId: 2, dcId: 2}).then(() => {
       accountStore = 'new';

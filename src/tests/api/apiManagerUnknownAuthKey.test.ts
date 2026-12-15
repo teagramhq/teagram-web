@@ -240,7 +240,8 @@ describe('unknown auth keys', () => {
     vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
     vi.spyOn(AccountController, 'get').mockImplementation(async() => structuredClone(accountData) as any);
     vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
-    const clearLocalState = vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async() => {
+    const clearLocalState = vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async(_accountNumber, options) => {
+      await options.beforeClear?.();
       accountData = {};
       return {};
     });
@@ -281,7 +282,12 @@ describe('unknown auth keys', () => {
     expect(recoverUnknownAuthKey).not.toHaveBeenCalled();
     expect(accountData).toEqual({});
     expect(clearLocalState).toHaveBeenCalledOnce();
-    expect(clearLocalState).toHaveBeenCalledWith(1, undefined, expect.any(Function));
+    expect(clearLocalState).toHaveBeenCalledWith(1, {
+      expectedSlotUserId: 42,
+      migrateAccountFrom: undefined,
+      beforeClear: expect.any(Function),
+      beforeClose: expect.any(Function)
+    });
     expect(guestCredentialStorage.clearGuestCredentialsForAccount).toHaveBeenCalledWith(42, 1, false);
   });
 

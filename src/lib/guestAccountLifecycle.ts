@@ -55,7 +55,7 @@ export type GuestAccountLifecycleDependencies = {
   getAccountUserId: (accountNumber: ActiveAccountNumber) => Promise<PeerId | undefined>,
   readCredentials: () => Promise<GuestCredentialRecords | undefined>,
   writeCredentials: (records: GuestCredentialRecords) => Promise<void>,
-  clearInvalidatedAccount: (accountNumber: ActiveAccountNumber, userId?: PeerId) => Promise<void>,
+  clearInvalidatedAccount: (accountNumber: ActiveAccountNumber, userId: PeerId | undefined, expectedSlotUserId: PeerId | undefined) => Promise<void>,
   withServerLock: <T>(name: string, callback: () => Promise<T>) => Promise<T>,
   generateCredentials?: () => GuestCredentialPair,
   invokeApi: (method: any, params?: any, options?: any) => Promise<any>,
@@ -149,7 +149,11 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
   async function clearInvalidatedRecord(record: GuestCredentialRecord, context: GuestAccountContext, cancelled: {value: boolean}) {
     await assertContext(context, context.accountUserId, cancelled);
     record.password = '';
-    await dependencies.clearInvalidatedAccount(context.accountNumber, record.accountUserId ?? context.accountUserId);
+    await dependencies.clearInvalidatedAccount(
+      context.accountNumber,
+      record.accountUserId ?? context.accountUserId,
+      context.accountUserId
+    );
     notifyInvalidation(context.serverId);
   }
 
@@ -572,7 +576,11 @@ export type GuestAccountManagers = {
     invokeApi: (method: any, params?: any, options?: any) => Promise<any>,
     setUser: (user: User, isNewAccount: boolean) => Promise<void>,
     logOut: () => Promise<unknown>,
-    clearInvalidatedGuestAccount: (accountNumber: ActiveAccountNumber, userId?: PeerId) => Promise<void>
+    clearInvalidatedGuestAccount: (
+      accountNumber: ActiveAccountNumber,
+      userId: PeerId | undefined,
+      expectedSlotUserId: PeerId | undefined
+    ) => Promise<void>
   },
   passwordManager: {
     getState: () => Promise<AccountPassword>,
@@ -609,7 +617,8 @@ export function createCurrentGuestAccountLifecycle(
     withServerLock: createGuestAccountServerLock,
     invokeApi: (method, params, invokeOptions) => apiManager.invokeApi(method, params, invokeOptions),
     setUser: (user, isNewAccount) => apiManager.setUser(user, isNewAccount),
-    clearInvalidatedAccount: (accountNumber, userId) => apiManager.clearInvalidatedGuestAccount(accountNumber, userId),
+    clearInvalidatedAccount: (accountNumber, userId, expectedSlotUserId) =>
+      apiManager.clearInvalidatedGuestAccount(accountNumber, userId, expectedSlotUserId),
     updatePasswordSettings: (password) => passwordManager.updateSettings({newPassword: password}),
     verifyPassword: async(password) => {
       const proof = await getPasswordProof(password);

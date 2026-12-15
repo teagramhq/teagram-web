@@ -96,7 +96,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     return;
   }
 
-  const accountData = await AccountController.get(to);
+  const accountData = await AccountController.get(to, true);
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     return;

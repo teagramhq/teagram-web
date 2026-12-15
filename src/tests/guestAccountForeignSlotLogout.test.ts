@@ -56,7 +56,7 @@ describe('the last sign-out with a Web A account of the test servers in another 
     expect(await AccountController.hasForeignAccount()).toBe(true);
     const clearCredentials = vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
 
-    const moves = await clearInvalidatedGuestAccount(1, 42);
+    const moves = await clearInvalidatedGuestAccount(1, 42, 42);
 
     // * the shift moves slot 3 to 1 and slot 4 to 3, and the slot 2 Web A account is not in the moves
     expect(moves).toEqual({3: 1, 4: 3});
@@ -78,12 +78,34 @@ describe('the last sign-out with a Web A account of the test servers in another 
     expect(await AccountController.hasForeignAccount()).toBe(false);
     const clearCredentials = vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
 
-    await clearInvalidatedGuestAccount(1, 42);
+    await clearInvalidatedGuestAccount(1, 42, 42);
 
     expect(mocks.clearSessionStores).toHaveBeenCalledOnce();
     expect(mocks.commonClear).toHaveBeenCalledOnce();
     expect(mocks.encryptedClear).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
     clearCredentials.mockRestore();
+  });
+
+  it('only lets one concurrent sign-out clear account 1 while account 2 is still signed in', async() => {
+    writeSlot('account1', {userId: '42', dcId: 2, dc2_auth_key: AUTH_KEY});
+    writeSlot('account2', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});
+    const clearCredentials = vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
+
+    const results = await Promise.allSettled([
+      clearInvalidatedGuestAccount(1, 42, 42),
+      clearInvalidatedGuestAccount(1, 42, 42)
+    ]);
+
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
+    expect(clearCredentials).toHaveBeenCalledOnce();
+    expect(mocks.shiftStorages).toHaveBeenCalledOnce();
+    expect(mocks.clearSessionStores).not.toHaveBeenCalled();
+    expect(mocks.commonClear).not.toHaveBeenCalled();
+    expect(mocks.encryptedClear).not.toHaveBeenCalled();
+    expect(mocks.cacheDeleteAll).not.toHaveBeenCalled();
+    expect((await AccountController.get(1, true)).userId).toBe(9);
+    expect((await AccountController.get(2, true)).userId).toBeUndefined();
   });
 });

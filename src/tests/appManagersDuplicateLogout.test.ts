@@ -5,6 +5,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({addEventListener: vi.fn(), invokeVoid: vi.fn()})}}));
 
 import '@helpers/peerIdPolyfill';
+import AccountController from '@lib/accounts/accountController';
 import {AppManagersManager} from '@appManagers/appManagersManager';
 import rootScope from '@lib/rootScope';
 
@@ -22,21 +23,21 @@ beforeEach(() => {
 });
 
 describe('a duplicate account signed in again', () => {
-  it('is logged out to the slot the original moves to, past a Web A account in between', async() => {
-    // * slot 1 is the duplicate of slot 3, and slot 2 is a Web A account of the test servers: the shift that a
-    // * sign-out of slot 1 makes moves slot 3 to slot 1, not to slot 2
-    writeSlot('account1', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});
-    writeSlot('account2', {userId: '5', isTest: true, dcId: 2, dc2_auth_key: AUTH_KEY});
-    writeSlot('account3', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});
+  it('passes the original duplicate slot so the locked shift determines the migration target', async() => {
+    // * slot 2 is the duplicate, slot 3 is Web A's, and the original duplicate is in slot 4
+    writeSlot('account2', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});
+    writeSlot('account3', {userId: '5', isTest: true, dcId: 2, dc2_auth_key: AUTH_KEY});
+    writeSlot('account4', {userId: '9', dcId: 2, dc2_auth_key: AUTH_KEY});
+    expect(await AccountController.getSlotAfterSignOut(4, 2)).toBe(2);
 
     const logOut = vi.fn(async() => {});
     const manager = Object.create(AppManagersManager.prototype);
-    manager.getManagersByAccount = async() => ({1: {apiManager: {logOut}}});
+    manager.getManagersByAccount = async() => ({2: {apiManager: {logOut}}});
     manager.start();
 
-    rootScope.dispatchEvent('account_logged_in', {accountNumber: 1, userId: 9, isNewAccount: false} as any);
+    rootScope.dispatchEvent('account_logged_in', {accountNumber: 2, userId: 9, isNewAccount: false} as any);
 
     await vi.waitFor(() => expect(logOut).toHaveBeenCalledOnce());
-    expect(logOut).toHaveBeenCalledWith(1);
+    expect(logOut).toHaveBeenCalledWith(4);
   });
 });
