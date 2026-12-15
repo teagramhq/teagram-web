@@ -34,6 +34,7 @@ import {notifyMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import objectUrlRegistry from '@lib/mainWorker/objectUrlRegistry';
 import SharedObjectUrlCache, {getSharedObjectURLCacheStats, resetSharedObjectURLCaches} from '@lib/mainWorker/sharedObjectUrlCache';
+import {recoverFromManagerStartupFailure} from '@lib/mainWorker/managerStartupRecovery';
 import {disableChatPageSnapshots, enableChatPageSnapshots} from '@lib/chatPageSnapshot';
 
 
@@ -564,13 +565,10 @@ log('MTProto start');
 
 appManagersManager.start();
 Promise.resolve(appManagersManager.getManagersByAccount()).catch((error) => {
-  if(error?.type === 'GUEST_ACCOUNT_SLOT_CHANGED') {
-    log.warn('account changed during worker startup; reloading tabs', error);
+  recoverFromManagerStartupFailure(error, log, () => {
     mainBroadcastChannel.emitVoid('reload');
     selfTerminate();
-  } else {
-    log.error('failed to initialize account managers', error);
-  }
+  });
 });
 appTabsManager.start();
 
