@@ -498,14 +498,14 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
   assert.equal(evaluatePerformance(report({base, head: past})).blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes('requests')).length, 1);
 });
 
-test('the account race fixes stay within the approved chat-list bundle cap', () => {
+test('the account-transition recovery stays within the approved chat-list bundle cap', () => {
   const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
   }])));
   const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_688},
-    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_688}
+    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_483},
+    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_483}
   }])));
   const result = evaluatePerformance(report({base, head}));
 
