@@ -498,6 +498,25 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
   assert.equal(evaluatePerformance(report({base, head: past})).blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes('requests')).length, 1);
 });
 
+test('the account race fixes stay within the approved chat-list bundle cap', () => {
+  const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
+    coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
+    warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
+  }])));
+  const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
+    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_595},
+    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_869_595}
+  }])));
+  const result = evaluatePerformance(report({base, head}));
+
+  for(const scale of SCALES) {
+    for(const scenario of ['coldChatList', 'warmChatList']) {
+      assert.equal(result.blockingFailures.filter((failure) => failure.startsWith(`${scale} ${scenario}:`)).length, 0);
+    }
+  }
+  assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x coldChatList:') && finding.includes('merged re-baseline')));
+});
+
 test('the merged scroll bundle passes its re-baseline, and growth past it fails', () => {
   const base = scaleVariants({'1x': {scrollBack2k: {bundleBytes: 32_704}}});
   const merged = scaleVariants({'1x': {scrollBack2k: {bundleBytes: SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes}}});

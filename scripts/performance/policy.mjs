@@ -39,7 +39,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * write locks from the Quick Reviewer review, within the same cap of 4,870,000
 // * It is re-pinned to the 4,869,589 bytes CI measured at df0c785af (run 49440649300), for the fresh slot reads in the
 // * serialized account cleanup, within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_869_589});
+// * It is re-pinned to the 4,869,595 bytes CI measured at 5975afb00 (run 49458160508), for the locked-slot race fixes,
+// * within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_869_595});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
