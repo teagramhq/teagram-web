@@ -28,6 +28,7 @@ test('startup support group keeps the selected shared modules and their dependen
     'src/helpers/schedulers/asyncThrottle.ts',
     'src/helpers/dom/isKeyboardControl.ts',
     'src/lib/logger.ts',
+    'src/lib/crypto/cryptoMessagePort.ts',
     'src/lib/richTextProcessor/mergeEntities.ts',
     'src/lib/superMessagePort.ts',
     '\u0000vite/modulepreload-polyfill.js'
