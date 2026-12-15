@@ -237,24 +237,16 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_NEW)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
-  test('a save under the previous key survives re-encryption after the active key changes', async() => {
+  test('a save fails closed when the active key cannot read a record still under the previous key', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     tabB.keyStore.save(KEY_NEW);
-    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow();
 
-    const merged = {
-      ...seeded(),
-      account1: {dc2_server_salt: 'a1'},
-      account3: {dc4_auth_key: 'b3'}
-    };
-    expect(readRecord(KEY_OLD)).toEqual(merged);
-
-    await tabB.reEncrypt(KEY_NEW);
-    expect(readRecord(KEY_NEW)).toEqual(merged);
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1'}});
   });
 
   test('a record another tab cleared is not brought back from this tab\'s cache, and the save says so', async() => {
@@ -309,6 +301,21 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({
       account1: {dc2_server_salt: 'a1-restored'},
       account3: {dc4_auth_key: 'b3-new'}
+    });
+  });
+
+  test('a replacement keeps another tab entry and removes an unchanged omitted entry', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await tabB.flush();
+    await tabA.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-restored'},
+      account3: {dc4_auth_key: 'b3'}
     });
   });
 
@@ -485,7 +492,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     tab.keyStore.save(KEY_NEW);
     shared.idb.set('data', encryptWith(seeded(), {id: 0x79} as any));
 
-    await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
+    await expect(tab.reEncrypt(KEY_NEW)).rejects.toThrow();
 
     const failures = shared.logs.filter(({level, args}) => level === 'error' &&
       String(args[0]).includes('could not decrypt encrypted store'));

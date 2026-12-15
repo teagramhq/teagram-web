@@ -235,7 +235,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const startTime = performance.now();
 
     const written = await this.withStoreLock(async() => {
-      const stored = await this.readRecord();
+      const stored = await this.readRecord(rekey);
       // Another tab cleared the record, or this tab already detected that clear: neither may restore cached data.
       if(this.recordCleared || (stored === null && this.recordSeen)) return;
 
@@ -386,23 +386,23 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   /**
    * `null` when there is no record in storage. Throws when the record cannot be decrypted with the key it is under
    */
-  private async readRecord(): Promise<StoredData | null> {
+  private async readRecord(allowPreviousKey = false): Promise<StoredData | null> {
     const storageData = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
-    return this.decryptRecord(storageData);
+    return this.decryptRecord(storageData, allowPreviousKey);
   }
 
   /**
    * Decrypts the record as read from storage. Throws the same way as `readRecord`
    */
-  private async decryptRecord(storageData: unknown): Promise<StoredData | null> {
+  private async decryptRecord(storageData: unknown, allowPreviousKey = false): Promise<StoredData | null> {
     if(storageData === null || storageData === undefined) return null;
     if(!(storageData instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
 
     // * the active key first: another tab may have changed the passcode since this one last read the record.
-    // * the key this tab last saw the record under is only a fallback for the change in flight here. A locked
-    // * tab (no active key) never tries it
+    // * only a re-encrypt write may fall back to the key this tab last saw the record under, to finish a change in flight.
+    // * all other reads fail closed when the active key cannot decrypt the record
     const activeKey = await EncryptionKeyStore.get();
-    const candidates = activeKey && this.recordKey && this.recordKey !== activeKey ?
+    const candidates = allowPreviousKey && activeKey && this.recordKey && this.recordKey !== activeKey ?
       [activeKey, this.recordKey] :
       [activeKey];
 
