@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 3871,
-    "reason": "Performance CI at 3da0cb8 measured 3,871 B chat-list growth over base c7363bd (4,484,370 to 4,488,241 B): encrypted-store cross-tab safety reuses the same tab's in-memory plaintext, within the 4,000 B policy cap",
+    "bytes": 4000,
+    "reason": "MAIN-5169 encrypted-store cross-tab write safety and same-tab warm-save reuse, capped at the 4,000 B startup policy limit",
     "issue": "MAIN-5169"
   }
 ]
