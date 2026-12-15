@@ -563,7 +563,15 @@ port.addMultipleEventsListeners({
 log('MTProto start');
 
 appManagersManager.start();
-appManagersManager.getManagersByAccount();
+Promise.resolve(appManagersManager.getManagersByAccount()).catch((error) => {
+  if(error?.type === 'GUEST_ACCOUNT_SLOT_CHANGED') {
+    log.warn('account changed during worker startup; reloading tabs', error);
+    mainBroadcastChannel.emitVoid('reload');
+    selfTerminate();
+  } else {
+    log.error('failed to initialize account managers', error);
+  }
+});
 appTabsManager.start();
 
 let isFirst = true;
