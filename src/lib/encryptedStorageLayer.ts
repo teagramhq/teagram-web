@@ -52,105 +52,6 @@ function byteArraysEqual(left: Uint8Array, right: Uint8Array) {
   return true;
 }
 
-type SerializedProperties = Map<string, string>;
-
-// Keep each JSON property immutable so a matching ciphertext can be updated without cloning or parsing the whole record.
-function findJsonStringEnd(json: string, start: number) {
-  let position = start + 1;
-  while(position < json.length) {
-    const quote = json.indexOf('"', position);
-    if(quote === -1) break;
-
-    let slash = quote - 1;
-    while(json[slash] === '\\') --slash;
-    if((quote - slash) % 2 === 1) return quote + 1;
-
-    position = quote + 1;
-  }
-
-  throw new Error('Invalid serialized encrypted record');
-}
-
-function findJsonValueEnd(json: string, start: number) {
-  if(json[start] === '"') return findJsonStringEnd(json, start);
-
-  if(json[start] === '{' || json[start] === '[') {
-    let depth = 0;
-    for(let index = start; index < json.length; ++index) {
-      const character = json[index];
-      if(character === '"') {
-        index = findJsonStringEnd(json, index) - 1;
-      } else if(character === '{' || character === '[') {
-        ++depth;
-      } else if(character === '}' || character === ']') {
-        if(--depth === 0) return index + 1;
-      }
-    }
-
-    throw new Error('Invalid serialized encrypted record');
-  }
-
-  let end = start;
-  while(end < json.length && json[end] !== ',' && json[end] !== '}') ++end;
-  return end;
-}
-
-function indexSerializedProperties(json: string) {
-  if(json[0] !== '{' || json[json.length - 1] !== '}') throw new Error('Encrypted record is not a JSON object');
-
-  const properties: SerializedProperties = new Map();
-  let position = 1;
-  while(position < json.length - 1) {
-    if(json[position] === ',') ++position;
-
-    const nameStart = position;
-    const nameEnd = findJsonStringEnd(json, nameStart);
-    if(json[nameEnd] !== ':') throw new Error('Invalid serialized encrypted record');
-    const valueEnd = findJsonValueEnd(json, nameEnd + 1);
-    properties.set(json.slice(nameStart, nameEnd), json.slice(nameStart, valueEnd));
-    position = valueEnd;
-  }
-
-  return properties;
-}
-
-function serializeProperties(properties: SerializedProperties, changes?: Map<string, string | undefined>) {
-  if(!changes?.size) return `{${Array.from(properties.values()).join(',')}}`;
-
-  const serialized: string[] = [];
-  properties.forEach((property, name) => {
-    if(changes.has(name)) {
-      const replacement = changes.get(name);
-      if(replacement !== undefined) serialized.push(replacement);
-    } else {
-      serialized.push(property);
-    }
-  });
-
-  changes.forEach((replacement, name) => {
-    if(replacement !== undefined && !properties.has(name)) serialized.push(replacement);
-  });
-
-  return `{${serialized.join(',')}}`;
-}
-
-function serializeStoredData(data: StoredData) {
-  const plaintext = JSON.stringify(data);
-  const properties = indexSerializedProperties(plaintext);
-  return {plaintext, properties};
-}
-
-function patchSerializedRecord(properties: SerializedProperties, data: StoredData, dirtyEntries: Map<string, number>) {
-  const changes: Map<string, string | undefined> = new Map();
-  dirtyEntries.forEach((_, entryName) => {
-    const serializedName = JSON.stringify(entryName);
-    const serializedValue = Object.prototype.hasOwnProperty.call(data, entryName) ? JSON.stringify(data[entryName]) : undefined;
-    changes.set(serializedName, serializedValue === undefined ? undefined : `${serializedName}:${serializedValue}`);
-  });
-
-  return {plaintext: serializeProperties(properties, changes), changes};
-}
-
 export default class EncryptedStorageLayer<T extends Database<any>> implements StorageLayer
 {
   private static STORAGE_KEY = 'data';
@@ -183,10 +84,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private recordKey: CryptoKey;
   /**
-   * Serialized properties for this tab's last write. They are reusable only while storage still has the exact
-   * ciphertext under the same active key; immutable property strings keep mutations to `data` out of the cache
+   * The serialized plaintext and ciphertext for this tab's last write. They are reusable only while storage still
+   * has the exact ciphertext under the same active key
    */
-  private lastWrittenRecord?: {ciphertext: Uint8Array, key: CryptoKey, properties: SerializedProperties};
+  private lastWrittenRecord?: {ciphertext: Uint8Array, key: CryptoKey, plaintext: string};
   private warnedMissingStoreLock = false;
 
   private log: Logger;
@@ -218,13 +119,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private static async encrypt(data: StoredData, encryptionKey?: CryptoKey): Promise<{
     encryptedData: Uint8Array | null,
-    properties: SerializedProperties | null
+    plaintext: string | null
   }> {
-    if(!Object.keys(data).length) return {encryptedData: null, properties: null};
+    if(!Object.keys(data).length) return {encryptedData: null, plaintext: null};
 
-    const {plaintext, properties} = serializeStoredData(data);
+    const plaintext = JSON.stringify(data);
     const encryptedData = await this.encryptSerialized(plaintext, encryptionKey);
-    return {encryptedData, properties};
+    return {encryptedData, plaintext};
   }
 
   private static async encryptSerialized(plaintext: string, encryptionKey?: CryptoKey) {
@@ -382,17 +283,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         byteArraysEqual(storageData, lastWrittenRecord.ciphertext);
 
       if(matchesLastWrittenRecord && lastWrittenRecord && !leftovers) {
-        const {plaintext, changes} = patchSerializedRecord(lastWrittenRecord.properties, this.data, dirtyEntries);
+        const next = this.applyDirtyEntries(JSON.parse(lastWrittenRecord.plaintext), dirtyEntries);
         const keepsRecordKey = !rekey;
         const writeKey = encryptionKey ?? (keepsRecordKey ? this.recordKey : undefined) ?? activeKey;
-        const encryptedData = Object.keys(this.data).length ?
-          await EncryptedStorageLayer.encryptSerialized(plaintext, writeKey) :
-          null;
+        const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next, writeKey);
         const encryptionTime = performance.now();
 
-        await this.writeRecord(encryptedData, writeKey, lastWrittenRecord.properties, changes);
+        await this.writeRecord(encryptedData, writeKey, plaintext);
 
-        return {next: this.data, encryptedData, encryptionTime, usedLastWrittenRecord: true};
+        return {next, encryptedData, encryptionTime, usedLastWrittenRecord: true};
       }
 
       const stored = await this.decryptRecord(storageData, rekey);
@@ -404,10 +303,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // * only a re-encrypt (`rekey`) moves the record to the active key
       const keepsRecordKey = !rekey && stored !== null;
       const writeKey = encryptionKey ?? (keepsRecordKey ? this.recordKey : undefined) ?? await EncryptionKeyStore.get();
-      const {encryptedData, properties} = await EncryptedStorageLayer.encrypt(next, writeKey);
+      const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next, writeKey);
       const encryptionTime = performance.now();
 
-      await this.writeRecord(encryptedData, writeKey, properties);
+      await this.writeRecord(encryptedData, writeKey, plaintext);
 
       return {next, encryptedData, encryptionTime, usedLastWrittenRecord: false};
     });
@@ -466,10 +365,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
 
       const next = {...this.foreignEntries(stored, previous, replacement), ...replacement};
-      const {encryptedData, properties} = await EncryptedStorageLayer.encrypt(next);
+      const {encryptedData, plaintext} = await EncryptedStorageLayer.encrypt(next);
       const writeKey = encryptedData ? await EncryptionKeyStore.get() : undefined;
 
-      await this.writeRecord(encryptedData, writeKey, properties);
+      await this.writeRecord(encryptedData, writeKey, plaintext);
       this.data = next;
       this.recordCleared = false;
     });
@@ -518,18 +417,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private async writeRecord(
     encryptedData: Uint8Array | null,
     encryptionKey: CryptoKey,
-    properties: SerializedProperties | null,
-    changes?: Map<string, string | undefined>
+    plaintext: string | null
   ) {
     if(encryptedData) {
-      if(properties === null) throw new Error('Encrypted record is missing its serialized properties');
+      if(plaintext === null) throw new Error('Encrypted record is missing its plaintext');
 
       await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, encryptedData);
-      changes?.forEach((property, name) => {
-        if(property === undefined) properties.delete(name);
-        else properties.set(name, property);
-      });
-      this.lastWrittenRecord = {ciphertext: encryptedData, key: encryptionKey, properties};
+      this.lastWrittenRecord = {ciphertext: encryptedData.slice(), key: encryptionKey, plaintext};
     } else {
       await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
       this.lastWrittenRecord = undefined;
@@ -581,7 +475,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const lastWrittenRecord = this.lastWrittenRecord;
     if(activeKey && lastWrittenRecord?.key === activeKey &&
       byteArraysEqual(storageData, lastWrittenRecord.ciphertext)) {
-      return JSON.parse(serializeProperties(lastWrittenRecord.properties));
+      return JSON.parse(lastWrittenRecord.plaintext);
     }
 
     const candidates = allowPreviousKey && activeKey && this.recordKey && this.recordKey !== activeKey ?

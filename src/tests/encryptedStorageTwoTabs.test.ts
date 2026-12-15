@@ -219,7 +219,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
 
-  test('patches cached serialized properties with escaped names and nested JSON values', async() => {
+  test('preserves escaped names and nested JSON values when using the cached plaintext', async() => {
     const initial = {
       'quoted"account': {message: 'original'},
       account2: {nested: [{message: 'comma, brace } quote " slash \\'}]}
@@ -237,7 +237,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('reuses the last written serialized plaintext while the active key and ciphertext match', async() => {
+  test('reuses the last written plaintext without decrypting while the active key and ciphertext match', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     shared.decryptCalls = 0;
@@ -250,7 +250,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
       await tab.save('account2', {dc4_auth_key: 'a2'});
       expect(shared.decryptCalls).toBe(1);
-      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt);
+      expect(parse).toHaveBeenCalledTimes(parsesAfterDecrypt + 1);
     } finally {
       parse.mockRestore();
     }
