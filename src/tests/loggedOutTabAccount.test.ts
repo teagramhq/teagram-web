@@ -6,11 +6,14 @@ import '@helpers/peerIdPolyfill';
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
 import rootScope from '@lib/rootScope';
 
-const mocks = vi.hoisted(() => ({currentAccount: 4 as 1 | 2 | 3 | 4}));
+const mocks = vi.hoisted(() => ({
+  currentAccount: 4 as 1 | 2 | 3 | 4,
+  pause: (_duration: number) => Promise.resolve()
+}));
 
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => mocks.currentAccount, setCurrentAccount: vi.fn()}));
 vi.mock('@helpers/toggleStorages', () => ({default: vi.fn().mockResolvedValue(undefined)}));
-vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
+vi.mock('@helpers/schedulers/pause', () => ({default: (duration: number) => mocks.pause(duration)}));
 vi.mock('@lib/webPushApiManager', () => ({default: {unsubscribe: vi.fn().mockResolvedValue(undefined)}}));
 vi.mock('@environment/webpSupport', () => ({default: true}));
 vi.mock('@helpers/setWorkerProxy', () => ({makeWorkerURL: (url: string) => new URL(url, location.href)}));
@@ -27,9 +30,11 @@ vi.stubGlobal('Worker', class Worker extends EventTarget {
 vi.stubGlobal('fetch', () => new Promise(() => {}));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   window.history.replaceState(window.history.state, '', '/');
   mocks.currentAccount = 4;
+  mocks.pause = () => Promise.resolve();
 });
 
 async function loggedOut(initialAccount: 1 | 2 | 3 | 4, payload: {
@@ -71,6 +76,35 @@ test('a signed-out tab reopens on its migrate-to slot', async() => {
 
 test('a self sign-out without a migration clears the account parameter', async() => {
   expect(await loggedOut(1, {eventId: 'sign-out-slot-1', accountNumber: 1})).toBeNull();
+});
+
+test('a normal sign-out reloads after three seconds when authorization cleanup hangs', async() => {
+  vi.useFakeTimers();
+  mocks.pause = (duration) => new Promise<void>((resolve) => {
+    setTimeout(resolve, duration);
+  });
+  const [accountEvents, apiManagerProxy] = await Promise.all([
+    import('@lib/apiManagerProxyAccountEvents'),
+    import('@lib/apiManagerProxy')
+  ]);
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const setAuthorized = vi.fn(() => new Promise<void>(() => {}));
+
+  accountEvents.handleLoggingOut({}, {eventId: 'hung-authorization-cleanup', accountNumber: 4}, 4, {
+    log: {error: vi.fn()},
+    setAuthorized,
+    terminate: () => undefined,
+    unregister: async() => undefined,
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents: apiManagerProxy.foldLoggingOutEvents
+  });
+
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(setAuthorized).toHaveBeenCalledOnce();
+  expect(reload).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(reload).toHaveBeenCalledOnce();
 });
 
 test('a failed normal sign-out reload logs the error and falls back to the app root', async() => {

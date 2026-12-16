@@ -622,7 +622,7 @@ export class ApiManager extends ApiManagerMethods {
             migrationSourceIsOriginal = expectedSlotUserId !== undefined &&
               await AccountController.holds(migrateAccountFrom, expectedSlotUserId);
           } catch(error) {
-            this.log.error('failed to verify migration source before account cleanup', error);
+            this.log.error(`failed to verify migration source slot ${migrateAccountFrom} before account cleanup`, error);
             migrationSourceIsOriginal = false;
           }
         }

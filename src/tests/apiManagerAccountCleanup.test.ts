@@ -179,7 +179,7 @@ describe('API manager account cleanup', () => {
     await manager.logOut(4);
 
     expect(holdsCalls).toContain(4);
-    expect(manager.log.error).toHaveBeenCalledWith('failed to verify migration source before account cleanup', lookupError);
+    expect(manager.log.error).toHaveBeenCalledWith('failed to verify migration source slot 4 before account cleanup', lookupError);
     const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
     expect(loggingOut?.[1]).toMatchObject({
       accountNumber: 2,
