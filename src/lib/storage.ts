@@ -247,7 +247,10 @@ export default class AppStorage<
         await storage.delete(keys);
       } catch(e) {
         this.log.error('delete error', e, keys);
-        deferred.reject(e);
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || this.usingEncryptedStorage ||
+          e instanceof AppStorageMigrationError) {
+          deferred.reject(e);
+        }
       }
     }
 

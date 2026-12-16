@@ -90,4 +90,33 @@ describe('ApiManager.forceLogOutAll', () => {
 
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
   });
+
+  test('notifies receiving tabs after every clear settles, then rethrows the first failure', async() => {
+    const failure = new Error('injected account store clear failure');
+    let finishCommonClear: () => void;
+    const commonClear = new Promise<void>((resolve) => { finishCommonClear = resolve; });
+    mocks.clearCommonState.mockImplementationOnce(() => commonClear);
+    mocks.clearAccountStores.mockRejectedValueOnce(failure);
+
+    const operation = ApiManager.forceLogOutAll();
+    let settled = false;
+    const result = operation.then((): void => {
+      settled = true;
+    }, (error: unknown): unknown => {
+      settled = true;
+      return error;
+    });
+    await vi.waitFor(() => expect(mocks.clearCommonState).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    const waitedForAllClears = !settled;
+    const notificationWasDeferred = !mocks.notifyGuestCredentialInvalidation.mock.calls.length;
+
+    finishCommonClear();
+    await expect(result).resolves.toBe(failure);
+    expect(waitedForAllClears).toBe(true);
+    expect(notificationWasDeferred).toBe(true);
+    expect(mocks.notifyGuestCredentialInvalidation).toHaveBeenCalledOnce();
+    expect(mocks.clearEncryptedStore).toHaveBeenCalledOnce();
+    expect(mocks.deleteAllStorages).toHaveBeenCalledOnce();
+  });
 });

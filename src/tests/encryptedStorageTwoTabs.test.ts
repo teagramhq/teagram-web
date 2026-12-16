@@ -305,15 +305,17 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('a failed clear leaves its cache revision behind the advanced shared revision', async() => {
+  test('a failed data delete does not bump the revision or erase remaining entries', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabB.delete('account2');
+    const revision = shared.idb.get('data_revision');
     shared.failNextDataDelete = true;
     await expect(tabA.clear()).rejects.toThrow('injected IndexedDB data delete failure');
 
+    expect(shared.idb.get('data_revision')).toBe(revision);
     await tabA.save('account3', {dc4_auth_key: 'b3-after-failed-clear'});
     expect(readRecord(KEY_OLD)).toEqual({
       account1: {dc2_server_salt: 'a1-old'},
@@ -508,6 +510,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.reEncrypt(KEY_NEW);
 
     expect(readRecord(KEY_NEW)).toEqual({account3: {dc4_auth_key: 'new-after-clear'}});
+  });
+
+  test('re-encryption rejects when another tab cleared the record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await expect(tabB.reEncrypt(KEY_NEW)).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+
+    expect(shared.idb.has('data')).toBe(false);
   });
 
   test('a tab still holding the old key after a passcode change writes nothing and leaves the record readable with the new key', async() => {

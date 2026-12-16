@@ -495,8 +495,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     }
 
     if(!written) {
-      if((rekey || retryFailed) && !this.dirtyEntries.size) {
-        if(retryFailed) this.failedEntries.clear();
+      if(retryFailed && !rekey && !this.dirtyEntries.size) {
+        this.failedEntries.clear();
         return;
       }
       this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab; dropping write`);
@@ -630,8 +630,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         [revision, encryptedData]
       );
     } else {
-      await this.storage.save(EncryptedStorageLayer.STORAGE_REVISION_KEY, revision);
       await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
+      await this.storage.save(EncryptedStorageLayer.STORAGE_REVISION_KEY, revision);
     }
 
     this.record = encryptedData && encryptionKey ?

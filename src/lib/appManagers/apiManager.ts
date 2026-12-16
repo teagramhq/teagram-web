@@ -590,19 +590,30 @@ export class ApiManager extends ApiManagerMethods {
 
   public static async forceLogOutAll() {
     const held = await beginChatPageSnapshotShift(1);
-    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
-    .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
+    const clearAllStores = ([1, 2, 3, 4] as ActiveAccountNumber[])
+    .map(accountNumber => () => AppStoragesManager.clearAllStoresForAccount(accountNumber));
 
     try {
-      await sessionStorage.localStorageProxy('clear');
-      const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
-      await Promise.all([
-        commonStateStorage.clear(),
-        EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
-        ...clearAllStoresPromises,
-        CacheStorageController.deleteAllStorages()
+      const clearAllStoresResultsPromise = Promise.allSettled(
+        clearAllStores.map((clear) => Promise.resolve().then(clear))
+      );
+      const initialClearResults = await Promise.allSettled([
+        Promise.resolve().then(() => sessionStorage.localStorageProxy('clear'))
       ]);
+      const remainingClearResults = await Promise.allSettled([
+        Promise.resolve().then(() => commonStateStorage.clear()),
+        Promise.resolve().then(async() => {
+          const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
+          await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear();
+        }),
+        Promise.resolve().then(() => CacheStorageController.deleteAllStorages())
+      ]);
+      const clearAllStoresResults = await clearAllStoresResultsPromise;
       notifyGuestCredentialInvalidation();
+
+      const firstFailure = [...initialClearResults, ...clearAllStoresResults, ...remainingClearResults]
+      .find((result) => result.status === 'rejected');
+      if(firstFailure?.status === 'rejected') throw firstFailure.reason;
     } finally {
       await finishChatPageSnapshotShift(held);
     }
