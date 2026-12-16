@@ -52,19 +52,17 @@ vi.mock('@lib/files/idb', () => ({
           shared.failNextRecordWrite = false;
           throw new Error('injected IndexedDB record write failure');
         }
-        if(shared.failAfterFirstRecordKey) {
-          shared.failAfterFirstRecordKey = false;
-          if(entries.length > 1) {
-            const firstKey = entries[0];
-            const hadFirstKey = shared.idb.has(firstKey);
-            const firstValue = shared.idb.get(firstKey);
-            const storedValue = values[0];
-            shared.idb.set(firstKey, storedValue instanceof Uint8Array ? storedValue.slice() : storedValue);
-            if(hadFirstKey) shared.idb.set(firstKey, firstValue);
-            else shared.idb.delete(firstKey);
-          }
-          throw new Error('injected IndexedDB second record key write failure');
-        }
+      }
+      if(shared.failAfterFirstRecordKey && entries.includes('data') && entries.includes('data_revision')) {
+        shared.failAfterFirstRecordKey = false;
+        const firstKey = entries[0];
+        const hadFirstKey = shared.idb.has(firstKey);
+        const firstValue = shared.idb.get(firstKey);
+        const storedValue = values[0];
+        shared.idb.set(firstKey, storedValue instanceof Uint8Array ? storedValue.slice() : storedValue);
+        if(hadFirstKey) shared.idb.set(firstKey, firstValue);
+        else shared.idb.delete(firstKey);
+        throw new Error('injected IndexedDB second record key write failure');
       }
       if(entries.length === 1 && entries[0] === 'data_revision' && shared.failNextRevisionWrite) {
         shared.failNextRevisionWrite = false;
