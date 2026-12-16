@@ -5,7 +5,7 @@
  * link on behalf of someone who can manage the call, never for an RTMP stream,
  * and shares the listener link otherwise.
  */
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   exportGroupCallInvite: vi.fn(),
@@ -23,7 +23,7 @@ vi.mock('@lib/rootScope', () => ({default: {}}));
 
 import shareGroupCallInviteLink from '@components/call/shareInviteLink';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 // the code under test reads the switch from the registry
@@ -34,6 +34,7 @@ const managers = {
   appGroupCallsManager: {exportGroupCallInvite: mocks.exportGroupCallInvite},
   appProfileManager: {getChatInviteLink: mocks.getChatInviteLink}
 };
+const initialAccount = getCurrentAccount();
 
 function makeInstance(rtmp = false, accountNumber = getCurrentAccount()) {
   return {
@@ -58,9 +59,14 @@ function makeConference(creator?: boolean) {
 
 describe('shareGroupCallInviteLink', () => {
   beforeEach(() => {
+    setCurrentAccount(initialAccount);
     vi.clearAllMocks();
     mocks.exportGroupCallInvite.mockResolvedValue('https://t.me/+listener');
     mocks.getChatInviteLink.mockResolvedValue('https://t.me/+chat');
+  });
+
+  afterEach(() => {
+    setCurrentAccount(initialAccount);
   });
 
   it('shares the listener link for a participant who cannot manage the call', async() => {
@@ -119,6 +125,7 @@ describe('shareGroupCallInviteLink', () => {
     let alive = true;
     mocks.switchAccount.mockImplementationOnce(async() => {
       order.push('switch');
+      setCurrentAccount(otherAccount);
       alive = false;
     });
     await shareGroupCallInviteLink(makeInstance(false, otherAccount), {canManage: false, isAlive: () => alive});
@@ -132,6 +139,29 @@ describe('shareGroupCallInviteLink', () => {
 
     expect(mocks.switchAccount).not.toHaveBeenCalled();
     expect(mocks.shareUrlToPeers).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not export or open the invite picker when switching to the call account does not activate it', async() => {
+    const otherAccount = getCurrentAccount() === 1 ? 2 : 1;
+
+    await shareGroupCallInviteLink(makeInstance(false, otherAccount), {canManage: false});
+
+    expect(mocks.switchAccount).toHaveBeenCalledWith(otherAccount);
+    expect(mocks.exportGroupCallInvite).not.toHaveBeenCalled();
+    expect(mocks.shareUrlToPeers).not.toHaveBeenCalled();
+    expect(mocks.showCallLinkPopup).not.toHaveBeenCalled();
+  });
+
+  it('does not open the invite picker when switching to the call account rejects', async() => {
+    const otherAccount = getCurrentAccount() === 1 ? 2 : 1;
+    mocks.switchAccount.mockRejectedValueOnce(new Error('account switch failed'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await shareGroupCallInviteLink(makeInstance(false, otherAccount), {canManage: false});
+
+    expect(mocks.exportGroupCallInvite).not.toHaveBeenCalled();
+    expect(mocks.shareUrlToPeers).not.toHaveBeenCalled();
+    expect(mocks.showCallLinkPopup).not.toHaveBeenCalled();
   });
 
   it('stays silent when the sharing surface is gone by the time the export fails', async() => {

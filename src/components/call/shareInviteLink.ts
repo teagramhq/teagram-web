@@ -31,25 +31,27 @@ export default async function shareGroupCallInviteLink(
   const isRtmp = !!(instance.groupCall as GroupCall.groupCall)?.pFlags?.rtmp_stream;
   const canSelfUnmute = options.canManage && !isRtmp;
 
+  let isStillWanted = isAlive;
+  if(!isStillWanted()) return;
+
+  // * the switch closes the surface that started the share: from then on the call is what has to last
+  if(instance.accountNumber !== getCurrentAccount()) {
+    if(!await showCallAccount(instance.accountNumber)) return;
+    isStillWanted = () => !instance.isClosing;
+    if(!isStillWanted()) return;
+  }
+
   let link: string;
   try {
     link = await instance.managers.appGroupCallsManager.exportGroupCallInvite(instance.id, canSelfUnmute);
   } catch(err) {
-    if(!isAlive()) return;
+    if(!isStillWanted()) return;
     console.error('export group call invite failed', err);
     toastNew({langPackKey: 'Error.AnError'});
     return;
   }
 
-  if(!isAlive()) return;
-
-  // * the switch closes the surface that started the share: from then on the call is what has to last
-  let isStillWanted = isAlive;
-  if(instance.accountNumber !== getCurrentAccount()) {
-    await showCallAccount(instance.accountNumber);
-    isStillWanted = () => !instance.isClosing;
-    if(!isStillWanted()) return;
-  }
+  if(!isStillWanted()) return;
 
   try {
     if(instance.e2e) {

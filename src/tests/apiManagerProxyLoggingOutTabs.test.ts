@@ -156,6 +156,61 @@ test('a same-slot migration clears the signed-out account hash', async() => {
   expect(destination.hash).toBe('');
 });
 
+test('a later slot move keeps a same-slot hash clear in the normal reload path', async() => {
+  mocks.currentAccount = 2;
+  await resetLogoutState();
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+  let finishStorageToggle!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishStorageToggle = resolve;
+  }));
+  const events = [
+    {eventId: 'same-slot-duplicate', accountNumber: 2 as const, migrateTo: 2 as const},
+    {eventId: 'move-after-duplicate', accountNumber: 1 as const, moves: {2: 1 as const}}
+  ];
+  const stateKey = {};
+  const actions = {
+    log: {error: vi.fn()},
+    setAuthorized: async(): Promise<void> => {},
+    terminate: (): void => {},
+    unregister: async(): Promise<void> => {},
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
+  };
+
+  for(const event of events) handleLoggingOut(stateKey, event, 2, actions);
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  finishStorageToggle();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+  expect(destination.hash).toBe('');
+});
+
+test('a later slot move keeps a same-slot hash clear in failed-load recovery', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  rejectAccountTransitionLoad(proxy);
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+  const firstEvent = {eventId: 'recovery-same-slot-duplicate', accountNumber: 2 as const, migrateTo: 2 as const};
+  const secondEvent = {eventId: 'recovery-move-after-duplicate', accountNumber: 1 as const, moves: {2: 1 as const}};
+
+  proxy.onLoggingOut(firstEvent);
+  proxy.onLoggingOut(secondEvent);
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(reload).toHaveBeenCalledOnce();
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+  expect(destination.hash).toBe('');
+});
+
 test('logs a failed sign-out cleanup action', async() => {
   mocks.currentAccount = 4;
   const proxy = await resetLogoutState();

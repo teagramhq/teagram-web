@@ -61,23 +61,41 @@ describe('a duplicate account signed in again', () => {
     const storageError = new Error('storage load failed');
     const failedStorageLoad = deferredPromise<unknown>();
     const managers = {appStateManager: {}};
+    const pendingSlot3Managers = deferredPromise<typeof managers>();
     mocks.loadStorages.mockReset();
     mocks.loadStorages.mockImplementationOnce(() => failedStorageLoad).mockResolvedValue({});
-    mocks.createManagers.mockReset().mockResolvedValue(managers);
+    mocks.createManagers.mockReset().mockImplementation((_storage, _state, accountNumber) => {
+      return accountNumber === 3 ? pendingSlot3Managers : Promise.resolve(managers);
+    });
 
     const firstCreation = manager.getManagersByAccount();
     await vi.waitFor(() => expect(mocks.loadStorages).toHaveBeenCalledTimes(4));
     cryptoReady.resolve();
     await vi.waitFor(() => expect(manager.threadedSharedWorkers.crypto.promise).toBeUndefined());
+    await vi.waitFor(() => expect(mocks.createManagers).toHaveBeenCalledTimes(3));
     failedStorageLoad.reject(storageError);
 
     await expect(firstCreation).rejects.toBe(storageError);
-    await expect(manager.getManagersByAccount()).resolves.toEqual({
+    const retry = manager.getManagersByAccount();
+    await vi.waitFor(() => expect(mocks.loadStorages.mock.calls.length).toBeGreaterThanOrEqual(5));
+    let retrySettled = false;
+    void retry.then(() => {
+      retrySettled = true;
+    });
+    await Promise.resolve();
+    expect(retrySettled).toBe(false);
+    pendingSlot3Managers.resolve(managers);
+
+    await expect(retry).resolves.toEqual({
       1: managers,
       2: managers,
       3: managers,
       4: managers
     });
+    const createdSlots = mocks.createManagers.mock.calls.map(([, , accountNumber]) => accountNumber);
+    for(const accountNumber of [1, 2, 3, 4]) {
+      expect(createdSlots.filter((createdAccountNumber) => createdAccountNumber === accountNumber)).toHaveLength(1);
+    }
   });
 
   it('clears a rejected manager creation promise so a later request retries', async() => {

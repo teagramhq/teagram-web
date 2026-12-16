@@ -137,13 +137,13 @@ export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events
       clearSameSlotHash = false;
     } else if(destination !== undefined && event.moves?.[destination]) {
       destination = event.moves[destination];
-      keepHash = true;
-      clearSameSlotHash = false;
+      // A duplicate slot may move again, but its chat hash remains invalid.
+      keepHash = !clearSameSlotHash;
     } else if(destination === event.accountNumber) {
       destination = event.migrateTo;
       shouldClear = !event.migrateTo;
       keepHash = false;
-      clearSameSlotHash = event.migrateTo === initialAccount;
+      clearSameSlotHash ||= event.migrateTo === initialAccount;
     }
   }
   return {destination, shouldClear, keepHash, clearSameSlotHash};

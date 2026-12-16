@@ -461,14 +461,15 @@ export default function showGroupCallPopup() {
           // The link is fetched with the participants rather than on the click:
           // the clipboard only accepts a write in the same tick as the user
           // gesture, and a round trip in between loses that activation.
+          if(!await showCallAccount(instance.accountNumber)) return;
+          if(!isConferenceInviteContextCurrent(instance)) return;
+
           const [participants, link] = await Promise.all([
             instance.participants,
             managers.appGroupCallsManager.exportGroupCallInvite(instance.id).catch((err): string => {
               console.error('export group call invite failed', err);
               return undefined;
-            }),
-            // * the people to pick are the call's account's contacts
-            showCallAccount(instance.accountNumber)
+            })
           ]);
           if(!isConferenceInviteContextCurrent(instance)) return;
 

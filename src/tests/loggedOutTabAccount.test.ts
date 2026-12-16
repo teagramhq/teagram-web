@@ -58,24 +58,33 @@ async function loggedOut(initialAccount: 1 | 2 | 3 | 4, payload: {
     foldLoggingOutEvents: apiManagerProxy.foldLoggingOutEvents
   });
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-  return (reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM);
+  return reload.mock.calls[0][0] as URL;
 }
 
 test('a tab on the slot an account moved to reopens on that slot', async() => {
   // * slots 1, 2 and 4 are production, 3 is Web A's: the shift moves 2 to 1 and 4 to 2
-  expect(await loggedOut(4, {eventId: 'moves-slot-4-to-2', accountNumber: 1, moves: {2: 1, 4: 2}})).toBe('2');
+  expect((await loggedOut(4, {eventId: 'moves-slot-4-to-2', accountNumber: 1, moves: {2: 1, 4: 2}}))
+  .searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
 });
 
 test('a tab moved into the default slot reopens without an account parameter', async() => {
-  expect(await loggedOut(2, {eventId: 'moves-slot-2-to-1', accountNumber: 1, moves: {2: 1, 4: 2}})).toBeNull();
+  expect((await loggedOut(2, {eventId: 'moves-slot-2-to-1', accountNumber: 1, moves: {2: 1, 4: 2}}))
+  .searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
 });
 
 test('a signed-out tab reopens on its migrate-to slot', async() => {
-  expect(await loggedOut(1, {eventId: 'migrate-slot-1-to-2', accountNumber: 1, migrateTo: 2})).toBe('2');
+  expect((await loggedOut(1, {eventId: 'migrate-slot-1-to-2', accountNumber: 1, migrateTo: 2}))
+  .searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
 });
 
 test('a self sign-out without a migration clears the account parameter', async() => {
-  expect(await loggedOut(1, {eventId: 'sign-out-slot-1', accountNumber: 1})).toBeNull();
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+
+  const destination = await loggedOut(2, {eventId: 'sign-out-slot-2', accountNumber: 2});
+
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+  expect(destination.hash).toBe('');
 });
 
 test('a normal sign-out reloads after three seconds when authorization cleanup hangs', async() => {

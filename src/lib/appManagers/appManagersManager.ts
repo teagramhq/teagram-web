@@ -45,6 +45,7 @@ type ThreadedSharedWorker = {
 
 export class AppManagersManager {
   private managersByAccount: Promise<ManagersByAccount> | ManagersByAccount;
+  private managerPromisesByAccount: Partial<Record<ActiveAccountNumber, Promise<Managers>>> = {};
   public readonly stateManagersByAccount: StateManagersByAccount;
   private threadedSharedWorkers: {[type in ThreadedWorkerType]?: ThreadedSharedWorker};
 
@@ -186,42 +187,56 @@ export class AppManagersManager {
     });
   }
 
-  private async createManagers() {
-    const promises = ([1, 2, 3, 4] as ActiveAccountNumber[]).map(async(accountNumber) => {
-      const finishStartup = performancePhaseTrace.start('worker.account.startup', {accountNumber});
-      const stateManager = this.stateManagersByAccount[accountNumber]
-      const appStoragesManager = new AppStoragesManager(accountNumber, stateManager.resetStoragesPromise);
-
-      try {
-        const finishStorageLoad = performancePhaseTrace.start('worker.storage.load', {accountNumber});
-        const storageLoad = appStoragesManager.loadStorages().finally(finishStorageLoad);
-        // In Modes.noWorker the crypto worker is never spawned — the registry
-        // is imported into the main realm and cryptoMessagePort short-circuits
-        // same-realm callers via invokeCryptoNew's early-out. There's nothing
-        // to wait for and the threadedPort handshake never resolves, so skip.
-        const finishCryptoReady = performancePhaseTrace.start('worker.crypto.ready', {accountNumber});
-        const cryptoPromise = this.threadedSharedWorkers.crypto.promise;
-        const cryptoReady = (Modes.noWorker || !cryptoPromise ? Promise.resolve() : cryptoPromise).finally(finishCryptoReady);
-        await Promise.all([storageLoad, cryptoReady]);
-
-        const finishManagerCreation = performancePhaseTrace.start('worker.managers.create', {accountNumber});
-        const managers = await createManagers(
-          appStoragesManager,
-          stateManager,
-          accountNumber,
-          stateManager.userId
-        ).finally(finishManagerCreation);
-
-        return [accountNumber, managers] as const;
-      } finally {
-        finishStartup();
+  private createManagers() {
+    const promises = ([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => {
+      const managerPromises = this.managerPromisesByAccount ??= {};
+      let promise = managerPromises[accountNumber];
+      if(!promise) {
+        promise = this.createManagersForAccount(accountNumber);
+        managerPromises[accountNumber] = promise;
+        void promise.catch(() => {
+          if(managerPromises[accountNumber] === promise) {
+            managerPromises[accountNumber] = undefined;
+          }
+        });
       }
+
+      return promise.then((managers) => [accountNumber, managers] as const);
     });
 
-    const accountNumberToManagersPairs = await Promise.all(promises);
-    this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount;
+    return Promise.all(promises).then((accountNumberToManagersPairs) => {
+      this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount;
+      return this.managersByAccount as ManagersByAccount;
+    });
+  }
 
-    return this.managersByAccount;
+  private async createManagersForAccount(accountNumber: ActiveAccountNumber): Promise<Managers> {
+    const finishStartup = performancePhaseTrace.start('worker.account.startup', {accountNumber});
+    const stateManager = this.stateManagersByAccount[accountNumber]
+    const appStoragesManager = new AppStoragesManager(accountNumber, stateManager.resetStoragesPromise);
+
+    try {
+      const finishStorageLoad = performancePhaseTrace.start('worker.storage.load', {accountNumber});
+      const storageLoad = appStoragesManager.loadStorages().finally(finishStorageLoad);
+      // In Modes.noWorker the crypto worker is never spawned — the registry
+      // is imported into the main realm and cryptoMessagePort short-circuits
+      // same-realm callers via invokeCryptoNew's early-out. There's nothing
+      // to wait for and the threadedPort handshake never resolves, so skip.
+      const finishCryptoReady = performancePhaseTrace.start('worker.crypto.ready', {accountNumber});
+      const cryptoPromise = this.threadedSharedWorkers.crypto.promise;
+      const cryptoReady = (Modes.noWorker || !cryptoPromise ? Promise.resolve() : cryptoPromise).finally(finishCryptoReady);
+      await Promise.all([storageLoad, cryptoReady]);
+
+      const finishManagerCreation = performancePhaseTrace.start('worker.managers.create', {accountNumber});
+      return await createManagers(
+        appStoragesManager,
+        stateManager,
+        accountNumber,
+        stateManager.userId
+      ).finally(finishManagerCreation);
+    } finally {
+      finishStartup();
+    }
   }
 
   public getManagersByAccount() {
