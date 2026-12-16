@@ -1,4 +1,4 @@
-import {describe, expect, test} from 'vitest';
+import {describe, expect, test, vi} from 'vitest';
 
 import AppStorage from '@lib/storage';
 
@@ -9,11 +9,15 @@ describe('AppStorage delete failures', () => {
       {name: 'plain-delete-failure', stores: [{name: 'session'}]} as any,
       'session'
     );
+    const log = {error: vi.fn()};
+    (storage as any).log = log;
     (storage as any).storage = {
       delete: async() => { throw failure; }
     };
 
+    // Ordinary passcode-off deletes keep their best-effort contract: the caller resolves while the failure is logged.
     await expect(storage.delete('entry')).resolves.toBeUndefined();
+    expect(log.error).toHaveBeenCalledWith('delete error', failure, ['entry']);
   });
 
   test('rejects when deleting a sensitive storage entry fails', async() => {

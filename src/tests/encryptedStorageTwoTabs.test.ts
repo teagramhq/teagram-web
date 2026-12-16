@@ -34,7 +34,8 @@ const shared = vi.hoisted(() => {
     recordReadCalls: 0,
     revisionReadCalls: 0,
     failNextRecordWrite: false,
-    failNextDataDelete: false
+    failNextDataDelete: false,
+    failNextRevisionWrite: false
   };
 });
 
@@ -50,6 +51,10 @@ vi.mock('@lib/files/idb', () => ({
           shared.failNextRecordWrite = false;
           throw new Error('injected IndexedDB record write failure');
         }
+      }
+      if(entries.length === 1 && entries[0] === 'data_revision' && shared.failNextRevisionWrite) {
+        shared.failNextRevisionWrite = false;
+        throw new Error('injected IndexedDB record revision write failure');
       }
       entries.forEach((key, index) => {
         const storedValue = values[index];
@@ -183,6 +188,7 @@ beforeEach(() => {
   shared.revisionReadCalls = 0;
   shared.failNextRecordWrite = false;
   shared.failNextDataDelete = false;
+  shared.failNextRevisionWrite = false;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
 
@@ -621,6 +627,10 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabA.delete('account2');
     await tabB.get(['account2'], false);
 
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('failed entries') && String(args[0]).includes('localStorage__encrypted') &&
+      String(args[0]).includes('account2'))).toBe(true);
+
     expect(readRecord(KEY_OLD)).toEqual({
       account1: {dc2_server_salt: 'a1-old'},
       account3: {dc4_auth_key: 'b3-old'}
@@ -755,6 +765,20 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     );
 
     expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a failed revision write after clear cannot let another tab recreate the record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    shared.failNextRevisionWrite = true;
+
+    await expect(tabA.clear()).rejects.toThrow('injected IndexedDB record revision write failure');
+    expect(shared.idb.has('data')).toBe(false);
+    await expect(tabB.save('account3', {dc4_auth_key: 'resurrected'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+    expect(shared.idb.has('data')).toBe(false);
   });
 
   test('an explicit clear resets the stale-record guard for a later login', async() => {
@@ -1041,16 +1065,54 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     tab.keyStore.save(KEY_NEW);
     replaceRecord(seeded(), {id: 0x79} as any);
 
-    await expect(tab.reEncrypt(KEY_NEW)).rejects.toThrow();
+    let rejection: unknown;
+    try {
+      await tab.reEncrypt(KEY_NEW);
+    } catch(error) {
+      rejection = error;
+    }
+    expect(rejection).toBeInstanceOf(Error);
+    expect((rejection as Error).message).toContain('Encrypted store localStorage__encrypted could not be decrypted');
+    expect((rejection as Error & {cause?: unknown}).cause).toBeInstanceOf(Error);
 
+    const warnings = shared.logs.filter(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('could not decrypt encrypted store'));
     const failures = shared.logs.filter(({level, args}) => level === 'error' &&
       String(args[0]).includes('could not decrypt encrypted store'));
-    expect(failures).toHaveLength(2);
-    expect(failures.map(({args}) => String(args[0]))).toEqual([
-      expect.stringContaining('active key'),
-      expect.stringContaining('previous record key')
-    ]);
+    expect(warnings).toHaveLength(1);
+    expect(String(warnings[0].args[0])).toContain('active key');
+    expect(failures).toHaveLength(1);
+    expect(String(failures[0].args[0])).toContain('previous record key');
     expect(failures.every(({args}) => String(args[0]).includes('localStorage__encrypted'))).toBe(true);
+  });
+
+  test('logs an active-key miss as a warning when the previous key decrypts', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    tab.keyStore.save(KEY_NEW);
+
+    await expect(tab.reEncrypt(KEY_NEW)).resolves.toBeUndefined();
+
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('localStorage__encrypted') && String(args[0]).includes('active key'))).toBe(true);
+    expect(shared.logs.some(({level, args}) => level === 'error' &&
+      String(args[0]).includes('could not decrypt encrypted store'))).toBe(false);
+  });
+
+  test('logs when flush drops failed entries after another tab clears the record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account3', {dc4_auth_key: 'unpersisted'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+
+    await tabA.clear();
+    await expect(tabB.flush()).resolves.toBeUndefined();
+
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('encrypted store localStorage__encrypted was cleared by another tab'))).toBe(true);
   });
 
   test('refreshing after another tab cleared the record logs the clear', async() => {

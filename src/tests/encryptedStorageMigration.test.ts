@@ -232,6 +232,27 @@ test('passcode enable keeps ciphertext another tab wrote after the empty migrati
   expect(await encryptedStore.get('data')).toEqual(foreignCiphertext);
 });
 
+test('passcode enable encrypts a plain save made after the migration snapshot before deleting plaintext', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save('secret', 'snapshot value');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
+    const receipt = await mergeDecrypted(data);
+    await plainStore.save('secret', 'concurrent value');
+    return receipt;
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  expect(await plainStore.get('secret')).toBeUndefined();
+  expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
+});
+
 test('passcode disable aborts and preserves an encrypted deletion made during the plaintext copy', async() => {
   DeferredIsUsingPasscode.resolveDeferred(true);
   const db = makeDatabase();

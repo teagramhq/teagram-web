@@ -7,6 +7,14 @@ const mocks = vi.hoisted(() => ({
     encryptedCredentials: ['guest auth key'],
     receiverCredentials: [] as string[]
   },
+  logs: [] as {level: string, prefix: string, args: unknown[]}[],
+  logger: (prefix: string) => {
+    const write = (level: string, args: unknown[]) => mocks.logs.push({level, prefix, args});
+    return Object.assign((...args: unknown[]) => write('log', args), {
+      warn: (...args: unknown[]) => write('warn', args),
+      error: (...args: unknown[]) => write('error', args)
+    });
+  },
   clearAllGuestCredentials: vi.fn(() => new Promise<void>(() => undefined)),
   notifyGuestCredentialInvalidation: vi.fn(() => {
     mocks.state.guestInvalidated = true;
@@ -25,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   dispatchEvent: vi.fn()
 }));
 
+vi.mock('@lib/logger', () => ({logger: mocks.logger}));
 vi.mock('@lib/guestCredentialStorage', () => ({
   clearAllGuestCredentials: mocks.clearAllGuestCredentials,
   clearGuestCredentialsForAccount: vi.fn()
@@ -57,6 +66,7 @@ describe('ApiManager.forceLogOutAll', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    mocks.logs.length = 0;
     mocks.state.guestInvalidated = false;
     mocks.state.encryptedRecordPresent = true;
     mocks.state.encryptedCredentials = ['guest auth key'];
@@ -118,5 +128,17 @@ describe('ApiManager.forceLogOutAll', () => {
     expect(mocks.notifyGuestCredentialInvalidation).toHaveBeenCalledOnce();
     expect(mocks.clearEncryptedStore).toHaveBeenCalledOnce();
     expect(mocks.deleteAllStorages).toHaveBeenCalledOnce();
+  });
+
+  test('logs every rejected clear and rethrows the first failure', async() => {
+    const firstFailure = new Error('injected account store clear failure');
+    const secondFailure = new Error('injected common state clear failure');
+    mocks.clearAccountStores.mockRejectedValueOnce(firstFailure);
+    mocks.clearCommonState.mockRejectedValueOnce(secondFailure);
+
+    await expect(ApiManager.forceLogOutAll()).rejects.toBe(firstFailure);
+
+    const failures = mocks.logs.filter(({level, prefix}) => level === 'error' && prefix === 'API-force-logout');
+    expect(failures.map(({args}) => args[1])).toEqual([firstFailure, secondFailure]);
   });
 });

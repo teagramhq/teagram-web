@@ -43,6 +43,7 @@ import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
+import {logger} from '@lib/logger';
 /**
  * To not be used in an ApiManager instance as there is no account number attached to it
  */
@@ -55,6 +56,7 @@ import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';
 const PREMIUM_FILE_NETWORKERS_COUNT = 6;
 const REGULAR_FILE_NETWORKERS_COUNT = 3;
 const DESTROY_NETWORKERS = true;
+const forceLogoutLog = logger('API-force-logout');
 
 export class ApiManager extends ApiManagerMethods {
   private static fillTimeManagerOffsetPromise: Promise<void>;
@@ -591,11 +593,11 @@ export class ApiManager extends ApiManagerMethods {
   public static async forceLogOutAll() {
     const held = await beginChatPageSnapshotShift(1);
     const clearAllStores = ([1, 2, 3, 4] as ActiveAccountNumber[])
-    .map(accountNumber => () => AppStoragesManager.clearAllStoresForAccount(accountNumber));
+    .map(accountNumber => ({accountNumber, clear: () => AppStoragesManager.clearAllStoresForAccount(accountNumber)}));
 
     try {
       const clearAllStoresResultsPromise = Promise.allSettled(
-        clearAllStores.map((clear) => Promise.resolve().then(clear))
+        clearAllStores.map(({clear}) => Promise.resolve().then(clear))
       );
       const initialClearResults = await Promise.allSettled([
         Promise.resolve().then(() => sessionStorage.localStorageProxy('clear'))
@@ -611,8 +613,24 @@ export class ApiManager extends ApiManagerMethods {
       const clearAllStoresResults = await clearAllStoresResultsPromise;
       notifyGuestCredentialInvalidation();
 
-      const firstFailure = [...initialClearResults, ...clearAllStoresResults, ...remainingClearResults]
-      .find((result) => result.status === 'rejected');
+      const failures = [
+        ...initialClearResults.map((result) => ({name: 'session storage', result})),
+        ...clearAllStoresResults.map((result, index) => ({
+          name: `account ${clearAllStores[index].accountNumber} stores`,
+          result
+        })),
+        ...remainingClearResults.map((result, index) => ({
+          name: ['common state storage', 'encrypted common state storage', 'cache storages'][index],
+          result
+        }))
+      ];
+      failures.forEach(({name, result}) => {
+        if(result.status === 'rejected') {
+          forceLogoutLog.error(`failed to clear ${name} during force logout`, result.reason);
+        }
+      });
+
+      const firstFailure = failures.find(({result}) => result.status === 'rejected')?.result;
       if(firstFailure?.status === 'rejected') throw firstFailure.reason;
     } finally {
       await finishChatPageSnapshotShift(held);

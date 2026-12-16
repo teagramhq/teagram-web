@@ -596,14 +596,21 @@ export default class AppStorage<
     try {
       if(shouldEncrypt) {
         mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
-        for(const [name, value] of plainEntries) {
-          const current = await plainStorage.get(name as string);
-          if(JSON.stringify(current) !== JSON.stringify(value)) {
-            throw new Error(`Plain store ${this.db.name}/${this.storeName} changed during passcode migration`);
+        let remainingPlainEntries = await plainStorage.getAllEntries();
+        while(remainingPlainEntries.length) {
+          for(const [name] of remainingPlainEntries) {
+            const current = await plainStorage.get(name as string);
+            const hadSnapshotValue = plainValues.has(name as string);
+            if(!hadSnapshotValue || JSON.stringify(current) !== JSON.stringify(plainValues.get(name as string))) {
+              if(current === undefined) await encryptedStorage.delete(name as string);
+              else await encryptedStorage.save(name as string, current);
+            }
+
+            plainChanges.set(name as string, {written: undefined, previous: current, hadPrevious: true});
+            await plainStorage.delete(name as string);
           }
 
-          plainChanges.set(name as string, {written: undefined, previous: value, hadPrevious: true});
-          await plainStorage.delete(name as string);
+          remainingPlainEntries = await plainStorage.getAllEntries();
         }
 
         this.storage = encryptedStorage;
