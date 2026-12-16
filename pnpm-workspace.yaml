@@ -41,6 +41,8 @@ overrides:
   prosemirror-view: 1.44.1
   # one copy of the model for the editor and the chat code: the one base resolved
   prosemirror-model: 1.25.13
+  # Vite 8.3.7 and its config plugins must share PostCSS's types.
+  'postcss@<8.5.35': 8.5.35
   # typed-scss-modules still asks for esbuild ^0.17, a line no security fix reaches any more.
   # It only uses it, through bundle-require, to load an optional config file we do not have,
   # so it gets the app's own esbuild instead (keep in step with package.json)
@@ -92,7 +94,7 @@ minimumReleaseAgeExclude:
   - compression@1.8.2
   - handlebars@4.7.10
   - follow-redirects@1.16.1 || 1.16.2
-  - vite@8.3.4
+  - vite@8.3.7
   - body-parser@2.4.0
 
 # Temml charges the tokens a macro expansion emits against `maxExpandTokens` and the
