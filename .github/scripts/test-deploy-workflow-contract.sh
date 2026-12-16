@@ -882,7 +882,7 @@ check_contract() {
     fail 'both Kubernetes CI jobs must use the pinned mirror.gcr.io k3s image'
 
   docker_hub_status=0
-  rg -n -i 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
+  grep -R -n -i -E 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
     "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" \
     "$workflow" deploy/teagram-web || docker_hub_status=$?
   case "$docker_hub_status" in
