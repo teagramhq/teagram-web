@@ -599,15 +599,26 @@ export default class AppStorage<
         let remainingPlainEntries = await plainStorage.getAllEntries();
         while(remainingPlainEntries.length) {
           for(const [name] of remainingPlainEntries) {
-            const current = await plainStorage.get(name as string);
-            const hadSnapshotValue = plainValues.has(name as string);
-            if(!hadSnapshotValue || JSON.stringify(current) !== JSON.stringify(plainValues.get(name as string))) {
-              if(current === undefined) await encryptedStorage.delete(name as string);
-              else await encryptedStorage.save(name as string, current);
-            }
+            const key = name as string;
+            while(true) {
+              const current = await plainStorage.get(key);
+              const hadSnapshotValue = plainValues.has(key);
+              if(!hadSnapshotValue || JSON.stringify(current) !== JSON.stringify(plainValues.get(key))) {
+                if(current === undefined) await encryptedStorage.delete(key);
+                else await encryptedStorage.save(key, current);
+              }
 
-            plainChanges.set(name as string, {written: undefined, previous: current, hadPrevious: true});
-            await plainStorage.delete(name as string);
+              const deletion = await plainStorage.deleteIfValueMatches(key, current);
+              if(deletion === 'changed') continue;
+              if(deletion === 'missing') {
+                if(current !== undefined) await encryptedStorage.delete(key);
+                plainChanges.delete(key);
+                break;
+              }
+
+              plainChanges.set(key, {written: undefined, previous: current, hadPrevious: true});
+              break;
+            }
           }
 
           remainingPlainEntries = await plainStorage.getAllEntries();

@@ -232,7 +232,7 @@ test('passcode enable keeps ciphertext another tab wrote after the empty migrati
   expect(await encryptedStore.get('data')).toEqual(foreignCiphertext);
 });
 
-test('passcode enable encrypts a plain save made after the migration snapshot before deleting plaintext', async() => {
+test('passcode enable retries when a plain save races its conditional delete', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();
   const plainStore = new IDBStorage(db, 'webapp');
@@ -240,11 +240,15 @@ test('passcode enable encrypts a plain save made after the migration snapshot be
   new AppStorage<Record<string, unknown>, any>(db, 'webapp');
 
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
-  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
-  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
-    const receipt = await mergeDecrypted(data);
-    await plainStore.save('secret', 'concurrent value');
-    return receipt;
+  const get = IDBStorage.prototype.get;
+  let concurrentSaveMade = false;
+  vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
+    const value = await get.apply(this, args as any);
+    if(this.storeName === 'webapp' && args[0] === 'secret' && !concurrentSaveMade) {
+      concurrentSaveMade = true;
+      await plainStore.save('secret', 'concurrent value');
+    }
+    return value;
   });
 
   await AppStorage.toggleEncryptedForAll(true);
@@ -428,9 +432,9 @@ test('passcode migration rolls back earlier stores when a later store cannot be 
 
   const firstStorage = new AppStorage<Record<string, unknown>, any>(db, 'first');
   const secondStorage = new AppStorage<Record<string, unknown>, any>(db, 'second');
-  const remove = IDBStorage.prototype.delete;
+  const remove = IDBStorage.prototype.deleteIfValueMatches;
   let failed = false;
-  vi.spyOn(IDBStorage.prototype, 'delete').mockImplementation(async function(this: any, ...args: any[]) {
+  vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
     if(this.storeName === 'second' && !failed) {
       failed = true;
       throw new Error('second store delete failed');

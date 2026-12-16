@@ -296,6 +296,33 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'delete: ' + (entryName as string[]).join(', ') : '', storeName);
   }
 
+  public async deleteIfValueMatches(entryName: string, expectedValue: any, storeName?: StoreName) {
+    let result: 'deleted' | 'missing' | 'changed' = 'changed';
+    await this.getObjectStore('readwrite', (objectStore) => {
+      const keyRequest = objectStore.getKey(entryName);
+      keyRequest.onsuccess = () => {
+        if(keyRequest.result === undefined) {
+          result = 'missing';
+          return;
+        }
+
+        const valueRequest = objectStore.get(entryName);
+        valueRequest.onsuccess = () => {
+          if(JSON.stringify(valueRequest.result) !== JSON.stringify(expectedValue)) {
+            result = 'changed';
+            return;
+          }
+
+          objectStore.delete(entryName);
+          result = 'deleted';
+        };
+      };
+      return [];
+    }, DEBUG ? 'deleteIfValueMatches: ' + entryName : '', storeName);
+
+    return result;
+  }
+
   public clear(storeName?: StoreName): Promise<void> {
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }
