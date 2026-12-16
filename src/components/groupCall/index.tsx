@@ -33,6 +33,10 @@ import {createEffect, createSignal, on, onCleanup, onMount, untrack, useContext}
 import FingerprintBadge from '@components/conferenceCall/fingerprintBadge';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import {toastNew} from '@components/toast';
+import showPickUserPopup, {createCopyLinkFooter} from '@components/popups/pickUser';
+import {copyTextToClipboard} from '@helpers/clipboard';
+import {getAccountSession, isAccountSessionCurrent} from '@lib/accounts/getCurrentAccount';
+import {showCallAccount} from '@lib/calls/callAccount';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import {
   GROUP_CALL_MICROPHONE_BUTTON_STATE,
@@ -43,9 +47,10 @@ import {
   MicrophonePressBeforeListed
 } from '@components/groupCall/microphoneControl';
 import shareGroupCallInviteLink from '@components/call/shareInviteLink';
-import openConferenceInvitePicker from '@components/groupCall/openInvitePicker';
+import createInviteViaLinkRow from '@components/groupCall/inviteViaLinkRow';
 import {
   inviteConferenceParticipants,
+  openConferenceInvitePicker,
   showConferenceInviteResultToast
 } from '@components/groupCall/inviteParticipants';
 import {GROUP_CALL_STAGE_GAP} from '@components/groupCall/videoLayout';
@@ -454,10 +459,66 @@ export default function showGroupCallPopup() {
       isPickingInvitees = true;
       return runControlAction(
         undefined,
-        () => openConferenceInvitePicker(instance, {
-          isAlive: () => isConferenceInviteContextCurrent(instance),
-          onSelect: (peerIds) => void runConferenceInvites(instance, peerIds)
-        }),
+        async() => {
+          if(!await showCallAccount(instance.accountNumber)) return;
+
+          const callSession = getAccountSession();
+          const isStillWanted = () => isConferenceInviteContextCurrent(instance) &&
+            isAccountSessionCurrent(callSession, instance.accountNumber);
+          if(!isStillWanted()) return;
+
+          return openConferenceInvitePicker(instance, {
+            isStillWanted,
+            openPicker: ({participants, link, isStillWanted}) => new Promise<void>((resolve) => {
+              // Confirming with nothing picked used to be a dead button. It is the moment you want the link itself.
+              const copyFooter = createCopyLinkFooter({
+                confirmLangKey: 'ConferenceCall.Invite.Button',
+                copy: () => {
+                  if(!isStillWanted()) return;
+                  if(!link) {
+                    toastNew({langPackKey: 'Error.AnError'});
+                    return;
+                  }
+
+                  copyTextToClipboard(link);
+                  toastNew({langPackKey: 'LinkCopied'});
+                },
+                confirm: () => popup.finalize()
+              });
+
+              // tdesktop's conference invite box: a multi-select list with an "Invite via Link" row and one request per person.
+              const popup = showPickUserPopup({
+                titleLangKey: 'ConferenceCall.Invite.Title',
+                peerType: ['dialogs', 'contacts'],
+                placeholder: 'Search',
+                exceptSelf: true,
+                multiSelect: true,
+                ...copyFooter,
+                excludePeerIds: new Set([
+                  ...participants.keys(),
+                  ...instance.memberWithAccessPeerIds
+                ]),
+                filterPeerTypeBy: (peer) => peer._ === 'user' && !peer.pFlags.bot,
+                onSelect: (chosen) => {
+                  const peerIds = chosen.map(({peerId}) => peerId);
+                  if(!peerIds.length || !isStillWanted()) return;
+
+                  // Don't hold the picker open for the round trips; the batch reports once all invites answer.
+                  void runConferenceInvites(instance, peerIds);
+                },
+                onClose: resolve
+              });
+
+              popup.selector.section.content.prepend(createInviteViaLinkRow({
+                middleware: popup.middleware,
+                onClick: () => {
+                  popup.hide();
+                  void shareGroupCallInviteLink(instance, {canManage: false, isAlive: isStillWanted});
+                }
+              }));
+            })
+          });
+        },
         'Error.AnError'
       ).finally(() => {
         isPickingInvitees = false;

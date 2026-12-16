@@ -15,6 +15,7 @@ import {toast} from '@components/toast';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import groupCallsController from '@lib/calls/groupCallsController';
 import {i18n, LangPackKey} from '@lib/langPack';
+import type GroupCallInstance from '@lib/calls/groupCallInstance';
 
 export type ConferenceInviteOutcome =
   | 'invited'
@@ -49,6 +50,37 @@ export function createConferenceInviteResult(): ConferenceInviteResult {
     kicked: [],
     failed: []
   };
+}
+
+type InvitePickerContext = {
+  participants: Awaited<GroupCallInstance['participants']>,
+  link: string | undefined,
+  isStillWanted: () => boolean
+};
+
+type InvitePickerOptions = {
+  isStillWanted: () => boolean,
+  openPicker: (context: InvitePickerContext) => Promise<void>
+};
+
+export async function openConferenceInvitePicker(
+  instance: GroupCallInstance,
+  options: InvitePickerOptions
+) {
+  // The link is fetched with the participants rather than on the click: the clipboard only accepts a write
+  // in the same tick as the user gesture, and a round trip in between loses that activation.
+  if(!options.isStillWanted()) return;
+
+  const [participants, link] = await Promise.all([
+    instance.participants,
+    instance.managers.appGroupCallsManager.exportGroupCallInvite(instance.id).catch((err): undefined => {
+      console.error('export group call invite failed', err);
+      return undefined;
+    })
+  ]);
+  if(!options.isStillWanted()) return;
+
+  return options.openPicker({participants, link, isStillWanted: options.isStillWanted});
 }
 
 /**
