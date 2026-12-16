@@ -280,7 +280,7 @@ describe('deployment artifact verification', () => {
     const dockerignore = readFileSync(resolve('deploy/teagram-web/Dockerfile.dockerignore'), 'utf8');
     const deployScript = readFileSync(resolve('deploy/teagram-web/deploy-main.sh'), 'utf8');
     const verifyStep = dockerfile.indexOf('RUN node scripts/verify-deployment-artifact.mjs');
-    const servingStage = dockerfile.indexOf('FROM nginx:');
+    const servingStage = dockerfile.indexOf('FROM mirror.gcr.io/library/nginx:');
 
     expect(verifyStep).toBeGreaterThanOrEqual(0);
     expect(servingStage).toBeGreaterThan(verifyStep);
