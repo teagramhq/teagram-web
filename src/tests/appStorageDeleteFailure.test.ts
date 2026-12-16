@@ -11,8 +11,9 @@ describe('AppStorage delete failures', () => {
     );
     const log = {error: vi.fn()};
     (storage as any).log = log;
-    (storage as any).storage = {
-      delete: async() => { throw failure; }
+    (storage as any).storageState = {
+      kind: 'plain',
+      storage: {delete: async() => { throw failure; }}
     };
 
     // Ordinary passcode-off deletes keep their best-effort contract: the caller resolves while the failure is logged.
@@ -27,8 +28,9 @@ describe('AppStorage delete failures', () => {
       'session',
       ['entry']
     );
-    (storage as any).storage = {
-      delete: async() => { throw failure; }
+    (storage as any).storageState = {
+      kind: 'plain',
+      storage: {delete: async() => { throw failure; }}
     };
 
     await expect(storage.delete('entry')).rejects.toBe(failure);
