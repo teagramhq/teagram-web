@@ -822,8 +822,49 @@ legacy_route_self_test() (
   done
 )
 
+docker_hub_guard_self_test() (
+  set -euo pipefail
+  local tmp
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  cp -a .github "$tmp/.github"
+  mkdir -p "$tmp/deploy"
+  cp -a deploy/teagram-web "$tmp/deploy/teagram-web"
+  git -C "$tmp" init --quiet
+  git -C "$tmp" add .github deploy
+
+  run_contract() (
+    cd "$tmp"
+    unset DEPLOY_WORKFLOW PRIVATE_ARTIFACT_WORKFLOW REPOSITORY_CI_WORKFLOW DEPLOYMENT_STACK_WORKFLOW SKIP_PUBLICATION_CALL_GRAPH
+    bash .github/scripts/test-deploy-workflow-contract.sh --contract-only
+  )
+
+  sed -i '1s/golang:1\.27\.2-alpine/golang:1.27.3-alpine/' "$tmp/deploy/teagram-web/Dockerfile"
+  if run_contract >"$tmp/base-image-pin.log" 2>&1; then
+    fail 'deployment image contract accepted a changed base image tag'
+  fi
+  grep -Fq 'deployment Dockerfile bases must use the pinned mirror.gcr.io images' "$tmp/base-image-pin.log" ||
+    fail 'deployment base image pin self-test failed for another reason'
+
+  git -C "$tmp" checkout -- deploy/teagram-web/Dockerfile
+  printf '%s\n' '# docker.io reference must be rejected' >>"$tmp/.github/workflows/ci.yml"
+  if run_contract >"$tmp/docker-hub-match.log" 2>&1; then
+    fail 'Docker Hub guard accepted a reference in the CI workflow'
+  fi
+  grep -Fq 'CI, publication, and deployment paths must not contact Docker Hub' "$tmp/docker-hub-match.log" ||
+    fail 'Docker Hub reference self-test failed for another reason'
+
+  git -C "$tmp" checkout -- .github/workflows/ci.yml
+  rm -f "$tmp/.github/workflows/private-artifact.yml"
+  if run_contract >"$tmp/docker-hub-missing.log" 2>&1; then
+    fail 'Docker Hub guard accepted a missing workflow input'
+  fi
+  grep -Fq 'Docker Hub scan could not read its inputs' "$tmp/docker-hub-missing.log" ||
+    fail 'missing Docker Hub scan input self-test failed for another reason'
+)
+
 check_contract() {
-  local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image
+  local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image docker_hub_status
 
   expected_base_images=$'mirror.gcr.io/library/golang:1.27.2-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d\nmirror.gcr.io/library/node:24.18.0-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd\nmirror.gcr.io/library/nginx:stable-alpine3.20@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d'
   actual_base_images="$(sed -n 's/^FROM \([^[:space:]]*\).*/\1/p' deploy/teagram-web/Dockerfile)"
@@ -840,10 +881,15 @@ check_contract() {
   [[ "$manifest_k3s_image" == "$expected_k3s_image" && "$deploy_k3s_image" == "$expected_k3s_image" ]] ||
     fail 'both Kubernetes CI jobs must use the pinned mirror.gcr.io k3s image'
 
-  if rg -n -i 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
-    "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" "$workflow" deploy/teagram-web; then
-    fail 'CI, publication, and deployment paths must not contact Docker Hub'
-  fi
+  docker_hub_status=0
+  rg -n -i 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
+    "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" \
+    "$workflow" deploy/teagram-web || docker_hub_status=$?
+  case "$docker_hub_status" in
+    0) fail 'CI, publication, and deployment paths must not contact Docker Hub' ;;
+    1) ;;
+    *) fail 'Docker Hub scan could not read its inputs' ;;
+  esac
 
   check_legacy_route_references
   check_legacy_deploy_identity_references
@@ -1450,6 +1496,7 @@ if [[ "${1:-}" != '--contract-only' ]]; then
   check_failover_monitor_flags_behavior
   check_deploy_identity_guard_behavior
   legacy_route_self_test
+  docker_hub_guard_self_test
   publication_call_graph_self_test
   self_test
   node --test .github/scripts/test-wait-pages-artifact.mjs
