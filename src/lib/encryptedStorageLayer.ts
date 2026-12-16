@@ -763,22 +763,20 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {
     const generation = this.loadGeneration;
-    let remoteClearGeneration = this.remoteClearGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the save');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
 
     if(this.record.kind === 'unseen' || this.record.kind === 'empty') {
-      const observedRemoteClearGeneration = await this.withStoreLock(async() => {
+      await this.withStoreLock(async() => {
         this.assertCurrentGeneration(generation, 'before the save');
         this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
         const snapshot = await this.readRecordSnapshot();
         if(!snapshot.ciphertext) this.refreshRecordState(null, snapshot.revision);
-        return this.remoteClearGeneration;
       });
       this.assertCurrentGeneration(generation, 'before the save');
-      this.assertCurrentRemoteClearGeneration(observedRemoteClearGeneration, 'before the save');
-      remoteClearGeneration = observedRemoteClearGeneration;
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
     }
 
     const names = toArray(entryName);

@@ -28,6 +28,7 @@ const shared = vi.hoisted(() => {
     logs,
     createLogger,
     tick,
+    onLockRequest: null as null | ((name: string) => void),
     saveCalls: 0,
     decryptCalls: 0,
     decryptGate: null as null | {started: () => void, wait: Promise<void>},
@@ -134,6 +135,7 @@ const db = {name: 'tweb-common', stores: []} as any;
 const ENCRYPTED_STORE = 'localStorage__encrypted' as any;
 
 function requestLock<T>(name: string, callback: () => Promise<T>): Promise<T> {
+  shared.onLockRequest?.(name);
   const previous = shared.locks.get(name) ?? Promise.resolve();
   const run = previous.then(() => callback());
   shared.locks.set(name, run.then((): void => undefined, (): void => undefined));
@@ -192,6 +194,7 @@ const seeded = () => ({
 beforeEach(() => {
   shared.idb.clear();
   shared.locks.clear();
+  shared.onLockRequest = null;
   shared.logs.length = 0;
   shared.saveCalls = 0;
   shared.decryptCalls = 0;
@@ -600,6 +603,43 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'fresh-login'}});
   });
 
+  test('an empty-cache tab rejects a pre-clear save waiting behind the clear lock', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    const prefix = getServerStoragePrefix();
+    const storeLockName = `${prefix}encrypted-store:${db.name}:${ENCRYPTED_STORE}`;
+    let signalLockAcquired!: () => void;
+    const lockAcquired = new Promise<void>((resolve) => signalLockAcquired = resolve);
+    let releaseLock!: () => void;
+    const lockGate = new Promise<void>((resolve) => releaseLock = resolve);
+    const blockingLock = navigator.locks.request(storeLockName, async() => {
+      signalLockAcquired();
+      await lockGate;
+    });
+    await lockAcquired;
+
+    let queuedLockRequests = 0;
+    let signalQueuedRequests!: () => void;
+    const requestsQueued = new Promise<void>((resolve) => signalQueuedRequests = resolve);
+    shared.onLockRequest = (name) => {
+      if(name === storeLockName && ++queuedLockRequests === 2) signalQueuedRequests();
+    };
+
+    const clearing = tabA.clear();
+    const staleSave = tabB.save('account3', {dc4_auth_key: 'stale'});
+    await requestsQueued;
+    shared.onLockRequest = null;
+    releaseLock();
+
+    await blockingLock;
+    await clearing;
+    await expect(staleSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    expect(shared.idb.get('data')).toBeUndefined();
+
+    await tabB.save('account1', {dc2_server_salt: 'fresh-login'});
+    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'fresh-login'}});
+  });
+
   test('a save queued before clear cannot recreate an empty encrypted record afterward', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
@@ -672,25 +712,31 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('an empty tab can save after another tab stores and then clears a record', async() => {
+  test('an empty tab drops its first save after another tab clears a record, then accepts a fresh save', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     await tabA.clear();
-    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
 
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
   });
 
-  test('an empty tab can save after another tab clears an empty record', async() => {
+  test('an empty tab drops its first save after another tab clears an empty record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.clear();
-    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
 
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
   });
 
   test('refreshing an empty tab after another tab clears does not block a later save', async() => {
@@ -836,15 +882,18 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'a1-new'}});
   });
 
-  test('an empty tab can save after another tab stores and then clears a record', async() => {
+  test('an empty tab drops its first save after another tab clears a record, then accepts a fresh save', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     await tabA.clear();
-    await tabB.save('account3', {dc4_auth_key: 'b3'});
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
 
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
   });
 
   test('a save pending when its tab clears the record rejects instead of resolving as persisted', async() => {
