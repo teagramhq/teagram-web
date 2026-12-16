@@ -113,7 +113,7 @@ jobs:
 
     services:
       postgres:
-        image: mirror.gcr.io/library/postgres:18-alpine
+        image: mirror.gcr.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
         env:
           POSTGRES_PASSWORD: smoketest
           POSTGRES_DB: teagram
@@ -480,7 +480,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      K3S_IMAGE: rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
+      K3S_IMAGE: mirror.gcr.io/rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
     outputs:
       run_deploy_test: ${{ steps.scope.outputs.run_deploy_test }}
 
@@ -623,7 +623,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      K3S_IMAGE: rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
+      K3S_IMAGE: mirror.gcr.io/rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
 
     steps:
       - name: Check out code

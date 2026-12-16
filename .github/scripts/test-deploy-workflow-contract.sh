@@ -795,6 +795,8 @@ legacy_route_self_test() (
   tmp="$(mktemp -d)"
   trap 'rm -rf "$tmp"' EXIT
   cp -a .github "$tmp/.github"
+  mkdir -p "$tmp/deploy"
+  cp -a deploy/teagram-web "$tmp/deploy/teagram-web"
   git -C "$tmp" init --quiet
   for fixture in "${fixtures[@]}"; do
     mkdir -p "$tmp/$(dirname "$fixture")"
@@ -821,6 +823,28 @@ legacy_route_self_test() (
 )
 
 check_contract() {
+  local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image
+
+  expected_base_images=$'mirror.gcr.io/library/golang:1.27.2-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d\nmirror.gcr.io/library/node:24.18.0-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd\nmirror.gcr.io/library/nginx:stable-alpine3.20@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d'
+  actual_base_images="$(sed -n 's/^FROM \([^[:space:]]*\).*/\1/p' deploy/teagram-web/Dockerfile)"
+  [[ "$actual_base_images" == "$expected_base_images" ]] ||
+    fail 'deployment Dockerfile bases must use the pinned mirror.gcr.io images'
+
+  postgres_image="$(publication_query "$repository_ci_workflow" '.jobs.test-web-custom-server.services.postgres.image')"
+  [[ "$postgres_image" == 'mirror.gcr.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d' ]] ||
+    fail 'the CI postgres service must use its pinned mirror.gcr.io image'
+
+  expected_k3s_image='mirror.gcr.io/rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0'
+  manifest_k3s_image="$(publication_query "$repository_ci_workflow" '.jobs.check-k8s-manifests.env.K3S_IMAGE')"
+  deploy_k3s_image="$(publication_query "$repository_ci_workflow" '.jobs.test-k8s-deploy.env.K3S_IMAGE')"
+  [[ "$manifest_k3s_image" == "$expected_k3s_image" && "$deploy_k3s_image" == "$expected_k3s_image" ]] ||
+    fail 'both Kubernetes CI jobs must use the pinned mirror.gcr.io k3s image'
+
+  if rg -n -i 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
+    "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" "$workflow" deploy/teagram-web; then
+    fail 'CI, publication, and deployment paths must not contact Docker Hub'
+  fi
+
   check_legacy_route_references
   check_legacy_deploy_identity_references
   if [[ "${SKIP_PUBLICATION_CALL_GRAPH:-false}" != true ]]; then
