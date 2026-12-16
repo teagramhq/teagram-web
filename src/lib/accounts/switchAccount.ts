@@ -118,7 +118,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     log.warn('account switch target was replaced by a foreign account', to);
-    toastNew({langPackKey: 'MultiAccount.AccountNoLongerAvailable'});
+    toastNew({langPackKey: 'MultiAccount.SwitchFailedTitle'});
     return false;
   }
 

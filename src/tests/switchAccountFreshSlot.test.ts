@@ -85,5 +85,5 @@ it('does not switch into a cached production slot after Web A takes it without a
 
   expect(mocks.proxySwitch).not.toHaveBeenCalled();
   expect(mocks.logWarn).toHaveBeenCalledWith('account switch target was replaced by a foreign account', 2);
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'MultiAccount.AccountNoLongerAvailable'});
+  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'MultiAccount.SwitchFailedTitle'});
 });
