@@ -121,9 +121,33 @@ import type {
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
-import {foldLoggingOutEvents} from './apiManagerProxyLoggingOut';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
+
+export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events: BroadcastEvents['logging_out'][]) {
+  let destination: ActiveAccountNumber | undefined = initialAccount;
+  let shouldClear = false;
+  let keepHash = false;
+  let clearSameSlotHash = false;
+  for(const event of events) {
+    if(event.accountNumber === undefined) {
+      destination = undefined;
+      shouldClear = true;
+      keepHash = false;
+      clearSameSlotHash = false;
+    } else if(destination !== undefined && event.moves?.[destination]) {
+      destination = event.moves[destination];
+      keepHash = true;
+      clearSameSlotHash = false;
+    } else if(destination === event.accountNumber) {
+      destination = event.migrateTo;
+      shouldClear = !event.migrateTo;
+      keepHash = false;
+      clearSameSlotHash = event.migrateTo === initialAccount;
+    }
+  }
+  return {destination, shouldClear, keepHash, clearSameSlotHash};
+}
 
 const commonEventNames = new Set<keyof BroadcastEvents>([
   'language_change',
@@ -762,7 +786,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
         setAuthorized: () => telegramMeWebManager.setAuthorized(false),
         terminate: () => this.invokeVoid('terminate', undefined),
         unregister: () => this.serviceWorkerRegistration?.unregister(),
-        closeWorker: () => this.closeMTProtoWorker()
+        closeWorker: () => this.closeMTProtoWorker(),
+        foldLoggingOutEvents
       }
     )).catch((error) => {
       this.log.error('failed to load account transition handlers', error);

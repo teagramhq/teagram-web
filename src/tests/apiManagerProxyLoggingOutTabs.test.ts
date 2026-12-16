@@ -38,6 +38,17 @@ async function resetLogoutState() {
   return proxy;
 }
 
+async function loadLogoutHandlers() {
+  const [accountEvents, apiManagerProxy] = await Promise.all([
+    import('@lib/apiManagerProxyAccountEvents'),
+    import('@lib/apiManagerProxy')
+  ]);
+  return {
+    handleLoggingOut: accountEvents.handleLoggingOut,
+    foldLoggingOutEvents: apiManagerProxy.foldLoggingOutEvents
+  };
+}
+
 function rejectAccountTransitionLoad(proxy: any) {
   const error = new Error('account transition chunk failed');
   const log = {error: vi.fn()};
@@ -47,7 +58,7 @@ function rejectAccountTransitionLoad(proxy: any) {
 }
 
 test('a private tab whose account moved reloads into its new slot when another tab signs out', async() => {
-  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.location.hash = '#open-chat';
   expect(location.hash).toBe('#open-chat');
@@ -58,7 +69,8 @@ test('a private tab whose account moved reloads into its new slot when another t
     setAuthorized: async() => {},
     terminate: () => undefined,
     unregister: async() => undefined,
-    closeWorker: vi.fn()
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
   });
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
@@ -67,7 +79,7 @@ test('a private tab whose account moved reloads into its new slot when another t
 });
 
 test('a moved account does not carry a private username invite hash into the new slot', async() => {
-  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
   const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.location.hash = invite;
@@ -79,7 +91,8 @@ test('a moved account does not carry a private username invite hash into the new
     setAuthorized: async() => {},
     terminate: () => undefined,
     unregister: async() => undefined,
-    closeWorker: vi.fn()
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
   });
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
@@ -88,7 +101,7 @@ test('a moved account does not carry a private username invite hash into the new
 });
 
 test('a migrate-to sign-out clears a private username invite hash', async() => {
-  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
   const invite = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   window.history.replaceState(window.history.state, '', '/?keep=1');
   window.location.hash = invite;
@@ -100,7 +113,8 @@ test('a migrate-to sign-out clears a private username invite hash', async() => {
     setAuthorized: async() => {},
     terminate: () => undefined,
     unregister: async() => undefined,
-    closeWorker: vi.fn()
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
   });
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
@@ -109,7 +123,7 @@ test('a migrate-to sign-out clears a private username invite hash', async() => {
 });
 
 test('a same-slot migration clears the signed-out account hash', async() => {
-  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
   window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
   window.location.hash = '#open-chat';
   const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
@@ -119,7 +133,8 @@ test('a same-slot migration clears the signed-out account hash', async() => {
     setAuthorized: async() => {},
     terminate: () => undefined,
     unregister: async() => undefined,
-    closeWorker: vi.fn()
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
   });
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
@@ -240,13 +255,14 @@ test('failed-load recovery folds queued sign-outs like account event handling', 
   const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
   const firstEvent = {eventId: 'fold-a', accountNumber: 2 as const, moves: {4: 2 as const}};
   const secondEvent = {eventId: 'fold-b', accountNumber: 1 as const, moves: {2: 1 as const, 3: 2 as const}};
-  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
   const actions = {
     log: {error: vi.fn()},
     setAuthorized: async() => {},
     terminate: (): void => {},
     unregister: async() => {},
-    closeWorker: vi.fn()
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
   };
   const normalStateKey = {};
 

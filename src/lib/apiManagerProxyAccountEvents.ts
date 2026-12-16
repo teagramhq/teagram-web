@@ -14,9 +14,14 @@ import appNavigationController from '@components/appNavigationController';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {replaceAppStateSilent} from '@stores/appState';
-import {foldLoggingOutEvents} from './apiManagerProxyLoggingOut';
 
 type LoggingOutPayload = BroadcastEvents['logging_out'];
+type LoggingOutFold = {
+  destination: ActiveAccountNumber | undefined,
+  shouldClear: boolean,
+  keepHash: boolean,
+  clearSameSlotHash: boolean
+};
 
 type LoggingOutState = {
   handled: Set<string>,
@@ -49,7 +54,8 @@ export function handleLoggingOut(
     setAuthorized: () => Promise<unknown> | void,
     terminate: () => unknown,
     unregister: () => Promise<unknown> | undefined,
-    closeWorker: () => void
+    closeWorker: () => void,
+    foldLoggingOutEvents: (initialAccount: ActiveAccountNumber, events: LoggingOutPayload[]) => LoggingOutFold
   }
 ) {
   let state = loggingOutStates.get(stateKey);
@@ -78,7 +84,7 @@ export function handleLoggingOut(
     runCleanup(() => actions.terminate()),
     runCleanup(() => actions.unregister())
   ]).then(() => {
-    const {destination, shouldClear, keepHash, clearSameSlotHash} = foldLoggingOutEvents(
+    const {destination, shouldClear, keepHash, clearSameSlotHash} = actions.foldLoggingOutEvents(
       initialAccount,
       state!.pending.splice(0)
     );
