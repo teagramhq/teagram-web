@@ -26,24 +26,22 @@ export interface StorageLayer {
 };
 
 type StoredData = Record<string, any>;
-type DecryptedRecord = {cachedData: StoredData, key: CryptoKey, ciphertext: Uint8Array};
+type DecryptedRecord = {data: StoredData, key: CryptoKey, ciphertext: Uint8Array};
 type RecordSnapshot = {revision: number, ciphertext: Uint8Array | null};
 type EntrySnapshot = {present: boolean, value: string | undefined};
-type FailedEntry = {
-  entry: EntrySnapshot;
-  base: EntrySnapshot | null;
-  snapshot: RecordSnapshot | null;
-};
+type FailedEntry =
+  | {kind: 'pending', entry: EntrySnapshot}
+  | {kind: 'retryable', entry: EntrySnapshot, base: EntrySnapshot, snapshot: RecordSnapshot};
 export type EncryptedStorageSnapshot = RecordSnapshot & {data: StoredData};
-export type EncryptedStorageMergeReceipt = {
+const mergeReceiptBrand: unique symbol = Symbol('encrypted storage merge receipt');
+export type EncryptedStorageMergeReceipt = {readonly [mergeReceiptBrand]: true};
+type EncryptedStorageMergeReceiptData = {
   entries: {name: string, value: string | undefined}[];
   clearIfEmpty: boolean;
 };
 type RecordState =
-  | {kind: 'unseen', cachedData: StoredData, revision: number}
-  | {kind: 'empty', cachedData: StoredData, revision: number}
-  | {kind: 'present', cachedData: StoredData, revision: number, key: CryptoKey, ciphertext: Uint8Array}
-  | {kind: 'cleared', cachedData: StoredData, revision: number};
+  | {kind: 'unseen' | 'empty' | 'cleared', revision: number}
+  | {kind: 'present', data: StoredData, revision: number, key: CryptoKey, ciphertext: Uint8Array};
 
 const getEntrySnapshot = (data: StoredData | null, name: string): EntrySnapshot => {
   const present = !!data && Object.prototype.hasOwnProperty.call(data, name);
@@ -72,9 +70,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private static instances = new Map<string, EncryptedStorageLayer<Database<any>>>();
 
   private storage: IDBStorage<T>;
-  private record: RecordState = {kind: 'unseen', cachedData: {}, revision: -1};
+  private record: RecordState = {kind: 'unseen', revision: -1};
+  private dirtyData: StoredData = {};
   private dirtyEntries = new Set<string>();
   private failedEntries = new Map<string, FailedEntry>();
+  private mergeReceipts = new WeakMap<EncryptedStorageMergeReceipt, EncryptedStorageMergeReceiptData>();
   private log: Logger;
 
   private loadingDataPromise: Promise<StoredData>;
@@ -160,20 +160,30 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     }
   }
 
-  private getCachedRecord(snapshot: RecordSnapshot, key?: CryptoKey, cachedData?: StoredData): DecryptedRecord | undefined {
+  private getCachedData() {
+    const data = this.record.kind === 'present' ? {...this.record.data} : {};
+    const changedEntries = new Set([...this.dirtyEntries, ...this.failedEntries.keys()]);
+    changedEntries.forEach((name) => {
+      if(Object.prototype.hasOwnProperty.call(this.dirtyData, name)) data[name] = this.dirtyData[name];
+      else delete data[name];
+    });
+    return data;
+  }
+
+  private getCachedRecord(snapshot: RecordSnapshot, key?: CryptoKey, data?: StoredData): DecryptedRecord | undefined {
     if(this.record.kind !== 'present' || !sameRecordSnapshot(snapshot, this.record) ||
       (key && this.record.key !== key)) return;
 
     return {
-      cachedData: cachedData ?? this.record.cachedData,
+      data: {...(data ?? this.record.data)},
       key: this.record.key,
       ciphertext: this.record.ciphertext
     };
   }
 
   public loadEncrypted(): Promise<StoredData> {
-    if(this.clearingPromise) return this.clearingPromise.then(() => this.record.cachedData);
-    if(this.record.kind !== 'unseen') return Promise.resolve(this.record.cachedData);
+    if(this.clearingPromise) return this.clearingPromise.then(() => this.getCachedData());
+    if(this.record.kind !== 'unseen') return Promise.resolve(this.getCachedData());
     if(this.loadingDataPromise) return this.loadingDataPromise;
 
     const generation = this.loadGeneration;
@@ -216,14 +226,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.assertCurrentGeneration(generation, 'before the replacement');
 
       this.log('loading decrypted');
-      const previous = this.record;
-      this.record = {...previous, cachedData: data};
-      await this.replaceIDB(previous.cachedData, generation).catch((error) => {
+      const previousData = this.getCachedData();
+      const previousWasPresent = this.record.kind === 'present';
+      const previousDirtyData = this.dirtyData;
+      const previousDirtyEntries = this.dirtyEntries;
+      const previousFailedEntries = this.failedEntries;
+      this.dirtyData = {...data};
+      this.dirtyEntries = new Set([...Object.keys(previousData), ...Object.keys(data)]);
+      this.failedEntries = new Map();
+      await this.replaceIDB(previousData, generation).catch((error) => {
         // * a replacement that observed a remote clear must not restore its stale cache
         const clearedWhileReplacing = generation !== this.loadGeneration ||
-          (previous.kind === 'present' && this.record.kind === 'cleared');
-        if(!clearedWhileReplacing) {
-          this.record = {...this.record, cachedData: previous.cachedData};
+          (previousWasPresent && this.record.kind === 'cleared');
+        if(clearedWhileReplacing) {
+          this.dirtyData = {};
+          this.dirtyEntries.clear();
+          this.failedEntries.clear();
+        } else {
+          this.dirtyData = previousDirtyData;
+          this.dirtyEntries = previousDirtyEntries;
+          this.failedEntries = previousFailedEntries;
         }
         throw error;
       });
@@ -244,12 +266,20 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
       this.log('merging decrypted');
       const result = await this.saveToIDB(undefined, data);
-      return {entries: result?.mergeEntries ?? [], clearIfEmpty: result?.clearIfEmpty ?? false};
+      const receipt = Object.freeze({[mergeReceiptBrand]: true}) as EncryptedStorageMergeReceipt;
+      this.mergeReceipts.set(receipt, {
+        entries: result?.mergeEntries ?? [],
+        clearIfEmpty: result?.clearIfEmpty ?? false
+      });
+      return receipt;
     });
   }
 
-  public async rollbackMergeDecrypted(receipt: EncryptedStorageMergeReceipt) {
-    if(!receipt.entries.length && !receipt.clearIfEmpty) return;
+  public async rollbackMergeDecrypted(receipt: EncryptedStorageMergeReceipt | undefined, copiedEntries: {name: string, value: string | undefined}[] = []) {
+    const receiptData = receipt ? this.mergeReceipts.get(receipt) : undefined;
+    if(receipt && !receiptData) throw new Error(`Invalid encrypted storage merge receipt for ${this.encryptedStoreName}`);
+    const entriesToRestore = [...(receiptData?.entries ?? []), ...copiedEntries];
+    if(!entriesToRestore.length && !receiptData?.clearIfEmpty) return;
 
     await this.queueOperation(async() => {
       const activeKey = await EncryptionKeyStore.get();
@@ -263,14 +293,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const storedRecord = this.getCachedRecord(snapshot, activeKey) ??
           await this.decryptRecord(snapshot.ciphertext, false, activeKey);
 
-        const next = {...storedRecord.cachedData};
-        const entriesToRemove = receipt.entries.filter(({name, value}) =>
+        const next = {...storedRecord.data};
+        const entriesToRemove = entriesToRestore.filter(({name, value}) =>
           Object.prototype.hasOwnProperty.call(next, name) && JSON.stringify(next[name]) === value
         );
         if(!entriesToRemove.length) {
-          if(receipt.clearIfEmpty && !Object.keys(next).length) {
+          if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
             await this.writeRecord(null, undefined, snapshot.revision);
-            this.record = {kind: 'empty', cachedData: {}, revision: this.record.revision};
+            this.record = {kind: 'empty', revision: this.record.revision};
             return;
           }
 
@@ -279,15 +309,16 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
 
         entriesToRemove.forEach(({name}) => delete next[name]);
-        if(receipt.clearIfEmpty && !Object.keys(next).length) {
+        if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
           await this.writeRecord(null, undefined, snapshot.revision);
-          this.record = {kind: 'empty', cachedData: {}, revision: this.record.revision};
+          this.record = {kind: 'empty', revision: this.record.revision};
           return;
         }
         const encryptedData = await EncryptedStorageLayer.encrypt(next, storedRecord.key);
         await this.writeRecord(encryptedData, storedRecord.key, snapshot.revision, next);
       });
     });
+    if(receipt) this.mergeReceipts.delete(receipt);
   }
 
   public async readDecryptedSnapshot(): Promise<EncryptedStorageSnapshot> {
@@ -299,7 +330,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return {
       ...snapshot,
       ciphertext: snapshot.ciphertext?.slice() ?? null,
-      data: record?.cachedData ?? {}
+      data: record?.data ?? {}
     };
   }
 
@@ -320,7 +351,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           droppedSaves = this.pendingSaves;
           this.pendingSaves = [];
           await this.writeRecord(null, undefined, current.revision);
-          this.record = {kind: 'empty', cachedData: {}, revision: this.record.revision};
+          this.record = {kind: 'empty', revision: this.record.revision};
+          this.dirtyData = {};
           this.dirtyEntries.clear();
           this.failedEntries.clear();
         });
@@ -345,9 +377,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private saveToIDB = (encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
     return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey, retryFailed)).catch((error) => {
+      const cachedData = this.getCachedData();
       this.dirtyEntries.forEach((name) => {
         if(!this.failedEntries.has(name)) {
-          this.failedEntries.set(name, {entry: getEntrySnapshot(this.record.cachedData, name), base: null, snapshot: null});
+          this.failedEntries.set(name, {kind: 'pending', entry: getEntrySnapshot(cachedData, name)});
         }
       });
       this.dirtyEntries.clear();
@@ -356,9 +389,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   };
 
   private rememberFailedEntries(snapshot: RecordSnapshot, base: StoredData | null) {
+    const cachedData = this.getCachedData();
     this.dirtyEntries.forEach((name) => {
       this.failedEntries.set(name, {
-        entry: getEntrySnapshot(this.record.cachedData, name),
+        kind: 'retryable',
+        entry: getEntrySnapshot(cachedData, name),
         base: getEntrySnapshot(base, name),
         snapshot: {revision: snapshot.revision, ciphertext: snapshot.ciphertext?.slice() ?? null}
       });
@@ -402,6 +437,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       encryptionTime: number;
       mergeEntries: {name: string, value: string | undefined}[];
       clearIfEmpty: boolean;
+      persistedEntries: string[];
     } | undefined;
     try {
       written = await this.withStoreLock(async() => {
@@ -414,7 +450,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         if(snapshot.ciphertext) {
           const cachedRecord = this.getCachedRecord(snapshot);
           if(cachedRecord) {
-            failedBase = cachedRecord.cachedData;
+            failedBase = cachedRecord.data;
             failedBaseKnown = true;
           }
           storedRecord = cachedRecord?.key === activeKey ? cachedRecord :
@@ -427,14 +463,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           return;
         }
 
-        const stored = storedRecord?.cachedData ?? null;
+        const stored = storedRecord?.data ?? null;
         failedBase = stored ?? {};
         failedBaseKnown = true;
         const base = {...leftovers, ...stored};
         const retriedEntries: string[] = [];
         if(retryFailed) {
           for(const [name, failed] of this.failedEntries) {
-            if(this.dirtyEntries.has(name) || !failed.snapshot || !failed.base ||
+            if(this.dirtyEntries.has(name) || failed.kind !== 'retryable' ||
               !sameRecordSnapshot(failed.snapshot, snapshotForRetry) ||
               !sameEntrySnapshot(getEntrySnapshot(stored, name), failed.base)) {
               this.failedEntries.delete(name);
@@ -464,11 +500,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const writeKey = encryptionKey ?? (!rekey && storedRecord ? storedRecord.key : undefined) ?? activeKey;
         const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
         const encryptionTime = performance.now();
+        const persistedEntries = [...this.dirtyEntries, ...retriedEntries];
 
         await this.writeRecord(encryptedData, writeKey, snapshot.revision, next);
         retriedEntries.forEach((name) => this.failedEntries.delete(name));
 
-        return {encryptedData, encryptionTime, mergeEntries, clearIfEmpty: !snapshot.ciphertext && !this.dirtyEntries.size};
+        return {encryptedData, encryptionTime, mergeEntries, clearIfEmpty: !snapshot.ciphertext && !this.dirtyEntries.size, persistedEntries};
       });
     } catch(error) {
       if(failedSnapshot && failedBaseKnown) this.rememberFailedEntries(failedSnapshot, failedBase);
@@ -488,6 +525,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab`);
     }
 
+    written.persistedEntries.forEach((name) => delete this.dirtyData[name]);
     this.dirtyEntries.clear();
 
     const endTime = performance.now();
@@ -515,7 +553,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * under the store lock, together with the encryption, and what another tab wrote since this one last saw it is kept
    */
   private async replaceIDB(previous: StoredData, generation: number) {
-    const replacement = this.record.cachedData;
+    const replacement = this.getCachedData();
     const activeKey = await EncryptionKeyStore.get();
     this.assertCurrentGeneration(generation, 'before the replacement');
 
@@ -538,7 +576,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab`);
       }
 
-      const stored = storedRecord?.cachedData ?? null;
+      const stored = storedRecord?.data ?? null;
       const next = this.applyReplacement(stored, previous, replacement);
       const encryptedData = await EncryptedStorageLayer.encrypt(next, activeKey);
       this.assertCurrentGeneration(generation, 'before the replacement');
@@ -548,6 +586,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     this.dirtyEntries.clear();
     this.failedEntries.clear();
+    this.dirtyData = {};
   }
 
   /**
@@ -582,7 +621,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private applyDirtyEntries(base: StoredData) {
     this.dirtyEntries.forEach((entryName) => {
-      if(Object.prototype.hasOwnProperty.call(this.record.cachedData, entryName)) base[entryName] = this.record.cachedData[entryName];
+      if(Object.prototype.hasOwnProperty.call(this.dirtyData, entryName)) base[entryName] = this.dirtyData[entryName];
       else delete base[entryName];
     });
 
@@ -593,7 +632,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     encryptedData: Uint8Array | null,
     encryptionKey: CryptoKey | undefined,
     currentRevision: number,
-    cachedData: StoredData = {}
+    data: StoredData = {}
   ) {
     const revision = currentRevision + 1;
     if(encryptedData) {
@@ -608,8 +647,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     }
 
     this.record = encryptedData && encryptionKey ?
-      {kind: 'present', cachedData, revision, key: encryptionKey, ciphertext: encryptedData} :
-      {kind: 'cleared', cachedData: {}, revision};
+      {kind: 'present', data, revision, key: encryptionKey, ciphertext: encryptedData} :
+      {kind: 'cleared', revision};
   }
 
   private async readRecordSnapshot(): Promise<RecordSnapshot> {
@@ -637,15 +676,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(record) {
       this.record = {
         kind: 'present',
-        cachedData: record.cachedData,
+        data: record.data,
         revision,
         key: record.key,
         ciphertext: record.ciphertext
       };
     } else if(this.record.kind === 'present' || this.record.kind === 'cleared') {
-      this.record = {kind: 'cleared', cachedData: {}, revision};
+      this.record = {kind: 'cleared', revision};
     } else {
-      this.record = {kind: 'empty', cachedData: {}, revision};
+      this.record = {kind: 'empty', revision};
     }
   }
 
@@ -707,7 +746,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         // * preserve the cached bytes while transferring the IDB copy directly to the crypto worker
         const encryptedData = candidates.length > 1 && index === 0 ? storageData.slice() : storageData;
         const data = await EncryptedStorageLayer.decrypt(encryptedData, key);
-        return {cachedData: data, key, ciphertext};
+        return {data, key, ciphertext};
       } catch(error) {
         const keyRole = index === 0 ? 'active key' : 'previous record key';
         lastError = error;
@@ -717,7 +756,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
     }
 
-    const error = new Error(`Encrypted store ${this.encryptedStoreName} could not be decrypted`);
+    const error = new Error(`Encrypted store ${this.encryptedStoreName} could not be decrypted. The passcode may have changed in another tab; reload this tab.`);
     (error as Error & {cause?: unknown}).cause = lastError;
     throw error;
   }
@@ -726,10 +765,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const {snapshot, record} = await this.readCurrentRecord();
     if(generation !== this.loadGeneration) {
       if(this.clearingPromise) await this.clearingPromise;
-      return this.record.cachedData;
+      return this.getCachedData();
     }
     this.refreshRecordState(record, snapshot.revision);
-    return this.record.cachedData;
+    return this.getCachedData();
   }
 
   private async refreshFromIDB() {
@@ -749,6 +788,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during refresh: ${names}`);
       }
       this.failedEntries.clear();
+      this.dirtyData = {};
 
       // nothing is pending, so the saves still waiting were persisted: the throttled write that would have settled
       // them is cancelled above
@@ -807,7 +847,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.assertCurrentGeneration(generation, 'before the save');
 
       names.forEach((name, idx) => {
-        this.record.cachedData[name] = values[idx];
+        this.dirtyData[name] = values[idx];
         this.dirtyEntries.add(name);
         this.failedEntries.delete(name);
       });
@@ -825,25 +865,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.waitToLoad();
     if(!useCache) await this.refreshFromIDB();
 
-    return entryNames.map((entryName) => this.record.cachedData[entryName]);
+    const data = this.getCachedData();
+    return entryNames.map((entryName) => data[entryName]);
   }
 
   public async getAllEntries(): Promise<IDBStorage.Entries> {
     await this.waitToLoad();
 
-    return Object.entries(this.record.cachedData);
+    return Object.entries(this.getCachedData());
   }
 
   public async getAll<T>(): Promise<T[]> {
     await this.waitToLoad();
 
-    return Object.values(this.record.cachedData);
+    return Object.values(this.getCachedData());
   }
 
   public async getAllKeys(): Promise<IDBValidKey[]> {
     await this.waitToLoad();
 
-    return Object.keys(this.record.cachedData);
+    return Object.keys(this.getCachedData());
   }
 
   public async delete(entryName: string | string[]): Promise<void> {
@@ -856,7 +897,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.assertCurrentGeneration(generation, 'before the delete');
 
       names.forEach(name => {
-        delete this.record.cachedData[name];
+        delete this.dirtyData[name];
         this.dirtyEntries.add(name);
         this.failedEntries.delete(name);
       });
@@ -884,7 +925,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         await this.withStoreLock(async() => {
           const snapshot = await this.readRecordSnapshot();
           await this.writeRecord(null, undefined, snapshot.revision);
-          this.record = {kind: 'empty', cachedData: {}, revision: this.record.revision};
+          this.record = {kind: 'empty', revision: this.record.revision};
+          this.dirtyData = {};
           this.dirtyEntries.clear();
           this.failedEntries.clear();
         });
@@ -897,8 +939,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     })();
     this.clearingPromise = clearingPromise;
     clearingPromise.then(
-      () => cancelLoadingData?.(this.record.cachedData),
-      () => cancelLoadingData?.(this.record.cachedData)
+      () => cancelLoadingData?.(this.getCachedData()),
+      () => cancelLoadingData?.(this.getCachedData())
     ).then(() => {
       if(this.clearingPromise === clearingPromise) this.clearingPromise = undefined;
     });

@@ -34,6 +34,7 @@ const shared = vi.hoisted(() => {
     recordReadCalls: 0,
     revisionReadCalls: 0,
     failNextRecordWrite: false,
+    failAfterFirstRecordKey: false,
     failNextDataDelete: false,
     failNextRevisionWrite: false
   };
@@ -50,6 +51,19 @@ vi.mock('@lib/files/idb', () => ({
         if(shared.failNextRecordWrite) {
           shared.failNextRecordWrite = false;
           throw new Error('injected IndexedDB record write failure');
+        }
+        if(shared.failAfterFirstRecordKey) {
+          shared.failAfterFirstRecordKey = false;
+          if(entries.length > 1) {
+            const firstKey = entries[0];
+            const hadFirstKey = shared.idb.has(firstKey);
+            const firstValue = shared.idb.get(firstKey);
+            const storedValue = values[0];
+            shared.idb.set(firstKey, storedValue instanceof Uint8Array ? storedValue.slice() : storedValue);
+            if(hadFirstKey) shared.idb.set(firstKey, firstValue);
+            else shared.idb.delete(firstKey);
+          }
+          throw new Error('injected IndexedDB second record key write failure');
         }
       }
       if(entries.length === 1 && entries[0] === 'data_revision' && shared.failNextRevisionWrite) {
@@ -187,6 +201,7 @@ beforeEach(() => {
   shared.recordReadCalls = 0;
   shared.revisionReadCalls = 0;
   shared.failNextRecordWrite = false;
+  shared.failAfterFirstRecordKey = false;
   shared.failNextDataDelete = false;
   shared.failNextRevisionWrite = false;
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
@@ -291,6 +306,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('a failed second record key leaves ciphertext and revision unchanged', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    const record = shared.idb.get('data')?.slice();
+    const revision = shared.idb.get('data_revision');
+    shared.failAfterFirstRecordKey = true;
+
+    await expect(tab.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow('injected IndexedDB second record key write failure');
+
+    expect(shared.idb.get('data')).toEqual(record);
+    expect(shared.idb.get('data_revision')).toBe(revision);
+  });
+
   test('a failed replacement does not make an older cache current at another tab revision', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -349,7 +377,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const encryptedUnderNewKey = shared.idb.get('data')?.slice();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
 
-    tab.record.cachedData.account1 = {dc2_server_salt: 'a1-before-key-switch'};
+    tab.dirtyData.account1 = {dc2_server_salt: 'a1-before-key-switch'};
     tab.dirtyEntries.add('account1');
     await expect(tab.flush()).rejects.toThrow();
     expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
@@ -728,7 +756,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const loading = tab.loadEncrypted();
 
     await vi.waitFor(() => expect(shared.recordReadCalls).toBeGreaterThan(0));
-    tab.record.cachedData.account1 = {dc2_server_salt: 'stale'};
+    tab.dirtyData.account1 = {dc2_server_salt: 'stale'};
     tab.dirtyEntries.add('account1');
     const queuedSave = tab.queueOperation(() => tab.saveToIDB()).catch((error: unknown) => error);
     await Promise.resolve();

@@ -257,6 +257,53 @@ test('passcode enable retries when a plain save races its conditional delete', a
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
 });
 
+test('passcode enable rollback removes a changed-key copy and retry keeps the newest value', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'authKey';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  await plainStore.save(key, 'snapshot value');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const get = IDBStorage.prototype.get;
+  let changedDuringCopy = false;
+  const read = vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && args[0] === key && !changedDuringCopy) {
+      changedDuringCopy = true;
+      await plainStore.save(key, 'copied value');
+    }
+
+    return get.apply(this, args as any);
+  });
+  const deleteIfValueMatches = IDBStorage.prototype.deleteIfValueMatches;
+  let failedCleanup = false;
+  const remove = vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && args[0] === key && !failedCleanup) {
+      failedCleanup = true;
+      throw new Error('injected plaintext cleanup failure');
+    }
+
+    return deleteIfValueMatches.apply(this, args as any);
+  });
+
+  await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow('injected plaintext cleanup failure');
+  const afterRollback = await encryptedStore.get('data') as Uint8Array | undefined;
+  const decryptedAfterRollback = afterRollback ? decryptForTest(afterRollback, KEY) : undefined;
+
+  read.mockRestore();
+  remove.mockRestore();
+  await plainStore.save(key, 'newest value');
+  await AppStorage.toggleEncryptedForAll(true);
+
+  const afterRetry = await encryptedStore.get('data') as Uint8Array | undefined;
+  const decryptedAfterRetry = afterRetry ? decryptForTest(afterRetry, KEY) : undefined;
+  expect({decryptedAfterRollback, decryptedAfterRetry}).toEqual({
+    decryptedAfterRollback: undefined,
+    decryptedAfterRetry: {[key]: 'newest value'}
+  });
+});
+
 test('passcode disable aborts and preserves an encrypted deletion made during the plaintext copy', async() => {
   DeferredIsUsingPasscode.resolveDeferred(true);
   const db = makeDatabase();
@@ -358,11 +405,9 @@ for(const deleteTiming of ['before', 'after'] as const) {
     (storage as any).warnAboutEncrypting = () => false;
     await storage.localStorageProxy('set', {secret: 'plaintext value'});
     const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
-    let mergedReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
     vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
       if(deleteTiming === 'before') await encryptedStorage.delete('account2');
       const receipt = await mergeDecrypted(data);
-      mergedReceipt = receipt;
       if(deleteTiming === 'after') await encryptedStorage.delete('account2');
       return receipt;
     });
@@ -375,7 +420,6 @@ for(const deleteTiming of ['before', 'after'] as const) {
 
     await expect(storage.encryptEncryptable()).rejects.toBe(failure);
 
-    expect(mergedReceipt?.entries).toEqual([{name: 'secret', value: JSON.stringify('plaintext value')}]);
     expect(Object.fromEntries(await encryptedStorage.getAllEntries())).toEqual({account3: {authKey: 'kept'}});
   });
 }

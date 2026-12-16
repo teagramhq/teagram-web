@@ -208,7 +208,8 @@ export default class AppStorage<
         // this.useCS = false;
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
           this.usingEncryptedStorage || e instanceof AppStorageMigrationError) {
-          this.log.error('set error for sensitive storage values', e, keys);
+          const message = this.usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';
+          this.log.error(message, e, keys);
           deferred.reject(e);
         } else {
           this.log.error('set error', e, keys, values);
@@ -581,7 +582,8 @@ export default class AppStorage<
     const plainEntries = await plainStorage.getAllEntries();
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
     const plainChanges = new Map<string, {written: any, previous: any, hadPrevious: boolean}>();
-    let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>>;
+    let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
+    const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
 
     const rollbackPlainChanges = async() => {
       for(const [name, change] of plainChanges) {
@@ -605,7 +607,10 @@ export default class AppStorage<
               const hadSnapshotValue = plainValues.has(key);
               if(!hadSnapshotValue || JSON.stringify(current) !== JSON.stringify(plainValues.get(key))) {
                 if(current === undefined) await encryptedStorage.delete(key);
-                else await encryptedStorage.save(key, current);
+                else {
+                  await encryptedStorage.save(key, current);
+                  copiedEncryptedEntries.push({name: key, value: JSON.stringify(current)});
+                }
               }
 
               const deletion = await plainStorage.deleteIfValueMatches(key, current);
@@ -653,9 +658,9 @@ export default class AppStorage<
         rollbackErrors.push(rollbackError);
       }
 
-      if(mergeReceipt) {
+      if(mergeReceipt || copiedEncryptedEntries.length) {
         try {
-          await encryptedStorage.rollbackMergeDecrypted(mergeReceipt);
+          await encryptedStorage.rollbackMergeDecrypted(mergeReceipt, copiedEncryptedEntries);
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
