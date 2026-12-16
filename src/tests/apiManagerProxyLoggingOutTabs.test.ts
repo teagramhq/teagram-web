@@ -165,6 +165,40 @@ test('logs a failed account transition chunk load and still cleans up and follow
   expect((reload.mock.calls[0][0] as URL).hash).toBe('#open-chat');
 });
 
+test('a same-slot sign-out clears the hash when account transition loading fails', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  vi.spyOn(proxy, 'loadAccountTransitionHandlers').mockRejectedValue(new Error('account transition chunk failed'));
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+
+  proxy.onLoggingOut({eventId: 'same-slot-chunk-failed', accountNumber: 2, migrateTo: 2});
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect(destination.searchParams.get('keep')).toBe('1');
+  expect(destination.hash).toBe('');
+});
+
+test('a repeated failed sign-out event reloads only once', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const loadHandlers = vi.spyOn(proxy, 'loadAccountTransitionHandlers').mockRejectedValue(new Error('account transition chunk failed'));
+  const payload = {eventId: 'repeated-chunk-failed-sign-out', accountNumber: 2, migrateTo: 2};
+
+  proxy.onLoggingOut(payload);
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+
+  proxy.onLoggingOut(payload);
+  await vi.waitFor(() => expect(loadHandlers).toHaveBeenCalledTimes(2));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(reload).toHaveBeenCalledOnce();
+});
+
 test('the same sign-out arriving from the worker and from the channel reloads the tab once', async() => {
   mocks.currentAccount = 4;
   const proxy = await resetLogoutState();

@@ -56,6 +56,20 @@ test('a tab on the account signed out goes to the one it was migrated to, or to 
   expect(await loggedOut(1, undefined, {2: 1, 4: 2})).toBeNull();
 });
 
+test('a failed account transition load still follows the moved slot and closes the worker', async() => {
+  mocks.currentAccount = 4;
+  const proxy = (await import('@lib/apiManagerProxy')).default as any;
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const closeWorker = vi.spyOn(proxy, 'closeMTProtoWorker').mockImplementation(() => {});
+  vi.spyOn(proxy, 'loadAccountTransitionHandlers').mockRejectedValue(new Error('account transition chunk failed'));
+
+  proxy.onLoggedOut(1, undefined, {2: 1, 4: 2});
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(new URL(String(reload.mock.calls[0][0])).searchParams.get('account')).toBe('2');
+  expect(closeWorker).toHaveBeenCalledOnce();
+});
+
 test('a Web A account of the test servers is never published as the identity of the tab', async() => {
   const proxy = (await import('@lib/apiManagerProxy')).default as any;
   const dispatch = vi.spyOn(rootScope, 'dispatchEvent').mockImplementation(() => {});
