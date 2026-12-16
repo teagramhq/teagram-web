@@ -28,7 +28,7 @@ export interface StorageLayer {
 type StoredData = Record<string, any>;
 type DecryptedRecord = {data: StoredData, key: CryptoKey, ciphertext: Uint8Array};
 type RecordSnapshot = {revision: number, ciphertext: Uint8Array | null};
-type EntrySnapshot = {present: boolean, value: string | undefined};
+type EntrySnapshot = {present: false} | {present: true, value: string | undefined};
 type FailedEntry =
   | {kind: 'pending', entry: EntrySnapshot}
   | {kind: 'retryable', entry: EntrySnapshot, base: EntrySnapshot, snapshot: RecordSnapshot};
@@ -40,16 +40,19 @@ type EncryptedStorageMergeReceiptData = {
   clearIfEmpty: boolean;
 };
 type RecordState =
-  | {kind: 'unseen' | 'empty' | 'cleared', revision: number}
+  | {kind: 'unseen'}
+  | {kind: 'empty' | 'cleared', revision: number}
   | {kind: 'present', data: StoredData, revision: number, key: CryptoKey, ciphertext: Uint8Array};
 
 const getEntrySnapshot = (data: StoredData | null, name: string): EntrySnapshot => {
   const present = !!data && Object.prototype.hasOwnProperty.call(data, name);
-  return {present, value: present ? JSON.stringify(data[name]) : undefined};
+  return present ? {present: true, value: JSON.stringify(data[name])} : {present: false};
 };
 
-const sameEntrySnapshot = (left: EntrySnapshot, right: EntrySnapshot) =>
-  left.present === right.present && (!left.present || left.value === right.value);
+const sameEntrySnapshot = (left: EntrySnapshot, right: EntrySnapshot) => {
+  if(!left.present || !right.present) return left.present === right.present;
+  return left.value === right.value;
+};
 
 const sameRecordSnapshot = (left: RecordSnapshot, right: RecordSnapshot) =>
   left.revision === right.revision &&
@@ -70,7 +73,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private static instances = new Map<string, EncryptedStorageLayer<Database<any>>>();
 
   private storage: IDBStorage<T>;
-  private record: RecordState = {kind: 'unseen', revision: -1};
+  private record: RecordState = {kind: 'unseen'};
   private dirtyData: StoredData = {};
   private dirtyEntries = new Set<string>();
   private failedEntries = new Map<string, FailedEntry>();
@@ -83,6 +86,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private loadGeneration = 0;
   // * Separates saves queued before a remote clear from new saves issued after it
   private remoteClearGeneration = 0;
+  private hasLoadedData = false;
   private saveQueue: Promise<void> = Promise.resolve();
   /**
    * Saves waiting for the write that persists them. Each one settles with that write's outcome
@@ -164,7 +168,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private assertCurrentRemoteClearGeneration(generation: number, action: string) {
     if(generation !== this.remoteClearGeneration) {
-      throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab ${action}`);
+      const revision = this.record.kind === 'unseen' ? 'unread' : this.record.revision;
+      throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab ${action} ` +
+        `(revision ${revision}; this tab had loaded data: ${this.hasLoadedData})`);
     }
   }
 
@@ -231,8 +237,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public async mergeDecrypted(data: StoredData) {
     const generation = this.loadGeneration;
-    const remoteClearGeneration = this.remoteClearGeneration;
     await this.ensureLoaded();
+    const remoteClearGeneration = this.remoteClearGeneration;
     this.assertCurrentGeneration(generation, 'during passcode migration');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
 
@@ -278,7 +284,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         if(!entriesToRemove.length) {
           if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
             await this.writeRecord(null, undefined, snapshot.revision);
-            this.record = {kind: 'empty', revision: this.record.revision};
+            this.record = {kind: 'empty', revision: snapshot.revision + 1};
             return;
           }
 
@@ -289,7 +295,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         entriesToRemove.forEach(({name}) => delete next[name]);
         if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
           await this.writeRecord(null, undefined, snapshot.revision);
-          this.record = {kind: 'empty', revision: this.record.revision};
+          this.record = {kind: 'empty', revision: snapshot.revision + 1};
           return;
         }
         const encryptedData = await EncryptedStorageLayer.encrypt(next, storedRecord.key);
@@ -329,7 +335,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           droppedSaves = this.pendingSaves;
           this.pendingSaves = [];
           await this.writeRecord(null, undefined, current.revision);
-          this.record = {kind: 'empty', revision: this.record.revision};
+          this.record = {kind: 'empty', revision: current.revision + 1};
           this.dirtyData = {};
           this.dirtyEntries.clear();
           this.failedEntries.clear();
@@ -417,6 +423,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       clearIfEmpty: boolean;
       persistedEntries: string[];
     } | undefined;
+    let remoteClearObserved = false;
     try {
       written = await this.withStoreLock(async() => {
         this.assertCurrentGeneration(generation, 'before the write');
@@ -436,6 +443,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
         const recordWasCleared = this.record.kind === 'cleared' || this.hasObservedRemoteClear(snapshot.revision);
         if(!snapshot.ciphertext && recordWasCleared) {
+          remoteClearObserved = true;
+          if(retryFailed && this.failedEntries.size) {
+            const names = Array.from(this.failedEntries.keys()).join(', ');
+            this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${names}`);
+          }
           this.failedEntries.clear();
           this.refreshRecordState(null, snapshot.revision);
           return;
@@ -446,12 +458,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         failedBaseKnown = true;
         const base = {...leftovers, ...stored};
         const retriedEntries: string[] = [];
+        const discardedEntries: string[] = [];
         if(retryFailed) {
           for(const [name, failed] of this.failedEntries) {
             if(this.dirtyEntries.has(name) || failed.kind !== 'retryable' ||
               !sameRecordSnapshot(failed.snapshot, snapshotForRetry) ||
               !sameEntrySnapshot(getEntrySnapshot(stored, name), failed.base)) {
-              this.failedEntries.delete(name);
+              discardedEntries.push(name);
               continue;
             }
 
@@ -462,6 +475,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
             }
             retriedEntries.push(name);
           }
+        }
+        if(discardedEntries.length) {
+          this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${discardedEntries.join(', ')}`);
+          discardedEntries.forEach((name) => {
+            this.failedEntries.delete(name);
+            if(!this.dirtyEntries.has(name)) delete this.dirtyData[name];
+          });
         }
 
         const mergeEntries = leftovers ? Object.keys(leftovers)
@@ -493,6 +513,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.assertCurrentGeneration(generation, 'before the write');
 
     if(!written) {
+      if(!remoteClearObserved) return;
       this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab; dropping write`);
       if(retryFailed && !rekey && !this.dirtyEntries.size) {
         this.failedEntries.clear();
@@ -559,6 +580,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.record = encryptedData && encryptionKey ?
       {kind: 'present', data, revision, key: encryptionKey, ciphertext: encryptedData} :
       {kind: 'cleared', revision};
+    if(encryptedData) this.hasLoadedData = true;
   }
 
   private async readRecordSnapshot(): Promise<RecordSnapshot> {
@@ -584,6 +606,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private refreshRecordState(record: DecryptedRecord | null, revision: number) {
     if(record) {
+      this.hasLoadedData = true;
       this.record = {
         kind: 'present',
         data: record.data,
@@ -606,7 +629,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private hasObservedRemoteClear(revision: number) {
     if(this.record.kind === 'present') return true;
-    if(this.record.kind === 'unseen') return revision > 0;
+    if(this.record.kind === 'unseen') return false;
     return revision > this.record.revision;
   }
 
@@ -643,6 +666,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const activeKey = await EncryptionKeyStore.get();
     snapshot = await readSnapshot();
     const record = snapshot.ciphertext ? await this.decryptRecord(snapshot.ciphertext.slice(), false, activeKey) : null;
+    if(record) this.hasLoadedData = true;
     return {snapshot, record};
   }
 
@@ -875,7 +899,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         await this.withStoreLock(async() => {
           const snapshot = await this.readRecordSnapshot();
           await this.writeRecord(null, undefined, snapshot.revision);
-          this.record = {kind: 'empty', revision: this.record.revision};
+          this.record = {kind: 'empty', revision: snapshot.revision + 1};
           this.dirtyData = {};
           this.dirtyEntries.clear();
           this.failedEntries.clear();

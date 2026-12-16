@@ -15,7 +15,7 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
 function noop() {}
@@ -76,11 +76,14 @@ export default class AppStorage<
   private deleteDeferred: CancellablePromise<void>;
 
   private isEncryptable: boolean;
-  private usingEncryptedStorage = false;
   private encryptedStoreName?: T['stores'][number]['encryptedName'];
   private sensitiveKeys: Set<keyof Storage>;
 
   private log: ReturnType<typeof logger>;
+
+  private get usingEncryptedStorage() {
+    return this.storage instanceof EncryptedStorageLayer;
+  }
 
   constructor(private db: T, private storeName: T['stores'][number]['name'], sensitiveKeys: (keyof Storage)[] = []) {
     this.log = logger(`AS-${db.name}-${storeName}`);
@@ -119,7 +122,6 @@ export default class AppStorage<
   }
 
   private async getEncryptedStorage() {
-    const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
 
@@ -135,7 +137,6 @@ export default class AppStorage<
     const isEncryptable = this.isEncryptable ?
       await DeferredIsUsingPasscode.isUsingPasscode() :
       false;
-    this.usingEncryptedStorage = isEncryptable;
 
     if(!isEncryptable) {
       return this.getPlainStorage();
@@ -206,9 +207,10 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
+        const usingEncryptedStorage = this.usingEncryptedStorage || e instanceof AppStorageMigrationError;
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
-          this.usingEncryptedStorage || e instanceof AppStorageMigrationError) {
-          const message = this.usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';
+          usingEncryptedStorage || e instanceof AppStorageMigrationError) {
+          const message = usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';
           this.log.error(message, e, keys);
           deferred.reject(e);
         } else {
@@ -348,8 +350,8 @@ export default class AppStorage<
     } else if(this.useStorage) {
       if(!useCache && this.sensitiveKeys.has(key)) {
         const storage = await this.getStorage();
-        if(this.usingEncryptedStorage) {
-          const [value] = await (storage as EncryptedStorageLayer<Database<any>>).get<Storage[T]>([key as string], false);
+        if(storage instanceof EncryptedStorageLayer) {
+          const [value] = await storage.get<Storage[T]>([key as string], false);
           this.cache[key] = value;
           return value;
         }
@@ -397,7 +399,7 @@ export default class AppStorage<
 
   public async flush() {
     const storage = await this.getStorage();
-    if(this.usingEncryptedStorage) await (storage as EncryptedStorageLayer<T>).flush();
+    if(storage instanceof EncryptedStorageLayer) await storage.flush();
   }
 
   private warnAboutSaving() {
@@ -578,7 +580,6 @@ export default class AppStorage<
     if(this.storagePromise) await this.storagePromise;
 
     const previousStorage = this.storage;
-    const previousStorageEncrypted = this.usingEncryptedStorage;
     const plainEntries = await plainStorage.getAllEntries();
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
     const plainChanges = new Map<string, {written: any, previous: any, hadPrevious: boolean}>();
@@ -630,7 +631,6 @@ export default class AppStorage<
         }
 
         this.storage = encryptedStorage;
-        this.usingEncryptedStorage = true;
       } else {
         const encryptedSnapshot = await encryptedStorage.readDecryptedSnapshot();
         const encryptedEntries = Object.entries(encryptedSnapshot.data);
@@ -645,7 +645,6 @@ export default class AppStorage<
         await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
 
         this.storage = plainStorage;
-        this.usingEncryptedStorage = false;
       }
 
       this.storagePromise = undefined;
@@ -667,7 +666,6 @@ export default class AppStorage<
       }
 
       this.storage = previousStorage;
-      this.usingEncryptedStorage = previousStorageEncrypted;
       this.storagePromise = undefined;
 
       if(rollbackErrors.length) {
@@ -693,9 +691,9 @@ export default class AppStorage<
   }
 
   private async reEncrypt(encryptionKey?: CryptoKey) {
-    if(!this.usingEncryptedStorage) return;
+    if(!(this.storage instanceof EncryptedStorageLayer)) return;
 
-    await (this.storage as EncryptedStorageLayer<T>).reEncrypt(encryptionKey);
+    await this.storage.reEncrypt(encryptionKey);
   }
 
   public static async toggleEncryptedForAll(shouldEncrypt: boolean) {
