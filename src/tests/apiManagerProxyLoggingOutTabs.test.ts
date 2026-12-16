@@ -38,6 +38,14 @@ async function resetLogoutState() {
   return proxy;
 }
 
+function rejectAccountTransitionLoad(proxy: any) {
+  const error = new Error('account transition chunk failed');
+  const log = {error: vi.fn()};
+  proxy.log = log;
+  vi.spyOn(proxy, 'loadAccountTransitionHandlers').mockRejectedValue(error);
+  return {error, log};
+}
+
 test('a private tab whose account moved reloads into its new slot when another tab signs out', async() => {
   const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
   window.history.replaceState(window.history.state, '', '/?keep=1');
@@ -199,6 +207,104 @@ test('a repeated failed sign-out event reloads only once', async() => {
   expect(reload).toHaveBeenCalledOnce();
 });
 
+test('a sign-out-all clears the account after a failed account transition load', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  rejectAccountTransitionLoad(proxy);
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+
+  proxy.onLoggingOut({eventId: 'failed-sign-out-all', accountNumber: undefined});
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+});
+
+test('a failed account transition load follows a migrate-to slot', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  rejectAccountTransitionLoad(proxy);
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+
+  proxy.onLoggingOut({eventId: 'failed-migrate-to-slot', accountNumber: 2, migrateTo: 3});
+
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('3');
+});
+
+test('failed-load recovery folds queued sign-outs like account event handling', async() => {
+  mocks.currentAccount = 4;
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=4&keep=1`);
+  window.location.hash = '#open-chat';
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const firstEvent = {eventId: 'fold-a', accountNumber: 2 as const, moves: {4: 2 as const}};
+  const secondEvent = {eventId: 'fold-b', accountNumber: 1 as const, moves: {2: 1 as const, 3: 2 as const}};
+  const {handleLoggingOut} = await import('@lib/apiManagerProxyAccountEvents');
+  const actions = {
+    log: {error: vi.fn()},
+    setAuthorized: async() => {},
+    terminate: (): void => {},
+    unregister: async() => {},
+    closeWorker: vi.fn()
+  };
+  const normalStateKey = {};
+
+  let finishNormalCleanup!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishNormalCleanup = resolve;
+  }));
+  handleLoggingOut(normalStateKey, firstEvent, 4, actions);
+  handleLoggingOut(normalStateKey, secondEvent, 4, actions);
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  finishNormalCleanup();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const normalURL = reload.mock.calls[0][0] as URL;
+  expect(normalURL.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  reload.mockClear();
+  const proxy = await resetLogoutState();
+  rejectAccountTransitionLoad(proxy);
+  let finishRecoveryCleanup!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishRecoveryCleanup = resolve;
+  }));
+
+  proxy.onLoggingOut(firstEvent);
+  proxy.onLoggingOut(secondEvent);
+
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  expect(reload).not.toHaveBeenCalled();
+  finishRecoveryCleanup();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const recoveredURL = reload.mock.calls[0][0] as URL;
+  expect(recoveredURL.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+  expect(recoveredURL.href).toBe(normalURL.href);
+});
+
+test('an in-flight duplicate on a failed account transition keeps the moved slot', async() => {
+  mocks.currentAccount = 4;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const {log} = rejectAccountTransitionLoad(proxy);
+  const payload = {eventId: 'in-flight-failed-sign-out', accountNumber: 2, moves: {4: 2}};
+  let finishStorageToggle!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishStorageToggle = resolve;
+  }));
+
+  proxy.onLoggingOut(payload);
+  proxy.onLoggingOut(payload);
+
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  expect(reload).not.toHaveBeenCalled();
+  finishStorageToggle();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  expect(log.error).toHaveBeenCalledWith('failed to load account transition handlers', expect.any(Error));
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+});
+
 test('the same sign-out arriving from the worker and from the channel reloads the tab once', async() => {
   mocks.currentAccount = 4;
   const proxy = await resetLogoutState();
@@ -235,4 +341,20 @@ test('two distinct sign-outs queued before reload apply both slot moves', async(
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
   expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBeNull();
+});
+
+test('logs a failed account transition recovery reload', async() => {
+  mocks.currentAccount = 4;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const {log} = rejectAccountTransitionLoad(proxy);
+  const recoveryError = new Error('worker close failed during recovery');
+  vi.spyOn(proxy, 'closeMTProtoWorker').mockImplementation(() => {
+    throw recoveryError;
+  });
+
+  proxy.onLoggingOut({eventId: 'failed-recovery-reload', accountNumber: 2, moves: {4: 2}});
+
+  await vi.waitFor(() => expect(log.error).toHaveBeenCalledWith('sign-out recovery reload failed', recoveryError));
+  expect(reload).not.toHaveBeenCalled();
 });

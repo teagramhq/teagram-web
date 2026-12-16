@@ -14,6 +14,7 @@ import appNavigationController from '@components/appNavigationController';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {replaceAppStateSilent} from '@stores/appState';
+import {foldLoggingOutEvents} from './apiManagerProxyLoggingOut';
 
 type LoggingOutPayload = BroadcastEvents['logging_out'];
 
@@ -67,8 +68,6 @@ export function handleLoggingOut(
   state.pending.push(payload);
   if(state.promise) return;
 
-  let keepHash = false;
-  let clearSameSlotHash = false;
   const runCleanup = (action: () => unknown) => Promise.resolve().then(action).catch((error) => {
     actions.log.error('sign-out cleanup failed', error);
   });
@@ -79,54 +78,14 @@ export function handleLoggingOut(
     runCleanup(() => actions.terminate()),
     runCleanup(() => actions.unregister())
   ]).then(() => {
-    let destination: ActiveAccountNumber | undefined = initialAccount;
-    let shouldClear = false;
-    for(const event of state!.pending.splice(0)) {
-      if(event.accountNumber === undefined) {
-        destination = undefined;
-        shouldClear = true;
-        keepHash = false;
-        clearSameSlotHash = false;
-      } else if(destination !== undefined && event.moves?.[destination]) {
-        destination = event.moves[destination];
-        keepHash = true;
-        clearSameSlotHash = false;
-      } else if(destination === event.accountNumber) {
-        destination = event.migrateTo;
-        shouldClear = !event.migrateTo;
-        keepHash = false;
-        clearSameSlotHash = event.migrateTo === initialAccount;
-      }
-    }
+    const {destination, shouldClear, keepHash, clearSameSlotHash} = foldLoggingOutEvents(
+      initialAccount,
+      state!.pending.splice(0)
+    );
     reloadAfterLoggedOut(initialAccount, destination, shouldClear, keepHash, actions.closeWorker, clearSameSlotHash);
   }).finally(() => {
     state!.promise = undefined;
   });
-}
-
-export function reloadLoggedOut(
-  currentAccount: ActiveAccountNumber,
-  accountNumber: ActiveAccountNumber | undefined,
-  migrateTo: ActiveAccountNumber | undefined,
-  moves: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>> | undefined,
-  closeWorker: () => void
-) {
-  let destination: ActiveAccountNumber | undefined = currentAccount;
-  let shouldClear = false;
-  let keepHash = false;
-  let clearSameSlotHash = false;
-  if(!accountNumber) {
-    destination = undefined;
-    shouldClear = true;
-  } else if(moves?.[currentAccount]) {
-    destination = moves[currentAccount];
-    keepHash = true;
-  } else if(currentAccount === accountNumber) {
-    destination = migrateTo;
-    shouldClear = !migrateTo;
-    clearSameSlotHash = migrateTo === currentAccount;
-  }
-  reloadAfterLoggedOut(currentAccount, destination, shouldClear, keepHash, closeWorker, clearSameSlotHash);
 }
 
 function reloadAfterLoggedOut(

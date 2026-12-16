@@ -121,6 +121,7 @@ import type {
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
+import {foldLoggingOutEvents} from './apiManagerProxyLoggingOut';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
@@ -769,57 +770,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
     });
   }
 
-  private onLoggedOut(
-    accountNumber?: ActiveAccountNumber,
-    migrateTo?: ActiveAccountNumber,
-    moves?: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>>
-  ) {
-    const currentAccount = getCurrentAccount();
-    void this.loadAccountTransitionHandlers().then(({reloadLoggedOut}) => reloadLoggedOut(
-      currentAccount,
-      accountNumber,
-      migrateTo,
-      moves,
-      () => this.closeMTProtoWorker()
-    )).catch((error) => {
-      this.log.error('failed to load account transition handlers', error);
-      const {destination, shouldClear, keepHash, clearSameSlotHash} = this.getLoggedOutDestination(
-        currentAccount,
-        accountNumber,
-        migrateTo,
-        moves
-      );
-      this.closeMTProtoWorker();
-      appNavigationController.reload(this.createLoggedOutURL(currentAccount, destination, shouldClear, keepHash, clearSameSlotHash));
-    });
-  }
-
   private loadAccountTransitionHandlers() {
     return import('./apiManagerProxyAccountEvents');
-  }
-
-  private getLoggedOutDestination(
-    currentAccount: ActiveAccountNumber,
-    accountNumber: ActiveAccountNumber | undefined,
-    migrateTo: ActiveAccountNumber | undefined,
-    moves: Partial<Record<ActiveAccountNumber, ActiveAccountNumber>> | undefined
-  ) {
-    let destination: ActiveAccountNumber | undefined = currentAccount;
-    let shouldClear = false;
-    let keepHash = false;
-    let clearSameSlotHash = false;
-    if(!accountNumber) {
-      destination = undefined;
-      shouldClear = true;
-    } else if(moves?.[currentAccount]) {
-      destination = moves[currentAccount];
-      keepHash = true;
-    } else if(currentAccount === accountNumber) {
-      destination = migrateTo;
-      shouldClear = !migrateTo;
-      clearSameSlotHash = migrateTo === currentAccount;
-    }
-    return {destination, shouldClear, keepHash, clearSameSlotHash};
   }
 
   private createLoggedOutURL(
@@ -869,27 +821,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
     ]).then(() => {
       const pending = this.failedLoggingOutPending.splice(0);
       const currentAccount = pending[0]?.initialAccount ?? initialAccount;
-      let destination: ActiveAccountNumber | undefined = currentAccount;
-      let shouldClear = false;
-      let keepHash = false;
-      let clearSameSlotHash = false;
-      for(const {payload: event} of pending) {
-        if(event.accountNumber === undefined) {
-          destination = undefined;
-          shouldClear = true;
-          keepHash = false;
-          clearSameSlotHash = false;
-        } else if(destination !== undefined && event.moves?.[destination]) {
-          destination = event.moves[destination];
-          keepHash = true;
-          clearSameSlotHash = false;
-        } else if(destination === event.accountNumber) {
-          destination = event.migrateTo;
-          shouldClear = !event.migrateTo;
-          keepHash = false;
-          clearSameSlotHash = event.migrateTo === currentAccount;
-        }
-      }
+      const {destination, shouldClear, keepHash, clearSameSlotHash} = foldLoggingOutEvents(
+        currentAccount,
+        pending.map(({payload: event}) => event)
+      );
       this.closeMTProtoWorker();
       appNavigationController.reload(this.createLoggedOutURL(
         currentAccount,
@@ -898,6 +833,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
         keepHash,
         clearSameSlotHash
       ));
+    }).catch((error) => {
+      this.log.error('sign-out recovery reload failed', error);
     }).finally(() => {
       this.failedLoggingOutPromise = undefined;
     });
