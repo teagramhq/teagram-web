@@ -434,7 +434,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           storedRecord = cachedRecord?.key === activeKey ? cachedRecord :
             await this.decryptRecord(snapshot.ciphertext, rekey, activeKey);
         }
-        const recordWasCleared = this.record.kind === 'present' || this.record.kind === 'cleared';
+        const recordWasCleared = this.record.kind === 'cleared' || this.hasObservedRemoteClear(snapshot.revision);
         if(!snapshot.ciphertext && recordWasCleared) {
           this.failedEntries.clear();
           this.refreshRecordState(null, snapshot.revision);
@@ -591,7 +591,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         key: record.key,
         ciphertext: record.ciphertext
       };
-    } else if(this.record.kind === 'present') {
+    } else if(this.hasObservedRemoteClear(revision)) {
       this.remoteClearGeneration++;
       this.record = {kind: 'cleared', revision};
       this.dirtyData = {};
@@ -602,6 +602,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     } else {
       this.record = {kind: 'empty', revision};
     }
+  }
+
+  private hasObservedRemoteClear(revision: number) {
+    if(this.record.kind === 'present') return true;
+    if(this.record.kind === 'unseen') return revision > 0;
+    return revision > this.record.revision;
   }
 
   private queueOperation<Result>(operation: () => Promise<Result>) {
@@ -757,10 +763,23 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {
     const generation = this.loadGeneration;
-    const remoteClearGeneration = this.remoteClearGeneration;
+    let remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the save');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+
+    if(this.record.kind === 'unseen' || this.record.kind === 'empty') {
+      const observedRemoteClearGeneration = await this.withStoreLock(async() => {
+        this.assertCurrentGeneration(generation, 'before the save');
+        this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+        const snapshot = await this.readRecordSnapshot();
+        if(!snapshot.ciphertext) this.refreshRecordState(null, snapshot.revision);
+        return this.remoteClearGeneration;
+      });
+      this.assertCurrentGeneration(generation, 'before the save');
+      this.assertCurrentRemoteClearGeneration(observedRemoteClearGeneration, 'before the save');
+      remoteClearGeneration = observedRemoteClearGeneration;
+    }
 
     const names = toArray(entryName);
     const values = toArray(value);

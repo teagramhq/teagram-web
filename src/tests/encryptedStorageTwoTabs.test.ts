@@ -575,6 +575,31 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('an empty-cache tab drops a save queued before another tab clears the record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    let signalKeyRead: () => void;
+    const keyRead = new Promise<void>((resolve) => signalKeyRead = resolve);
+    let releaseKeyRead: () => void;
+    const keyGate = new Promise<void>((resolve) => releaseKeyRead = resolve);
+    vi.spyOn(tabB.keyStore, 'get').mockImplementation(async() => {
+      signalKeyRead();
+      await keyGate;
+      return KEY_OLD;
+    });
+
+    const staleSave = tabB.save('account3', {dc4_auth_key: 'stale'});
+    await keyRead;
+    await tabA.clear();
+    releaseKeyRead();
+
+    await expect(staleSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    expect(shared.idb.get('data')).toBeUndefined();
+
+    await tabB.save('account1', {dc2_server_salt: 'fresh-login'});
+    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'fresh-login'}});
+  });
+
   test('a save queued before clear cannot recreate an empty encrypted record afterward', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
