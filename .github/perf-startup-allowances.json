@@ -33,10 +33,5 @@
     "bytes": 264,
     "reason": "Performance CI at 375d3f4 measured 264 B chat-list growth over base a2eff94 (4,484,106 to 4,484,370 B): the focus helper that keeps a field the user focused during the entrance from being taken over, shared by the sign-in cards",
     "issue": "MAIN-5153"
-  },
-  {
-    "bytes": 4000,
-    "reason": "MAIN-5169 encrypted-store cross-tab write safety and same-tab warm-save reuse, capped at the 4,000 B startup policy limit",
-    "issue": "MAIN-5169"
   }
 ]

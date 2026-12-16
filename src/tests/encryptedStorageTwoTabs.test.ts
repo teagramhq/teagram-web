@@ -551,6 +551,39 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('an empty tab can save after another tab stores and then clears a record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    await tabA.clear();
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('an empty tab can save after another tab clears an empty record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('refreshing an empty tab after another tab clears does not block a later save', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    await tabA.clear();
+    await tabB.get(['account1'], false);
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+  });
+
   test('clear advances the shared revision so another tab cannot reuse its stale cache', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -639,6 +672,17 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-resurrected'}})).rejects.toThrow();
 
     expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('an empty tab can replace after another tab stores and then clears a record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.save('account1', {dc2_server_salt: 'a1'});
+    await tabA.clear();
+    await tabB.loadDecrypted({account3: {dc4_auth_key: 'b3'}});
+
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
   });
 
   test('a save pending when its tab clears the record rejects instead of resolving as persisted', async() => {

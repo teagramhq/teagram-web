@@ -231,8 +231,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           storedRecord = await this.decryptRecord(snapshot.ciphertext, rekey, activeKey);
         }
       }
-      const recordWasCleared = this.recordState.kind === 'present' ||
-        (this.recordState.kind === 'unseen' && this.recordRevision >= 0 && snapshot.revision > this.recordRevision);
+      const recordWasCleared = this.recordState.kind === 'present';
       if(!snapshot.ciphertext && recordWasCleared) {
         this.refreshRecordState(null, snapshot.revision);
         this.data = {};
@@ -303,8 +302,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
       }
       // * a record this tab saw and that is gone now was cleared by another tab: the replacement must not bring it back
-      const recordWasCleared = this.recordState.kind === 'present' ||
-        (this.recordState.kind === 'unseen' && this.recordRevision >= 0 && snapshot.revision > this.recordRevision);
+      const recordWasCleared = this.recordState.kind === 'present';
       if(!snapshot.ciphertext && recordWasCleared) {
         this.refreshRecordState(null, snapshot.revision);
         this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab`);
@@ -401,13 +399,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return {revision, ciphertext};
   }
 
-  private refreshRecordState(record: DecryptedRecord | null, revision: number, previousRevision = this.recordRevision) {
+  private refreshRecordState(record: DecryptedRecord | null, revision: number) {
     this.recordRevision = revision;
     if(record) this.recordState = {kind: 'present', key: record.key, ciphertext: record.ciphertext};
-    else if(this.recordState.kind === 'present' ||
-      (this.recordState.kind === 'unseen' && previousRevision >= 0 && revision > previousRevision)) {
-      this.recordState = {kind: 'cleared'};
-    }
+    else if(this.recordState.kind === 'present') this.recordState = {kind: 'cleared'};
   }
 
   private queueOperation<Result>(operation: () => Promise<Result>) {
@@ -477,9 +472,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private async loadFromIDB() {
-    const previousRevision = this.recordRevision;
     const {snapshot, record} = await this.readCurrentRecord();
-    this.refreshRecordState(record, snapshot.revision, previousRevision);
+    this.refreshRecordState(record, snapshot.revision);
     this.data = record?.data ?? {};
     return this.data;
   }
@@ -497,11 +491,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // them is cancelled above
       await this.settlePendingSaves(async(): Promise<void> => undefined);
       const stateBeforeRead = this.recordState;
-      const previousRevision = this.recordRevision;
       const {snapshot, record} = await this.readCurrentRecord();
-      this.refreshRecordState(record, snapshot.revision, previousRevision);
-      const recordWasCleared = !record && (stateBeforeRead.kind === 'present' ||
-        (stateBeforeRead.kind === 'unseen' && previousRevision >= 0 && snapshot.revision > previousRevision));
+      this.refreshRecordState(record, snapshot.revision);
+      const recordWasCleared = !record && stateBeforeRead.kind === 'present';
       if(recordWasCleared) {
         this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab`);
       }
