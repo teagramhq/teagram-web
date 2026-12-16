@@ -235,13 +235,13 @@ function compileHintsPlugin(): Plugin {
   };
 }
 
-// Vite's preload helper waits for a lazy chunk's CSS with listeners it leaves on the <link> for good,
-// and makes them inside `__vitePreload`, so their closures hold its scope: the `() => import(...)`
-// it was called with, and through that whatever the caller's scope held — the first popup, tab or
-// menu to load each stylesheet stayed in memory with its whole DOM (~4k nodes in a short session).
-// The wait moves into a function of its own, whose listeners hold only the link and its URL.
+// Vite's preload helper waits for a lazy chunk's CSS inside `__vitePreload`, so while it loads the
+// listeners retain that function's caller scope: the `() => import(...)` and whatever it captured —
+// the first popup, tab or menu to load each stylesheet stayed in memory with its whole DOM (~4k nodes
+// in a short session). The wait moves into a function of its own, whose listeners hold only the link
+// and its URL.
 function preloadHelperCssWaitPlugin(): Plugin {
-  const waitRe = /new Promise\(\(res, rej\) => \{\s*link\.addEventListener\("load", res\);\s*link\.addEventListener\("error", \(\) => rej\([^;]*?\)\);\s*\}\)/;
+  const waitRe = /new Promise\(\(res, rej\) => \{\s*const handleSettle = \(e\) => \{\s*link\.removeEventListener\("load", handleSettle\);\s*link\.removeEventListener\("error", handleSettle\);\s*if \(e\.type === "error"\) rej\([^;]*?\);\s*else res\(e\);\s*\};\s*link\.addEventListener\("load", handleSettle\);\s*link\.addEventListener\("error", handleSettle\);\s*\}\)/;
   return {
     name: 'preload-helper-css-wait',
     apply: 'build',
@@ -255,8 +255,14 @@ function preloadHelperCssWaitPlugin(): Plugin {
         code: code.replace(waitRe, '__waitForPreloadedCss(link, dep)') + `
 function __waitForPreloadedCss(link, dep) {
   return new Promise((res, rej) => {
-    link.addEventListener("load", res);
-    link.addEventListener("error", () => rej(new Error(\`Unable to preload CSS for \${dep}\`)));
+    const handleSettle = (e) => {
+      link.removeEventListener("load", handleSettle);
+      link.removeEventListener("error", handleSettle);
+      if(e.type === "error") rej(new Error("Unable to preload CSS for " + dep));
+      else res(e);
+    };
+    link.addEventListener("load", handleSettle);
+    link.addEventListener("error", handleSettle);
   });
 }`,
         map: null
