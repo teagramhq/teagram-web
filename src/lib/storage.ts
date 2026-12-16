@@ -244,17 +244,10 @@ export default class AppStorage<
         } */
 
         const storage = await this.getStorage();
-        if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
-          await storage.delete(keys);
-        } else {
-          await storage.delete(keys);
-        }
+        await storage.delete(keys);
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
-          this.usingEncryptedStorage || e instanceof AppStorageMigrationError) {
-          deferred.reject(e);
-        }
+        deferred.reject(e);
       }
     }
 

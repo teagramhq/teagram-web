@@ -26,12 +26,13 @@ export interface StorageLayer {
 };
 
 type StoredData = Record<string, any>;
-type DecryptedRecord = {data: StoredData, key: CryptoKey, ciphertext: Uint8Array};
+type DecryptedRecord = {cachedData: StoredData, key: CryptoKey, ciphertext: Uint8Array};
 type RecordSnapshot = {revision: number, ciphertext: Uint8Array | null};
 type RecordState =
-  | {kind: 'unseen'}
-  | {kind: 'present', key: CryptoKey, ciphertext: Uint8Array}
-  | {kind: 'cleared'};
+  | {kind: 'unseen', cachedData: StoredData, revision: number}
+  | {kind: 'empty', cachedData: StoredData, revision: number}
+  | {kind: 'present', cachedData: StoredData, revision: number, key: CryptoKey, ciphertext: Uint8Array}
+  | {kind: 'cleared', cachedData: StoredData, revision: number};
 
 export default class EncryptedStorageLayer<T extends Database<any>> implements StorageLayer
 {
@@ -47,10 +48,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private static instances = new Map<string, EncryptedStorageLayer<Database<any>>>();
 
   private storage: IDBStorage<T>;
-  private data: StoredData;
+  private record: RecordState = {kind: 'unseen', cachedData: {}, revision: -1};
   private dirtyEntries = new Set<string>();
-  private recordState: RecordState = {kind: 'unseen'};
-  private recordRevision = -1;
   private log: Logger;
 
   private loadingDataPromise: Promise<StoredData>;
@@ -128,7 +127,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public loadEncrypted(): Promise<StoredData> {
-    if(this.data !== undefined) return Promise.resolve(this.data);
+    if(this.record.kind !== 'unseen') return Promise.resolve(this.record.cachedData);
     if(this.loadingDataPromise) return this.loadingDataPromise;
 
     const loadingDataPromise = this.loadFromIDB();
@@ -156,11 +155,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.waitToLoad();
     await this.queueOperation(async() => {
       this.log('loading decrypted');
-      const previous = this.data ?? {};
-      this.data = data;
-      await this.replaceIDB(previous).catch((error) => {
-        // * the replacement was not stored, so this tab keeps the data it last saw
-        this.data = previous;
+      const previous = this.record;
+      this.record = {...previous, cachedData: data};
+      await this.replaceIDB(previous.cachedData).catch((error) => {
+        // * a replacement that observed a remote clear must not restore its stale cache
+        const clearedWhileReplacing = previous.kind === 'present' && this.record.kind === 'cleared';
+        if(!clearedWhileReplacing) {
+          this.record = {...this.record, cachedData: previous.cachedData};
+        }
         throw error;
       });
     });
@@ -219,26 +221,23 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const activeKey = await EncryptionKeyStore.get();
 
     const written = await this.withStoreLock(async() => {
-      if(this.recordState.kind === 'cleared') return;
-
       const snapshot = await this.readRecordSnapshot();
       let storedRecord: DecryptedRecord | null = null;
       if(snapshot.ciphertext) {
-        if(this.recordState.kind === 'present' && this.recordState.key === activeKey &&
-          compareUint8Arrays(snapshot.ciphertext, this.recordState.ciphertext)) {
-          storedRecord = {data: this.data, key: this.recordState.key, ciphertext: this.recordState.ciphertext};
+        if(this.record.kind === 'present' && this.record.key === activeKey &&
+          compareUint8Arrays(snapshot.ciphertext, this.record.ciphertext)) {
+          storedRecord = {cachedData: this.record.cachedData, key: this.record.key, ciphertext: this.record.ciphertext};
         } else {
           storedRecord = await this.decryptRecord(snapshot.ciphertext, rekey, activeKey);
         }
       }
-      const recordWasCleared = this.recordState.kind === 'present';
+      const recordWasCleared = this.record.kind === 'present' || this.record.kind === 'cleared';
       if(!snapshot.ciphertext && recordWasCleared) {
         this.refreshRecordState(null, snapshot.revision);
-        this.data = {};
         return;
       }
 
-      const stored = storedRecord?.data ?? null;
+      const stored = storedRecord?.cachedData ?? null;
       const next = this.applyDirtyEntries({...leftovers, ...stored});
       // * a save keeps the key the record is under, so it never switches the record's key mid passcode change.
       // * only a re-encrypt (`rekey`) moves the record to the active key
@@ -246,15 +245,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
       const encryptionTime = performance.now();
 
-      await this.writeRecord(encryptedData, writeKey, snapshot.revision);
-      this.data = next;
+      await this.writeRecord(encryptedData, writeKey, snapshot.revision, next);
 
       return {encryptedData, encryptionTime};
     });
 
     if(!written) {
       this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab; dropping write`);
-      this.data = {};
       this.dirtyEntries.clear();
       // * the saves waiting on this write must not resolve as persisted
       throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab`);
@@ -285,7 +282,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * under the store lock, together with the encryption, and what another tab wrote since this one last saw it is kept
    */
   private async replaceIDB(previous: StoredData) {
-    const replacement = this.data;
+    const replacement = this.record.cachedData;
     const activeKey = await EncryptionKeyStore.get();
 
     await this.withStoreLock(async() => {
@@ -294,27 +291,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // * a key this tab no longer holds, and writing over it would lose that tab's data
       let storedRecord: DecryptedRecord | null = null;
       if(snapshot.ciphertext) {
-        if(this.recordState.kind === 'present' && this.recordState.key === activeKey &&
-          compareUint8Arrays(snapshot.ciphertext, this.recordState.ciphertext)) {
-          storedRecord = {data: previous, key: this.recordState.key, ciphertext: this.recordState.ciphertext};
+        if(this.record.kind === 'present' && this.record.key === activeKey &&
+          compareUint8Arrays(snapshot.ciphertext, this.record.ciphertext)) {
+          storedRecord = {cachedData: previous, key: this.record.key, ciphertext: this.record.ciphertext};
         } else {
           storedRecord = await this.decryptRecord(snapshot.ciphertext, false, activeKey);
         }
       }
       // * a record this tab saw and that is gone now was cleared by another tab: the replacement must not bring it back
-      const recordWasCleared = this.recordState.kind === 'present';
+      const recordWasCleared = this.record.kind === 'present';
       if(!snapshot.ciphertext && recordWasCleared) {
         this.refreshRecordState(null, snapshot.revision);
         this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab`);
         throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab`);
       }
 
-      const stored = storedRecord?.data ?? null;
+      const stored = storedRecord?.cachedData ?? null;
       const next = this.applyReplacement(stored, previous, replacement);
       const encryptedData = await EncryptedStorageLayer.encrypt(next, activeKey);
 
-      await this.writeRecord(encryptedData, activeKey, snapshot.revision);
-      this.data = next;
+      await this.writeRecord(encryptedData, activeKey, snapshot.revision, next);
     });
 
     this.dirtyEntries.clear();
@@ -352,14 +348,19 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private applyDirtyEntries(base: StoredData) {
     this.dirtyEntries.forEach((entryName) => {
-      if(Object.prototype.hasOwnProperty.call(this.data, entryName)) base[entryName] = this.data[entryName];
+      if(Object.prototype.hasOwnProperty.call(this.record.cachedData, entryName)) base[entryName] = this.record.cachedData[entryName];
       else delete base[entryName];
     });
 
     return base;
   }
 
-  private async writeRecord(encryptedData: Uint8Array | null, encryptionKey?: CryptoKey, currentRevision = this.recordRevision) {
+  private async writeRecord(
+    encryptedData: Uint8Array | null,
+    encryptionKey: CryptoKey | undefined,
+    currentRevision: number,
+    cachedData: StoredData = {}
+  ) {
     const revision = currentRevision + 1;
     if(encryptedData) {
       if(!encryptionKey) throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}`);
@@ -372,10 +373,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
     }
 
-    this.recordRevision = revision;
-    this.recordState = encryptedData && encryptionKey ?
-      {kind: 'present', key: encryptionKey, ciphertext: encryptedData} :
-      {kind: 'cleared'};
+    this.record = encryptedData && encryptionKey ?
+      {kind: 'present', cachedData, revision, key: encryptionKey, ciphertext: encryptedData} :
+      {kind: 'cleared', cachedData: {}, revision};
   }
 
   private async readRecordSnapshot(): Promise<RecordSnapshot> {
@@ -400,9 +400,19 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private refreshRecordState(record: DecryptedRecord | null, revision: number) {
-    this.recordRevision = revision;
-    if(record) this.recordState = {kind: 'present', key: record.key, ciphertext: record.ciphertext};
-    else if(this.recordState.kind === 'present') this.recordState = {kind: 'cleared'};
+    if(record) {
+      this.record = {
+        kind: 'present',
+        cachedData: record.cachedData,
+        revision,
+        key: record.key,
+        ciphertext: record.ciphertext
+      };
+    } else if(this.record.kind === 'present' || this.record.kind === 'cleared') {
+      this.record = {kind: 'cleared', cachedData: {}, revision};
+    } else {
+      this.record = {kind: 'empty', cachedData: {}, revision};
+    }
   }
 
   private queueOperation<Result>(operation: () => Promise<Result>) {
@@ -449,8 +459,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     // * only a re-encrypt write may fall back to the key this tab last saw the record under, to finish a change in flight.
     // * all other reads fail closed when the active key cannot decrypt the record
     const key = activeKey ?? await EncryptionKeyStore.get();
-    const previousKey = allowPreviousKey && this.recordState.kind === 'present' && this.recordState.key !== key ?
-      this.recordState.key : undefined;
+    const previousKey = allowPreviousKey && this.record.kind === 'present' && this.record.key !== key ?
+      this.record.key : undefined;
     const candidates = previousKey ? [key, previousKey] : [key];
     const ciphertext = storageData.slice();
 
@@ -460,7 +470,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         // * preserve the cached bytes while transferring the IDB copy directly to the crypto worker
         const encryptedData = candidates.length > 1 && index === 0 ? storageData.slice() : storageData;
         const data = await EncryptedStorageLayer.decrypt(encryptedData, key);
-        return {data, key, ciphertext};
+        return {cachedData: data, key, ciphertext};
       } catch(error) {
         const keyRole = index === 0 ? 'active key' : 'previous record key';
         this.log.error(`could not decrypt encrypted store ${this.encryptedStoreName} with ${keyRole}`, error);
@@ -474,8 +484,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private async loadFromIDB() {
     const {snapshot, record} = await this.readCurrentRecord();
     this.refreshRecordState(record, snapshot.revision);
-    this.data = record?.data ?? {};
-    return this.data;
+    return this.record.cachedData;
   }
 
   private async refreshFromIDB() {
@@ -490,14 +499,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // nothing is pending, so the saves still waiting were persisted: the throttled write that would have settled
       // them is cancelled above
       await this.settlePendingSaves(async(): Promise<void> => undefined);
-      const stateBeforeRead = this.recordState;
+      const stateBeforeRead = this.record.kind;
       const {snapshot, record} = await this.readCurrentRecord();
       this.refreshRecordState(record, snapshot.revision);
-      const recordWasCleared = !record && stateBeforeRead.kind === 'present';
+      const recordWasCleared = !record && stateBeforeRead === 'present';
       if(recordWasCleared) {
         this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab`);
       }
-      this.data = record?.data ?? {};
     });
   }
 
@@ -505,10 +513,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     (this.saveToIDBThrottled as any).clear();
     await this.queueOperation(async() => {
       const requestedKey = encryptionKey ?? await EncryptionKeyStore.get();
-      if(this.recordState.kind === 'cleared' && !this.dirtyEntries.size && !this.pendingSaves.length) return;
+      if(this.record.kind === 'cleared' && !this.dirtyEntries.size && !this.pendingSaves.length) return;
       // * saves often persist before callers re-encrypt; do not repeat an idle write under the same key
-      if(!this.dirtyEntries.size && !this.pendingSaves.length && this.recordState.kind === 'present' &&
-        this.recordState.key === requestedKey) return;
+      if(!this.dirtyEntries.size && !this.pendingSaves.length && this.record.kind === 'present' &&
+        this.record.key === requestedKey) return;
 
       await this.saveToIDB(encryptionKey, undefined, true);
     });
@@ -517,7 +525,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   public async flush() {
     (this.saveToIDBThrottled as any).clear();
     await this.queueOperation(async() => {
-      if(this.recordState.kind === 'cleared' && !this.dirtyEntries.size && !this.pendingSaves.length) return;
+      if(this.record.kind === 'cleared' && !this.dirtyEntries.size && !this.pendingSaves.length) return;
       if(!this.dirtyEntries.size && !this.pendingSaves.length) return;
 
       await this.saveToIDB();
@@ -535,7 +543,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     await this.queueOperation(async() => {
       names.forEach((name, idx) => {
-        this.data[name] = values[idx];
+        this.record.cachedData[name] = values[idx];
         this.dirtyEntries.add(name);
       });
     });
@@ -551,25 +559,25 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.waitToLoad();
     if(!useCache) await this.refreshFromIDB();
 
-    return entryNames.map((entryName) => this.data[entryName]);
+    return entryNames.map((entryName) => this.record.cachedData[entryName]);
   }
 
   public async getAllEntries(): Promise<IDBStorage.Entries> {
     await this.waitToLoad();
 
-    return Object.entries(this.data);
+    return Object.entries(this.record.cachedData);
   }
 
   public async getAll<T>(): Promise<T[]> {
     await this.waitToLoad();
 
-    return Object.values(this.data);
+    return Object.values(this.record.cachedData);
   }
 
   public async getAllKeys(): Promise<IDBValidKey[]> {
     await this.waitToLoad();
 
-    return Object.keys(this.data);
+    return Object.keys(this.record.cachedData);
   }
 
   public async delete(entryName: string | string[]): Promise<void> {
@@ -578,7 +586,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const names = toArray(entryName);
     await this.queueOperation(async() => {
       names.forEach(name => {
-        delete this.data[name];
+        delete this.record.cachedData[name];
         this.dirtyEntries.add(name);
       });
     });
@@ -601,8 +609,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         await this.withStoreLock(async() => {
           const snapshot = await this.readRecordSnapshot();
           await this.writeRecord(null, undefined, snapshot.revision);
-          this.recordState = {kind: 'unseen'};
-          this.data = {};
+          this.record = {kind: 'empty', cachedData: {}, revision: this.record.revision};
           this.dirtyEntries.clear();
         });
       } catch(error) {

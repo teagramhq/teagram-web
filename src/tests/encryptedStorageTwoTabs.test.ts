@@ -333,7 +333,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const encryptedUnderNewKey = shared.idb.get('data')?.slice();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
 
-    tab.data.account1 = {dc2_server_salt: 'a1-before-key-switch'};
+    tab.record.cachedData.account1 = {dc2_server_salt: 'a1-before-key-switch'};
     tab.dirtyEntries.add('account1');
     await expect(tab.flush()).rejects.toThrow();
     expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
@@ -537,6 +537,22 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.flush();
 
     expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a tab can merge a fresh record after dropping a save to a cleared record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
+    await tabA.save('account1', {dc2_server_salt: 'a1-new'});
+    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-new'},
+      account3: {dc4_auth_key: 'b3-new'}
+    });
   });
 
   test('multiple stale saves cannot recreate a record after another tab cleared it', async() => {

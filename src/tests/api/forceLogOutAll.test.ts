@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
     encryptedCredentials: ['guest auth key'],
     receiverCredentials: [] as string[]
   },
-  clearSession: vi.fn(async() => undefined),
   clearAllGuestCredentials: vi.fn(() => new Promise<void>(() => undefined)),
   notifyGuestCredentialInvalidation: vi.fn(() => {
     mocks.state.guestInvalidated = true;
@@ -26,12 +25,14 @@ const mocks = vi.hoisted(() => ({
   dispatchEvent: vi.fn()
 }));
 
-vi.mock('@lib/sessionStorage', () => ({default: {localStorageProxy: mocks.clearSession}}));
 vi.mock('@lib/guestCredentialStorage', () => ({
   clearAllGuestCredentials: mocks.clearAllGuestCredentials,
   clearGuestCredentialsForAccount: vi.fn()
 }));
-vi.mock('@lib/guestCredentialBroadcast', () => ({notifyGuestCredentialInvalidation: mocks.notifyGuestCredentialInvalidation}));
+vi.mock('@lib/guestCredentialBroadcast', () => ({
+  listenForGuestCredentialInvalidation: vi.fn(),
+  notifyGuestCredentialInvalidation: mocks.notifyGuestCredentialInvalidation
+}));
 vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.clearCommonState}}));
 vi.mock('@lib/encryptedStorageLayer', () => ({
   default: {getInstance: vi.fn(() => ({clear: mocks.clearEncryptedStore}))}
@@ -41,6 +42,7 @@ vi.mock('@lib/appManagers/appStoragesManager', () => ({
 }));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.deleteAllStorages}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: vi.fn(() => ({}))}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/chatPageSnapshot', () => ({
   beginChatPageSnapshotShift: mocks.beginSnapshotShift,
   finishChatPageSnapshotShift: mocks.finishSnapshotShift
@@ -49,9 +51,11 @@ vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}))
 vi.mock('@lib/rootScope', () => ({default: {dispatchEvent: mocks.dispatchEvent}}));
 
 import {ApiManager} from '@appManagers/apiManager';
+import sessionStorage from '@lib/sessionStorage';
 
 describe('ApiManager.forceLogOutAll', () => {
   beforeEach(() => {
+    localStorage.clear();
     vi.clearAllMocks();
     mocks.state.guestInvalidated = false;
     mocks.state.encryptedRecordPresent = true;
@@ -70,5 +74,20 @@ describe('ApiManager.forceLogOutAll', () => {
     expect(mocks.state.encryptedRecordPresent).toBe(false);
     expect(mocks.state.guestInvalidated).toBe(true);
     expect(mocks.state.receiverCredentials).toEqual([]);
+  });
+
+  test('clears guest credentials from plain storage with the passcode off', async() => {
+    await sessionStorage.set({guestCredentials: [{
+      version: 1,
+      serverId: 'server',
+      keyFingerprint: 'fingerprint',
+      username: 'guest',
+      password: 'secret',
+      status: 'committed'
+    }]});
+
+    await ApiManager.forceLogOutAll();
+
+    expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
   });
 });
