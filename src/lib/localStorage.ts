@@ -361,10 +361,10 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       const data = Object.fromEntries(filteredEntries);
 
       this.encryptedStorage = await this.getEncryptedStorage();
-      const encryptedEntries = await this.encryptedStorage.getAllEntries();
+      let mergeReceipt: Awaited<ReturnType<typeof this.encryptedStorage.mergeDecrypted>> | undefined;
 
       try {
-        await this.encryptedStorage.mergeDecrypted(data);
+        mergeReceipt = await this.encryptedStorage.mergeDecrypted(data);
 
         // Let window clients have the values in cache while we delete them, they might not have the values yet tho
         for(const [key] of filteredEntries) {
@@ -386,10 +386,12 @@ export default class LocalStorageController<Storage extends Record<string, any>>
           }
         }
 
-        try {
-          await this.encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
-        } catch(rollbackError) {
-          rollbackErrors.push(rollbackError);
+        if(mergeReceipt) {
+          try {
+            await this.encryptedStorage.rollbackMergeDecrypted(mergeReceipt);
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
         }
 
         if(rollbackErrors.length) {
@@ -437,31 +439,29 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     try {
       const encryptedStorage = await this.getEncryptedStorage();
 
-      const entries = await encryptedStorage.getAllEntries();
+      const encryptedSnapshot = await encryptedStorage.readDecryptedSnapshot();
+      const entries = Object.entries(encryptedSnapshot.data);
       const filteredEntries = entries.filter((entry) => this.encryptableKeys.has(entry[0] as any)); // just in case
       const keys = filteredEntries.map(([key]) => key as keyof Storage);
       const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key)));
-      const data = Object.fromEntries(filteredEntries);
+      const data = Object.fromEntries(filteredEntries) as Partial<Storage>;
 
       try {
         await this.localStorageProxy('set', data);
-        await encryptedStorage.clear();
+        await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
       } catch(error) {
         const rollbackErrors: unknown[] = [];
 
         for(let i = 0; i < keys.length; ++i) {
           try {
+            const currentValue = await this.localStorageProxy('get', keys[i], false);
+            if(JSON.stringify(currentValue) !== JSON.stringify(data[keys[i]])) continue;
+
             if(previousValues[i] === undefined) await this.localStorageProxy('delete', keys[i]);
             else await this.localStorageProxy('set', {[keys[i]]: previousValues[i]});
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
           }
-        }
-
-        try {
-          await encryptedStorage.loadDecrypted(Object.fromEntries(entries));
-        } catch(rollbackError) {
-          rollbackErrors.push(rollbackError);
         }
 
         if(rollbackErrors.length) {

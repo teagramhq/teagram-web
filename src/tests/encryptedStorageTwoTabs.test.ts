@@ -489,6 +489,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
 
+  test('re-encryption reads a record recreated after this tab observed a clear', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    await tabA.clear();
+    await tabB.get([], false);
+    await tabA.save('account3', {dc4_auth_key: 'new-after-clear'});
+    await tabB.reEncrypt(KEY_NEW);
+
+    expect(readRecord(KEY_NEW)).toEqual({account3: {dc4_auth_key: 'new-after-clear'}});
+  });
+
   test('a tab still holding the old key after a passcode change writes nothing and leaves the record readable with the new key', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -537,6 +550,58 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.flush();
 
     expect(shared.idb.get('data')).toBeUndefined();
+  });
+
+  test('a save queued before clear cannot recreate an empty encrypted record afterward', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    const saving = tab.save('account1', {dc2_server_salt: 'a1-stale'});
+    const clearing = tab.clear();
+    await expect(saving).rejects.toThrow();
+    await clearing;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(shared.idb.get('data')).toBeUndefined();
+    expect(shared.saveCalls).toBe(0);
+  });
+
+  test('a failed entry write is not retried with a later unrelated save', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+
+    await tabA.delete('account2');
+    await tabB.flush();
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-old'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
+  test('a fresh read drops a failed write after another tab deletes that entry', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.delete('account2');
+    await tabB.get(['account2'], false);
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-old'},
+      account3: {dc4_auth_key: 'b3-old'}
+    });
   });
 
   test('a tab can merge a fresh record after dropping a save to a cleared record', async() => {
@@ -598,6 +663,38 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('clear completes while a real encrypted load is waiting for the key', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    vi.resetModules();
+    const {default: EncryptionKeyStore} = await import('@lib/passcode/keyStore');
+    EncryptionKeyStore.resetDeferred();
+    const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
+    const tab = EncryptedStorageLayer.getInstance(db, ENCRYPTED_STORE) as any;
+    const loading = tab.loadEncrypted();
+
+    await vi.waitFor(() => expect(shared.recordReadCalls).toBeGreaterThan(0));
+    tab.record.cachedData.account1 = {dc2_server_salt: 'stale'};
+    tab.dirtyEntries.add('account1');
+    const queuedSave = tab.queueOperation(() => tab.saveToIDB()).catch((error: unknown) => error);
+    await Promise.resolve();
+    const clearing = tab.clear();
+    try {
+      const clearedWithoutKey = await Promise.race([
+        clearing.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 250))
+      ]);
+      expect(clearedWithoutKey).toBe(true);
+      expect(EncryptionKeyStore.getUndeferred()).toBeNull();
+      expect(shared.idb.get('data')).toBeUndefined();
+    } finally {
+      EncryptionKeyStore.save(KEY_OLD);
+      await Promise.allSettled([loading, clearing, queuedSave]);
+    }
+
+    await expect(loading).resolves.toEqual({});
+    expect(await tab.getAllEntries()).toEqual([]);
   });
 
   test('clear advances the shared revision so another tab cannot reuse its stale cache', async() => {
