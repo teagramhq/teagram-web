@@ -4,6 +4,7 @@ import type {GroupCall} from '@layer';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
 import {showCallAccount} from '@lib/calls/callAccount';
 import {
+  getAccountSwitchingTo,
   getAccountSession,
   getCurrentAccount,
   isAccountSessionCurrent
@@ -36,15 +37,11 @@ export default async function shareGroupCallInviteLink(
 
   if(!isAlive()) return;
 
-  let isStillWanted: () => boolean;
-  if(instance.accountNumber !== getCurrentAccount()) {
-    if(!await showCallAccount(instance.accountNumber)) return;
-    const callSession = getAccountSession();
-    isStillWanted = () => !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
-  } else {
-    const callSession = getAccountSession();
-    isStillWanted = () => isAlive() && !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
-  }
+  const wasAlreadyShowingCallAccount = instance.accountNumber === getCurrentAccount() && !getAccountSwitchingTo();
+  if(!await showCallAccount(instance.accountNumber)) return;
+  const callSession = getAccountSession();
+  const isStillWanted = () => (!wasAlreadyShowingCallAccount || isAlive()) &&
+    !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
   if(!isStillWanted()) return;
 
   let link: string;

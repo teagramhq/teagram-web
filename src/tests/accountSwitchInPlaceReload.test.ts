@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   accountHolds: vi.fn(),
   accountIsSignedIn: vi.fn(),
   accountIsForeign: vi.fn(),
+  confirmationPopup: vi.fn(),
+  logError: vi.fn(),
   reload: vi.fn(),
   changeAccount: vi.fn(),
   createAccountUrl: vi.fn(() => new URL('/?account=2', 'https://app.test')),
@@ -27,6 +29,7 @@ vi.mock('@config/modes', async(importOriginal) => {
 });
 vi.mock('@lib/accounts/createAppURLForAccount', () => ({createAppURLForAccount: mocks.createAccountUrl}));
 vi.mock('@lib/accounts/changeAccount', () => ({changeAccount: mocks.changeAccount}));
+vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: vi.fn(() => 1), setAccountSwitchingTo: vi.fn(), setCurrentAccount: mocks.setCurrentAccount}));
 vi.mock('@lib/accounts/accountController', () => ({default: {
   get: mocks.accountGet,
@@ -70,7 +73,7 @@ vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPassco
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: vi.fn()}));
 vi.mock('@components/wrappers/getPeerTitle', () => ({default: vi.fn(() => Promise.resolve('Account'))}));
 vi.mock('@lib/langPack', () => ({i18n: vi.fn(() => 'Switched')}));
-vi.mock('@lib/logger', () => ({logger: () => ({warn: vi.fn(), error: vi.fn()})}));
+vi.mock('@lib/logger', () => ({logger: () => ({warn: vi.fn(), error: mocks.logError})}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: () => Promise.resolve()}));
@@ -177,4 +180,39 @@ test('a failed in-place switch returns false after scheduling reload recovery', 
   expect(mocks.changeAccount).toHaveBeenCalledWith(2);
   expect(mocks.dispatchEventSingle).not.toHaveBeenCalled();
   expect(mocks.notificationSwitch).not.toHaveBeenCalled();
+});
+
+test('a failed fresh slot read leaves navigation in place and offers a retry', async() => {
+  const error = new Error('account storage unavailable');
+  const retryResolvers: Array<() => void> = [];
+  mocks.accountGet.mockRejectedValue(error);
+  mocks.accountGet.mockClear();
+  mocks.logError.mockClear();
+  mocks.confirmationPopup.mockImplementation(() => new Promise<void>((resolve) => {
+    retryResolvers.push(resolve);
+  }));
+  mocks.confirmationPopup.mockClear();
+  mocks.changeAccount.mockClear();
+  mocks.resetNavigation.mockClear();
+  mocks.reload.mockClear();
+
+  await expect(switchAccount(2)).resolves.toBe(false);
+
+  expect(mocks.accountGet).toHaveBeenCalledOnce();
+  expect(mocks.accountGet).toHaveBeenCalledWith(2, true);
+  expect(mocks.logError).toHaveBeenCalledWith('could not read account before switching', error);
+  expect(mocks.changeAccount).not.toHaveBeenCalled();
+  expect(mocks.resetNavigation).not.toHaveBeenCalled();
+  expect(mocks.reload).not.toHaveBeenCalled();
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button: expect.objectContaining({langKey: 'MultiAccount.TryAgain'})
+  }));
+
+  retryResolvers[0]();
+  await vi.waitFor(() => expect(mocks.accountGet).toHaveBeenCalledTimes(2));
+  expect(mocks.changeAccount).not.toHaveBeenCalled();
+  expect(mocks.resetNavigation).not.toHaveBeenCalled();
+  expect(mocks.reload).not.toHaveBeenCalled();
 });

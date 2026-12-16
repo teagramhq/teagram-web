@@ -1,16 +1,21 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({
-  confirmationPopup: vi.fn(),
-  logOut: vi.fn(),
-  forgetGuest: vi.fn(),
-  lifecycleImportCount: 0,
-  toastNew: vi.fn(),
-  currentAccount: 1 as 1 | 2,
-  accountReadError: undefined as Error | undefined,
-  session: {accountNumber: 1, ended: false},
-  userIds: {1: 42, 2: 43} as Record<number, number>
-}));
+const mocks = vi.hoisted(() => {
+  const logOut = vi.fn();
+  return {
+    confirmationPopup: vi.fn(),
+    logOut,
+    forgetGuest: vi.fn(),
+    lifecycleImportCount: 0,
+    toastNew: vi.fn(),
+    currentAccount: 1 as 1 | 2,
+    accountReadError: undefined as Error | undefined,
+    session: {accountNumber: 1, ended: false},
+    userIds: {1: 42, 2: 43} as Record<number, number>,
+    guestCredentials: ['guest-B'] as string[],
+    accountReads: [] as {accountNumber: number, fresh?: boolean}[]
+  };
+});
 
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
@@ -21,13 +26,14 @@ vi.mock('@lib/accounts/getCurrentAccount', () => ({
 }));
 vi.mock('@lib/accounts/accountController', () => ({
   default: {
-    get: async(accountNumber: number) => {
+    get: async(accountNumber: number, fresh?: boolean) => {
+      mocks.accountReads.push({accountNumber, fresh});
       if(mocks.accountReadError) throw mocks.accountReadError;
       return {userId: mocks.userIds[accountNumber]};
     }
   }
 }));
-vi.mock('@lib/rootScope', () => ({default: {managers: {apiManager: {logOut: mocks.logOut}}}}));
+vi.mock('@lib/rootScope', () => ({default: {myId: 42, managers: {apiManager: {logOut: mocks.logOut}}}}));
 vi.mock('@lib/guestAccountLifecycle', () => {
   mocks.lifecycleImportCount++;
   return {createCurrentGuestAccountLifecycle: () => ({forget: mocks.forgetGuest})};
@@ -44,6 +50,9 @@ describe('guest sign-out confirmation', () => {
     mocks.currentAccount = 1;
     mocks.accountReadError = undefined;
     mocks.session = {accountNumber: 1, ended: false};
+    mocks.userIds[1] = 42;
+    mocks.guestCredentials = ['guest-B'];
+    mocks.accountReads = [];
   });
 
   it('loads the guest lifecycle only after sign-out confirmation', async() => {
@@ -150,9 +159,28 @@ describe('guest sign-out confirmation', () => {
     showLogOutPopup();
 
     await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Guest.SignOutFailed'}));
-    expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not read the account to sign out of', error);
+    expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not verify the account to sign out of', error);
     expect(mocks.forgetGuest).not.toHaveBeenCalled();
     expect(mocks.logOut).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it('keeps the replacement user credentials when the displayed account slot has already shifted', async() => {
+    mocks.userIds[1] = 43;
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.forgetGuest.mockImplementationOnce(async() => {
+      mocks.guestCredentials = [];
+      return {kind: 'forgotten'};
+    });
+
+    showLogOutPopup();
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Guest.SignOutFailed'}));
+    expect(mocks.accountReads).toContainEqual({accountNumber: 1, fresh: true});
+    expect(mocks.forgetGuest).not.toHaveBeenCalled();
+    expect(mocks.guestCredentials).toEqual(['guest-B']);
+    expect(mocks.logOut).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith(expect.anything(), expect.anything(), '[LogOutPopup]', 'Could not verify the account to sign out of', expect.any(Error));
     consoleError.mockRestore();
   });
 });

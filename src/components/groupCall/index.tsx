@@ -438,12 +438,16 @@ export default function showGroupCallPopup() {
         !inviteInstance.isClosing;
     };
 
-    const runConferenceInvites = async(inviteInstance: GroupCallInstance, peerIds: PeerId[]) => {
-      const isAlive = () => isConferenceInviteContextCurrent(inviteInstance);
-      const result = await inviteConferenceParticipants(peerIds, {isAlive});
-      if(!isAlive()) return;
+    const runConferenceInvites = async(
+      inviteInstance: GroupCallInstance,
+      peerIds: PeerId[],
+      isPickerSessionCurrent: () => boolean
+    ) => {
+      const isStillWanted = () => isPickerSessionCurrent() && isConferenceInviteContextCurrent(inviteInstance);
+      const result = await inviteConferenceParticipants(peerIds, {isAlive: isStillWanted});
+      if(!isStillWanted()) return;
 
-      await showConferenceInviteResultToast(result);
+      await showConferenceInviteResultToast(result, isStillWanted);
     };
 
     // A conference has no admins, so nobody mints a speaker link.
@@ -504,7 +508,7 @@ export default function showGroupCallPopup() {
                   if(!peerIds.length || !isStillWanted()) return;
 
                   // Don't hold the picker open for the round trips; the batch reports once all invites answer.
-                  void runConferenceInvites(instance, peerIds);
+                  void runConferenceInvites(instance, peerIds, isStillWanted);
                 },
                 onClose: resolve
               });

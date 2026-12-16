@@ -191,6 +191,39 @@ test('a later slot move keeps a same-slot hash clear in the normal reload path',
   expect(destination.hash).toBe('');
 });
 
+test('a duplicate that returns to the original slot keeps its chat hash cleared in the normal reload path', async() => {
+  mocks.currentAccount = 2;
+  await resetLogoutState();
+  const {handleLoggingOut, foldLoggingOutEvents} = await loadLogoutHandlers();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+  let finishStorageToggle!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishStorageToggle = resolve;
+  }));
+  const actions = {
+    log: {error: vi.fn()},
+    setAuthorized: async(): Promise<void> => {},
+    terminate: (): void => {},
+    unregister: async(): Promise<void> => {},
+    closeWorker: vi.fn(),
+    foldLoggingOutEvents
+  };
+  const stateKey = {};
+
+  handleLoggingOut(stateKey, {eventId: 'duplicate-moves-away', accountNumber: 2, migrateTo: 3}, 2, actions);
+  handleLoggingOut(stateKey, {eventId: 'logout-moves-back', accountNumber: 1, moves: {3: 2}}, 2, actions);
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  finishStorageToggle();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect(destination.searchParams.get('keep')).toBe('1');
+  expect(destination.hash).toBe('');
+});
+
 test('a later slot move keeps a same-slot hash clear in failed-load recovery', async() => {
   mocks.currentAccount = 2;
   const proxy = await resetLogoutState();
@@ -266,6 +299,30 @@ test('a same-slot sign-out clears the hash when account transition loading fails
   proxy.onLoggingOut({eventId: 'same-slot-chunk-failed', accountNumber: 2, migrateTo: 2});
 
   await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  const destination = reload.mock.calls[0][0] as URL;
+  expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
+  expect(destination.searchParams.get('keep')).toBe('1');
+  expect(destination.hash).toBe('');
+});
+
+test('a duplicate that returns to the original slot keeps its chat hash cleared after transition-load recovery', async() => {
+  mocks.currentAccount = 2;
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  rejectAccountTransitionLoad(proxy);
+  window.history.replaceState(window.history.state, '', `/?${CURRENT_ACCOUNT_QUERY_PARAM}=2&keep=1`);
+  window.location.hash = '#open-chat';
+  let finishStorageToggle!: () => void;
+  vi.mocked(toggleStorages).mockImplementation(() => new Promise((resolve) => {
+    finishStorageToggle = resolve;
+  }));
+
+  proxy.onLoggingOut({eventId: 'recovery-duplicate-moves-away', accountNumber: 2, migrateTo: 3});
+  proxy.onLoggingOut({eventId: 'recovery-logout-moves-back', accountNumber: 1, moves: {3: 2}});
+  await vi.waitFor(() => expect(toggleStorages).toHaveBeenCalledOnce());
+  finishStorageToggle();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+
   const destination = reload.mock.calls[0][0] as URL;
   expect(destination.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
   expect(destination.searchParams.get('keep')).toBe('1');

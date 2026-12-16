@@ -11,20 +11,25 @@ const log = logger('LogOutPopup');
 
 // * the session the sign-out is asked for, taken as the popup opens: the tab may switch accounts while it waits,
 // * and back to this one, which is a new session that the lifecycle must not take for this one
-async function captureSession(): Promise<GuestAccountSession> {
+async function captureSession(displayedUserId: PeerId): Promise<GuestAccountSession> {
   const accountSession = getAccountSession();
-  const account = await AccountController.get(accountSession.accountNumber);
+  const account = await AccountController.get(accountSession.accountNumber, true);
+  if(String(account.userId) !== String(displayedUserId)) {
+    throw new Error(`Account slot ${accountSession.accountNumber} no longer belongs to displayed user ${displayedUserId} (found ${account.userId})`);
+  }
+
   return {
     accountNumber: accountSession.accountNumber,
-    accountUserId: account.userId,
+    accountUserId: displayedUserId,
     isLeaving: () => isSessionLeaving(accountSession)
   };
 }
 
 export default function showLogOutPopup() {
   const managers = bindManagersToSession(rootScope.managers);
-  const session = captureSession().catch((error): undefined => {
-    log.error('Could not read the account to sign out of', error);
+  const displayedUserId = rootScope.myId;
+  const session = captureSession(displayedUserId).catch((error): undefined => {
+    log.error('Could not verify the account to sign out of', error);
     return undefined;
   });
   return confirmationPopup({

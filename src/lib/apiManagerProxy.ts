@@ -129,14 +129,12 @@ export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events
   let shouldClear = false;
   let keepHash = false;
   let hashWasCleared = false;
-  let clearSameSlotHash = false;
   for(const event of events) {
     if(event.accountNumber === undefined) {
       destination = undefined;
       shouldClear = true;
       keepHash = false;
       hashWasCleared = true;
-      clearSameSlotHash = false;
     } else if(destination !== undefined && event.moves?.[destination]) {
       destination = event.moves[destination];
       // A duplicate slot may move again, but its chat hash remains invalid.
@@ -146,10 +144,9 @@ export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events
       shouldClear = !event.migrateTo;
       keepHash = false;
       hashWasCleared = true;
-      clearSameSlotHash ||= event.migrateTo === initialAccount;
     }
   }
-  return {destination, shouldClear, keepHash, clearSameSlotHash};
+  return {destination, shouldClear, keepHash, clearSameSlotHash: hashWasCleared && destination === initialAccount};
 }
 
 const commonEventNames = new Set<keyof BroadcastEvents>([

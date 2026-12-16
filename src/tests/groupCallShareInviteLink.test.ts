@@ -23,7 +23,7 @@ vi.mock('@lib/rootScope', () => ({default: {}}));
 
 import shareGroupCallInviteLink from '@components/call/shareInviteLink';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
-import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getCurrentAccount, setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 // the code under test reads the switch from the registry
@@ -67,6 +67,7 @@ describe('shareGroupCallInviteLink', () => {
 
   afterEach(() => {
     setCurrentAccount(initialAccount);
+    setAccountSwitchingTo(undefined);
   });
 
   it('shares the listener link for a participant who cannot manage the call', async() => {
@@ -195,6 +196,27 @@ describe('shareGroupCallInviteLink', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await shareGroupCallInviteLink(makeInstance(false, otherAccount), {canManage: false});
+
+    expect(mocks.exportGroupCallInvite).not.toHaveBeenCalled();
+    expect(mocks.shareUrlToPeers).not.toHaveBeenCalled();
+    expect(mocks.showCallLinkPopup).not.toHaveBeenCalled();
+  });
+
+  it('waits for a pending switch result when the call account is already selected', async() => {
+    const callAccount = getCurrentAccount() === 1 ? 2 : 1;
+    setCurrentAccount(callAccount);
+    setAccountSwitchingTo(callAccount);
+    let finishSwitch!: (switched: boolean) => void;
+    mocks.switchAccount.mockReturnValueOnce(new Promise<boolean>((resolve) => {
+      finishSwitch = resolve;
+    }));
+
+    const sharing = shareGroupCallInviteLink(makeInstance(false, callAccount), {canManage: false});
+
+    expect(mocks.switchAccount).toHaveBeenCalledWith(callAccount);
+    expect(mocks.exportGroupCallInvite).not.toHaveBeenCalled();
+    finishSwitch(false);
+    await sharing;
 
     expect(mocks.exportGroupCallInvite).not.toHaveBeenCalled();
     expect(mocks.shareUrlToPeers).not.toHaveBeenCalled();

@@ -20,6 +20,7 @@ import PopupElement from '@components/popups/indexTsx';
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
 import {closeInAppBrowser} from '@components/browser';
 import {hideToast} from '@components/toast';
+import confirmationPopup from '@components/confirmationPopup';
 import {closeAllMediaEditors} from '@components/mediaEditor/openEditors';
 import {whenTabsDestroyed} from '@components/slider';
 import contextMenuController from '@helpers/contextMenuController';
@@ -98,7 +99,22 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     return true;
   }
 
-  const accountData = await AccountController.get(to, true);
+  let accountData: Awaited<ReturnType<typeof AccountController.get>>;
+  try {
+    accountData = await AccountController.get(to, true);
+  } catch(error) {
+    log.error('could not read account before switching', error);
+    void confirmationPopup({
+      titleLangKey: 'MultiAccount.SwitchFailedTitle',
+      descriptionLangKey: 'MultiAccount.SwitchFailed',
+      button: {langKey: 'MultiAccount.TryAgain'},
+      cancelButton: {langKey: 'Cancel'}
+    }).then(() => switchAccount(to), noop).catch((retryError) => {
+      log.error('account switch retry failed', retryError);
+    });
+    return false;
+  }
+
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     log.warn('account switch target was replaced by a foreign account', to);

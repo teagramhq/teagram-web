@@ -15,9 +15,10 @@ vi.mock('@lib/calls/groupCallsController', () => ({
   default: groupCallsControllerMock
 }));
 
-vi.mock('@components/wrappers/peerTitle', () => ({
-  default: ({peerId}: {peerId: PeerId}) => Promise.resolve(document.createTextNode('peer' + peerId))
-}));
+const peerTitleMock = vi.hoisted(() => vi.fn(({peerId}: {peerId: PeerId}) =>
+  Promise.resolve(document.createTextNode('peer' + peerId))));
+
+vi.mock('@components/wrappers/peerTitle', () => ({default: peerTitleMock}));
 
 vi.mock('@components/toast', () => ({
   toast: toastMock
@@ -120,5 +121,23 @@ describe('conference invite outcomes', () => {
 
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(lines(toastMock.mock.calls[0][0])).toEqual(['ConferenceCall.Invite.DoneMany']);
+  });
+
+  it('does not show invite results when the picker session changes during name lookup', async() => {
+    let finishName!: (title: Text) => void;
+    peerTitleMock.mockReturnValueOnce(new Promise<Text>((resolve) => {
+      finishName = resolve;
+    }));
+    const result = createConferenceInviteResult();
+    result.invited.push(ALICE);
+    let isStillWanted = true;
+
+    const showing = showConferenceInviteResultToast(result, () => isStillWanted);
+    await vi.waitFor(() => expect(peerTitleMock).toHaveBeenCalledOnce());
+    isStillWanted = false;
+    finishName(document.createTextNode('Alice from the wrong account'));
+    await showing;
+
+    expect(toastMock).not.toHaveBeenCalled();
   });
 });

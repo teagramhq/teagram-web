@@ -152,7 +152,8 @@ const OUTCOME_ORDER: ConferenceInviteOutcome[] = [
  * and counting them otherwise.
  */
 export async function composeConferenceInviteToast(
-  result: ConferenceInviteResult
+  result: ConferenceInviteResult,
+  isStillWanted: () => boolean = () => true
 ): Promise<DocumentFragment | undefined> {
   const lines = await Promise.all(OUTCOME_ORDER.map(async(outcome) => {
     const peerIds = result[outcome];
@@ -161,9 +162,11 @@ export async function composeConferenceInviteToast(
     }
 
     const [userKey, manyKey] = OUTCOME_LANG_KEYS[outcome];
-    return peerIds.length === 1 ?
-      i18n(userKey, [await wrapPeerTitle({peerId: peerIds[0], onlyFirstName: true})]) :
-      i18n(manyKey, [peerIds.length]);
+    if(peerIds.length !== 1) return i18n(manyKey, [peerIds.length]);
+
+    const title = await wrapPeerTitle({peerId: peerIds[0], onlyFirstName: true});
+    if(!isStillWanted()) return;
+    return i18n(userKey, [title]);
   }));
 
   const elements = lines.filter(Boolean);
@@ -181,9 +184,13 @@ export async function composeConferenceInviteToast(
   return fragment;
 }
 
-export async function showConferenceInviteResultToast(result: ConferenceInviteResult) {
-  const content = await composeConferenceInviteToast(result);
-  if(content) {
+export async function showConferenceInviteResultToast(
+  result: ConferenceInviteResult,
+  isStillWanted: () => boolean = () => true
+) {
+  if(!isStillWanted()) return;
+  const content = await composeConferenceInviteToast(result, isStillWanted);
+  if(content && isStillWanted()) {
     toast(content);
   }
 }

@@ -35,7 +35,7 @@ vi.mock('@lib/accounts/getCurrentAccount', () => ({
 vi.mock('@lib/apiManagerProxy', () => ({default: {switchAccount: mocks.proxySwitch}}));
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@lib/appDialogsManager', () => ({default: {}}));
-vi.mock('@lib/rootScope', () => ({default: {}}));
+vi.mock('@lib/rootScope', () => ({default: new EventTarget()}));
 vi.mock('@lib/singleInstance', () => ({default: {}}));
 vi.mock('@lib/uiNotificationsManager', () => ({default: {}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
@@ -57,7 +57,10 @@ vi.mock('@components/wrappers/getPeerTitle', () => ({default: async() => ''}));
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers/pause', () => ({default: async() => {}}));
-vi.mock('@helpers/schedulers', () => ({doubleRaf: async() => {}}));
+vi.mock('@helpers/schedulers', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@helpers/schedulers')>(),
+  doubleRaf: async() => {}
+}));
 
 import AccountController from '@lib/accounts/accountController';
 import switchAccount from '@lib/accounts/switchAccount';
