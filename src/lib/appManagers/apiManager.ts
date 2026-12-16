@@ -618,8 +618,13 @@ export class ApiManager extends ApiManagerMethods {
       migrateAccountFrom,
       beforeClear: async() => {
         if(migrateAccountFrom !== undefined) {
-          migrationSourceIsOriginal = expectedSlotUserId !== undefined &&
-            await AccountController.holds(migrateAccountFrom, expectedSlotUserId);
+          try {
+            migrationSourceIsOriginal = expectedSlotUserId !== undefined &&
+              await AccountController.holds(migrateAccountFrom, expectedSlotUserId);
+          } catch(error) {
+            this.log.error('failed to verify migration source before account cleanup', error);
+            migrationSourceIsOriginal = false;
+          }
         }
         try {
           await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);

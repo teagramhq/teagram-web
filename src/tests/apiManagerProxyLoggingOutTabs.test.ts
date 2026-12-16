@@ -2,15 +2,19 @@ import {afterEach, expect, test, vi} from 'vitest';
 import appNavigationController from '@components/appNavigationController';
 import toggleStorages from '@helpers/toggleStorages';
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
+import telegramMeWebManager from '@lib/telegramMeWebManager';
 
-const mocks = vi.hoisted(() => ({currentAccount: 4}));
+const mocks = vi.hoisted(() => ({
+  currentAccount: 4,
+  pause: (_duration: number) => Promise.resolve()
+}));
 
 // * this tab shows account 4; another tab of the server signs out account 2, and account 4 moves down to slot 2
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: () => mocks.currentAccount, setCurrentAccount: vi.fn()}));
 vi.mock('@helpers/toggleStorages', () => ({default: vi.fn().mockResolvedValue(undefined)}));
 vi.mock('@lib/telegramMeWebManager', () => ({default: {setAuthorized: vi.fn().mockResolvedValue(undefined)}}));
 vi.mock('@lib/webPushApiManager', () => ({default: {unsubscribe: vi.fn().mockResolvedValue(undefined)}}));
-vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
+vi.mock('@helpers/schedulers/pause', () => ({default: (duration: number) => mocks.pause(duration)}));
 vi.mock('@environment/webpSupport', () => ({default: true}));
 vi.mock('@helpers/setWorkerProxy', () => ({makeWorkerURL: (url: string) => new URL(url, location.href)}));
 vi.mock('@components/animationIntersector', () => ({default: {}}));
@@ -26,13 +30,21 @@ vi.stubGlobal('Worker', class Worker extends EventTarget {
 vi.stubGlobal('fetch', () => new Promise(() => {}));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.mocked(telegramMeWebManager.setAuthorized).mockReset().mockResolvedValue(undefined);
   window.history.replaceState(window.history.state, '', '/');
+  mocks.currentAccount = 4;
+  mocks.pause = () => Promise.resolve();
 });
 
 async function resetLogoutState() {
   const proxy = (await import('@lib/apiManagerProxy')).default as any;
+  await proxy.failedLoggingOutPromise;
   proxy.loggingOutStateKey = {};
+  proxy.failedLoggingOutEventKeys = new Set();
+  proxy.failedLoggingOutPending = [];
+  proxy.failedLoggingOutPromise = undefined;
   vi.mocked(toggleStorages).mockClear();
   vi.mocked(toggleStorages).mockResolvedValue(undefined);
   return proxy;
@@ -365,12 +377,45 @@ test('logs a failed account transition recovery reload', async() => {
   const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
   const {log} = rejectAccountTransitionLoad(proxy);
   const recoveryError = new Error('worker close failed during recovery');
-  vi.spyOn(proxy, 'closeMTProtoWorker').mockImplementation(() => {
+  const closeWorker = vi.spyOn(proxy, 'closeMTProtoWorker').mockImplementation(() => {
     throw recoveryError;
   });
 
   proxy.onLoggingOut({eventId: 'failed-recovery-reload', accountNumber: 2, moves: {4: 2}});
+  const recovery = (proxy as any).failedLoggingOutPromise as Promise<void>;
 
   await vi.waitFor(() => expect(log.error).toHaveBeenCalledWith('sign-out recovery reload failed', recoveryError));
+  expect(reload).toHaveBeenCalledOnce();
+  expect((reload.mock.calls[0][0] as URL).href).toBe(new URL('/', location.href).href);
+  await recovery;
+  closeWorker.mockRestore();
+});
+
+test('a failed account transition waits up to three seconds for authorization cleanup before reloading', async() => {
+  vi.useFakeTimers();
+  mocks.currentAccount = 4;
+  mocks.pause = (duration) => new Promise<void>((resolve) => {
+    setTimeout(resolve, duration);
+  });
+  const proxy = await resetLogoutState();
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const {log} = rejectAccountTransitionLoad(proxy);
+  vi.mocked(telegramMeWebManager.setAuthorized).mockImplementation(() => new Promise(() => {}));
+
+  proxy.onLoggingOut({eventId: 'wait-for-authorization-cleanup', accountNumber: 2, moves: {4: 2}});
+  await Promise.resolve();
+  await Promise.resolve();
+
+  const recovery = (proxy as any).failedLoggingOutPromise as Promise<void>;
+  expect(recovery).toBeDefined();
+  await vi.advanceTimersByTimeAsync(2999);
   expect(reload).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(1);
+  await recovery;
+  expect(log.error.mock.calls).toEqual([
+    ['failed to load account transition handlers', expect.any(Error)]
+  ]);
+  expect(reload).toHaveBeenCalledOnce();
+  expect((reload.mock.calls[0][0] as URL).searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM)).toBe('2');
 });

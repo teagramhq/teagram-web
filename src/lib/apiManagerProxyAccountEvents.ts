@@ -89,6 +89,13 @@ export function handleLoggingOut(
       state!.pending.splice(0)
     );
     reloadAfterLoggedOut(initialAccount, destination, shouldClear, keepHash, actions.closeWorker, clearSameSlotHash);
+  }).catch((error) => {
+    actions.log.error('sign-out reload failed', error);
+    try {
+      appNavigationController.reload(new URL('/', location.href));
+    } catch(reloadError) {
+      actions.log.error('sign-out fallback reload failed', reloadError);
+    }
   }).finally(() => {
     state!.promise = undefined;
   });

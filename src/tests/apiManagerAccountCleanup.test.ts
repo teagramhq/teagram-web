@@ -7,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   beginSnapshotShift: vi.fn(async(): Promise<never[]> => []),
   commonClear: vi.fn(async() => {}),
   encryptedClear: vi.fn(async() => {}),
-  cacheDeleteAll: vi.fn(async() => {})
+  cacheDeleteAll: vi.fn(async() => {}),
+  broadcastEmit: vi.fn()
 }));
 
 vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
@@ -26,7 +27,7 @@ vi.mock('@lib/chatPageSnapshot', () => ({
   beginChatPageSnapshotShift: mocks.beginSnapshotShift,
   finishChatPageSnapshotShift: async() => {}
 }));
-vi.mock('@lib/broadcastChannelWrapper', () => ({createBroadcastChannelWrapper: () => ({emit: vi.fn(), close: vi.fn()})}));
+vi.mock('@lib/broadcastChannelWrapper', () => ({createBroadcastChannelWrapper: () => ({emit: mocks.broadcastEmit, close: vi.fn()})}));
 vi.mock('@lib/guestCredentialBroadcast', () => ({
   notifyGuestCredentialInvalidation: vi.fn(),
   listenForGuestCredentialInvalidation: () => () => {}
@@ -161,6 +162,31 @@ describe('API manager account cleanup', () => {
     expect(event).toEqual({eventId: expect.any(String), accountNumber: 2, moves: {3: 2, 4: 3}});
     expect((await AccountController.get(3, true)).userId).toBe(8);
     expect((await AccountController.get(4, true)).userId).toBeUndefined();
+  });
+
+  it('still dispatches and broadcasts sign-out when checking the migration source fails', async() => {
+    writeSlot('account2', {userId: '9', dcId: 2});
+    writeSlot('account4', {userId: '9', dcId: 2});
+    const manager = createManager(2, 9);
+    const lookupError = new Error('migration source read failed');
+    const holdsCalls: number[] = [];
+    vi.spyOn(AccountController, 'holds').mockImplementation(async(accountNumber) => {
+      holdsCalls.push(accountNumber);
+      if(accountNumber === 4) throw lookupError;
+      return true;
+    });
+
+    await manager.logOut(4);
+
+    expect(holdsCalls).toContain(4);
+    expect(manager.log.error).toHaveBeenCalledWith('failed to verify migration source before account cleanup', lookupError);
+    const loggingOut = manager.rootScope.dispatchEvent.mock.calls.find(([event]) => event === 'logging_out');
+    expect(loggingOut?.[1]).toMatchObject({
+      accountNumber: 2,
+      migrateTo: undefined,
+      moves: {3: 2, 4: 3}
+    });
+    expect(mocks.broadcastEmit).toHaveBeenCalledWith('logging_out', loggingOut?.[1]);
   });
 
   it('keeps a duplicate in its original earlier slot when that slot is outside the shift', async() => {
