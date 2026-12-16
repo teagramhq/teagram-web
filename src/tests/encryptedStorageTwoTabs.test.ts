@@ -30,6 +30,7 @@ const shared = vi.hoisted(() => {
     tick,
     saveCalls: 0,
     decryptCalls: 0,
+    decryptGate: null as null | {started: () => void, wait: Promise<void>},
     recordReadCalls: 0,
     revisionReadCalls: 0,
     failNextRecordWrite: false,
@@ -95,6 +96,12 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
       shared.decryptCalls++;
       const bytes = new Uint8Array(encryptedData);
       structuredClone(encryptedData.buffer, {transfer: [encryptedData.buffer]});
+      const decryptGate = shared.decryptGate;
+      if(decryptGate) {
+        shared.decryptGate = null;
+        decryptGate.started();
+        await decryptGate.wait;
+      }
       if(bytes[0] !== key.id) throw new Error('Record is not decryptable with this key');
       return bytes.slice(1).map((byte) => byte ^ key.id);
     }
@@ -171,6 +178,7 @@ beforeEach(() => {
   shared.logs.length = 0;
   shared.saveCalls = 0;
   shared.decryptCalls = 0;
+  shared.decryptGate = null;
   shared.recordReadCalls = 0;
   shared.revisionReadCalls = 0;
   shared.failNextRecordWrite = false;
@@ -663,6 +671,26 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabB.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
+  });
+
+  test('a refresh finishing after clear does not block a fresh save', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    let startDecrypt!: () => void;
+    let releaseDecrypt!: () => void;
+    const decryptStarted = new Promise<void>((resolve) => startDecrypt = resolve);
+    const decryptBlocked = new Promise<void>((resolve) => releaseDecrypt = resolve);
+    shared.decryptGate = {started: startDecrypt, wait: decryptBlocked};
+
+    const refreshing = tab.get(['account1'], false);
+    await decryptStarted;
+    await tab.clear();
+    releaseDecrypt();
+    await expect(refreshing).resolves.toEqual([undefined]);
+
+    await tab.save('account3', {dc4_auth_key: 'b3-after-clear'});
+
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-after-clear'}});
   });
 
   test('clear completes while a real encrypted load is waiting for the key', async() => {

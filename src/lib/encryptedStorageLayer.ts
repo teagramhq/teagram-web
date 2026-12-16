@@ -757,7 +757,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private async refreshFromIDB() {
     (this.saveToIDBThrottled as any).clear();
+    const generation = this.loadGeneration;
     await this.queueOperation(async() => {
+      if(generation !== this.loadGeneration) return;
+
       // with changes of its own pending, the save reads the record and puts them over it
       if(this.dirtyEntries.size) {
         await this.saveToIDB();
@@ -771,6 +774,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       await this.settlePendingSaves(async(): Promise<void> => undefined);
       const stateBeforeRead = this.record.kind;
       const {snapshot, record} = await this.readCurrentRecord();
+      if(generation !== this.loadGeneration) return;
+
       this.refreshRecordState(record, snapshot.revision);
       const recordWasCleared = !record && stateBeforeRead === 'present';
       if(recordWasCleared) {
