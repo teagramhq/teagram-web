@@ -503,9 +503,10 @@ test('the account-transition recovery stays within the approved chat-list bundle
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
   }])));
+  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
   const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_497},
-    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_497}
+    coldChatList: {requests, rpcCallCount: 0, bundleBytes},
+    warmChatList: {requests, rpcCallCount: 0, bundleBytes}
   }])));
   const result = evaluatePerformance(report({base, head}));
 
@@ -522,9 +523,10 @@ test('chat-list bundle growth beyond the final CI build measurement blocks', () 
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
   }])));
+  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
   const overMeasuredBuild = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_498},
-    warmChatList: {requests: 146, rpcCallCount: 0, bundleBytes: 4_871_498}
+    coldChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1},
+    warmChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1}
   }])));
   const result = evaluatePerformance(report({base, head: overMeasuredBuild}));
 
