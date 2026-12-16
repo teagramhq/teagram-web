@@ -1,0 +1,64 @@
+import {beforeEach, describe, expect, test, vi} from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  state: {guestInvalidated: false, encryptedRecordPresent: true},
+  clearSession: vi.fn(async() => undefined),
+  clearAllGuestCredentials: vi.fn(() => new Promise<void>(() => undefined)),
+  notifyGuestCredentialInvalidation: vi.fn(() => {
+    mocks.state.guestInvalidated = true;
+  }),
+  clearCommonState: vi.fn(async() => undefined),
+  clearEncryptedStore: vi.fn(async() => {
+    mocks.state.encryptedRecordPresent = false;
+  }),
+  clearAccountStores: vi.fn(async() => undefined),
+  deleteAllStorages: vi.fn(async() => undefined),
+  beginSnapshotShift: vi.fn(async() => 'held'),
+  finishSnapshotShift: vi.fn(async() => undefined),
+  closeDatabases: vi.fn(),
+  dispatchEvent: vi.fn()
+}));
+
+vi.mock('@lib/sessionStorage', () => ({default: {localStorageProxy: mocks.clearSession}}));
+vi.mock('@lib/guestCredentialStorage', () => ({
+  clearAllGuestCredentials: mocks.clearAllGuestCredentials,
+  clearGuestCredentialsForAccount: vi.fn()
+}));
+vi.mock('@lib/guestCredentialBroadcast', () => ({notifyGuestCredentialInvalidation: mocks.notifyGuestCredentialInvalidation}));
+vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.clearCommonState}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({
+  default: {getInstance: vi.fn(() => ({clear: mocks.clearEncryptedStore}))}
+}));
+vi.mock('@lib/appManagers/appStoragesManager', () => ({
+  AppStoragesManager: {clearAllStoresForAccount: mocks.clearAccountStores}
+}));
+vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.deleteAllStorages}}));
+vi.mock('@config/databases/state', () => ({getCommonDatabaseState: vi.fn(() => ({}))}));
+vi.mock('@lib/chatPageSnapshot', () => ({
+  beginChatPageSnapshotShift: mocks.beginSnapshotShift,
+  finishChatPageSnapshotShift: mocks.finishSnapshotShift
+}));
+vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
+vi.mock('@lib/rootScope', () => ({default: {dispatchEvent: mocks.dispatchEvent}}));
+
+import {ApiManager} from '@appManagers/apiManager';
+
+describe('ApiManager.forceLogOutAll', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.state.guestInvalidated = false;
+    mocks.state.encryptedRecordPresent = true;
+  });
+
+  test('clears stores and broadcasts guest invalidation while the passcode key is deferred', async() => {
+    const operation = ApiManager.forceLogOutAll();
+    const finished = await Promise.race([
+      operation.then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 50))
+    ]);
+
+    expect(finished).toBe(true);
+    expect(mocks.state.encryptedRecordPresent).toBe(false);
+    expect(mocks.state.guestInvalidated).toBe(true);
+  });
+});

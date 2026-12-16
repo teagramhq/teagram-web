@@ -622,7 +622,11 @@ export default class AppStorage<
       }
 
       try {
-        await encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+        if(encryptedEntries.length) {
+          await encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+        } else {
+          await encryptedStorage.clear();
+        }
       } catch(rollbackError) {
         rollbackErrors.push(rollbackError);
       }

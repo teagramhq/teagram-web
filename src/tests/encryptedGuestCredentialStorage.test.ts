@@ -18,11 +18,15 @@ vi.mock('@lib/files/idb', () => ({
       this.keyPrefix = `${db.name}:${storeName}:`;
     }
 
-    async get(entryName = 'data') {
-      const value = encryptedStore.values.get(`${this.keyPrefix}${entryName}`);
+    async get(entryName: string | string[] = 'data') {
+      const entries = Array.isArray(entryName) ? entryName : [entryName];
       encryptedStore.readStarted++;
       if(encryptedStore.readGate) await encryptedStore.readGate;
-      return Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value as Uint8Array) : value;
+      const values = entries.map((entry) => {
+        const value = encryptedStore.values.get(`${this.keyPrefix}${entry}`);
+        return Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value as Uint8Array) : value;
+      });
+      return Array.isArray(entryName) ? values : values[0];
     }
 
     async save(entryName: string | string[], value: any) {
@@ -253,6 +257,7 @@ describe('passcode guest credential persistence', () => {
 
     await tab.storage.delete('guestCredentials');
     await tab.storage.flush();
-    expect(encryptedStore.values.has(`${tab.db.name}:encrypted:data`)).toBe(false);
+    const emptyRecord = encryptedStore.values.get(`${tab.db.name}:encrypted:data`) as Uint8Array;
+    expect(new TextDecoder().decode(emptyRecord)).toBe('{}');
   });
 });

@@ -39,6 +39,7 @@ import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
+import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
@@ -594,9 +595,9 @@ export class ApiManager extends ApiManagerMethods {
 
     try {
       await sessionStorage.localStorageProxy('clear');
+      notifyGuestCredentialInvalidation();
       const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
       await Promise.all([
-        clearAllGuestCredentials(),
         commonStateStorage.clear(),
         EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
         ...clearAllStoresPromises,
