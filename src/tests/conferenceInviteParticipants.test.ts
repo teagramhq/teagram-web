@@ -93,6 +93,21 @@ describe('conference invite outcomes', () => {
     expect(result).toEqual(createConferenceInviteResult());
   });
 
+  it('logs rejected invite outcomes when their picker session has ended', async() => {
+    const reason = new Error('offline');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    groupCallsControllerMock.inviteConferenceParticipant.mockRejectedValue(reason);
+    let isAlive = true;
+
+    const inviting = inviteConferenceParticipants([ALICE, BOB], {isAlive: () => isAlive});
+    isAlive = false;
+    const result = await inviting;
+
+    expect(result).toEqual(createConferenceInviteResult());
+    expect(logError).toHaveBeenNthCalledWith(1, 'invite conference participant failed', reason, ALICE);
+    expect(logError).toHaveBeenNthCalledWith(2, 'invite conference participant failed', reason, BOB);
+  });
+
   it('reports the whole batch in one toast, naming a lone person', async() => {
     const result = createConferenceInviteResult();
     result.invited.push(ALICE);

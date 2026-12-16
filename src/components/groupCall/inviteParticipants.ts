@@ -105,6 +105,11 @@ export async function inviteConferenceParticipants(
   }));
 
   if(isAlive && !isAlive()) {
+    settled.forEach((outcome, index) => {
+      if(outcome.status === 'rejected') {
+        console.error('invite conference participant failed', outcome.reason, peerIds[index]);
+      }
+    });
     return createConferenceInviteResult();
   }
 

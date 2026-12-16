@@ -200,7 +200,7 @@ test('a failed fresh slot read leaves navigation in place and offers a retry', a
 
   expect(mocks.accountGet).toHaveBeenCalledOnce();
   expect(mocks.accountGet).toHaveBeenCalledWith(2, true);
-  expect(mocks.logError).toHaveBeenCalledWith('could not read account before switching', error);
+  expect(mocks.logError).toHaveBeenCalledWith('could not read account before switching', 2, error);
   expect(mocks.changeAccount).not.toHaveBeenCalled();
   expect(mocks.resetNavigation).not.toHaveBeenCalled();
   expect(mocks.reload).not.toHaveBeenCalled();

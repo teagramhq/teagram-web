@@ -103,7 +103,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   try {
     accountData = await AccountController.get(to, true);
   } catch(error) {
-    log.error('could not read account before switching', error);
+    log.error('could not read account before switching', to, error);
     void confirmationPopup({
       titleLangKey: 'MultiAccount.SwitchFailedTitle',
       descriptionLangKey: 'MultiAccount.SwitchFailed',

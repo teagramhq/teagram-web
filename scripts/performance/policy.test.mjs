@@ -499,6 +499,7 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
 });
 
 test('the account-transition recovery stays within the approved chat-list bundle cap', () => {
+  assert.ok(CHAT_LIST_MERGED_CEILING.bundleBytes <= 4_872_000);
   const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
