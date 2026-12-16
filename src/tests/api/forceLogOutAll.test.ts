@@ -1,15 +1,22 @@
 import {beforeEach, describe, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  state: {guestInvalidated: false, encryptedRecordPresent: true},
+  state: {
+    guestInvalidated: false,
+    encryptedRecordPresent: true,
+    encryptedCredentials: ['guest auth key'],
+    receiverCredentials: [] as string[]
+  },
   clearSession: vi.fn(async() => undefined),
   clearAllGuestCredentials: vi.fn(() => new Promise<void>(() => undefined)),
   notifyGuestCredentialInvalidation: vi.fn(() => {
     mocks.state.guestInvalidated = true;
+    mocks.state.receiverCredentials = mocks.state.encryptedRecordPresent ? [...mocks.state.encryptedCredentials] : [];
   }),
   clearCommonState: vi.fn(async() => undefined),
   clearEncryptedStore: vi.fn(async() => {
     mocks.state.encryptedRecordPresent = false;
+    mocks.state.encryptedCredentials = [];
   }),
   clearAccountStores: vi.fn(async() => undefined),
   deleteAllStorages: vi.fn(async() => undefined),
@@ -48,9 +55,11 @@ describe('ApiManager.forceLogOutAll', () => {
     vi.clearAllMocks();
     mocks.state.guestInvalidated = false;
     mocks.state.encryptedRecordPresent = true;
+    mocks.state.encryptedCredentials = ['guest auth key'];
+    mocks.state.receiverCredentials = [];
   });
 
-  test('clears stores and broadcasts guest invalidation while the passcode key is deferred', async() => {
+  test('clears encrypted credentials before the receiving tab refreshes them', async() => {
     const operation = ApiManager.forceLogOutAll();
     const finished = await Promise.race([
       operation.then(() => true),
@@ -60,5 +69,6 @@ describe('ApiManager.forceLogOutAll', () => {
     expect(finished).toBe(true);
     expect(mocks.state.encryptedRecordPresent).toBe(false);
     expect(mocks.state.guestInvalidated).toBe(true);
+    expect(mocks.state.receiverCredentials).toEqual([]);
   });
 });

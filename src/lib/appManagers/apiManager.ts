@@ -595,7 +595,6 @@ export class ApiManager extends ApiManagerMethods {
 
     try {
       await sessionStorage.localStorageProxy('clear');
-      notifyGuestCredentialInvalidation();
       const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
       await Promise.all([
         commonStateStorage.clear(),
@@ -603,6 +602,7 @@ export class ApiManager extends ApiManagerMethods {
         ...clearAllStoresPromises,
         CacheStorageController.deleteAllStorages()
       ]);
+      notifyGuestCredentialInvalidation();
     } finally {
       await finishChatPageSnapshotShift(held);
     }
