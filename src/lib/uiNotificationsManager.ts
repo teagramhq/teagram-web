@@ -656,8 +656,8 @@ export class UiNotificationsManager {
       return;
     }
 
-    hotReloadGuard.switchAccount(accountNumber).then(() => {
-      getCurrentAccount() === accountNumber && open();
+    hotReloadGuard.switchAccount(accountNumber).then((switched) => {
+      switched && getCurrentAccount() === accountNumber && open();
     });
   }
 

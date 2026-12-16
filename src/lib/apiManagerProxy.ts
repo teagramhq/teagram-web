@@ -128,21 +128,24 @@ export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events
   let destination: ActiveAccountNumber | undefined = initialAccount;
   let shouldClear = false;
   let keepHash = false;
+  let hashWasCleared = false;
   let clearSameSlotHash = false;
   for(const event of events) {
     if(event.accountNumber === undefined) {
       destination = undefined;
       shouldClear = true;
       keepHash = false;
+      hashWasCleared = true;
       clearSameSlotHash = false;
     } else if(destination !== undefined && event.moves?.[destination]) {
       destination = event.moves[destination];
       // A duplicate slot may move again, but its chat hash remains invalid.
-      keepHash = !clearSameSlotHash;
+      keepHash = !hashWasCleared;
     } else if(destination === event.accountNumber) {
       destination = event.migrateTo;
       shouldClear = !event.migrateTo;
       keepHash = false;
+      hashWasCleared = true;
       clearSameSlotHash ||= event.migrateTo === initialAccount;
     }
   }

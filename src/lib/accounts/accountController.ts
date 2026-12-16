@@ -406,7 +406,7 @@ export class AccountController extends StaticUtilityClass {
       set(serverSaltKey, accountData[serverSaltKey]);
     }
 
-    accountData['auth_key_fingerprint'] && set('auth_key_fingerprint', accountData['auth_key_fingerprint']);
+    set('auth_key_fingerprint', accountData['auth_key_fingerprint']);
     set('user_auth', accountData['userId'] && {
       date: tsNow(true),
       id: accountData.userId,

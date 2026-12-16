@@ -6,7 +6,6 @@ import type {State} from '@config/state';
 import toggleStorages from '@helpers/toggleStorages';
 import webPushApiManager from '@lib/webPushApiManager';
 import pause from '@helpers/schedulers/pause';
-import noop from '@helpers/noop';
 import Modes from '@config/modes';
 import {isPrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
@@ -171,7 +170,7 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
 
   // * an account this tab has not shown yet can lack even itself, and the screens read it at once
   if(!proxy.mirrors.peers[rootScope.myId]) {
-    await managers.appUsersManager.getApiUsers([{_: 'inputUserSelf'}]).catch(noop);
+    await managers.appUsersManager.getApiUsers([{_: 'inputUserSelf'}]);
   }
 
   rootScope.premium = await managers.rootScope.getPremium();

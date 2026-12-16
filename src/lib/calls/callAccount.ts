@@ -127,7 +127,7 @@ export async function showCallAccount(accountNumber: ActiveAccountNumber): Promi
   }
 
   try {
-    await hotReloadGuard.switchAccount(accountNumber);
+    if(!await hotReloadGuard.switchAccount(accountNumber)) return false;
   } catch(error) {
     console.error('switch to call account failed', accountNumber, error);
     return false;

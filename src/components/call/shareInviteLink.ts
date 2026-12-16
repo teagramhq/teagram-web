@@ -3,7 +3,11 @@ import {toastNew} from '@components/toast';
 import type {GroupCall} from '@layer';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
 import {showCallAccount} from '@lib/calls/callAccount';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {
+  getAccountSession,
+  getCurrentAccount,
+  isAccountSessionCurrent
+} from '@lib/accounts/getCurrentAccount';
 
 /**
  * Export the call's own invite link and hand it to the sharing picker — the
@@ -18,10 +22,9 @@ import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
  * has nothing to do with the call and that a listener was never meant to hand
  * out.
  *
- * `isAlive` guards every await: it must return false once the surface that
- * started the share is gone (popup closed, call left, another call took over).
- * The link goes to the chats of the call's account, which the tab switches back
- * to first when it shows another one — closing that surface on its own.
+ * `isAlive` guards the surface that started the share. When switching to the
+ * call closes that surface, the call's account session must last through export
+ * and picker creation. The link goes to that account's chats.
  */
 export default async function shareGroupCallInviteLink(
   instance: GroupCallInstance,
@@ -31,15 +34,18 @@ export default async function shareGroupCallInviteLink(
   const isRtmp = !!(instance.groupCall as GroupCall.groupCall)?.pFlags?.rtmp_stream;
   const canSelfUnmute = options.canManage && !isRtmp;
 
-  let isStillWanted = isAlive;
-  if(!isStillWanted()) return;
+  if(!isAlive()) return;
 
-  // * the switch closes the surface that started the share: from then on the call is what has to last
+  let isStillWanted: () => boolean;
   if(instance.accountNumber !== getCurrentAccount()) {
     if(!await showCallAccount(instance.accountNumber)) return;
-    isStillWanted = () => !instance.isClosing;
-    if(!isStillWanted()) return;
+    const callSession = getAccountSession();
+    isStillWanted = () => !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
+  } else {
+    const callSession = getAccountSession();
+    isStillWanted = () => isAlive() && !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
   }
+  if(!isStillWanted()) return;
 
   let link: string;
   try {

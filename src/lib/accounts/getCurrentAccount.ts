@@ -22,6 +22,12 @@ export function getAccountSession(): AccountSession {
   return session ??= {accountNumber: getCurrentAccount(), ended: false};
 }
 
+export function isAccountSessionCurrent(currentSession: AccountSession, accountNumber: ActiveAccountNumber) {
+  return getAccountSession() === currentSession &&
+    getCurrentAccount() === accountNumber &&
+    !isSessionLeaving(currentSession);
+}
+
 /** The account session `managers` are of, when they are a session's own (bindManagersToSession), or else the tab's now. */
 export function getManagersSession(managers: object): AccountSession {
   return getSessionOf(managers) ?? getAccountSession();

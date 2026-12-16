@@ -77,7 +77,7 @@ it('does not switch into a cached production slot after Web A takes it without a
 
   localStorage.setItem('account2', JSON.stringify({userId: '9', isTest: true, dcId: 2}));
 
-  await expect(switchAccount(2)).resolves.toBeUndefined();
+  await expect(switchAccount(2)).resolves.toBe(false);
 
   expect(mocks.proxySwitch).not.toHaveBeenCalled();
   expect(mocks.logWarn).toHaveBeenCalledWith('account switch target was replaced by a foreign account', 2);

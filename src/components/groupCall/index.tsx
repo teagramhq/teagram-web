@@ -33,7 +33,6 @@ import {createEffect, createSignal, on, onCleanup, onMount, untrack, useContext}
 import FingerprintBadge from '@components/conferenceCall/fingerprintBadge';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import {toastNew} from '@components/toast';
-import {showCallAccount} from '@lib/calls/callAccount';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import {
   GROUP_CALL_MICROPHONE_BUTTON_STATE,
@@ -43,10 +42,8 @@ import {
   shouldCarryOutMicrophonePress,
   MicrophonePressBeforeListed
 } from '@components/groupCall/microphoneControl';
-import showPickUserPopup, {createCopyLinkFooter} from '@components/popups/pickUser';
-import {copyTextToClipboard} from '@helpers/clipboard';
 import shareGroupCallInviteLink from '@components/call/shareInviteLink';
-import createInviteViaLinkRow from '@components/groupCall/inviteViaLinkRow';
+import openConferenceInvitePicker from '@components/groupCall/openInvitePicker';
 import {
   inviteConferenceParticipants,
   showConferenceInviteResultToast
@@ -457,74 +454,10 @@ export default function showGroupCallPopup() {
       isPickingInvitees = true;
       return runControlAction(
         undefined,
-        async() => {
-          // The link is fetched with the participants rather than on the click:
-          // the clipboard only accepts a write in the same tick as the user
-          // gesture, and a round trip in between loses that activation.
-          if(!await showCallAccount(instance.accountNumber)) return;
-          if(!isConferenceInviteContextCurrent(instance)) return;
-
-          const [participants, link] = await Promise.all([
-            instance.participants,
-            managers.appGroupCallsManager.exportGroupCallInvite(instance.id).catch((err): string => {
-              console.error('export group call invite failed', err);
-              return undefined;
-            })
-          ]);
-          if(!isConferenceInviteContextCurrent(instance)) return;
-
-          await new Promise<void>((resolve) => {
-            // Confirming with nothing picked used to be a dead button. It is the
-            // moment you want the link itself, so that is what it offers.
-            const copyFooter = createCopyLinkFooter({
-              confirmLangKey: 'ConferenceCall.Invite.Button',
-              copy: () => {
-                if(!link) {
-                  toastNew({langPackKey: 'Error.AnError'});
-                  return;
-                }
-
-                copyTextToClipboard(link);
-                toastNew({langPackKey: 'LinkCopied'});
-              },
-              confirm: () => popup.finalize()
-            });
-
-            // tdesktop's conference invite box (calls_group_invite_controller.cpp:806):
-            // a multi-select list with an "Invite via Link" row above it, one
-            // request per person, and a single toast that reports every verdict.
-            const popup = showPickUserPopup({
-              titleLangKey: 'ConferenceCall.Invite.Title',
-              peerType: ['dialogs', 'contacts'],
-              placeholder: 'Search',
-              exceptSelf: true,
-              multiSelect: true,
-              ...copyFooter,
-              excludePeerIds: new Set([
-                ...participants.keys(),
-                ...instance.memberWithAccessPeerIds
-              ]),
-              filterPeerTypeBy: (peer) => peer._ === 'user' && !peer.pFlags.bot,
-              onSelect: (chosen) => {
-                const peerIds = chosen.map(({peerId}) => peerId);
-                if(!peerIds.length || !isConferenceInviteContextCurrent(instance)) return;
-
-                // Don't hold the picker open for the round trips — tdesktop
-                // closes its box on confirm and toasts once the batch answers.
-                void runConferenceInvites(instance, peerIds);
-              },
-              onClose: resolve
-            });
-
-            popup.selector.section.content.prepend(createInviteViaLinkRow({
-              middleware: popup.middleware,
-              onClick: () => {
-                popup.hide();
-                void onConferenceShareLinkClick();
-              }
-            }));
-          });
-        },
+        () => openConferenceInvitePicker(instance, {
+          isAlive: () => isConferenceInviteContextCurrent(instance),
+          onSelect: (peerIds) => void runConferenceInvites(instance, peerIds)
+        }),
         'Error.AnError'
       ).finally(() => {
         isPickingInvitees = false;

@@ -264,6 +264,22 @@ describe('signing out of slot 1 shifts the accounts this client keeps', () => {
     expect(localStorage.getItem('dc2_auth_key')).toBeNull();
   });
 
+  test('a legacy fingerprint is removed when signing out slot 1 with slot 2 empty and slot 3 signed in', async() => {
+    await AccountController.update(1, {
+      userId: 1,
+      dcId: 2,
+      dc2_auth_key: AUTH_KEY,
+      auth_key_fingerprint: AUTH_KEY.slice(0, 8)
+    });
+    await AccountController.update(3, {userId: 3, dcId: 2});
+
+    expect(storage.values.auth_key_fingerprint).toBe(AUTH_KEY.slice(0, 8));
+    await AccountController.shiftAccounts(1, await AccountController.getOwnSlotsFrom(1));
+
+    expect(storage.values.account2.userId).toBe('3');
+    expect(localStorage.getItem('auth_key_fingerprint')).toBeNull();
+  });
+
   test('a Web A account of the test servers keeps its slot between the accounts this client shifts', async() => {
     storage.values.account1 = {userId: '1', dcId: 2, dc2_auth_key: AUTH_KEY};
     storage.values.account2 = {userId: '5', isTest: true, dcId: 2, dc2_auth_key: TEST_AUTH_KEY};

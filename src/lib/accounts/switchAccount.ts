@@ -46,7 +46,7 @@ export type SwitchAccountOptions = {
   underCover?: boolean
 };
 
-let switching: Promise<void>;
+let switching: Promise<boolean>;
 // * the account the last switch asked for goes to: asked for again, it is that same switch
 let lastRequestedTo: ActiveAccountNumber;
 
@@ -64,7 +64,7 @@ MOUNT_CLASS_TO && (MOUNT_CLASS_TO.switchAccount = (accountNumber: ActiveAccountN
  * Switches asked for while one runs follow it in order; the account being switched to asked again is
  * the same switch.
  */
-export default function switchAccount(accountNumber: ActiveAccountNumber, options?: SwitchAccountOptions) {
+export default function switchAccount(accountNumber: ActiveAccountNumber, options?: SwitchAccountOptions): Promise<boolean> {
   if(switching && lastRequestedTo === accountNumber) {
     return switching;
   }
@@ -76,7 +76,7 @@ export default function switchAccount(accountNumber: ActiveAccountNumber, option
     setAccountSwitchingTo(accountNumber);
   }
 
-  const promise: Promise<void> = (switching ? switching.catch(noop) : Promise.resolve())
+  const promise: Promise<boolean> = (switching ? switching.catch(noop) : Promise.resolve(true))
   .then(() => {
     setAccountSwitchingTo(accountNumber);
     return _switchAccount(accountNumber, options);
@@ -92,36 +92,37 @@ export default function switchAccount(accountNumber: ActiveAccountNumber, option
   return switching = promise;
 }
 
-async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOptions = {}) {
+async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOptions = {}): Promise<boolean> {
   const from = getCurrentAccount();
   if(to === from) {
-    return;
+    return true;
   }
 
   const accountData = await AccountController.get(to, true);
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     log.warn('account switch target was replaced by a foreign account', to);
-    return;
+    return false;
   }
 
   if(!accountData.userId) {
     // * the sign-in screen is a page of its own: a call here is not ended for it
     if(hasCallInTab()) {
       changeAccount(to, true);
-      return;
+      return false;
     }
 
     appImManager.goOffline();
     await reloadIntoAccount(to);
-    return;
+    return false;
   }
 
   try {
-    await switchInPlace(from, to, options);
+    return await switchInPlace(from, to, options);
   } catch(err) {
     console.error('account switch failed, reloading into the account', err);
     await reloadIntoAccount(to);
+    return false;
   }
 }
 

@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   accountGet: vi.fn(),
   accountHolds: vi.fn(),
   accountIsSignedIn: vi.fn(),
+  accountIsForeign: vi.fn(),
   reload: vi.fn(),
+  changeAccount: vi.fn(),
   createAccountUrl: vi.fn(() => new URL('/?account=2', 'https://app.test')),
   setCurrentAccount: vi.fn(),
   bindManagers: vi.fn(),
@@ -24,11 +26,13 @@ vi.mock('@config/modes', async(importOriginal) => {
   return {...actual, default: {...actual.default, a11y: false}};
 });
 vi.mock('@lib/accounts/createAppURLForAccount', () => ({createAppURLForAccount: mocks.createAccountUrl}));
+vi.mock('@lib/accounts/changeAccount', () => ({changeAccount: mocks.changeAccount}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getCurrentAccount: vi.fn(() => 1), setAccountSwitchingTo: vi.fn(), setCurrentAccount: mocks.setCurrentAccount}));
 vi.mock('@lib/accounts/accountController', () => ({default: {
   get: mocks.accountGet,
   holds: mocks.accountHolds,
-  isSignedIn: mocks.accountIsSignedIn
+  isSignedIn: mocks.accountIsSignedIn,
+  isForeign: mocks.accountIsForeign
 }}));
 vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: mocks.bindManagers}));
 vi.mock('@stores/appState', () => ({replaceAppStateSilent: mocks.replaceAppState}));
@@ -62,7 +66,7 @@ vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.
 vi.mock('@components/slider', () => ({whenTabsDestroyed: Promise.resolve()}));
 vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
 vi.mock('@helpers/tooltipController', () => ({default: {closeAll: vi.fn()}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: vi.fn()}));
 vi.mock('@components/wrappers/getPeerTitle', () => ({default: vi.fn(() => Promise.resolve('Account'))}));
 vi.mock('@lib/langPack', () => ({i18n: vi.fn(() => 'Switched')}));
@@ -71,7 +75,7 @@ vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: () => Promise.resolve()}));
 
-import {switchInPlace} from '@lib/accounts/switchAccount';
+import switchAccount, {switchInPlace} from '@lib/accounts/switchAccount';
 import {switchAccount as switchWorkerAccount} from '@lib/apiManagerProxyAccountEvents';
 
 afterEach(() => vi.restoreAllMocks());
@@ -118,4 +122,59 @@ test('a worker identity mismatch returns reload before publishing the new accoun
   expect(dispatchUserAuth).not.toHaveBeenCalled();
   expect(updateTabState).not.toHaveBeenCalled();
   expect(resetAccountMirrors).not.toHaveBeenCalled();
+});
+
+test('a failed self lookup rejects before the switch success handlers run', async() => {
+  const error = new Error('self lookup failed');
+  const state = {};
+  const selfLookup = vi.fn().mockRejectedValue(error);
+  const managers = {
+    appStateManager: {getState: vi.fn().mockResolvedValue(state)},
+    appUsersManager: {getApiUsers: selfLookup},
+    rootScope: {getPremium: vi.fn().mockResolvedValue(false)}
+  };
+  mocks.accountGet.mockResolvedValue({userId: 1});
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.accountIsSignedIn.mockReturnValue(true);
+  mocks.bindManagers.mockReturnValue(managers);
+  mocks.dispatchEventSingle.mockClear();
+  mocks.notificationSwitch.mockClear();
+  mocks.openAfterAccountSwitch.mockClear();
+  mocks.openDialogsAfterAccountSwitch.mockClear();
+  mocks.resetNavigation.mockClear();
+
+  const proxy = {
+    invoke: vi.fn(async(method: string) => method === 'getAccountUserId' ? 1 : undefined),
+    invokeVoid: vi.fn(),
+    closeMTProtoWorker: vi.fn(),
+    dispatchUserAuth: vi.fn().mockResolvedValue(undefined),
+    updateTabState: vi.fn(),
+    resetAccountMirrors: vi.fn(),
+    mirrors: {state: {} as any, peers: {}}
+  };
+  mocks.switchAccount.mockImplementationOnce(() => switchWorkerAccount(proxy, 2));
+
+  await expect(switchInPlace(1, 2, {})).rejects.toBe(error);
+
+  expect(selfLookup).toHaveBeenCalledWith([{_: 'inputUserSelf'}]);
+  expect(mocks.dispatchEventSingle).not.toHaveBeenCalled();
+  expect(mocks.notificationSwitch).not.toHaveBeenCalled();
+  expect(mocks.openAfterAccountSwitch).not.toHaveBeenCalled();
+  expect(mocks.openDialogsAfterAccountSwitch).not.toHaveBeenCalled();
+  expect(mocks.resetNavigation).not.toHaveBeenCalled();
+});
+
+test('a failed in-place switch returns false after scheduling reload recovery', async() => {
+  const error = new Error('mirrorAll failed');
+  mocks.accountGet.mockResolvedValue({userId: 2});
+  mocks.accountIsForeign.mockReturnValue(false);
+  mocks.switchAccount.mockRejectedValueOnce(error);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  await expect(switchAccount(2)).resolves.toBe(false);
+
+  expect(mocks.switchAccount).toHaveBeenCalledWith(2);
+  expect(mocks.changeAccount).toHaveBeenCalledWith(2);
+  expect(mocks.dispatchEventSingle).not.toHaveBeenCalled();
+  expect(mocks.notificationSwitch).not.toHaveBeenCalled();
 });
