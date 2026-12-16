@@ -124,7 +124,7 @@ describe('passcode guest credential persistence', () => {
     const secret = 'guest-password-secret';
     const tab = createPasscodeStorage();
 
-    await tab.encrypted.loadDecrypted({
+    await tab.encrypted.mergeDecrypted({
       guestCredentials: [{username: 'guest_saved', password: secret}]
     });
 

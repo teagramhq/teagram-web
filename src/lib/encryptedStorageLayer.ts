@@ -81,6 +81,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private cancelLoadingData: (data: StoredData) => void;
   private clearingPromise: Promise<void>;
   private loadGeneration = 0;
+  // * Separates saves queued before a remote clear from new saves issued after it
+  private remoteClearGeneration = 0;
   private saveQueue: Promise<void> = Promise.resolve();
   /**
    * Saves waiting for the write that persists them. Each one settles with that write's outcome
@@ -160,6 +162,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     }
   }
 
+  private assertCurrentRemoteClearGeneration(generation: number, action: string) {
+    if(generation !== this.remoteClearGeneration) {
+      throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab ${action}`);
+    }
+  }
+
   private getCachedData() {
     const data = this.record.kind === 'present' ? {...this.record.data} : {};
     const changedEntries = new Set([...this.dirtyEntries, ...this.failedEntries.keys()]);
@@ -170,12 +178,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return data;
   }
 
-  private getCachedRecord(snapshot: RecordSnapshot, key?: CryptoKey, data?: StoredData): DecryptedRecord | undefined {
+  private getCachedRecord(snapshot: RecordSnapshot, key?: CryptoKey): DecryptedRecord | undefined {
     if(this.record.kind !== 'present' || !sameRecordSnapshot(snapshot, this.record) ||
       (key && this.record.key !== key)) return;
 
     return {
-      data: {...(data ?? this.record.data)},
+      data: {...this.record.data},
       key: this.record.key,
       ciphertext: this.record.ciphertext
     };
@@ -217,52 +225,20 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.loadEncrypted();
   }
 
-  public async loadDecrypted(data: StoredData) {
-    const generation = this.loadGeneration;
-    await this.waitToLoad();
-    this.assertCurrentGeneration(generation, 'before the replacement');
-
-    await this.queueOperation(async() => {
-      this.assertCurrentGeneration(generation, 'before the replacement');
-
-      this.log('loading decrypted');
-      const previousData = this.getCachedData();
-      const previousWasPresent = this.record.kind === 'present';
-      const previousDirtyData = this.dirtyData;
-      const previousDirtyEntries = this.dirtyEntries;
-      const previousFailedEntries = this.failedEntries;
-      this.dirtyData = {...data};
-      this.dirtyEntries = new Set([...Object.keys(previousData), ...Object.keys(data)]);
-      this.failedEntries = new Map();
-      await this.replaceIDB(previousData, generation).catch((error) => {
-        // * a replacement that observed a remote clear must not restore its stale cache
-        const clearedWhileReplacing = generation !== this.loadGeneration ||
-          (previousWasPresent && this.record.kind === 'cleared');
-        if(clearedWhileReplacing) {
-          this.dirtyData = {};
-          this.dirtyEntries.clear();
-          this.failedEntries.clear();
-        } else {
-          this.dirtyData = previousDirtyData;
-          this.dirtyEntries = previousDirtyEntries;
-          this.failedEntries = previousFailedEntries;
-        }
-        throw error;
-      });
-    });
-  }
-
   /**
    * Folds data that was left in the unencrypted store into this one. \
    * The already encrypted values win, they are the newer ones
    */
   public async mergeDecrypted(data: StoredData) {
     const generation = this.loadGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.ensureLoaded();
     this.assertCurrentGeneration(generation, 'during passcode migration');
+    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
 
     return this.queueOperation(async() => {
       this.assertCurrentGeneration(generation, 'during passcode migration');
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
 
       this.log('merging decrypted');
       const result = await this.saveToIDB(undefined, data);
@@ -276,12 +252,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public async rollbackMergeDecrypted(receipt: EncryptedStorageMergeReceipt | undefined, copiedEntries: {name: string, value: string | undefined}[] = []) {
+    const remoteClearGeneration = this.remoteClearGeneration;
     const receiptData = receipt ? this.mergeReceipts.get(receipt) : undefined;
     if(receipt && !receiptData) throw new Error(`Invalid encrypted storage merge receipt for ${this.encryptedStoreName}`);
     const entriesToRestore = [...(receiptData?.entries ?? []), ...copiedEntries];
     if(!entriesToRestore.length && !receiptData?.clearIfEmpty) return;
 
     await this.queueOperation(async() => {
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during migration rollback');
       const activeKey = await EncryptionKeyStore.get();
       await this.withStoreLock(async() => {
         const snapshot = await this.readRecordSnapshot();
@@ -549,74 +527,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   };
 
   /**
-   * Replaces the record with this instance's data, for the paths that restore it (`loadDecrypted`). The record is read
-   * under the store lock, together with the encryption, and what another tab wrote since this one last saw it is kept
-   */
-  private async replaceIDB(previous: StoredData, generation: number) {
-    const replacement = this.getCachedData();
-    const activeKey = await EncryptionKeyStore.get();
-    this.assertCurrentGeneration(generation, 'before the replacement');
-
-    await this.withStoreLock(async() => {
-      this.assertCurrentGeneration(generation, 'before the replacement');
-
-      const snapshot = await this.readRecordSnapshot();
-      // * a record that cannot be decrypted with this tab's keys is not replaced: another tab may have stored it under
-      // * a key this tab no longer holds, and writing over it would lose that tab's data
-      let storedRecord: DecryptedRecord | null = null;
-      if(snapshot.ciphertext) {
-        storedRecord = this.getCachedRecord(snapshot, activeKey, previous) ??
-          await this.decryptRecord(snapshot.ciphertext, false, activeKey);
-      }
-      // * a record this tab saw and that is gone now was cleared by another tab: the replacement must not bring it back
-      const recordWasCleared = this.record.kind === 'present';
-      if(!snapshot.ciphertext && recordWasCleared) {
-        this.refreshRecordState(null, snapshot.revision);
-        this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab`);
-        throw new Error(`Encrypted store ${this.encryptedStoreName} was cleared by another tab`);
-      }
-
-      const stored = storedRecord?.data ?? null;
-      const next = this.applyReplacement(stored, previous, replacement);
-      const encryptedData = await EncryptedStorageLayer.encrypt(next, activeKey);
-      this.assertCurrentGeneration(generation, 'before the replacement');
-
-      await this.writeRecord(encryptedData, activeKey, snapshot.revision, next);
-    });
-
-    this.dirtyEntries.clear();
-    this.failedEntries.clear();
-    this.dirtyData = {};
-  }
-
-  /**
-   * The entries of the stored record that the replacement leaves out, and that this tab did not hold as they are
-   * stored now: they were written by another tab. An entry this tab held as it was, which the replacement leaves
-   * out, is meant to go
-   */
-  private applyReplacement(stored: StoredData | null, previous: StoredData, replacement: StoredData) {
-    const next = {...stored};
-    const names = new Set([...Object.keys(previous), ...Object.keys(replacement)]);
-    names.forEach((name) => {
-      const wasPresent = Object.prototype.hasOwnProperty.call(previous, name);
-      const isPresent = Object.prototype.hasOwnProperty.call(replacement, name);
-      const unchanged = wasPresent === isPresent &&
-        (!wasPresent || JSON.stringify(previous[name]) === JSON.stringify(replacement[name]));
-      if(unchanged) return;
-
-      const isStored = Object.prototype.hasOwnProperty.call(next, name);
-      const stillPrevious = isStored === wasPresent &&
-        (!wasPresent || JSON.stringify(next[name]) === JSON.stringify(previous[name]));
-      if(!stillPrevious) return;
-
-      if(isPresent) next[name] = replacement[name];
-      else delete next[name];
-    });
-
-    return next;
-  }
-
-  /**
    * Puts this instance's own changes over `base`: a set wins, a delete removes the entry
    */
   private applyDirtyEntries(base: StoredData) {
@@ -681,7 +591,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         key: record.key,
         ciphertext: record.ciphertext
       };
-    } else if(this.record.kind === 'present' || this.record.kind === 'cleared') {
+    } else if(this.record.kind === 'present') {
+      this.remoteClearGeneration++;
+      this.record = {kind: 'cleared', revision};
+      this.dirtyData = {};
+      this.dirtyEntries.clear();
+      this.failedEntries.clear();
+    } else if(this.record.kind === 'cleared') {
       this.record = {kind: 'cleared', revision};
     } else {
       this.record = {kind: 'empty', revision};
@@ -808,8 +724,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   public async reEncrypt(encryptionKey?: CryptoKey) {
     (this.saveToIDBThrottled as any).clear();
     const generation = this.loadGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.queueOperation(async() => {
       if(generation !== this.loadGeneration) return;
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before re-encryption');
       const requestedKey = encryptionKey ?? await EncryptionKeyStore.get();
       if(generation !== this.loadGeneration) return;
       // * saves often persist before callers re-encrypt; do not repeat an idle write under the same key
@@ -823,8 +741,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   public async flush() {
     (this.saveToIDBThrottled as any).clear();
     const generation = this.loadGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.queueOperation(async() => {
       if(generation !== this.loadGeneration) return;
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the flush');
       if(this.record.kind === 'cleared' && !this.dirtyEntries.size && !this.pendingSaves.length && !this.failedEntries.size) return;
       if(!this.dirtyEntries.size && !this.pendingSaves.length && !this.failedEntries.size) return;
 
@@ -837,14 +757,22 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public async save(entryName: string | string[], value: any | any[]): Promise<void> {
     const generation = this.loadGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the save');
+    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
 
     const names = toArray(entryName);
     const values = toArray(value);
 
     await this.queueOperation(async() => {
       this.assertCurrentGeneration(generation, 'before the save');
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+
+      if(this.record.kind === 'cleared') {
+        // * This save is newer than the dropped batch, so it may start a fresh record
+        this.record = {kind: 'empty', revision: this.record.revision};
+      }
 
       names.forEach((name, idx) => {
         this.dirtyData[name] = values[idx];
@@ -853,6 +781,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     });
     this.assertCurrentGeneration(generation, 'before the save');
+    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
 
     const persisted = new Promise<void>((resolve, reject) => {
       this.pendingSaves.push({resolve, reject});
@@ -889,12 +818,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   public async delete(entryName: string | string[]): Promise<void> {
     const generation = this.loadGeneration;
+    const remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the delete');
+    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
 
     const names = toArray(entryName);
     await this.queueOperation(async() => {
       this.assertCurrentGeneration(generation, 'before the delete');
+      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
 
       names.forEach(name => {
         delete this.dirtyData[name];
@@ -903,6 +835,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     });
     this.assertCurrentGeneration(generation, 'before the delete');
+    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
 
     const persisted = new Promise<void>((resolve, reject) => {
       this.pendingSaves.push({resolve, reject});

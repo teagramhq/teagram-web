@@ -43,6 +43,11 @@ function makeDatabase() {
   } as any;
 }
 
+async function seedEncryptedStorage(storage: EncryptedStorageLayer<any>, data: Record<string, unknown>) {
+  await storage.clear();
+  await storage.mergeDecrypted(data);
+}
+
 beforeAll(() => {
   (globalThis as any).indexedDB = indexedDB;
   (globalThis as any).IDBKeyRange = IDBKeyRange;
@@ -308,8 +313,7 @@ test('passcode disable aborts and preserves an encrypted deletion made during th
   DeferredIsUsingPasscode.resolveDeferred(true);
   const db = makeDatabase();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
-  await encryptedStorage.clear();
-  await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
   const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
   await storage.get('secret', false);
 
@@ -333,9 +337,7 @@ test('passcode disable aborts and preserves an encrypted deletion made during th
 test('passcode disable restores existing plaintext if clearing the encrypted session store fails', async() => {
   const db = getCommonDatabaseState();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-  // * a record an earlier test left under another key is not replaced by a load, so the test starts from none
-  await encryptedStorage.clear();
-  await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
 
   const plainKey = `${(await import('@config/modes')).default.test ? 't_' : ''}secret`;
   localStorage.setItem(plainKey, JSON.stringify('existing plaintext'));
@@ -351,8 +353,7 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
 test('passcode removal does not restore an encrypted entry deleted during plaintext copy', async() => {
   const db = getCommonDatabaseState();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-  await encryptedStorage.clear();
-  await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
 
   const storage = new LocalStorageController<Record<string, unknown>>(['secret']);
   (storage as any).warnAboutEncrypting = () => false;
@@ -377,8 +378,7 @@ test('passcode removal does not restore an encrypted entry deleted during plaint
 test('passcode enable does not restore a snapshot after a concurrent clear rejects the merge', async() => {
   const db = getCommonDatabaseState();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-  await encryptedStorage.clear();
-  await encryptedStorage.loadDecrypted({secret: 'encrypted value'});
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
 
   const storage = new LocalStorageController<Record<string, unknown>>(['secret']);
   (storage as any).warnAboutEncrypting = () => false;
@@ -398,8 +398,7 @@ for(const deleteTiming of ['before', 'after'] as const) {
   test(`passcode enable rollback preserves an encrypted deletion made ${deleteTiming} the merge`, async() => {
     const db = getCommonDatabaseState();
     const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-    await encryptedStorage.clear();
-    await encryptedStorage.loadDecrypted({account2: {authKey: 'deleted'}, account3: {authKey: 'kept'}});
+    await seedEncryptedStorage(encryptedStorage, {account2: {authKey: 'deleted'}, account3: {authKey: 'kept'}});
 
     const storage = new LocalStorageController<Record<string, unknown>>(['secret']);
     (storage as any).warnAboutEncrypting = () => false;

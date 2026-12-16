@@ -317,26 +317,6 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data_revision')).toBe(revision);
   });
 
-  test('a failed replacement does not make an older cache current at another tab revision', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabA.delete('account2');
-    shared.failNextRecordWrite = true;
-    await expect(tabB.loadDecrypted({
-      account1: {dc2_server_salt: 'migration-value'},
-      account2: {dc4_auth_key: 'a2-old'},
-      account3: {dc4_auth_key: 'b3-old'}
-    })).rejects.toThrow('injected IndexedDB record write failure');
-
-    await tabB.save('account3', {dc4_auth_key: 'b3-retry'});
-    expect(readRecord(KEY_OLD)).toEqual({
-      account1: {dc2_server_salt: 'a1-old'},
-      account3: {dc4_auth_key: 'b3-retry'}
-    });
-  });
-
   test('a failed data delete does not bump the revision or erase remaining entries', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -510,18 +490,6 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
 
-  test('a replacement detects a ciphertext changed under a new key without a revision bump', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tab = await openTab(KEY_OLD);
-    const revision = shared.idb.get('data_revision');
-    replaceRecordWithoutRevision(seeded(), KEY_NEW);
-
-    await expect(tab.loadDecrypted({account1: {dc2_server_salt: 'replacement'}})).rejects.toThrow();
-
-    expect(shared.idb.get('data_revision')).toBe(revision);
-    expect(readRecord(KEY_NEW)).toEqual(seeded());
-  });
-
   test('re-encrypting after a key change retries with a fresh ciphertext after the active key fails', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
@@ -679,18 +647,6 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('multiple stale saves cannot recreate a record after another tab cleared it', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabA.clear();
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
-    await expect(tabB.save('account1', {dc2_server_salt: 'a1-stale'})).rejects.toThrow();
-
-    expect(shared.idb.get('data')).toBeUndefined();
-  });
-
   test('an empty tab can save after another tab stores and then clears a record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
@@ -821,72 +777,47 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'a1-new'}});
   });
 
-  test('an explicit restore lets a tab save again after a cross-tab clear', async() => {
+  test('a tab drops queued pre-clear saves but accepts a save issued after the drop', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
+
+    let signalKeyRead!: () => void;
+    const keyRead = new Promise<void>((resolve) => signalKeyRead = resolve);
+    let releaseKeyRead!: () => void;
+    const keyGate = new Promise<void>((resolve) => releaseKeyRead = resolve);
+    let held = false;
+    vi.spyOn(tabB.keyStore, 'get').mockImplementation(async() => {
+      if(!held) {
+        held = true;
+        signalKeyRead();
+        await keyGate;
+      }
+      return KEY_OLD;
+    });
+
+    const staleSave = tabB.save('account3', {dc4_auth_key: 'b3-stale'});
+    await keyRead;
+    const queuedSave = tabB.save('account1', {dc2_server_salt: 'a1-queued-before-drop'});
 
     await tabA.clear();
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
-
-    await tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}});
-    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
-
-    expect(readRecord(KEY_OLD)).toEqual({
-      account1: {dc2_server_salt: 'a1-restored'},
-      account3: {dc4_auth_key: 'b3-new'}
-    });
-  });
-
-  test('a replacement keeps another tab entry and removes an unchanged omitted entry', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabB.save('account3', {dc4_auth_key: 'b3'});
-    await tabB.flush();
-    await tabA.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}});
-
-    expect(readRecord(KEY_OLD)).toEqual({
-      account1: {dc2_server_salt: 'a1-restored'},
-      account3: {dc4_auth_key: 'b3'}
-    });
-  });
-
-  test('a replacement rollback restores only entries it changed and keeps another tab deletion', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-    const snapshot = Object.fromEntries(await tabA.getAllEntries());
-
-    await tabA.save('account1', {dc2_server_salt: 'migration-value'});
-    await tabB.delete('account2');
-    await tabA.loadDecrypted(snapshot);
-
-    expect(readRecord(KEY_OLD)).toEqual({
-      account1: {dc2_server_salt: 'a1-old'},
-      account3: {dc4_auth_key: 'b3-old'}
-    });
-  });
-
-  test('a replacement from a tab that saw the record before another tab cleared it is rejected and does not bring it back', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabA.clear();
-    await expect(tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-resurrected'}})).rejects.toThrow();
+    releaseKeyRead();
+    await expect(staleSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    await expect(queuedSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
 
     expect(shared.idb.get('data')).toBeUndefined();
+    await tabB.save('account1', {dc2_server_salt: 'a1-new'});
+
+    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'a1-new'}});
   });
 
-  test('an empty tab can replace after another tab stores and then clears a record', async() => {
+  test('an empty tab can save after another tab stores and then clears a record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     await tabA.clear();
-    await tabB.loadDecrypted({account3: {dc4_auth_key: 'b3'}});
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3'}});
   });
@@ -901,19 +832,6 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(saving).rejects.toThrow();
     await clearing;
     expect(shared.idb.get('data')).toBeUndefined();
-  });
-
-  test('a replacement from a tab still holding the old key after a passcode change is rejected, and the record stays readable with the new key', async() => {
-    seedRecord(seeded(), KEY_OLD);
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabA.reEncrypt(KEY_NEW);
-    await expect(tabB.loadDecrypted({account1: {dc2_server_salt: 'a1-stale'}})).rejects.toThrow();
-
-    expect(readRecord(KEY_NEW)).toEqual(seeded());
-    // * the tab keeps the record it last saw, not the replacement that was never stored
-    await expect(tabB.loadEncrypted()).resolves.toEqual(seeded());
   });
 
   test('a save made while its caller holds an account slot lock finishes while another tab saves', async() => {
@@ -992,12 +910,25 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: {dc4_auth_key: 'b3'}});
   });
 
-  test('a replacement written while its record is being encrypted keeps a write another tab makes meanwhile', async() => {
+  test('a merge keeps a write another tab makes while it is being encrypted', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
-    // * holds tab A inside the encryption of its replacement, the window in which another tab can write
+    const storeLockName = `${getServerStoragePrefix()}encrypted-store:${db.name}:${ENCRYPTED_STORE}`;
+    const locks = navigator.locks as any;
+    const originalRequest = locks.request;
+    let storeLockRequests = 0;
+    let signalWaitingSave!: () => void;
+    const waitingSave = new Promise<void>((resolve) => signalWaitingSave = resolve);
+    Object.defineProperty(navigator, 'locks', {value: {
+      request: (name: string, callback: () => Promise<unknown>) => {
+        if(name === storeLockName && ++storeLockRequests === 2) signalWaitingSave();
+        return originalRequest(name, callback);
+      }
+    }, configurable: true});
+
+    // * holds tab A inside the merge encryption, while the other tab reaches the same store lock
     const originalEncrypt = tabA.constructor.encrypt.bind(tabA.constructor);
     let encryptionReached: () => void;
     const reached = new Promise<void>((resolve) => encryptionReached = resolve);
@@ -1013,17 +944,16 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       return originalEncrypt(data, key);
     });
 
-    const replacing = tabA.loadDecrypted({account1: {dc2_server_salt: 'a1-restored'}, account2: {dc4_auth_key: 'a2-old'}});
+    const merging = tabA.mergeDecrypted({migrationEntry: {value: 'merged'}});
     await reached;
     const saving = tabB.save('account3', {dc4_auth_key: 'b3'}).then(() => tabB.flush());
-    // * tab B's write lands while tab A still holds the store lock, if it is not held for the encryption too
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitingSave;
     releaseEncryption();
-    await Promise.all([replacing, saving]);
+    await Promise.all([merging, saving]);
 
     expect(readRecord(KEY_OLD)).toEqual({
-      account1: {dc2_server_salt: 'a1-restored'},
-      account2: {dc4_auth_key: 'a2-old'},
+      ...seeded(),
+      migrationEntry: {value: 'merged'},
       account3: {dc4_auth_key: 'b3'}
     });
   });
