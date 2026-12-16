@@ -19,7 +19,7 @@ import {hasCallInTab} from '@lib/calls/callAccount';
 import PopupElement from '@components/popups/indexTsx';
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
 import {closeInAppBrowser} from '@components/browser';
-import {hideToast} from '@components/toast';
+import {hideToast, toastNew} from '@components/toast';
 import confirmationPopup from '@components/confirmationPopup';
 import {closeAllMediaEditors} from '@components/mediaEditor/openEditors';
 import {whenTabsDestroyed} from '@components/slider';
@@ -118,6 +118,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     log.warn('account switch target was replaced by a foreign account', to);
+    toastNew({langPackKey: 'MultiAccount.AccountNoLongerAvailable'});
     return false;
   }
 

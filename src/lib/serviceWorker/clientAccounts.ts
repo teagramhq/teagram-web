@@ -1,5 +1,6 @@
 import {getCurrentAccountFromURL} from '@lib/accounts/getCurrentAccountFromURL';
 import {ActiveAccountNumber} from '@lib/accounts/types';
+import {logger, LogTypes} from '@lib/logger';
 
 /**
  * The account a tab shows. A tab switches accounts in place and says so (`tabAccount`), while a
@@ -8,6 +9,7 @@ import {ActiveAccountNumber} from '@lib/accounts/types';
  * answer a moment before falling back to the url.
  */
 const ANSWER_TIMEOUT = 300;
+const log = logger('SW-client-accounts', LogTypes.Warn, true);
 
 const accounts: Map<string, ActiveAccountNumber> = new Map();
 const waiting: Map<string, Array<() => void>> = new Map();
@@ -34,7 +36,9 @@ export default async function getClientAccount(client: Client): Promise<ActiveAc
 
     // * a tab that does not answer (another build) is not waited for again
     if(!accounts.has(client.id)) {
-      accounts.set(client.id, getCurrentAccountFromURL(client.url));
+      const accountNumber = getCurrentAccountFromURL(client.url);
+      log.warn('client did not report its active account before timeout; using URL fallback', client.id, accountNumber);
+      accounts.set(client.id, accountNumber);
     }
   }
 

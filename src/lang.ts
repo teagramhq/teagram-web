@@ -1419,6 +1419,7 @@ const lang = {
   'MultiAccount.ShowNotificationsFromCaption': 'Turn this off if you want to receive notifications only from the account you are currently using.',
   'MultiAccount.AllAccounts': 'All Accounts',
   'MultiAccount.Switched': 'Switched to %s',
+  'MultiAccount.AccountNoLongerAvailable': 'This account is no longer available',
   'MultiAccount.SwitchFailedTitle': 'Unable to switch accounts',
   'MultiAccount.SwitchFailed': 'Your current account is unchanged. Try again.',
   'MultiAccount.TryAgain': 'Try again',

@@ -1,4 +1,9 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+const logWarn = vi.hoisted(() => vi.fn());
+
+vi.mock('@lib/logger', () => ({LogTypes: {Warn: 1}, logger: () => ({warn: logWarn})}));
+
 import getClientAccount, {setClientAccount} from '@lib/serviceWorker/clientAccounts';
 
 const ANSWER_TIMEOUT = 300;
@@ -14,6 +19,7 @@ function fakeClient(account: number): Client {
 describe('getClientAccount', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    logWarn.mockClear();
   });
 
   afterEach(() => {
@@ -50,6 +56,7 @@ describe('getClientAccount', () => {
 
     await vi.advanceTimersByTimeAsync(1);
     await expect(answer).resolves.toBe(2);
+    expect(logWarn).toHaveBeenCalledWith('client did not report its active account before timeout; using URL fallback', client.id, 2);
   });
 
   it('does not wait for a silent tab again once it has fallen back to its url', async() => {

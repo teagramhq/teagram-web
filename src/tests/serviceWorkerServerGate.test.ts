@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const activeServer = vi.hoisted(() => ({id: 'server-a'}));
 const windowClients = vi.hoisted(() => ({value: [] as any[]}));
+const handshake = vi.hoisted(() => ({onMessage: undefined as ((event: {data: unknown}) => void) | undefined}));
 
 vi.mock('@config/serverContext', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@config/serverContext')>();
@@ -76,6 +77,7 @@ describe('service worker server gate', () => {
     vi.resetModules();
     activeServer.id = 'server-a';
     windowClients.value = [];
+    handshake.onMessage = undefined;
     workerContext = {
       listeners: new Map(),
       addEventListener(type, callback, options) {
@@ -92,7 +94,13 @@ describe('service worker server gate', () => {
 
     vi.stubGlobal('self', workerContext);
     vi.stubGlobal('MessageChannel', class {
-      port1 = {};
+      port1 = {
+        addEventListener: (_type: string, callback: (event: {data: unknown}) => void) => {
+          handshake.onMessage = callback;
+        },
+        start: vi.fn(),
+        close: vi.fn()
+      };
       port2 = {};
     });
 
@@ -102,8 +110,48 @@ describe('service worker server gate', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('warns when a client never answers the startup handshake', async() => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-timeout', postMessage: vi.fn()} as any;
+    const result = serviceWorker.getClientServerId(client);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(result).resolves.toEqual({serverId: undefined, failureReason: 'timed out after 5 seconds'});
+    expect(warn).toHaveBeenCalledWith('client server handshake failed', client.id, 'timed out after 5 seconds', undefined);
+  });
+
+  it('warns when postMessage throws during the startup handshake', async() => {
+    const error = new Error('window became unavailable');
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-unavailable', postMessage: vi.fn(() => { throw error; })} as any;
+
+    await expect(serviceWorker.getClientServerId(client)).resolves.toEqual({
+      serverId: undefined,
+      failureReason: 'postMessage failed'
+    });
+    expect(warn).toHaveBeenCalledWith('client server handshake failed', client.id, 'postMessage failed', error);
+  });
+
+  it('warns when the startup handshake reports a different server', async() => {
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-foreign', postMessage: vi.fn()} as any;
+    const result = serviceWorker.getClientServerId(client);
+
+    handshake.onMessage?.({data: {accepted: true, serverId: 'server-b'}});
+
+    await expect(result).resolves.toEqual({
+      serverId: 'server-b',
+      failureReason: 'server mismatch: expected server-a, received server-b'
+    });
+    expect(warn).toHaveBeenCalledWith(
+      'client server handshake failed', client.id, 'server mismatch: expected server-a, received server-b', undefined
+    );
   });
 
   it('does not connect a window whose hello identifies another server', async() => {

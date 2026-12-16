@@ -252,26 +252,41 @@ listenMessagePort(serviceMessagePort, undefined, (source) => {
 });
 // #endif
 
-const getClientServerId = (client: WindowClient) => new Promise<string>((resolve) => {
+type ClientServerHandshakeResult = {serverId?: string, failureReason?: string};
+
+export const getClientServerId = (client: WindowClient) => new Promise<ClientServerHandshakeResult>((resolve) => {
   const channel = new MessageChannel();
+  const expectedServerId = getActiveServerId();
   let settled = false;
-  const finish = (serverId?: string) => {
+  const finish = (serverId?: string, failureReason?: string, error?: unknown) => {
     if(settled) return;
     settled = true;
     clearTimeout(timer);
     channel.port1.close();
-    resolve(serverId);
+    if(failureReason) log.warn('client server handshake failed', client.id, failureReason, error);
+    resolve({serverId, failureReason});
   };
-  const timer = setTimeout(() => finish(), 5000);
+  const timer = setTimeout(() => finish(undefined, 'timed out after 5 seconds'), 5000);
   channel.port1.addEventListener('message', (event) => {
     const response = event.data;
-    finish(response?.accepted === true && typeof response.serverId === 'string' ? response.serverId : undefined);
+    const responseServerId = typeof response?.serverId === 'string' ? response.serverId : undefined;
+    if(response?.accepted !== true || responseServerId === undefined) {
+      finish(undefined, `rejected response: expected ${expectedServerId}, received ${responseServerId ?? 'no server id'}`);
+      return;
+    }
+
+    if(responseServerId !== expectedServerId) {
+      finish(responseServerId, `server mismatch: expected ${expectedServerId}, received ${responseServerId}`);
+      return;
+    }
+
+    finish(responseServerId);
   }, {once: true});
   channel.port1.start();
   try {
-    client.postMessage({type: 'teagram:server-handshake-request', serverId: getActiveServerId()}, [channel.port2]);
-  } catch{
-    finish();
+    client.postMessage({type: 'teagram:server-handshake-request', serverId: expectedServerId}, [channel.port2]);
+  } catch(error) {
+    finish(undefined, 'postMessage failed', error);
   }
 });
 
@@ -327,8 +342,14 @@ async function startupCheck() {
 
     log('checking window', windowClient.id);
     try {
-      const serverId = await getClientServerId(windowClient);
-      if(serverId !== getActiveServerId()) return;
+      const {serverId, failureReason} = await getClientServerId(windowClient);
+      const activeServerId = getActiveServerId();
+      if(serverId !== activeServerId) {
+        if(!failureReason) {
+          log.warn('client server changed during startup check', windowClient.id, serverId, activeServerId);
+        }
+        return;
+      }
 
       connectedServerIds.set(windowClient.id, serverId);
       connectServerClient(windowClient, 'startup check');

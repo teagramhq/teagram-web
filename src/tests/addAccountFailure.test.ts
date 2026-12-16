@@ -27,7 +27,7 @@ vi.mock('@config/modes', () => ({default: {a11y: false}, onKeptFlagsApplied: () 
 vi.mock('@config/state', () => ({STATE_INIT: {authState: {_: 'authStateSignIn'}}}));
 vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
 
-import addAccount from '@lib/accounts/addAccount';
+import addAccount, {closeAddAccount} from '@lib/accounts/addAccount';
 
 function managersWithState(getState: () => Promise<unknown>) {
   return {appStateManager: {getState, pushToState: vi.fn(async() => {})}};
@@ -50,5 +50,22 @@ describe('adding an account when its sign-in screens fail to open', () => {
 
     expect(mocks.confirmationPopup).not.toHaveBeenCalled();
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
+  });
+
+  it('hands a sign-in mount failure to the caller even after its screen was closed', async() => {
+    let rejectState!: (error: Error) => void;
+    const error = new Error('sign-in chunk failed');
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(() => new Promise((_resolve, reject) => {
+      rejectState = reject;
+    })));
+
+    const adding = addAccount(2);
+    closeAddAccount();
+    rejectState(error);
+
+    await expect(adding).rejects.toBe(error);
+    expect(mocks.mountAuthFlow).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 });

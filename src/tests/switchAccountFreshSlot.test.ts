@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({proxySwitch: vi.fn(async() => {}), logWarn: vi.fn()}));
+const mocks = vi.hoisted(() => ({proxySwitch: vi.fn(async() => {}), logWarn: vi.fn(), toastNew: vi.fn()}));
 
 vi.mock('@config/debug', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/debug')>(),
@@ -46,7 +46,7 @@ vi.mock('@lib/calls/callAccount', () => ({hasCallInTab: () => false}));
 vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
 vi.mock('@components/mediaViewer/rtmp', () => ({AppMediaViewerRtmp: class {}}));
 vi.mock('@components/browser', () => ({closeInAppBrowser: vi.fn()}));
-vi.mock('@components/toast', () => ({hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({hideToast: vi.fn(), toastNew: mocks.toastNew}));
 vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.fn()}));
 vi.mock('@components/slider', () => ({whenTabsDestroyed: async() => {}}));
 vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
@@ -69,6 +69,7 @@ beforeEach(() => {
   localStorage.clear();
   window.dispatchEvent(new StorageEvent('storage', {key: null}));
   mocks.proxySwitch.mockClear();
+  mocks.toastNew.mockClear();
 });
 
 afterEach(() => vi.restoreAllMocks());
@@ -84,4 +85,5 @@ it('does not switch into a cached production slot after Web A takes it without a
 
   expect(mocks.proxySwitch).not.toHaveBeenCalled();
   expect(mocks.logWarn).toHaveBeenCalledWith('account switch target was replaced by a foreign account', 2);
+  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'MultiAccount.AccountNoLongerAvailable'});
 });
