@@ -26,6 +26,7 @@ const isStartupSupportModule = (id: string) => {
     'src/config/modes.ts',
     'src/config/debug.ts',
     'src/helpers/array/toArray.ts',
+    'src/helpers/bytes/compareUint8Arrays.ts',
     'src/helpers/bytes/convertToUint8Array.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',
