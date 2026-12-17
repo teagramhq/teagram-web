@@ -466,6 +466,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private writeToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
     const generation = this.loadGeneration;
+    const writeBaseClearEpoch = this.getRecordClearEpoch();
+    const hadLoadedDataAtWrite = this.hasLoadedData;
     const hadFreshWrites = this.dirtyEntries.size > 0;
     let failedBaseClearEpoch = this.getRecordClearEpoch();
     await this.waitToLoad();
@@ -504,6 +506,29 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           storedRecord = cachedRecord?.key === activeKey ? cachedRecord :
             await this.decryptRecord(snapshot.ciphertext, rekey, activeKey);
         }
+
+        const hasPendingWrite = hadFreshWrites || Object.keys(leftovers ?? {}).length > 0 || rekey;
+        if(hasPendingWrite && hadLoadedDataAtWrite && snapshot.clearEpoch > writeBaseClearEpoch) {
+          this.refreshRecordState(
+            storedRecord && ciphertextForCache ? {...storedRecord, ciphertext: ciphertextForCache} : null,
+            snapshot.revision,
+            snapshot.clearEpoch
+          );
+          const droppedEntries = Array.from(new Set([...entriesBeforeWrite, ...Object.keys(leftovers ?? {})]));
+          droppedEntries.forEach((name) => {
+            this.dirtyEntries.delete(name);
+            delete this.dirtyData[name];
+            this.failedEntries.delete(name);
+          });
+          const names = droppedEntries.join(', ') || 'record contents';
+          this.log.warn(
+            `encrypted store ${this.encryptedStoreName} was cleared by another tab; dropping write from an older clear epoch: ${names}`
+          );
+          throw new Error(
+            `Encrypted store ${this.encryptedStoreName} was cleared by another tab; dropped entries: ${names}`
+          );
+        }
+
         const recordWasCleared = this.record.kind === 'cleared' || this.hasObservedRemoteClear(snapshot.revision);
         if(!snapshot.ciphertext && recordWasCleared) {
           remoteClearObserved = true;
@@ -706,6 +731,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private refreshRecordState(record: DecryptedRecord | null, revision: number, clearEpoch: number) {
     this.discardFailedEntriesFromOlderClearEpoch(clearEpoch);
+    const observedRemoteClear = (this.hasLoadedData && clearEpoch > this.getRecordClearEpoch()) ||
+      (!record && this.hasObservedRemoteClear(revision));
+    if(observedRemoteClear) this.remoteClearGeneration++;
+
     if(record) {
       this.hasLoadedData = true;
       this.record = {
@@ -716,8 +745,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         key: record.key,
         ciphertext: record.ciphertext
       };
-    } else if(this.hasObservedRemoteClear(revision)) {
-      this.remoteClearGeneration++;
+    } else if(observedRemoteClear) {
       this.record = {kind: 'cleared', revision, clearEpoch};
       this.dirtyData = {};
       this.dirtyEntries.clear();

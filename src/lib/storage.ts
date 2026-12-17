@@ -38,6 +38,7 @@ export interface LocalStorageProxyDeleteTask extends WorkerTaskTemplate {
 }; */
 
 const THROTTLE_TIME = 16;
+const PASSCODE_MIGRATION_BATCH_SIZE = 250;
 
 export class AppStorageMigrationError extends Error {
   constructor(dbName: string, storeName: string, cause: unknown) {
@@ -599,6 +600,23 @@ export default class AppStorage<
     let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
     const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
 
+    const removeEncryptedCopiesForMissingPlain = async(names: string[]) => {
+      if(!names.length) return;
+
+      await encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, names);
+      const missingNames = new Set(names);
+      const copiedEntries = copiedEncryptedEntries.filter(({name}) => missingNames.has(name));
+      if(copiedEntries.length) await encryptedStorage.rollbackMergeDecrypted(undefined, copiedEntries);
+
+      names.forEach((name) => {
+        lastCopiedPlainValues.delete(name);
+        plainChanges.delete(name);
+      });
+      for(let index = copiedEncryptedEntries.length - 1; index >= 0; --index) {
+        if(missingNames.has(copiedEncryptedEntries[index].name)) copiedEncryptedEntries.splice(index, 1);
+      }
+    };
+
     const rollbackPlainChanges = async() => {
       const rollbackErrors: unknown[] = [];
       for(const [name, change] of plainChanges) {
@@ -637,38 +655,55 @@ export default class AppStorage<
         const remainingPlainNames = new Set(remainingPlainEntries.map(([name]) => name as string));
         const missingSnapshotNames = plainEntries.map(([name]) => name as string)
         .filter((name) => !remainingPlainNames.has(name));
-        if(missingSnapshotNames.length) {
-          await encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, missingSnapshotNames);
-        }
+        await removeEncryptedCopiesForMissingPlain(missingSnapshotNames);
 
         while(remainingPlainEntries.length) {
-          for(const [name] of remainingPlainEntries) {
-            const key = name as string;
-            while(true) {
-              const current = await plainStorage.get(key);
-              const hadCopiedValue = lastCopiedPlainValues.has(key);
-              if(!hadCopiedValue || JSON.stringify(current) !== JSON.stringify(lastCopiedPlainValues.get(key))) {
-                if(current === undefined) {
-                  await encryptedStorage.delete(key);
-                  lastCopiedPlainValues.delete(key);
+          const names = remainingPlainEntries.map(([name]) => name as string);
+          for(let index = 0; index < names.length; index += PASSCODE_MIGRATION_BATCH_SIZE) {
+            let pendingNames = names.slice(index, index + PASSCODE_MIGRATION_BATCH_SIZE);
+            while(pendingNames.length) {
+              const currentValues = await plainStorage.get(pendingNames);
+              const copiedNames: string[] = [];
+              const copiedValues: any[] = [];
+
+              pendingNames.forEach((key, valueIndex) => {
+                const current = currentValues[valueIndex];
+                const hadCopiedValue = lastCopiedPlainValues.has(key);
+                if(current !== undefined && (!hadCopiedValue ||
+                  JSON.stringify(current) !== JSON.stringify(lastCopiedPlainValues.get(key)))) {
+                  copiedNames.push(key);
+                  copiedValues.push(current);
                 }
-                else {
-                  await encryptedStorage.save(key, current);
-                  copiedEncryptedEntries.push({name: key, value: JSON.stringify(current)});
-                  lastCopiedPlainValues.set(key, current);
-                }
+              });
+
+              if(copiedNames.length) {
+                await encryptedStorage.save(copiedNames, copiedValues);
+                copiedNames.forEach((key, valueIndex) => {
+                  const value = copiedValues[valueIndex];
+                  copiedEncryptedEntries.push({name: key, value: JSON.stringify(value)});
+                  lastCopiedPlainValues.set(key, value);
+                });
               }
 
-              const deletion = await plainStorage.deleteIfValueMatches(key, current);
-              if(deletion === 'changed') continue;
-              if(deletion === 'missing') {
-                if(current !== undefined) await encryptedStorage.delete(key);
-                plainChanges.delete(key);
-                break;
-              }
+              const deletionResults = await plainStorage.deleteIfValuesMatch(
+                pendingNames.map((key, valueIndex) => [key, currentValues[valueIndex]])
+              );
+              const changedNames: string[] = [];
+              const missingNames: string[] = [];
+              deletionResults.forEach((result, valueIndex) => {
+                const key = pendingNames[valueIndex];
+                const current = currentValues[valueIndex];
+                if(result === 'changed') {
+                  changedNames.push(key);
+                } else if(result === 'missing') {
+                  missingNames.push(key);
+                } else {
+                  plainChanges.set(key, {written: undefined, previous: current, hadPrevious: true});
+                }
+              });
 
-              plainChanges.set(key, {written: undefined, previous: current, hadPrevious: true});
-              break;
+              await removeEncryptedCopiesForMissingPlain(missingNames);
+              pendingNames = changedNames;
             }
           }
 

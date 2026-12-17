@@ -625,6 +625,24 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
+  test('a pending save from before another tab clears cannot restore old credentials', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    tabB.keyStore.resetDeferred();
+
+    const staleSave = tabB.save('account2', {dc4_auth_key: 'stale'});
+    await vi.waitFor(() => expect(tabB.dirtyEntries.has('account2')).toBe(true));
+    await tabA.clear();
+    await tabA.save('account1', {dc2_server_salt: 'new-after-clear'});
+    tabB.keyStore.save(KEY_OLD);
+
+    await expect(staleSave).rejects.toThrow(/clear/);
+    await tabB.flush();
+
+    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'new-after-clear'}});
+  });
+
   test('an empty-cache tab accepts a save queued before another tab clears an empty record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);

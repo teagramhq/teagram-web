@@ -265,7 +265,8 @@ test('passcode enable retries when a plain save races its conditional delete', a
   let concurrentSaveMade = false;
   vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
     const value = await get.apply(this, args as any);
-    if(this.storeName === 'webapp' && args[0] === 'secret' && !concurrentSaveMade) {
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(this.storeName === 'webapp' && names.includes('secret') && !concurrentSaveMade) {
       concurrentSaveMade = true;
       await plainStore.save('secret', 'concurrent value');
     }
@@ -276,6 +277,98 @@ test('passcode enable retries when a plain save races its conditional delete', a
 
   expect(await plainStore.get('secret')).toBeUndefined();
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
+});
+
+for(const deleteTiming of ['after-scan', 'after-read'] as const) {
+  test(`passcode enable keeps a newer encrypted value when plaintext disappears ${deleteTiming}`, async() => {
+    DeferredIsUsingPasscode.resolveDeferred(false);
+    const db = makeDatabase();
+    const key = 'concurrentlyUpdated';
+    const plainStore = new IDBStorage(db, 'webapp');
+    const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+    await plainStore.save(key, 'snapshot value');
+    new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+    let updated = false;
+    if(deleteTiming === 'after-scan') {
+      const get = IDBStorage.prototype.get;
+      vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
+        const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+        if(this.storeName === 'webapp' && !updated && names.includes(key)) {
+          updated = true;
+          await plainStore.delete(key);
+          await encryptedStorage.save(key, 'newer encrypted value');
+        }
+        return get.apply(this, args as any);
+      });
+    } else {
+      const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
+      vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
+        if(this.storeName === 'webapp' && !updated && args[0].some(([name]: [string]) => name === key)) {
+          updated = true;
+          await plainStore.delete(key);
+          await encryptedStorage.save(key, 'newer encrypted value');
+        }
+        return deleteIfValuesMatch.apply(this, args as any);
+      });
+    }
+
+    await AppStorage.toggleEncryptedForAll(true);
+
+    expect(updated).toBe(true);
+    await expect(plainStore.get(key)).resolves.toBeUndefined();
+    await expect(encryptedStorage.get([key])).resolves.toEqual(['newer encrypted value']);
+  });
+}
+
+test('passcode enable preserves an array value written during plaintext cleanup', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'recentSearch';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save(key, [0]);
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const get = IDBStorage.prototype.get;
+  let concurrentSaveMade = false;
+  vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
+    const value = await get.apply(this, args as any);
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(this.storeName === 'webapp' && names.includes(key) && !concurrentSaveMade) {
+      concurrentSaveMade = true;
+      await plainStore.save(key, [1, 2]);
+    }
+    return value;
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  expect(concurrentSaveMade).toBe(true);
+  await expect(plainStore.get(key)).resolves.toBeUndefined();
+  await expect(encryptedStorage.get([key])).resolves.toEqual([[1, 2]]);
+});
+
+test('passcode enable batches plaintext transactions across large stores', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const plainStore = new IDBStorage(db, 'webapp');
+  const entries = Array.from({length: 2000}, (_, index) => [`entry${index}`, `value${index}`] as const);
+  await plainStore.save(entries.map(([key]) => key), entries.map(([, value]) => value));
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const transactions: string[] = [];
+  const getObjectStore = (IDBStorage.prototype as any).getObjectStore;
+  vi.spyOn(IDBStorage.prototype as any, 'getObjectStore').mockImplementation(function(this: any, ...args: any[]) {
+    const storeName = args[3] ?? this.storeName;
+    if(storeName === 'webapp') transactions.push(args[0]);
+    return getObjectStore.apply(this, args);
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  expect(transactions.length).toBeLessThanOrEqual(25);
+  await expect(plainStore.getAllEntries()).resolves.toEqual([]);
 });
 
 test('passcode enable routes an in-flight save to encrypted storage before the final plaintext scan', async() => {
@@ -368,14 +461,14 @@ test('passcode enable recopies a plaintext value that returns to its snapshot af
     return entries;
   });
 
-  const deleteIfValueMatches = IDBStorage.prototype.deleteIfValueMatches;
+  const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
   let revertedBeforeDelete = false;
-  vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
-    if(this.storeName === 'webapp' && !revertedBeforeDelete) {
+  vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && !revertedBeforeDelete && args[0].some(([name]: [string]) => name === key)) {
       revertedBeforeDelete = true;
       await plainStore.save(key, 'snapshot value');
     }
-    return deleteIfValueMatches.apply(this, args as any);
+    return deleteIfValuesMatch.apply(this, args as any);
   });
 
   await AppStorage.toggleEncryptedForAll(true);
@@ -397,22 +490,23 @@ test('passcode enable rollback removes a changed-key copy and retry keeps the ne
   const get = IDBStorage.prototype.get;
   let changedDuringCopy = false;
   const read = vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
-    if(this.storeName === 'webapp' && args[0] === key && !changedDuringCopy) {
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(this.storeName === 'webapp' && names.includes(key) && !changedDuringCopy) {
       changedDuringCopy = true;
       await plainStore.save(key, 'copied value');
     }
 
     return get.apply(this, args as any);
   });
-  const deleteIfValueMatches = IDBStorage.prototype.deleteIfValueMatches;
+  const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
   let failedCleanup = false;
-  const remove = vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
-    if(this.storeName === 'webapp' && args[0] === key && !failedCleanup) {
+  const remove = vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && args[0].some(([name]: [string]) => name === key) && !failedCleanup) {
       failedCleanup = true;
       throw new Error('injected plaintext cleanup failure');
     }
 
-    return deleteIfValueMatches.apply(this, args as any);
+    return deleteIfValuesMatch.apply(this, args as any);
   });
 
   await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow('injected plaintext cleanup failure');
@@ -435,11 +529,12 @@ test('passcode enable rollback removes a changed-key copy and retry keeps the ne
 test('passcode enable preserves encrypted data when plaintext rollback also fails', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();
-  const keyA = 'secretA';
-  const keyB = 'secretB';
+  const keyA = 'a_secretA';
+  const keyB = 'z_secretB';
+  const fillerKeys = Array.from({length: 249}, (_, index) => `m_filler${String(index).padStart(3, '0')}`);
   const plainStore = new IDBStorage(db, 'webapp');
-  await plainStore.save(keyA, 'value A');
-  await plainStore.save(keyB, 'value B');
+  const plainKeys = [keyA, ...fillerKeys, keyB];
+  await plainStore.save(plainKeys, plainKeys.map((key) => key === keyA ? 'value A' : key === keyB ? 'value B' : key));
   const appStorage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
   const logError = vi.spyOn((appStorage as any).log, 'error');
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
@@ -455,14 +550,14 @@ test('passcode enable preserves encrypted data when plaintext rollback also fail
     return save.apply(this, args as any);
   });
 
-  const deleteIfValueMatches = IDBStorage.prototype.deleteIfValueMatches;
+  const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
   let failDelete = true;
-  const remove = vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
-    if(this.storeName === 'webapp' && args[0] === keyB && failDelete) {
+  const remove = vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && args[0].some(([name]: [string]) => name === keyB) && failDelete) {
       failDelete = false;
       throw new Error('injected plaintext cleanup failure');
     }
-    return deleteIfValueMatches.apply(this, args as any);
+    return deleteIfValuesMatch.apply(this, args as any);
   });
 
   let failure: unknown;
@@ -762,6 +857,83 @@ test('passcode enable does not restore a snapshot after a concurrent clear rejec
   expect(await rawEncryptedStore.get('data')).toBeUndefined();
 });
 
+test('passcode enable rollback does not restore plaintext deleted after its snapshot', async() => {
+  const key = 'migrationDeletedAfterSnapshot';
+  const value = 'plaintext value';
+  const storage = new LocalStorageController<Record<string, unknown>>([key]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', {[key]: value});
+
+  const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+  .find((name) => name?.endsWith(key));
+  expect(storageKey).toBeDefined();
+  const failure = new Error('injected encrypted merge failure');
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async() => {
+    localStorage.removeItem(storageKey!);
+    throw failure;
+  });
+
+  try {
+    await expect(storage.encryptEncryptable()).rejects.toBe(failure);
+    expect(localStorage.getItem(storageKey!)).toBeNull();
+  } finally {
+    localStorage.removeItem(storageKey!);
+    await encryptedStorage.clear();
+  }
+});
+
+test('passcode enable preserves encrypted data when plaintext restoration fails', async() => {
+  const keyA = 'migrationRestoreFailureA';
+  const keyB = 'migrationRestoreFailureB';
+  const storage = new LocalStorageController<Record<string, unknown>>([keyA, keyB]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', {[keyA]: 'value A', [keyB]: 'value B'});
+
+  const originalLocalStorage = localStorage;
+  const browserValues = new Map<string, string>();
+  for(let index = 0; index < originalLocalStorage.length; ++index) {
+    const name = originalLocalStorage.key(index);
+    const value = name && originalLocalStorage.getItem(name);
+    if(name && value !== null) browserValues.set(name, value);
+  }
+  const storageKeyA = Array.from(browserValues.keys()).find((name) => name.endsWith(keyA));
+  const storageKeyB = Array.from(browserValues.keys()).find((name) => name.endsWith(keyB));
+  expect(storageKeyA).toBeDefined();
+  expect(storageKeyB).toBeDefined();
+  const deleteFailure = new Error('injected second plaintext delete failure');
+  const restoreFailure = new Error('injected first plaintext restore failure');
+  vi.stubGlobal('localStorage', {
+    get length() { return browserValues.size; },
+    key: vi.fn((index: number) => Array.from(browserValues.keys())[index] ?? null),
+    getItem: vi.fn((name: string) => browserValues.get(name) ?? null),
+    setItem: vi.fn((name: string, value: string) => {
+      if(name === storageKeyA) throw restoreFailure;
+      browserValues.set(name, String(value));
+    }),
+    removeItem: vi.fn((name: string) => {
+      if(name === storageKeyB) throw deleteFailure;
+      browserValues.delete(name);
+    }),
+    clear: vi.fn(() => browserValues.clear())
+  });
+
+  try {
+    await expect(storage.encryptEncryptable()).rejects.toThrow('Could not roll back local storage encryption');
+    await expect(encryptedStorage.get([keyA, keyB])).resolves.toEqual(['value A', undefined]);
+    expect(browserValues.has(storageKeyA!)).toBe(false);
+    expect(browserValues.get(storageKeyB!)).toBe(JSON.stringify('value B'));
+  } finally {
+    vi.unstubAllGlobals();
+    originalLocalStorage.removeItem(storageKeyA!);
+    originalLocalStorage.removeItem(storageKeyB!);
+    await encryptedStorage.clear();
+  }
+});
+
 test('passcode enable aborts when browser storage refuses to remove a plaintext value', async() => {
   const key = 'migrationStrictDelete';
   const storage = new LocalStorageController<Record<string, unknown>>([key]);
@@ -886,9 +1058,9 @@ test('passcode migration rolls back earlier stores when a later store cannot be 
 
   const firstStorage = new AppStorage<Record<string, unknown>, any>(db, 'first');
   const secondStorage = new AppStorage<Record<string, unknown>, any>(db, 'second');
-  const remove = IDBStorage.prototype.deleteIfValueMatches;
+  const remove = IDBStorage.prototype.deleteIfValuesMatch;
   let failed = false;
-  vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
+  vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
     if(this.storeName === 'second' && !failed) {
       failed = true;
       throw new Error('second store delete failed');

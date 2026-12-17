@@ -335,6 +335,37 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     return result;
   }
 
+  public async deleteIfValuesMatch(entries: [string, any][], storeName?: StoreName) {
+    const results = new Array<'deleted' | 'missing' | 'changed'>(entries.length);
+    if(!entries.length) return results;
+
+    await this.getObjectStore('readwrite', (objectStore) => {
+      entries.forEach(([entryName, expectedValue], index) => {
+        const keyRequest = objectStore.getKey(entryName);
+        keyRequest.onsuccess = () => {
+          if(keyRequest.result === undefined) {
+            results[index] = 'missing';
+            return;
+          }
+
+          const valueRequest = objectStore.get(entryName);
+          valueRequest.onsuccess = () => {
+            if(JSON.stringify(valueRequest.result) !== JSON.stringify(expectedValue)) {
+              results[index] = 'changed';
+              return;
+            }
+
+            const deleteRequest = objectStore.delete(entryName);
+            deleteRequest.onsuccess = () => results[index] = 'deleted';
+          };
+        };
+      });
+      return [];
+    }, DEBUG ? `deleteIfValuesMatch: ${entries.map(([name]) => name).join(', ')}` : '', storeName);
+
+    return results;
+  }
+
   public clear(storeName?: StoreName): Promise<void> {
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }

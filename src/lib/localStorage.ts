@@ -117,7 +117,9 @@ class LocalStorage<Storage extends Record<string, any>> {
       throw error;
     }
 
-    if(currentValue !== String(JSON.stringify(expectedValue))) {
+    const matchesExpectedValue = expectedValue === undefined ? currentValue === null :
+      currentValue === String(JSON.stringify(expectedValue));
+    if(!matchesExpectedValue) {
       if(currentValue === null) {
         delete this.cache[key];
       } else {
@@ -419,6 +421,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
       this.encryptedStorage = await this.getEncryptedStorage();
       let mergeReceipt: Awaited<ReturnType<typeof this.encryptedStorage.mergeDecrypted>> | undefined;
+      const removedKeys = new Set<keyof Storage>();
 
       try {
         mergeReceipt = await this.encryptedStorage.mergeDecrypted(data);
@@ -430,22 +433,27 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
         for(const [key] of filteredEntries) {
           await this.localStorageProxy('deleteStrict', key);
+          removedKeys.add(key as keyof Storage);
         }
       } catch(error) {
         const rollbackErrors: unknown[] = [];
+        const failedRestoreNames = new Set<string>();
 
         for(let i = 0; i < encryptableKeys.length; ++i) {
+          const key = encryptableKeys[i];
+          if(!removedKeys.has(key)) continue;
+
           try {
-            if(values[i] === undefined) await this.localStorageProxy('deleteStrict', encryptableKeys[i]);
-            else await this.localStorageProxy('set', {[encryptableKeys[i]]: values[i]});
+            await this.localStorageProxy<boolean>('restoreIfValueMatches', key, undefined, values[i]);
           } catch(rollbackError) {
+            failedRestoreNames.add(key as string);
             rollbackErrors.push(rollbackError);
           }
         }
 
         if(mergeReceipt) {
           try {
-            await this.encryptedStorage.rollbackMergeDecrypted(mergeReceipt);
+            await this.encryptedStorage.rollbackMergeDecrypted(mergeReceipt, [], failedRestoreNames);
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
           }
