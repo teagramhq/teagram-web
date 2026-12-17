@@ -1,6 +1,8 @@
-import {KEPT_FLAGS, KEPT_FLAGS_KEY, readKeptFlags} from '@config/keptFlags';
-import type {KeptFlag} from '@config/keptFlags';
+import {KEPT_FLAGS, KEPT_FLAGS_KEY, readKeptFlags} from '@config/modes';
+import type {KeptFlag} from '@config/modes';
 import {scopeServerStorageKey} from '@config/serverContext';
+
+if(import.meta.hot) import.meta.hot.accept();
 
 /** A read-modify-write caller must distinguish an empty setting from a failed read. */
 export function getKeptFlagsForUpdate(): Set<KeptFlag> | undefined {

@@ -7,15 +7,30 @@
 
 import type {TransportType} from '@lib/mtproto/dcConfigurator';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
-import {isCrossServerProfileSearch} from '@config/serverContext';
-import {getKeptFlags, KEPT_FLAGS} from '@config/keptFlags';
-import type {KeptFlag} from '@config/keptFlags';
-
-export {getKeptFlags, KEPT_FLAGS};
-export type {KeptFlag};
+import {isCrossServerProfileSearch, scopeServerStorageKey} from '@config/serverContext';
 
 const PRIVATE_TARGET = isPrivateMtprotoTarget();
 const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
+
+export const KEPT_FLAGS_KEY = 'experimental_flags';
+
+export const KEPT_FLAGS = [
+  'debug',
+  'logs',
+  'a11y',
+  'rtl',
+  'noSharedWorker',
+  'noServiceWorker',
+  'noWorker',
+  'noOffscreenCanvas',
+  'noObjectUrlRevoke',
+  'noPfs',
+  'http',
+  'noMultipleTransports',
+  'forceHideNonContactLinks'
+] as const;
+
+export type KeptFlag = typeof KEPT_FLAGS[number];
 
 /*
  * The flags Settings → Experimental keeps on for this site, beside the ones a URL carries (`?debug=1`): every
@@ -37,6 +52,23 @@ export function isPageOnlyFlag(flag: string) {
 // * on a worker of its own, as before; kept for the site, it is not handed over: every tab of the site keeps the same
 // * and tells its workers itself (setLogBufferEnabled), which one tab's own URL flag could not
 const isWorkerFlag = (flag: KeptFlag) => flag !== 'logs' && !isPageOnlyFlag(flag);
+
+export function readKeptFlags(key = scopeServerStorageKey(KEPT_FLAGS_KEY)): Set<KeptFlag> {
+  const flags = JSON.parse(localStorage.getItem(key));
+  if(Array.isArray(flags)) {
+    return new Set(KEPT_FLAGS.filter((flag) => flags.includes(flag)));
+  }
+
+  return new Set();
+}
+
+export function getKeptFlags(): Set<KeptFlag> {
+  try {
+    return readKeptFlags();
+  } catch(err) {
+    return new Set();
+  }
+}
 
 // * what this page started with: the flags kept for its server, once that server's id is set (applyServerKeptFlags).
 // * Nothing is kept before that, so the picker and the code before the app runs on URL flags alone. A worker keeps
