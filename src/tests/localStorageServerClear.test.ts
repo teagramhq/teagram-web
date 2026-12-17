@@ -10,6 +10,20 @@ beforeEach(() => {
 });
 
 describe('default server localStorage cleanup', () => {
+  it('warns and returns undefined for malformed JSON instead of the raw string', async() => {
+    const storage = new LocalStorageController<Record<string, unknown>>();
+    const warn = vi.spyOn((storage as any).log, 'warn');
+    await storage.localStorageProxy('set', {settings: {theme: 'night'}});
+    const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+    .find((key) => key?.endsWith('settings'));
+    expect(storageKey).toBeTruthy();
+    localStorage.setItem(storageKey!, '{broken');
+
+    await expect(storage.localStorageProxy('get', 'settings', false)).resolves.toBeUndefined();
+    await expect(storage.localStorageProxy('get', 'settings')).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith('could not parse local storage value', 'settings', expect.any(SyntaxError));
+  });
+
   it('preserves custom server account, auth, and passcode values', async() => {
     const customServerPrefix = `teagram-custom-${'a'.repeat(64)}:`;
     localStorage.setItem(customServerPrefix + 'dc2_auth_key', JSON.stringify('custom-auth-key'));

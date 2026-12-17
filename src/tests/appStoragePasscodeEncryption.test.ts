@@ -31,7 +31,14 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 const plainEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp').getAllEntries();
 const encryptedEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp__encrypted')
-.getAllEntries().then((entries) => entries.filter(([key]) => key === 'data'));
+.getAllEntries();
+const encryptedData = async(accountNumber: 1 | 2 | 3 | 4) =>
+  (await encryptedEntries(accountNumber)).find(([key]) => key === 'data')?.[1] as Uint8Array | undefined;
+const expectEncryptedDataCleared = async(accountNumber: 1 | 2 | 3 | 4) => {
+  const entries = await encryptedEntries(accountNumber);
+  expect(entries).toEqual([['data_revision', expect.any(Number)]]);
+  expect(entries.some(([key]) => key === 'data')).toBe(false);
+};
 
 beforeAll(() => {
   (globalThis as any).indexedDB = indexedDB;
@@ -57,7 +64,10 @@ test('encrypts a store that was never opened before the passcode was enabled', a
   await AppStorage.toggleEncryptedForAll(true);
 
   expect(await plainEntries(1)).toEqual([]);
-  expect(await encryptedEntries(1)).toHaveLength(1);
+  expect(await encryptedEntries(1)).toEqual([
+    ['data', expect.any(Uint8Array)],
+    ['data_revision', expect.any(Number)]
+  ]);
   expect(await storage.get('bot:device:token')).toBe('secret');
 });
 
@@ -77,7 +87,7 @@ test('encrypts leftovers of an already enabled passcode when the store is opened
 
   await flush();
   expect(await plainEntries(2)).toEqual([]);
-  expect(decryptForTest((await encryptedEntries(2))[0][1], KEY_A)).toEqual({
+  expect(decryptForTest(await encryptedData(2) as Uint8Array, KEY_A)).toEqual({
     'bot:device:fresh': 'new-value',
     'bot:device:leftover': 'leaked'
   });
@@ -97,7 +107,7 @@ test('re-encrypts a store that was never opened when the passcode changes', asyn
   await flush();
 
   expect(await storage.get('bot:device:token')).toBe('secret');
-  expect(decryptForTest((await encryptedEntries(3))[0][1], KEY_B)).toEqual({'bot:device:token': 'secret'});
+  expect(decryptForTest(await encryptedData(3) as Uint8Array, KEY_B)).toEqual({'bot:device:token': 'secret'});
 });
 
 test('moves the data back when the passcode is disabled, opened store or not', async() => {
@@ -112,10 +122,10 @@ test('moves the data back when the passcode is disabled, opened store or not', a
   EncryptionKeyStore.save(undefined);
 
   expect(await plainEntries(1)).toEqual([['bot:device:token', 'secret']]);
-  expect(await encryptedEntries(1)).toEqual([]);
+  await expectEncryptedDataCleared(1);
 
   expect(await plainEntries(4)).toEqual([['bot:device:lazy', 'kept']]);
-  expect(await encryptedEntries(4)).toEqual([]);
+  await expectEncryptedDataCleared(4);
   expect(await lazyStorage.get('bot:device:lazy')).toBe('kept');
 });
 
@@ -131,7 +141,7 @@ test('clears both stores without waiting for the passcode key', async() => {
   await new AppStorage(db, 'webapp').clear();
 
   expect(await plainEntries(3)).toEqual([]);
-  expect(await encryptedEntries(3)).toEqual([]);
+  await expectEncryptedDataCleared(3);
 });
 
 test('encrypted storage write errors reject the AppStorage save promise', async() => {

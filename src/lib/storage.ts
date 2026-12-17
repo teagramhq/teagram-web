@@ -601,7 +601,10 @@ export default class AppStorage<
     const rollbackPlainChanges = async() => {
       for(const [name, change] of plainChanges) {
         const current = await plainStorage.get(name);
-        if(JSON.stringify(current) !== JSON.stringify(change.written)) continue;
+        if(JSON.stringify(current) !== JSON.stringify(change.written)) {
+          this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
+          continue;
+        }
 
         if(change.hadPrevious) await plainStorage.save(name, change.previous);
         else await plainStorage.delete(name);

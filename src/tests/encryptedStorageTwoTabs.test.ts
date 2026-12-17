@@ -254,6 +254,16 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('reads stored values from a tab that has not loaded yet', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD, false);
+
+    await expect(tab.get(['account1'])).resolves.toEqual([seeded().account1]);
+    await expect(tab.getAllEntries()).resolves.toEqual(Object.entries(seeded()));
+    await expect(tab.getAll()).resolves.toEqual(Object.values(seeded()));
+    await expect(tab.getAllKeys()).resolves.toEqual(Object.keys(seeded()));
+  });
+
   test('a delete in one tab stays deleted when another tab saves', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -602,7 +612,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
-  test('an empty-cache tab drops a save queued before another tab clears the record', async() => {
+  test('an empty-cache tab accepts a save queued before another tab clears an empty record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
     let signalKeyRead: () => void;
@@ -620,14 +630,11 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabA.clear();
     releaseKeyRead();
 
-    await expect(staleSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
-    expect(shared.idb.get('data')).toBeUndefined();
-
-    await tabB.save('account1', {dc2_server_salt: 'fresh-login'});
-    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'fresh-login'}});
+    await expect(staleSave).resolves.toBeUndefined();
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'stale'}});
   });
 
-  test('an empty-cache tab rejects a pre-clear save waiting behind the clear lock', async() => {
+  test('an empty-cache tab accepts a pre-clear save waiting behind the clear lock', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
     const prefix = getServerStoragePrefix();
@@ -657,11 +664,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     await blockingLock;
     await clearing;
-    await expect(staleSave).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
-    expect(shared.idb.get('data')).toBeUndefined();
-
-    await tabB.save('account1', {dc2_server_salt: 'fresh-login'});
-    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'fresh-login'}});
+    await expect(staleSave).resolves.toBeUndefined();
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'stale'}});
   });
 
   test('a save queued before clear cannot recreate an empty encrypted record afterward', async() => {
@@ -690,6 +694,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     await tabA.delete('account2');
     await tabB.flush();
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account2'))).toBe(false);
     await tabB.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toEqual({
@@ -698,7 +704,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
-  test('flush warns when it discards a failed save and removes it from the cache', async() => {
+  test('flush retries a failed save that had no record snapshot', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
     const failedValue = {dc4_auth_key: 'rejected'};
@@ -712,10 +718,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tab.flush();
 
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('discarding failed entries') &&
-      String(args[0]).includes('localStorage__encrypted') && String(args[0]).includes('account3'))).toBe(true);
-    expect(await tab.get(['account3'])).toEqual([{dc4_auth_key: 'b3-old'}]);
-    expect(readRecord(KEY_OLD)).toEqual(seeded());
+      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account3'))).toBe(false);
+    expect(await tab.get(['account3'])).toEqual([failedValue]);
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: failedValue});
   });
 
   test('flush rejects a fresh save when it drops that save after a remote clear', async() => {
@@ -730,36 +735,32 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await vi.waitFor(() => expect(tabB.pendingSaves).toHaveLength(1));
     await tabA.clear();
 
-    await expect(tabB.flush()).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
-    await expect(saving).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    await expect(tabB.flush()).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab; dropped entries: account3'
+    );
+    await expect(saving).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab; dropped entries: account3'
+    );
     expect(shared.idb.has('data')).toBe(false);
   });
 
-  test('a failed batch shares its ciphertext snapshot and compares it once during flush', async() => {
+  test('flush retries a failed entry after another tab changes a different entry', async() => {
     seedRecord(seeded(), KEY_OLD);
-    const tab = await openTab(KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
     shared.failNextRecordWrite = true;
 
-    await expect(tab.save(
-      ['account1', 'account3'],
-      [{dc2_server_salt: 'a1'}, {dc4_auth_key: 'b3'}]
-    )).rejects.toThrow('injected IndexedDB record write failure');
+    await expect(tabB.save('account2', {dc4_auth_key: 'a2-new'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.save('account3', {dc4_auth_key: 'b3-new'});
 
-    const failedEntries = Array.from((tab.failedEntries as Map<string, any>).values());
-    expect(failedEntries).toHaveLength(2);
-    expect(failedEntries[0].snapshot).toBe(failedEntries[1].snapshot);
-    const failedSnapshot = failedEntries[0].snapshot;
-    shared.ciphertextComparisons.length = 0;
+    await tabB.flush();
 
-    await tab.flush();
-
-    expect(shared.ciphertextComparisons.filter(({left, right}) =>
-      left === failedSnapshot.ciphertext || right === failedSnapshot.ciphertext
-    )).toHaveLength(1);
     expect(readRecord(KEY_OLD)).toEqual({
       ...seeded(),
-      account1: {dc2_server_salt: 'a1'},
-      account3: {dc4_auth_key: 'b3'}
+      account2: {dc4_auth_key: 'a2-new'},
+      account3: {dc4_auth_key: 'b3-new'}
     });
   });
 
@@ -811,32 +812,54 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({leftover: 'plaintext'});
   });
 
-  test('an empty tab drops its first save after another tab clears a record, then accepts a fresh save', async() => {
+  test('an empty tab accepts its first save after another tab clears a record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     await tabA.clear();
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
-      'Encrypted store localStorage__encrypted was cleared by another tab'
-    );
     await tabB.save('account3', {dc4_auth_key: 'b3-new'});
 
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
   });
 
-  test('an empty tab drops its first save after another tab clears an empty record', async() => {
+  test('an empty tab accepts its first save after another tab clears an empty record', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
 
     await tabA.clear();
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
-      'Encrypted store localStorage__encrypted was cleared by another tab before the save ' +
-        '(revision 1; this tab had loaded data: false)'
-    );
     await tabB.save('account3', {dc4_auth_key: 'b3-new'});
 
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
+  });
+
+  test('re-encryption rejects when the store is cleared locally while waiting for the key', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    let signalKeyRead!: () => void;
+    const keyRead = new Promise<void>((resolve) => signalKeyRead = resolve);
+    let releaseKeyRead!: (key: CryptoKey) => void;
+    const keyGate = new Promise<CryptoKey>((resolve) => releaseKeyRead = resolve);
+    vi.spyOn(tab.keyStore, 'get').mockImplementation(async() => {
+      signalKeyRead();
+      return keyGate;
+    });
+
+    const reEncrypting = tab.reEncrypt();
+    await keyRead;
+    await tab.clear();
+    releaseKeyRead(KEY_NEW);
+
+    await expect(reEncrypting).rejects.toThrow('Encrypted store localStorage__encrypted was cleared');
+    expect(shared.idb.has('data')).toBe(false);
+  });
+
+  test('cached record results do not expose the cached ciphertext buffer', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    const snapshot = await tab.readRecordSnapshot();
+
+    expect(tab.getCachedRecord(snapshot)).not.toHaveProperty('ciphertext');
   });
 
   test('refreshing an empty tab after another tab clears does not block a later save', async() => {
@@ -1216,7 +1239,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       String(args[0]).includes('could not decrypt encrypted store'))).toBe(false);
   });
 
-  test('logs when flush drops failed entries after another tab clears the record', async() => {
+  test('silently drops failed entries superseded by another tab clearing the record', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
@@ -1229,9 +1252,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(tabB.flush()).resolves.toBeUndefined();
 
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('encrypted store localStorage__encrypted was cleared by another tab'))).toBe(true);
+      String(args[0]).includes('encrypted store localStorage__encrypted was cleared by another tab'))).toBe(false);
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account3'))).toBe(true);
+      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account3'))).toBe(false);
   });
 
   test('refreshing after another tab cleared the record logs the clear', async() => {

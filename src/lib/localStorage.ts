@@ -24,7 +24,7 @@ class LocalStorage<Storage extends Record<string, any>> {
   private cache: Partial<Storage> = {};
   private useStorage = true;
 
-  constructor() {
+  constructor(private log: ReturnType<typeof logger>) {
     if(Modes.test) {
       this.prefix = 't_';
     }
@@ -60,8 +60,10 @@ class LocalStorage<Storage extends Record<string, any>> {
       if(value !== null) {
         try {
           value = JSON.parse(value);
-        } catch(err) {
-          // console.error(err);
+        } catch(error) {
+          this.log.warn('could not parse local storage value', key, error);
+          delete this.cache[key];
+          value = undefined;
         }
       } else {
         value = undefined;
@@ -248,7 +250,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     this.encryptableKeys = new Set(encryptableKeys);
 
     if(!IS_WORKER) {
-      this.storage = new LocalStorage();
+      this.storage = new LocalStorage(this.log);
     }
 
     const guestCredentialsKey = 'guestCredentials' as keyof Storage;
@@ -505,7 +507,8 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
         for(const {key, value, previousValue} of copiedEntries) {
           try {
-            await this.localStorageProxy('restoreIfValueMatches', key, value, previousValue);
+            const restored = await this.localStorageProxy<boolean>('restoreIfValueMatches', key, value, previousValue);
+            if(!restored) this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during rollback`);
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
           }

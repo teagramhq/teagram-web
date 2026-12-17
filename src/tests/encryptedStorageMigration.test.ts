@@ -530,6 +530,72 @@ test('passcode removal does not restore an encrypted entry deleted during plaint
   expect(await proxy('get', 'secret', false)).toBeUndefined();
 });
 
+test('passcode removal logs when rollback keeps a plaintext value changed by another tab', async() => {
+  const db = getCommonDatabaseState();
+  const names = ['rollback_first', 'rollback_second'];
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  await seedEncryptedStorage(encryptedStorage, {
+    [names[0]]: 'encrypted first',
+    [names[1]]: 'encrypted second'
+  });
+
+  const storage = new LocalStorageController<Record<string, unknown>>(names);
+  const otherTab = new LocalStorageController<Record<string, unknown>>();
+  (storage as any).warnAboutEncrypting = () => false;
+  const proxy = storage.localStorageProxy.bind(storage);
+  const failure = new Error('injected failure while copying the second plaintext value');
+  let changedByOtherTab = false;
+  const warn = vi.spyOn((storage as any).log, 'warn');
+  vi.spyOn(storage, 'localStorageProxy').mockImplementation(async(type, ...args) => {
+    if(type === 'set') {
+      const values = args[0] as Record<string, unknown>;
+      if(values[names[1]] === 'encrypted second') throw failure;
+
+      const result = await proxy(type, ...args);
+      if(values[names[0]] === 'encrypted first' && !changedByOtherTab) {
+        changedByOtherTab = true;
+        await otherTab.set({[names[0]]: 'other tab value'});
+      }
+      return result;
+    }
+
+    return proxy(type, ...args);
+  });
+
+  try {
+    await expect(storage.decryptEncryptable()).rejects.toBe(failure);
+    await expect(otherTab.get(names[0], false)).resolves.toBe('other tab value');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(names[0]));
+  } finally {
+    await proxy('delete', names[0]);
+    await proxy('delete', names[1]);
+    await encryptedStorage.clear();
+  }
+});
+
+test('passcode removal logs when rollback skips a plaintext value changed by another tab', async() => {
+  const db = makeDatabase();
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await expect(storage.get('secret')).resolves.toBe('encrypted value');
+  const warn = vi.spyOn((storage as any).log, 'warn');
+  const failure = new Error('injected failure while clearing the encrypted store');
+  vi.spyOn(encryptedStorage, 'clearIfUnchanged').mockImplementation(async() => {
+    await new IDBStorage(db, 'webapp').save('secret', 'other tab value');
+    throw failure;
+  });
+  DeferredIsUsingPasscode.resolveDeferred(false);
+
+  try {
+    await expect(AppStorage.toggleEncryptedForAll(false)).rejects.toBe(failure);
+    await expect(new IDBStorage(db, 'webapp').get('secret')).resolves.toBe('other tab value');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('secret'));
+  } finally {
+    await encryptedStorage.clear();
+  }
+});
+
 test('passcode enable does not restore a snapshot after a concurrent clear rejects the merge', async() => {
   const db = getCommonDatabaseState();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
