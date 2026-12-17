@@ -118,6 +118,7 @@
     "oxlint": "^1.75.0",
     "oxlint-tsgolint": "^7.0.2001",
     "pngjs": "^7.0.0",
+    "postcss": "^8.5.35",
     "prismjs": "^1.30.0",
     "qr-code-styling": "^1.9.2",
     "rollup-plugin-visualizer": "^7.0.1",
