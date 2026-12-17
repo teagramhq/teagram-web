@@ -439,6 +439,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const recordWasCleared = this.record.kind === 'cleared' || this.hasObservedRemoteClear(snapshot.revision);
         if(!snapshot.ciphertext && recordWasCleared) {
           remoteClearObserved = true;
+          if(retryFailed && this.failedEntries.size) {
+            const names = Array.from(this.failedEntries.keys()).join(', ');
+            this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${names}`);
+          }
           this.failedEntries.clear();
           this.refreshRecordState(null, snapshot.revision);
           return;
@@ -471,6 +475,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           }
         }
         if(supersededEntries.length) {
+          this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${supersededEntries.join(', ')}`);
           supersededEntries.forEach((name) => {
             this.failedEntries.delete(name);
             if(!this.dirtyEntries.has(name)) delete this.dirtyData[name];
@@ -511,6 +516,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(!written) {
       if(!remoteClearObserved) return;
       if(retryFailed && !rekey && !hadFreshWrites) {
+        if(this.failedEntries.size) {
+          const names = Array.from(this.failedEntries.keys()).join(', ');
+          this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${names}`);
+        }
         this.failedEntries.clear();
         return;
       }

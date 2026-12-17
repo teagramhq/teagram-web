@@ -695,7 +695,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await tabA.delete('account2');
     await tabB.flush();
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account2'))).toBe(false);
+      String(args[0]).includes('discarding failed entries for encrypted store localStorage__encrypted during flush') &&
+      String(args[0]).includes('account2'))).toBe(true);
     await tabB.save('account3', {dc4_auth_key: 'b3'});
 
     expect(readRecord(KEY_OLD)).toEqual({
@@ -1239,7 +1240,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       String(args[0]).includes('could not decrypt encrypted store'))).toBe(false);
   });
 
-  test('silently drops failed entries superseded by another tab clearing the record', async() => {
+  test('warns when a flush drops failed entries superseded by another tab clearing the record', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
@@ -1254,7 +1255,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
       String(args[0]).includes('encrypted store localStorage__encrypted was cleared by another tab'))).toBe(false);
     expect(shared.logs.some(({level, args}) => level === 'warn' &&
-      String(args[0]).includes('discarding failed entries') && String(args[0]).includes('account3'))).toBe(false);
+      String(args[0]).includes('discarding failed entries for encrypted store localStorage__encrypted during flush') &&
+      String(args[0]).includes('account3'))).toBe(true);
   });
 
   test('refreshing after another tab cleared the record logs the clear', async() => {
