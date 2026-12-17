@@ -303,7 +303,7 @@ jobs:
 
           jq -e '
             .name == "teagram-web-edge" and
-            .services.web.image == "teagram-web:local" and
+            .services.web.image == "localhost:5000/teagram-web:local" and
             (.services.web | has("mem_limit") | not) and
             (.services.web | has("cpus") | not) and
             (.services.web | has("pids_limit") | not) and

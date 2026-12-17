@@ -114,7 +114,7 @@ describe('deployment artifact verification', () => {
     const compose = readFileSync(resolve('deploy/teagram-web/compose.yaml'), 'utf8');
 
     expect(compose).toMatch(/^name: teagram-web-edge$/m);
-    expect(compose).toMatch(/^    image: teagram-web:local$/m);
+    expect(compose).toMatch(/^    image: localhost:5000\/teagram-web:local$/m);
     expect(compose).toMatch(/^    name: teagram-web-edge-nginx-cache$/m);
     expect(compose).toMatch(/^    name: teagram-web-edge-net$/m);
     expect(compose).not.toMatch(/legacy_link_edge|external:\s*true/);

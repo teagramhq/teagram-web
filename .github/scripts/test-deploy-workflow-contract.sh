@@ -855,6 +855,14 @@ docker_hub_guard_self_test() (
     fail 'Docker Hub reference self-test failed for another reason'
 
   git -C "$tmp" checkout -- .github/workflows/ci.yml
+  printf '%s\n' 'image: postgres:18' >>"$tmp/.github/workflows/ci.yml"
+  if run_contract >"$tmp/docker-hub-unqualified.log" 2>&1; then
+    fail 'Docker Hub guard accepted an unqualified image reference'
+  fi
+  grep -Fq 'CI, publication, and deployment paths must not contact Docker Hub' "$tmp/docker-hub-unqualified.log" ||
+    fail 'unqualified image self-test failed for another reason'
+
+  git -C "$tmp" checkout -- .github/workflows/ci.yml
   rm -f "$tmp/.github/workflows/private-artifact.yml"
   if run_contract >"$tmp/docker-hub-missing.log" 2>&1; then
     fail 'Docker Hub guard accepted a missing workflow input'
@@ -864,7 +872,8 @@ docker_hub_guard_self_test() (
 )
 
 check_contract() {
-  local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image docker_hub_status
+  local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image
+  local docker_hub_status
 
   expected_base_images=$'mirror.gcr.io/library/golang:1.27.2-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d\nmirror.gcr.io/library/node:24.18.0-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd\nmirror.gcr.io/library/nginx:stable-alpine3.20@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d'
   actual_base_images="$(sed -n 's/^FROM \([^[:space:]]*\).*/\1/p' deploy/teagram-web/Dockerfile)"
@@ -882,7 +891,8 @@ check_contract() {
     fail 'both Kubernetes CI jobs must use the pinned mirror.gcr.io k3s image'
 
   docker_hub_status=0
-  grep -R -n -i -E 'docker\.io|registry-1\.docker\.io|auth\.docker\.io' \
+  grep -r -n -i -E \
+    'docker\.io|registry-1\.docker\.io|auth\.docker\.io|^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)|^[[:space:]]*([[:alnum:]_-]+_)?image:[[:space:]]*([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)' \
     "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" \
     "$workflow" deploy/teagram-web || docker_hub_status=$?
   case "$docker_hub_status" in
