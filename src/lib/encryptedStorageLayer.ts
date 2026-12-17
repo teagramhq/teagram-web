@@ -281,23 +281,17 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const entriesToRemove = entriesToRestore.filter(({name, value}) =>
           Object.prototype.hasOwnProperty.call(next, name) && JSON.stringify(next[name]) === value
         );
-        if(!entriesToRemove.length) {
-          if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
-            await this.writeRecord(null, undefined, snapshot.revision);
-            this.record = {kind: 'empty', revision: snapshot.revision + 1};
-            return;
-          }
-
-          this.refreshRecordState(storedRecord, snapshot.revision);
-          return;
-        }
-
         entriesToRemove.forEach(({name}) => delete next[name]);
         if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
           await this.writeRecord(null, undefined, snapshot.revision);
           this.record = {kind: 'empty', revision: snapshot.revision + 1};
           return;
         }
+        if(!entriesToRemove.length) {
+          this.refreshRecordState(storedRecord, snapshot.revision);
+          return;
+        }
+
         const encryptedData = await EncryptedStorageLayer.encrypt(next, storedRecord.key);
         await this.writeRecord(encryptedData, storedRecord.key, snapshot.revision, next);
       });
