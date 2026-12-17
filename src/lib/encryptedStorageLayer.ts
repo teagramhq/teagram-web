@@ -439,9 +439,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const recordWasCleared = this.record.kind === 'cleared' || this.hasObservedRemoteClear(snapshot.revision);
         if(!snapshot.ciphertext && recordWasCleared) {
           remoteClearObserved = true;
-          if(retryFailed && this.failedEntries.size) {
+          if(this.failedEntries.size) {
             const names = Array.from(this.failedEntries.keys()).join(', ');
-            this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during flush: ${names}`);
+            const action = retryFailed ? 'during flush' : 'during write';
+            this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} ${action}: ${names}`);
           }
           this.failedEntries.clear();
           this.refreshRecordState(null, snapshot.revision);

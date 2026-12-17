@@ -705,6 +705,26 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('a normal save warns when a remote clear drops a previously failed entry', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    shared.failNextRecordWrite = true;
+
+    await expect(tabB.save('account2', {dc4_auth_key: 'failed'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.clear();
+    await expect(tabB.save('account3', {dc4_auth_key: 'new write'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('discarding failed entries for encrypted store localStorage__encrypted during write') &&
+      String(args[0]).includes('account2'))).toBe(true);
+    expect(shared.idb.has('data')).toBe(false);
+  });
+
   test('flush retries a failed save that had no record snapshot', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
