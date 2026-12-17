@@ -7,7 +7,12 @@
 
 import type {TransportType} from '@lib/mtproto/dcConfigurator';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
-import {isCrossServerProfileSearch, scopeServerStorageKey} from '@config/serverContext';
+import {isCrossServerProfileSearch} from '@config/serverContext';
+import {getKeptFlags, KEPT_FLAGS} from '@config/keptFlags';
+import type {KeptFlag} from '@config/keptFlags';
+
+export {getKeptFlags, KEPT_FLAGS};
+export type {KeptFlag};
 
 const PRIVATE_TARGET = isPrivateMtprotoTarget();
 const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
@@ -19,26 +24,6 @@ const CROSS_SERVER_PROFILE = isCrossServerProfileSearch(location.search);
  * them over in the worker's URL (makeWorkerURL), the way it hands over its own URL's flags.
  * Kept per server (scopeServerStorageKey): two servers on the same origin keep their own, as their accounts do.
  */
-
-const KEPT_FLAGS_KEY = 'experimental_flags';
-
-export const KEPT_FLAGS = [
-  'debug',
-  'logs',
-  'a11y',
-  'rtl',
-  'noSharedWorker',
-  'noServiceWorker',
-  'noWorker',
-  'noOffscreenCanvas',
-  'noObjectUrlRevoke',
-  'noPfs',
-  'http',
-  'noMultipleTransports',
-  'forceHideNonContactLinks'
-] as const;
-
-export type KeptFlag = typeof KEPT_FLAGS[number];
 
 // * switched while the app runs, and read by the page alone: kept out of the workers' URLs, kept or from the page's
 // * own, where switching one would start a second SharedWorker for the same accounts
@@ -53,56 +38,6 @@ export function isPageOnlyFlag(flag: string) {
 // * and tells its workers itself (setLogBufferEnabled), which one tab's own URL flag could not
 const isWorkerFlag = (flag: KeptFlag) => flag !== 'logs' && !isPageOnlyFlag(flag);
 
-function readKeptFlags(key = scopeServerStorageKey(KEPT_FLAGS_KEY)): Set<KeptFlag> {
-  const flags = JSON.parse(localStorage.getItem(key));
-  if(Array.isArray(flags)) {
-    return new Set(KEPT_FLAGS.filter((flag) => flags.includes(flag)));
-  }
-
-  return new Set();
-}
-
-export function getKeptFlags(): Set<KeptFlag> {
-  try {
-    return readKeptFlags();
-  } catch(err) {
-    return new Set();
-  }
-}
-
-/** A read-modify-write caller must distinguish an empty setting from a failed read. */
-export function getKeptFlagsForUpdate(): Set<KeptFlag> | undefined {
-  try {
-    return readKeptFlags();
-  } catch(err) {
-    console.error('could not read the experimental flags', err);
-    return undefined;
-  }
-}
-
-/** Whether the flags were saved: false when the browser refused the write, and the stored ones stay as they were */
-export function setKeptFlags(flags: ReadonlySet<KeptFlag>): boolean {
-  const list = KEPT_FLAGS.filter((flag) => flags.has(flag));
-  const key = scopeServerStorageKey(KEPT_FLAGS_KEY);
-  try {
-    if(list.length) localStorage.setItem(key, JSON.stringify(list));
-    else localStorage.removeItem(key);
-    return true;
-  } catch(err) {
-    console.error('could not save the experimental flags', err);
-    return false;
-  }
-}
-
-export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
-  const flags = getKeptFlagsForUpdate();
-  if(!flags) return false;
-
-  if(on) flags.add(flag);
-  else flags.delete(flag);
-  return setKeptFlags(flags);
-}
-
 // * what this page started with: the flags kept for its server, once that server's id is set (applyServerKeptFlags).
 // * Nothing is kept before that, so the picker and the code before the app runs on URL flags alone. A worker keeps
 // * none: it has no localStorage, and its page hands it the flags in its URL. A change made later applies from the
@@ -110,18 +45,11 @@ export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
 export let LOADED_KEPT_FLAGS: ReadonlySet<KeptFlag> = new Set();
 let keptFlagsApplied = false;
 const keptFlagsListeners = new Set<() => void>();
-const keptLogsListeners = new Set<(enabled: boolean) => void>();
 
 /** Calls `listener` once the kept flags take effect, so a value made from them when a module is evaluated can follow */
 export function onKeptFlagsApplied(listener: () => void) {
   keptFlagsListeners.add(listener);
   return () => keptFlagsListeners.delete(listener);
-}
-
-/** Follows this server's live log-collection setting across same-origin tabs. */
-export function onKeptLogsChanged(listener: (enabled: boolean) => void) {
-  keptLogsListeners.add(listener);
-  return () => keptLogsListeners.delete(listener);
 }
 
 export function getLoadedWorkerFlags(): KeptFlag[] {
@@ -245,25 +173,6 @@ export function applyServerKeptFlags() {
   LOADED_KEPT_FLAGS = getKeptFlags();
   Object.assign(Modes, deriveModes());
   keptFlagsListeners.forEach((listener) => listener());
-
-  if(typeof window !== 'undefined') {
-    const storageKey = scopeServerStorageKey(KEPT_FLAGS_KEY);
-    window.addEventListener('storage', (event) => {
-      if(event.key !== null && event.key !== storageKey) return;
-
-      let flags: Set<KeptFlag>;
-      try {
-        flags = readKeptFlags(storageKey);
-      } catch(err) {
-        return;
-      }
-
-      const enabled = flags.has('logs') || isFlagInURL('logs');
-      if(Modes.logs === enabled) return;
-      Modes.logs = enabled;
-      keptLogsListeners.forEach((listener) => listener(enabled));
-    });
-  }
 }
 
 export function shouldRewriteAuthTestMode(requestedTestMode: boolean) {

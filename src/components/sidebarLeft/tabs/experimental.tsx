@@ -15,7 +15,8 @@ import type {AppExperimentalTab} from '@components/solidJsTabs/tabs';
 import {toastNew} from '@components/toast';
 import {getAppVersionText} from '@config/app';
 import {DEBUG} from '@config/debug';
-import Modes, {getKeptFlags, getKeptFlagsForUpdate, getURLWithoutFlags, isFlagInURL, isFlagOn, KEPT_FLAGS, KeptFlag, onKeptFlagsApplied, onKeptLogsChanged, setKeptFlag, setKeptFlags} from '@config/modes';
+import Modes, {getKeptFlags, getURLWithoutFlags, isFlagInURL, isFlagOn, KEPT_FLAGS, KeptFlag, onKeptFlagsApplied} from '@config/modes';
+import {getKeptFlagsForUpdate, setKeptFlag, setKeptFlags} from '@config/keptFlagsWrite';
 import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {copyTextToClipboard} from '@helpers/clipboard';
@@ -174,8 +175,10 @@ const ExperimentalTab = () => {
 
   // * what is kept, under which debug mode collects anyway: Reset All clears it even then
   const [logs, setLogs] = createSignal(getKeptFlags().has('logs') || isFlagInURL('logs'));
-  onCleanup(onKeptLogsChanged(setLogs));
   onCleanup(onKeptFlagsApplied(() => setLogs(getKeptFlags().has('logs') || isFlagInURL('logs'))));
+  const onKeptLogsChanged = () => setLogs(Modes.logs);
+  window.addEventListener('teagram:kept-logs-changed', onKeptLogsChanged);
+  onCleanup(() => window.removeEventListener('teagram:kept-logs-changed', onKeptLogsChanged));
   let logsField: CheckboxField | undefined;
   const onLogsChange = (on: boolean) => {
     if(!setLogsCollected(on)) {

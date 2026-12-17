@@ -8,7 +8,8 @@
  */
 
 import {DEBUG} from '@config/debug';
-import Modes, {setKeptFlag} from '@config/modes';
+import Modes, {isFlagInURL} from '@config/modes';
+import {setKeptFlag} from '@config/keptFlagsWrite';
 import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import apiManagerProxy from '@lib/apiManagerProxy';
@@ -134,6 +135,20 @@ export function applyLogsCollected(collected: boolean) {
   }
 
   apiManagerProxy.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
+}
+
+export function handleKeptLogsStorageChange(value: string | null) {
+  let flags: unknown;
+  try {
+    flags = JSON.parse(value || '[]');
+  } catch(err) {
+    return;
+  }
+
+  const enabled = (Array.isArray(flags) && flags.includes('logs')) || isFlagInURL('logs');
+  if(Modes.logs === enabled) return;
+  applyLogsCollected(enabled);
+  window.dispatchEvent(new Event('teagram:kept-logs-changed'));
 }
 
 /**

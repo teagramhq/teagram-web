@@ -1,5 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
+import ExperimentalTab from '@components/sidebarLeft/tabs/experimental';
+import {LogTypes} from '@lib/logger';
 
 const mocks = vi.hoisted(() => ({
   toastNew: vi.fn(),
@@ -32,6 +34,11 @@ vi.mock('@lib/mainWorker/mainMessagePort', () => ({
   default: {getMasterInstance: () => ({invokeVoid: mocks.mtprotoInvoke})}
 }));
 
+vi.mock('@config/debug', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/debug')>(),
+  DEBUG: false
+}));
+
 const STORAGE_KEY = 'experimental_flags';
 
 const rowInputOf = (container: HTMLElement, title: string) => {
@@ -45,7 +52,7 @@ describe('Settings → Experimental when the browser refuses to save', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
-    vi.stubEnv('DEV', false);
+    vi.restoreAllMocks();
     localStorage.clear();
     container = document.createElement('div');
     document.body.append(container);
@@ -55,7 +62,6 @@ describe('Settings → Experimental when the browser refuses to save', () => {
     container.remove();
     localStorage.clear();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
     delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
     mocks.toastNew.mockClear();
     mocks.mtprotoInvoke.mockClear();
@@ -63,7 +69,6 @@ describe('Settings → Experimental when the browser refuses to save', () => {
   });
 
   it('puts the RTL switch back to its saved value and shows the error', async() => {
-    const {default: ExperimentalTab} = await import('@components/sidebarLeft/tabs/experimental');
     const dispose = render(() => <ExperimentalTab />, container);
 
     const rtl = rowInputOf(container, 'Experimental.RTL');
@@ -87,11 +92,13 @@ describe('Settings → Experimental when the browser refuses to save', () => {
   it('updates the live logs switch and both buffers when another same-server tab disables collection', async() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['logs']));
     const modes = await import('@config/modes');
+    await import('@lib/debug/mountLogExport');
     (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
     modes.applyServerKeptFlags();
-    const {isLogBufferEnabled} = await import('@lib/debug/logsBuffer');
-    await import('@lib/debug/mountLogExport');
-    const {default: ExperimentalTab} = await import('@components/sidebarLeft/tabs/experimental');
+    const {capture, clearLogBuffer, getLogEntries, isLogBufferEnabled} = await import('@lib/debug/logsBuffer');
+    clearLogBuffer();
+    capture(LogTypes.Error, '[test]', []);
+    expect(getLogEntries()).toHaveLength(1);
     const dispose = render(() => <ExperimentalTab />, container);
 
     const logs = rowInputOf(container, 'Experimental.Logs.Collect');
@@ -113,6 +120,8 @@ describe('Settings → Experimental when the browser refuses to save', () => {
       expect(mocks.mtprotoInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
       expect(mocks.serviceInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
     });
+    capture(LogTypes.Error, '[test]', []);
+    expect(getLogEntries()).toHaveLength(1);
 
     dispose();
   });

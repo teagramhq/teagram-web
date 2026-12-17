@@ -8,6 +8,7 @@ async function loadFresh() {
   const flags = await import('@config/modes');
   return {
     flags,
+    writes: await import('@config/keptFlagsWrite'),
     modes: flags.default,
     workerProxy: await import('@helpers/setWorkerProxy')
   };
@@ -21,16 +22,16 @@ describe('experimental flags', () => {
   });
 
   test('keeps only the flags it knows, in its own order, and forgets the key when none is left', async() => {
-    const {flags} = await loadFresh();
+    const {flags, writes} = await loadFresh();
     expect(flags.getKeptFlags().size).toBe(0);
 
-    flags.setKeptFlags(new Set(['noPfs', 'debug']));
+    writes.setKeptFlags(new Set(['noPfs', 'debug']));
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['debug', 'noPfs']);
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(['a11y', 'whatever', 1]));
     expect([...flags.getKeptFlags()]).toEqual(['a11y']);
 
-    flags.setKeptFlag('a11y', false);
+    writes.setKeptFlag('a11y', false);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
@@ -57,15 +58,15 @@ describe('experimental flags', () => {
   });
 
   test('a change made after the start waits for the next one', async() => {
-    const {flags, modes} = await loadFresh();
-    flags.setKeptFlag('debug', true);
+    const {flags, modes, writes} = await loadFresh();
+    writes.setKeptFlag('debug', true);
     expect(modes.debug).toBe(false);
     expect(flags.LOADED_KEPT_FLAGS.has('debug')).toBe(false);
   });
 
   test('does not overwrite saved flags when a read fails once', async() => {
-    const {flags} = await loadFresh();
-    expect(flags.setKeptFlags(new Set(['noPfs']))).toBe(true);
+    const {writes} = await loadFresh();
+    expect(writes.setKeptFlags(new Set(['noPfs']))).toBe(true);
 
     const originalGetItem = Storage.prototype.getItem;
     let failRead = true;
@@ -78,7 +79,7 @@ describe('experimental flags', () => {
     });
     const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    expect(flags.setKeptFlag('rtl', true)).toBe(false);
+    expect(writes.setKeptFlag('rtl', true)).toBe(false);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
     expect(reportError).toHaveBeenCalledWith('could not read the experimental flags', expect.any(DOMException));
   });
@@ -159,8 +160,8 @@ describe('experimental flags per server', () => {
 
   test('two servers on the origin keep their own flags, and the default server keeps the plain key', async() => {
     runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('a');
-    const {flags, modes} = await loadFresh();
-    expect(flags.setKeptFlags(new Set(['debug']))).toBe(true);
+    const {flags, modes, writes} = await loadFresh();
+    expect(writes.setKeptFlags(new Set(['debug']))).toBe(true);
     expect(localStorage.getItem(`teagram-${customServer('a')}:${STORAGE_KEY}`)).toBe('["debug"]');
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(modes.debug).toBe(false);
@@ -169,7 +170,7 @@ describe('experimental flags per server', () => {
     const other = await loadFresh();
     expect(other.flags.getKeptFlags().size).toBe(0);
     expect(other.modes.debug).toBe(false);
-    other.flags.setKeptFlag('logs', false);
+    other.writes.setKeptFlag('logs', false);
     expect(localStorage.getItem(`teagram-${customServer('a')}:${STORAGE_KEY}`)).toBe('["debug"]');
 
     delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
@@ -181,7 +182,7 @@ describe('experimental flags per server', () => {
   test('a flag saved for one server does not turn logging on for another', async() => {
     runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('a');
     const first = await loadFresh();
-    first.flags.setKeptFlag('logs', true);
+    first.writes.setKeptFlag('logs', true);
 
     runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = customServer('b');
     const second = await loadFresh();
@@ -190,20 +191,20 @@ describe('experimental flags per server', () => {
   });
 
   test('a save the browser refuses reports so, and the stored flags stay as they were', async() => {
-    const {flags} = await loadFresh();
-    expect(flags.setKeptFlags(new Set(['noPfs']))).toBe(true);
+    const {writes} = await loadFresh();
+    expect(writes.setKeptFlags(new Set(['noPfs']))).toBe(true);
 
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
     });
-    expect(flags.setKeptFlag('logs', true)).toBe(false);
+    expect(writes.setKeptFlag('logs', true)).toBe(false);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
     vi.restoreAllMocks();
 
     vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
       throw new DOMException('denied', 'SecurityError');
     });
-    expect(flags.setKeptFlags(new Set())).toBe(false);
+    expect(writes.setKeptFlags(new Set())).toBe(false);
     expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
   });
 });

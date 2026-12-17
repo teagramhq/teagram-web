@@ -15,10 +15,15 @@
  */
 
 import {MOUNT_CLASS_TO} from '@config/debug';
-import {onKeptLogsChanged} from '@config/modes';
+import {onKeptFlagsApplied} from '@config/modes';
+import {scopeServerStorageKey} from '@config/serverContext';
 
-onKeptLogsChanged((enabled) => {
-  void import('./exportLogs').then((logs) => logs.applyLogsCollected(enabled));
+onKeptFlagsApplied(() => {
+  const storageKey = scopeServerStorageKey('experimental_flags');
+  window.addEventListener('storage', (event) => {
+    if(event.key !== null && event.key !== storageKey) return;
+    void import('./exportLogs').then((logs) => logs.handleKeptLogsStorageChange(event.newValue));
+  });
 });
 
 if(MOUNT_CLASS_TO) {
