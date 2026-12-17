@@ -632,6 +632,7 @@ export default class AppStorage<
     try {
       if(shouldEncrypt) {
         mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
+        this.storageState = {kind: 'encrypted', storage: encryptedStorage};
         let remainingPlainEntries = await plainStorage.getAllEntries();
         const remainingPlainNames = new Set(remainingPlainEntries.map(([name]) => name as string));
         const missingSnapshotNames = plainEntries.map(([name]) => name as string)
@@ -673,8 +674,6 @@ export default class AppStorage<
 
           remainingPlainEntries = await plainStorage.getAllEntries();
         }
-
-        this.storageState = {kind: 'encrypted', storage: encryptedStorage};
       } else {
         const encryptedSnapshot = await encryptedStorage.readDecryptedSnapshot();
         const encryptedEntries = Object.entries(encryptedSnapshot.data);

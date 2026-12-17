@@ -81,8 +81,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private mergeReceipts = new WeakMap<EncryptedStorageMergeReceipt, EncryptedStorageMergeReceiptData>();
   private log: Logger;
 
-  private loadingDataPromise: Promise<StoredData>;
-  private cancelLoadingData: (data: StoredData) => void;
+  private loadingDataPromise: Promise<void>;
+  private cancelLoadingData: () => void;
   private clearingPromise: Promise<void>;
   private loadGeneration = 0;
   // * Separates saves queued before a remote clear from new saves issued after it
@@ -185,6 +185,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return data;
   }
 
+  private getCachedEntry(name: string) {
+    if(this.dirtyEntries.has(name) || this.failedEntries.has(name)) {
+      return Object.prototype.hasOwnProperty.call(this.dirtyData, name) ? this.dirtyData[name] : undefined;
+    }
+
+    return this.record.kind === 'present' ? this.record.data[name] : undefined;
+  }
+
   private discardFailedEntries(action: string) {
     if(!this.failedEntries.size) return;
 
@@ -222,14 +230,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     };
   }
 
-  public loadEncrypted(): Promise<StoredData> {
-    if(this.clearingPromise) return this.clearingPromise.then(() => this.getCachedData());
-    if(this.record.kind !== 'unseen') return Promise.resolve(this.getCachedData());
+  public loadEncrypted(): Promise<void> {
+    if(this.clearingPromise) return this.clearingPromise;
+    if(this.record.kind !== 'unseen') return Promise.resolve();
     if(this.loadingDataPromise) return this.loadingDataPromise;
 
     const generation = this.loadGeneration;
-    let cancelLoadingData: (data: StoredData) => void;
-    const invalidated = new Promise<StoredData>((resolve) => cancelLoadingData = resolve);
+    let cancelLoadingData: () => void;
+    const invalidated = new Promise<void>((resolve) => cancelLoadingData = resolve);
     const loadingDataPromise = Promise.race([this.loadFromIDB(generation), invalidated]);
     this.loadingDataPromise = loadingDataPromise;
     this.cancelLoadingData = cancelLoadingData;
@@ -805,10 +813,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const {snapshot, record} = await this.readCurrentRecord();
     if(generation !== this.loadGeneration) {
       if(this.clearingPromise) await this.clearingPromise;
-      return this.getCachedData();
+      return;
     }
     this.refreshRecordState(record, snapshot.revision, snapshot.clearEpoch);
-    return this.getCachedData();
   }
 
   private async refreshFromIDB() {
@@ -926,8 +933,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.ensureLoaded();
     if(!useCache) await this.refreshFromIDB();
 
-    const data = this.getCachedData();
-    return entryNames.map((entryName) => data[entryName]);
+    return entryNames.map((entryName) => this.getCachedEntry(entryName));
   }
 
   public async getAllEntries(): Promise<IDBStorage.Entries> {
@@ -1004,8 +1010,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     })();
     this.clearingPromise = clearingPromise;
     clearingPromise.then(
-      () => cancelLoadingData?.(this.getCachedData()),
-      () => cancelLoadingData?.(this.getCachedData())
+      () => cancelLoadingData?.(),
+      () => cancelLoadingData?.()
     ).then(() => {
       if(this.clearingPromise === clearingPromise) this.clearingPromise = undefined;
     });

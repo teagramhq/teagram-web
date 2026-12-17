@@ -278,6 +278,77 @@ test('passcode enable retries when a plain save races its conditional delete', a
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
 });
 
+test('passcode enable routes an in-flight save to encrypted storage before the final plaintext scan', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save('seed', 'snapshot value');
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await storage.get('seed', false);
+
+  let signalStorageRequested!: () => void;
+  let releaseStorage!: () => void;
+  const storageRequested = new Promise<void>((resolve) => signalStorageRequested = resolve);
+  const storageGate = new Promise<void>((resolve) => releaseStorage = resolve);
+  const getStorage = (storage as any).getStorage.bind(storage);
+  vi.spyOn(storage as any, 'getStorage').mockImplementation(async() => {
+    signalStorageRequested();
+    await storageGate;
+    return getStorage();
+  });
+
+  const getAllEntries = IDBStorage.prototype.getAllEntries;
+  let plainScans = 0;
+  let signalScanStarted!: () => void;
+  let releaseScan!: () => void;
+  const finalScanStarted = new Promise<void>((resolve) => signalScanStarted = resolve);
+  const scanGate = new Promise<void>((resolve) => releaseScan = resolve);
+  vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockImplementation(async function(this: any, ...args: any[]) {
+    const entries = await getAllEntries.apply(this, args as any);
+    if(this.storeName === 'webapp' && ++plainScans === 3) {
+      signalScanStarted();
+      await scanGate;
+    }
+    return entries;
+  });
+
+  const save = IDBStorage.prototype.save;
+  let savedStoreName: string | undefined;
+  let signalSaveStarted!: () => void;
+  const saveStarted = new Promise<void>((resolve) => signalSaveStarted = resolve);
+  const saveEncrypted = encryptedStorage.save.bind(encryptedStorage);
+  vi.spyOn(encryptedStorage, 'save').mockImplementation(async(...args: any[]) => {
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(names.includes('racingSave')) {
+      savedStoreName = 'webapp__encrypted';
+      signalSaveStarted();
+    }
+    return saveEncrypted(args[0], args[1]);
+  });
+  vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(async function(this: any, ...args: any[]) {
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(names.includes('racingSave')) {
+      savedStoreName = this.storeName;
+      signalSaveStarted();
+    }
+    return save.apply(this, args as any);
+  });
+
+  const racingSave = storage.set({racingSave: 'saved value'});
+  await storageRequested;
+  const migration = AppStorage.toggleEncryptedForAll(true);
+  await finalScanStarted;
+  releaseStorage();
+  await saveStarted;
+  releaseScan();
+  await Promise.all([migration, racingSave]);
+
+  expect(savedStoreName).toBe('webapp__encrypted');
+  await expect(plainStore.get('racingSave')).resolves.toBeUndefined();
+  await expect(encryptedStorage.get(['racingSave'])).resolves.toEqual(['saved value']);
+});
+
 test('passcode enable recopies a plaintext value that returns to its snapshot after an intervening copy', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();

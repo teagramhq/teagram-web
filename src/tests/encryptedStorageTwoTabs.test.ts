@@ -267,6 +267,16 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(tab.getAllKeys()).resolves.toEqual(Object.keys(seeded()));
   });
 
+  test('reads one cached value without copying the whole record', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    const getCachedData = vi.spyOn(tab, 'getCachedData');
+
+    await expect(tab.get(['account1'])).resolves.toEqual([seeded().account1]);
+
+    expect(getCachedData).not.toHaveBeenCalled();
+  });
+
   test('a delete in one tab stays deleted when another tab saves', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -1009,7 +1019,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       await Promise.allSettled([loading, clearing, queuedSave]);
     }
 
-    await expect(loading).resolves.toEqual({});
+    await expect(loading).resolves.toBeUndefined();
     expect(await tab.getAllEntries()).toEqual([]);
   });
 
