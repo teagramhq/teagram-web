@@ -83,10 +83,14 @@ jobs:
           path: dist-private
 
       - name: Build deployment image
-        run: docker build --pull --build-arg PRIVATE_ARTIFACT_COMMIT="$PRIVATE_ARTIFACT_COMMIT" --file deploy/teagram-web/Dockerfile --tag teagram-web:ci .
+        env:
+          IMAGE_REF: localhost:5000/teagram-web:ci
+        run: docker build --pull --build-arg PRIVATE_ARTIFACT_COMMIT="$PRIVATE_ARTIFACT_COMMIT" --file deploy/teagram-web/Dockerfile --tag "$IMAGE_REF" .
 
       - name: Start image and verify served stack
         shell: bash
+        env:
+          IMAGE_REF: localhost:5000/teagram-web:ci
         run: |
           set -euo pipefail
 
@@ -98,7 +102,7 @@ jobs:
 
           docker run --detach \
             --name "$container_name" \
-            teagram-web:ci
+            "$IMAGE_REF"
           if docker exec "$container_name" node --version >/dev/null 2>&1; then
             echo "the serving image contains a Node.js runtime"
             exit 1
@@ -235,7 +239,7 @@ jobs:
 
       - name: Prepare the Pages site from the image web root
         env:
-          IMAGE_REF: teagram-web:ci
+          IMAGE_REF: localhost:5000/teagram-web:ci
         run: |
           set -euo pipefail
           container_id="$(docker create "$IMAGE_REF")"
@@ -249,7 +253,7 @@ jobs:
 
       - name: Compare every static route of the k3s web image with the Pages site
         env:
-          IMAGE_REF: teagram-web:ci
+          IMAGE_REF: localhost:5000/teagram-web:ci
         run: |
           set -euo pipefail
           container_name=teagram-web-route-parity
@@ -303,7 +307,7 @@ jobs:
 
           jq -e '
             .name == "teagram-web-edge" and
-            .services.web.image == "teagram-web:local" and
+            .services.web.image == "localhost:5000/teagram-web:local" and
             (.services.web | has("mem_limit") | not) and
             (.services.web | has("cpus") | not) and
             (.services.web | has("pids_limit") | not) and
