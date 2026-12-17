@@ -691,6 +691,49 @@ test('passcode enable does not restore a snapshot after a concurrent clear rejec
   expect(await rawEncryptedStore.get('data')).toBeUndefined();
 });
 
+test('passcode enable aborts when browser storage refuses to remove a plaintext value', async() => {
+  const key = 'migrationStrictDelete';
+  const storage = new LocalStorageController<Record<string, unknown>>([key]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', {[key]: 'plaintext secret'});
+
+  const originalLocalStorage = localStorage;
+  const browserValues = new Map<string, string>();
+  for(let index = 0; index < originalLocalStorage.length; ++index) {
+    const name = originalLocalStorage.key(index);
+    const value = name && originalLocalStorage.getItem(name);
+    if(name && value !== null) browserValues.set(name, value);
+  }
+  const storageKey = Array.from(browserValues.keys()).find((name) => name.endsWith(key));
+  expect(storageKey).toBeDefined();
+
+  const removeFailure = new Error('injected browser localStorage remove failure');
+  const browserStorage = {
+    get length() { return browserValues.size; },
+    key: vi.fn((index: number) => Array.from(browserValues.keys())[index] ?? null),
+    getItem: vi.fn((name: string) => browserValues.get(name) ?? null),
+    setItem: vi.fn((name: string, value: string) => browserValues.set(name, String(value))),
+    removeItem: vi.fn((name: string) => {
+      if(name === storageKey) throw removeFailure;
+      browserValues.delete(name);
+    }),
+    clear: vi.fn(() => browserValues.clear())
+  };
+  vi.stubGlobal('localStorage', browserStorage);
+
+  try {
+    await expect(storage.encryptEncryptable()).rejects.toBe(removeFailure);
+    expect(browserValues.get(storageKey!)).toBe(JSON.stringify('plaintext secret'));
+    await expect(encryptedStorage.get([key])).resolves.toEqual([undefined]);
+  } finally {
+    vi.unstubAllGlobals();
+    originalLocalStorage.removeItem(storageKey!);
+    await encryptedStorage.clear();
+  }
+});
+
 for(const deleteTiming of ['before', 'after'] as const) {
   test(`passcode enable rollback preserves an encrypted deletion made ${deleteTiming} the merge`, async() => {
     const db = getCommonDatabaseState();
@@ -710,7 +753,7 @@ for(const deleteTiming of ['before', 'after'] as const) {
     const failure = new Error('injected plaintext cleanup failure');
     const localStorageProxy = storage.localStorageProxy.bind(storage);
     vi.spyOn(storage, 'localStorageProxy').mockImplementation(async(type, ...args) => {
-      if(type === 'delete') throw failure;
+      if(type === 'deleteStrict') throw failure;
       return localStorageProxy(type, ...args);
     });
 

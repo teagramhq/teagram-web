@@ -429,14 +429,14 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         }
 
         for(const [key] of filteredEntries) {
-          await this.localStorageProxy('delete', key);
+          await this.localStorageProxy('deleteStrict', key);
         }
       } catch(error) {
         const rollbackErrors: unknown[] = [];
 
         for(let i = 0; i < encryptableKeys.length; ++i) {
           try {
-            if(values[i] === undefined) await this.localStorageProxy('delete', encryptableKeys[i]);
+            if(values[i] === undefined) await this.localStorageProxy('deleteStrict', encryptableKeys[i]);
             else await this.localStorageProxy('set', {[encryptableKeys[i]]: values[i]});
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
