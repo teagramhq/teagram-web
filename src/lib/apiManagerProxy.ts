@@ -98,7 +98,10 @@ import {
   reconcileObjectURLMirrorValue,
   reconcilePeerMirrorBatch,
   dispatchPeerMirrorBatchChatUpdates,
-  applyPeerMirrorBatch
+  applyPeerMirrorBatch,
+  createLoggedOutURL,
+  getLoggingOutEventKey,
+  runLoggingOutCleanup
 } from './apiManagerProxyUtils';
 
 function withRuntimeMtprotoTarget(url: string | URL) {
@@ -120,7 +123,6 @@ import type {
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
-import {createLoggedOutURL, getLoggingOutEventKey, runLoggingOutCleanup} from './apiManagerProxyLoggingOut';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 

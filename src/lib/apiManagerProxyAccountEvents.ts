@@ -8,7 +8,7 @@ import appNavigationController from '@components/appNavigationController';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {replaceAppStateSilent} from '@stores/appState';
-import {createLoggedOutURL, getLoggingOutEventKey, runLoggingOutCleanup} from './apiManagerProxyLoggingOut';
+import {createLoggedOutURL, getLoggingOutEventKey, runLoggingOutCleanup} from './apiManagerProxyUtils';
 
 type LoggingOutPayload = BroadcastEvents['logging_out'];
 type LoggingOutFold = {
