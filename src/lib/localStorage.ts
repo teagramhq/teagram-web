@@ -45,7 +45,7 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
   }
 
-  public get<T extends keyof Storage>(key: T, useCache = true): Storage[T] {
+  public get<T extends keyof Storage>(key: T, useCache = true, strict = false): Storage[T] {
     if(this.cache.hasOwnProperty(key) && useCache) {
       return this.cache[key];
     } else if(this.useStorage) {
@@ -61,8 +61,9 @@ class LocalStorage<Storage extends Record<string, any>> {
         try {
           value = JSON.parse(value);
         } catch(error) {
-          this.log.warn('could not parse local storage value', key, error);
           delete this.cache[key];
+          if(strict) throw new Error(`Could not parse local storage value for ${String(key)}`);
+          this.log.warn('could not parse local storage value', key, error);
           value = undefined;
         }
       } else {
@@ -73,6 +74,10 @@ class LocalStorage<Storage extends Record<string, any>> {
     } else {
       throw makeError('STORAGE_OFFLINE');
     }
+  }
+
+  public getStrict<T extends keyof Storage>(key: T) {
+    return this.get(key, false, true);
   }
 
   public set(obj: Partial<Storage>, onlyLocal = false) {
@@ -176,6 +181,45 @@ class LocalStorage<Storage extends Record<string, any>> {
     this.deleteItem(key, saveLocal, true);
   }
 
+  public deleteIfValueMatches(key: keyof Storage, expectedValue: any): 'deleted' | 'missing' | 'changed' {
+    const storageKey = this.prefix + (key as string);
+    let currentValue: string | null;
+    try {
+      currentValue = localStorage.getItem(storageKey);
+    } catch(error) {
+      this.useStorage = false;
+      throw error;
+    }
+
+    if(currentValue === null) {
+      delete this.cache[key];
+      return 'missing';
+    }
+
+    let parsedValue: any;
+    try {
+      parsedValue = JSON.parse(currentValue);
+    } catch(error) {
+      delete this.cache[key];
+      throw new Error(`Could not parse local storage value for ${String(key)}`);
+    }
+
+    if(JSON.stringify(parsedValue) !== JSON.stringify(expectedValue)) {
+      delete this.cache[key];
+      return 'changed';
+    }
+
+    try {
+      localStorage.removeItem(storageKey);
+    } catch(error) {
+      this.useStorage = false;
+      throw error;
+    }
+
+    delete this.cache[key];
+    return 'deleted';
+  }
+
   public clear(preserveKeys: (keyof Storage)[] = []) {
     try {
       const obj: Partial<Storage> = {};
@@ -231,7 +275,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 export interface LocalStorageProxyTask extends WorkerTaskTemplate {
   type: 'localStorageProxy',
   payload: {
-    type: 'set' | 'get' | 'delete' | 'deleteStrict' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
+    type: 'set' | 'get' | 'getStrict' | 'delete' | 'deleteStrict' | 'deleteIfValueMatches' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
     args: any[]
   }
 };
@@ -411,7 +455,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
       const encryptableKeys = Array.from(this.encryptableKeys.values());
-      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('get', key)));
+      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('getStrict', key)));
 
       const filteredEntries = encryptableKeys
       /*                    */.map((key, idx) => [key, values[idx]] as const)
@@ -431,9 +475,21 @@ export default class LocalStorageController<Storage extends Record<string, any>>
           await this.localStorageProxy('set', {[key]: value}, /* onlyLocal = */true);
         }
 
-        for(const [key] of filteredEntries) {
-          await this.localStorageProxy('deleteStrict', key);
-          removedKeys.add(key as keyof Storage);
+        const staleKeys: string[] = [];
+        const changedKeys: string[] = [];
+        for(const [key, value] of filteredEntries) {
+          const result = await this.localStorageProxy<'deleted' | 'missing' | 'changed'>('deleteIfValueMatches', key, value);
+          if(result === 'deleted') {
+            removedKeys.add(key as keyof Storage);
+          } else {
+            staleKeys.push(key as string);
+            if(result === 'changed') changedKeys.push(key as string);
+          }
+        }
+
+        if(staleKeys.length) await this.encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, staleKeys);
+        if(changedKeys.length) {
+          throw new Error(`Local storage keys changed during encryption migration: ${changedKeys.join(', ')}`);
         }
       } catch(error) {
         const rollbackErrors: unknown[] = [];

@@ -339,6 +339,40 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     return results;
   }
 
+  public async restoreIfValueMatches(
+    entryName: string,
+    expected: {present: boolean, value: any},
+    previous: {present: boolean, value: any},
+    storeName?: StoreName
+  ) {
+    let restored = false;
+    await this.getObjectStore('readwrite', (objectStore) => {
+      const keyRequest = objectStore.getKey(entryName);
+      keyRequest.onsuccess = () => {
+        const present = keyRequest.result !== undefined;
+        if(present !== expected.present) return;
+
+        const restore = () => {
+          const request = previous.present ? objectStore.put(previous.value, entryName) : objectStore.delete(entryName);
+          request.onsuccess = () => restored = true;
+        };
+
+        if(!present) {
+          restore();
+          return;
+        }
+
+        const valueRequest = objectStore.get(entryName);
+        valueRequest.onsuccess = () => {
+          if(JSON.stringify(valueRequest.result) === JSON.stringify(expected.value)) restore();
+        };
+      };
+      return [];
+    }, DEBUG ? `restoreIfValueMatches: ${entryName}` : '', storeName);
+
+    return restored;
+  }
+
   public clear(storeName?: StoreName): Promise<void> {
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }

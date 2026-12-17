@@ -249,6 +249,85 @@ test('passcode enable treats an undefined plaintext row as a deletion of the enc
   await expect(encryptedStorage.getAllEntries()).resolves.toEqual([]);
 });
 
+test('passcode enable removes an initial merge copy when plaintext becomes undefined before cleanup', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'telegramBotToken';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save(key, 'plaintext token');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
+    const receipt = await mergeDecrypted(data);
+    await plainStore.save(key, undefined);
+    return receipt;
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  await expect(plainStore.getAllEntries()).resolves.toEqual([]);
+  await expect(encryptedStorage.getAllEntries()).resolves.toEqual([]);
+});
+
+test('passcode enable removes a retry copy when plaintext becomes undefined during cleanup', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'telegramBotToken';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save(key, 'initial token');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
+    const receipt = await mergeDecrypted(data);
+    await plainStore.save(key, 'retry token');
+    return receipt;
+  });
+
+  const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
+  let removedByOtherTab = false;
+  vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && !removedByOtherTab && args[0].some(([name]: [string]) => name === key)) {
+      removedByOtherTab = true;
+      await plainStore.save(key, undefined);
+    }
+    return deleteIfValuesMatch.apply(this, args as any);
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  expect(removedByOtherTab).toBe(true);
+  await expect(plainStore.getAllEntries()).resolves.toEqual([]);
+  await expect(encryptedStorage.getAllEntries()).resolves.toEqual([]);
+});
+
+test('passcode enable preserves an encrypted replacement while removing an initial merge copy', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'telegramBotToken';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save(key, 'plaintext token');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data) => {
+    const receipt = await mergeDecrypted(data);
+    await encryptedStore.save('data', encryptForTest({[key]: 'replacement token'}, KEY));
+    await plainStore.save(key, undefined);
+    return receipt;
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  await expect(plainStore.getAllEntries()).resolves.toEqual([]);
+  await expect(encryptedStorage.get([key])).resolves.toEqual(['replacement token']);
+});
+
 test('passcode enable keeps ciphertext another tab wrote after the empty migration snapshot', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();
@@ -555,15 +634,14 @@ test('passcode enable preserves encrypted data when plaintext rollback also fail
   const logError = vi.spyOn((appStorage as any).log, 'error');
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
 
-  const save = IDBStorage.prototype.save;
+  const restoreIfValueMatches = IDBStorage.prototype.restoreIfValueMatches;
   let failRestore = true;
-  const restore = vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(async function(this: any, ...args: any[]) {
-    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
-    if(this.storeName === 'webapp' && failRestore && names.includes(keyA)) {
+  const restore = vi.spyOn(IDBStorage.prototype, 'restoreIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && failRestore && args[0] === keyA) {
       failRestore = false;
       throw new Error('injected plaintext restore failure');
     }
-    return save.apply(this, args as any);
+    return restoreIfValueMatches.apply(this, args as any);
   });
 
   const deleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
@@ -617,6 +695,52 @@ test('passcode enable removes a snapshot copy when another tab deletes plaintext
   read.mockRestore();
   await expect(plainStore.get(key)).resolves.toBeUndefined();
   await expect(encryptedStorage.get([key])).resolves.toEqual([undefined]);
+});
+
+test('passcode disable rollback preserves a plaintext write racing its restore', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(true);
+  const db = makeDatabase();
+  const key = 'rollbackRace';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await plainStore.save(key, 'previous plaintext');
+  await seedEncryptedStorage(encryptedStorage, {[key]: 'encrypted value'});
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  let rollbackStarted = false;
+  let competingWriteMade = false;
+  const failure = new Error('injected encrypted store clear failure');
+  vi.spyOn(encryptedStorage, 'clearIfUnchanged').mockImplementation(async() => {
+    rollbackStarted = true;
+    throw failure;
+  });
+
+  const get = IDBStorage.prototype.get;
+  vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
+    const result = await get.apply(this, args as any);
+    const names = Array.isArray(args[0]) ? args[0] : [args[0]];
+    if(rollbackStarted && this.storeName === 'webapp' && names.includes(key) && !competingWriteMade) {
+      competingWriteMade = true;
+      await plainStore.save(key, 'competing plaintext');
+    }
+    return result;
+  });
+
+  const restore = (IDBStorage.prototype as any).restoreIfValueMatches;
+  if(restore) {
+    vi.spyOn(IDBStorage.prototype as any, 'restoreIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
+      if(rollbackStarted && this.storeName === 'webapp' && args[0] === key && !competingWriteMade) {
+        competingWriteMade = true;
+        await plainStore.save(key, 'competing plaintext');
+      }
+      return restore.apply(this, args);
+    });
+  }
+
+  await expect(AppStorage.toggleEncryptedForAll(false)).rejects.toBe(failure);
+
+  expect(competingWriteMade).toBe(true);
+  await expect(plainStore.get(key)).resolves.toBe('competing plaintext');
 });
 
 test('passcode disable aborts and preserves an encrypted deletion made during the plaintext copy', async() => {
@@ -887,7 +1011,7 @@ test('passcode enable copies plaintext values into the window cache before delet
   const localStorageProxy = storage.localStorageProxy.bind(storage);
   vi.spyOn(storage as any, 'localStorageProxy').mockImplementation(async(...args: any[]) => {
     const [type] = args;
-    if(type === 'deleteStrict') cachedValueBeforeDelete = (storage as any).storage.cache[key];
+    if(type === 'deleteIfValueMatches') cachedValueBeforeDelete = (storage as any).storage.cache[key];
     return localStorageProxy(type as any, ...args.slice(1));
   });
 
@@ -900,6 +1024,76 @@ test('passcode enable copies plaintext values into the window cache before delet
     const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
     .find((name) => name?.endsWith(key));
     if(storageKey) localStorage.removeItem(storageKey);
+    await encryptedStorage.clear();
+  }
+});
+
+test('passcode enable does not restore plaintext removed by another tab when later cleanup fails', async() => {
+  const removedByOtherTab = 'migrationRemovedByOtherTab';
+  const removedByMigration = 'migrationRemovedByMigration';
+  const cleanupFailureKey = 'migrationCleanupFailure';
+  const values = {
+    [removedByOtherTab]: 'removed elsewhere',
+    [removedByMigration]: 'removed here',
+    [cleanupFailureKey]: 'cleanup fails'
+  };
+  const storage = new LocalStorageController<Record<string, unknown>>([
+    removedByOtherTab,
+    removedByMigration,
+    cleanupFailureKey
+  ]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', values);
+
+  const failure = new Error('injected plaintext cleanup failure');
+  const localStorageProxy = storage.localStorageProxy.bind(storage);
+  vi.spyOn(storage as any, 'localStorageProxy').mockImplementation(async(...args: any[]) => {
+    const [type, key] = args;
+    if((type === 'deleteStrict' || type === 'deleteIfValueMatches') && key === removedByOtherTab) {
+      await localStorageProxy('delete', key);
+    }
+    if((type === 'deleteStrict' || type === 'deleteIfValueMatches') && key === cleanupFailureKey) throw failure;
+    return localStorageProxy(type as any, ...args.slice(1));
+  });
+
+  try {
+    await expect(storage.encryptEncryptable()).rejects.toBe(failure);
+
+    await expect(localStorageProxy('get', removedByOtherTab)).resolves.toBeUndefined();
+    await expect(localStorageProxy('get', removedByMigration)).resolves.toBe(values[removedByMigration]);
+    await expect(localStorageProxy('get', cleanupFailureKey)).resolves.toBe(values[cleanupFailureKey]);
+    await expect(encryptedStorage.get([removedByOtherTab, removedByMigration, cleanupFailureKey]))
+    .resolves.toEqual([undefined, undefined, undefined]);
+  } finally {
+    for(const key of Object.keys(values)) await localStorageProxy('delete', key);
+    await encryptedStorage.clear();
+  }
+});
+
+test('passcode enable rejects a truncated plaintext account record without logging its value', async() => {
+  const key = 'account1';
+  const malformed = '{"dc2_server_salt":"truncated"';
+  const storage = new LocalStorageController<Record<string, unknown>>([key]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', {[key]: 'valid placeholder'});
+  const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+  .find((name) => name?.endsWith(key));
+  expect(storageKey).toBeDefined();
+  localStorage.setItem(storageKey!, malformed);
+  const warn = vi.spyOn((storage as any).log, 'warn');
+
+  try {
+    await expect(storage.encryptEncryptable()).rejects.toThrow(`Could not parse local storage value for ${key}`);
+
+    expect(localStorage.getItem(storageKey!)).toBe(malformed);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(malformed);
+    await expect(encryptedStorage.get([key])).resolves.toEqual([undefined]);
+  } finally {
+    localStorage.removeItem(storageKey!);
     await encryptedStorage.clear();
   }
 });
@@ -1043,7 +1237,7 @@ for(const deleteTiming of ['before', 'after'] as const) {
     const failure = new Error('injected plaintext cleanup failure');
     const localStorageProxy = storage.localStorageProxy.bind(storage);
     vi.spyOn(storage, 'localStorageProxy').mockImplementation(async(type, ...args) => {
-      if(type === 'deleteStrict') throw failure;
+      if(type === 'deleteIfValueMatches') throw failure;
       return localStorageProxy(type, ...args);
     });
 

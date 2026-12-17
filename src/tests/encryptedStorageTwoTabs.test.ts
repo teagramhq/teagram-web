@@ -277,6 +277,16 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(getCachedData).not.toHaveBeenCalled();
   });
 
+  test('a delete queued after a save to a loaded empty store stays deleted', async() => {
+    const tab = await openTab(KEY_OLD);
+
+    const saving = tab.save('account2', {dc4_auth_key: 'created'});
+    const deleting = tab.delete('account2');
+    await Promise.all([saving, deleting]);
+
+    expect(readRecord(KEY_OLD)).toEqual({});
+  });
+
   test('a delete in one tab stays deleted when another tab saves', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);

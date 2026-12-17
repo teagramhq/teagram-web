@@ -910,23 +910,23 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.assertCurrentGeneration(generation, 'before the save');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
 
-    if(this.record.kind === 'unseen' || this.record.kind === 'empty') {
-      await this.withStoreLock(async() => {
-        this.assertCurrentGeneration(generation, 'before the save');
-        this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
-        const snapshot = await this.readRecordSnapshot();
-        if(!snapshot.ciphertext) this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
-      });
-      this.assertCurrentGeneration(generation, 'before the save');
-      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
-    }
-
     const names = toArray(entryName);
     const values = toArray(value);
 
     await this.queueOperation(async() => {
       this.assertCurrentGeneration(generation, 'before the save');
       this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+
+      if(this.record.kind === 'unseen' || this.record.kind === 'empty') {
+        await this.withStoreLock(async() => {
+          this.assertCurrentGeneration(generation, 'before the save');
+          this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+          const snapshot = await this.readRecordSnapshot();
+          if(!snapshot.ciphertext) this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
+        });
+        this.assertCurrentGeneration(generation, 'before the save');
+        this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
+      }
 
       if(this.record.kind === 'cleared') {
         // * This save is newer than the dropped batch, so it may start a fresh record

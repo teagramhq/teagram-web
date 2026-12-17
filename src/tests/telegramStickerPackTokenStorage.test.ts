@@ -249,32 +249,32 @@ describe('Telegram bot token storage', () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(savedToken);
   });
 
-  it('waits for encrypted deletion to flush before reporting removal and survives a fresh storage read', async() => {
+  it('waits for encrypted deletion to persist before reporting removal and survives a fresh storage read', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
-    let startedFlush!: () => void;
-    const flushStarted = new Promise<void>((resolve) => { startedFlush = resolve; });
-    let finishFlush!: () => void;
-    const flushGate = new Promise<void>((resolve) => { finishFlush = resolve; });
-    const flush = EncryptedStorageLayer.prototype.flush;
-    vi.spyOn(EncryptedStorageLayer.prototype, 'flush').mockImplementation(async function(this: EncryptedStorageLayer<any>) {
-      startedFlush();
-      await flushGate;
-      await flush.call(this);
+    let startedDelete!: () => void;
+    const deleteStarted = new Promise<void>((resolve) => { startedDelete = resolve; });
+    let finishDelete!: () => void;
+    const deleteGate = new Promise<void>((resolve) => { finishDelete = resolve; });
+    const remove = EncryptedStorageLayer.prototype.delete;
+    vi.spyOn(EncryptedStorageLayer.prototype, 'delete').mockImplementation(async function(this: EncryptedStorageLayer<any>, ...args: any[]) {
+      startedDelete();
+      await deleteGate;
+      await remove.call(this, args[0]);
     });
 
     let removalSettled = false;
     const removal = removeTelegramBotToken(accountNumber).then(() => { removalSettled = true; });
-    await flushStarted;
+    await deleteStarted;
     expect(removalSettled).toBe(false);
-    finishFlush();
+    finishDelete();
     await removal;
 
     expect(await readAfterStorageReload()).toBeUndefined();
   });
 
-  it('propagates encrypted flush failures and leaves the token available after reload', async() => {
+  it('propagates an encrypted flush failure after the token deletion persists', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
@@ -283,7 +283,7 @@ describe('Telegram bot token storage', () => {
     await expect(removeTelegramBotToken(accountNumber)).rejects.toThrow('encrypted session storage flush failed');
     vi.restoreAllMocks();
 
-    expect(await readAfterStorageReload()).toBe(savedToken);
+    expect(await readAfterStorageReload()).toBeUndefined();
   });
 
   it('propagates encrypted delete failures and preserves the token after reload', async() => {
@@ -295,5 +295,21 @@ describe('Telegram bot token storage', () => {
     vi.restoreAllMocks();
 
     expect(await readAfterStorageReload()).toBe(savedToken);
+  });
+
+  it('does not retry a rejected token save before a failed removal', async() => {
+    await preparePasscodeStorage();
+    const saveFailure = new Error('injected token save failure');
+    idbDatabase.saveFailure = saveFailure;
+
+    await expect(saveTelegramBotToken(accountNumber, savedToken)).rejects.toBe(saveFailure);
+    idbDatabase.saveFailure = undefined;
+
+    const deleteFailure = new Error('injected token removal failure');
+    vi.spyOn(EncryptedStorageLayer.prototype, 'delete').mockRejectedValue(deleteFailure);
+    await expect(removeTelegramBotToken(accountNumber)).rejects.toBe(deleteFailure);
+    vi.restoreAllMocks();
+
+    expect(await readAfterStorageReload()).toBeUndefined();
   });
 });

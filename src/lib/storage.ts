@@ -52,6 +52,7 @@ export class AppStorageMigrationError extends Error {
 type StorageSelection<T extends Database<any>> =
   | {kind: 'plain', storage: IDBStorage<T>}
   | {kind: 'encrypted', storage: EncryptedStorageLayer<T>};
+type StorageEntrySnapshot = {present: boolean, value: any};
 
 /* Storage extends {[name: string]: any} *//* Storage extends Record<string, any> */
 export default class AppStorage<
@@ -595,7 +596,7 @@ export default class AppStorage<
     const plainEntries = await plainStorage.getAllEntries();
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
     const lastCopiedPlainValues = new Map(plainValues);
-    const plainChanges = new Map<string, {written: any, previous: any, hadPrevious: boolean}>();
+    const plainChanges = new Map<string, {written: StorageEntrySnapshot, previous: StorageEntrySnapshot}>();
     const encryptedEntriesToPreserve = new Set<string>();
     let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
     const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
@@ -621,14 +622,10 @@ export default class AppStorage<
       const rollbackErrors: unknown[] = [];
       for(const [name, change] of plainChanges) {
         try {
-          const current = await plainStorage.get(name);
-          if(JSON.stringify(current) !== JSON.stringify(change.written)) {
+          const restored = await plainStorage.restoreIfValueMatches(name, change.written, change.previous);
+          if(!restored) {
             this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
-            continue;
           }
-
-          if(change.hadPrevious) await plainStorage.save(name, change.previous);
-          else await plainStorage.delete(name);
         } catch(error) {
           encryptedEntriesToPreserve.add(name);
           this.log.error(`failed to restore plaintext key ${name} during migration rollback`, error);
@@ -700,7 +697,10 @@ export default class AppStorage<
                 } else if(result === 'missing') {
                   missingNames.push(key);
                 } else {
-                  plainChanges.set(key, {written: undefined, previous: current, hadPrevious: true});
+                  plainChanges.set(key, {
+                    written: {present: false, value: undefined},
+                    previous: {present: true, value: current}
+                  });
                   if(current === undefined) deletedUndefinedNames.push(key);
                 }
               });
@@ -711,6 +711,7 @@ export default class AppStorage<
                     [{name, value: JSON.stringify(encryptedBaseline[name])}] : []
                 );
                 if(entriesToDelete.length) await encryptedStorage.rollbackMergeDecrypted(undefined, entriesToDelete);
+                await removeEncryptedCopiesForMissingPlain(deletedUndefinedNames);
               }
               await removeEncryptedCopiesForMissingPlain(missingNames);
               pendingNames = changedNames;
@@ -724,8 +725,10 @@ export default class AppStorage<
         const encryptedEntries = Object.entries(encryptedSnapshot.data);
         if(encryptedEntries.length) {
           encryptedEntries.forEach(([name, value]) => {
-            const hadPrevious = plainValues.has(name);
-            plainChanges.set(name, {written: value, previous: plainValues.get(name), hadPrevious});
+            plainChanges.set(name, {
+              written: {present: true, value},
+              previous: {present: plainValues.has(name), value: plainValues.get(name)}
+            });
           });
           await plainStorage.save(encryptedEntries.map((entry) => entry[0] as string), encryptedEntries.map((entry) => entry[1]));
         }
