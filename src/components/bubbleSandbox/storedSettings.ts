@@ -9,7 +9,8 @@ const STORAGE_KEY = 'bubble-sandbox';
 export function readStored(): Stored {
   try {
     return JSON.parse(localStorage.getItem(scopeServerStorageKey(STORAGE_KEY))) || {};
-  } catch{
+  } catch(err) {
+    console.error('could not read the bubble sandbox settings', err);
     return {};
   }
 }
@@ -17,5 +18,7 @@ export function readStored(): Stored {
 export function store(patch: Stored) {
   try {
     localStorage.setItem(scopeServerStorageKey(STORAGE_KEY), JSON.stringify({...readStored(), ...patch}));
-  } catch{}
+  } catch(err) {
+    console.error('could not save the bubble sandbox settings', err);
+  }
 }

@@ -11,6 +11,7 @@ describe('bubble sandbox stored settings', () => {
   afterEach(() => {
     delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_SERVER_ID__;
     localStorage.clear();
+    vi.restoreAllMocks();
   });
 
   it('keeps each server\'s custom text and settings apart', () => {
@@ -34,5 +35,24 @@ describe('bubble sandbox stored settings', () => {
 
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(`teagram-${CUSTOM_ID}:${STORAGE_KEY}`)).toBe(JSON.stringify({customText: 'custom text'}));
+  });
+
+  it('reports corrupt stored settings before returning defaults', () => {
+    localStorage.setItem(STORAGE_KEY, '{');
+    const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(readStored()).toEqual({});
+    expect(reportError).toHaveBeenCalledWith('could not read the bubble sandbox settings', expect.any(SyntaxError));
+  });
+
+  it('reports a failed write without throwing', () => {
+    const error = new DOMException('Storage is full.', 'QuotaExceededError');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw error;
+    });
+    const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(() => store({customText: 'custom text'})).not.toThrow();
+    expect(reportError).toHaveBeenCalledWith('could not save the bubble sandbox settings', error);
   });
 });

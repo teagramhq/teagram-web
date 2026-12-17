@@ -66,6 +66,7 @@ export function getKeptFlags(): Set<KeptFlag> {
   try {
     return readKeptFlags();
   } catch(err) {
+    console.error('could not read the experimental flags', err);
     return new Set();
   }
 }

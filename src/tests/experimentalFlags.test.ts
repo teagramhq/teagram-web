@@ -19,6 +19,7 @@ describe('experimental flags', () => {
     localStorage.removeItem(STORAGE_KEY);
     delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
     delete (globalThis as {__TEAGRAM_WORKER_SEARCH__?: string}).__TEAGRAM_WORKER_SEARCH__;
+    vi.restoreAllMocks();
   });
 
   test('keeps only the flags it knows, in its own order, and forgets the key when none is left', async() => {
@@ -40,6 +41,20 @@ describe('experimental flags', () => {
     const {flags, modes} = await loadFresh();
     expect(flags.getKeptFlags().size).toBe(0);
     expect(modes.debug).toBe(false);
+  });
+
+  test('reports a failed kept-flags read', async() => {
+    const error = new DOMException('Storage is temporarily unavailable.', 'SecurityError');
+    const originalGetItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+      if(key === STORAGE_KEY) throw error;
+      return originalGetItem.call(this, key);
+    });
+    const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {flags} = await loadFresh();
+
+    expect(flags.getKeptFlags().size).toBe(0);
+    expect(reportError).toHaveBeenCalledWith('could not read the experimental flags', error);
   });
 
   test('Modes starts with the kept flags once its server is set, as it does with the URL\'s', async() => {
