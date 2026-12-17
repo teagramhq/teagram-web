@@ -3,9 +3,12 @@ import {render} from 'solid-js/web';
 
 const mocks = vi.hoisted(() => ({
   toastNew: vi.fn(),
+  mtprotoInvoke: vi.fn(),
+  serviceInvoke: vi.fn(),
   tab: {
     eventListener: {addEventListener: vi.fn()},
-    slider: {createTab: vi.fn(() => ({open: vi.fn()}))}
+    slider: {createTab: vi.fn(() => ({open: vi.fn()}))},
+    payload: {animationData: undefined as unknown as import('@components/solidJsTabs/tabs').ExperimentalTabPayload['animationData']}
   }
 }));
 
@@ -22,7 +25,11 @@ vi.mock('@hooks/useIsConfirmationNeededOnClose', () => ({
 }));
 
 vi.mock('@lib/apiManagerProxy', () => ({
-  default: {}
+  default: {serviceMessagePort: {invokeVoid: mocks.serviceInvoke}}
+}));
+
+vi.mock('@lib/mainWorker/mainMessagePort', () => ({
+  default: {getMasterInstance: () => ({invokeVoid: mocks.mtprotoInvoke})}
 }));
 
 const STORAGE_KEY = 'experimental_flags';
@@ -38,6 +45,7 @@ describe('Settings → Experimental when the browser refuses to save', () => {
   let container: HTMLDivElement;
 
   beforeEach(() => {
+    vi.stubEnv('DEV', false);
     localStorage.clear();
     container = document.createElement('div');
     document.body.append(container);
@@ -47,7 +55,11 @@ describe('Settings → Experimental when the browser refuses to save', () => {
     container.remove();
     localStorage.clear();
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
     mocks.toastNew.mockClear();
+    mocks.mtprotoInvoke.mockClear();
+    mocks.serviceInvoke.mockClear();
   });
 
   it('puts the RTL switch back to its saved value and shows the error', async() => {
@@ -68,6 +80,39 @@ describe('Settings → Experimental when the browser refuses to save', () => {
     expect(rtl.checked).toBe(false);
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+
+    dispose();
+  });
+
+  it('updates the live logs switch and both buffers when another same-server tab disables collection', async() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(['logs']));
+    const modes = await import('@config/modes');
+    (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
+    modes.applyServerKeptFlags();
+    const {isLogBufferEnabled} = await import('@lib/debug/logsBuffer');
+    await import('@lib/debug/mountLogExport');
+    const {default: ExperimentalTab} = await import('@components/sidebarLeft/tabs/experimental');
+    const dispose = render(() => <ExperimentalTab />, container);
+
+    const logs = rowInputOf(container, 'Experimental.Logs.Collect');
+    expect(logs.checked).toBe(true);
+    expect(isLogBufferEnabled()).toBe(true);
+    expect(modes.default.debug).toBe(false);
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify([]));
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: STORAGE_KEY,
+      oldValue: JSON.stringify(['logs']),
+      newValue: JSON.stringify([])
+    }));
+
+    await vi.waitFor(() => {
+      expect(logs.checked).toBe(false);
+      expect(modes.default.logs).toBe(false);
+      expect(isLogBufferEnabled()).toBe(false);
+      expect(mocks.mtprotoInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
+      expect(mocks.serviceInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
+    });
 
     dispose();
   });

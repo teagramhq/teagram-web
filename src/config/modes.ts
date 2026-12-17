@@ -53,15 +53,31 @@ export function isPageOnlyFlag(flag: string) {
 // * and tells its workers itself (setLogBufferEnabled), which one tab's own URL flag could not
 const isWorkerFlag = (flag: KeptFlag) => flag !== 'logs' && !isPageOnlyFlag(flag);
 
-export function getKeptFlags(): Set<KeptFlag> {
-  try {
-    const flags = JSON.parse(localStorage.getItem(scopeServerStorageKey(KEPT_FLAGS_KEY)));
-    if(Array.isArray(flags)) {
-      return new Set(KEPT_FLAGS.filter((flag) => flags.includes(flag)));
-    }
-  } catch(err) {}
+function readKeptFlags(key = scopeServerStorageKey(KEPT_FLAGS_KEY)): Set<KeptFlag> {
+  const flags = JSON.parse(localStorage.getItem(key));
+  if(Array.isArray(flags)) {
+    return new Set(KEPT_FLAGS.filter((flag) => flags.includes(flag)));
+  }
 
   return new Set();
+}
+
+export function getKeptFlags(): Set<KeptFlag> {
+  try {
+    return readKeptFlags();
+  } catch(err) {
+    return new Set();
+  }
+}
+
+/** A read-modify-write caller must distinguish an empty setting from a failed read. */
+export function getKeptFlagsForUpdate(): Set<KeptFlag> | undefined {
+  try {
+    return readKeptFlags();
+  } catch(err) {
+    console.error('could not read the experimental flags', err);
+    return undefined;
+  }
 }
 
 /** Whether the flags were saved: false when the browser refused the write, and the stored ones stay as they were */
@@ -79,7 +95,9 @@ export function setKeptFlags(flags: ReadonlySet<KeptFlag>): boolean {
 }
 
 export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
-  const flags = getKeptFlags();
+  const flags = getKeptFlagsForUpdate();
+  if(!flags) return false;
+
   if(on) flags.add(flag);
   else flags.delete(flag);
   return setKeptFlags(flags);
@@ -92,10 +110,18 @@ export function setKeptFlag(flag: KeptFlag, on: boolean): boolean {
 export let LOADED_KEPT_FLAGS: ReadonlySet<KeptFlag> = new Set();
 let keptFlagsApplied = false;
 const keptFlagsListeners = new Set<() => void>();
+const keptLogsListeners = new Set<(enabled: boolean) => void>();
 
 /** Calls `listener` once the kept flags take effect, so a value made from them when a module is evaluated can follow */
 export function onKeptFlagsApplied(listener: () => void) {
   keptFlagsListeners.add(listener);
+  return () => keptFlagsListeners.delete(listener);
+}
+
+/** Follows this server's live log-collection setting across same-origin tabs. */
+export function onKeptLogsChanged(listener: (enabled: boolean) => void) {
+  keptLogsListeners.add(listener);
+  return () => keptLogsListeners.delete(listener);
 }
 
 export function getLoadedWorkerFlags(): KeptFlag[] {
@@ -109,7 +135,7 @@ function getSearch(): string {
 }
 
 export function isFlagInURL(flag: string) {
-  return getSearch().indexOf(flag + '=1') > 0;
+  return new URLSearchParams(getSearch()).get(flag) === '1';
 }
 
 // * this page's URL without those of the flags it has, or nothing when it has none: a flag switched off leaves the URL
@@ -219,6 +245,25 @@ export function applyServerKeptFlags() {
   LOADED_KEPT_FLAGS = getKeptFlags();
   Object.assign(Modes, deriveModes());
   keptFlagsListeners.forEach((listener) => listener());
+
+  if(typeof window !== 'undefined') {
+    const storageKey = scopeServerStorageKey(KEPT_FLAGS_KEY);
+    window.addEventListener('storage', (event) => {
+      if(event.key !== null && event.key !== storageKey) return;
+
+      let flags: Set<KeptFlag>;
+      try {
+        flags = readKeptFlags(storageKey);
+      } catch(err) {
+        return;
+      }
+
+      const enabled = flags.has('logs') || isFlagInURL('logs');
+      if(Modes.logs === enabled) return;
+      Modes.logs = enabled;
+      keptLogsListeners.forEach((listener) => listener(enabled));
+    });
+  }
 }
 
 export function shouldRewriteAuthTestMode(requestedTestMode: boolean) {

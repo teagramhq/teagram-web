@@ -120,6 +120,13 @@ export async function downloadLogs(filename?: string): Promise<void> {
 export function setLogsCollected(collected: boolean): boolean {
   if(!setKeptFlag('logs', collected)) return false;
 
+  applyLogsCollected(collected);
+  return true;
+}
+
+/** Applies a saved log-collection change to this tab and its workers. */
+export function applyLogsCollected(collected: boolean) {
+  Modes.logs = collected;
   const enabled = DEBUG || collected;
   setLogBufferEnabled(enabled);
   if(!Modes.noWorker) {
@@ -127,7 +134,6 @@ export function setLogsCollected(collected: boolean): boolean {
   }
 
   apiManagerProxy.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
-  return true;
 }
 
 /**

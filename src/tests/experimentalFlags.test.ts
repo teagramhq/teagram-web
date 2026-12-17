@@ -17,6 +17,7 @@ describe('experimental flags', () => {
   afterEach(() => {
     localStorage.removeItem(STORAGE_KEY);
     delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete (globalThis as {__TEAGRAM_WORKER_SEARCH__?: string}).__TEAGRAM_WORKER_SEARCH__;
   });
 
   test('keeps only the flags it knows, in its own order, and forgets the key when none is left', async() => {
@@ -62,6 +63,26 @@ describe('experimental flags', () => {
     expect(flags.LOADED_KEPT_FLAGS.has('debug')).toBe(false);
   });
 
+  test('does not overwrite saved flags when a read fails once', async() => {
+    const {flags} = await loadFresh();
+    expect(flags.setKeptFlags(new Set(['noPfs']))).toBe(true);
+
+    const originalGetItem = Storage.prototype.getItem;
+    let failRead = true;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+      if(key === STORAGE_KEY && failRead) {
+        failRead = false;
+        throw new DOMException('Storage is temporarily unavailable.', 'SecurityError');
+      }
+      return originalGetItem.call(this, key);
+    });
+    const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(flags.setKeptFlag('rtl', true)).toBe(false);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY))).toEqual(['noPfs']);
+    expect(reportError).toHaveBeenCalledWith('could not read the experimental flags', expect.any(DOMException));
+  });
+
   test('a flag switched off leaves the URL, and the rest of it stays', async() => {
     const {flags} = await loadFresh();
     const initial = location.href;
@@ -73,6 +94,26 @@ describe('experimental flags', () => {
       expect(url.searchParams.get('debug')).toBe('1');
       expect(url.searchParams.get('account')).toBe('2');
       expect(url.hash).toBe('#@durov');
+    } finally {
+      history.replaceState(null, '', initial);
+    }
+  });
+
+  test('matches an exact URL flag on the page and in the worker URL', async() => {
+    const initial = location.href;
+    history.replaceState(null, '', '/k/?dialogs=1');
+    try {
+      const {flags, modes, workerProxy} = await loadFresh();
+      expect(flags.isFlagInURL('logs')).toBe(false);
+      expect(modes.logs).toBe(false);
+
+      const workerURL = workerProxy.makeWorkerURL('https://web.telegram.org/k/worker.js');
+      expect(workerURL.searchParams.get('dialogs')).toBe('1');
+      (globalThis as {__TEAGRAM_WORKER_SEARCH__?: string}).__TEAGRAM_WORKER_SEARCH__ = workerURL.search;
+
+      const worker = await loadFresh();
+      expect(worker.flags.isFlagInURL('logs')).toBe(false);
+      expect(worker.modes.logs).toBe(false);
     } finally {
       history.replaceState(null, '', initial);
     }

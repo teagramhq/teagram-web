@@ -15,6 +15,11 @@
  */
 
 import {MOUNT_CLASS_TO} from '@config/debug';
+import {onKeptLogsChanged} from '@config/modes';
+
+onKeptLogsChanged((enabled) => {
+  void import('./exportLogs').then((logs) => logs.applyLogsCollected(enabled));
+});
 
 if(MOUNT_CLASS_TO) {
   MOUNT_CLASS_TO.downloadLogs = (filename?: string) => import('./exportLogs').then((m) => m.downloadLogs(filename));

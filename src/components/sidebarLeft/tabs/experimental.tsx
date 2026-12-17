@@ -1,4 +1,4 @@
-import {createMemo, createSignal, For, JSX, Show} from 'solid-js';
+import {createMemo, createSignal, For, JSX, onCleanup, Show} from 'solid-js';
 import {Portal} from 'solid-js/web';
 import appNavigationController from '@components/appNavigationController';
 import type CheckboxField from '@components/checkboxField';
@@ -15,7 +15,7 @@ import type {AppExperimentalTab} from '@components/solidJsTabs/tabs';
 import {toastNew} from '@components/toast';
 import {getAppVersionText} from '@config/app';
 import {DEBUG} from '@config/debug';
-import Modes, {getKeptFlags, getURLWithoutFlags, isFlagInURL, isFlagOn, KEPT_FLAGS, KeptFlag, setKeptFlag, setKeptFlags} from '@config/modes';
+import Modes, {getKeptFlags, getKeptFlagsForUpdate, getURLWithoutFlags, isFlagInURL, isFlagOn, KEPT_FLAGS, KeptFlag, onKeptFlagsApplied, onKeptLogsChanged, setKeptFlag, setKeptFlags} from '@config/modes';
 import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {copyTextToClipboard} from '@helpers/clipboard';
@@ -96,7 +96,12 @@ const ExperimentalTab = () => {
   const isEveryTabRestarted = () => changed().some((flag) => flag !== 'test');
 
   const restart = () => {
-    const kept = getKeptFlags();
+    const kept = getKeptFlagsForUpdate();
+    if(!kept) {
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
+
     // * switched off: out of every tab's URL too, which would turn them on again
     const dropped: KeptFlag[] = [];
     let test: boolean;
@@ -169,6 +174,8 @@ const ExperimentalTab = () => {
 
   // * what is kept, under which debug mode collects anyway: Reset All clears it even then
   const [logs, setLogs] = createSignal(getKeptFlags().has('logs') || isFlagInURL('logs'));
+  onCleanup(onKeptLogsChanged(setLogs));
+  onCleanup(onKeptFlagsApplied(() => setLogs(getKeptFlags().has('logs') || isFlagInURL('logs'))));
   let logsField: CheckboxField | undefined;
   const onLogsChange = (on: boolean) => {
     if(!setLogsCollected(on)) {
