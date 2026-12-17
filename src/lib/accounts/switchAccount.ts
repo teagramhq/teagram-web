@@ -114,13 +114,20 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     accountData = await AccountController.get(to, true);
   } catch(error) {
     log.error('could not read account before switching', to, error);
+    const storageOffline = !!error && typeof error === 'object' && 'type' in error && error.type === 'STORAGE_OFFLINE';
     const showRetryPopup = () => {
       void confirmationPopup({
         titleLangKey: 'MultiAccount.SwitchFailedTitle',
         descriptionLangKey: 'MultiAccount.SwitchFailed',
-        button: {langKey: 'MultiAccount.TryAgain'},
+        button: {langKey: storageOffline ? 'BotWebViewReloadPage' : 'MultiAccount.TryAgain'},
         cancelButton: {langKey: 'Cancel'}
-      }).then(() => switchAccount(to), noop).catch((retryError) => {
+      }).then(() => {
+        if(storageOffline) {
+          appNavigationController.reload();
+        } else {
+          return switchAccount(to);
+        }
+      }, noop).catch((retryError) => {
         log.error('account switch retry failed', retryError);
       });
     };

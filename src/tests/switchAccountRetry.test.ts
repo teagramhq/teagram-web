@@ -3,6 +3,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   proxySwitch: vi.fn(async(_accountNumber: number) => 'reload'),
   confirmationPopup: vi.fn(),
+  reload: vi.fn(),
   logWarn: vi.fn(),
   toastNew: vi.fn(),
   sidebarElement: {
@@ -60,7 +61,7 @@ vi.mock('@lib/singleInstance', () => ({default: {onAccountSwitch: vi.fn()}}));
 vi.mock('@lib/uiNotificationsManager', () => ({default: {onAccountSwitch: vi.fn()}}));
 vi.mock('@components/sidebarLeft', () => ({default: mocks.sidebar}));
 vi.mock('@components/sidebarRight', () => ({default: {closeAllTabs: vi.fn(), hide: vi.fn()}}));
-vi.mock('@components/appNavigationController', () => ({default: {findItemByType: vi.fn(), removeItem: vi.fn()}}));
+vi.mock('@components/appNavigationController', () => ({default: {findItemByType: vi.fn(), removeItem: vi.fn(), reload: mocks.reload}}));
 vi.mock('@components/appMediaPlaybackController', () => ({default: {resetForAccountSwitch: vi.fn()}}));
 vi.mock('@lib/calls/callAccount', () => ({hasCallInTab: () => false}));
 vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
@@ -85,12 +86,14 @@ vi.mock('@helpers/schedulers', async(importOriginal) => ({
 
 import AccountController from '@lib/accounts/accountController';
 import switchAccount from '@lib/accounts/switchAccount';
+import appNavigationController from '@components/appNavigationController';
 
 beforeEach(() => {
   localStorage.clear();
   window.dispatchEvent(new StorageEvent('storage', {key: null}));
   mocks.proxySwitch.mockReset().mockResolvedValue('reload');
   mocks.confirmationPopup.mockReset();
+  mocks.reload.mockReset();
   mocks.logWarn.mockClear();
   mocks.toastNew.mockClear();
 });
@@ -154,4 +157,35 @@ it('defers the retry popup when an Add Account caller joins an in-flight switch'
   expect(mocks.confirmationPopup).not.toHaveBeenCalled();
   showRetryPopup();
   expect(mocks.confirmationPopup).toHaveBeenCalledOnce();
+});
+
+it('offers a reload after a one-time browser storage read failure disables fresh account reads', async() => {
+  const getAccount = vi.spyOn(AccountController, 'get');
+  const originalGetItem = Storage.prototype.getItem;
+  let failedAccountRead = false;
+  const browserGetItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+    if(!failedAccountRead && this === localStorage && key.endsWith('account2')) {
+      failedAccountRead = true;
+      throw new Error('one-time browser read failure');
+    }
+    return originalGetItem.call(this, key);
+  });
+  let confirmReload!: () => void;
+  mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((resolve) => { confirmReload = resolve; }));
+
+  await expect(switchAccount(2)).resolves.toBe(false);
+
+  expect(getAccount).toHaveBeenCalledWith(2, true);
+  expect(browserGetItem.mock.calls.filter(([key]) => key.endsWith('account2'))).toHaveLength(1);
+  expect(mocks.confirmationPopup).toHaveBeenCalledOnce();
+  expect(mocks.confirmationPopup.mock.calls[0][0]).toMatchObject({
+    button: {langKey: 'BotWebViewReloadPage'}
+  });
+
+  expect(localStorage.getItem('account2')).toBeNull();
+  await expect(AccountController.get(2, true)).rejects.toMatchObject({type: 'STORAGE_OFFLINE'});
+  expect(browserGetItem.mock.calls.filter(([key]) => key.endsWith('account2'))).toHaveLength(2);
+
+  confirmReload();
+  await vi.waitFor(() => expect(appNavigationController.reload).toHaveBeenCalledOnce());
 });
