@@ -369,7 +369,8 @@ test('passcode enable preserves encrypted data when plaintext rollback also fail
   const plainStore = new IDBStorage(db, 'webapp');
   await plainStore.save(keyA, 'value A');
   await plainStore.save(keyB, 'value B');
-  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const appStorage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const logError = vi.spyOn((appStorage as any).log, 'error');
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
 
   const save = IDBStorage.prototype.save;
@@ -393,9 +394,15 @@ test('passcode enable preserves encrypted data when plaintext rollback also fail
     return deleteIfValueMatches.apply(this, args as any);
   });
 
-  await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow(
-    'Could not restore encrypted-storage-migration-'
-  );
+  let failure: unknown;
+  try {
+    await AppStorage.toggleEncryptedForAll(true);
+  } catch(error) {
+    failure = error;
+  }
+  expect(failure).toBeInstanceOf(Error);
+  expect((failure as Error).message).toContain(keyA);
+  expect(logError).toHaveBeenCalledWith(expect.stringContaining(keyA), expect.any(Error));
   await expect(encryptedStorage.get([keyA, keyB])).resolves.toEqual(['value A', undefined]);
   await expect(plainStore.get(keyA)).resolves.toBeUndefined();
   await expect(plainStore.get(keyB)).resolves.toBe('value B');
@@ -490,7 +497,7 @@ test('passcode removal preserves ciphertext when the revision write aborts its t
       const put = objectStore.put.bind(objectStore);
       vi.spyOn(objectStore, 'put').mockImplementation((value: any, key: any) => {
         const request = put(value, key);
-        if(key === 'data_revision') objectStore.transaction.abort();
+        if(key === 'data_clear_epoch') objectStore.transaction.abort();
         return request;
       });
       return callback(objectStore, onComplete, onError);

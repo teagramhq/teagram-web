@@ -62,6 +62,32 @@ describe('default server localStorage cleanup', () => {
     }
   });
 
+  it('swallows normal delete failures and exposes strict delete failures', async() => {
+    const storage = new LocalStorageController<Record<string, unknown>>();
+    const failure = new Error('injected browser delete failure');
+    const removeItem = vi.fn(() => {
+      throw failure;
+    });
+    const logError = vi.spyOn((storage as any).log, 'error');
+    vi.stubGlobal('localStorage', {
+      length: 0,
+      key: vi.fn(() => null),
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem,
+      clear: vi.fn()
+    });
+
+    try {
+      await expect(storage.localStorageProxy('delete', 'key')).resolves.toBeUndefined();
+      await expect(storage.localStorageProxy('deleteStrict', 'key')).rejects.toBe(failure);
+      expect(removeItem).toHaveBeenCalledTimes(2);
+      expect(logError).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('invalidates a cached key in another storage instance when its browser storage event arrives', async() => {
     type GuestStorage = {guestCredentials?: {username: string, password: string}[]};
     const firstTabStorage = new LocalStorageController<GuestStorage>();

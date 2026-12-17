@@ -602,7 +602,7 @@ export class ApiManager extends ApiManagerMethods {
       const initialClearResults = await Promise.allSettled([
         Promise.resolve().then(() => sessionStorage.localStorageProxy('clear')),
         // * This low-level deletion does not wait for the passcode key and removes any plaintext guest credentials
-        Promise.resolve().then(() => sessionStorage.localStorageProxy('delete', 'guestCredentials'))
+        Promise.resolve().then(() => sessionStorage.localStorageProxy('deleteStrict', 'guestCredentials'))
       ]);
       const remainingClearResults = await Promise.allSettled([
         Promise.resolve().then(() => commonStateStorage.clear()),

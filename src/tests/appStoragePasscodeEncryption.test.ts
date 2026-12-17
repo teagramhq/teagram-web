@@ -36,7 +36,10 @@ const encryptedData = async(accountNumber: 1 | 2 | 3 | 4) =>
   (await encryptedEntries(accountNumber)).find(([key]) => key === 'data')?.[1] as Uint8Array | undefined;
 const expectEncryptedDataCleared = async(accountNumber: 1 | 2 | 3 | 4) => {
   const entries = await encryptedEntries(accountNumber);
-  expect(entries).toEqual([['data_revision', expect.any(Number)]]);
+  expect(entries).toEqual([
+    ['data_clear_epoch', expect.any(Number)],
+    ['data_revision', expect.any(Number)]
+  ]);
   expect(entries.some(([key]) => key === 'data')).toBe(false);
 };
 
@@ -66,6 +69,7 @@ test('encrypts a store that was never opened before the passcode was enabled', a
   expect(await plainEntries(1)).toEqual([]);
   expect(await encryptedEntries(1)).toEqual([
     ['data', expect.any(Uint8Array)],
+    ['data_clear_epoch', 0],
     ['data_revision', expect.any(Number)]
   ]);
   expect(await storage.get('bot:device:token')).toBe('secret');

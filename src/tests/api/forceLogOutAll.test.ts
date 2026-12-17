@@ -143,22 +143,25 @@ describe('ApiManager.forceLogOutAll', () => {
   });
 
   test('reports a browser storage clear failure and directly removes plaintext guest credentials', async() => {
-    localStorage.setItem('guestCredentials', JSON.stringify([{username: 'guest', password: 'secret'}]));
+    await sessionStorage.set({guestCredentials: [{
+      version: 1,
+      serverId: 'server',
+      keyFingerprint: 'fingerprint',
+      username: 'guest',
+      password: 'secret',
+      status: 'committed'
+    }]});
     const clearFailure = new Error('injected browser storage clear failure');
     const localStorageProxy = sessionStorage.localStorageProxy.bind(sessionStorage);
     const proxy = vi.spyOn(sessionStorage, 'localStorageProxy').mockImplementation(async(type: any, ...args: any[]) => {
       if(type === 'clear') throw clearFailure;
-      if(type === 'delete' && args[0] === 'guestCredentials') {
-        localStorage.removeItem('guestCredentials');
-        return undefined as any;
-      }
       return localStorageProxy(type, ...args);
     });
 
     try {
       await expect(ApiManager.forceLogOutAll()).rejects.toBe(clearFailure);
-      expect(proxy).toHaveBeenCalledWith('delete', 'guestCredentials');
-      expect(localStorage.getItem('guestCredentials')).toBeNull();
+      expect(proxy).toHaveBeenCalledWith('deleteStrict', 'guestCredentials');
+      await expect(sessionStorage.localStorageProxy('get', 'guestCredentials', false)).resolves.toBeUndefined();
       expect(mocks.logs.some(({level, args}) => level === 'error' &&
         String(args[0]).includes('failed to clear session storage during force logout') && args[1] === clearFailure)).toBe(true);
     } finally {

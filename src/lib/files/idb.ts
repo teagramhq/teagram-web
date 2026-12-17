@@ -296,11 +296,16 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'delete: ' + (entryName as string[]).join(', ') : '', storeName);
   }
 
-  public deleteAndSave(deleteEntryName: string, saveEntryName: string, value: any, storeName?: StoreName) {
+  public deleteAndSave(deleteEntryName: string | string[], saveEntryName: string | string[], value: any | any[], storeName?: StoreName) {
+    const deleteNames = Array.isArray(deleteEntryName) ? deleteEntryName : [deleteEntryName];
+    const saveNames = Array.isArray(saveEntryName) ? saveEntryName : [saveEntryName];
+    const values = Array.isArray(saveEntryName) ? value : [value];
+    if(saveNames.length !== values.length) throw new Error('deleteAndSave requires one value per saved key');
+
     return this.getObjectStore('readwrite', (objectStore) => [
-      objectStore.delete(deleteEntryName),
-      objectStore.put(value, saveEntryName)
-    ], DEBUG ? `deleteAndSave: ${deleteEntryName}, ${saveEntryName}` : '', storeName);
+      ...deleteNames.map((name) => objectStore.delete(name)),
+      ...saveNames.map((name, index) => objectStore.put(values[index], name))
+    ], DEBUG ? `deleteAndSave: ${deleteNames.join(', ')}, ${saveNames.join(', ')}` : '', storeName);
   }
 
   public async deleteIfValueMatches(entryName: string, expectedValue: any, storeName?: StoreName) {

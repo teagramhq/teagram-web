@@ -148,7 +148,7 @@ class LocalStorage<Storage extends Record<string, any>> {
     return true;
   }
 
-  public delete(key: keyof Storage, saveLocal = false) {
+  private deleteItem(key: keyof Storage, saveLocal: boolean, strict: boolean) {
     // ! it is needed here
     key = '' + (key as string);
 
@@ -161,9 +161,17 @@ class LocalStorage<Storage extends Record<string, any>> {
       localStorage.removeItem(this.prefix + (key as string));
     } catch(err) {
       this.log.error('local storage delete error', err, key);
-      throw err;
+      if(strict) throw err;
     }
     // }
+  }
+
+  public delete(key: keyof Storage, saveLocal = false) {
+    this.deleteItem(key, saveLocal, false);
+  }
+
+  public deleteStrict(key: keyof Storage, saveLocal = false) {
+    this.deleteItem(key, saveLocal, true);
   }
 
   public clear(preserveKeys: (keyof Storage)[] = []) {
@@ -221,7 +229,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 export interface LocalStorageProxyTask extends WorkerTaskTemplate {
   type: 'localStorageProxy',
   payload: {
-    type: 'set' | 'get' | 'delete' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
+    type: 'set' | 'get' | 'delete' | 'deleteStrict' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
     args: any[]
   }
 };

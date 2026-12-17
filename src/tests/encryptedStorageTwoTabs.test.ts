@@ -66,7 +66,7 @@ vi.mock('@lib/files/idb', () => ({
         else shared.idb.delete(firstKey);
         throw new Error('injected IndexedDB second record key write failure');
       }
-      if(entries.length === 1 && entries[0] === 'data_revision' && shared.failNextRevisionWrite) {
+      if(entries.includes('data_revision') && shared.failNextRevisionWrite) {
         shared.failNextRevisionWrite = false;
         throw new Error('injected IndexedDB record revision write failure');
       }
@@ -94,18 +94,21 @@ vi.mock('@lib/files/idb', () => ({
       }
       shared.idb.delete(key);
     }
-    async deleteAndSave(deleteEntryName: string, saveEntryName: string, value: any) {
+    async deleteAndSave(deleteEntryName: string | string[], saveEntryName: string | string[], value: any) {
       await shared.tick();
-      if(deleteEntryName === 'data' && shared.failNextDataDelete) {
+      const deleteNames = Array.isArray(deleteEntryName) ? deleteEntryName : [deleteEntryName];
+      const saveNames = Array.isArray(saveEntryName) ? saveEntryName : [saveEntryName];
+      const values = Array.isArray(saveEntryName) ? value : [value];
+      if(deleteNames.includes('data') && shared.failNextDataDelete) {
         shared.failNextDataDelete = false;
         throw new Error('injected IndexedDB data delete failure');
       }
-      if(saveEntryName === 'data_revision' && shared.failNextRevisionWrite) {
+      if(saveNames.includes('data_revision') && shared.failNextRevisionWrite) {
         shared.failNextRevisionWrite = false;
         throw new Error('injected IndexedDB record revision write failure');
       }
-      shared.idb.delete(deleteEntryName);
-      shared.idb.set(saveEntryName, value);
+      deleteNames.forEach((key) => shared.idb.delete(key));
+      saveNames.forEach((key, index) => shared.idb.set(key, values[index]));
     }
     async clear() { await shared.tick(); shared.idb.clear(); }
   }
@@ -846,6 +849,27 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     await expect(tabB.flush()).resolves.toBeUndefined();
 
     expect(shared.idb.has('data')).toBe(false);
+    await expect(tabB.get(['account2'])).resolves.toEqual([undefined]);
+  });
+
+  test('flush does not retry a failed entry after another tab clears and recreates the record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.save('account1', {dc2_server_salt: 'before clear'});
+    await tabA.clear();
+    await tabA.save('account1', {dc2_server_salt: 'after clear'});
+
+    await expect(tabB.flush()).resolves.toBeUndefined();
+
+    expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'after clear'}});
+    expect(shared.logs.some(({level, args}) => level === 'warn' &&
+      String(args[0]).includes('discarding failed entries for encrypted store localStorage__encrypted during flush') &&
+      String(args[0]).includes('older clear epoch') && String(args[0]).includes('account2'))).toBe(true);
     await expect(tabB.get(['account2'])).resolves.toEqual([undefined]);
   });
 

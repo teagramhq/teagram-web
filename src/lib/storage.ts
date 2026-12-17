@@ -613,12 +613,16 @@ export default class AppStorage<
           else await plainStorage.delete(name);
         } catch(error) {
           encryptedEntriesToPreserve.add(name);
+          this.log.error(`failed to restore plaintext key ${name} during migration rollback`, error);
           rollbackErrors.push(error);
         }
       }
 
       if(rollbackErrors.length) {
-        const rollbackFailure = new Error(`Could not restore plaintext keys for ${this.db.name}/${this.storeName}`);
+        const preservedNames = Array.from(encryptedEntriesToPreserve).join(', ');
+        const rollbackFailure = new Error(
+          `Could not restore plaintext keys for ${this.db.name}/${this.storeName}; encrypted copies preserved for: ${preservedNames}`
+        );
         (rollbackFailure as any).cause = rollbackErrors[0];
         (rollbackFailure as any).rollbackErrors = rollbackErrors;
         throw rollbackFailure;
@@ -709,7 +713,11 @@ export default class AppStorage<
       this.storagePromise = undefined;
 
       if(rollbackErrors.length) {
-        const rollbackFailure = new Error(`Could not restore ${this.db.name}/${this.storeName} after passcode migration failed`);
+        const preservedNames = Array.from(encryptedEntriesToPreserve);
+        const preservationDetails = preservedNames.length ? `; encrypted copies preserved for keys: ${preservedNames.join(', ')}` : '';
+        const rollbackFailure = new Error(
+          `Could not restore ${this.db.name}/${this.storeName} after passcode migration failed${preservationDetails}`
+        );
         (rollbackFailure as any).cause = error;
         (rollbackFailure as any).rollbackErrors = rollbackErrors;
         throw rollbackFailure;
