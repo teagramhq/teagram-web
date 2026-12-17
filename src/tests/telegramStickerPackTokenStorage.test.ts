@@ -47,6 +47,12 @@ vi.mock('@lib/files/idb', () => ({
       (Array.isArray(keys) ? keys : [keys]).forEach((key) => this.store.delete(key));
     }
 
+    async deleteAndSave(deleteEntryName: string, saveEntryName: string, value: unknown) {
+      if(idbDatabase.saveFailure) throw idbDatabase.saveFailure;
+      this.store.delete(deleteEntryName);
+      this.store.set(saveEntryName, value);
+    }
+
     async deleteIfValueMatches(key: string, expectedValue: unknown) {
       if(!this.store.has(key)) return 'missing';
       if(JSON.stringify(this.store.get(key)) !== JSON.stringify(expectedValue)) return 'changed';
