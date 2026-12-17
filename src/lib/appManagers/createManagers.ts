@@ -192,6 +192,7 @@ export default function createManagers(
         throw error;
       } else {
         managers.apiManager.log.error('failed to initialize account authorization', error);
+        throw error;
       }
     });
     promises.push(userAuthInitialization);

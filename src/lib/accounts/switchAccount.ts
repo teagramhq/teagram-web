@@ -157,7 +157,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   try {
     return await switchInPlace(from, to, options);
   } catch(err) {
-    console.error('account switch failed, reloading into the account', err);
+    log.error('account switch failed, reloading into the account', err);
     await reloadIntoAccount(to);
     return false;
   }
