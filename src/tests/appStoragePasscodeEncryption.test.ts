@@ -189,6 +189,21 @@ test('clears both stores without waiting for the passcode key', async() => {
   await expectEncryptedDataCleared(3);
 });
 
+test('force logout clears a malformed encrypted payload and advances its counters', async() => {
+  const baseDb = getDatabaseState(4);
+  const db = {...baseDb, name: `${baseDb.name}_malformedLogout`} as any;
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  await plainStore.save('logout-secret', 'plaintext');
+  await encryptedStore.save(['data', 'data_revision', 'data_clear_epoch'], ['malformed payload', 7, 3]);
+
+  await new AppStorage(db, 'webapp').clear();
+
+  await expect(plainStore.get('logout-secret')).resolves.toBeUndefined();
+  await expect(encryptedStore.get('data')).resolves.toBeUndefined();
+  await expect(encryptedStore.get(['data_revision', 'data_clear_epoch'])).resolves.toEqual([8, 4]);
+});
+
 test('encrypted storage write errors reject the AppStorage save promise', async() => {
   const db = {...getDatabaseState(1), name: `${getDatabaseState(1).name}_lockFailure`} as any;
   DeferredIsUsingPasscode.resolveDeferred(true);

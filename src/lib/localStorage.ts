@@ -497,6 +497,12 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         if(changedKeys.length) {
           throw new Error(`Local storage keys changed during encryption migration: ${changedKeys.join(', ')}`);
         }
+
+        const remainingValues = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('getStrict', key)));
+        const remainingKeys = encryptableKeys.filter((_, index) => remainingValues[index] !== undefined);
+        if(remainingKeys.length) {
+          throw new Error(`Local storage keys remain in plaintext after encryption migration: ${remainingKeys.join(', ')}`);
+        }
       } catch(error) {
         const rollbackErrors: unknown[] = [];
         const failedRestoreNames = new Set<string>();
@@ -513,7 +519,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
               {present: true, value: values[i]}
             );
             if(!restored) {
-              failedRestoreNames.add(key as string);
+              // Roll back our copied snapshot so a later retry can migrate the newer plaintext value.
               this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during migration rollback`);
             }
           } catch(rollbackError) {

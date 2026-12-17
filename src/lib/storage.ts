@@ -624,7 +624,7 @@ export default class AppStorage<
         try {
           const restored = await plainStorage.restoreIfValueMatches(name, change.written, change.previous);
           if(!restored) {
-            encryptedEntriesToPreserve.add(name);
+            // Leave this migration's encrypted snapshot removable so a retry can copy the current plaintext value.
             this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
           }
         } catch(error) {

@@ -364,6 +364,23 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('flush does not restore an absent entry deleted after its failed save', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+
+    await tabA.save('account2', {dc4_auth_key: 'created by A'});
+    await tabA.delete('account2');
+    await tabB.save('guestCredentials', {token: 'guest-token'});
+    await tabB.flush();
+
+    expect(readRecord(KEY_OLD)).toEqual({guestCredentials: {token: 'guest-token'}});
+  });
+
   test('a failed second record key leaves ciphertext and revision unchanged', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
