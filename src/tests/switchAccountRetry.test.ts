@@ -126,3 +126,32 @@ it('retries switching to the requested account after its fresh slot read fails',
   expect(getAccount).toHaveBeenNthCalledWith(2, 2, true);
   expect(mocks.proxySwitch).toHaveBeenCalledWith(2);
 });
+
+it('defers the retry popup when an Add Account caller joins an in-flight switch', async() => {
+  let rejectSlotRead!: (error: Error) => void;
+  let markSlotReadStarted!: () => void;
+  const slotReadStarted = new Promise<void>((resolve) => { markSlotReadStarted = resolve; });
+  vi.spyOn(AccountController, 'get').mockImplementationOnce(() => {
+    markSlotReadStarted();
+    return new Promise<Awaited<ReturnType<typeof AccountController.get>>>((_, reject) => {
+      rejectSlotRead = reject;
+    });
+  });
+  mocks.confirmationPopup.mockReturnValueOnce(new Promise<void>(() => {}));
+
+  const firstSwitch = switchAccount(2);
+  let showRetryPopup!: () => void;
+  const addAccountSwitch = switchAccount(2, {
+    deferRetryPopup: (show) => { showRetryPopup = show; }
+  });
+
+  expect(addAccountSwitch).toBe(firstSwitch);
+  await slotReadStarted;
+  rejectSlotRead(new Error('fresh slot read failed'));
+  await expect(addAccountSwitch).resolves.toBe(false);
+
+  expect(showRetryPopup).toBeTypeOf('function');
+  expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+  showRetryPopup();
+  expect(mocks.confirmationPopup).toHaveBeenCalledOnce();
+});

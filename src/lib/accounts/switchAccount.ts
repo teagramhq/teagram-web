@@ -52,6 +52,7 @@ export type SwitchAccountOptions = {
 let switching: Promise<boolean>;
 // * the account the last switch asked for goes to: asked for again, it is that same switch
 let lastRequestedTo: ActiveAccountNumber;
+let lastRequestedOptions: SwitchAccountOptions;
 
 MOUNT_CLASS_TO && (MOUNT_CLASS_TO.switchAccount = (accountNumber: ActiveAccountNumber) => switchAccount(accountNumber));
 
@@ -69,10 +70,16 @@ MOUNT_CLASS_TO && (MOUNT_CLASS_TO.switchAccount = (accountNumber: ActiveAccountN
  */
 export default function switchAccount(accountNumber: ActiveAccountNumber, options?: SwitchAccountOptions): Promise<boolean> {
   if(switching && lastRequestedTo === accountNumber) {
+    // * the joining caller may have a screen to close before a retry popup can show
+    if(options?.deferRetryPopup) {
+      lastRequestedOptions.deferRetryPopup = options.deferRetryPopup;
+    }
+
     return switching;
   }
 
   lastRequestedTo = accountNumber;
+  const switchOptions = lastRequestedOptions = {...options};
   // * where the switch running now goes, and only that one: a switch queued behind it does not make the
   // * session it is leaving look like staying (isSessionLeaving)
   if(!switching) {
@@ -82,12 +89,13 @@ export default function switchAccount(accountNumber: ActiveAccountNumber, option
   const promise: Promise<boolean> = (switching ? switching.catch(noop) : Promise.resolve(true))
   .then(() => {
     setAccountSwitchingTo(accountNumber);
-    return _switchAccount(accountNumber, options);
+    return _switchAccount(accountNumber, switchOptions);
   })
   .finally(() => {
     if(switching === promise) {
       switching = undefined;
       lastRequestedTo = undefined;
+      lastRequestedOptions = undefined;
       setAccountSwitchingTo(undefined);
     }
   });
