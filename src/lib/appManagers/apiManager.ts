@@ -252,7 +252,7 @@ export class ApiManager extends ApiManagerMethods {
     onlyIfUnbound = false
   ) {
     return await AccountController.withAccountWriteLock(accountNumber, async() => {
-      const accountData = await this.readAccountData(accountNumber);
+      const accountData = {...(await this.readAccountData(accountNumber))};
       if(onlyIfUnbound && accountData.userId) return false;
 
       const authKeyName = `dc${dcId}_auth_key`;
@@ -600,7 +600,9 @@ export class ApiManager extends ApiManagerMethods {
         clearAllStores.map(({clear}) => Promise.resolve().then(clear))
       );
       const initialClearResults = await Promise.allSettled([
-        Promise.resolve().then(() => sessionStorage.localStorageProxy('clear'))
+        Promise.resolve().then(() => sessionStorage.localStorageProxy('clear')),
+        // * This low-level deletion does not wait for the passcode key and removes any plaintext guest credentials
+        Promise.resolve().then(() => sessionStorage.localStorageProxy('delete', 'guestCredentials'))
       ]);
       const remainingClearResults = await Promise.allSettled([
         Promise.resolve().then(() => commonStateStorage.clear()),
@@ -614,7 +616,10 @@ export class ApiManager extends ApiManagerMethods {
       notifyGuestCredentialInvalidation();
 
       const failures = [
-        ...initialClearResults.map((result) => ({name: 'session storage', result})),
+        ...initialClearResults.map((result, index) => ({
+          name: ['session storage', 'plaintext guest credentials'][index],
+          result
+        })),
         ...clearAllStoresResults.map((result, index) => ({
           name: `account ${clearAllStores[index].accountNumber} stores`,
           result

@@ -40,6 +40,28 @@ describe('default server localStorage cleanup', () => {
     expect(localStorage.getItem('dc2_auth_key')).toBeNull();
   });
 
+  it('propagates a browser localStorage clear failure', async() => {
+    const storage = new LocalStorageController<Record<string, unknown>>();
+    (storage as any).storage.prefix = '';
+    const failure = new Error('injected browser clear failure');
+    vi.stubGlobal('localStorage', {
+      length: 0,
+      key: vi.fn(() => null),
+      getItem: vi.fn(() => null),
+      setItem: vi.fn(),
+      removeItem: vi.fn(),
+      clear: vi.fn(() => {
+        throw failure;
+      })
+    });
+
+    try {
+      expect(() => (storage as any).storage.clear()).toThrow(failure);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('invalidates a cached key in another storage instance when its browser storage event arrives', async() => {
     type GuestStorage = {guestCredentials?: {username: string, password: string}[]};
     const firstTabStorage = new LocalStorageController<GuestStorage>();

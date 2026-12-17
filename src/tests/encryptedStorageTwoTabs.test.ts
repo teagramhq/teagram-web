@@ -807,6 +807,48 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('a fresh read does not overlay a failed entry after saving another entry', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.delete('account2');
+
+    const suppressAutoFlush = (): undefined => undefined;
+    (suppressAutoFlush as any).clear = (): undefined => undefined;
+    (tabB as any).saveToIDBThrottled = suppressAutoFlush;
+    const pendingSave = tabB.save('account3', {dc4_auth_key: 'saved'});
+    await vi.waitFor(() => expect(tabB.pendingSaves).toHaveLength(1));
+
+    await expect(tabB.get(['account2'], false)).resolves.toEqual([undefined]);
+    await expect(pendingSave).resolves.toBeUndefined();
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1-old'},
+      account3: {dc4_auth_key: 'saved'}
+    });
+  });
+
+  test('flush does not retry a failed first save after another tab saves and clears the record', async() => {
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tabA.save('account1', {dc2_server_salt: 'written'});
+    await tabA.clear();
+
+    await expect(tabB.flush()).resolves.toBeUndefined();
+
+    expect(shared.idb.has('data')).toBe(false);
+    await expect(tabB.get(['account2'])).resolves.toEqual([undefined]);
+  });
+
   test('a tab can merge a fresh record after dropping a save to a cleared record', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);

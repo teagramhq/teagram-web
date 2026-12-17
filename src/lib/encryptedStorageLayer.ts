@@ -183,6 +183,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return data;
   }
 
+  private discardFailedEntries(action: string) {
+    if(!this.failedEntries.size) return;
+
+    const names = Array.from(this.failedEntries.keys()).join(', ');
+    this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} ${action}: ${names}`);
+    this.failedEntries.clear();
+  }
+
   private getCachedRecord(snapshot: RecordSnapshot, key?: CryptoKey): CachedRecord | undefined {
     if(this.record.kind !== 'present' || !sameRecordSnapshot(snapshot, this.record) ||
       (key && this.record.key !== key)) return;
@@ -255,12 +263,21 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  public async rollbackMergeDecrypted(receipt: EncryptedStorageMergeReceipt | undefined, copiedEntries: {name: string, value: string | undefined}[] = []) {
+  public async rollbackMergeDecrypted(
+    receipt: EncryptedStorageMergeReceipt | undefined,
+    copiedEntries: {name: string, value: string | undefined}[] = [],
+    preservedEntryNames: ReadonlySet<string> = new Set()
+  ) {
     const remoteClearGeneration = this.remoteClearGeneration;
     const receiptData = receipt ? this.mergeReceipts.get(receipt) : undefined;
     if(receipt && !receiptData) throw new Error(`Invalid encrypted storage merge receipt for ${this.encryptedStoreName}`);
-    const entriesToRestore = [...(receiptData?.entries ?? []), ...copiedEntries];
-    if(!entriesToRestore.length && !receiptData?.clearIfEmpty) return;
+    const entriesToRestore = [...(receiptData?.entries ?? []), ...copiedEntries]
+    .filter(({name}) => !preservedEntryNames.has(name));
+    const shouldClearIfEmpty = !!receiptData?.clearIfEmpty && !preservedEntryNames.size;
+    if(!entriesToRestore.length && !shouldClearIfEmpty) {
+      if(receipt) this.mergeReceipts.delete(receipt);
+      return;
+    }
 
     await this.queueOperation(async() => {
       this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during migration rollback');
@@ -281,7 +298,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           Object.prototype.hasOwnProperty.call(next, name) && JSON.stringify(next[name]) === value
         );
         entriesToRemove.forEach(({name}) => delete next[name]);
-        if(receiptData?.clearIfEmpty && !Object.keys(next).length) {
+        if(shouldClearIfEmpty && !Object.keys(next).length) {
           await this.writeRecord(null, undefined, snapshot.revision);
           this.record = {kind: 'empty', revision: snapshot.revision + 1};
           return;
@@ -296,6 +313,23 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     });
     if(receipt) this.mergeReceipts.delete(receipt);
+  }
+
+  public async removeMergedEntriesMissingFromPlain(receipt: EncryptedStorageMergeReceipt | undefined, entryNames: string[]) {
+    if(!receipt) return;
+    const receiptData = this.mergeReceipts.get(receipt);
+    if(!receiptData) throw new Error(`Invalid encrypted storage merge receipt for ${this.encryptedStoreName}`);
+
+    const missingNames = new Set(entryNames);
+    const entriesToRemove = receiptData.entries.filter(({name}) => missingNames.has(name));
+    if(!entriesToRemove.length) return;
+
+    const scopedReceipt = Object.freeze({[mergeReceiptBrand]: true}) as EncryptedStorageMergeReceipt;
+    this.mergeReceipts.set(scopedReceipt, {entries: entriesToRemove, clearIfEmpty: false});
+    await this.rollbackMergeDecrypted(scopedReceipt);
+
+    const removedNames = new Set(entriesToRemove.map(({name}) => name));
+    receiptData.entries = receiptData.entries.filter(({name}) => !removedNames.has(name));
   }
 
   public async readDecryptedSnapshot(): Promise<EncryptedStorageSnapshot> {
@@ -425,6 +459,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         this.assertCurrentGeneration(generation, 'before the write');
 
         const snapshot = await this.readRecordSnapshot();
+        if(this.record.kind === 'empty' && !snapshot.ciphertext && snapshot.revision > this.record.revision) {
+          this.discardFailedEntries('after another tab cleared an empty record');
+        }
         const ciphertextForCache = snapshot.ciphertext?.slice() ?? null;
         let storedRecord: CachedRecord | null = null;
         if(snapshot.ciphertext) {
@@ -645,6 +682,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     } else if(this.record.kind === 'cleared') {
       this.record = {kind: 'cleared', revision};
     } else {
+      if(this.record.kind === 'empty' && revision > this.record.revision) {
+        this.discardFailedEntries('after another tab cleared an empty record');
+      }
       this.record = {kind: 'empty', revision};
     }
   }
@@ -748,14 +788,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       // with changes of its own pending, the save reads the record and puts them over it
       if(this.dirtyEntries.size) {
         await this.saveToIDB();
+        this.discardFailedEntries('during refresh');
         return;
       }
 
-      if(this.failedEntries.size) {
-        const names = Array.from(this.failedEntries.keys()).join(', ');
-        this.log.warn(`discarding failed entries for encrypted store ${this.encryptedStoreName} during refresh: ${names}`);
-      }
-      this.failedEntries.clear();
+      this.discardFailedEntries('during refresh');
       this.dirtyData = {};
 
       // nothing is pending, so the saves still waiting were persisted: the throttled write that would have settled

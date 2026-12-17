@@ -595,19 +595,33 @@ export default class AppStorage<
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
     const lastCopiedPlainValues = new Map(plainValues);
     const plainChanges = new Map<string, {written: any, previous: any, hadPrevious: boolean}>();
+    const encryptedEntriesToPreserve = new Set<string>();
     let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
     const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
 
     const rollbackPlainChanges = async() => {
+      const rollbackErrors: unknown[] = [];
       for(const [name, change] of plainChanges) {
-        const current = await plainStorage.get(name);
-        if(JSON.stringify(current) !== JSON.stringify(change.written)) {
-          this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
-          continue;
-        }
+        try {
+          const current = await plainStorage.get(name);
+          if(JSON.stringify(current) !== JSON.stringify(change.written)) {
+            this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
+            continue;
+          }
 
-        if(change.hadPrevious) await plainStorage.save(name, change.previous);
-        else await plainStorage.delete(name);
+          if(change.hadPrevious) await plainStorage.save(name, change.previous);
+          else await plainStorage.delete(name);
+        } catch(error) {
+          encryptedEntriesToPreserve.add(name);
+          rollbackErrors.push(error);
+        }
+      }
+
+      if(rollbackErrors.length) {
+        const rollbackFailure = new Error(`Could not restore plaintext keys for ${this.db.name}/${this.storeName}`);
+        (rollbackFailure as any).cause = rollbackErrors[0];
+        (rollbackFailure as any).rollbackErrors = rollbackErrors;
+        throw rollbackFailure;
       }
     };
 
@@ -615,6 +629,13 @@ export default class AppStorage<
       if(shouldEncrypt) {
         mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
         let remainingPlainEntries = await plainStorage.getAllEntries();
+        const remainingPlainNames = new Set(remainingPlainEntries.map(([name]) => name as string));
+        const missingSnapshotNames = plainEntries.map(([name]) => name as string)
+        .filter((name) => !remainingPlainNames.has(name));
+        if(missingSnapshotNames.length) {
+          await encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, missingSnapshotNames);
+        }
+
         while(remainingPlainEntries.length) {
           for(const [name] of remainingPlainEntries) {
             const key = name as string;
@@ -678,7 +699,7 @@ export default class AppStorage<
 
       if(mergeReceipt || copiedEncryptedEntries.length) {
         try {
-          await encryptedStorage.rollbackMergeDecrypted(mergeReceipt, copiedEncryptedEntries);
+          await encryptedStorage.rollbackMergeDecrypted(mergeReceipt, copiedEncryptedEntries, encryptedEntriesToPreserve);
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }

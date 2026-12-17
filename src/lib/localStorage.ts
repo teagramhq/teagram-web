@@ -160,7 +160,8 @@ class LocalStorage<Storage extends Record<string, any>> {
     try {
       localStorage.removeItem(this.prefix + (key as string));
     } catch(err) {
-
+      this.log.error('local storage delete error', err, key);
+      throw err;
     }
     // }
   }
@@ -199,7 +200,8 @@ class LocalStorage<Storage extends Record<string, any>> {
         this.set(obj);
       }
     } catch(err) {
-
+      this.log.error('local storage clear error', err);
+      throw err;
     }
   }
 
