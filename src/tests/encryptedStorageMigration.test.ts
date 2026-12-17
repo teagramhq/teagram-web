@@ -233,6 +233,22 @@ test('passcode enable preserves plaintext if the encrypted session store is unre
   expect(readResult).toBe('plaintext');
 });
 
+test('passcode enable treats an undefined plaintext row as a deletion of the encrypted value', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'deletedEntry';
+  const plainStore = new IDBStorage(db, 'webapp');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await seedEncryptedStorage(encryptedStorage, {[key]: 'stale encrypted value'});
+  await plainStore.save(key, undefined);
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  await expect(plainStore.get(key)).resolves.toBeUndefined();
+  await expect(encryptedStorage.getAllEntries()).resolves.toEqual([]);
+});
+
 test('passcode enable keeps ciphertext another tab wrote after the empty migration snapshot', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();

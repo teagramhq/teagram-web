@@ -690,6 +690,7 @@ export default class AppStorage<
               );
               const changedNames: string[] = [];
               const missingNames: string[] = [];
+              const deletedUndefinedNames: string[] = [];
               deletionResults.forEach((result, valueIndex) => {
                 const key = pendingNames[valueIndex];
                 const current = currentValues[valueIndex];
@@ -699,9 +700,11 @@ export default class AppStorage<
                   missingNames.push(key);
                 } else {
                   plainChanges.set(key, {written: undefined, previous: current, hadPrevious: true});
+                  if(current === undefined) deletedUndefinedNames.push(key);
                 }
               });
 
+              if(deletedUndefinedNames.length) await encryptedStorage.delete(deletedUndefinedNames);
               await removeEncryptedCopiesForMissingPlain(missingNames);
               pendingNames = changedNames;
             }
