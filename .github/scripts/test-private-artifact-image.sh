@@ -4,7 +4,7 @@ set -euo pipefail
 : "${SOURCE_COMMIT:?SOURCE_COMMIT must be set}"
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set}"
 
-image_ref="${IMAGE_REF:-teagram-web:private-artifact-check}"
+image_ref="${IMAGE_REF:-localhost:5000/teagram-web:private-artifact-check}"
 image_contents="$RUNNER_TEMP/teagram-web-image-content"
 publisher_snapshot="$RUNNER_TEMP/private-image-publisher-snapshot"
 artifact_digest="$(jq -er '.artifactDigest | select(test("^sha256:[0-9a-f]{64}$"))' dist-private/mtproto-target.json)"
