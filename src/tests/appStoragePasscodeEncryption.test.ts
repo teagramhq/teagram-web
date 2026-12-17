@@ -133,6 +133,47 @@ test('moves the data back when the passcode is disabled, opened store or not', a
   expect(await lazyStorage.get('bot:device:lazy')).toBe('kept');
 });
 
+test('keeps an encrypted save made after a plaintext undefined row is removed', async() => {
+  const baseDb = getDatabaseState(1);
+  const db = {...baseDb, name: `${baseDb.name}_concurrentDelete`} as any;
+  const key = 'bot:device:token';
+  await new IDBStorage(db, 'webapp').save(key, undefined);
+  await new IDBStorage(db, 'webapp__encrypted').save('data', encryptForTest({[key]: 'old'}, KEY_A));
+
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  vi.resetModules();
+  const {default: keyStoreA} = await import('@lib/passcode/keyStore');
+  keyStoreA.save(KEY_A);
+
+  const originalDeleteIfValuesMatch = IDBStorage.prototype.deleteIfValuesMatch;
+  let interleavedSave = false;
+  const deleteIfValuesMatch = vi.spyOn(IDBStorage.prototype, 'deleteIfValuesMatch')
+  .mockImplementation(async function(this: any, entries, storeName) {
+    const result = await originalDeleteIfValuesMatch.call(this, entries, storeName);
+    if(!interleavedSave && entries.some(([entryName, value]) => entryName === key && value === undefined)) {
+      interleavedSave = true;
+      vi.resetModules();
+      const {default: keyStoreB} = await import('@lib/passcode/keyStore');
+      keyStoreB.save(KEY_A);
+      const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
+      const tabB = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted' as any);
+      await tabB.ensureLoaded();
+      await tabB.save(key, 'concurrent');
+    }
+    return result;
+  });
+
+  try {
+    await (storage as any).toggleEncrypted(true);
+  } finally {
+    deleteIfValuesMatch.mockRestore();
+  }
+
+  expect(interleavedSave).toBe(true);
+  const record = await new IDBStorage(db, 'webapp__encrypted').get('data') as Uint8Array;
+  expect(decryptForTest(record, KEY_A)).toEqual({[key]: 'concurrent'});
+});
+
 test('clears both stores without waiting for the passcode key', async() => {
   const db = getDatabaseState(3);
   await new IDBStorage(db, 'webapp').save('bot:device:plain', 'left');

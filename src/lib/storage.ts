@@ -649,6 +649,7 @@ export default class AppStorage<
 
     try {
       if(shouldEncrypt) {
+        const encryptedBaseline = (await encryptedStorage.readDecryptedSnapshot()).data;
         mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
         this.storageState = {kind: 'encrypted', storage: encryptedStorage};
         let remainingPlainEntries = await plainStorage.getAllEntries();
@@ -704,7 +705,13 @@ export default class AppStorage<
                 }
               });
 
-              if(deletedUndefinedNames.length) await encryptedStorage.delete(deletedUndefinedNames);
+              if(deletedUndefinedNames.length) {
+                const entriesToDelete = deletedUndefinedNames.flatMap((name) =>
+                  Object.prototype.hasOwnProperty.call(encryptedBaseline, name) ?
+                    [{name, value: JSON.stringify(encryptedBaseline[name])}] : []
+                );
+                if(entriesToDelete.length) await encryptedStorage.rollbackMergeDecrypted(undefined, entriesToDelete);
+              }
               await removeEncryptedCopiesForMissingPlain(missingNames);
               pendingNames = changedNames;
             }
