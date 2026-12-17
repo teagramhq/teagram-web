@@ -45,13 +45,13 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * within the same cap of 4,870,000
 // * It is re-pinned to the 4,871,483 bytes CI measured at 418eec3e3 (run 49665252362), for sign-out recovery when
 // * the account-transition chunk fails to load, within the 4,872,000 cap Tech Lead approved
-// * It is re-pinned to the 4,871,269 bytes CI measured at 9a319dd (run 49976374516), within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_871_269});
+// * It is re-pinned to the 4,871,366 bytes CI measured at b18f4c3 (run 49987590651), within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_871_366});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
 // * 37,000 bytes. Growth above it is trimmed, and a later push re-pins it to its own CI measurement within that cap
-// * It is re-pinned to 36,144 bytes CI measured at 9a319dd (run 49976374516)
+// * It is re-pinned to 36,144 bytes CI measured at b18f4c3 (run 49987590651)
 export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_144});
 const isChatListScenario = (key) => key === 'coldChatList' || key === 'warmChatList';
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
