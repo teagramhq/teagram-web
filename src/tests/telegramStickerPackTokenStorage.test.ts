@@ -53,13 +53,6 @@ vi.mock('@lib/files/idb', () => ({
       this.store.set(saveEntryName, value);
     }
 
-    async deleteIfValueMatches(key: string, expectedValue: unknown) {
-      if(!this.store.has(key)) return 'missing';
-      if(JSON.stringify(this.store.get(key)) !== JSON.stringify(expectedValue)) return 'changed';
-      this.store.delete(key);
-      return 'deleted';
-    }
-
     async deleteIfValuesMatch(entries: [string, unknown][]) {
       return entries.map(([key, expectedValue]) => {
         if(!this.store.has(key)) return 'missing';

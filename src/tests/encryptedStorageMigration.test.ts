@@ -873,6 +873,37 @@ test('passcode enable does not restore a snapshot after a concurrent clear rejec
   expect(await rawEncryptedStore.get('data')).toBeUndefined();
 });
 
+test('passcode enable copies plaintext values into the window cache before deleting them', async() => {
+  const key = 'migrationWindowCacheValue';
+  const value = 'plaintext value';
+  const storage = new LocalStorageController<Record<string, unknown>>([key]);
+  (storage as any).warnAboutEncrypting = () => false;
+  const encryptedStorage = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  await storage.localStorageProxy('set', {[key]: value});
+  delete (storage as any).storage.cache[key];
+
+  let cachedValueBeforeDelete: unknown;
+  const localStorageProxy = storage.localStorageProxy.bind(storage);
+  vi.spyOn(storage as any, 'localStorageProxy').mockImplementation(async(...args: any[]) => {
+    const [type] = args;
+    if(type === 'deleteStrict') cachedValueBeforeDelete = (storage as any).storage.cache[key];
+    return localStorageProxy(type as any, ...args.slice(1));
+  });
+
+  try {
+    await storage.encryptEncryptable();
+
+    expect(cachedValueBeforeDelete).toBe(value);
+    await expect(encryptedStorage.get([key])).resolves.toEqual([value]);
+  } finally {
+    const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+    .find((name) => name?.endsWith(key));
+    if(storageKey) localStorage.removeItem(storageKey);
+    await encryptedStorage.clear();
+  }
+});
+
 test('passcode enable rollback does not restore plaintext deleted after its snapshot', async() => {
   const key = 'migrationDeletedAfterSnapshot';
   const value = 'plaintext value';

@@ -581,8 +581,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const tabB = await openTab(KEY_OLD);
 
     await tabA.reEncrypt(KEY_NEW);
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow();
-    await expect(tabB.flush()).rejects.toThrow();
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow('could not be decrypted');
+    await expect(tabB.flush()).rejects.toThrow('could not be decrypted');
 
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });
@@ -608,7 +608,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     await tabA.save('account1', {dc2_server_salt: 'a1'});
     tabB.keyStore.save(KEY_NEW);
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow();
+    await expect(tabB.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow('could not be decrypted');
 
     expect(readRecord(KEY_OLD)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1'}});
   });
@@ -619,7 +619,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const tabB = await openTab(KEY_OLD);
 
     await tabA.clear();
-    await expect(tabB.save('account3', {note: 'written-after-logout'})).rejects.toThrow();
+    await expect(tabB.save('account3', {note: 'written-after-logout'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
     await tabB.flush();
 
     expect(shared.idb.get('data')).toBeUndefined();
@@ -1137,6 +1139,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
+    const {AccountController} = await import('@lib/accounts/accountController');
 
     const prefix = getServerStoragePrefix();
     const storeLockName = `${prefix}encrypted-store:${db.name}:${ENCRYPTED_STORE}`;
@@ -1163,10 +1166,10 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       configurable: true
     });
 
-    const savingB = requestLock(`${prefix}account-write:3`, () => tabB.save('account3', {dc4_auth_key: 'b3'}));
+    const savingB = AccountController.withAccountWriteLock(3, () => tabB.save('account3', {dc4_auth_key: 'b3'}));
     await reached;
     let tabASaved = false;
-    const savingA = requestLock(`${prefix}account-write:1`, async() => {
+    const savingA = AccountController.withAccountWriteLock(1, async() => {
       await tabA.save('account1', {dc2_server_salt: 'a1'});
       tabASaved = true;
     });
@@ -1183,6 +1186,35 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       account1: {dc2_server_salt: 'a1'},
       account3: {dc4_auth_key: 'b3'}
     });
+  });
+
+  test('a save inside the account write lock waits for its encryption key and persists before releasing the lock', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    const {AccountController} = await import('@lib/accounts/accountController');
+    tab.keyStore.resetDeferred();
+
+    let signalKeyRead!: () => void;
+    const keyRead = new Promise<void>((resolve) => signalKeyRead = resolve);
+    const originalGet = tab.keyStore.get.bind(tab.keyStore);
+    vi.spyOn(tab.keyStore, 'get').mockImplementation(async() => {
+      signalKeyRead();
+      return originalGet();
+    });
+
+    let lockCallbackFinished = false;
+    const saving = AccountController.withAccountWriteLock(1, async() => {
+      await tab.save('account1', {dc2_server_salt: 'a1'});
+      lockCallbackFinished = true;
+    });
+    await keyRead;
+
+    expect(lockCallbackFinished).toBe(false);
+    tab.keyStore.save(KEY_OLD);
+    await saving;
+
+    expect(lockCallbackFinished).toBe(true);
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account1: {dc2_server_salt: 'a1'}});
   });
 
   test('a locked refresh waits for its key outside the shared lock', async() => {

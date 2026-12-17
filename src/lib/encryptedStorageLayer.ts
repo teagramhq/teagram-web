@@ -417,17 +417,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private saveToIDB = (encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
     return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey, retryFailed)).catch((error) => {
-      const cachedData = this.getCachedData();
       const base = this.record.kind === 'present' ? this.record.data : {};
-      this.dirtyEntries.forEach((name) => {
-        if(!this.failedEntries.has(name)) {
-          this.failedEntries.set(name, {
-            entry: getEntrySnapshot(cachedData, name),
-            base: getEntrySnapshot(base, name),
-            clearEpoch: this.getRecordClearEpoch()
-          });
-        }
-      });
+      this.rememberFailedEntries(base, this.getRecordClearEpoch());
       this.dirtyEntries.clear();
       throw error;
     });
@@ -436,6 +427,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private rememberFailedEntries(base: StoredData | null, clearEpoch: number) {
     const cachedData = this.getCachedData();
     this.dirtyEntries.forEach((name) => {
+      if(this.failedEntries.has(name)) return;
       this.failedEntries.set(name, {
         entry: getEntrySnapshot(cachedData, name),
         base: getEntrySnapshot(base, name),

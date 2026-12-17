@@ -414,7 +414,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('get', key)));
 
       const filteredEntries = encryptableKeys
-      /*                    */.map((key, idx) => [key, values[idx]])
+      /*                    */.map((key, idx) => [key, values[idx]] as const)
       /*                    */.filter((entry) => entry[1]);
 
       const data = Object.fromEntries(filteredEntries);
@@ -427,8 +427,8 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         mergeReceipt = await this.encryptedStorage.mergeDecrypted(data);
 
         // Let window clients have the values in cache while we delete them, they might not have the values yet tho
-        for(const [key] of filteredEntries) {
-          await this.localStorageProxy('set', key, /* onlyLocal = */true);
+        for(const [key, value] of filteredEntries) {
+          await this.localStorageProxy('set', {[key]: value}, /* onlyLocal = */true);
         }
 
         for(const [key] of filteredEntries) {
