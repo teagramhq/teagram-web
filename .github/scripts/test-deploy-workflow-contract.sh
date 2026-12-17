@@ -13,6 +13,7 @@ expected_issue_description='Issue key to report this run to (e.g. MAIN-123). Lea
 private_artifact_workflow="${PRIVATE_ARTIFACT_WORKFLOW:-.github/workflows/private-artifact.yml}"
 repository_ci_workflow="${REPOSITORY_CI_WORKFLOW:-.github/workflows/ci.yml}"
 deployment_stack_workflow="${DEPLOYMENT_STACK_WORKFLOW:-.github/workflows/deployment-stack-checks.yml}"
+real_client_browser_flow_workflow="${REAL_CLIENT_BROWSER_FLOW_WORKFLOW:-.github/workflows/real-client-browser-flow.yml}"
 identity_scan_root="${DEPLOY_IDENTITY_SCAN_ROOT:-.}"
 # Split legacy references so this contract does not scan itself.
 legacy_routes=("tag:ci-""deploy" "teagram-k3s-""api")
@@ -863,6 +864,14 @@ docker_hub_guard_self_test() (
     fail 'unqualified image self-test failed for another reason'
 
   git -C "$tmp" checkout -- .github/workflows/ci.yml
+  printf '%s\n' 'IMAGE_REF: teagram-web:ci' >>"$tmp/.github/workflows/ci.yml"
+  if run_contract >"$tmp/docker-hub-image-ref.log" 2>&1; then
+    fail 'Docker Hub guard accepted an unqualified IMAGE_REF'
+  fi
+  grep -Fq 'CI, publication, and deployment paths must not contact Docker Hub' "$tmp/docker-hub-image-ref.log" ||
+    fail 'unqualified IMAGE_REF self-test failed for another reason'
+
+  git -C "$tmp" checkout -- .github/workflows/ci.yml
   rm -f "$tmp/.github/workflows/private-artifact.yml"
   if run_contract >"$tmp/docker-hub-missing.log" 2>&1; then
     fail 'Docker Hub guard accepted a missing workflow input'
@@ -873,7 +882,8 @@ docker_hub_guard_self_test() (
 
 check_contract() {
   local expected_base_images actual_base_images expected_k3s_image postgres_image manifest_k3s_image deploy_k3s_image
-  local docker_hub_status
+  local expected_fixture_postgres_image expected_fixture_atlas_image fixture_postgres_image fixture_atlas_image
+  local fixture_pull_run fixture_failure_test_run k3d_cluster_script docker_hub_status
 
   expected_base_images=$'mirror.gcr.io/library/golang:1.27.2-alpine@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d\nmirror.gcr.io/library/node:24.18.0-alpine@sha256:a0b9bf06e4e6193cf7a0f58816cc935ff8c2a908f81e6f1a95432d679c54fbfd\nmirror.gcr.io/library/nginx:stable-alpine3.20@sha256:1eadbb07820339e8bbfed18c771691970baee292ec4ab2558f1453d26153e22d'
   actual_base_images="$(sed -n 's/^FROM \([^[:space:]]*\).*/\1/p' deploy/teagram-web/Dockerfile)"
@@ -890,16 +900,51 @@ check_contract() {
   [[ "$manifest_k3s_image" == "$expected_k3s_image" && "$deploy_k3s_image" == "$expected_k3s_image" ]] ||
     fail 'both Kubernetes CI jobs must use the pinned mirror.gcr.io k3s image'
 
+  k3d_cluster_script=.github/scripts/start-k3d-cluster.sh
+  grep --fixed-strings --quiet -- "--k3s-arg '--system-default-registry=mirror.gcr.io@server:*'" "$k3d_cluster_script" ||
+    fail 'both Kubernetes CI jobs must set the mirror.gcr.io system default registry'
+  grep --fixed-strings --quiet -- '[[ "$pause_image" == mirror.gcr.io/* ]]' "$k3d_cluster_script" ||
+    fail 'Kubernetes CI must verify the k3s pause image source'
+  grep --fixed-strings --quiet -- '[[ "$coredns_image" == mirror.gcr.io/* ]]' "$k3d_cluster_script" ||
+    fail 'Kubernetes CI must verify the CoreDNS image source'
+
+  expected_fixture_postgres_image='mirror.gcr.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d'
+  expected_fixture_atlas_image='mirror.gcr.io/arigaio/atlas:1.3.0-alpine@sha256:bb21d31eaf260e43513a35b87be575cecf8ab556795aa8c039e7bb3b43bdd3fe'
+  fixture_postgres_image="$(publication_query "$real_client_browser_flow_workflow" '.jobs.real-client-browser-flow.env.REAL_CLIENT_POSTGRES_IMAGE')"
+  fixture_atlas_image="$(publication_query "$real_client_browser_flow_workflow" '.jobs.real-client-browser-flow.env.REAL_CLIENT_ATLAS_IMAGE')"
+  [[ "$fixture_postgres_image" == "$expected_fixture_postgres_image" && "$fixture_atlas_image" == "$expected_fixture_atlas_image" ]] ||
+    fail 'real-client fixture images must use their pinned mirror.gcr.io digests'
+  fixture_pull_run="$(publication_query "$real_client_browser_flow_workflow" '[.jobs.real-client-browser-flow.steps[] | select(.name == "Pull fixture base images") | .run][0]')"
+  [[ "$fixture_pull_run" == *'--image "$REAL_CLIENT_POSTGRES_IMAGE"'* &&
+    "$fixture_pull_run" == *'--image "$REAL_CLIENT_ATLAS_IMAGE"'* &&
+    "$fixture_pull_run" == *'docker tag "$postgres_image_id" "${REAL_CLIENT_POSTGRES_IMAGE%@*}"'* &&
+    "$fixture_pull_run" == *'docker tag "$atlas_image_id" "${REAL_CLIENT_ATLAS_IMAGE%@*}"'* ]] ||
+    fail 'real-client fixture images must be pulled by digest and tagged for local use'
+  fixture_failure_test_run="$(publication_query "$real_client_browser_flow_workflow" '[.jobs.real-client-browser-flow.steps[] | select(.name == "Verify fixture mirror failure is fatal") | .run][0]')"
+  [[ "$fixture_failure_test_run" == *'test-real-client-browser-flow-images.sh'* &&
+    "$fixture_failure_test_run" == *'$REAL_CLIENT_POSTGRES_IMAGE'* &&
+    "$fixture_failure_test_run" == *'$REAL_CLIENT_ATLAS_IMAGE'* ]] ||
+    fail 'real-client fixture must test that mirror failures do not fall back'
+
+  [[ "$(publication_query "$deployment_stack_workflow" '[.jobs.build-web-image.steps[] | select(.name == "Build deployment image") | .env.IMAGE_REF][0]')" == 'localhost:5000/teagram-web:ci' ]] ||
+    fail 'deployment stack image builds must use a local registry-qualified reference'
+
   docker_hub_status=0
   grep -r -n -i -E \
-    'docker\.io|registry-1\.docker\.io|auth\.docker\.io|^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)|^[[:space:]]*([[:alnum:]_-]+_)?image:[[:space:]]*([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)' \
+    'docker\.io|registry-1\.docker\.io|auth\.docker\.io|^[[:space:]]*FROM[[:space:]]+(--platform=[^[:space:]]+[[:space:]]+)?([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)|^[[:space:]]*([[:alnum:]_-]+_)?image:[[:space:]]*([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)|^[[:space:]]*IMAGE_REF:[[:space:]]*([^/[:space:]]+([[:space:]]|$)|[^/.:[:space:]]+/)|^[[:space:]]*image_ref=.*\$\{IMAGE_REF:-([^/[:space:]]+([[:space:]]|["}]|$)|[^./:[:space:]]+/[^/[:space:]]+)' \
     "$repository_ci_workflow" "$private_artifact_workflow" "$deployment_stack_workflow" \
+    "$real_client_browser_flow_workflow" .github/scripts/test-private-artifact-image.sh \
     "$workflow" deploy/teagram-web || docker_hub_status=$?
   case "$docker_hub_status" in
     0) fail 'CI, publication, and deployment paths must not contact Docker Hub' ;;
     1) ;;
     *) fail 'Docker Hub scan could not read its inputs' ;;
   esac
+
+  [[ "$(publication_query "$private_artifact_workflow" '[.jobs.check-private-artifact.steps[] | select(.name == "Build and publisher-verify the reviewed web image") | .env.IMAGE_REF][0]')" == 'localhost:5000/teagram-web:private-artifact-check' ]] ||
+    fail 'private artifact image checks must use a local registry-qualified reference'
+  grep --fixed-strings --quiet -- 'image_ref="${IMAGE_REF:-localhost:5000/teagram-web:private-artifact-check}"' .github/scripts/test-private-artifact-image.sh ||
+    fail 'private artifact image script default must use a local registry-qualified reference'
 
   check_legacy_route_references
   check_legacy_deploy_identity_references

@@ -431,12 +431,14 @@ jobs:
           "$(go env GOPATH)/bin/actionlint" -ignore 'label "ubuntu-26.04" is unknown' \
             .github/workflows/ci.yml \
             .github/workflows/deploy.yml \
+            .github/workflows/deployment-stack-checks.yml \
             .github/workflows/private-artifact.yml \
             .github/workflows/real-client-browser-flow.yml
           node --check .github/scripts/smoke-k8s-web.mjs
           bash -n .github/scripts/install-kubectl.sh
           bash -n .github/scripts/deploy-k8s-web.sh
           bash -n .github/scripts/start-k3d-cluster.sh
+          bash -n .github/scripts/test-real-client-browser-flow-images.sh
           bash -n .github/scripts/test-private-artifact-image.sh
           bash -n .github/scripts/run-test-web-pool.sh
           bash -n .github/scripts/test-cloudflared-connector-contract.sh
