@@ -37,7 +37,6 @@ overrides:
   'cross-spawn@>=7.0.0 <7.1.1': 7.1.1
   'glob@<14.0.6': 14.0.6
   'minimatch@<11.0.10': 11.0.10
-  postcss: 8.5.35
   'typed-scss-modules>esbuild': 0.28.2
 
 allowBuilds:
@@ -90,7 +89,7 @@ minimumReleaseAgeExclude:
   - compression@1.8.2
   - handlebars@4.7.10
   - follow-redirects@1.16.1 || 1.16.2
-  - vite@8.3.8
+  - vite@8.3.4
   - body-parser@2.4.0
 
 # Temml charges the tokens a macro expansion emits against `maxExpandTokens` and the

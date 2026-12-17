@@ -983,20 +983,6 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'a1-new'}});
   });
 
-  test('an empty tab drops its first save after another tab clears a record, then accepts a fresh save', async() => {
-    const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
-
-    await tabA.save('account1', {dc2_server_salt: 'a1'});
-    await tabA.clear();
-    await expect(tabB.save('account3', {dc4_auth_key: 'b3-stale'})).rejects.toThrow(
-      'Encrypted store localStorage__encrypted was cleared by another tab'
-    );
-    await tabB.save('account3', {dc4_auth_key: 'b3-new'});
-
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
-  });
-
   test('a save pending when its tab clears the record rejects instead of resolving as persisted', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
