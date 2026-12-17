@@ -26,7 +26,6 @@ import SuperMessagePort from '@lib/superMessagePort';
 import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import {IS_SAFARI} from '@environment/userAgent';
 import toggleStorages from '@helpers/toggleStorages';
-import pause from '@helpers/schedulers/pause';
 import idleController from '@helpers/idleController';
 import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
@@ -121,6 +120,7 @@ import type {
 } from '@appManagers/appCommunitiesManager';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
+import {createLoggedOutURL, getLoggingOutEventKey, runLoggingOutCleanup} from './apiManagerProxyLoggingOut';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
@@ -799,51 +799,22 @@ class ApiManagerProxy extends MTProtoMessagePort {
     return import('./apiManagerProxyAccountEvents');
   }
 
-  private createLoggedOutURL(
-    currentAccount: ActiveAccountNumber,
-    destination: ActiveAccountNumber | undefined,
-    shouldClear: boolean,
-    keepHash: boolean,
-    clearSameSlotHash = false
-  ) {
-    let url = new URL(location.href);
-    if(shouldClear) {
-      url.hash = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
-      url.search = '';
-    } else if(destination !== undefined && destination !== currentAccount) {
-      url = createAppURLForAccount(destination, undefined, keepHash);
-    } else if(clearSameSlotHash) {
-      url.hash = '';
-    }
-    if(isPrivateUsernameV1InviteFragment(url.hash)) url.hash = '';
-    if(Modes.test) url.searchParams.set('test', '1');
-    return url;
-  }
-
   private recoverLoggingOutWithoutAccountEvents(
     payload: BroadcastEvents['logging_out'],
     initialAccount: ActiveAccountNumber
   ) {
-    const eventKey = payload.eventId ? `event:${payload.eventId}` : `payload:${JSON.stringify([
-      payload.accountNumber ?? null,
-      payload.migrateTo ?? null,
-      Object.entries(payload.moves ?? {}).sort(([a], [b]) => Number(a) - Number(b))
-    ])}`;
+    const eventKey = getLoggingOutEventKey(payload);
     if(this.failedLoggingOutEventKeys.has(eventKey)) return this.failedLoggingOutPromise;
     this.failedLoggingOutEventKeys.add(eventKey);
     this.failedLoggingOutPending.push({payload, initialAccount});
     if(this.failedLoggingOutPromise) return this.failedLoggingOutPromise;
 
-    const runCleanup = (action: () => unknown) => Promise.resolve().then(action).catch((error) => {
-      this.log.error('sign-out cleanup failed', error);
-    });
-    const cleanup = Promise.all([
-      runCleanup(() => toggleStorages(false, true)),
-      Promise.race([runCleanup(() => telegramMeWebManager.setAuthorized(false)), pause(3000)]),
-      runCleanup(() => webPushApiManager.unsubscribe()),
-      runCleanup(() => this.invokeVoid('terminate', undefined)),
-      runCleanup(() => this.serviceWorkerRegistration?.unregister())
-    ]).then(() => {
+    const cleanup = runLoggingOutCleanup({
+      log: this.log,
+      setAuthorized: () => telegramMeWebManager.setAuthorized(false),
+      terminate: () => this.invokeVoid('terminate', undefined),
+      unregister: () => this.serviceWorkerRegistration?.unregister()
+    }).then(() => {
       const pending = this.failedLoggingOutPending.splice(0);
       const currentAccount = pending[0]?.initialAccount ?? initialAccount;
       const {destination, shouldClear, keepHash, clearSameSlotHash} = foldLoggingOutEvents(
@@ -851,7 +822,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
         pending.map(({payload: event}) => event)
       );
       this.closeMTProtoWorker();
-      appNavigationController.reload(this.createLoggedOutURL(
+      appNavigationController.reload(createLoggedOutURL(
         currentAccount,
         destination,
         shouldClear,
