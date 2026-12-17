@@ -7,14 +7,14 @@
  * Offline symbolication of the captured stacks: src/scripts/symbolicate-logs.js
  */
 
-import {DEBUG} from '@config/debug';
-import Modes, {isFlagInURL} from '@config/modes';
+import Modes from '@config/modes';
 import {setKeptFlag} from '@config/keptFlagsWrite';
 import createDownloadAnchor from '@helpers/dom/createDownloadAnchor';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import {clearLogBuffer, getLogEntries, LogEntry, setLogBufferEnabled} from './logsBuffer';
+import {clearLogBuffer, getLogEntries, LogEntry} from './logsBuffer';
 import {clearMemoryWatch, getMemoryLogEntries} from './memoryWatch';
+import {applyLogsCollected} from './keptLogs';
 
 const WORKER_TIMEOUT = 5000;
 
@@ -123,32 +123,6 @@ export function setLogsCollected(collected: boolean): boolean {
 
   applyLogsCollected(collected);
   return true;
-}
-
-/** Applies a saved log-collection change to this tab and its workers. */
-export function applyLogsCollected(collected: boolean) {
-  Modes.logs = collected;
-  const enabled = DEBUG || collected;
-  setLogBufferEnabled(enabled);
-  if(!Modes.noWorker) {
-    MTProtoMessagePort.getMasterInstance()?.invokeVoid('setLogBufferEnabled', enabled);
-  }
-
-  apiManagerProxy.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
-}
-
-export function handleKeptLogsStorageChange(value: string | null) {
-  let flags: unknown;
-  try {
-    flags = JSON.parse(value || '[]');
-  } catch(err) {
-    return;
-  }
-
-  const enabled = (Array.isArray(flags) && flags.includes('logs')) || isFlagInURL('logs');
-  if(Modes.logs === enabled) return;
-  applyLogsCollected(enabled);
-  window.dispatchEvent(new Event('teagram:kept-logs-changed'));
 }
 
 /**

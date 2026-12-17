@@ -17,12 +17,13 @@
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {onKeptFlagsApplied} from '@config/modes';
 import {scopeServerStorageKey} from '@config/serverContext';
+import {handleKeptLogsStorageChange} from './keptLogs';
 
 onKeptFlagsApplied(() => {
   const storageKey = scopeServerStorageKey('experimental_flags');
   window.addEventListener('storage', (event) => {
     if(event.key !== null && event.key !== storageKey) return;
-    void import('./exportLogs').then((logs) => logs.handleKeptLogsStorageChange(event.newValue));
+    handleKeptLogsStorageChange(event.newValue);
   });
 });
 

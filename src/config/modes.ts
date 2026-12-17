@@ -81,6 +81,11 @@ const keptFlagsListeners = new Set<() => void>();
 
 /** Calls `listener` once the kept flags take effect, so a value made from them when a module is evaluated can follow */
 export function onKeptFlagsApplied(listener: () => void) {
+  if(keptFlagsApplied) {
+    listener();
+    return () => {};
+  }
+
   keptFlagsListeners.add(listener);
   return () => keptFlagsListeners.delete(listener);
 }

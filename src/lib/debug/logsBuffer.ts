@@ -50,9 +50,10 @@ const MAX_STRING = 2048;
 const MAX_ARRAY = 64;
 const MAX_KEYS = 64;
 
-// * or on its own (Modes.logs, Settings → Experimental); a worker follows what its page tells it (setLogBufferEnabled)
+// * or on its own (Modes.logs, Settings → Experimental); an explicit setting overrides it in every context
 let enabled = DEBUG || Modes.logs;
-const isEnabled = () => IS_WEB_WORKER || IS_SERVICE_WORKER ? enabled : DEBUG || Modes.logs;
+let hasExplicitSetting = false;
+const isEnabled = () => hasExplicitSetting ? enabled : DEBUG || Modes.logs;
 
 type Ring = {entries: LogEntry[], head: number, count: number};
 const createRing = (): Ring => ({entries: new Array(RING_SIZE), head: 0, count: 0});
@@ -241,6 +242,7 @@ export function clearLogBuffer(): void {
 
 export function setLogBufferEnabled(value: boolean): void {
   enabled = !!value;
+  hasExplicitSetting = true;
 }
 
 export function isLogBufferEnabled(): boolean {
