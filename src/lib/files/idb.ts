@@ -296,6 +296,13 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'delete: ' + (entryName as string[]).join(', ') : '', storeName);
   }
 
+  public deleteAndSave(deleteEntryName: string, saveEntryName: string, value: any, storeName?: StoreName) {
+    return this.getObjectStore('readwrite', (objectStore) => [
+      objectStore.delete(deleteEntryName),
+      objectStore.put(value, saveEntryName)
+    ], DEBUG ? `deleteAndSave: ${deleteEntryName}, ${saveEntryName}` : '', storeName);
+  }
+
   public async deleteIfValueMatches(entryName: string, expectedValue: any, storeName?: StoreName) {
     let result: 'deleted' | 'missing' | 'changed' = 'changed';
     await this.getObjectStore('readwrite', (objectStore) => {

@@ -150,8 +150,9 @@ export default class AppStorage<
       return {kind: 'plain', storage: this.getPlainStorage()};
     }
 
-    const storage = await this.getEncryptedStorage();
+    let storage: EncryptedStorageLayer<T>;
     try {
+      storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
       await this.encryptLeftovers(storage);
     } catch(error) {
@@ -592,6 +593,7 @@ export default class AppStorage<
     const previousStorage = this.storageState;
     const plainEntries = await plainStorage.getAllEntries();
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
+    const lastCopiedPlainValues = new Map(plainValues);
     const plainChanges = new Map<string, {written: any, previous: any, hadPrevious: boolean}>();
     let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
     const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
@@ -615,12 +617,16 @@ export default class AppStorage<
             const key = name as string;
             while(true) {
               const current = await plainStorage.get(key);
-              const hadSnapshotValue = plainValues.has(key);
-              if(!hadSnapshotValue || JSON.stringify(current) !== JSON.stringify(plainValues.get(key))) {
-                if(current === undefined) await encryptedStorage.delete(key);
+              const hadCopiedValue = lastCopiedPlainValues.has(key);
+              if(!hadCopiedValue || JSON.stringify(current) !== JSON.stringify(lastCopiedPlainValues.get(key))) {
+                if(current === undefined) {
+                  await encryptedStorage.delete(key);
+                  lastCopiedPlainValues.delete(key);
+                }
                 else {
                   await encryptedStorage.save(key, current);
                   copiedEncryptedEntries.push({name: key, value: JSON.stringify(current)});
+                  lastCopiedPlainValues.set(key, current);
                 }
               }
 

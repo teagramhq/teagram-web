@@ -78,6 +78,8 @@ class LocalStorage<Storage extends Record<string, any>> {
     for(const key in obj) {
       if(obj.hasOwnProperty(key)) {
         const value = obj[key];
+        const hadPreviousCache = Object.prototype.hasOwnProperty.call(this.cache, key);
+        const previousCache = this.cache[key];
         this.cache[key] = value;
 
         if(!onlyLocal) {
@@ -89,6 +91,8 @@ class LocalStorage<Storage extends Record<string, any>> {
             const stringified = JSON.stringify(value);
             localStorage.setItem(this.prefix + key, stringified);
           } catch(err) {
+            if(hadPreviousCache) this.cache[key] = previousCache;
+            else delete this.cache[key];
             this.useStorage = false;
             lastError = err;
           }
@@ -99,6 +103,47 @@ class LocalStorage<Storage extends Record<string, any>> {
     if(lastError) {
       throw lastError;
     }
+  }
+
+  public restoreIfValueMatches(key: keyof Storage, expectedValue: any, previousValue: any) {
+    const storageKey = this.prefix + (key as string);
+    let currentValue: string | null;
+    try {
+      currentValue = localStorage.getItem(storageKey);
+    } catch(error) {
+      this.useStorage = false;
+      throw error;
+    }
+
+    if(currentValue !== String(JSON.stringify(expectedValue))) {
+      if(currentValue === null) {
+        delete this.cache[key];
+      } else {
+        let cachedValue: any = currentValue;
+        try {
+          cachedValue = JSON.parse(currentValue);
+        } catch(err) {
+          // Keep the stored string as-is.
+        }
+        this.cache[key] = cachedValue;
+      }
+      return false;
+    }
+
+    try {
+      if(previousValue === undefined) {
+        localStorage.removeItem(storageKey);
+        delete this.cache[key];
+      } else {
+        localStorage.setItem(storageKey, JSON.stringify(previousValue));
+        this.cache[key] = previousValue;
+      }
+    } catch(error) {
+      this.useStorage = false;
+      throw error;
+    }
+
+    return true;
   }
 
   public delete(key: keyof Storage, saveLocal = false) {
@@ -172,7 +217,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 export interface LocalStorageProxyTask extends WorkerTaskTemplate {
   type: 'localStorageProxy',
   payload: {
-    type: 'set' | 'get' | 'delete' | 'clear' | 'toggleStorage',
+    type: 'set' | 'get' | 'delete' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
     args: any[]
   }
 };
@@ -445,20 +490,22 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       const keys = filteredEntries.map(([key]) => key as keyof Storage);
       const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key)));
       const data = Object.fromEntries(filteredEntries) as Partial<Storage>;
+      const copiedEntries: {key: keyof Storage, value: any, previousValue: any}[] = [];
 
       try {
-        await this.localStorageProxy('set', data);
+        for(let i = 0; i < keys.length; ++i) {
+          const key = keys[i];
+          const value = data[key];
+          await this.localStorageProxy('set', {[key]: value});
+          copiedEntries.push({key, value, previousValue: previousValues[i]});
+        }
         await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
       } catch(error) {
         const rollbackErrors: unknown[] = [];
 
-        for(let i = 0; i < keys.length; ++i) {
+        for(const {key, value, previousValue} of copiedEntries) {
           try {
-            const currentValue = await this.localStorageProxy('get', keys[i], false);
-            if(JSON.stringify(currentValue) !== JSON.stringify(data[keys[i]])) continue;
-
-            if(previousValues[i] === undefined) await this.localStorageProxy('delete', keys[i]);
-            else await this.localStorageProxy('set', {[keys[i]]: previousValues[i]});
+            await this.localStorageProxy('restoreIfValueMatches', key, value, previousValue);
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
           }

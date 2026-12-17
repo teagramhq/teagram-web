@@ -31,6 +31,7 @@ const shared = vi.hoisted(() => {
     onLockRequest: null as null | ((name: string) => void),
     saveCalls: 0,
     decryptCalls: 0,
+    ciphertextComparisons: [] as {left: Uint8Array, right: Uint8Array}[],
     decryptGate: null as null | {started: () => void, wait: Promise<void>},
     recordReadCalls: 0,
     revisionReadCalls: 0,
@@ -93,9 +94,32 @@ vi.mock('@lib/files/idb', () => ({
       }
       shared.idb.delete(key);
     }
+    async deleteAndSave(deleteEntryName: string, saveEntryName: string, value: any) {
+      await shared.tick();
+      if(deleteEntryName === 'data' && shared.failNextDataDelete) {
+        shared.failNextDataDelete = false;
+        throw new Error('injected IndexedDB data delete failure');
+      }
+      if(saveEntryName === 'data_revision' && shared.failNextRevisionWrite) {
+        shared.failNextRevisionWrite = false;
+        throw new Error('injected IndexedDB record revision write failure');
+      }
+      shared.idb.delete(deleteEntryName);
+      shared.idb.set(saveEntryName, value);
+    }
     async clear() { await shared.tick(); shared.idb.clear(); }
   }
 }));
+
+vi.mock('@helpers/bytes/compareUint8Arrays', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@helpers/bytes/compareUint8Arrays')>();
+  return {
+    default: (left: Uint8Array, right: Uint8Array) => {
+      shared.ciphertextComparisons.push({left, right});
+      return original.default(left, right);
+    }
+  };
+});
 
 // * the first byte names the key, so a record read with another key fails to decrypt, as the real cipher does
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
@@ -694,6 +718,51 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual(seeded());
   });
 
+  test('flush rejects a fresh save when it drops that save after a remote clear', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    const suppressAutoFlush = (): undefined => undefined;
+    (suppressAutoFlush as any).clear = (): undefined => undefined;
+    tabB.saveToIDBThrottled = suppressAutoFlush;
+
+    const saving = tabB.save('account3', {dc4_auth_key: 'stale'});
+    await vi.waitFor(() => expect(tabB.pendingSaves).toHaveLength(1));
+    await tabA.clear();
+
+    await expect(tabB.flush()).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    await expect(saving).rejects.toThrow('Encrypted store localStorage__encrypted was cleared by another tab');
+    expect(shared.idb.has('data')).toBe(false);
+  });
+
+  test('a failed batch shares its ciphertext snapshot and compares it once during flush', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.failNextRecordWrite = true;
+
+    await expect(tab.save(
+      ['account1', 'account3'],
+      [{dc2_server_salt: 'a1'}, {dc4_auth_key: 'b3'}]
+    )).rejects.toThrow('injected IndexedDB record write failure');
+
+    const failedEntries = Array.from((tab.failedEntries as Map<string, any>).values());
+    expect(failedEntries).toHaveLength(2);
+    expect(failedEntries[0].snapshot).toBe(failedEntries[1].snapshot);
+    const failedSnapshot = failedEntries[0].snapshot;
+    shared.ciphertextComparisons.length = 0;
+
+    await tab.flush();
+
+    expect(shared.ciphertextComparisons.filter(({left, right}) =>
+      left === failedSnapshot.ciphertext || right === failedSnapshot.ciphertext
+    )).toHaveLength(1);
+    expect(readRecord(KEY_OLD)).toEqual({
+      ...seeded(),
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'b3'}
+    });
+  });
+
   test('a fresh read drops a failed write after another tab deletes that entry', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
@@ -851,18 +920,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.idb.get('data')).toBeUndefined();
   });
 
-  test('a failed revision write after clear cannot let another tab recreate the record', async() => {
+  test('a failed clear revision transaction preserves the record and allows a later save', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
+    const originalRecord = shared.idb.get('data')?.slice();
+    const originalRevision = shared.idb.get('data_revision');
     shared.failNextRevisionWrite = true;
 
     await expect(tabA.clear()).rejects.toThrow('injected IndexedDB record revision write failure');
-    expect(shared.idb.has('data')).toBe(false);
-    await expect(tabB.save('account3', {dc4_auth_key: 'resurrected'})).rejects.toThrow(
-      'Encrypted store localStorage__encrypted was cleared by another tab'
-    );
-    expect(shared.idb.has('data')).toBe(false);
+    expect(shared.idb.get('data')).toEqual(originalRecord);
+    expect(shared.idb.get('data_revision')).toBe(originalRevision);
+    await tabB.save('account3', {dc4_auth_key: 'kept'});
+    expect(readRecord(KEY_OLD)).toEqual({...seeded(), account3: {dc4_auth_key: 'kept'}});
   });
 
   test('an explicit clear resets the stale-record guard for a later login', async() => {

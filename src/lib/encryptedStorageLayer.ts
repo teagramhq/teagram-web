@@ -374,12 +374,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private rememberFailedEntries(snapshot: RecordSnapshot, base: StoredData | null) {
     const cachedData = this.getCachedData();
+    const failedSnapshot = snapshot;
     this.dirtyEntries.forEach((name) => {
       this.failedEntries.set(name, {
         kind: 'retryable',
         entry: getEntrySnapshot(cachedData, name),
         base: getEntrySnapshot(base, name),
-        snapshot: {revision: snapshot.revision, ciphertext: snapshot.ciphertext?.slice() ?? null}
+        snapshot: failedSnapshot
       });
     });
   }
@@ -406,6 +407,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private writeToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
     const generation = this.loadGeneration;
+    const hadFreshWrites = this.dirtyEntries.size > 0;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the write');
 
@@ -429,7 +431,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         this.assertCurrentGeneration(generation, 'before the write');
 
         const snapshot = await this.readRecordSnapshot();
-        const snapshotForRetry = {revision: snapshot.revision, ciphertext: snapshot.ciphertext?.slice() ?? null};
+        const snapshotForRetry = Object.freeze({
+          revision: snapshot.revision,
+          ciphertext: snapshot.ciphertext?.slice() ?? null
+        });
         failedSnapshot = snapshotForRetry;
         let storedRecord: DecryptedRecord | null = null;
         if(snapshot.ciphertext) {
@@ -459,10 +464,17 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const base = {...leftovers, ...stored};
         const retriedEntries: string[] = [];
         const discardedEntries: string[] = [];
+        const failedSnapshotMatches = new Map<RecordSnapshot, boolean>();
+        const isFailedSnapshotCurrent = (failedSnapshot: RecordSnapshot) => {
+          if(failedSnapshotMatches.has(failedSnapshot)) return failedSnapshotMatches.get(failedSnapshot);
+          const matches = sameRecordSnapshot(failedSnapshot, snapshotForRetry);
+          failedSnapshotMatches.set(failedSnapshot, matches);
+          return matches;
+        };
         if(retryFailed) {
           for(const [name, failed] of this.failedEntries) {
             if(this.dirtyEntries.has(name) || failed.kind !== 'retryable' ||
-              !sameRecordSnapshot(failed.snapshot, snapshotForRetry) ||
+              !isFailedSnapshotCurrent(failed.snapshot) ||
               !sameEntrySnapshot(getEntrySnapshot(stored, name), failed.base)) {
               discardedEntries.push(name);
               continue;
@@ -515,7 +527,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(!written) {
       if(!remoteClearObserved) return;
       this.log.warn(`encrypted store ${this.encryptedStoreName} was cleared by another tab; dropping write`);
-      if(retryFailed && !rekey && !this.dirtyEntries.size) {
+      if(retryFailed && !rekey && !hadFreshWrites) {
         this.failedEntries.clear();
         return;
       }
@@ -573,8 +585,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         [revision, encryptedData]
       );
     } else {
-      await this.storage.delete(EncryptedStorageLayer.STORAGE_KEY);
-      await this.storage.save(EncryptedStorageLayer.STORAGE_REVISION_KEY, revision);
+      await this.storage.deleteAndSave(
+        EncryptedStorageLayer.STORAGE_KEY,
+        EncryptedStorageLayer.STORAGE_REVISION_KEY,
+        revision
+      );
     }
 
     this.record = encryptedData && encryptionKey ?

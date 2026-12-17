@@ -7,7 +7,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import LocalStorageController from '@lib/localStorage';
-import AppStorage from '@lib/storage';
+import AppStorage, {AppStorageMigrationError} from '@lib/storage';
 
 const KEY = {id: 0x2b} as any as CryptoKey;
 const NEXT_KEY = {id: 0x5d} as any as CryptoKey;
@@ -133,6 +133,22 @@ test('strict reads distinguish a missing row from a storage read failure', async
   await expect(unavailableStorage.get('settings', false)).resolves.toBeUndefined();
   await expect(unavailableStorage.getStrict('settings')).rejects.toThrow('Storage is unavailable.');
   read.mockRestore();
+});
+
+test('encrypted layer load failure rejects ordinary saves and deletes without logging values', async() => {
+  const db = makeDatabase();
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const importFailure = new Error('encrypted layer import failed');
+  vi.spyOn(storage as any, 'getEncryptedStorage').mockRejectedValue(importFailure);
+  const logError = vi.spyOn((storage as any).log, 'error');
+
+  const saveFailure = await storage.set({ordinary: 'secret value'}).then((): undefined => undefined, (error: unknown) => error);
+  expect(saveFailure).toBeInstanceOf(AppStorageMigrationError);
+  expect((saveFailure as any).cause).toBe(importFailure);
+  expect(logError.mock.calls.flat()).not.toContain('secret value');
+
+  const deleteFailure = await storage.delete('ordinary').then((): undefined => undefined, (error: unknown) => error);
+  expect(deleteFailure).toBeInstanceOf(AppStorageMigrationError);
 });
 
 test('passcode change preflight rejects an unreadable encrypted store', async() => {
@@ -262,6 +278,42 @@ test('passcode enable retries when a plain save races its conditional delete', a
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
 });
 
+test('passcode enable recopies a plaintext value that returns to its snapshot after an intervening copy', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  const key = 'secret';
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save(key, 'snapshot value');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const getAllEntries = IDBStorage.prototype.getAllEntries;
+  let changedAfterSnapshot = false;
+  vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockImplementation(async function(this: any, ...args: any[]) {
+    const entries = await getAllEntries.apply(this, args as any);
+    if(this.storeName === 'webapp' && !changedAfterSnapshot) {
+      changedAfterSnapshot = true;
+      await plainStore.save(key, 'concurrent value');
+    }
+    return entries;
+  });
+
+  const deleteIfValueMatches = IDBStorage.prototype.deleteIfValueMatches;
+  let revertedBeforeDelete = false;
+  vi.spyOn(IDBStorage.prototype, 'deleteIfValueMatches').mockImplementation(async function(this: any, ...args: any[]) {
+    if(this.storeName === 'webapp' && !revertedBeforeDelete) {
+      revertedBeforeDelete = true;
+      await plainStore.save(key, 'snapshot value');
+    }
+    return deleteIfValueMatches.apply(this, args as any);
+  });
+
+  await AppStorage.toggleEncryptedForAll(true);
+
+  const ciphertext = await new IDBStorage(db, 'webapp__encrypted').get('data') as Uint8Array;
+  expect(decryptForTest(ciphertext, KEY)).toEqual({[key]: 'snapshot value'});
+  expect(await plainStore.get(key)).toBeUndefined();
+});
+
 test('passcode enable rollback removes a changed-key copy and retry keeps the newest value', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();
@@ -348,6 +400,109 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
 
   await expect(storage.decryptEncryptable()).rejects.toBe(failure);
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
+});
+
+test('passcode removal preserves ciphertext when the revision write aborts its transaction', async() => {
+  const db = makeDatabase();
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  const originalCiphertext = (await encryptedStore.get('data') as Uint8Array).slice();
+  const originalRevision = await encryptedStore.get('data_revision');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  const getObjectStore = (IDBStorage.prototype as any).getObjectStore;
+  vi.spyOn(IDBStorage.prototype as any, 'getObjectStore').mockImplementation(function(this: any, mode: any, callback: any, ...args: any[]) {
+    if(this.storeName !== 'webapp__encrypted' || mode !== 'readwrite') {
+      return getObjectStore.call(this, mode, callback, ...args);
+    }
+
+    return getObjectStore.call(this, mode, (objectStore: any, onComplete: any, onError: any) => {
+      const put = objectStore.put.bind(objectStore);
+      vi.spyOn(objectStore, 'put').mockImplementation((value: any, key: any) => {
+        const request = put(value, key);
+        if(key === 'data_revision') objectStore.transaction.abort();
+        return request;
+      });
+      return callback(objectStore, onComplete, onError);
+    }, ...args);
+  });
+
+  await expect(AppStorage.toggleEncryptedForAll(false)).rejects.toThrow();
+
+  expect(await encryptedStore.get('data')).toEqual(originalCiphertext);
+  expect(await encryptedStore.get('data_revision')).toBe(originalRevision);
+  expect(await new IDBStorage(db, 'webapp').get('secret')).toBeUndefined();
+});
+
+test('passcode removal rolls back earlier plaintext copies after a quota failure', async() => {
+  const db = getCommonDatabaseState();
+  const names = ['quota_first', 'quota_second'];
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  await seedEncryptedStorage(encryptedStorage, {
+    [names[0]]: 'encrypted first',
+    [names[1]]: 'encrypted second'
+  });
+  expect(Object.fromEntries(await encryptedStorage.getAllEntries())).toEqual({
+    [names[0]]: 'encrypted first',
+    [names[1]]: 'encrypted second'
+  });
+  const storage = new LocalStorageController<Record<string, unknown>>(names);
+  (storage as any).warnAboutEncrypting = () => false;
+  const plainValues = new Map<string, unknown>([
+    [names[0], 'previous first'],
+    [names[1], 'previous second']
+  ]);
+  const localStorageProxy = storage.localStorageProxy.bind(storage);
+  const quotaFailure = new Error('injected quota failure on the second key');
+  let writeFailed = false;
+  vi.spyOn(storage, 'localStorageProxy').mockImplementation(async(type, ...args) => {
+    if(type === 'get') {
+      if(writeFailed && args[1] === false) throw new Error('STORAGE_OFFLINE');
+      return plainValues.get(args[0]);
+    }
+
+    if(type === 'set') {
+      for(const [key, value] of Object.entries(args[0])) {
+        if(key === names[1]) {
+          writeFailed = true;
+          throw quotaFailure;
+        }
+        plainValues.set(key, value);
+      }
+      return undefined;
+    }
+
+    if(type === 'restoreIfValueMatches') {
+      const [key, expected, previous] = args as [string, unknown, unknown];
+      if(plainValues.get(key) === expected) {
+        if(previous === undefined) plainValues.delete(key);
+        else plainValues.set(key, previous);
+      }
+      return undefined;
+    }
+
+    if(type === 'delete') {
+      plainValues.delete(args[0]);
+      return undefined;
+    }
+
+    return localStorageProxy(type as any, ...args);
+  });
+
+  try {
+    await expect(storage.decryptEncryptable()).rejects.toBe(quotaFailure);
+    expect(Object.fromEntries(plainValues)).toEqual({
+      [names[0]]: 'previous first',
+      [names[1]]: 'previous second'
+    });
+    expect(Object.fromEntries(await encryptedStorage.getAllEntries())).toEqual({
+      [names[0]]: 'encrypted first',
+      [names[1]]: 'encrypted second'
+    });
+  } finally {
+    await encryptedStorage.clear();
+  }
 });
 
 test('passcode removal does not restore an encrypted entry deleted during plaintext copy', async() => {
