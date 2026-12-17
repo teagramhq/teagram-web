@@ -14,16 +14,31 @@
  * module reachable only from the main entry keeps exportLogs out of worker graphs.
  */
 
-import {MOUNT_CLASS_TO} from '@config/debug';
-import {onKeptFlagsApplied} from '@config/modes';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import Modes, {getKeptFlags, isFlagInURL, onKeptFlagsApplied} from '@config/modes';
 import {scopeServerStorageKey} from '@config/serverContext';
-import {handleKeptLogsStorageChange} from './keptLogs';
+import {setLogBufferEnabled} from './logsBuffer';
+
+/** Applies a saved log-collection change to this tab and its workers. */
+export function applyLogsCollected(collected: boolean) {
+  Modes.logs = collected;
+  const enabled = DEBUG || collected;
+  setLogBufferEnabled(enabled);
+
+  const apiManagerProxy = MOUNT_CLASS_TO.apiManagerProxy;
+  if(!Modes.noWorker) apiManagerProxy?.invokeVoid('setLogBufferEnabled', enabled);
+  apiManagerProxy?.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
+}
 
 onKeptFlagsApplied(() => {
   const storageKey = scopeServerStorageKey('experimental_flags');
   window.addEventListener('storage', (event) => {
     if(event.key !== null && event.key !== storageKey) return;
-    handleKeptLogsStorageChange(event.newValue);
+
+    const collected = getKeptFlags().has('logs') || isFlagInURL('logs');
+    if(Modes.logs === collected) return;
+    applyLogsCollected(collected);
+    window.dispatchEvent(new Event('teagram:kept-logs-changed'));
   });
 });
 

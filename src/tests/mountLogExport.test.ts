@@ -10,23 +10,18 @@ vi.mock('@config/debug', async(importOriginal) => ({
   DEBUG: false
 }));
 
-vi.mock('@lib/apiManagerProxy', () => ({
-  default: {serviceMessagePort: {invokeVoid: mocks.serviceInvoke}}
-}));
-
-vi.mock('@lib/mainWorker/mainMessagePort', () => ({
-  default: {getMasterInstance: () => ({invokeVoid: mocks.mtprotoInvoke})}
-}));
-
 vi.mock('@lib/debug/exportLogs', () => {
   throw new Error('export chunk unavailable');
 });
 
 type RuntimeGlobal = typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+type RuntimeWindow = Window & {apiManagerProxy?: any};
 
 describe('log export bootstrap', () => {
   const storageListeners: EventListenerOrEventListenerObject[] = [];
+  const runtimeWindow = window as RuntimeWindow;
   let addEventListener: typeof window.addEventListener;
+  let originalApiManagerProxy: any;
 
   beforeEach(() => {
     vi.resetModules();
@@ -35,6 +30,11 @@ describe('log export bootstrap', () => {
     localStorage.setItem('experimental_flags', JSON.stringify(['logs']));
     history.replaceState(history.state, '', '/');
     delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_SERVER_ID__;
+    originalApiManagerProxy = runtimeWindow.apiManagerProxy;
+    runtimeWindow.apiManagerProxy = {
+      invokeVoid: mocks.mtprotoInvoke,
+      serviceMessagePort: {invokeVoid: mocks.serviceInvoke}
+    };
     storageListeners.length = 0;
     addEventListener = window.addEventListener.bind(window);
     vi.spyOn(window, 'addEventListener').mockImplementation(((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
@@ -49,6 +49,8 @@ describe('log export bootstrap', () => {
     vi.unstubAllEnvs();
     localStorage.clear();
     delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_SERVER_ID__;
+    if(originalApiManagerProxy === undefined) delete runtimeWindow.apiManagerProxy;
+    else runtimeWindow.apiManagerProxy = originalApiManagerProxy;
     vi.resetModules();
   });
 

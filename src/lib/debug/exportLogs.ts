@@ -14,7 +14,7 @@ import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {clearLogBuffer, getLogEntries, LogEntry} from './logsBuffer';
 import {clearMemoryWatch, getMemoryLogEntries} from './memoryWatch';
-import {applyLogsCollected} from './keptLogs';
+import {applyLogsCollected} from './mountLogExport';
 
 const WORKER_TIMEOUT = 5000;
 
