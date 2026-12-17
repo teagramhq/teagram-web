@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 343,
-    "reason": "Performance CI at 77f559b measured 343 B chat-list growth from encrypted-store concurrency and passcode migration safeguards",
+    "bytes": 400,
+    "reason": "Performance CI at 16f70cd measured 400 B chat-list growth from encrypted-store concurrency and passcode migration safeguards",
     "issue": "MAIN-5169"
   }
 ]
