@@ -415,8 +415,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const encryptedUnderNewKey = shared.idb.get('data')?.slice();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
 
-    tab.dirtyData.account1 = {dc2_server_salt: 'a1-before-key-switch'};
-    tab.dirtyEntries.add('account1');
+    tab.pendingChanges.set('account1', {present: true, value: {dc2_server_salt: 'a1-before-key-switch'}});
     await expect(tab.flush()).rejects.toThrow();
     expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
 
@@ -644,7 +643,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     tabB.keyStore.resetDeferred();
 
     const staleSave = tabB.save('account2', {dc4_auth_key: 'stale'});
-    await vi.waitFor(() => expect(tabB.dirtyEntries.has('account2')).toBe(true));
+    await vi.waitFor(() => expect(tabB.pendingChanges.has('account2')).toBe(true));
     await tabA.clear();
     await tabA.save('account1', {dc2_server_salt: 'new-after-clear'});
     tabB.keyStore.save(KEY_OLD);
@@ -1031,8 +1030,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const loading = tab.loadEncrypted();
 
     await vi.waitFor(() => expect(shared.recordReadCalls).toBeGreaterThan(0));
-    tab.dirtyData.account1 = {dc2_server_salt: 'stale'};
-    tab.dirtyEntries.add('account1');
+    tab.pendingChanges.set('account1', {present: true, value: {dc2_server_salt: 'stale'}});
     const queuedSave = tab.queueOperation(() => tab.saveToIDB()).catch((error: unknown) => error);
     await Promise.resolve();
     const clearing = tab.clear();

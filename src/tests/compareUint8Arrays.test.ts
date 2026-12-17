@@ -13,7 +13,7 @@ describe('compareUint8Arrays', () => {
 
     expect(compareUint8Arrays(left, right)).toBe(true);
 
-    for(const index of [0, 3, 64, 126]) {
+    for(const index of [0, 3, 64, 126, 127, 128]) {
       right[index] ^= 0xff;
       expect(compareUint8Arrays(left, right)).toBe(false);
       right[index] ^= 0xff;

@@ -18,6 +18,8 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
+type LocalStorageEntrySnapshot = {present: boolean, value: any};
+
 
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
@@ -112,7 +114,11 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
   }
 
-  public restoreIfValueMatches(key: keyof Storage, expectedValue: any, previousValue: any) {
+  public restoreIfValueMatches(
+    key: keyof Storage,
+    expected: LocalStorageEntrySnapshot,
+    previous: LocalStorageEntrySnapshot
+  ) {
     const storageKey = this.prefix + (key as string);
     let currentValue: string | null;
     try {
@@ -122,8 +128,8 @@ class LocalStorage<Storage extends Record<string, any>> {
       throw error;
     }
 
-    const matchesExpectedValue = expectedValue === undefined ? currentValue === null :
-      currentValue === String(JSON.stringify(expectedValue));
+    const matchesExpectedValue = expected.present ? currentValue !== null &&
+      currentValue === String(JSON.stringify(expected.value)) : currentValue === null;
     if(!matchesExpectedValue) {
       if(currentValue === null) {
         delete this.cache[key];
@@ -140,12 +146,12 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
 
     try {
-      if(previousValue === undefined) {
+      if(!previous.present) {
         localStorage.removeItem(storageKey);
         delete this.cache[key];
       } else {
-        localStorage.setItem(storageKey, JSON.stringify(previousValue));
-        this.cache[key] = previousValue;
+        localStorage.setItem(storageKey, JSON.stringify(previous.value));
+        this.cache[key] = previous.value;
       }
     } catch(error) {
       this.useStorage = false;
@@ -500,7 +506,16 @@ export default class LocalStorageController<Storage extends Record<string, any>>
           if(!removedKeys.has(key)) continue;
 
           try {
-            await this.localStorageProxy<boolean>('restoreIfValueMatches', key, undefined, values[i]);
+            const restored = await this.localStorageProxy<boolean>(
+              'restoreIfValueMatches',
+              key,
+              {present: false, value: undefined},
+              {present: true, value: values[i]}
+            );
+            if(!restored) {
+              failedRestoreNames.add(key as string);
+              this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during migration rollback`);
+            }
           } catch(rollbackError) {
             failedRestoreNames.add(key as string);
             rollbackErrors.push(rollbackError);
@@ -581,7 +596,12 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
         for(const {key, value, previousValue} of copiedEntries) {
           try {
-            const restored = await this.localStorageProxy<boolean>('restoreIfValueMatches', key, value, previousValue);
+            const restored = await this.localStorageProxy<boolean>(
+              'restoreIfValueMatches',
+              key,
+              {present: true, value},
+              {present: previousValue !== undefined, value: previousValue}
+            );
             if(!restored) this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during rollback`);
           } catch(rollbackError) {
             rollbackErrors.push(rollbackError);
