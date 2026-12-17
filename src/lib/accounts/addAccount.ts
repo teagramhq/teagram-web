@@ -149,10 +149,15 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
     appNavigationController.removeItem(navigationItem);
     // * goes with the screens: the switch would hand the focus back to what had it
     blurActiveElement();
+    let showRetryPopup: (() => void) | undefined;
     try {
-      await hotReloadGuard.switchAccount(to, {underCover: true});
+      await hotReloadGuard.switchAccount(to, {
+        underCover: true,
+        deferRetryPopup: (show) => { showRetryPopup = show; }
+      });
     } finally {
       await close();
+      showRetryPopup?.();
     }
   };
 

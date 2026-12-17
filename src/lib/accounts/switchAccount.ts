@@ -44,7 +44,9 @@ const log = logger('SwitchAccount');
 export type SwitchAccountOptions = {
   // * the app is out of sight behind the sign-in screens of the account switched to (see addAccount): its
   // * chats need not slide away and back
-  underCover?: boolean
+  underCover?: boolean,
+  /** Lets a caller close its own screen before creating the retry popup. */
+  deferRetryPopup?: (showRetryPopup: () => void) => void
 };
 
 let switching: Promise<boolean>;
@@ -104,14 +106,17 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     accountData = await AccountController.get(to, true);
   } catch(error) {
     log.error('could not read account before switching', to, error);
-    void confirmationPopup({
-      titleLangKey: 'MultiAccount.SwitchFailedTitle',
-      descriptionLangKey: 'MultiAccount.SwitchFailed',
-      button: {langKey: 'MultiAccount.TryAgain'},
-      cancelButton: {langKey: 'Cancel'}
-    }).then(() => switchAccount(to), noop).catch((retryError) => {
-      log.error('account switch retry failed', retryError);
-    });
+    const showRetryPopup = () => {
+      void confirmationPopup({
+        titleLangKey: 'MultiAccount.SwitchFailedTitle',
+        descriptionLangKey: 'MultiAccount.SwitchFailed',
+        button: {langKey: 'MultiAccount.TryAgain'},
+        cancelButton: {langKey: 'Cancel'}
+      }).then(() => switchAccount(to), noop).catch((retryError) => {
+        log.error('account switch retry failed', retryError);
+      });
+    };
+    options.deferRetryPopup ? options.deferRetryPopup(showRetryPopup) : showRetryPopup();
     return false;
   }
 

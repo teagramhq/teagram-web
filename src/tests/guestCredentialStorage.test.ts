@@ -11,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   hasUserIdInOtherAccounts: vi.fn(async(accountNumber: number, userId: number) => Object.entries(mocks.accountData)
   .some(([otherAccountNumber, accountData]) => Number(otherAccountNumber) !== accountNumber &&
     String(accountData.userId) === String(userId))),
-  clearAccountLocalState: vi.fn(async(accountNumber: number) => {
+  clearAccountLocalState: vi.fn(async(accountNumber: number, options?: {beforeClear?: () => Promise<void>}) => {
+    await options?.beforeClear?.();
     for(let current = accountNumber; current < 4; ++current) {
       mocks.accountData[current] = mocks.accountData[current + 1];
     }
@@ -70,7 +71,7 @@ beforeEach(() => {
 
 describe('guest credential cleanup', () => {
   it('preserves and reauthenticates a slot-two guest after stale slot-one logout', async() => {
-    const user = {_: 'user', id: 17} as any;
+    const user = {_: 'user', id: 42} as any;
     const identity = {serverId: 'custom-server-a', keyFingerprint: 'pinned-key-a'};
     const sentCode = {_: 'auth.sentCode', phone_code_hash: 'code-hash'};
     let accountNumber: 1 | 2 = 2;
@@ -105,11 +106,12 @@ describe('guest credential cleanup', () => {
     const lifecycle = createGuestAccountLifecycle(dependencies);
 
     await expect(lifecycle.create()).resolves.toMatchObject({kind: 'authorized', user});
-    expect(mocks.records[0]).toMatchObject({accountNumber: 2, accountUserId: 17});
+    expect(mocks.records[0]).toMatchObject({accountNumber: 2, accountUserId: 42});
 
     mocks.accountData = {
       1: {userId: 17, dc1_auth_key: 'stale-auth-key'},
-      2: {userId: 17, newAccountUserId: 17, dc1_auth_key: 'new-auth-key'}
+      2: {userId: 42, newAccountUserId: 42, dc1_auth_key: 'guest-auth-key'},
+      4: {userId: 17, dc1_auth_key: 'account-a-auth-key'}
     };
     const manager = Object.create(ApiManager.prototype) as ApiManager;
     Object.assign(manager, {
@@ -128,10 +130,17 @@ describe('guest credential cleanup', () => {
       vi.useRealTimers();
     }
 
-    expect(mocks.records).toHaveLength(1);
+    expect(mocks.clearAccountLocalState).toHaveBeenCalledOnce();
+    expect(mocks.get).toHaveBeenCalledWith('guestCredentials', false);
     expect(mocks.hasUserIdInOtherAccounts).toHaveBeenCalledWith(1, 17);
-    expect(mocks.accountData[1]).toMatchObject({userId: 17, newAccountUserId: 17});
+    expect(mocks.accountData[1]).toMatchObject({userId: 42, newAccountUserId: 42});
     expect(mocks.accountData[2]).toBeUndefined();
+    expect(mocks.accountData[3]).toMatchObject({userId: 17});
+
+    // Account A is still in slot 3. Signing into it in slot 2 must not clear G's
+    // record just because that record still names its old slot.
+    await clearGuestCredentialsForAccount(17, 2, true);
+    expect(mocks.records).toEqual([guest(`guest_${'a'.repeat(16)}`, 42, 2)]);
 
     accountNumber = 1;
     await expect(lifecycle.reauthenticate()).resolves.toMatchObject({kind: 'authorized', user});

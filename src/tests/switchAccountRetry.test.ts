@@ -1,0 +1,128 @@
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  proxySwitch: vi.fn(async(_accountNumber: number) => 'reload'),
+  confirmationPopup: vi.fn(),
+  logWarn: vi.fn(),
+  toastNew: vi.fn(),
+  sidebarElement: {
+    classList: {add: vi.fn(), remove: vi.fn()}
+  },
+  sidebar: {
+    sidebarEl: {
+      append: vi.fn(),
+      querySelector: vi.fn(() => mocks.sidebarElement)
+    },
+    closeEverythingInside: vi.fn(),
+    initNavigation: vi.fn()
+  }
+}));
+
+vi.mock('@config/debug', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/debug')>(),
+  MOUNT_CLASS_TO: {}
+}));
+vi.mock('@config/modes', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@config/modes')>();
+  return {...actual, default: {...actual.default, test: false}};
+});
+vi.mock('@lib/accounts/changeAccount', () => ({changeAccount: vi.fn()}));
+vi.mock('@lib/accounts/createAppURLForAccount', () => ({createAppURLForAccount: vi.fn()}));
+vi.mock('@lib/logger', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/logger')>();
+  return {
+    ...actual,
+    logger: (...args: Parameters<typeof actual.logger>) => {
+      const log = actual.logger(...args);
+      log.warn = mocks.logWarn;
+      return log;
+    }
+  };
+});
+vi.mock('@lib/accounts/getCurrentAccount', () => ({
+  getCurrentAccount: () => 1,
+  getAccountSwitchingTo: (): undefined => undefined,
+  setAccountSwitchingTo: vi.fn(),
+  setCurrentAccount: vi.fn(),
+  getAccountSession: () => ({accountNumber: 1, ended: false}),
+  getManagersSession: () => ({accountNumber: 1, ended: false}),
+  isSessionLeaving: () => false
+}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {switchAccount: mocks.proxySwitch}}));
+vi.mock('@lib/appImManager', () => ({default: {
+  closeForAccountSwitch: vi.fn(),
+  openAfterAccountSwitch: vi.fn(),
+  goOffline: vi.fn()
+}}));
+vi.mock('@lib/appDialogsManager', () => ({default: {closeForAccountSwitch: vi.fn(), openAfterAccountSwitch: vi.fn()}}));
+vi.mock('@lib/rootScope', () => ({default: Object.assign(new EventTarget(), {dispatchEventSingle: vi.fn(), premium: false, myId: 1})}));
+vi.mock('@lib/singleInstance', () => ({default: {onAccountSwitch: vi.fn()}}));
+vi.mock('@lib/uiNotificationsManager', () => ({default: {onAccountSwitch: vi.fn()}}));
+vi.mock('@components/sidebarLeft', () => ({default: mocks.sidebar}));
+vi.mock('@components/sidebarRight', () => ({default: {closeAllTabs: vi.fn(), hide: vi.fn()}}));
+vi.mock('@components/appNavigationController', () => ({default: {findItemByType: vi.fn(), removeItem: vi.fn()}}));
+vi.mock('@components/appMediaPlaybackController', () => ({default: {resetForAccountSwitch: vi.fn()}}));
+vi.mock('@lib/calls/callAccount', () => ({hasCallInTab: () => false}));
+vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
+vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
+vi.mock('@components/mediaViewer/rtmp', () => ({AppMediaViewerRtmp: class {}}));
+vi.mock('@components/browser', () => ({closeInAppBrowser: vi.fn()}));
+vi.mock('@components/toast', () => ({hideToast: vi.fn(), toastNew: mocks.toastNew}));
+vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.fn()}));
+vi.mock('@components/slider', () => ({whenTabsDestroyed: async() => {}}));
+vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
+vi.mock('@helpers/tooltipController', () => ({default: {closeAll: vi.fn()}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
+vi.mock('@components/wrappers/getPeerTitle', () => ({default: async() => ''}));
+vi.mock('@lib/langPack', () => ({i18n: () => ''}));
+vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
+vi.mock('@helpers/schedulers/pause', () => ({default: async() => {}}));
+vi.mock('@helpers/schedulers', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@helpers/schedulers')>(),
+  doubleRaf: async() => {}
+}));
+
+import AccountController from '@lib/accounts/accountController';
+import switchAccount from '@lib/accounts/switchAccount';
+
+beforeEach(() => {
+  localStorage.clear();
+  window.dispatchEvent(new StorageEvent('storage', {key: null}));
+  mocks.proxySwitch.mockReset().mockResolvedValue('reload');
+  mocks.confirmationPopup.mockReset();
+  mocks.logWarn.mockClear();
+  mocks.toastNew.mockClear();
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+it('retries switching to the requested account after its fresh slot read fails', async() => {
+  const getAccount = vi.spyOn(AccountController, 'get')
+  .mockRejectedValueOnce(new Error('fresh slot read failed'))
+  .mockResolvedValueOnce({userId: 9} as any);
+  vi.spyOn(AccountController, 'isForeign').mockReturnValue(false);
+  let acceptRetry!: () => void;
+  mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((resolve) => { acceptRetry = resolve; }));
+  let showRetryPopup!: () => void;
+  let reachedSwitchApi!: (accountNumber: number) => void;
+  const reachedSwitch = new Promise<number>((resolve) => { reachedSwitchApi = resolve; });
+  mocks.proxySwitch.mockImplementationOnce(async(accountNumber) => {
+    reachedSwitchApi(accountNumber);
+    return 'reload';
+  });
+
+  await expect(switchAccount(2, {
+    underCover: true,
+    deferRetryPopup: (show) => { showRetryPopup = show; }
+  })).resolves.toBe(false);
+
+  expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+  showRetryPopup();
+  expect(mocks.confirmationPopup).toHaveBeenCalledOnce();
+  acceptRetry();
+
+  await expect(reachedSwitch).resolves.toBe(2);
+  expect(getAccount).toHaveBeenNthCalledWith(2, 2, true);
+  expect(mocks.proxySwitch).toHaveBeenCalledWith(2);
+});

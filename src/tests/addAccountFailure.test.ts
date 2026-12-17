@@ -3,6 +3,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   createProxiedManagersForAccount: vi.fn(),
   mountAuthFlow: vi.fn(() => ({back: vi.fn(), leave: vi.fn(async(): Promise<void> => {}), dispose: vi.fn()})),
+  switchAccount: vi.fn(),
   // * pending until a test decides what the user answered
   confirmationPopup: vi.fn((_options: unknown) => new Promise<void>(() => {}))
 }));
@@ -11,7 +12,7 @@ vi.mock('@lib/getProxiedManagers', () => ({createProxiedManagersForAccount: mock
 vi.mock('@/pages/mountAuthFlow', () => ({mountAuthFlow: mocks.mountAuthFlow}));
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getAccountSwitchingTo: (): undefined => undefined}));
-vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {switchAccount: vi.fn()}}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {switchAccount: mocks.switchAccount}}));
 vi.mock('@components/appNavigationController', () => ({default: {pushItem: vi.fn(), removeItem: vi.fn()}}));
 vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
 vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.fn()}));
@@ -38,6 +39,7 @@ describe('adding an account when its sign-in screens fail to open', () => {
     document.body.innerHTML = '<div id="page-chats"></div><div id="skip-to-content"></div>';
     mocks.createProxiedManagersForAccount.mockReset();
     mocks.mountAuthFlow.mockClear();
+    mocks.switchAccount.mockReset();
     mocks.confirmationPopup.mockClear();
   });
 
@@ -67,5 +69,26 @@ describe('adding an account when its sign-in screens fail to open', () => {
     await expect(adding).rejects.toBe(error);
     expect(mocks.mountAuthFlow).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it('shows the fresh-slot retry after the add-account screen closes', async() => {
+    const leave = vi.fn(async() => {});
+    const showRetryPopup = vi.fn(() => {
+      expect(leave).toHaveBeenCalledOnce();
+      expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
+    });
+    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => ({authState: {_: 'authStateSignIn'}})));
+    mocks.mountAuthFlow.mockReturnValue({back: vi.fn(), leave, dispose: vi.fn()} as any);
+    mocks.switchAccount.mockImplementation(async(_accountNumber: number, options: any) => {
+      options.deferRetryPopup?.(showRetryPopup);
+      return false;
+    });
+
+    await addAccount(2);
+    const authFlowOptions = (mocks.mountAuthFlow.mock.calls[0] as unknown as [unknown, any])[1];
+    await authFlowOptions.toIm();
+
+    expect(mocks.switchAccount).toHaveBeenCalledWith(2, expect.objectContaining({underCover: true}));
+    expect(showRetryPopup).toHaveBeenCalledOnce();
   });
 });
