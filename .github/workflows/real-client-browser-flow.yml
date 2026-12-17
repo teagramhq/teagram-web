@@ -28,6 +28,8 @@ jobs:
       REAL_CLIENT_PR_HEAD: ${{ github.event.pull_request.head.sha }}
       REAL_CLIENT_TESTED_REVISION: ${{ github.sha }}
       VITE_REAL_CLIENT_ACK_TRACE: '1'
+      REAL_CLIENT_POSTGRES_IMAGE: mirror.gcr.io/library/postgres:18-alpine@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+      REAL_CLIENT_ATLAS_IMAGE: mirror.gcr.io/arigaio/atlas:1.3.0-alpine@sha256:bb21d31eaf260e43513a35b87be575cecf8ab556795aa8c039e7bb3b43bdd3fe
 
     steps:
       - name: Start complete job timer
@@ -61,11 +63,24 @@ jobs:
       - name: Install pinned web dependencies
         run: pnpm install --frozen-lockfile
 
-      # Pull fixture images with mirror retries and a Docker Hub fallback
-      # before the fixture starts containers itself.
+      - name: Verify fixture mirror failure is fatal
+        run: >-
+          bash .github/scripts/test-real-client-browser-flow-images.sh
+          server-source/.github/scripts/pull-base-images.sh
+          "$REAL_CLIENT_POSTGRES_IMAGE" "$REAL_CLIENT_ATLAS_IMAGE"
+
       - name: Pull fixture base images
         timeout-minutes: 5
-        run: bash server-source/.github/scripts/pull-base-images.sh --image mirror.gcr.io/library/postgres:18-alpine --image mirror.gcr.io/arigaio/atlas:1.3.0-alpine server-source/test/e2e/real_server_fixture/Dockerfile
+        run: |
+          set -euo pipefail
+          bash server-source/.github/scripts/pull-base-images.sh \
+            --image "$REAL_CLIENT_POSTGRES_IMAGE" \
+            --image "$REAL_CLIENT_ATLAS_IMAGE" \
+            server-source/test/e2e/real_server_fixture/Dockerfile
+          postgres_image_id="$(docker image inspect --format '{{.Id}}' "$REAL_CLIENT_POSTGRES_IMAGE")"
+          atlas_image_id="$(docker image inspect --format '{{.Id}}' "$REAL_CLIENT_ATLAS_IMAGE")"
+          docker tag "$postgres_image_id" "${REAL_CLIENT_POSTGRES_IMAGE%@*}"
+          docker tag "$atlas_image_id" "${REAL_CLIENT_ATLAS_IMAGE%@*}"
 
       - name: Run fixture, private build, and all seven browser scenarios
         id: browser-flow

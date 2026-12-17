@@ -7,7 +7,7 @@ services:
       dockerfile: deploy/teagram-web/Dockerfile
       args:
         PRIVATE_ARTIFACT_COMMIT: "${PRIVATE_ARTIFACT_COMMIT:?set this to the private artifact source commit}"
-    image: teagram-web:local
+    image: localhost:5000/teagram-web:local
     restart: unless-stopped
     init: true
     read_only: true
