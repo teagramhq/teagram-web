@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 1482,
-    "reason": "Performance CI at fa99552 measured 1,482 B chat-list growth over base ff726e2 (4,483,400 to 4,484,882 B): encrypted-store concurrency, strict passcode-migration reads and cleanup, transactional rollback, and token-save supersession",
+    "bytes": 1726,
+    "reason": "Performance CI at e2f594f measured 1,726 B chat-list growth over base ff726e2 (4,483,400 to 4,485,126 B); within the 4,000 B policy cap. Encrypted-store concurrency, strict passcode-migration reads, rollback preservation and token-save supersession",
     "issue": "MAIN-5169"
   }
 ]
