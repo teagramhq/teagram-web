@@ -1,5 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
+import {MOUNT_CLASS_TO} from '@config/debug';
+import apiManagerProxy from '@lib/apiManagerProxy';
 import ExperimentalTab from '@components/sidebarLeft/tabs/experimental';
 import {LogTypes} from '@lib/logger';
 
@@ -27,7 +29,10 @@ vi.mock('@hooks/useIsConfirmationNeededOnClose', () => ({
 }));
 
 vi.mock('@lib/apiManagerProxy', () => ({
-  default: {serviceMessagePort: {invokeVoid: mocks.serviceInvoke}}
+  default: {
+    invokeVoid: mocks.mtprotoInvoke,
+    serviceMessagePort: {invokeVoid: mocks.serviceInvoke}
+  }
 }));
 
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({
@@ -50,9 +55,12 @@ const rowInputOf = (container: HTMLElement, title: string) => {
 
 describe('Settings → Experimental when the browser refuses to save', () => {
   let container: HTMLDivElement;
+  let originalApiManagerProxy: any;
 
   beforeEach(() => {
     vi.restoreAllMocks();
+    originalApiManagerProxy = MOUNT_CLASS_TO.apiManagerProxy;
+    MOUNT_CLASS_TO.apiManagerProxy = apiManagerProxy;
     localStorage.clear();
     container = document.createElement('div');
     document.body.append(container);
@@ -63,6 +71,8 @@ describe('Settings → Experimental when the browser refuses to save', () => {
     localStorage.clear();
     vi.restoreAllMocks();
     delete (globalThis as {__TEAGRAM_ACTIVE_SERVER_ID__?: string}).__TEAGRAM_ACTIVE_SERVER_ID__;
+    if(originalApiManagerProxy === undefined) delete MOUNT_CLASS_TO.apiManagerProxy;
+    else MOUNT_CLASS_TO.apiManagerProxy = originalApiManagerProxy;
     mocks.toastNew.mockClear();
     mocks.mtprotoInvoke.mockClear();
     mocks.serviceInvoke.mockClear();
