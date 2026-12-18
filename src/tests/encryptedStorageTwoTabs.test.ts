@@ -381,6 +381,52 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({guestCredentials: {token: 'guest-token'}});
   });
 
+  test('flush retries an absent failed set after this tab saves an unrelated entry', async() => {
+    seedRecord({account1: {dc2_server_salt: 'a1'}}, KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tab.save('account2', {dc4_auth_key: 'retry me'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+    await tab.save('guestCredentials', {token: 'guest-token'});
+    await tab.flush();
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1'},
+      account2: {dc4_auth_key: 'retry me'},
+      guestCredentials: {token: 'guest-token'}
+    });
+  });
+
+  test('flush does not restore an absent failed set after a no-revision deletion', async() => {
+    seedRecord({account1: {dc2_server_salt: 'a1'}}, KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tabB.save('account2', {dc4_auth_key: 'rejected'})).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+
+    const revision = shared.idb.get('data_revision');
+    replaceRecordWithoutRevision({
+      account1: {dc2_server_salt: 'a1'},
+      account2: {dc4_auth_key: 'created by older tab'},
+      account3: {dc4_auth_key: 'saved by older tab'}
+    }, KEY_OLD);
+    replaceRecordWithoutRevision({
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'saved by older tab'}
+    }, KEY_OLD);
+    expect(shared.idb.get('data_revision')).toBe(revision);
+    await tabB.flush();
+
+    expect(readRecord(KEY_OLD)).toEqual({
+      account1: {dc2_server_salt: 'a1'},
+      account3: {dc4_auth_key: 'saved by older tab'}
+    });
+  });
+
   test('a failed second record key leaves ciphertext and revision unchanged', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);

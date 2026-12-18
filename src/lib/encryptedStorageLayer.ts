@@ -30,7 +30,13 @@ type DecryptedRecord = {data: StoredData, key: CryptoKey, ciphertext: Uint8Array
 type RecordSnapshot = {revision: number, clearEpoch: number, ciphertext: Uint8Array | null};
 type EntrySnapshot = {present: false} | {present: true, value: string | undefined};
 type PendingChange = {present: true, value: any} | {present: false};
-type FailedEntry = {entry: EntrySnapshot, base: EntrySnapshot, baseRevision: number | undefined, clearEpoch: number};
+type FailedEntry = {
+  entry: EntrySnapshot;
+  base: EntrySnapshot;
+  baseRevision: number | undefined;
+  baseCiphertext: Uint8Array | null | undefined;
+  clearEpoch: number;
+};
 type CachedRecord = Pick<DecryptedRecord, 'data' | 'key'>;
 export type EncryptedStorageSnapshot = RecordSnapshot & {data: StoredData};
 const mergeReceiptBrand: unique symbol = Symbol('encrypted storage merge receipt');
@@ -52,6 +58,12 @@ const getEntrySnapshot = (data: StoredData | null, name: string): EntrySnapshot 
 const sameEntrySnapshot = (left: EntrySnapshot, right: EntrySnapshot) => {
   if(!left.present || !right.present) return left.present === right.present;
   return left.value === right.value;
+};
+
+const sameCiphertextSnapshot = (left: Uint8Array | null | undefined, right: Uint8Array | null) => {
+  if(left === undefined) return false;
+  if(left === null || right === null) return left === right;
+  return compareUint8Arrays(left, right);
 };
 
 const sameRecordSnapshot = (left: RecordSnapshot, right: RecordSnapshot) =>
@@ -226,6 +238,24 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     this.log.warn(
       `discarding failed entries for encrypted store ${this.encryptedStoreName} ${action} from an older clear epoch: ${staleNames.join(', ')}`
+    );
+    staleNames.forEach((name) => {
+      this.failedEntries.delete(name);
+    });
+  }
+
+  private discardAbsentFailedEntriesWithChangedBase(snapshot: RecordSnapshot) {
+    const staleNames = Array.from(this.failedEntries)
+    .filter(([, failed]) => failed.entry.present && !failed.base.present && (
+      failed.baseRevision !== snapshot.revision ||
+      failed.clearEpoch !== snapshot.clearEpoch ||
+      !sameCiphertextSnapshot(failed.baseCiphertext, snapshot.ciphertext)
+    ))
+    .map(([name]) => name);
+    if(!staleNames.length) return;
+
+    this.log.warn(
+      `discarding failed entries for encrypted store ${this.encryptedStoreName} because their absent base changed: ${staleNames.join(', ')}`
     );
     staleNames.forEach((name) => {
       this.failedEntries.delete(name);
@@ -430,18 +460,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey, retryFailed)).catch((error) => {
       const base = this.record.kind === 'present' ? this.record.data : {};
       const baseRevision = this.record.kind === 'unseen' ? undefined : this.record.revision;
-      this.rememberFailedEntries(base, this.getRecordClearEpoch(), baseRevision);
+      const baseCiphertext = this.record.kind === 'unseen' ? undefined :
+        this.record.kind === 'present' ? this.record.ciphertext.slice() : null;
+      this.rememberFailedEntries(base, this.getRecordClearEpoch(), baseRevision, baseCiphertext);
       throw error;
     });
   };
 
-  private rememberFailedEntries(base: StoredData | null, clearEpoch: number, baseRevision: number | undefined) {
+  private rememberFailedEntries(
+    base: StoredData | null,
+    clearEpoch: number,
+    baseRevision: number | undefined,
+    baseCiphertext: Uint8Array | null | undefined
+  ) {
     const cachedData = this.getCachedData();
     this.pendingChanges.forEach((_, name) => {
       this.failedEntries.set(name, {
         entry: getEntrySnapshot(cachedData, name),
         base: getEntrySnapshot(base, name),
         baseRevision,
+        baseCiphertext,
         clearEpoch
       });
     });
@@ -483,6 +521,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     let failedBase: StoredData | null = null;
     let failedBaseKnown = false;
     let failedBaseRevision = this.record.kind === 'unseen' ? undefined : this.record.revision;
+    let failedBaseCiphertext: Uint8Array | null | undefined = this.record.kind === 'unseen' ? undefined :
+      this.record.kind === 'present' ? this.record.ciphertext.slice() : null;
     const entriesBeforeWrite = Array.from(this.pendingChanges.keys());
 
     let written: {
@@ -499,8 +539,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const snapshot = await this.readRecordSnapshot();
         failedBaseClearEpoch = snapshot.clearEpoch;
         failedBaseRevision = snapshot.revision;
-        this.discardFailedEntriesFromOlderClearEpoch(snapshot.clearEpoch, retryFailed ? 'during flush' : 'during write');
         const ciphertextForCache = snapshot.ciphertext?.slice() ?? null;
+        failedBaseCiphertext = ciphertextForCache;
+        this.discardFailedEntriesFromOlderClearEpoch(snapshot.clearEpoch, retryFailed ? 'during flush' : 'during write');
+        this.discardAbsentFailedEntriesWithChangedBase({...snapshot, ciphertext: ciphertextForCache});
         let storedRecord: CachedRecord | null = null;
         if(snapshot.ciphertext) {
           const cachedRecord = this.getCachedRecord(snapshot);
@@ -564,7 +606,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
               continue;
             }
             if(failed.entry.present && !failed.base.present && !currentEntry.present &&
-              failed.baseRevision !== snapshot.revision) {
+              (failed.baseRevision !== snapshot.revision || failed.clearEpoch !== snapshot.clearEpoch ||
+                !sameCiphertextSnapshot(failed.baseCiphertext, ciphertextForCache))) {
               // An absent entry may have been deleted after this failed write, so only retry it if the record is unchanged.
               supersededEntries.push(name);
               continue;
@@ -598,18 +641,33 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
 
         const next = this.applyPendingChanges(base);
+        const failedEntriesToRebase = retryFailed ? [] : Array.from(this.failedEntries)
+        .filter(([name, failed]) => failed.entry.present && !failed.base.present &&
+          !this.pendingChanges.has(name) && !Object.prototype.hasOwnProperty.call(next, name));
         // * a save keeps the key the record is under, so it never switches the record's key mid passcode change.
         // * only a re-encrypt (`rekey`) moves the record to the active key
         const writeKey = encryptionKey ?? (!rekey && storedRecord ? storedRecord.key : undefined) ?? activeKey;
         const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
         const encryptionTime = performance.now();
         await this.writeRecord(encryptedData, writeKey, snapshot.revision, snapshot.clearEpoch, next);
+        if(failedEntriesToRebase.length) {
+          const baseCiphertext = encryptedData.slice();
+          failedEntriesToRebase.forEach(([name, failed]) => {
+            this.failedEntries.set(name, {
+              ...failed,
+              baseRevision: snapshot.revision + 1,
+              baseCiphertext
+            });
+          });
+        }
         retriedEntries.forEach((name) => this.failedEntries.delete(name));
 
         return {encryptedData, encryptionTime, mergeEntries, clearIfEmpty: !snapshot.ciphertext && !this.pendingChanges.size};
       });
     } catch(error) {
-      if(failedBaseKnown) this.rememberFailedEntries(failedBase, failedBaseClearEpoch, failedBaseRevision);
+      if(failedBaseKnown) {
+        this.rememberFailedEntries(failedBase, failedBaseClearEpoch, failedBaseRevision, failedBaseCiphertext);
+      }
       throw error;
     }
 
