@@ -133,20 +133,14 @@ export default class AppStorage<
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
 
-  private getStorage(migrationLockHeld = false): Promise<StorageLayer> {
+  private getStorage(): Promise<StorageLayer> {
     if(this.storageState) return Promise.resolve(this.storageState.storage);
 
-    const createSelection = () => this.createStorage(migrationLockHeld)
+    return this.storagePromise ??= this.createStorage()
     .then((selection) => {
       const state = this.storageState ??= selection;
       return state.storage;
-    });
-
-    // An ordinary open may be waiting for the migration lock held by this caller.
-    // Joining that promise would make the migration wait on its own lock.
-    if(migrationLockHeld) return createSelection();
-
-    return this.storagePromise ??= createSelection()
+    })
     .finally(() => this.storagePromise = undefined); // * a failed open must not be cached, the next call retries
   }
 
@@ -794,7 +788,11 @@ export default class AppStorage<
     if(!this.isEncryptable) return;
     if(!(await DeferredIsUsingPasscode.isUsingPasscode())) return;
 
-    await this.getStorage(migrationLockHeld);
+    if(migrationLockHeld && !this.storageState) {
+      this.storageState ??= await this.createStorage(true);
+    } else {
+      await this.getStorage();
+    }
   }
 
   private async reEncrypt(encryptionKey?: CryptoKey) {
