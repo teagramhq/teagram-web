@@ -60,9 +60,10 @@ const backgroundObjectURLCache = new SharedObjectUrlCache<string>({
 const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
 
 let isLocked = true;
-const managerStartupFailureNotifications = createManagerStartupFailureNotifications<MessageEventSource>((source) => {
-  port.invokeVoid('managerStartupFailure', undefined, source);
-});
+const managerStartupFailureNotifications = createManagerStartupFailureNotifications<MessageEventSource>(
+  (source) => port.invokeVoid('managerStartupFailure', undefined, source),
+  notifyMtprotoWorkerReady
+);
 
 function getManagersByAccount() {
   return managerStartupFailureNotifications.resolveManagers(appManagersManager.getManagersByAccount());
@@ -613,7 +614,6 @@ appTabsManager.onTabStateChange = () => {
 
 const onTabConnect = (source: MessageEventSource) => {
   managerStartupFailureNotifications.tabConnected(source);
-  notifyMtprotoWorkerReady(source);
   objectUrlRegistry.registerSource(source);
   appTabsManager.addTab(source);
   if(isFirst) {

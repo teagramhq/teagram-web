@@ -8,7 +8,10 @@ import {
 describe('manager startup recovery', () => {
   it('notifies connected and late tabs but skips disconnected tabs', () => {
     const notifications: string[] = [];
-    const startupFailure = createManagerStartupFailureNotifications((source: string) => notifications.push(source));
+    const startupFailure = createManagerStartupFailureNotifications(
+      (source: string) => notifications.push(source),
+      () => {}
+    );
 
     startupFailure.tabConnected('tab 1');
     startupFailure.tabConnected('tab 2');
@@ -22,9 +25,25 @@ describe('manager startup recovery', () => {
     expect(notifications).toEqual(['tab 1', 'tab 2', 'late tab']);
   });
 
+  it('sends readiness before replaying a startup failure to a late tab', () => {
+    const notifications: string[] = [];
+    const startupFailure = createManagerStartupFailureNotifications(
+      (source: string) => notifications.push(`failure: ${source}`),
+      (source: string) => notifications.push(`ready: ${source}`)
+    );
+
+    startupFailure.managerStartupFailed();
+    startupFailure.tabConnected('late tab');
+
+    expect(notifications).toEqual(['ready: late tab', 'failure: late tab']);
+  });
+
   it('stops replaying a startup failure after managers resolve', async() => {
     const notifications: string[] = [];
-    const startupFailure = createManagerStartupFailureNotifications((source: string) => notifications.push(source));
+    const startupFailure = createManagerStartupFailureNotifications(
+      (source: string) => notifications.push(source),
+      () => {}
+    );
     let resolveManagers!: (managers: object) => void;
     const managers = new Promise<object>((resolve) => {
       resolveManagers = resolve;

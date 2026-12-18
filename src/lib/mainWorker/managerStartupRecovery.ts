@@ -3,13 +3,17 @@ type StartupLog = {
   error: (message: string, error: unknown) => void
 };
 
-export function createManagerStartupFailureNotifications<T>(notify: (source: T) => void) {
+export function createManagerStartupFailureNotifications<T>(
+  notify: (source: T) => void,
+  notifyReady: (source: T) => void
+) {
   let startupFailed = false;
   const connectedTabs = new Set<T>();
 
   return {
     tabConnected(source: T) {
       connectedTabs.add(source);
+      notifyReady(source);
       if(startupFailed) notify(source);
     },
     tabDisconnected(source: T) {
