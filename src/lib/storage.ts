@@ -123,11 +123,11 @@ export default class AppStorage<
   }
 
 
-  private getPlainStorage() {
+  private getPlainStorage(): IDBStorage<T> {
     return new IDBStorage(this.db, this.storeName);
   }
 
-  private async getEncryptedStorage() {
+  private async getEncryptedStorage(): Promise<EncryptedStorageLayer<T>> {
     const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
