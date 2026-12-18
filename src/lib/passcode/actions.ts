@@ -264,6 +264,10 @@ export function usePasscodeActions() {
    * Note: Re-encrypts everything with a different hash even if the passcode is the same
    */
   async function changePasscode(passcode: string) {
+    return withPasscodeStorageMigrationLock(() => changePasscodeLocked(passcode));
+  }
+
+  async function changePasscodeLocked(passcode: string) {
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
     passcode = ''; // forget

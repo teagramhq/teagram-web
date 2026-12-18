@@ -115,6 +115,7 @@ vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default
 
 import {usePasscodeActions} from '@lib/passcode/actions';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
 
 afterEach(() => {
@@ -167,6 +168,71 @@ it('does not resume snapshots until passcode metadata has been removed', async()
   await usePasscodeActions().disablePasscode();
   expect(state.events.indexOf('delete-passcode')).toBeGreaterThanOrEqual(0);
   expect(state.events.indexOf('delete-passcode')).toBeLessThan(state.events.indexOf('resumePasscodeSnapshots'));
+});
+
+it('waits for an in-flight storage migration before changing the passcode', async() => {
+  state.events.length = 0;
+
+  let lockHeld = false;
+  const waiters: (() => void)[] = [];
+  let notifyQueued!: () => void;
+  const queued = new Promise<void>((resolve) => notifyQueued = resolve);
+  let queuedNotified = false;
+  const request = vi.fn(async(name: string, callback: () => Promise<unknown>) => {
+    if(lockHeld) {
+      if(!queuedNotified) {
+        queuedNotified = true;
+        notifyQueued();
+      }
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+
+    lockHeld = true;
+    try {
+      return await callback();
+    } finally {
+      lockHeld = false;
+      waiters.shift()?.();
+    }
+  });
+  vi.stubGlobal('navigator', {...navigator, locks: {request}});
+
+  let signalMigrationStarted!: () => void;
+  const migrationStarted = new Promise<void>((resolve) => signalMigrationStarted = resolve);
+  let releaseMigration!: () => void;
+  const migrationGate = new Promise<void>((resolve) => releaseMigration = resolve);
+  const migration = withPasscodeStorageMigrationLock(async() => {
+    state.events.push('migration-started');
+    signalMigrationStarted();
+    await migrationGate;
+    state.events.push('migration-finished');
+  });
+  await migrationStarted;
+
+  const passcodeChange = usePasscodeActions().changePasscode('new passcode');
+
+  try {
+    const outcome = await Promise.race([
+      queued.then(() => 'queued'),
+      passcodeChange.then(() => 'completed')
+    ]);
+
+    expect(outcome).toBe('queued');
+    expect(request.mock.calls.map(([name]) => name)).toEqual([
+      'passcode-storage-migration',
+      'passcode-storage-migration'
+    ]);
+    expect(state.events).toEqual(['migration-started']);
+  } finally {
+    releaseMigration();
+    try {
+      await Promise.all([migration, passcodeChange]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  expect(state.events.indexOf('migration-finished')).toBeLessThan(state.events.indexOf('changePasscode'));
 });
 
 it('keeps passcode enabled until both workers finish disabling encryption', async() => {
