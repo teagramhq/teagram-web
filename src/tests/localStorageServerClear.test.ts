@@ -24,6 +24,44 @@ describe('default server localStorage cleanup', () => {
     expect(warn).toHaveBeenCalledWith('could not parse local storage value', 'settings', expect.any(SyntaxError));
   });
 
+  it('does not cache malformed JSON while restoring a changed value', async() => {
+    const storage = new LocalStorageController<Record<string, unknown>>();
+    const warn = vi.spyOn((storage as any).log, 'warn');
+    await storage.localStorageProxy('set', {settings: {theme: 'night'}});
+    const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+    .find((key) => key?.endsWith('settings'));
+    expect(storageKey).toBeTruthy();
+    localStorage.setItem(storageKey!, '{broken');
+
+    await expect(storage.localStorageProxy(
+      'restoreIfValueMatches',
+      'settings',
+      {present: true, value: {theme: 'other'}},
+      {present: true, value: {theme: 'night'}}
+    )).resolves.toBe(false);
+
+    expect(Object.prototype.hasOwnProperty.call((storage as any).storage.cache, 'settings')).toBe(false);
+    expect(warn).toHaveBeenCalledWith('could not parse local storage value', 'settings', expect.any(SyntaxError));
+  });
+
+  it('preserves local storage parse failures as causes for strict reads and conditional deletes', async() => {
+    const storage = new LocalStorageController<Record<string, unknown>>();
+    await storage.localStorageProxy('set', {settings: {theme: 'night'}});
+    const storageKey = Array.from({length: localStorage.length}, (_, index) => localStorage.key(index))
+    .find((key) => key?.endsWith('settings'));
+    expect(storageKey).toBeTruthy();
+    localStorage.setItem(storageKey!, '{broken');
+
+    await expect(storage.localStorageProxy('getStrict', 'settings')).rejects.toMatchObject({
+      message: 'Could not parse local storage value for settings',
+      cause: expect.any(SyntaxError)
+    });
+    await expect(storage.localStorageProxy('deleteIfValueMatches', 'settings', {theme: 'night'})).rejects.toMatchObject({
+      message: 'Could not parse local storage value for settings',
+      cause: expect.any(SyntaxError)
+    });
+  });
+
   it('preserves custom server account, auth, and passcode values', async() => {
     const customServerPrefix = `teagram-custom-${'a'.repeat(64)}:`;
     localStorage.setItem(customServerPrefix + 'dc2_auth_key', JSON.stringify('custom-auth-key'));

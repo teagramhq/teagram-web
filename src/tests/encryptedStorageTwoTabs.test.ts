@@ -1500,7 +1500,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     delete (navigator as any).locks;
 
     await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow(
-      'Web Locks are required to write encrypted store localStorage__encrypted'
+      'This browser does not support Web Locks. Update your browser; encrypted saves remain disabled until Web Locks are available.'
     );
 
     expect(shared.saveCalls).toBe(0);
@@ -1513,7 +1513,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     delete (navigator as any).locks;
 
     await expect(tab.clear()).rejects.toThrow(
-      'Web Locks are required to write encrypted store localStorage__encrypted'
+      'This browser does not support Web Locks. Update your browser; encrypted saves remain disabled until Web Locks are available.'
     );
 
     expect(await tab.get(['account1'])).toEqual([{dc2_server_salt: 'a1-old'}]);

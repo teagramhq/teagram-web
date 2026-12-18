@@ -187,7 +187,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   private withStoreLock<Result>(callback: () => Promise<Result>): Promise<Result> {
     if(typeof navigator === 'undefined' || !navigator.locks) {
-      return Promise.reject(new Error(`Web Locks are required to write encrypted store ${this.encryptedStoreName}`));
+      return Promise.reject(new Error(
+        `Web Locks are required to write encrypted store ${this.encryptedStoreName}. ` +
+        'This browser does not support Web Locks. Update your browser; encrypted saves remain disabled until Web Locks are available.'
+      ));
     }
 
     return navigator.locks.request(this.storeLockName, callback);
@@ -361,7 +364,18 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         });
         return this.createMergeReceipt(result);
       } catch(error) {
-        if(!sourceSnapshot || !(error instanceof EncryptedStorageWriteConflictError) || retry >= 2) throw error;
+        if(!sourceSnapshot || !(error instanceof EncryptedStorageWriteConflictError)) throw error;
+
+        const attempt = retry + 1;
+        this.log.warn(
+          `encrypted store ${this.encryptedStoreName} changed during source store ${sourceSnapshot.storeName} migration ` +
+          `(attempt ${attempt} of 3)`,
+          error
+        );
+        if(retry >= 2) {
+          error.message += ` after ${attempt} attempts`;
+          throw error;
+        }
 
         entriesToMerge = await new IDBStorage(
           this.db,

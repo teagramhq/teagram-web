@@ -103,6 +103,107 @@ test('mergeDecrypted preserves unreadable encrypted data and aborts the write', 
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(unreadableCiphertext));
 });
 
+test('independent encrypted storage instances serialize overlapping AC1 writes through real IndexedDB compare-and-write', async() => {
+  const db = makeDatabase();
+  const Layer = EncryptedStorageLayer as any;
+  const firstTab = new Layer(db, 'webapp__encrypted') as EncryptedStorageLayer<any>;
+  const secondTab = new Layer(db, 'webapp__encrypted') as EncryptedStorageLayer<any>;
+  await Promise.all([firstTab.ensureLoaded(), secondTab.ensureLoaded()]);
+
+  let signalEncryption!: () => void;
+  const encryptionStarted = new Promise<void>((resolve) => signalEncryption = resolve);
+  let releaseEncryption!: () => void;
+  const encryptionWait = new Promise<void>((resolve) => releaseEncryption = resolve);
+  migrationHooks.encryptGate = {started: signalEncryption, wait: encryptionWait};
+
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks')!;
+  const originalRequest = navigator.locks.request.bind(navigator.locks);
+  let storeLockRequests = 0;
+  let signalSecondRequest!: () => void;
+  const secondRequest = new Promise<void>((resolve) => signalSecondRequest = resolve);
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {
+    request: (name: string, callback: () => Promise<unknown>) => {
+      if(name.includes('encrypted-store:') && ++storeLockRequests === 2) signalSecondRequest();
+      return originalRequest(name, callback);
+    }
+  }});
+  const compareAndWrite = vi.spyOn(IDBStorage.prototype, 'compareAndWrite');
+
+  try {
+    const firstWrite = firstTab.mergeDecrypted({account1: {dc2_server_salt: 'a1'}});
+    await encryptionStarted;
+    const secondWrite = secondTab.mergeDecrypted({account3: {dc4_auth_key: 'b3'}});
+    await secondRequest;
+    releaseEncryption();
+    await Promise.all([firstWrite, secondWrite]);
+  } finally {
+    releaseEncryption();
+    Object.defineProperty(navigator, 'locks', originalLocks);
+  }
+
+  expect(compareAndWrite).toHaveBeenCalledTimes(2);
+  const verifier = new Layer(db, 'webapp__encrypted') as EncryptedStorageLayer<any>;
+  await expect(verifier.get(['account1', 'account3'])).resolves.toEqual([
+    {dc2_server_salt: 'a1'},
+    {dc4_auth_key: 'b3'}
+  ]);
+});
+
+test('mergeDecrypted detects and retries a real IndexedDB source-store conflict', async() => {
+  const db = makeDatabase();
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save('account1', {dc2_server_salt: 'a1'});
+  const sourceSnapshot = {storeName: 'webapp', entries: await plainStore.getAllEntries()};
+  const layer = new (EncryptedStorageLayer as any)(db, 'webapp__encrypted') as EncryptedStorageLayer<any>;
+
+  let signalEncryption!: () => void;
+  const encryptionStarted = new Promise<void>((resolve) => signalEncryption = resolve);
+  let releaseEncryption!: () => void;
+  const encryptionWait = new Promise<void>((resolve) => releaseEncryption = resolve);
+  migrationHooks.encryptGate = {started: signalEncryption, wait: encryptionWait};
+  const compareAndWrite = vi.spyOn(IDBStorage.prototype, 'compareAndWrite');
+  const warn = vi.spyOn((layer as any).log, 'warn');
+
+  try {
+    const merging = layer.mergeDecrypted({}, sourceSnapshot);
+    await encryptionStarted;
+    await plainStore.save('account3', {dc4_auth_key: 'b3'});
+    releaseEncryption();
+    await merging;
+  } finally {
+    releaseEncryption();
+  }
+
+  expect(compareAndWrite).toHaveBeenCalledTimes(2);
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('webapp__encrypted'), expect.anything());
+  await expect(plainStore.getAllEntries()).resolves.toEqual([]);
+  const persisted = await layer.readDecryptedSnapshot();
+  expect(persisted.data).toEqual({
+    account1: {dc2_server_salt: 'a1'},
+    account3: {dc4_auth_key: 'b3'}
+  });
+});
+
+test('mergeDecrypted reports the attempt count after repeated source-store conflicts', async() => {
+  const db = makeDatabase();
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save('account1', {dc2_server_salt: 'a1'});
+  const sourceSnapshot = {storeName: 'webapp', entries: await plainStore.getAllEntries()};
+  const layer = new (EncryptedStorageLayer as any)(db, 'webapp__encrypted') as EncryptedStorageLayer<any>;
+  const compareAndWrite = vi.spyOn(IDBStorage.prototype, 'compareAndWrite').mockResolvedValue(false);
+  const warn = vi.spyOn((layer as any).log, 'warn');
+
+  await expect(layer.mergeDecrypted({}, sourceSnapshot)).rejects.toThrow('changed while writing after 3 attempts');
+
+  expect(compareAndWrite).toHaveBeenCalledTimes(3);
+  expect(warn).toHaveBeenCalledTimes(3);
+  expect(warn.mock.calls.map(([message]) => message)).toEqual([
+    expect.stringContaining('attempt 1 of 3'),
+    expect.stringContaining('attempt 2 of 3'),
+    expect.stringContaining('attempt 3 of 3')
+  ]);
+});
+
 test('re-encrypts with the requested key without switching the active key', async() => {
   const db = makeDatabase();
   const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
@@ -1326,7 +1427,10 @@ test('passcode enable rejects a truncated plaintext account record without loggi
   const warn = vi.spyOn((storage as any).log, 'warn');
 
   try {
-    await expect(storage.encryptEncryptable()).rejects.toThrow(`Could not parse local storage value for ${key}`);
+    await expect(storage.encryptEncryptable()).rejects.toMatchObject({
+      message: `Could not parse local storage value for ${key}`,
+      cause: expect.any(SyntaxError)
+    });
 
     expect(localStorage.getItem(storageKey!)).toBe(malformed);
     expect(JSON.stringify(warn.mock.calls)).not.toContain(malformed);

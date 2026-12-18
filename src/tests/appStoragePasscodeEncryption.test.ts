@@ -270,10 +270,13 @@ test('encrypted storage write errors reject the AppStorage save promise', async(
 
   try {
     await expect(storage.set({'bot:device:token': 'secret'})).rejects.toThrow(
-      'Web Locks are required to write encrypted store webapp__encrypted'
+      'Web Locks are required to update passcode storage'
     );
     await expect(storage.delete('bot:device:token')).rejects.toThrow(
-      'Web Locks are required to write encrypted store webapp__encrypted'
+      'Web Locks are required to update passcode storage'
+    );
+    await expect(storage.set({'bot:device:token': 'secret'})).rejects.toThrow(
+      'Update your browser before changing passcode settings'
     );
   } finally {
     if(originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
@@ -281,4 +284,17 @@ test('encrypted storage write errors reject the AppStorage save promise', async(
   }
 
   expect(await new IDBStorage(db, 'webapp__encrypted').getAllEntries()).toEqual([]);
+});
+
+test('passcode migration fails closed when Web Locks are unavailable', async() => {
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  delete (navigator as any).locks;
+
+  try {
+    await expect(withPasscodeStorageMigrationLock(async(): Promise<void> => undefined)).rejects.toThrow(
+      'Web Locks are required to update passcode storage'
+    );
+  } finally {
+    if(originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+  }
 });

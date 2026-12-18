@@ -20,6 +20,7 @@ import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcas
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
 type LocalStorageEntrySnapshot = {present: boolean, value: any};
+const ErrorWithCause = Error as new(message?: string, options?: {cause?: unknown}) => Error;
 
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
@@ -64,7 +65,7 @@ class LocalStorage<Storage extends Record<string, any>> {
           value = JSON.parse(value);
         } catch(error) {
           delete this.cache[key];
-          if(strict) throw new Error(`Could not parse local storage value for ${String(key)}`);
+          if(strict) throw new ErrorWithCause(`Could not parse local storage value for ${String(key)}`, {cause: error});
           this.log.warn('could not parse local storage value', key, error);
           value = undefined;
         }
@@ -137,8 +138,10 @@ class LocalStorage<Storage extends Record<string, any>> {
         let cachedValue: any = currentValue;
         try {
           cachedValue = JSON.parse(currentValue);
-        } catch(err) {
-          // Keep the stored string as-is.
+        } catch(error) {
+          delete this.cache[key];
+          this.log.warn('could not parse local storage value', key, error);
+          return false;
         }
         this.cache[key] = cachedValue;
       }
@@ -207,7 +210,7 @@ class LocalStorage<Storage extends Record<string, any>> {
       parsedValue = JSON.parse(currentValue);
     } catch(error) {
       delete this.cache[key];
-      throw new Error(`Could not parse local storage value for ${String(key)}`);
+      throw new ErrorWithCause(`Could not parse local storage value for ${String(key)}`, {cause: error});
     }
 
     if(JSON.stringify(parsedValue) !== JSON.stringify(expectedValue)) {
