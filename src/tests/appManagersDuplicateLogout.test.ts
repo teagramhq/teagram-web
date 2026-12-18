@@ -48,6 +48,7 @@ describe('a duplicate account signed in again', () => {
   it('retries the real manager creation path after storage fails and crypto has connected', async() => {
     const manager = Object.create(AppManagersManager.prototype) as any;
     manager.managersByAccount = undefined;
+    manager.resolveManagerCreation = (managers: unknown) => managers;
     manager.stateManagersByAccount = Object.fromEntries([1, 2, 3, 4].map((accountNumber) => [accountNumber, {
       resetStoragesPromise: {},
       userId: undefined as UserId | undefined

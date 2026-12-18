@@ -166,7 +166,7 @@ export class WebPushApiManager extends EventListenerBase<{
       AccountController.getAccounts(),
       apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts()
     ]);
-    const keysIdsBase64 = keysIdsWithAccounts.map(({keyIdBase64}) => keyIdBase64);
+    const keysIdsBase64 = keysIdsWithAccounts.map(([keyIdBase64]) => keyIdBase64);
     signedInAccounts.forEach(([accountNumber, accountData]) => {
       accounts[accountNumber] = accountData.userId;
     });

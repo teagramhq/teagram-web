@@ -295,7 +295,7 @@ describe('a notification click', () => {
       localNotifications: true,
       accounts: {1: 100, 3: 300},
       keysIdsBase64: ['slot-three-key'],
-      keysIdsWithAccounts: [{keyIdBase64: 'slot-three-key', accountNumber: 3}]
+      keysIdsWithAccounts: [['slot-three-key', 3]]
     } as any);
 
     let handled: Promise<any>;
@@ -324,6 +324,31 @@ describe('a notification click', () => {
 
     expect(mocks.invokeVoid).toHaveBeenCalledWith(
       'pushClick', expect.objectContaining({accountNumber: 3}), tabOfAccount3
+    );
+  });
+
+  test('uses saved sparse account slots for a legacy key list when decryption is unavailable', async() => {
+    mocks.invoke.mockRejectedValue(new Error('notification is locked'));
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    (window as any).registration = {showNotification};
+    (window as any).clients = {matchAll: async(): Promise<any[]> => []};
+
+    await onPing({
+      localNotifications: true,
+      accounts: {1: 100, 3: 300},
+      keysIdsBase64: ['slot-one-key', 'slot-three-key']
+    } as any);
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('push'), {
+      data: {json: () => ({p: 'slot-three-key.encrypted'})},
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({data: expect.objectContaining({accountNumber: 3})})
     );
   });
 });

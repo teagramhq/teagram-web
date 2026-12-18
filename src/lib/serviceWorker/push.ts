@@ -254,7 +254,7 @@ function onPushEvent(event: PushEvent) {
 
   const keysIdsBase64 = getter.getCached('push_keys_ids_base64');
   const keysIdsWithAccounts = getter.getCached('push_keys_ids_with_accounts');
-  const keyWithAccount = keysIdsWithAccounts.find((key) => p.startsWith(key.keyIdBase64));
+  const keyWithAccount = keysIdsWithAccounts.find(([keyIdBase64]) => p.startsWith(keyIdBase64));
   const keyIndex = keyWithAccount ? -1 : keysIdsBase64?.findIndex((key) => p.startsWith(key)) ?? -1;
   if(!keyWithAccount && keyIndex === -1) {
     log('no key');
@@ -262,12 +262,11 @@ function onPushEvent(event: PushEvent) {
     return;
   }
 
-  const keyIdBase64 = keyWithAccount?.keyIdBase64 ?? keysIdsBase64[keyIndex];
+  const keyIdBase64 = keyWithAccount?.[0] ?? keysIdsBase64[keyIndex];
   if(keyWithAccount) {
-    emptyNotification.accountNumber = keyWithAccount.accountNumber;
+    emptyNotification.accountNumber = keyWithAccount[1];
   } else {
-    const accountNumbers = Object.keys(getter.getCached('push_accounts')).map(Number).sort((a, b) => a - b);
-    emptyNotification.accountNumber = (accountNumbers[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
+    emptyNotification.accountNumber = +(Object.keys(getter.getCached('push_accounts'))[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
   }
   emptyNotification.p = p;
   emptyNotification.keyIdBase64 = keyIdBase64;

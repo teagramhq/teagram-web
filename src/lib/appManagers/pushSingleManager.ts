@@ -25,10 +25,7 @@ export type PushKey = {
   accountNumber: ActiveAccountNumber
 };
 
-export type PushKeyId = {
-  keyIdBase64: string,
-  accountNumber: ActiveAccountNumber
-};
+export type PushKeyId = [keyIdBase64: string, accountNumber: ActiveAccountNumber];
 
 export class PushSingleManager {
   private log: ReturnType<typeof logger>;
@@ -76,10 +73,7 @@ export class PushSingleManager {
   }
 
   public getKeysIdsWithAccounts(): Promise<PushKeyId[]> {
-    return this.getKeys().then((keys) => keys.map(({idBase64, accountNumber}) => ({
-      keyIdBase64: idBase64,
-      accountNumber
-    })));
+    return this.getKeys().then((keys) => keys.map(({idBase64, accountNumber}) => [idBase64, accountNumber] as PushKeyId));
   }
 
   public registerAgain() {
