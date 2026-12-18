@@ -5,10 +5,17 @@ type StartupLog = {
 
 export function createManagerStartupFailureNotifications<T>(
   notify: (source: T) => void,
-  notifyReady: (source: T) => void
+  notifyReady: (source: T) => void,
+  onManagerCreationFailure: (error: unknown, notifyTabs: () => void) => void = () => {}
 ) {
   let startupFailed = false;
   const connectedTabs = new Set<T>();
+  const resolvedManagerAttempts = new WeakMap<Promise<unknown>, Promise<unknown>>();
+
+  const managerStartupFailed = () => {
+    startupFailed = true;
+    connectedTabs.forEach(notify);
+  };
 
   return {
     tabConnected(source: T) {
@@ -19,16 +26,21 @@ export function createManagerStartupFailureNotifications<T>(
     tabDisconnected(source: T) {
       connectedTabs.delete(source);
     },
-    managerStartupFailed() {
-      startupFailed = true;
-      connectedTabs.forEach(notify);
-    },
+    managerStartupFailed,
     resolveManagers<T>(managers: T | Promise<T>): T | Promise<T> {
       if(managers instanceof Promise) {
-        return managers.then((resolvedManagers) => {
+        const existingAttempt = resolvedManagerAttempts.get(managers);
+        if(existingAttempt) return existingAttempt as Promise<T>;
+
+        const resolvedAttempt = managers.then((resolvedManagers) => {
           startupFailed = false;
           return resolvedManagers;
+        }).catch((error) => {
+          onManagerCreationFailure(error, managerStartupFailed);
+          throw error;
         });
+        resolvedManagerAttempts.set(managers, resolvedAttempt);
+        return resolvedAttempt;
       }
 
       startupFailed = false;

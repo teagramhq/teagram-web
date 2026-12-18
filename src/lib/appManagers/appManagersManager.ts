@@ -103,11 +103,11 @@ export class AppManagersManager {
     })
   }
 
-  public start() {
+  public start(getManagersByAccount: () => ManagersByAccount | Promise<ManagersByAccount>) {
     const port = MTProtoMessagePort.getInstance<false>();
 
     port.addEventListener('manager', ({name, method, args, accountNumber}) => {
-      return callbackify(this.getManagersByAccount(), (managersByAccount) => {
+      return callbackify(getManagersByAccount(), (managersByAccount) => {
         if(accountNumber === undefined) {
           const results: any[] = [];
           for(const accountNumber in managersByAccount) {

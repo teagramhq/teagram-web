@@ -32,13 +32,17 @@ export function applyLogsCollected(collected: boolean) {
 
 onKeptFlagsApplied(() => {
   const storageKey = scopeServerStorageKey('experimental_flags');
-  window.addEventListener('storage', (event) => {
-    if(event.key !== null && event.key !== storageKey) return;
-
+  const reconcileLogsCollected = () => {
     const collected = getKeptFlags().has('logs') || isFlagInURL('logs');
     if(Modes.logs === collected) return;
     applyLogsCollected(collected);
     window.dispatchEvent(new Event('teagram:kept-logs-changed'));
+  };
+
+  reconcileLogsCollected();
+  window.addEventListener('storage', (event) => {
+    if(event.key !== null && event.key !== storageKey) return;
+    reconcileLogsCollected();
   });
 });
 

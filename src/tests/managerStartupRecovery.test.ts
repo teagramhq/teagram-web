@@ -38,7 +38,7 @@ describe('manager startup recovery', () => {
     expect(notifications).toEqual(['ready: late tab', 'failure: late tab']);
   });
 
-  it('stops replaying a startup failure after managers resolve', async() => {
+  it('stops replaying a startup failure after a request-driven retry resolves', async() => {
     const notifications: string[] = [];
     const startupFailure = createManagerStartupFailureNotifications(
       (source: string) => notifications.push(source),
@@ -59,6 +59,40 @@ describe('manager startup recovery', () => {
     startupFailure.tabConnected('tab after recovery');
 
     expect(notifications).toEqual(['tab during retry']);
+  });
+
+  it('recovers once per manager creation attempt and restarts on a slot change during retry', async() => {
+    const notifications: string[] = [];
+    const log = {warn: vi.fn(), error: vi.fn()};
+    const restart = vi.fn();
+    let markStartupFailed = () => {};
+    const startupFailure = createManagerStartupFailureNotifications(
+      (source: string) => notifications.push(source),
+      () => {},
+      (error: unknown) => recoverFromManagerStartupFailure(error, log, restart, () => markStartupFailed())
+    );
+    markStartupFailed = startupFailure.managerStartupFailed;
+
+    startupFailure.tabConnected('first tab');
+    const storageError = new Error('storage initialization failed');
+    const failedAttempt = Promise.reject(storageError);
+    const firstWaiter = startupFailure.resolveManagers(failedAttempt);
+    const secondWaiter = startupFailure.resolveManagers(failedAttempt);
+    await Promise.all([firstWaiter.catch((): undefined => undefined), secondWaiter.catch((): undefined => undefined)]);
+
+    expect(log.error).toHaveBeenCalledOnce();
+    expect(notifications).toEqual(['first tab']);
+
+    startupFailure.tabConnected('retrying tab');
+    const slotError = Object.assign(new Error('account slot changed'), {type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
+    const retryAttempt = Promise.reject(slotError);
+    const firstRetry = startupFailure.resolveManagers(retryAttempt);
+    const secondRetry = startupFailure.resolveManagers(retryAttempt);
+    await Promise.all([firstRetry.catch((): undefined => undefined), secondRetry.catch((): undefined => undefined)]);
+
+    expect(log.warn).toHaveBeenCalledOnce();
+    expect(restart).toHaveBeenCalledOnce();
+    expect(notifications).toEqual(['first tab', 'retrying tab']);
   });
 
   it('notifies the user of a non-slot startup failure without restarting the worker', () => {

@@ -62,7 +62,11 @@ const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelE
 let isLocked = true;
 const managerStartupFailureNotifications = createManagerStartupFailureNotifications<MessageEventSource>(
   (source) => port.invokeVoid('managerStartupFailure', undefined, source),
-  notifyMtprotoWorkerReady
+  notifyMtprotoWorkerReady,
+  (error, notifyTabs) => recoverFromManagerStartupFailure(error, log, () => {
+    mainBroadcastChannel.emitVoid('reload');
+    selfTerminate();
+  }, notifyTabs)
 );
 
 function getManagersByAccount() {
@@ -574,15 +578,8 @@ port.addMultipleEventsListeners({
 
 log('MTProto start');
 
-appManagersManager.start();
-Promise.resolve(getManagersByAccount()).catch((error) => {
-  recoverFromManagerStartupFailure(error, log, () => {
-    mainBroadcastChannel.emitVoid('reload');
-    selfTerminate();
-  }, () => {
-    managerStartupFailureNotifications.managerStartupFailed();
-  });
-});
+appManagersManager.start(getManagersByAccount);
+void Promise.resolve(getManagersByAccount()).catch((): undefined => undefined);
 appTabsManager.start();
 
 let isFirst = true;
@@ -620,11 +617,23 @@ const onTabConnect = (source: MessageEventSource) => {
     isFirst = false;
     resetNotificationsCount();
   } else {
-    callbackify(getManagersByAccount(), (managers) => {
+    const mirrorManagers = (managers: Awaited<ReturnType<typeof appManagersManager.getManagersByAccount>>) => {
       for(const key in managers) {
         mirrorAccountTo(managers[key as any as ActiveAccountNumber], source);
       }
-    });
+    };
+    const managers = getManagersByAccount();
+    if(managers instanceof Promise) {
+      void managers.then((resolvedManagers) => {
+        try {
+          mirrorManagers(resolvedManagers);
+        } catch(error) {
+          log.error('failed to mirror account managers to a newly connected tab', error);
+        }
+      }, (): undefined => undefined);
+    } else {
+      mirrorManagers(managers);
+    }
   }
 };
 

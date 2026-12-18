@@ -14,7 +14,10 @@ vi.mock('@lib/debug/exportLogs', () => {
   throw new Error('export chunk unavailable');
 });
 
-type RuntimeGlobal = typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+type RuntimeGlobal = typeof globalThis & {
+  __TEAGRAM_ACTIVE_SERVER_ID__?: string,
+  __TEAGRAM_ACTIVE_MTPROTO_TARGET__?: unknown
+};
 type RuntimeWindow = Window & {apiManagerProxy?: any};
 
 describe('log export bootstrap', () => {
@@ -30,6 +33,7 @@ describe('log export bootstrap', () => {
     localStorage.setItem('experimental_flags', JSON.stringify(['logs']));
     history.replaceState(history.state, '', '/');
     delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_MTPROTO_TARGET__;
     originalApiManagerProxy = runtimeWindow.apiManagerProxy;
     runtimeWindow.apiManagerProxy = {
       invokeVoid: mocks.mtprotoInvoke,
@@ -49,9 +53,31 @@ describe('log export bootstrap', () => {
     vi.unstubAllEnvs();
     localStorage.clear();
     delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete (globalThis as RuntimeGlobal).__TEAGRAM_ACTIVE_MTPROTO_TARGET__;
     if(originalApiManagerProxy === undefined) delete runtimeWindow.apiManagerProxy;
     else runtimeWindow.apiManagerProxy = originalApiManagerProxy;
     vi.resetModules();
+  });
+
+  it('reconciles a saved opt-out before the listener is installed when debug is off', async() => {
+    vi.stubEnv('DEV', false);
+
+    const {setActiveServerContext} = await import('@config/activeServer');
+    setActiveServerContext('default', 'example.test', {} as any);
+
+    const modes = await import('@config/modes');
+    expect(modes.default.logs).toBe(true);
+    modes.default.noWorker = false;
+    modes.default.noServiceWorker = false;
+    localStorage.setItem('experimental_flags', JSON.stringify([]));
+
+    await import('@lib/debug/mountLogExport');
+    const logsBuffer = await import('@lib/debug/logsBuffer');
+
+    expect(modes.default.logs).toBe(false);
+    expect(logsBuffer.isLogBufferEnabled()).toBe(false);
+    expect(mocks.mtprotoInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
+    expect(mocks.serviceInvoke).toHaveBeenLastCalledWith('setLogBufferEnabled', false);
   });
 
   it('applies cross-tab opt-outs after flags were applied, even when the export chunk fails', async() => {
