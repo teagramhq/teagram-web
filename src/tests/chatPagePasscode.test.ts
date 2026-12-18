@@ -30,6 +30,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
       state.events.push(type);
       if(type === 'toggleCacheStorage') state.events.push(`main-cache:${payload}`);
       if(type === 'toggleLockOthers') state.events.push(`toggleLockOthers:${payload}`);
+      if(type === 'changePasscode') state.events.push(`change-passcode-lock-held:${payload.migrationLockHeld}`);
       if(type === 'toggleUsingPasscode') {
         state.events.push(`main-toggle:${payload.isUsingPasscode}`);
         if(state.recoveryToggleGate && payload.isUsingPasscode) {
@@ -233,6 +234,7 @@ it('waits for an in-flight storage migration before changing the passcode', asyn
   }
 
   expect(state.events.indexOf('migration-finished')).toBeLessThan(state.events.indexOf('changePasscode'));
+  expect(state.events).toContain('change-passcode-lock-held:true');
 });
 
 it('keeps passcode enabled until both workers finish disabling encryption', async() => {

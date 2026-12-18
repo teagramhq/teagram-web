@@ -367,14 +367,14 @@ port.addMultipleEventsListeners({
     isLocked = false;
   },
 
-  changePasscode: async({toStore, encryptionKey}, source) => {
+  changePasscode: async({toStore, encryptionKey, migrationLockHeld}, source) => {
     const previousKey = EncryptionKeyStore.getUndeferred();
     const previousPasscode = await commonStateStorage.get('passcode', false);
 
     // * the storages have to be read while the old key is still around, the ones that were never
     // * opened would otherwise stay encrypted with it and become unreadable
     await Promise.all([
-      AppStorage.loadEncryptedForAll(),
+      AppStorage.loadEncryptedForAll(migrationLockHeld),
       sessionStorage.loadEncryptable()
     ]);
 

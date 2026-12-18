@@ -5,6 +5,7 @@ import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state'
 import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import AppStorage from '@lib/storage';
 
 // * fake keys that simply xor the payload, so reading with another key gives garbage, just like the real thing
@@ -125,6 +126,43 @@ test('re-encrypts a store that was never opened when the passcode changes', asyn
 
   expect(await storage.get('bot:device:token')).toBe('secret');
   expect(decryptForTest(await encryptedData(3) as Uint8Array, KEY_B)).toEqual({'bot:device:token': 'secret'});
+});
+
+test('loads an unopened store without reacquiring the migration lock held by passcode change', async() => {
+  await setPersistedPasscodeMode(true);
+  const baseDb = getDatabaseState(3);
+  const db = {...baseDb, name: `${baseDb.name}_heldMigrationLock`} as any;
+  const key = 'bot:device:token';
+  await new IDBStorage(db, 'webapp__encrypted').save('data', encryptForTest({[key]: 'secret'}, KEY_B));
+
+  DeferredIsUsingPasscode.resolveDeferred(true);
+  EncryptionKeyStore.save(KEY_B);
+  const storage = new AppStorage(db, 'webapp');
+  const heldLocks = new Set<string>();
+  const request = vi.fn(async(name: string, callback: () => Promise<unknown>) => {
+    if(heldLocks.has(name)) throw new Error('passcode migration lock was reacquired');
+
+    heldLocks.add(name);
+    try {
+      return await callback();
+    } finally {
+      heldLocks.delete(name);
+    }
+  });
+  const originalLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {request}});
+
+  try {
+    await withPasscodeStorageMigrationLock(async() => {
+      await AppStorage.loadEncryptedForAll(true);
+    });
+  } finally {
+    if(originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
+    else delete (navigator as any).locks;
+  }
+
+  expect(request.mock.calls.filter(([name]) => name === 'passcode-storage-migration')).toHaveLength(1);
+  await expect(storage.get(key)).resolves.toBe('secret');
 });
 
 test('moves the data back when the passcode is disabled, opened store or not', async() => {

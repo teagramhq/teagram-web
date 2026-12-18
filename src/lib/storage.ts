@@ -133,18 +133,24 @@ export default class AppStorage<
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
 
-  private getStorage(): Promise<StorageLayer> {
+  private getStorage(migrationLockHeld = false): Promise<StorageLayer> {
     if(this.storageState) return Promise.resolve(this.storageState.storage);
 
-    return this.storagePromise ??= this.createStorage()
+    const createSelection = () => this.createStorage(migrationLockHeld)
     .then((selection) => {
       const state = this.storageState ??= selection;
       return state.storage;
-    })
+    });
+
+    // An ordinary open may be waiting for the migration lock held by this caller.
+    // Joining that promise would make the migration wait on its own lock.
+    if(migrationLockHeld) return createSelection();
+
+    return this.storagePromise ??= createSelection()
     .finally(() => this.storagePromise = undefined); // * a failed open must not be cached, the next call retries
   }
 
-  private async createStorage(): Promise<StorageSelection<T>> {
+  private async createStorage(migrationLockHeld = false): Promise<StorageSelection<T>> {
     const isEncryptable = this.isEncryptable ?
       await DeferredIsUsingPasscode.isUsingPasscode() :
       false;
@@ -157,11 +163,14 @@ export default class AppStorage<
     try {
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
-      const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(async() => {
+      const checkPersistedMode = async() => {
         if(!await isPasscodeStorageEnabledPersisted()) return false;
         await this.encryptLeftovers(storage);
         return true;
-      });
+      };
+      const shouldUseEncryptedStorage = migrationLockHeld ?
+        await checkPersistedMode() :
+        await withPasscodeStorageMigrationLock(checkPersistedMode);
       if(!shouldUseEncryptedStorage) return {kind: 'plain', storage: this.getPlainStorage()};
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
@@ -781,11 +790,11 @@ export default class AppStorage<
    * Has to be awaited BEFORE the encryption key is replaced, otherwise a store nobody has opened yet
    * would stay encrypted with the old key and become unreadable
    */
-  private async loadEncrypted() {
+  private async loadEncrypted(migrationLockHeld = false) {
     if(!this.isEncryptable) return;
     if(!(await DeferredIsUsingPasscode.isUsingPasscode())) return;
 
-    await this.getStorage();
+    await this.getStorage(migrationLockHeld);
   }
 
   private async reEncrypt(encryptionKey?: CryptoKey) {
@@ -830,8 +839,8 @@ export default class AppStorage<
     else await withPasscodeStorageMigrationLock(migrate);
   }
 
-  public static async loadEncryptedForAll() {
-    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted()));
+  public static async loadEncryptedForAll(migrationLockHeld = false) {
+    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted(migrationLockHeld)));
   }
 
   public static async reEncryptEncrypted(encryptionKey?: CryptoKey) {

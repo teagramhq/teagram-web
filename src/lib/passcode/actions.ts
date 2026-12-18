@@ -283,7 +283,8 @@ export function usePasscodeActions() {
 
     await apiManagerProxy.invoke('changePasscode', {
       toStore,
-      encryptionKey
+      encryptionKey,
+      migrationLockHeld: true
     });
     await apiManagerProxy.serviceMessagePort.invoke('saveEncryptionKey', encryptionKey);
 
