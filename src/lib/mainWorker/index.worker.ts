@@ -70,7 +70,7 @@ const managerStartupFailureNotifications = createManagerStartupFailureNotificati
 );
 
 function getManagersByAccount() {
-  return managerStartupFailureNotifications.resolveManagers(appManagersManager.getManagersByAccount());
+  return appManagersManager.getManagersByAccount();
 }
 
 const singleManagers = {
@@ -578,7 +578,7 @@ port.addMultipleEventsListeners({
 
 log('MTProto start');
 
-appManagersManager.start(getManagersByAccount);
+appManagersManager.start(managerStartupFailureNotifications.resolveManagers);
 void Promise.resolve(getManagersByAccount()).catch((): undefined => undefined);
 appTabsManager.start();
 

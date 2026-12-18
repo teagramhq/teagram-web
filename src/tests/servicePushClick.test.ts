@@ -7,12 +7,13 @@ import {describe, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   invokeVoid: vi.fn(),
+  invoke: vi.fn(),
   getClientAccount: vi.fn()
 }));
 
 vi.mock('@lib/serviceWorker/index.service', () => ({
   log: Object.assign(() => {}, {error: () => {}, warn: () => {}}),
-  serviceMessagePort: {invokeVoid: mocks.invokeVoid}
+  serviceMessagePort: {invoke: mocks.invoke, invokeVoid: mocks.invokeVoid}
 }));
 vi.mock('@lib/serviceWorker/clientAccounts', () => ({default: mocks.getClientAccount}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
@@ -35,9 +36,10 @@ import {getActiveServerId} from '@config/serverContext';
 // * a tab takes part in routing once its handshake has proved it belongs to this worker's server
 const handshake = (tab: {id: string}) => connectedServerIds.set(tab.id, getActiveServerId());
 
-const ping = (source?: any) => onPing({
+const ping = (source?: any, settings: any = {}) => onPing({
   localNotifications: true,
-  accounts: {1: 100, 2: 200}
+  accounts: {1: 100, 2: 200},
+  settings
 } as any, source);
 
 describe('a notification click', () => {
@@ -255,5 +257,73 @@ describe('a notification click', () => {
     await ping(handshakedTab);
     expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
     expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), handshakedTab);
+  });
+
+  test('opens account 1 without a stale account query and delivers its pending click', async() => {
+    mocks.getClientAccount.mockImplementation(async() => 1);
+    const openWindow = vi.fn();
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    await ping(undefined, {baseUrl: 'https://web.teagram.io/?account=2'});
+    mocks.invokeVoid.mockClear();
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 100, custom: {msg_id: 'account-1'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(openWindow).toHaveBeenCalledOnce();
+    expect(new URL(openWindow.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+
+    const openedTab = {id: 'opened-account-1'};
+    handshake(openedTab);
+    await ping(openedTab);
+    expect(mocks.invokeVoid).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 100, accountNumber: 1}), openedTab
+    );
+  });
+
+  test('uses the key owner slot when a locked notification cannot be decrypted', async() => {
+    mocks.invoke.mockRejectedValue(new Error('notification is locked'));
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    (window as any).registration = {showNotification};
+    (window as any).clients = {matchAll: async(): Promise<any[]> => []};
+
+    await onPing({
+      localNotifications: true,
+      accounts: {1: 100, 3: 300},
+      keysIdsBase64: ['slot-three-key'],
+      keysIdsWithAccounts: [{keyIdBase64: 'slot-three-key', accountNumber: 3}]
+    } as any);
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('push'), {
+      data: {json: () => ({p: 'slot-three-key.encrypted'})},
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({data: expect.objectContaining({accountNumber: 3})})
+    );
+
+    const tabOfAccount3 = {id: 'tab-3', focus: vi.fn()};
+    handshake(tabOfAccount3);
+    mocks.getClientAccount.mockImplementation(async() => 3);
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [tabOfAccount3], openWindow: vi.fn()};
+    let clicked: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: showNotification.mock.calls[0][1].data},
+      action: '',
+      waitUntil: (promise: Promise<any>) => clicked = promise
+    }));
+    await clicked!;
+
+    expect(mocks.invokeVoid).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({accountNumber: 3}), tabOfAccount3
+    );
   });
 });

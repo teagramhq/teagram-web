@@ -162,10 +162,11 @@ export class WebPushApiManager extends EventListenerBase<{
     }
 
     const accounts: ServicePushPingTaskPayload['accounts'] = {};
-    const [signedInAccounts, keysIdsBase64] = await Promise.all([
+    const [signedInAccounts, keysIdsWithAccounts] = await Promise.all([
       AccountController.getAccounts(),
-      apiManagerProxy.pushSingleManager.getKeysIdsBase64()
+      apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts()
     ]);
+    const keysIdsBase64 = keysIdsWithAccounts.map(({keyIdBase64}) => keyIdBase64);
     signedInAccounts.forEach(([accountNumber, accountData]) => {
       accounts[accountNumber] = accountData.userId;
     });
@@ -175,7 +176,8 @@ export class WebPushApiManager extends EventListenerBase<{
       lang: lang,
       settings: this.settings,
       accounts,
-      keysIdsBase64
+      keysIdsBase64,
+      keysIdsWithAccounts
     };
 
     this.serviceMessagePort.invokeVoid('pushPing', payload);

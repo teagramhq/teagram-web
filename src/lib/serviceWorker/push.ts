@@ -128,7 +128,8 @@ type PushStorage = {
   push_lang: Partial<ServicePushPingTaskPayload['lang']>
   push_settings: Partial<ServicePushPingTaskPayload['settings']>
   push_accounts: ServicePushPingTaskPayload['accounts'],
-  push_keys_ids_base64: string[]
+  push_keys_ids_base64: string[],
+  push_keys_ids_with_accounts: ServicePushPingTaskPayload['keysIdsWithAccounts']
 };
 
 const defaults: PushStorage = {
@@ -141,7 +142,8 @@ const defaults: PushStorage = {
   },
   push_settings: {},
   push_accounts: {},
-  push_keys_ids_base64: []
+  push_keys_ids_base64: [],
+  push_keys_ids_with_accounts: []
 };
 
 const getter = new SomethingGetter<CommonDatabase, PushStorage>(getCommonDatabaseState(), 'session', defaults);
@@ -251,15 +253,22 @@ function onPushEvent(event: PushEvent) {
   }
 
   const keysIdsBase64 = getter.getCached('push_keys_ids_base64');
-  const keyIndex = keysIdsBase64?.findIndex((key) => p.startsWith(key)) ?? -1;
-  if(keyIndex === -1) {
+  const keysIdsWithAccounts = getter.getCached('push_keys_ids_with_accounts');
+  const keyWithAccount = keysIdsWithAccounts.find((key) => p.startsWith(key.keyIdBase64));
+  const keyIndex = keyWithAccount ? -1 : keysIdsBase64?.findIndex((key) => p.startsWith(key)) ?? -1;
+  if(!keyWithAccount && keyIndex === -1) {
     log('no key');
     event.waitUntil(handlePushNotificationObject(emptyNotification));
     return;
   }
 
-  const keyIdBase64 = keysIdsBase64[keyIndex];
-  emptyNotification.accountNumber = keyIndex + 1 as ActiveAccountNumber;
+  const keyIdBase64 = keyWithAccount?.keyIdBase64 ?? keysIdsBase64[keyIndex];
+  if(keyWithAccount) {
+    emptyNotification.accountNumber = keyWithAccount.accountNumber;
+  } else {
+    const accountNumbers = Object.keys(getter.getCached('push_accounts')).map(Number).sort((a, b) => a - b);
+    emptyNotification.accountNumber = (accountNumbers[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
+  }
   emptyNotification.p = p;
   emptyNotification.keyIdBase64 = keyIdBase64;
   event.waitUntil(
@@ -358,6 +367,8 @@ function onNotificationClick(event: NotificationEvent) {
       const url = new URL(settings.baseUrl || defaultBaseUrl);
       if(data.accountNumber && data.accountNumber > 1) { // * set account number
         url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, data.accountNumber + '');
+      } else {
+        url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
       }
 
       return ctx.clients.openWindow(url);
@@ -555,6 +566,7 @@ export async function onPing(payload: ServicePushPingTaskPayload, source?: Messa
   const canSave = await canSaveAccounts();
   getter.set('push_accounts', (canSave && payload.accounts) || defaults.push_accounts);
   getter.set('push_keys_ids_base64', payload.keysIdsBase64 || defaults.push_keys_ids_base64);
+  getter.set('push_keys_ids_with_accounts', payload.keysIdsWithAccounts || defaults.push_keys_ids_with_accounts);
 }
 
 export function resetPushAccounts() {

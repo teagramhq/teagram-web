@@ -6,7 +6,7 @@ import type {GroupCallRtmpState} from '@appManagers/appGroupCallsManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import type {getEnvironment} from '@environment/utils';
 import type {VideoStreamInfo} from '@lib/calls/videoStreamInfo';
-import type {PushKey, PushSingleManager} from '@appManagers/pushSingleManager';
+import type {PushKey, PushKeyId, PushSingleManager} from '@appManagers/pushSingleManager';
 import SuperMessagePort from '@lib/superMessagePort';
 import type {LogEntry} from '@lib/debug/logsBuffer';
 import {MOUNT_CLASS_TO} from '@config/debug';
@@ -22,7 +22,8 @@ export type ServicePushPingTaskPayload = {
   },
   settings: WebPushApiManager['settings'],
   accounts: {[key in ActiveAccountNumber]?: UserId},
-  keysIdsBase64: string[]
+  keysIdsBase64: string[],
+  keysIdsWithAccounts: PushKeyId[]
 };
 
 export type ServiceRequestFilePartTaskPayload = {

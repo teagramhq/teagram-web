@@ -1234,6 +1234,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
           this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
+          this.serviceMessagePort.invokeVoid('setLogBufferEnabled', isLogBufferEnabled(), source);
           this.serviceMessagePort.invokeVoid('tabAccount', getCurrentAccount());
           this.sendPasscodeStateToServiceWorker();
         },

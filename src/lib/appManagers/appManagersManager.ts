@@ -46,6 +46,7 @@ type ThreadedSharedWorker = {
 export class AppManagersManager {
   private managersByAccount: Promise<ManagersByAccount> | ManagersByAccount;
   private managerPromisesByAccount: Partial<Record<ActiveAccountNumber, Promise<Managers>>> = {};
+  private resolveManagerCreation: <T>(managers: T | Promise<T>) => T | Promise<T> = (managers) => managers;
   public readonly stateManagersByAccount: StateManagersByAccount;
   private threadedSharedWorkers: {[type in ThreadedWorkerType]?: ThreadedSharedWorker};
 
@@ -103,11 +104,12 @@ export class AppManagersManager {
     })
   }
 
-  public start(getManagersByAccount: () => ManagersByAccount | Promise<ManagersByAccount>) {
+  public start(resolveManagerCreation: <T>(managers: T | Promise<T>) => T | Promise<T>) {
+    this.resolveManagerCreation = resolveManagerCreation;
     const port = MTProtoMessagePort.getInstance<false>();
 
     port.addEventListener('manager', ({name, method, args, accountNumber}) => {
-      return callbackify(getManagersByAccount(), (managersByAccount) => {
+      return callbackify(this.getManagersByAccount(), (managersByAccount) => {
         if(accountNumber === undefined) {
           const results: any[] = [];
           for(const accountNumber in managersByAccount) {
@@ -204,10 +206,11 @@ export class AppManagersManager {
       return promise.then((managers) => [accountNumber, managers] as const);
     });
 
-    return Promise.all(promises).then((accountNumberToManagersPairs) => {
+    const creation = Promise.all(promises).then((accountNumberToManagersPairs) => {
       this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount;
       return this.managersByAccount as ManagersByAccount;
     });
+    return this.resolveManagerCreation(creation) as Promise<ManagersByAccount>;
   }
 
   private async createManagersForAccount(accountNumber: ActiveAccountNumber): Promise<Managers> {
