@@ -94,6 +94,7 @@ export default class MTProtoMessagePort<Master extends boolean = true> extends S
   passcodeKeyHandoff: (payload: string) => void,
   mirror: (payload: MirrorTaskPayload) => void,
   notificationBuild: (payload: NotificationBuildTaskPayload) => void,
+  managerStartupFailure: (payload: void) => void,
   receivedServiceMessagePort: (payload: void) => void,
   sharedObjectURLUpdated: (payload: SharedObjectURLUpdate) => void,
   log: (payload: any) => void,

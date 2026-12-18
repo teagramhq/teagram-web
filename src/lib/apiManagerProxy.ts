@@ -585,6 +585,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.log.warn('mtproto worker received service message port');
       },
 
+      managerStartupFailure: () => {
+        toast('Account managers failed to start. Reload the page to try again.', undefined, 10000);
+      },
+
       tabsUpdated: (payload) => {
         this.allTabStates = payload;
         rootScope.dispatchEvent('notification_count_update');

@@ -57,6 +57,8 @@ const backgroundObjectURLCache = new SharedObjectUrlCache<string>({
 const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
 
 let isLocked = true;
+let managerStartupFailed = false;
+const connectedTabPorts = new Set<MessageEventSource>();
 
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
@@ -568,6 +570,9 @@ Promise.resolve(appManagersManager.getManagersByAccount()).catch((error) => {
   recoverFromManagerStartupFailure(error, log, () => {
     mainBroadcastChannel.emitVoid('reload');
     selfTerminate();
+  }, () => {
+    managerStartupFailed = true;
+    connectedTabPorts.forEach((source) => port.invokeVoid('managerStartupFailure', undefined, source));
   });
 });
 appTabsManager.start();
@@ -600,7 +605,11 @@ appTabsManager.onTabStateChange = () => {
 };
 
 const onTabConnect = (source: MessageEventSource) => {
+  connectedTabPorts.add(source);
   notifyMtprotoWorkerReady(source);
+  if(managerStartupFailed) {
+    port.invokeVoid('managerStartupFailure', undefined, source);
+  }
   objectUrlRegistry.registerSource(source);
   appTabsManager.addTab(source);
   if(isFirst) {
@@ -626,6 +635,7 @@ function mirrorAccountTo(
 }
 
 const onTabDisconnect = (source: MessageEventSource) => {
+  connectedTabPorts.delete(source);
   objectUrlRegistry.releaseSource(source);
   appTabsManager.deleteTab(source);
   appManagersManager.removeServiceWorkerTab(source);
