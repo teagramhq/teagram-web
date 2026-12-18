@@ -11,11 +11,15 @@ import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
-import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
 export type PasscodeActions = ReturnType<typeof usePasscodeActions>;
+
+async function withPasscodeStorageMigrationLock<Result>(callback: () => Promise<Result>) {
+  const migrationLock = await import('@lib/passcode/storageMigrationLock');
+  return migrationLock.withPasscodeStorageMigrationLock(callback);
+}
 
 export function usePasscodeActions() {
   const {rootScope, apiManagerProxy} = useLockScreenHotReloadGuard();

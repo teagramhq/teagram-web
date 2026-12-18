@@ -15,7 +15,6 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
@@ -157,14 +156,13 @@ export default class AppStorage<
     try {
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
+      const migrationLock = await import('@lib/passcode/storageMigrationLock');
       const checkPersistedMode = async() => {
-        if(!await isPasscodeStorageEnabledPersisted()) return false;
+        if(!await migrationLock.isPasscodeStorageEnabledPersisted()) return false;
         await this.encryptLeftovers(storage);
         return true;
       };
-      const shouldUseEncryptedStorage = migrationLockHeld ?
-        await checkPersistedMode() :
-        await withPasscodeStorageMigrationLock(checkPersistedMode);
+      const shouldUseEncryptedStorage = await migrationLock.withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
       if(!shouldUseEncryptedStorage) return {kind: 'plain', storage: this.getPlainStorage()};
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
@@ -788,7 +786,7 @@ export default class AppStorage<
     if(!this.isEncryptable) return;
     if(!(await DeferredIsUsingPasscode.isUsingPasscode())) return;
 
-    if(migrationLockHeld && !this.storageState) {
+    if(migrationLockHeld) {
       this.storageState ??= await this.createStorage(true);
     } else {
       await this.getStorage();
@@ -833,8 +831,8 @@ export default class AppStorage<
         throw error;
       }
     });
-    if(migrationLockHeld) await migrate();
-    else await withPasscodeStorageMigrationLock(migrate);
+    const migrationLock = await import('@lib/passcode/storageMigrationLock');
+    await migrationLock.withPasscodeStorageMigrationLock(migrate, migrationLockHeld);
   }
 
   public static async loadEncryptedForAll(migrationLockHeld = false) {
