@@ -63,13 +63,26 @@ beforeAll(() => {
   (globalThis as any).Uint8Array = new TextEncoder().encode('').constructor;
 });
 
-beforeEach(() => {
+beforeEach(async() => {
   appStorages.splice(0);
   migrationHooks.encryptGate = null;
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.resetDeferred();
   EncryptionKeyStore.save(KEY);
+
+  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
+  const [settings, passcode] = await commonStorage.get<unknown>(['settings', 'passcode']) as [any, any];
+  await commonStorage.save('settings', {
+    ...settings,
+    passcode: {...settings?.passcode, enabled: true}
+  });
+  await commonStorage.save('passcode', {
+    verificationHash: passcode?.verificationHash ?? new Uint8Array(),
+    verificationSalt: passcode?.verificationSalt ?? new Uint8Array(),
+    encryptionSalt: passcode?.encryptionSalt ?? new Uint8Array(),
+    recoveryPending: false
+  });
 });
 
 afterEach(() => {
@@ -271,6 +284,112 @@ test('passcode enable preserves plaintext if the encrypted session store is unre
   expect(readResult).toBe('plaintext');
 });
 
+test('simultaneous local storage recovery keeps the copied value after plaintext cleanup', async() => {
+  const db = getCommonDatabaseState();
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  await encryptedStorage.clear();
+  localStorage.clear();
+
+  const key = `recoveryRace${++databaseId}`;
+  const tabA = new LocalStorageController<Record<string, unknown>>([key]);
+  const tabB = new LocalStorageController<Record<string, unknown>>([key]);
+  (tabA as any).warnAboutEncrypting = () => false;
+  (tabB as any).warnAboutEncrypting = () => false;
+  await tabA.localStorageProxy('set', {[key]: 'recovered value'});
+
+  let signalCopy!: () => void;
+  const copied = new Promise<void>((resolve) => signalCopy = resolve);
+  let releaseCopy!: () => void;
+  const copyGate = new Promise<void>((resolve) => releaseCopy = resolve);
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  let mergeCalls = 0;
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data, snapshot) => {
+    const receipt = await mergeDecrypted(data, snapshot);
+    if(++mergeCalls === 1) {
+      signalCopy();
+      await copyGate;
+    }
+    return receipt;
+  });
+
+  const recoveryA = tabA.encryptEncryptable();
+  await copied;
+  const recoveryB = tabB.encryptEncryptable();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  releaseCopy();
+  await Promise.all([recoveryA, recoveryB]);
+
+  const freshLayer = new (EncryptedStorageLayer as any)(db, 'localStorage__encrypted');
+  await expect(freshLayer.get([key])).resolves.toEqual(['recovered value']);
+});
+
+test('simultaneous app storage recovery keeps the copied value after plaintext cleanup', async() => {
+  const db = makeDatabase();
+  const plainStorage = new IDBStorage(db, 'webapp');
+  await plainStorage.save('recoveryRace', 'recovered value');
+  const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  let signalCopy!: () => void;
+  const copied = new Promise<void>((resolve) => signalCopy = resolve);
+  let releaseCopy!: () => void;
+  const copyGate = new Promise<void>((resolve) => releaseCopy = resolve);
+  const mergeDecrypted = encryptedStorage.mergeDecrypted.bind(encryptedStorage);
+  let mergeCalls = 0;
+  vi.spyOn(encryptedStorage, 'mergeDecrypted').mockImplementation(async(data, snapshot) => {
+    const receipt = await mergeDecrypted(data, snapshot);
+    if(++mergeCalls === 1) {
+      signalCopy();
+      await copyGate;
+    }
+    return receipt;
+  });
+
+  const recoveryA = AppStorage.toggleEncryptedForAll(true);
+  await copied;
+  const recoveryB = AppStorage.toggleEncryptedForAll(true);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  releaseCopy();
+  await Promise.all([recoveryA, recoveryB]);
+
+  const freshLayer = new (EncryptedStorageLayer as any)(db, 'webapp__encrypted');
+  await expect(freshLayer.get(['recoveryRace'])).resolves.toEqual(['recovered value']);
+  await expect(plainStorage.get('recoveryRace')).resolves.toBeUndefined();
+});
+
+test('lazy migration after passcode removal leaves the value in plaintext storage', async() => {
+  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
+  const [previousSettings, previousPasscode] = await commonStorage.get<unknown>(['settings', 'passcode']) as [
+    {passcode?: {enabled?: boolean}} | undefined,
+    {recoveryPending?: boolean} | undefined
+  ];
+  const db = makeDatabase();
+  const plainStorage = new IDBStorage(db, 'webapp');
+  const key = 'afterPasscodeRemoval';
+  try {
+    await plainStorage.save(key, 'copied to plaintext');
+    await commonStorage.save('settings', {
+      ...previousSettings,
+      passcode: {...previousSettings?.passcode, enabled: false}
+    });
+    await commonStorage.delete('passcode');
+
+    EncryptionKeyStore.save(KEY);
+    DeferredIsUsingPasscode.resolveDeferred(true);
+    const staleTab = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+    await expect(staleTab.getStrict(key)).resolves.toBe('copied to plaintext');
+
+    DeferredIsUsingPasscode.resolveDeferred(false);
+    const freshTab = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+    await expect(freshTab.getStrict(key)).resolves.toBe('copied to plaintext');
+  } finally {
+    if(previousSettings === undefined) await commonStorage.delete('settings');
+    else await commonStorage.save('settings', previousSettings);
+    if(previousPasscode === undefined) await commonStorage.delete('passcode');
+    else await commonStorage.save('passcode', previousPasscode);
+  }
+});
+
 test('passcode enable treats an undefined plaintext row as a deletion of the encrypted value', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   const db = makeDatabase();
@@ -412,7 +531,7 @@ test('passcode enable retries when a plain save races its conditional delete', a
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
 });
 
-test('lazy migration does not restore a plaintext token deleted after another tab snapshots it', async() => {
+test('lazy migration finishes before a concurrent delete removes the migrated value', async() => {
   const db = makeDatabase();
   const key = 'telegramBotToken';
   const plainStore = new IDBStorage(db, 'webapp');
@@ -439,12 +558,13 @@ test('lazy migration does not restore a plaintext token deleted after another ta
   await snapshotTaken;
 
   const tabA = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
-  await expect(tabA.get(key)).resolves.toBe('plaintext token');
-  await tabA.delete(key);
-  await expect(plainStore.get(key)).resolves.toBeUndefined();
+  const tabAOpen = tabA.get(key);
 
   releaseSnapshot();
-  await expect(tabBOpen).resolves.toBeUndefined();
+  await expect(tabBOpen).resolves.toBe('plaintext token');
+  await expect(tabAOpen).resolves.toBe('plaintext token');
+  await tabA.delete(key);
+  await expect(plainStore.get(key)).resolves.toBeUndefined();
 
   (EncryptedStorageLayer as any).instances.clear();
   const reloaded = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');

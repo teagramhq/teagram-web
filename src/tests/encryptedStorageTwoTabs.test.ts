@@ -435,6 +435,24 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('flush retries a large failed batch with bounded ciphertext comparisons', async() => {
+    const largeRecord = {payload: 'x'.repeat(1_048_576)};
+    const batch = Object.fromEntries(Array.from({length: 2_000}, (_, index) => [`entry${index}`, index]));
+    seedRecord(largeRecord, KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+
+    shared.failNextRecordWrite = true;
+    await expect(tab.save(Object.keys(batch), Object.values(batch))).rejects.toThrow(
+      'injected IndexedDB record write failure'
+    );
+
+    shared.ciphertextComparisons.length = 0;
+    await tab.flush();
+
+    expect(shared.ciphertextComparisons.length).toBeLessThanOrEqual(2);
+    expect(readRecord(KEY_OLD)).toEqual({...largeRecord, ...batch});
+  });
+
   test('flush does not restore an absent failed set after a no-revision deletion', async() => {
     seedRecord({account1: {dc2_server_salt: 'a1'}}, KEY_OLD);
     const tabB = await openTab(KEY_OLD);
@@ -492,6 +510,35 @@ describe('two tabs, one encrypted record (passcode on)', () => {
       account1: {dc2_server_salt: 'a1-old'},
       account3: {dc4_auth_key: 'b3-after-failed-clear'}
     });
+  });
+
+  test('a failed clear discards the queued batch before a later save', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tabA = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD);
+    const originalThrottle = (tabB as any).saveToIDBThrottled;
+    (tabB as any).saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+
+    const cancelledSave = tabB.save('account2', {dc4_auth_key: 'cancelled'});
+    await vi.waitFor(() => {
+      expect((tabB as any).pendingChanges.has('account2')).toBe(true);
+      expect((tabB as any).pendingSaves).toHaveLength(1);
+    });
+
+    shared.failNextDataDelete = true;
+    const clearing = tabB.clear();
+    await expect(cancelledSave).rejects.toThrow('injected IndexedDB data delete failure');
+    await expect(clearing).rejects.toThrow('injected IndexedDB data delete failure');
+
+    (tabB as any).saveToIDBThrottled = originalThrottle;
+    await tabA.delete('account2');
+    await tabB.save('account3', {dc4_auth_key: 'b3'});
+
+    const freshTab = await openTab(KEY_OLD);
+    await expect(freshTab.get(['account2', 'account3'])).resolves.toEqual([
+      undefined,
+      {dc4_auth_key: 'b3'}
+    ]);
   });
 
   test('flush after a persisted save does not rewrite the encrypted record', async() => {

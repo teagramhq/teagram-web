@@ -29,6 +29,7 @@ type MTProtoBroadcastEvent = {
 export type ToggleUsingPasscodePayload = {
   isUsingPasscode: boolean;
   encryptionKey?: CryptoKey;
+  migrationLockHeld?: boolean;
 };
 
 export type ThreadedWorkerEvents = {

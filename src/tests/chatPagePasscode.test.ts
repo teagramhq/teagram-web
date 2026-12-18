@@ -11,7 +11,8 @@ const state = vi.hoisted(() => ({
   settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
   managerSettings: {passcode: {enabled: false}} as any,
-  coldRestart: false
+  coldRestart: false,
+  recoveryToggleGate: null as null | {started: () => void, wait: Promise<void>}
 }));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
@@ -31,6 +32,12 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
       if(type === 'toggleLockOthers') state.events.push(`toggleLockOthers:${payload}`);
       if(type === 'toggleUsingPasscode') {
         state.events.push(`main-toggle:${payload.isUsingPasscode}`);
+        if(state.recoveryToggleGate && payload.isUsingPasscode) {
+          const gate = state.recoveryToggleGate;
+          state.recoveryToggleGate = null;
+          gate.started();
+          await gate.wait;
+        }
         const error = state.mainToggleErrors.shift();
         if(error) throw new Error(error);
       }
@@ -248,6 +255,52 @@ it('retries a persisted passcode recovery before unlocking', async() => {
   expect(state.passcodeData.recoveryPending).toBe(false);
   expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
   state.coldRestart = false;
+});
+
+it('serializes simultaneous startup recovery and rechecks the persisted recovery state', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = true;
+  state.mainToggleErrors = [];
+  state.rejectServiceToggle = undefined;
+  state.passcodeData = {
+    verificationHash: new Uint8Array(),
+    verificationSalt: new Uint8Array(),
+    encryptionSalt: new Uint8Array(),
+    recoveryPending: true
+  };
+  state.settings = {passcode: {enabled: false}};
+  let signalToggle!: () => void;
+  const toggleStarted = new Promise<void>((resolve) => signalToggle = resolve);
+  let releaseToggle!: () => void;
+  const toggleGate = new Promise<void>((resolve) => releaseToggle = resolve);
+  state.recoveryToggleGate = {started: signalToggle, wait: toggleGate};
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    const firstUnlock = usePasscodeActions().unlockWithPasscode('a passcode');
+    await toggleStarted;
+    const secondUnlock = usePasscodeActions().unlockWithPasscode('a passcode');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(state.events.filter((event) => event === 'main-toggle:true')).toHaveLength(1);
+
+    releaseToggle();
+    await Promise.all([firstUnlock, secondUnlock]);
+
+    expect(state.events.filter((event) => event === 'main-toggle:true')).toHaveLength(1);
+    expect(state.passcodeData.recoveryPending).toBe(false);
+  } finally {
+    releaseToggle();
+    state.recoveryToggleGate = null;
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    state.coldRestart = false;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
 });
 
 it('keeps startup locked and the recovery marker when migration retry fails', async() => {

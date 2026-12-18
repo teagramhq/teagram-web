@@ -279,12 +279,13 @@ port.addMultipleEventsListeners({
     }
 
     let appStorageMigrated = false;
+    const migrationLockHeld = payload.migrationLockHeld ?? false;
     try {
-      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode);
+      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode, migrationLockHeld);
       appStorageMigrated = true;
 
-      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable();
-      else await sessionStorage.decryptEncryptable();
+      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable(migrationLockHeld);
+      else await sessionStorage.decryptEncryptable(migrationLockHeld);
     } catch(error) {
       const rollbackErrors: unknown[] = [];
       const migrationRollbackErrors = (error as any)?.rollbackErrors;
@@ -292,7 +293,7 @@ port.addMultipleEventsListeners({
 
       if(appStorageMigrated) {
         try {
-          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode);
+          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode, migrationLockHeld);
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -303,13 +304,13 @@ port.addMultipleEventsListeners({
           const recoveryErrors: unknown[] = [];
 
           try {
-            await AppStorage.toggleEncryptedForAll(true);
+            await AppStorage.toggleEncryptedForAll(true, migrationLockHeld);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }
 
           try {
-            await sessionStorage.encryptEncryptable();
+            await sessionStorage.encryptEncryptable(migrationLockHeld);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }

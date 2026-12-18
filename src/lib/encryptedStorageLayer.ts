@@ -264,12 +264,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  private discardAbsentFailedEntriesWithChangedBase(snapshot: RecordSnapshot) {
+  private discardAbsentFailedEntriesWithChangedBase(
+    snapshot: RecordSnapshot,
+    compareCiphertext: (left: Uint8Array | null | undefined, right: Uint8Array | null) => boolean
+  ) {
     const staleNames = Array.from(this.failedEntries)
     .filter(([, failed]) => failed.entry.present && !failed.base.present && (
       failed.baseRevision !== snapshot.revision ||
       failed.clearEpoch !== snapshot.clearEpoch ||
-      !sameCiphertextSnapshot(failed.baseCiphertext, snapshot.ciphertext)
+      !compareCiphertext(failed.baseCiphertext, snapshot.ciphertext)
     ))
     .map(([name]) => name);
     if(!staleNames.length) return;
@@ -582,6 +585,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     let failedBaseCiphertext: Uint8Array | null | undefined = this.record.kind === 'unseen' ? undefined :
       this.record.kind === 'present' ? this.record.ciphertext.slice() : null;
     const entriesBeforeWrite = Array.from(this.pendingChanges.keys());
+    const ciphertextComparisons = new WeakMap<Uint8Array, boolean>();
+    const compareCiphertextSnapshot = (left: Uint8Array | null | undefined, right: Uint8Array | null) => {
+      if(!(left instanceof Uint8Array)) return sameCiphertextSnapshot(left, right);
+      if(ciphertextComparisons.has(left)) return ciphertextComparisons.get(left)!;
+      const matches = sameCiphertextSnapshot(left, right);
+      ciphertextComparisons.set(left, matches);
+      return matches;
+    };
 
     let written: {
       encryptedData: Uint8Array;
@@ -600,7 +611,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const ciphertextForCache = snapshot.ciphertext?.slice() ?? null;
         failedBaseCiphertext = ciphertextForCache;
         this.discardFailedEntriesFromOlderClearEpoch(snapshot.clearEpoch, retryFailed ? 'during flush' : 'during write');
-        this.discardAbsentFailedEntriesWithChangedBase({...snapshot, ciphertext: ciphertextForCache});
+        this.discardAbsentFailedEntriesWithChangedBase(
+          {...snapshot, ciphertext: ciphertextForCache},
+          compareCiphertextSnapshot
+        );
         let storedRecord: CachedRecord | null = null;
         if(snapshot.ciphertext) {
           const cachedRecord = this.getCachedRecord(snapshot);
@@ -665,7 +679,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
             }
             if(failed.entry.present && !failed.base.present && !currentEntry.present &&
               (failed.baseRevision !== snapshot.revision || failed.clearEpoch !== snapshot.clearEpoch ||
-                !sameCiphertextSnapshot(failed.baseCiphertext, ciphertextForCache))) {
+                !compareCiphertextSnapshot(failed.baseCiphertext, ciphertextForCache))) {
               // An absent entry may have been deleted after this failed write, so only retry it if the record is unchanged.
               supersededEntries.push(name);
               continue;
@@ -1212,6 +1226,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         });
       } catch(error) {
         droppedSaves.forEach((save) => save.reject(error));
+        this.pendingChanges.clear();
+        this.failedEntries.clear();
         throw error;
       }
 

@@ -15,6 +15,7 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
@@ -156,7 +157,12 @@ export default class AppStorage<
     try {
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
-      await this.encryptLeftovers(storage);
+      const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(async() => {
+        if(!await isPasscodeStorageEnabledPersisted()) return false;
+        await this.encryptLeftovers(storage);
+        return true;
+      });
+      if(!shouldUseEncryptedStorage) return {kind: 'plain', storage: this.getPlainStorage()};
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
     }
@@ -589,8 +595,9 @@ export default class AppStorage<
 
     const encryptedStorage = await this.getEncryptedStorage();
     const plainStorage = this.getPlainStorage();
-    if(this.storagePromise) await this.storagePromise;
 
+    // A storage open can be waiting for the migration lock held by this passcode transition.
+    // The open rechecks the persisted mode under that lock before publishing its selection.
     const previousStorage = this.storageState;
     const plainEntries = await plainStorage.getAllEntries();
     const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
@@ -792,9 +799,9 @@ export default class AppStorage<
     await storageState.storage.reEncrypt(encryptionKey);
   }
 
-  public static async toggleEncryptedForAll(shouldEncrypt: boolean) {
+  public static async toggleEncryptedForAll(shouldEncrypt: boolean, migrationLockHeld = false) {
     // this.freezeSaving()
-    await this.freezeSavingAsync(async() => {
+    const migrate = () => this.freezeSavingAsync(async() => {
       const migrated: AppStorage<any, Database<any>>[] = [];
 
       try {
@@ -823,6 +830,8 @@ export default class AppStorage<
         throw error;
       }
     });
+    if(migrationLockHeld) await migrate();
+    else await withPasscodeStorageMigrationLock(migrate);
   }
 
   public static async loadEncryptedForAll() {

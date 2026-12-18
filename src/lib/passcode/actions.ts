@@ -11,6 +11,7 @@ import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
@@ -60,7 +61,9 @@ export function usePasscodeActions() {
   }
 
   async function enablePasscode(passcode: string) {
-    return withPasscodeSnapshotLock(() => enablePasscodeLocked(passcode));
+    return withPasscodeSnapshotLock(() =>
+      withPasscodeStorageMigrationLock(() => enablePasscodeLocked(passcode))
+    );
   }
 
   async function enablePasscodeLocked(passcode: string) {
@@ -96,7 +99,7 @@ export function usePasscodeActions() {
     let serviceWorkerAttempted = false;
     try {
       mainWorkerAttempted = true;
-      await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+      await apiManagerProxy.invoke('toggleUsingPasscode', {...togglePayload, migrationLockHeld: true});
       serviceWorkerAttempted = true;
       await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
     } catch(error) {
@@ -104,7 +107,7 @@ export function usePasscodeActions() {
 
       if(mainWorkerAttempted) {
         try {
-          await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+          await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false, migrationLockHeld: true});
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -122,7 +125,7 @@ export function usePasscodeActions() {
         const recoveryErrors: unknown[] = [];
 
         try {
-          await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+          await apiManagerProxy.invoke('toggleUsingPasscode', {...togglePayload, migrationLockHeld: true});
         } catch(recoveryError) {
           recoveryErrors.push(recoveryError);
         }
@@ -219,7 +222,9 @@ export function usePasscodeActions() {
   }
 
   async function disablePasscode() {
-    return withPasscodeSnapshotLock(disablePasscodeLocked);
+    return withPasscodeSnapshotLock(() =>
+      withPasscodeStorageMigrationLock(disablePasscodeLocked)
+    );
   }
 
   async function disablePasscodeLocked() {
@@ -229,7 +234,7 @@ export function usePasscodeActions() {
     await disableCacheStorages();
     await clearCacheStorages();
 
-    await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+    await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false, migrationLockHeld: true});
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
 
     const [, setAppSettings] = useAppSettings();
@@ -291,6 +296,10 @@ export function usePasscodeActions() {
    * Warning! don't call on an unverified password
    */
   async function unlockWithPasscode(passcode: string) {
+    return withPasscodeStorageMigrationLock(() => unlockWithPasscodeLocked(passcode));
+  }
+
+  async function unlockWithPasscodeLocked(passcode: string) {
     const passcodeData = await commonStateStorage.get('passcode', false);
     if(!passcodeData?.encryptionSalt) throw new Error('No encryption salt found in storage');
 
@@ -299,7 +308,7 @@ export function usePasscodeActions() {
 
     if(passcodeData.recoveryPending) {
       try {
-        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
+        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey, migrationLockHeld: true});
         await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
 
         const settings = await commonStateStorage.getStrict('settings');
