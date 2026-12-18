@@ -122,7 +122,7 @@ vi.mock('@lib/files/idb', () => ({
 }));
 
 import type {AccountDatabase} from '@config/databases/state';
-import {getDatabaseState} from '@config/databases/state';
+import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state';
 import {getSavedTelegramBotToken, removeTelegramBotToken, saveTelegramBotToken} from '@helpers/telegramStickerPackTokenStorage';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
@@ -150,6 +150,9 @@ function localStorageValues() {
 }
 
 async function preparePasscodeStorage() {
+  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
+  await commonStorage.save('settings', {passcode: {enabled: true}});
+  await commonStorage.save('passcode', {recoveryPending: false});
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.save({} as CryptoKey);
   await AppStorage.toggleEncryptedForAll(true);

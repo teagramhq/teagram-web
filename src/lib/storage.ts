@@ -15,7 +15,6 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
@@ -157,6 +156,8 @@ export default class AppStorage<
     try {
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
+      const {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} =
+        await import('@lib/passcode/storageMigrationLock');
       const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(async() => {
         if(!await isPasscodeStorageEnabledPersisted()) return false;
         await this.encryptLeftovers(storage);
@@ -831,7 +832,10 @@ export default class AppStorage<
       }
     });
     if(migrationLockHeld) await migrate();
-    else await withPasscodeStorageMigrationLock(migrate);
+    else {
+      const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
+      await withPasscodeStorageMigrationLock(migrate);
+    }
   }
 
   public static async loadEncryptedForAll() {

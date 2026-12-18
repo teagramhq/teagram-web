@@ -1,7 +1,7 @@
-import {beforeAll, expect, test, vi} from 'vitest';
+import {afterEach, beforeAll, beforeEach, expect, test, vi} from 'vitest';
 import {IDBKeyRange, indexedDB} from 'fake-indexeddb';
 
-import {getDatabaseState} from '@config/databases/state';
+import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state';
 import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
@@ -29,6 +29,13 @@ const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new Tex
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 50));
 
+async function setPersistedPasscodeMode(enabled: boolean, recoveryPending = false) {
+  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
+  await commonStorage.save('settings', {passcode: {enabled}});
+  if(enabled || recoveryPending) await commonStorage.save('passcode', {recoveryPending});
+  else await commonStorage.delete('passcode');
+}
+
 const plainEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp').getAllEntries();
 const encryptedEntries = (accountNumber: 1 | 2 | 3 | 4) => new IDBStorage(getDatabaseState(accountNumber), 'webapp__encrypted')
 .getAllEntries();
@@ -50,6 +57,9 @@ beforeAll(() => {
   (globalThis as any).Uint8Array = new TextEncoder().encode('').constructor;
 });
 
+beforeEach(() => setPersistedPasscodeMode(false));
+afterEach(() => setPersistedPasscodeMode(false));
+
 test('encrypts a store that was never opened before the passcode was enabled', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
   EncryptionKeyStore.save(undefined);
@@ -64,6 +74,7 @@ test('encrypts a store that was never opened before the passcode was enabled', a
 
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.save(KEY_A);
+  await setPersistedPasscodeMode(false, true);
   await AppStorage.toggleEncryptedForAll(true);
 
   expect(await plainEntries(1)).toEqual([]);
@@ -76,6 +87,7 @@ test('encrypts a store that was never opened before the passcode was enabled', a
 });
 
 test('encrypts leftovers of an already enabled passcode when the store is opened', async() => {
+  await setPersistedPasscodeMode(true);
   const db = getDatabaseState(2);
 
   const storage = new AppStorage(db, 'webapp');
@@ -98,6 +110,7 @@ test('encrypts leftovers of an already enabled passcode when the store is opened
 });
 
 test('re-encrypts a store that was never opened when the passcode changes', async() => {
+  await setPersistedPasscodeMode(true);
   const db = getDatabaseState(3);
 
   // * written in a previous session, encrypted with the current key
@@ -115,6 +128,7 @@ test('re-encrypts a store that was never opened when the passcode changes', asyn
 });
 
 test('moves the data back when the passcode is disabled, opened store or not', async() => {
+  await setPersistedPasscodeMode(true);
   // * never opened in this session, encrypted with the current key by a previous one
   const db = getDatabaseState(4);
   await new IDBStorage(db, 'webapp__encrypted').save('data', encryptForTest({'bot:device:lazy': 'kept'}, KEY_B));
@@ -123,6 +137,7 @@ test('moves the data back when the passcode is disabled, opened store or not', a
   // * same order as the worker: the flag flips first, the key goes away only after the migration
   DeferredIsUsingPasscode.resolveDeferred(false);
   await AppStorage.toggleEncryptedForAll(false);
+  await setPersistedPasscodeMode(false);
   EncryptionKeyStore.save(undefined);
 
   expect(await plainEntries(1)).toEqual([['bot:device:token', 'secret']]);
@@ -175,6 +190,7 @@ test('keeps an encrypted save made after a plaintext undefined row is removed', 
 });
 
 test('clears both stores without waiting for the passcode key', async() => {
+  await setPersistedPasscodeMode(true);
   const db = getDatabaseState(3);
   await new IDBStorage(db, 'webapp').save('bot:device:plain', 'left');
   await new IDBStorage(db, 'webapp__encrypted').save('data', encryptForTest({'bot:device:token': 'secret'}, KEY_B));
@@ -205,6 +221,7 @@ test('force logout clears a malformed encrypted payload and advances its counter
 });
 
 test('encrypted storage write errors reject the AppStorage save promise', async() => {
+  await setPersistedPasscodeMode(true);
   const db = {...getDatabaseState(1), name: `${getDatabaseState(1).name}_lockFailure`} as any;
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.save(KEY_A);
