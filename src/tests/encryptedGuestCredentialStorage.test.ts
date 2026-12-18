@@ -13,8 +13,10 @@ const encryptedStore = vi.hoisted(() => ({
 vi.mock('@lib/files/idb', () => ({
   default: class {
     private keyPrefix: string;
+    private dbName: string;
 
     constructor(db: {name: string}, storeName: string) {
+      this.dbName = db.name;
       this.keyPrefix = `${db.name}:${storeName}:`;
     }
 
@@ -41,6 +43,50 @@ vi.mock('@lib/files/idb', () => ({
           Object.prototype.toString.call(entry) === '[object Uint8Array]' ? new Uint8Array(entry as Uint8Array) : entry
         );
       });
+    }
+
+    async compareAndWrite(expectedEntries: {key: string, present: boolean, value?: any}[], entriesToSave: [string, any][], entriesToDelete: string[] = [], sourceToDelete?: {storeName: string, entries: [string, any][]}) {
+      encryptedStore.writeStarted++;
+      if(encryptedStore.writeGate) await encryptedStore.writeGate;
+
+      const read = (prefix: string, key: string) => encryptedStore.values.get(`${prefix}${key}`);
+      const sameValue = (left: unknown, right: unknown) => {
+        if(Object.prototype.toString.call(left) === '[object Uint8Array]' && Object.prototype.toString.call(right) === '[object Uint8Array]') {
+          const leftBytes = left as Uint8Array;
+          const rightBytes = right as Uint8Array;
+          if(leftBytes.length !== rightBytes.length) return false;
+          for(let index = 0; index < leftBytes.length; index++) {
+            if(leftBytes[index] !== rightBytes[index]) return false;
+          }
+          return true;
+        }
+        return JSON.stringify(left) === JSON.stringify(right);
+      };
+      for(const {key, present, value} of expectedEntries) {
+        const storageKey = `${this.keyPrefix}${key}`;
+        if(encryptedStore.values.has(storageKey) !== present) return false;
+        if(present && !sameValue(read(this.keyPrefix, key), value)) return false;
+      }
+
+      let sourcePrefix: string | undefined;
+      if(sourceToDelete) {
+        sourcePrefix = `${this.dbName}:${sourceToDelete.storeName}:`;
+        const actualEntries = Array.from(encryptedStore.values.entries())
+          .filter(([key]) => key.startsWith(sourcePrefix!))
+          .map(([key, value]) => [key.slice(sourcePrefix!.length), value] as [string, unknown]);
+        if(actualEntries.length !== sourceToDelete.entries.length || actualEntries.some(([key, value], index) => {
+          const [expectedKey, expectedValue] = sourceToDelete.entries[index];
+          return !sameValue(key, expectedKey) || !sameValue(value, expectedValue);
+        })) return false;
+      }
+
+      entriesToDelete.forEach((key) => encryptedStore.values.delete(`${this.keyPrefix}${key}`));
+      entriesToSave.forEach(([key, value]) => encryptedStore.values.set(
+        `${this.keyPrefix}${key}`,
+        Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value) : value
+      ));
+      sourceToDelete?.entries.forEach(([key]) => encryptedStore.values.delete(`${sourcePrefix}${key}`));
+      return true;
     }
 
     async delete(entryName: string | string[] = 'data') {

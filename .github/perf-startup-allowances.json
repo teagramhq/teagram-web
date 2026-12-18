@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 1920,
-    "reason": "Performance CI at 3821e0b measured 1,920 B chat-list growth over base ff726e2 (4,483,400 to 4,485,320 B); within the 4,000 B policy cap. Encrypted-store concurrency, strict passcode-migration reads, rollback preservation and token-save supersession",
+    "bytes": 3622,
+    "reason": "Performance CI at e056082 measured 3,622 B chat-list growth over base ff726e2 (4,483,400 to 4,487,022 B); within the 4,000 B policy cap. Encrypted-store concurrency guards compare the original IndexedDB ciphertext at commit and revalidate plaintext migration sources",
     "issue": "MAIN-5169"
   }
 ]

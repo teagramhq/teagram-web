@@ -19,8 +19,10 @@ vi.mock('@lib/apiManagerProxy', () => ({
 vi.mock('@lib/files/idb', () => ({
   default: class {
     private store: Map<string, unknown>;
+    private dbName: string;
 
     constructor(db: {name: string}, storeName: string) {
+      this.dbName = db.name;
       const key = `${db.name}:${storeName}`;
       this.store = idbDatabase.stores.get(key) || new Map<string, unknown>();
       idbDatabase.stores.set(key, this.store);
@@ -41,6 +43,44 @@ vi.mock('@lib/files/idb', () => ({
         const value = entries[index];
         this.store.set(key, ArrayBuffer.isView(value) ? new Uint8Array(Array.from(value as Uint8Array)) : value);
       });
+    }
+
+    async compareAndWrite(expectedEntries: {key: string, present: boolean, value?: unknown}[], entriesToSave: [string, unknown][], entriesToDelete: string[] = [], sourceToDelete?: {storeName: string, entries: [string, unknown][]}) {
+      if(idbDatabase.saveFailure) throw idbDatabase.saveFailure;
+
+      const sameValue = (left: unknown, right: unknown) => {
+        if(Object.prototype.toString.call(left) === '[object Uint8Array]' && Object.prototype.toString.call(right) === '[object Uint8Array]') {
+          const leftBytes = left as Uint8Array;
+          const rightBytes = right as Uint8Array;
+          if(leftBytes.length !== rightBytes.length) return false;
+          for(let index = 0; index < leftBytes.length; index++) {
+            if(leftBytes[index] !== rightBytes[index]) return false;
+          }
+          return true;
+        }
+        return JSON.stringify(left) === JSON.stringify(right);
+      };
+      for(const {key, present, value} of expectedEntries) {
+        if(this.store.has(key) !== present) return false;
+        if(present && !sameValue(this.store.get(key), value)) return false;
+      }
+
+      const sourceStore = sourceToDelete && idbDatabase.stores.get(`${this.dbName}:${sourceToDelete.storeName}`);
+      if(sourceToDelete) {
+        const actualEntries = Array.from(sourceStore?.entries() || []);
+        if(actualEntries.length !== sourceToDelete.entries.length || actualEntries.some(([key, value], index) => {
+          const [expectedKey, expectedValue] = sourceToDelete.entries[index];
+          return !sameValue(key, expectedKey) || !sameValue(value, expectedValue);
+        })) return false;
+      }
+
+      entriesToDelete.forEach((key) => this.store.delete(key));
+      entriesToSave.forEach(([key, value]) => this.store.set(
+        key,
+        ArrayBuffer.isView(value) ? new Uint8Array(Array.from(value as Uint8Array)) : value
+      ));
+      sourceToDelete?.entries.forEach(([key]) => sourceStore?.delete(key));
+      return true;
     }
 
     async delete(keys: string | string[]) {
