@@ -27,7 +27,12 @@ export interface StorageLayer {
 
 type StoredData = Record<string, any>;
 type DecryptedRecord = {data: StoredData, key: CryptoKey, ciphertext: Uint8Array};
-type RecordSnapshot = {revision: number, clearEpoch: number, ciphertext: Uint8Array | null};
+type RecordSnapshot = {
+  revision: number;
+  clearEpoch: number;
+  ciphertext: Uint8Array | null;
+  storedEntries: IDBStorage.EntryState[];
+};
 type EntrySnapshot = {present: false} | {present: true, value: string | undefined};
 type PendingChange = {present: true, value: any} | {present: false};
 type FailedEntry = {
@@ -38,7 +43,12 @@ type FailedEntry = {
   clearEpoch: number;
 };
 type CachedRecord = Pick<DecryptedRecord, 'data' | 'key'>;
-export type EncryptedStorageSnapshot = RecordSnapshot & {data: StoredData};
+export type EncryptedStorageSnapshot = {
+  revision: number;
+  clearEpoch: number;
+  ciphertext: Uint8Array | null;
+  data: StoredData;
+};
 const mergeReceiptBrand: unique symbol = Symbol('encrypted storage merge receipt');
 export type EncryptedStorageMergeReceipt = {readonly [mergeReceiptBrand]: true};
 type EncryptedStorageMergeReceiptData = {
@@ -49,6 +59,13 @@ type RecordState =
   | {kind: 'unseen'}
   | {kind: 'empty' | 'cleared', revision: number, clearEpoch: number}
   | {kind: 'present', data: StoredData, revision: number, clearEpoch: number, key: CryptoKey, ciphertext: Uint8Array};
+
+export class EncryptedStorageWriteConflictError extends Error {
+  constructor(encryptedStoreName: string) {
+    super(`Encrypted store ${encryptedStoreName} changed while writing`);
+    this.name = 'EncryptedStorageWriteConflictError';
+  }
+}
 
 const getEntrySnapshot = (data: StoredData | null, name: string): EntrySnapshot => {
   const present = !!data && Object.prototype.hasOwnProperty.call(data, name);
@@ -66,7 +83,10 @@ const sameCiphertextSnapshot = (left: Uint8Array | null | undefined, right: Uint
   return compareUint8Arrays(left, right);
 };
 
-const sameRecordSnapshot = (left: RecordSnapshot, right: RecordSnapshot) =>
+const sameRecordSnapshot = (
+  left: Pick<RecordSnapshot, 'revision' | 'clearEpoch' | 'ciphertext'>,
+  right: Pick<RecordSnapshot, 'revision' | 'clearEpoch' | 'ciphertext'>
+) =>
   left.revision === right.revision &&
   left.clearEpoch === right.clearEpoch &&
   ((left.ciphertext === null && right.ciphertext === null) ||
@@ -312,26 +332,51 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * Folds data that was left in the unencrypted store into this one. \
    * The already encrypted values win, they are the newer ones
    */
-  public async mergeDecrypted(data: StoredData) {
+  public async mergeDecrypted(data: StoredData, sourceSnapshot?: IDBStorage.SourceSnapshot) {
     const generation = this.loadGeneration;
     await this.ensureLoaded();
     const remoteClearGeneration = this.remoteClearGeneration;
     this.assertCurrentGeneration(generation, 'during passcode migration');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
 
-    return this.queueOperation(async() => {
-      this.assertCurrentGeneration(generation, 'during passcode migration');
-      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
+    let entriesToMerge = sourceSnapshot?.entries;
+    let dataToMerge = sourceSnapshot ? Object.fromEntries(sourceSnapshot.entries) : data;
+    for(let retry = 0; ; retry++) {
+      try {
+        const result = await this.queueOperation(async() => {
+          this.assertCurrentGeneration(generation, 'during passcode migration');
+          this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'during passcode migration');
 
-      this.log('merging decrypted');
-      const result = await this.saveToIDB(undefined, data);
-      const receipt = Object.freeze({[mergeReceiptBrand]: true}) as EncryptedStorageMergeReceipt;
-      this.mergeReceipts.set(receipt, {
-        entries: result?.mergeEntries ?? [],
-        clearIfEmpty: result?.clearIfEmpty ?? false
-      });
-      return receipt;
+          this.log('merging decrypted');
+          return this.saveToIDB(
+            undefined,
+            dataToMerge,
+            false,
+            false,
+            sourceSnapshot && entriesToMerge ? {...sourceSnapshot, entries: entriesToMerge} : sourceSnapshot
+          );
+        });
+        return this.createMergeReceipt(result);
+      } catch(error) {
+        if(!sourceSnapshot || !(error instanceof EncryptedStorageWriteConflictError) || retry >= 2) throw error;
+
+        entriesToMerge = await new IDBStorage(
+          this.db,
+          sourceSnapshot.storeName as T['stores'][0]['name' | 'encryptedName']
+        ).getAllEntries();
+        if(!entriesToMerge.length) return this.createMergeReceipt(undefined);
+        dataToMerge = Object.fromEntries(entriesToMerge);
+      }
+    }
+  }
+
+  private createMergeReceipt(result: {mergeEntries: {name: string, value: string | undefined}[], clearIfEmpty: boolean} | undefined) {
+    const receipt = Object.freeze({[mergeReceiptBrand]: true}) as EncryptedStorageMergeReceipt;
+    this.mergeReceipts.set(receipt, {
+      entries: result?.mergeEntries ?? [],
+      clearIfEmpty: result?.clearIfEmpty ?? false
     });
+    return receipt;
   }
 
   public async rollbackMergeDecrypted(
@@ -370,7 +415,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         );
         entriesToRemove.forEach(({name}) => delete next[name]);
         if(shouldClearIfEmpty && !Object.keys(next).length) {
-          await this.writeRecord(null, undefined, snapshot.revision, snapshot.clearEpoch);
+          await this.writeRecord(null, undefined, snapshot.revision, snapshot.clearEpoch, undefined, snapshot);
           this.record = {kind: 'empty', revision: snapshot.revision + 1, clearEpoch: snapshot.clearEpoch + 1};
           return;
         }
@@ -380,7 +425,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
 
         const encryptedData = await EncryptedStorageLayer.encrypt(next, storedRecord.key);
-        await this.writeRecord(encryptedData, storedRecord.key, snapshot.revision, snapshot.clearEpoch, next);
+        await this.writeRecord(encryptedData, storedRecord.key, snapshot.revision, snapshot.clearEpoch, next, snapshot);
       });
     });
     if(receipt) this.mergeReceipts.delete(receipt);
@@ -410,7 +455,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
     const {snapshot, record} = await this.readCurrentRecord();
     return {
-      ...snapshot,
+      revision: snapshot.revision,
+      clearEpoch: snapshot.clearEpoch,
       ciphertext: snapshot.ciphertext?.slice() ?? null,
       data: record?.data ?? {}
     };
@@ -432,7 +478,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
           droppedSaves = this.pendingSaves;
           this.pendingSaves = [];
-          await this.writeRecord(null, undefined, current.revision, current.clearEpoch);
+          await this.writeRecord(null, undefined, current.revision, current.clearEpoch, undefined, current);
           this.record = {kind: 'empty', revision: current.revision + 1, clearEpoch: current.clearEpoch + 1};
           this.pendingChanges.clear();
           this.failedEntries.clear();
@@ -456,8 +502,14 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * changed are put over it. Entries this tab did not touch never come from its cache, so a write from another tab
    * is kept, and a delete stays a delete
    */
-  private saveToIDB = (encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
-    return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey, retryFailed)).catch((error) => {
+  private saveToIDB = (
+    encryptionKey?: CryptoKey,
+    leftovers?: StoredData,
+    rekey = false,
+    retryFailed = false,
+    sourceSnapshot?: IDBStorage.SourceSnapshot
+  ) => {
+    return this.settlePendingSaves(() => this.writeToIDB(encryptionKey, leftovers, rekey, retryFailed, sourceSnapshot)).catch((error) => {
       const base = this.record.kind === 'present' ? this.record.data : {};
       const baseRevision = this.record.kind === 'unseen' ? undefined : this.record.revision;
       const baseCiphertext = this.record.kind === 'unseen' ? undefined :
@@ -506,7 +558,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return result;
   }
 
-  private writeToIDB = async(encryptionKey?: CryptoKey, leftovers?: StoredData, rekey = false, retryFailed = false) => {
+  private writeToIDB = async(
+    encryptionKey?: CryptoKey,
+    leftovers?: StoredData,
+    rekey = false,
+    retryFailed = false,
+    sourceSnapshot?: IDBStorage.SourceSnapshot
+  ) => {
     const generation = this.loadGeneration;
     const writeBaseClearEpoch = this.getRecordClearEpoch();
     const hadLoadedDataAtWrite = this.hasLoadedData;
@@ -649,7 +707,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const writeKey = encryptionKey ?? (!rekey && storedRecord ? storedRecord.key : undefined) ?? activeKey;
         const encryptedData = await EncryptedStorageLayer.encrypt(next, writeKey);
         const encryptionTime = performance.now();
-        await this.writeRecord(encryptedData, writeKey, snapshot.revision, snapshot.clearEpoch, next);
+        await this.writeRecord(encryptedData, writeKey, snapshot.revision, snapshot.clearEpoch, next, snapshot, sourceSnapshot);
         if(failedEntriesToRebase.length) {
           const baseCiphertext = encryptedData.slice();
           failedEntriesToRebase.forEach(([name, failed]) => {
@@ -729,36 +787,69 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     encryptionKey: CryptoKey,
     currentRevision: number,
     currentClearEpoch: number,
-    data: StoredData
+    data: StoredData,
+    expectedSnapshot?: RecordSnapshot,
+    sourceSnapshot?: IDBStorage.SourceSnapshot
   ): Promise<void>;
   private writeRecord(
     encryptedData: null,
     encryptionKey: undefined,
     currentRevision: number,
-    currentClearEpoch: number
+    currentClearEpoch: number,
+    data?: undefined,
+    expectedSnapshot?: RecordSnapshot
   ): Promise<void>;
   private async writeRecord(
     encryptedData: Uint8Array | null,
     encryptionKey: CryptoKey | undefined,
     currentRevision: number,
     currentClearEpoch: number,
-    data?: StoredData
+    data?: StoredData,
+    expectedSnapshot?: RecordSnapshot,
+    sourceSnapshot?: IDBStorage.SourceSnapshot
   ) {
     const revision = currentRevision + 1;
     const clearEpoch = encryptedData ? currentClearEpoch : currentClearEpoch + 1;
     if(encryptedData) {
       if(!encryptionKey) throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}`);
       if(data === undefined) throw new Error(`Missing decrypted data for encrypted store ${this.encryptedStoreName}`);
-      await this.storage.save(
-        [EncryptedStorageLayer.STORAGE_REVISION_KEY, EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY, EncryptedStorageLayer.STORAGE_KEY],
-        [revision, clearEpoch, encryptedData]
-      );
+      if(expectedSnapshot) {
+        const committed = await this.storage.compareAndWrite(
+          expectedSnapshot.storedEntries,
+          [
+            [EncryptedStorageLayer.STORAGE_REVISION_KEY, revision],
+            [EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY, clearEpoch],
+            [EncryptedStorageLayer.STORAGE_KEY, encryptedData]
+          ],
+          [],
+          sourceSnapshot
+        );
+        if(!committed) throw new EncryptedStorageWriteConflictError(this.encryptedStoreName);
+      } else {
+        if(sourceSnapshot) throw new Error('A source snapshot requires a record snapshot');
+        await this.storage.save(
+          [EncryptedStorageLayer.STORAGE_REVISION_KEY, EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY, EncryptedStorageLayer.STORAGE_KEY],
+          [revision, clearEpoch, encryptedData]
+        );
+      }
     } else {
-      await this.storage.deleteAndSave(
-        EncryptedStorageLayer.STORAGE_KEY,
-        [EncryptedStorageLayer.STORAGE_REVISION_KEY, EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY],
-        [revision, clearEpoch]
-      );
+      if(expectedSnapshot) {
+        const committed = await this.storage.compareAndWrite(
+          expectedSnapshot.storedEntries,
+          [
+            [EncryptedStorageLayer.STORAGE_REVISION_KEY, revision],
+            [EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY, clearEpoch]
+          ],
+          [EncryptedStorageLayer.STORAGE_KEY]
+        );
+        if(!committed) throw new EncryptedStorageWriteConflictError(this.encryptedStoreName);
+      } else {
+        await this.storage.deleteAndSave(
+          EncryptedStorageLayer.STORAGE_KEY,
+          [EncryptedStorageLayer.STORAGE_REVISION_KEY, EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY],
+          [revision, clearEpoch]
+        );
+      }
     }
 
     this.record = encryptedData && encryptionKey ?
@@ -790,7 +881,20 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       throw new Error(`Stored data in encrypted store ${this.encryptedStoreName} is not a Uint8Array`);
     }
 
-    return {revision, clearEpoch, ciphertext};
+    return {
+      revision,
+      clearEpoch,
+      ciphertext,
+      storedEntries: [
+        {key: EncryptedStorageLayer.STORAGE_REVISION_KEY, present: storedRevision !== undefined, value: storedRevision},
+        {key: EncryptedStorageLayer.STORAGE_CLEAR_EPOCH_KEY, present: storedClearEpoch !== undefined, value: storedClearEpoch},
+        {
+          key: EncryptedStorageLayer.STORAGE_KEY,
+          present: storedCiphertext !== undefined,
+          value: storedCiphertext instanceof Uint8Array ? storedCiphertext.slice() : storedCiphertext
+        }
+      ]
+    };
   }
 
   private async readRecordCounters() {

@@ -176,8 +176,7 @@ export default class AppStorage<
 
     this.log.warn('found unencrypted entries, encrypting them', entries.length);
 
-    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
-    await plainStorage.clear();
+    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries), {storeName: this.storeName, entries});
   }
 
   private _save = async() => {

@@ -33,6 +33,7 @@ const shared = vi.hoisted(() => {
     decryptCalls: 0,
     ciphertextComparisons: [] as {left: Uint8Array, right: Uint8Array}[],
     decryptGate: null as null | {started: () => void, wait: Promise<void>},
+    encryptGate: null as null | {started: () => void, wait: Promise<void>},
     recordReadCalls: 0,
     revisionReadCalls: 0,
     failNextRecordWrite: false,
@@ -74,6 +75,34 @@ vi.mock('@lib/files/idb', () => ({
         const storedValue = values[index];
         shared.idb.set(key, storedValue instanceof Uint8Array ? storedValue.slice() : storedValue);
       });
+    }
+    async compareAndWrite(expectedEntries: {key: string, present: boolean, value?: any}[], entriesToSave: [string, any][], entriesToDelete: string[] = []) {
+      await shared.tick();
+      const matches = expectedEntries.every(({key, present, value}) =>
+        shared.idb.has(key) === present && (!present || JSON.stringify(shared.idb.get(key)) === JSON.stringify(value))
+      );
+      if(!matches) return false;
+
+      const saveNames = entriesToSave.map(([key]) => key);
+      if(saveNames.includes('data')) {
+        shared.saveCalls++;
+        if(shared.failNextRecordWrite) {
+          shared.failNextRecordWrite = false;
+          throw new Error('injected IndexedDB record write failure');
+        }
+        if(shared.failAfterFirstRecordKey && saveNames.includes('data_revision')) {
+          shared.failAfterFirstRecordKey = false;
+          throw new Error('injected IndexedDB second record key write failure');
+        }
+      }
+      if(saveNames.includes('data_revision') && shared.failNextRevisionWrite) {
+        shared.failNextRevisionWrite = false;
+        throw new Error('injected IndexedDB record revision write failure');
+      }
+
+      entriesToDelete.forEach((key) => shared.idb.delete(key));
+      entriesToSave.forEach(([key, value]) => shared.idb.set(key, value instanceof Uint8Array ? value.slice() : value));
+      return true;
     }
     async get(key: string | string[]) {
       await shared.tick();
@@ -135,6 +164,12 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
         const encrypted = new Uint8Array(bytes.length + 1);
         encrypted[0] = key.id;
         encrypted.set(bytes.map((byte) => byte ^ key.id), 1);
+        const encryptGate = shared.encryptGate;
+        if(encryptGate) {
+          shared.encryptGate = null;
+          encryptGate.started();
+          await encryptGate.wait;
+        }
         return encrypted;
       }
 
@@ -226,6 +261,7 @@ beforeEach(() => {
   shared.saveCalls = 0;
   shared.decryptCalls = 0;
   shared.decryptGate = null;
+  shared.encryptGate = null;
   shared.recordReadCalls = 0;
   shared.revisionReadCalls = 0;
   shared.failNextRecordWrite = false;
@@ -608,6 +644,26 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     await expect(tab.save('account1', {dc2_server_salt: 'a1'})).rejects.toThrow();
 
+    expect(shared.idb.get('data_revision')).toBe(revision);
+    expect(readRecord(KEY_NEW)).toEqual(seeded());
+  });
+
+  test('a write aborts when an old tab changes the ciphertext during encryption', async() => {
+    seedRecord(seeded(), KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    const revision = shared.idb.get('data_revision');
+    let startEncryption!: () => void;
+    const encryptionStarted = new Promise<void>((resolve) => startEncryption = resolve);
+    let releaseEncryption!: () => void;
+    const encryptionWait = new Promise<void>((resolve) => releaseEncryption = resolve);
+    shared.encryptGate = {started: startEncryption, wait: encryptionWait};
+
+    const save = tab.save('account1', {dc2_server_salt: 'a1-under-old-key'});
+    await encryptionStarted;
+    replaceRecordWithoutRevision(seeded(), KEY_NEW);
+    releaseEncryption();
+
+    await expect(save).rejects.toThrow('changed while writing');
     expect(shared.idb.get('data_revision')).toBe(revision);
     expect(readRecord(KEY_NEW)).toEqual(seeded());
   });

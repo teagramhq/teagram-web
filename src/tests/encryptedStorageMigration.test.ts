@@ -11,6 +11,9 @@ import AppStorage, {AppStorageMigrationError} from '@lib/storage';
 
 const KEY = {id: 0x2b} as any as CryptoKey;
 const NEXT_KEY = {id: 0x5d} as any as CryptoKey;
+const migrationHooks = vi.hoisted(() => ({
+  encryptGate: null as null | {started: () => void, wait: Promise<void>}
+}));
 
 const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => {
   const keyId = (key as any).id;
@@ -27,6 +30,12 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
     invokeCryptoNew: async({method, args}: any) => {
       const {key, data, encryptedData} = args[0];
       const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData);
+      if(method === 'aes-local-encrypt' && migrationHooks.encryptGate) {
+        const gate = migrationHooks.encryptGate;
+        migrationHooks.encryptGate = null;
+        gate.started();
+        await gate.wait;
+      }
       return bytes.map((byte) => byte ^ (key?.id ?? 0));
     }
   }
@@ -56,6 +65,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   appStorages.splice(0);
+  migrationHooks.encryptGate = null;
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.resetDeferred();
@@ -64,6 +74,7 @@ beforeEach(() => {
 
 afterEach(() => {
   appStorages.splice(0);
+  migrationHooks.encryptGate = null;
   vi.restoreAllMocks();
 });
 
@@ -109,6 +120,33 @@ test('mergeDecrypted preserves ciphertext when the encrypted-store read rejects'
 
   read.mockRestore();
   expect(Array.from(await encryptedStore.get('data') as Uint8Array)).toEqual(Array.from(ciphertext));
+});
+
+test('save aborts if an old tab replaces ciphertext under a new key during encryption', async() => {
+  const db = makeDatabase();
+  const encryptedStore = new IDBStorage(db, 'webapp__encrypted');
+  const original = {account1: 'old value'};
+  await encryptedStore.save('data', encryptForTest(original, KEY));
+  const layer = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await layer.ensureLoaded();
+
+  let signalEncryption!: () => void;
+  const encryptionStarted = new Promise<void>((resolve) => signalEncryption = resolve);
+  let releaseEncryption!: () => void;
+  const encryptionWait = new Promise<void>((resolve) => releaseEncryption = resolve);
+  migrationHooks.encryptGate = {started: signalEncryption, wait: encryptionWait};
+
+  const saving = layer.save('account1', 'new value');
+  await encryptionStarted;
+  const revision = await encryptedStore.get('data_revision');
+  const replacement = {account1: 'value under new passcode'};
+  const replacementCiphertext = encryptForTest(replacement, NEXT_KEY);
+  await encryptedStore.save('data', replacementCiphertext);
+  releaseEncryption();
+
+  await expect(saving).rejects.toThrow('changed while writing');
+  expect(await encryptedStore.get('data_revision')).toBe(revision);
+  expect(decryptForTest(await encryptedStore.get('data') as Uint8Array, NEXT_KEY)).toEqual(replacement);
 });
 
 test('strict reads distinguish a missing row from a storage read failure', async() => {
@@ -372,6 +410,45 @@ test('passcode enable retries when a plain save races its conditional delete', a
 
   expect(await plainStore.get('secret')).toBeUndefined();
   expect(await encryptedStorage.get(['secret'])).toEqual(['concurrent value']);
+});
+
+test('lazy migration does not restore a plaintext token deleted after another tab snapshots it', async() => {
+  const db = makeDatabase();
+  const key = 'telegramBotToken';
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save(key, 'plaintext token');
+
+  let signalSnapshot!: () => void;
+  const snapshotTaken = new Promise<void>((resolve) => signalSnapshot = resolve);
+  let releaseSnapshot!: () => void;
+  const snapshotWait = new Promise<void>((resolve) => releaseSnapshot = resolve);
+  const getAllEntries = IDBStorage.prototype.getAllEntries;
+  let paused = false;
+  vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockImplementation(async function(this: any, ...args: any[]) {
+    const entries = await getAllEntries.apply(this, args as any);
+    if(this.storeName === 'webapp' && !paused) {
+      paused = true;
+      signalSnapshot();
+      await snapshotWait;
+    }
+    return entries;
+  });
+
+  const tabB = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const tabBOpen = tabB.get(key);
+  await snapshotTaken;
+
+  const tabA = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await expect(tabA.get(key)).resolves.toBe('plaintext token');
+  await tabA.delete(key);
+  await expect(plainStore.get(key)).resolves.toBeUndefined();
+
+  releaseSnapshot();
+  await expect(tabBOpen).resolves.toBeUndefined();
+
+  (EncryptedStorageLayer as any).instances.clear();
+  const reloaded = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
+  await expect(reloaded.get([key])).resolves.toEqual([undefined]);
 });
 
 for(const deleteTiming of ['after-scan', 'after-read'] as const) {
@@ -828,7 +905,7 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
 });
 
-test('passcode removal preserves ciphertext when the revision write aborts its transaction', async() => {
+test('passcode removal preserves ciphertext when the conditional record write fails', async() => {
   const db = makeDatabase();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
   await seedEncryptedStorage(encryptedStorage, {secret: 'encrypted value'});
@@ -837,21 +914,13 @@ test('passcode removal preserves ciphertext when the revision write aborts its t
   const originalRevision = await encryptedStore.get('data_revision');
   new AppStorage<Record<string, unknown>, any>(db, 'webapp');
 
-  const getObjectStore = (IDBStorage.prototype as any).getObjectStore;
-  vi.spyOn(IDBStorage.prototype as any, 'getObjectStore').mockImplementation(function(this: any, mode: any, callback: any, ...args: any[]) {
-    if(this.storeName !== 'webapp__encrypted' || mode !== 'readwrite') {
-      return getObjectStore.call(this, mode, callback, ...args);
+  const compareAndWrite = IDBStorage.prototype.compareAndWrite;
+  vi.spyOn(IDBStorage.prototype, 'compareAndWrite').mockImplementation(async function(this: any, ...args: any[]) {
+    const entriesToSave = args[1] as [string, unknown][];
+    if(this.storeName === 'webapp__encrypted' && entriesToSave.some(([key]) => key === 'data_clear_epoch')) {
+      throw new Error('injected IndexedDB record revision write failure');
     }
-
-    return getObjectStore.call(this, mode, (objectStore: any, onComplete: any, onError: any) => {
-      const put = objectStore.put.bind(objectStore);
-      vi.spyOn(objectStore, 'put').mockImplementation((value: any, key: any) => {
-        const request = put(value, key);
-        if(key === 'data_clear_epoch') objectStore.transaction.abort();
-        return request;
-      });
-      return callback(objectStore, onComplete, onError);
-    }, ...args);
+    return compareAndWrite.apply(this, args as any);
   });
 
   await expect(AppStorage.toggleEncryptedForAll(false)).rejects.toThrow();
