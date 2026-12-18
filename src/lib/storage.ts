@@ -15,6 +15,8 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
+import type {StorageMigrationRegistry} from '@lib/passcode/storageMigration';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
@@ -38,7 +40,6 @@ export interface LocalStorageProxyDeleteTask extends WorkerTaskTemplate {
 }; */
 
 const THROTTLE_TIME = 16;
-const PASSCODE_MIGRATION_BATCH_SIZE = 250;
 
 export class AppStorageMigrationError extends Error {
   constructor(dbName: string, storeName: string, cause: unknown) {
@@ -52,7 +53,6 @@ export class AppStorageMigrationError extends Error {
 type StorageSelection<T extends Database<any>> =
   | {kind: 'plain', storage: IDBStorage<T>}
   | {kind: 'encrypted', storage: EncryptedStorageLayer<T>};
-type StorageEntrySnapshot = {present: boolean, value: any};
 
 /* Storage extends {[name: string]: any} *//* Storage extends Record<string, any> */
 export default class AppStorage<
@@ -156,13 +156,12 @@ export default class AppStorage<
     try {
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
-      const migrationLock = await import('@lib/passcode/storageMigrationLock');
       const checkPersistedMode = async() => {
-        if(!await migrationLock.isPasscodeStorageEnabledPersisted()) return false;
+        if(!await isPasscodeStorageEnabledPersisted()) return false;
         await this.encryptLeftovers(storage);
         return true;
       };
-      const shouldUseEncryptedStorage = await migrationLock.withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
+      const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
       if(!shouldUseEncryptedStorage) return {kind: 'plain', storage: this.getPlainStorage()};
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
@@ -583,202 +582,6 @@ export default class AppStorage<
   }
 
   /**
-   * The direction is taken from the argument, never from `this.storage`: the store might not have been
-   * opened yet, and by the time this runs `getStorage` would already answer with the layer the new flag
-   * dictates, so the data would be read from the empty destination and left in the source
-   */
-  private async toggleEncrypted(shouldEncrypt: boolean) {
-    if(!this.isEncryptable) return;
-
-    const encryptedStorage = await this.getEncryptedStorage();
-    const plainStorage = this.getPlainStorage();
-
-    // A storage open can be waiting for the migration lock held by this passcode transition.
-    // The open rechecks the persisted mode under that lock before publishing its selection.
-    const previousStorage = this.storageState;
-    const plainEntries = await plainStorage.getAllEntries();
-    const plainValues = new Map(plainEntries.map(([name, value]) => [name as string, value]));
-    const lastCopiedPlainValues = new Map(plainValues);
-    const plainChanges = new Map<string, {written: StorageEntrySnapshot, previous: StorageEntrySnapshot}>();
-    const encryptedEntriesToPreserve = new Set<string>();
-    let mergeReceipt: Awaited<ReturnType<typeof encryptedStorage.mergeDecrypted>> | undefined;
-    const copiedEncryptedEntries: {name: string, value: string | undefined}[] = [];
-
-    const removeEncryptedCopiesForMissingPlain = async(names: string[]) => {
-      if(!names.length) return;
-
-      await encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, names);
-      const missingNames = new Set(names);
-      const copiedEntries = copiedEncryptedEntries.filter(({name}) => missingNames.has(name));
-      if(copiedEntries.length) await encryptedStorage.rollbackMergeDecrypted(undefined, copiedEntries);
-
-      names.forEach((name) => {
-        lastCopiedPlainValues.delete(name);
-        plainChanges.delete(name);
-      });
-      for(let index = copiedEncryptedEntries.length - 1; index >= 0; --index) {
-        if(missingNames.has(copiedEncryptedEntries[index].name)) copiedEncryptedEntries.splice(index, 1);
-      }
-    };
-
-    const rollbackPlainChanges = async() => {
-      const rollbackErrors: unknown[] = [];
-      for(const [name, change] of plainChanges) {
-        try {
-          const restored = await plainStorage.restoreIfValueMatches(name, change.written, change.previous);
-          if(!restored) {
-            // Leave this migration's encrypted snapshot removable so a retry can copy the current plaintext value.
-            this.log.warn(`skipped rollback of plain storage key ${name} because it changed during migration`);
-          }
-        } catch(error) {
-          encryptedEntriesToPreserve.add(name);
-          this.log.error(`failed to restore plaintext key ${name} during migration rollback`, error);
-          rollbackErrors.push(error);
-        }
-      }
-
-      if(rollbackErrors.length) {
-        const preservedNames = Array.from(encryptedEntriesToPreserve).join(', ');
-        const rollbackFailure = new Error(
-          `Could not restore plaintext keys for ${this.db.name}/${this.storeName}; encrypted copies preserved for: ${preservedNames}`
-        );
-        (rollbackFailure as any).cause = rollbackErrors[0];
-        (rollbackFailure as any).rollbackErrors = rollbackErrors;
-        throw rollbackFailure;
-      }
-    };
-
-    try {
-      if(shouldEncrypt) {
-        const encryptedBaseline = (await encryptedStorage.readDecryptedSnapshot()).data;
-        mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
-        this.storageState = {kind: 'encrypted', storage: encryptedStorage};
-        let remainingPlainEntries = await plainStorage.getAllEntries();
-        const remainingPlainNames = new Set(remainingPlainEntries.map(([name]) => name as string));
-        const missingSnapshotNames = plainEntries.map(([name]) => name as string)
-        .filter((name) => !remainingPlainNames.has(name));
-        await removeEncryptedCopiesForMissingPlain(missingSnapshotNames);
-
-        while(remainingPlainEntries.length) {
-          const names = remainingPlainEntries.map(([name]) => name as string);
-          for(let index = 0; index < names.length; index += PASSCODE_MIGRATION_BATCH_SIZE) {
-            let pendingNames = names.slice(index, index + PASSCODE_MIGRATION_BATCH_SIZE);
-            while(pendingNames.length) {
-              const currentValues = await plainStorage.get(pendingNames);
-              const copiedNames: string[] = [];
-              const copiedValues: any[] = [];
-
-              pendingNames.forEach((key, valueIndex) => {
-                const current = currentValues[valueIndex];
-                const hadCopiedValue = lastCopiedPlainValues.has(key);
-                if(current !== undefined && (!hadCopiedValue ||
-                  JSON.stringify(current) !== JSON.stringify(lastCopiedPlainValues.get(key)))) {
-                  copiedNames.push(key);
-                  copiedValues.push(current);
-                }
-              });
-
-              if(copiedNames.length) {
-                await encryptedStorage.save(copiedNames, copiedValues);
-                copiedNames.forEach((key, valueIndex) => {
-                  const value = copiedValues[valueIndex];
-                  copiedEncryptedEntries.push({name: key, value: JSON.stringify(value)});
-                  lastCopiedPlainValues.set(key, value);
-                });
-              }
-
-              const deletionResults = await plainStorage.deleteIfValuesMatch(
-                pendingNames.map((key, valueIndex) => [key, currentValues[valueIndex]])
-              );
-              const changedNames: string[] = [];
-              const missingNames: string[] = [];
-              const deletedUndefinedNames: string[] = [];
-              deletionResults.forEach((result, valueIndex) => {
-                const key = pendingNames[valueIndex];
-                const current = currentValues[valueIndex];
-                if(result === 'changed') {
-                  changedNames.push(key);
-                } else if(result === 'missing') {
-                  missingNames.push(key);
-                } else {
-                  plainChanges.set(key, {
-                    written: {present: false, value: undefined},
-                    previous: {present: true, value: current}
-                  });
-                  if(current === undefined) deletedUndefinedNames.push(key);
-                }
-              });
-
-              if(deletedUndefinedNames.length) {
-                const entriesToDelete = deletedUndefinedNames.flatMap((name) =>
-                  Object.prototype.hasOwnProperty.call(encryptedBaseline, name) ?
-                    [{name, value: JSON.stringify(encryptedBaseline[name])}] : []
-                );
-                if(entriesToDelete.length) await encryptedStorage.rollbackMergeDecrypted(undefined, entriesToDelete);
-                await removeEncryptedCopiesForMissingPlain(deletedUndefinedNames);
-              }
-              await removeEncryptedCopiesForMissingPlain(missingNames);
-              pendingNames = changedNames;
-            }
-          }
-
-          remainingPlainEntries = await plainStorage.getAllEntries();
-        }
-      } else {
-        const encryptedSnapshot = await encryptedStorage.readDecryptedSnapshot();
-        const encryptedEntries = Object.entries(encryptedSnapshot.data);
-        if(encryptedEntries.length) {
-          encryptedEntries.forEach(([name, value]) => {
-            plainChanges.set(name, {
-              written: {present: true, value},
-              previous: {present: plainValues.has(name), value: plainValues.get(name)}
-            });
-          });
-          await plainStorage.save(encryptedEntries.map((entry) => entry[0] as string), encryptedEntries.map((entry) => entry[1]));
-        }
-
-        await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
-
-        this.storageState = {kind: 'plain', storage: plainStorage};
-      }
-
-      this.storagePromise = undefined;
-    } catch(error) {
-      const rollbackErrors: unknown[] = [];
-
-      try {
-        await rollbackPlainChanges();
-      } catch(rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-
-      if(mergeReceipt || copiedEncryptedEntries.length) {
-        try {
-          await encryptedStorage.rollbackMergeDecrypted(mergeReceipt, copiedEncryptedEntries, encryptedEntriesToPreserve);
-        } catch(rollbackError) {
-          rollbackErrors.push(rollbackError);
-        }
-      }
-
-      this.storageState = previousStorage;
-      this.storagePromise = undefined;
-
-      if(rollbackErrors.length) {
-        const preservedNames = Array.from(encryptedEntriesToPreserve);
-        const preservationDetails = preservedNames.length ? `; encrypted copies preserved for keys: ${preservedNames.join(', ')}` : '';
-        const rollbackFailure = new Error(
-          `Could not restore ${this.db.name}/${this.storeName} after passcode migration failed${preservationDetails}`
-        );
-        (rollbackFailure as any).cause = error;
-        (rollbackFailure as any).rollbackErrors = rollbackErrors;
-        throw rollbackFailure;
-      }
-
-      throw error;
-    }
-  }
-
-  /**
    * Has to be awaited BEFORE the encryption key is replaced, otherwise a store nobody has opened yet
    * would stay encrypted with the old key and become unreadable
    */
@@ -801,38 +604,8 @@ export default class AppStorage<
   }
 
   public static async toggleEncryptedForAll(shouldEncrypt: boolean, migrationLockHeld = false) {
-    // this.freezeSaving()
-    const migrate = () => this.freezeSavingAsync(async() => {
-      const migrated: AppStorage<any, Database<any>>[] = [];
-
-      try {
-        for(const storage of this.STORAGES) {
-          await storage.toggleEncrypted(shouldEncrypt);
-          migrated.push(storage);
-        }
-      } catch(error) {
-        const rollbackErrors: unknown[] = [];
-
-        for(const storage of migrated.reverse()) {
-          try {
-            await storage.toggleEncrypted(!shouldEncrypt);
-          } catch(rollbackError) {
-            rollbackErrors.push(rollbackError);
-          }
-        }
-
-        if(rollbackErrors.length) {
-          const rollbackFailure = new Error('Could not roll back every passcode storage migration');
-          (rollbackFailure as any).cause = error;
-          (rollbackFailure as any).rollbackErrors = rollbackErrors;
-          throw rollbackFailure;
-        }
-
-        throw error;
-      }
-    });
-    const migrationLock = await import('@lib/passcode/storageMigrationLock');
-    await migrationLock.withPasscodeStorageMigrationLock(migrate, migrationLockHeld);
+    const {toggleEncryptedForAll} = await import('@lib/passcode/storageMigration');
+    await toggleEncryptedForAll(this as unknown as StorageMigrationRegistry, shouldEncrypt, migrationLockHeld);
   }
 
   public static async loadEncryptedForAll(migrationLockHeld = false) {

@@ -5,6 +5,7 @@ import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state'
 import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {toggleEncryptedStorage} from '@lib/passcode/storageMigration';
 import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import AppStorage from '@lib/storage';
 
@@ -217,7 +218,7 @@ test('keeps an encrypted save made after a plaintext undefined row is removed', 
   });
 
   try {
-    await (storage as any).toggleEncrypted(true);
+    await toggleEncryptedStorage(storage as any, true);
   } finally {
     deleteIfValuesMatch.mockRestore();
   }

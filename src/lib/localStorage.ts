@@ -15,15 +15,11 @@ import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
 type LocalStorageEntrySnapshot = {present: boolean, value: any};
-
-async function withPasscodeStorageMigrationLock<Result>(callback: () => Promise<Result>) {
-  const migrationLock = await import('@lib/passcode/storageMigrationLock');
-  return migrationLock.withPasscodeStorageMigrationLock(callback);
-}
 
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
