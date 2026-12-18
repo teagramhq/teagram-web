@@ -3,6 +3,36 @@ type StartupLog = {
   error: (message: string, error: unknown) => void
 };
 
+export function createManagerStartupFailureNotifications<T>(notify: (source: T) => void) {
+  let startupFailed = false;
+  const connectedTabs = new Set<T>();
+
+  return {
+    tabConnected(source: T) {
+      connectedTabs.add(source);
+      if(startupFailed) notify(source);
+    },
+    tabDisconnected(source: T) {
+      connectedTabs.delete(source);
+    },
+    managerStartupFailed() {
+      startupFailed = true;
+      connectedTabs.forEach(notify);
+    },
+    resolveManagers<T>(managers: T | Promise<T>): T | Promise<T> {
+      if(managers instanceof Promise) {
+        return managers.then((resolvedManagers) => {
+          startupFailed = false;
+          return resolvedManagers;
+        });
+      }
+
+      startupFailed = false;
+      return managers;
+    }
+  };
+}
+
 export function recoverFromManagerStartupFailure(
   error: unknown,
   log: StartupLog,

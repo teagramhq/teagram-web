@@ -1,8 +1,47 @@
 import {describe, expect, it, vi} from 'vitest';
 
-import {recoverFromManagerStartupFailure} from '@lib/mainWorker/managerStartupRecovery';
+import {
+  createManagerStartupFailureNotifications,
+  recoverFromManagerStartupFailure
+} from '@lib/mainWorker/managerStartupRecovery';
 
 describe('manager startup recovery', () => {
+  it('notifies connected and late tabs but skips disconnected tabs', () => {
+    const notifications: string[] = [];
+    const startupFailure = createManagerStartupFailureNotifications((source: string) => notifications.push(source));
+
+    startupFailure.tabConnected('tab 1');
+    startupFailure.tabConnected('tab 2');
+    startupFailure.tabConnected('disconnected tab');
+    startupFailure.tabDisconnected('disconnected tab');
+
+    startupFailure.managerStartupFailed();
+    expect(notifications).toEqual(['tab 1', 'tab 2']);
+
+    startupFailure.tabConnected('late tab');
+    expect(notifications).toEqual(['tab 1', 'tab 2', 'late tab']);
+  });
+
+  it('stops replaying a startup failure after managers resolve', async() => {
+    const notifications: string[] = [];
+    const startupFailure = createManagerStartupFailureNotifications((source: string) => notifications.push(source));
+    let resolveManagers!: (managers: object) => void;
+    const managers = new Promise<object>((resolve) => {
+      resolveManagers = resolve;
+    });
+
+    startupFailure.managerStartupFailed();
+    const pendingManagers = startupFailure.resolveManagers(managers);
+    startupFailure.tabConnected('tab during retry');
+    expect(notifications).toEqual(['tab during retry']);
+
+    resolveManagers({});
+    await pendingManagers;
+    startupFailure.tabConnected('tab after recovery');
+
+    expect(notifications).toEqual(['tab during retry']);
+  });
+
   it('notifies the user of a non-slot startup failure without restarting the worker', () => {
     const error = new Error('manager initialization failed');
     const log = {warn: vi.fn(), error: vi.fn()};

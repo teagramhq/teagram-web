@@ -34,7 +34,10 @@ import {notifyMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import objectUrlRegistry from '@lib/mainWorker/objectUrlRegistry';
 import SharedObjectUrlCache, {getSharedObjectURLCacheStats, resetSharedObjectURLCaches} from '@lib/mainWorker/sharedObjectUrlCache';
-import {recoverFromManagerStartupFailure} from '@lib/mainWorker/managerStartupRecovery';
+import {
+  createManagerStartupFailureNotifications,
+  recoverFromManagerStartupFailure
+} from '@lib/mainWorker/managerStartupRecovery';
 import {disableChatPageSnapshots, enableChatPageSnapshots} from '@lib/chatPageSnapshot';
 
 
@@ -57,8 +60,13 @@ const backgroundObjectURLCache = new SharedObjectUrlCache<string>({
 const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
 
 let isLocked = true;
-let managerStartupFailed = false;
-const connectedTabPorts = new Set<MessageEventSource>();
+const managerStartupFailureNotifications = createManagerStartupFailureNotifications<MessageEventSource>((source) => {
+  port.invokeVoid('managerStartupFailure', undefined, source);
+});
+
+function getManagersByAccount() {
+  return managerStartupFailureNotifications.resolveManagers(appManagersManager.getManagersByAccount());
+}
 
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
@@ -124,7 +132,7 @@ port.addMultipleEventsListeners({
 
     // * Never force creation from a diagnostic - report zeroes instead if they are not up yet
     const managersByAccount = appManagersManager.areManagersCreated ?
-      await appManagersManager.getManagersByAccount() :
+      await getManagersByAccount() :
       {} as Awaited<ReturnType<typeof appManagersManager.getManagersByAccount>>;
     for(const accountNumber in managersByAccount) {
       const managers = managersByAccount[+accountNumber as ActiveAccountNumber];
@@ -218,7 +226,7 @@ port.addMultipleEventsListeners({
   },
 
   getAccountUserId: ({accountNumber}) => {
-    return callbackify(appManagersManager.getManagersByAccount(), (managers) => {
+    return callbackify(getManagersByAccount(), (managers) => {
       const workerUserId = managers[accountNumber].rootScope.myId.toUserId();
       return workerUserId || appManagersManager.stateManagersByAccount[accountNumber].userId || undefined;
     });
@@ -226,7 +234,7 @@ port.addMultipleEventsListeners({
 
   // * the snapshots travel the same port ahead of the reply, so they are in place when it resolves
   mirrorAll: ({accountNumber}, source) => {
-    return callbackify(appManagersManager.getManagersByAccount(), (managers) => {
+    return callbackify(getManagersByAccount(), (managers) => {
       mirrorAccountTo(managers[accountNumber], source);
     });
   },
@@ -566,13 +574,12 @@ port.addMultipleEventsListeners({
 log('MTProto start');
 
 appManagersManager.start();
-Promise.resolve(appManagersManager.getManagersByAccount()).catch((error) => {
+Promise.resolve(getManagersByAccount()).catch((error) => {
   recoverFromManagerStartupFailure(error, log, () => {
     mainBroadcastChannel.emitVoid('reload');
     selfTerminate();
   }, () => {
-    managerStartupFailed = true;
-    connectedTabPorts.forEach((source) => port.invokeVoid('managerStartupFailure', undefined, source));
+    managerStartupFailureNotifications.managerStartupFailed();
   });
 });
 appTabsManager.start();
@@ -605,18 +612,15 @@ appTabsManager.onTabStateChange = () => {
 };
 
 const onTabConnect = (source: MessageEventSource) => {
-  connectedTabPorts.add(source);
+  managerStartupFailureNotifications.tabConnected(source);
   notifyMtprotoWorkerReady(source);
-  if(managerStartupFailed) {
-    port.invokeVoid('managerStartupFailure', undefined, source);
-  }
   objectUrlRegistry.registerSource(source);
   appTabsManager.addTab(source);
   if(isFirst) {
     isFirst = false;
     resetNotificationsCount();
   } else {
-    callbackify(appManagersManager.getManagersByAccount(), (managers) => {
+    callbackify(getManagersByAccount(), (managers) => {
       for(const key in managers) {
         mirrorAccountTo(managers[key as any as ActiveAccountNumber], source);
       }
@@ -635,7 +639,7 @@ function mirrorAccountTo(
 }
 
 const onTabDisconnect = (source: MessageEventSource) => {
-  connectedTabPorts.delete(source);
+  managerStartupFailureNotifications.tabDisconnected(source);
   objectUrlRegistry.releaseSource(source);
   appTabsManager.deleteTab(source);
   appManagersManager.removeServiceWorkerTab(source);
