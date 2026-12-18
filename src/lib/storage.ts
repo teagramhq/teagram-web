@@ -215,17 +215,13 @@ export default class AppStorage<
         } */
 
         const storage = await this.getStorage();
-        if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
-          await storage.save(keys, values);
-        } else {
-          await storage.save(keys, values);
-        }
+        await storage.save(keys, values);
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
         const usingEncryptedStorage = this.usingEncryptedStorage || e instanceof AppStorageMigrationError;
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
-          usingEncryptedStorage || e instanceof AppStorageMigrationError) {
+          usingEncryptedStorage) {
           const message = usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';
           this.log.error(message, e, keys);
           deferred.reject(e);
