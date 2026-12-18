@@ -126,6 +126,10 @@ import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
 
+function showStartupFailure() {
+  toast('Startup failed. Reload.', undefined, 10000);
+}
+
 export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events: BroadcastEvents['logging_out'][]) {
   let destination: ActiveAccountNumber | undefined = initialAccount;
   let shouldClear = false;
@@ -585,9 +589,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.log.warn('mtproto worker received service message port');
       },
 
-      managerStartupFailure: () => {
-        toast('Account managers failed to start. Reload the page to try again.', undefined, 10000);
-      },
+      managerStartupFailure: showStartupFailure,
 
       tabsUpdated: (payload) => {
         this.allTabStates = payload;
@@ -1452,7 +1454,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     this.mtprotoWorkerFailure = this.failClosed(error);
     this.closeMTProtoWorker();
-    toast('Private MTProto worker failed to start. Reload the page to try again.', undefined, 10000);
+    showStartupFailure();
   }
 
   private attachWorkerToPort(
