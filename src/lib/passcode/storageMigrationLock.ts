@@ -1,11 +1,8 @@
 import {getCommonDatabaseState} from '@config/databases/state';
-import {getServerStoragePrefix} from '@config/serverContext';
 import IDBStorage from '@lib/files/idb';
 
 export function withPasscodeStorageMigrationLock<Result>(callback: () => Promise<Result>) {
-  if(typeof navigator === 'undefined' || !navigator.locks) return callback();
-
-  return navigator.locks.request(`${getServerStoragePrefix()}passcode-storage-migration`, callback);
+  return navigator.locks?.request('passcode-storage-migration', callback) ?? callback();
 }
 
 export async function isPasscodeStorageEnabledPersisted() {

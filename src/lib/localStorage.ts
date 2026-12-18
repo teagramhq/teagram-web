@@ -15,6 +15,7 @@ import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
@@ -457,10 +458,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
   public async encryptEncryptable(migrationLockHeld = false): Promise<void> {
     if(this.warnAboutEncrypting('encryptEncryptable')) return;
-    if(!migrationLockHeld) {
-      const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
-      return withPasscodeStorageMigrationLock(() => this.encryptEncryptable(true));
-    }
+    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.encryptEncryptable(true));
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
@@ -580,10 +578,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
   public async decryptEncryptable(migrationLockHeld = false): Promise<void> {
     if(this.warnAboutEncrypting('decryptEncryptable')) return;
-    if(!migrationLockHeld) {
-      const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
-      return withPasscodeStorageMigrationLock(() => this.decryptEncryptable(true));
-    }
+    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.decryptEncryptable(true));
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {

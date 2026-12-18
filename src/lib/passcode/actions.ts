@@ -11,13 +11,9 @@ import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
-
-async function withStorageMigrationLock<Result>(callback: () => Promise<Result>) {
-  const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
-  return withPasscodeStorageMigrationLock(callback);
-}
 
 export type PasscodeActions = ReturnType<typeof usePasscodeActions>;
 
@@ -66,7 +62,7 @@ export function usePasscodeActions() {
 
   async function enablePasscode(passcode: string) {
     return withPasscodeSnapshotLock(() =>
-      withStorageMigrationLock(() => enablePasscodeLocked(passcode))
+      withPasscodeStorageMigrationLock(() => enablePasscodeLocked(passcode))
     );
   }
 
@@ -227,7 +223,7 @@ export function usePasscodeActions() {
 
   async function disablePasscode() {
     return withPasscodeSnapshotLock(() =>
-      withStorageMigrationLock(disablePasscodeLocked)
+      withPasscodeStorageMigrationLock(disablePasscodeLocked)
     );
   }
 
@@ -300,7 +296,7 @@ export function usePasscodeActions() {
    * Warning! don't call on an unverified password
    */
   async function unlockWithPasscode(passcode: string) {
-    return withStorageMigrationLock(() => unlockWithPasscodeLocked(passcode));
+    return withPasscodeStorageMigrationLock(() => unlockWithPasscodeLocked(passcode));
   }
 
   async function unlockWithPasscodeLocked(passcode: string) {
