@@ -1,15 +1,18 @@
 import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
+import type {Database} from '@config/databases';
+import type {StorageSelection} from '@lib/storage';
 
 const PASSCODE_MIGRATION_BATCH_SIZE = 250;
 
 type StorageEntrySnapshot = {present: boolean, value: any};
 
-export type StorageMigrationContext = {
+export type StorageMigrationContext<T extends Database<any> = Database<any>> = {
   isEncryptable: boolean,
   db: {name: string},
   storeName: string,
-  storageState: any,
-  storagePromise: any,
+  getStorageState: () => StorageSelection<T> | undefined,
+  setStorageState: (selection: StorageSelection<T>) => void,
+  restoreStorageState: (selection: StorageSelection<T> | undefined) => void,
   getEncryptedStorage: () => Promise<any>,
   getPlainStorage: () => any,
   log: any
@@ -70,7 +73,7 @@ export async function toggleEncryptedStorage(storage: StorageMigrationContext, s
 
   // A storage open can be waiting for the migration lock held by this passcode transition.
   // The open rechecks the persisted mode under that lock before publishing its selection.
-  const previousStorage = storage.storageState;
+  const previousStorage = storage.getStorageState();
   const plainEntries = await plainStorage.getAllEntries();
   const plainValues = new Map(plainEntries.map(([name, value]: [string, any]) => [name, value]));
   const lastCopiedPlainValues = new Map(plainValues);
@@ -127,7 +130,7 @@ export async function toggleEncryptedStorage(storage: StorageMigrationContext, s
     if(shouldEncrypt) {
       const encryptedBaseline = (await encryptedStorage.readDecryptedSnapshot()).data;
       mergeReceipt = await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
-      storage.storageState = {kind: 'encrypted', storage: encryptedStorage};
+      storage.setStorageState({kind: 'encrypted', storage: encryptedStorage});
       let remainingPlainEntries = await plainStorage.getAllEntries();
       const remainingPlainNames = new Set(remainingPlainEntries.map(([name]: [string, any]) => name));
       const missingSnapshotNames = plainEntries.map(([name]: [string, any]) => name)
@@ -213,10 +216,8 @@ export async function toggleEncryptedStorage(storage: StorageMigrationContext, s
       }
 
       await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
-      storage.storageState = {kind: 'plain', storage: plainStorage};
+      storage.setStorageState({kind: 'plain', storage: plainStorage});
     }
-
-    storage.storagePromise = undefined;
   } catch(error) {
     const rollbackErrors: unknown[] = [];
 
@@ -234,8 +235,7 @@ export async function toggleEncryptedStorage(storage: StorageMigrationContext, s
       }
     }
 
-    storage.storageState = previousStorage;
-    storage.storagePromise = undefined;
+    storage.restoreStorageState(previousStorage);
 
     if(rollbackErrors.length) {
       const preservedNames = Array.from(encryptedEntriesToPreserve);

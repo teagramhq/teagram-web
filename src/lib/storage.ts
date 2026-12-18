@@ -16,7 +16,7 @@ import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
-import type {StorageMigrationRegistry} from '@lib/passcode/storageMigration';
+import type {StorageMigrationContext, StorageMigrationRegistry} from '@lib/passcode/storageMigration';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
@@ -50,7 +50,7 @@ export class AppStorageMigrationError extends Error {
   }
 }
 
-type StorageSelection<T extends Database<any>> =
+export type StorageSelection<T extends Database<any>> =
   | {kind: 'plain', storage: IDBStorage<T>}
   | {kind: 'encrypted', storage: EncryptedStorageLayer<T>};
 
@@ -59,7 +59,7 @@ export default class AppStorage<
   Storage extends Record<string, any>,
   T extends Database<any>
 > {
-  private static STORAGES: AppStorage<any, Database<any>>[] = [];
+  private static STORAGES: AppStorage<any, any>[] = [];
 
   private storageState: StorageSelection<T>;
   private storagePromise: Promise<StorageLayer>;
@@ -132,6 +132,30 @@ export default class AppStorage<
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
 
+  public getStorageMigrationContext(): StorageMigrationContext<T> {
+    return {
+      isEncryptable: this.isEncryptable,
+      db: this.db,
+      storeName: this.storeName,
+      getStorageState: () => this.storageState,
+      setStorageState: (selection) => this.setStorageState(selection),
+      restoreStorageState: (selection) => this.restoreStorageState(selection),
+      getEncryptedStorage: () => this.getEncryptedStorage(),
+      getPlainStorage: () => this.getPlainStorage(),
+      log: this.log
+    };
+  }
+
+  public setStorageState(selection: StorageSelection<T>) {
+    this.storageState = selection;
+    this.storagePromise = undefined;
+  }
+
+  public restoreStorageState(selection: StorageSelection<T> | undefined) {
+    this.storageState = selection;
+    this.storagePromise = undefined;
+  }
+
   private getStorage(): Promise<StorageLayer> {
     if(this.storageState) return Promise.resolve(this.storageState.storage);
 
@@ -162,7 +186,10 @@ export default class AppStorage<
         return true;
       };
       const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
-      if(!shouldUseEncryptedStorage) return {kind: 'plain', storage: this.getPlainStorage()};
+      if(!shouldUseEncryptedStorage) {
+        this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
+        return {kind: 'plain', storage: this.getPlainStorage()};
+      }
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
     }
@@ -605,7 +632,11 @@ export default class AppStorage<
 
   public static async toggleEncryptedForAll(shouldEncrypt: boolean, migrationLockHeld = false) {
     const {toggleEncryptedForAll} = await import('@lib/passcode/storageMigration');
-    await toggleEncryptedForAll(this as unknown as StorageMigrationRegistry, shouldEncrypt, migrationLockHeld);
+    const registry: StorageMigrationRegistry = {
+      STORAGES: this.STORAGES.map((storage) => storage.getStorageMigrationContext()),
+      freezeSavingAsync: (callback) => this.freezeSavingAsync(callback)
+    };
+    await toggleEncryptedForAll(registry, shouldEncrypt, migrationLockHeld);
   }
 
   public static async loadEncryptedForAll(migrationLockHeld = false) {

@@ -95,6 +95,7 @@ test('encrypts leftovers of an already enabled passcode when the store is opened
   const storage = new AppStorage(db, 'webapp');
   await storage.set({'bot:device:fresh': 'new-value'});
   await flush();
+  expect(await plainEntries(2)).toEqual([]);
 
   // * left unencrypted by a version that had the migration bug
   await new IDBStorage(db, 'webapp').save('bot:device:leftover', 'leaked');
@@ -218,7 +219,7 @@ test('keeps an encrypted save made after a plaintext undefined row is removed', 
   });
 
   try {
-    await toggleEncryptedStorage(storage as any, true);
+    await toggleEncryptedStorage(storage.getStorageMigrationContext(), true);
   } finally {
     deleteIfValuesMatch.mockRestore();
   }

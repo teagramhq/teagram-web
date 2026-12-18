@@ -111,6 +111,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private pendingChanges = new Map<string, PendingChange>();
   private failedEntries = new Map<string, FailedEntry>();
   private mergeReceipts = new WeakMap<EncryptedStorageMergeReceipt, EncryptedStorageMergeReceiptData>();
+  // Keep each cached payload tied to its ciphertext without exposing bytes through getCachedRecord.
+  private cachedRecords = new WeakMap<CachedRecord, DecryptedRecord>();
   private log: Logger;
 
   private loadingDataPromise: Promise<void>;
@@ -292,10 +294,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(this.record.kind !== 'present' || !sameRecordSnapshot(snapshot, this.record) ||
       (key && this.record.key !== key)) return;
 
-    return {
+    const cachedRecord = {
       data: {...this.record.data},
       key: this.record.key
     };
+    this.cachedRecords.set(cachedRecord, {
+      ...cachedRecord,
+      ciphertext: this.record.ciphertext.slice()
+    });
+    return cachedRecord;
   }
 
   public loadEncrypted(): Promise<void> {
@@ -421,8 +428,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
           return;
         }
-        const ciphertextForCache = snapshot.ciphertext.slice();
-
         const storedRecord = this.getCachedRecord(snapshot, activeKey) ??
           await this.decryptRecord(snapshot.ciphertext, false, activeKey);
 
@@ -437,7 +442,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           return;
         }
         if(!entriesToRemove.length) {
-          this.refreshRecordState({...storedRecord, ciphertext: ciphertextForCache}, snapshot.revision, snapshot.clearEpoch);
+          this.refreshRecordState(storedRecord, snapshot.revision, snapshot.clearEpoch);
           return;
         }
 
@@ -643,7 +648,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const hasPendingWrite = hadFreshWrites || Object.keys(leftovers ?? {}).length > 0 || rekey;
         if(hasPendingWrite && hadLoadedDataAtWrite && snapshot.clearEpoch > writeBaseClearEpoch) {
           this.refreshRecordState(
-            storedRecord && ciphertextForCache ? {...storedRecord, ciphertext: ciphertextForCache} : null,
+            storedRecord,
             snapshot.revision,
             snapshot.clearEpoch
           );
@@ -719,7 +724,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           .map((name) => ({name, value: JSON.stringify(leftovers[name])})) : [];
         if(retryFailed && !this.pendingChanges.size && !mergeEntries.length && !retriedEntries.length) {
           this.refreshRecordState(
-            storedRecord && ciphertextForCache ? {...storedRecord, ciphertext: ciphertextForCache} : null,
+            storedRecord,
             snapshot.revision,
             snapshot.clearEpoch
           );
@@ -838,9 +843,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   ) {
     const revision = currentRevision + 1;
     const clearEpoch = encryptedData ? currentClearEpoch : currentClearEpoch + 1;
+    let nextRecord: RecordState;
     if(encryptedData) {
       if(!encryptionKey) throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}`);
       if(data === undefined) throw new Error(`Missing decrypted data for encrypted store ${this.encryptedStoreName}`);
+      nextRecord = this.presentRecord({data, key: encryptionKey, ciphertext: encryptedData}, revision, clearEpoch);
       if(expectedSnapshot) {
         const committed = await this.storage.compareAndWrite(
           expectedSnapshot.storedEntries,
@@ -861,6 +868,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         );
       }
     } else {
+      nextRecord = {kind: 'cleared', revision, clearEpoch};
       if(expectedSnapshot) {
         const committed = await this.storage.compareAndWrite(
           expectedSnapshot.storedEntries,
@@ -880,9 +888,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
     }
 
-    this.record = encryptedData && encryptionKey ?
-      {kind: 'present', data, revision, clearEpoch, key: encryptionKey, ciphertext: encryptedData} :
-      {kind: 'cleared', revision, clearEpoch};
+    this.record = nextRecord;
     if(encryptedData) this.hasLoadedData = true;
   }
 
@@ -942,7 +948,25 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return {revision, clearEpoch};
   }
 
-  private refreshRecordState(record: DecryptedRecord | null, revision: number, clearEpoch: number) {
+  private presentRecord(
+    record: DecryptedRecord | CachedRecord,
+    revision: number,
+    clearEpoch: number
+  ): Extract<RecordState, {kind: 'present'}> {
+    const decryptedRecord = 'ciphertext' in record ? record : this.cachedRecords.get(record);
+    if(!decryptedRecord) throw new Error(`Missing cached ciphertext for encrypted store ${this.encryptedStoreName}`);
+
+    return {
+      kind: 'present',
+      data: decryptedRecord.data,
+      revision,
+      clearEpoch,
+      key: decryptedRecord.key,
+      ciphertext: decryptedRecord.ciphertext
+    };
+  }
+
+  private refreshRecordState(record: DecryptedRecord | CachedRecord | null, revision: number, clearEpoch: number) {
     this.discardFailedEntriesFromOlderClearEpoch(clearEpoch);
     const observedRemoteClear = (this.hasLoadedData && clearEpoch > this.getRecordClearEpoch()) ||
       (!record && this.hasObservedRemoteClear(revision));
@@ -950,14 +974,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     if(record) {
       this.hasLoadedData = true;
-      this.record = {
-        kind: 'present',
-        data: record.data,
-        revision,
-        clearEpoch,
-        key: record.key,
-        ciphertext: record.ciphertext
-      };
+      this.record = this.presentRecord(record, revision, clearEpoch);
     } else if(observedRemoteClear) {
       this.record = {kind: 'cleared', revision, clearEpoch};
       this.pendingChanges.clear();
