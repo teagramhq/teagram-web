@@ -363,6 +363,7 @@ function onNotificationClick(event: NotificationEvent) {
       // * and an earlier click still pending is superseded by this one - not a newer one
       if(pendingNotificationClickId < clickId) {
         pendingNotification = undefined;
+        pendingNotificationOpenedClientId = undefined;
       }
       return;
     }
@@ -377,7 +378,11 @@ function onNotificationClick(event: NotificationEvent) {
         url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
       }
 
-      return ctx.clients.openWindow(url);
+      const openedClient = await ctx.clients.openWindow(url);
+      if(openedClient && pendingNotification === data && pendingNotificationClickId === clickId) {
+        pendingNotificationOpenedClientId = openedClient.id;
+      }
+      return openedClient;
     }
   }).catch((error) => {
     log.error('Clients.matchAll error', error);
@@ -387,7 +392,7 @@ function onNotificationClick(event: NotificationEvent) {
 }
 
 const notifications: Set<Notification> = new Set();
-let pendingNotification: PushNotificationObject, pendingNotificationClickId = 0, lastClickId = 0;
+let pendingNotification: PushNotificationObject, pendingNotificationClickId = 0, pendingNotificationOpenedClientId: string, lastClickId = 0;
 // * a click left for a tab to ping for: an older one does not take the place of a newer
 function setPendingNotification(data: PushNotificationObject, clickId: number) {
   if(pendingNotification && pendingNotificationClickId > clickId) {
@@ -396,6 +401,7 @@ function setPendingNotification(data: PushNotificationObject, clickId: number) {
 
   pendingNotification = data;
   pendingNotificationClickId = clickId;
+  pendingNotificationOpenedClientId = undefined;
 }
 function pushToNotifications(notification: Notification) {
   if(!notifications.has(notification)) {
@@ -549,7 +555,7 @@ async function deliverPendingNotification(
   }
 
   let recipientAccountNumber = pending.accountNumber;
-  if(recipientAccountNumber === undefined) {
+  if((!pending.p && pending.user_id !== undefined) || recipientAccountNumber === undefined) {
     const recipient = Object.entries(accounts || {}).find(([, userId]) => String(userId) === String(pending.user_id));
     if(!recipient) {
       return;
@@ -559,12 +565,26 @@ async function deliverPendingNotification(
   }
 
   const accountNumber = await getClientAccount(pingClient);
-  if(pendingNotification !== pending || accountNumber !== recipientAccountNumber) {
+  if(pendingNotification !== pending) {
+    return;
+  }
+
+  if(accountNumber !== recipientAccountNumber) {
+    if(pendingNotificationOpenedClientId === pingClient.id && 'navigate' in pingClient) {
+      const url = new URL(pingClient.url);
+      if(recipientAccountNumber > 1) {
+        url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, recipientAccountNumber + '');
+      } else {
+        url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+      }
+      await (pingClient as WindowClient).navigate(url.href);
+    }
     return;
   }
 
   serviceMessagePort.invokeVoid('pushClick', pending, source);
   pendingNotification = undefined;
+  pendingNotificationOpenedClientId = undefined;
 }
 
 export async function onPing(payload: ServicePushPingTaskPayload, source?: MessageEventSource) {

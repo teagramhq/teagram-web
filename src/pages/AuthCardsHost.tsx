@@ -17,6 +17,7 @@ import {changeAccount} from '@lib/accounts/changeAccount';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
 import I18n from '@lib/langPack';
+import appNavigationController from '@components/appNavigationController';
 
 import {Transition} from '@vendor/solid-transition-group';
 
@@ -221,7 +222,9 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
             <ErrorBoundary fallback={(error) => {
               console.error('auth card failed to load', error);
               props.onCardLoadError?.(error);
-              return <></>;
+              return props.onCardLoadError ? <></> : (
+                <Button primary text="BotWebViewReloadPage" onClick={() => appNavigationController.reload()} />
+              );
             }}>
               <CardsTransition overApp={props.overApp} />
             </ErrorBoundary>

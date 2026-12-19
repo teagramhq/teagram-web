@@ -366,11 +366,31 @@ export class UiNotificationsManager {
 
       // oxlint-disable-next-line tweb/managers-before-await -- the push is for the account shown now, as checked above
       const managers = bindManagersToSession(rootScope.managers);
+      const isDisplayedRecipient = async() => {
+        const accountNumber = getCurrentAccount();
+        if(notificationData.accountNumber !== undefined && notificationData.accountNumber !== accountNumber) {
+          return false;
+        }
+
+        if(notificationData.user_id !== undefined && !(await AccountController.holds(accountNumber, notificationData.user_id))) {
+          return false;
+        }
+
+        return accountNumber === getCurrentAccount();
+      };
       this.topMessagesDeferred.then(async() => {
+        if(!await isDisplayedRecipient()) {
+          return;
+        }
+
         if(isStoryReaction) {
           // * the server sends the story id as msg_id, our own notification as story_id
           const storyId = +(custom?.story_id || custom?.msg_id) || undefined;
           const self = await managers.appUsersManager.getSelf();
+          if(!await isDisplayedRecipient()) {
+            return;
+          }
+
           hotReloadGuard.closeAddAccount?.();
           hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
           return;
@@ -392,12 +412,19 @@ export class UiNotificationsManager {
 
         // * what was clicked is shown: the sign-in of an account added over the app gives way to it
         if(custom.story_id) {
+          if(!await isDisplayedRecipient()) {
+            return;
+          }
+
           hotReloadGuard.closeAddAccount?.();
           hotReloadGuard.appImManager.openStoriesForPeer(peerId);
           return;
         }
 
         const lastMsgId = await managers.appMessagesIdsManager.generateMessageId(+custom.msg_id, channelId);
+        if(!await isDisplayedRecipient()) {
+          return;
+        }
 
         hotReloadGuard.closeAddAccount?.();
         hotReloadGuard.appImManager.setInnerPeer({

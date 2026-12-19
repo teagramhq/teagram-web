@@ -315,6 +315,95 @@ describe('a notification click', () => {
     );
   });
 
+  test('routes a newly opened tab to slot 3 when its saved account map predates that slot', async() => {
+    const openedTab: any = {
+      id: 'opened-for-slot-3',
+      url: 'https://web.teagram.io/',
+      accountNumber: 1,
+      focus: vi.fn(),
+      navigate: vi.fn(async(target: URL | string) => {
+        const url = new URL(target);
+        openedTab.url = url.href;
+        openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+        return openedTab;
+      })
+    };
+    handshake(openedTab);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client.accountNumber);
+    const openWindow = vi.fn(async(url: URL) => {
+      openedTab.url = url.href;
+      openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+      return openedTab;
+    });
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    mocks.invokeVoid.mockClear();
+    await ping(undefined, {baseUrl: 'https://web.teagram.io/'}, {1: 100, 2: 200});
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 300, custom: {msg_id: 'slot-three'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(new URL(openWindow.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+    await ping(openedTab, {}, {1: 100, 3: 300});
+    expect(openedTab.navigate).toHaveBeenCalledOnce();
+    expect(new URL(openedTab.navigate.mock.calls[0][0]).searchParams.get('account')).toBe('3');
+    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), openedTab);
+
+    await ping(openedTab, {}, {1: 100, 3: 300});
+    expect(mocks.invokeVoid).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), openedTab
+    );
+  });
+
+  test('re-resolves a pending plaintext click after its saved slot is reused', async() => {
+    const openedTab: any = {
+      id: 'opened-for-reused-slot',
+      url: 'https://web.teagram.io/',
+      accountNumber: 1,
+      focus: vi.fn(),
+      navigate: vi.fn(async(target: URL | string) => {
+        const url = new URL(target);
+        openedTab.url = url.href;
+        openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+        return openedTab;
+      })
+    };
+    handshake(openedTab);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client.accountNumber);
+    const openWindow = vi.fn(async(url: URL) => {
+      openedTab.url = url.href;
+      openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+      return openedTab;
+    });
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    mocks.invokeVoid.mockClear();
+    await ping(undefined, {baseUrl: 'https://web.teagram.io/'}, {1: 100, 2: 200});
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: 'moved-user'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+    expect(openedTab.accountNumber).toBe(2);
+
+    await ping(openedTab, {}, {1: 200, 2: 300});
+    expect(openedTab.navigate).toHaveBeenCalledOnce();
+    expect(new URL(openedTab.navigate.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+    expect(openedTab.accountNumber).toBe(1);
+    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), openedTab);
+
+    await ping(openedTab, {}, {1: 200, 2: 300});
+    expect(mocks.invokeVoid).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 1}), openedTab
+    );
+  });
+
   test('uses the key owner slot when a locked notification cannot be decrypted', async() => {
     mocks.invoke.mockRejectedValue(new Error('notification is locked'));
     const showNotification = vi.fn().mockResolvedValue(undefined);

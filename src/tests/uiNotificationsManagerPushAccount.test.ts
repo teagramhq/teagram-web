@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   getAesKeyIv: vi.fn(async() => ({aesKey: new Uint8Array(), aesIv: new Uint8Array()})),
   getMsgKey: vi.fn(async() => new Uint8Array(16)),
   invokeCrypto: vi.fn(),
+  accountHolds: vi.fn(),
+  rootScopeAddEventListener: vi.fn(),
+  setInnerPeer: vi.fn(),
   notification: {custom: {msg_id: '1'}},
   fillPushObject: vi.fn((_method: string, data: any) => data),
   clickHandler: undefined as ((data: any) => Promise<void>) | undefined
@@ -18,7 +21,7 @@ vi.mock('@config/debug', async(importOriginal) => ({
   MOUNT_CLASS_TO: {}
 }));
 vi.mock('@appManagers/appManagersManager', () => ({default: {getManagersByAccount: vi.fn()}}));
-vi.mock('@lib/accounts/accountController', () => ({default: {get: vi.fn()}}));
+vi.mock('@lib/accounts/accountController', () => ({default: {get: vi.fn(), holds: mocks.accountHolds}}));
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({default: {invokeCrypto: mocks.invokeCrypto}}));
 vi.mock('@lib/mtproto/messageKeyUtils', () => ({
   MessageKeyUtils: {getAesKeyIv: mocks.getAesKeyIv, getMsgKey: mocks.getMsgKey}
@@ -42,12 +45,16 @@ vi.mock('@lib/mtproto/tl_utils', () => ({
     }
   }
 }));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: vi.fn()}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: vi.fn(), resolveDeferred: vi.fn()}}));
 vi.mock('@helpers/bytes/bytesCmp', () => ({default: () => true}));
 vi.mock('@helpers/bytes/bytesCmpConstTime', () => ({default: () => true}));
 vi.mock('@helpers/audioAssetPlayer', () => ({default: class {}}));
 vi.mock('@helpers/cancellablePromise', () => ({
-  default: () => Object.assign(new Promise<void>(() => {}), {resolve: vi.fn()}),
+  default: () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => resolve = done);
+    return Object.assign(promise, {resolve, resolveDeferred: resolve});
+  },
   CancellablePromise: class {}
 }));
 vi.mock('@helpers/middleware', () => ({getMiddleware: () => ({clean: vi.fn()})}));
@@ -60,7 +67,11 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {
   pushSingleManager: {decryptPush: mocks.decryptPush},
   serviceMessagePort: {invoke: mocks.fillPushObject}
 }}));
-vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn()}}));
+vi.mock('@lib/rootScope', () => ({default: {addEventListener: mocks.rootScopeAddEventListener}}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
+  closeAddAccount: vi.fn(),
+  appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: vi.fn()}
+}}));
 vi.mock('@lib/webPushApiManager', () => ({default: {addEventListener: mocks.addPushListener}}));
 vi.mock('@stores/appSettings', () => ({useAppSettings: () => [{notifications: {push: false}}]}));
 vi.mock('solid-js', async(importOriginal) => ({
@@ -106,6 +117,38 @@ test('does not open a pending push after switching away while it decrypts', asyn
   await handlingClick;
 
   expect(mocks.bindManagers).not.toHaveBeenCalled();
+});
+
+test('does not open a plaintext push for another user who reused the displayed slot', async() => {
+  mocks.currentAccount = 2;
+  mocks.rootScopeAddEventListener.mockClear();
+  mocks.addPushListener.mockClear();
+  mocks.accountHolds.mockReset().mockResolvedValue(false);
+  mocks.bindManagers.mockReset().mockReturnValue({
+    appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
+    appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
+  });
+  mocks.setInnerPeer.mockClear();
+  mocks.clickHandler = undefined;
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+
+  new UiNotificationsManager().construct();
+  const handlingClick = mocks.clickHandler!({
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: '1', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await handlingClick;
+
+  await vi.waitFor(() => {
+    expect(mocks.accountHolds.mock.calls.length + mocks.setInnerPeer.mock.calls.length).toBeGreaterThan(0);
+  });
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
 });
 
 afterEach(() => vi.restoreAllMocks());

@@ -57,6 +57,8 @@ export default async function addAccount(accountNumber: ActiveAccountNumber, onC
   let open = true, signingIn = false, authFlow: AuthFlowHost & {dispose: () => void};
   // * once the screens are gone nothing more of theirs is sent, and what was on its way is dropped
   const managers = createProxiedManagersForAccount(accountNumber, () => open, true);
+  // * the initial read keeps real failures when Back closes the overlay; subsequent requests are dropped
+  const initialStateManagers = createProxiedManagersForAccount(accountNumber);
 
   // * a popup to the app: its shortcuts (search, Saved Messages) stay off as under one
   const navigationItem: NavigationItem = {
@@ -166,9 +168,16 @@ export default async function addAccount(accountNumber: ActiveAccountNumber, onC
     signingIn || close(true, false);
   });
 
+  let initialStateReadFailed = false;
+  let initialStateReadError: unknown;
   try {
+    const statePromise = initialStateManagers.appStateManager.getState().catch((error) => {
+      initialStateReadFailed = true;
+      initialStateReadError = error;
+      throw error;
+    });
     const [state, {mountAuthFlow}] = await Promise.all([
-      managers.appStateManager.getState(),
+      statePromise,
       import('@/pages/mountAuthFlow'),
       hideApp()
     ]);
@@ -205,7 +214,8 @@ export default async function addAccount(accountNumber: ActiveAccountNumber, onC
       openAccount
     });
   } catch(err) {
-    if(!open && (err as {type?: string} | null)?.type === 'MIDDLEWARE') {
+    const isInitialStateReadError = initialStateReadFailed && err === initialStateReadError;
+    if(!open && !isInitialStateReadError && (err as {type?: string} | null)?.type === 'MIDDLEWARE') {
       return;
     }
     console.error('add account: the sign-in screens did not open', err);

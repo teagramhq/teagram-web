@@ -1,15 +1,21 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  createProxiedManagersForAccount: vi.fn(),
+  managerInvoke: vi.fn(),
   mountAuthFlow: vi.fn(() => ({back: vi.fn(), leave: vi.fn(async(): Promise<void> => {}), dispose: vi.fn()})),
   switchAccount: vi.fn(),
   showRetryPrompt: vi.fn()
 }));
 
-vi.mock('@lib/getProxiedManagers', () => ({createProxiedManagersForAccount: mocks.createProxiedManagersForAccount}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: {}}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {invoke: mocks.managerInvoke}}));
+vi.mock('@lib/accounts/bindManagersToAccount', () => ({registerAccountBinder: vi.fn()}));
 vi.mock('@/pages/mountAuthFlow', () => ({mountAuthFlow: mocks.mountAuthFlow}));
-vi.mock('@lib/accounts/getCurrentAccount', () => ({getAccountSwitchingTo: (): undefined => undefined}));
+vi.mock('@lib/accounts/getCurrentAccount', () => ({
+  getAccountSwitchingTo: (): undefined => undefined,
+  getCurrentAccount: () => 1,
+  getAccountSession: vi.fn()
+}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {switchAccount: mocks.switchAccount}}));
 vi.mock('@components/appNavigationController', () => ({default: {pushItem: vi.fn(), removeItem: vi.fn()}}));
 vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
@@ -28,23 +34,19 @@ vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn(), removeEve
 
 import addAccount, {closeAddAccount} from '@lib/accounts/addAccount';
 
-function managersWithState(getState: () => Promise<unknown>) {
-  return {appStateManager: {getState, pushToState: vi.fn(async() => {})}};
-}
-
 describe('adding an account when its sign-in screens fail to open', () => {
   beforeEach(() => {
     document.body.innerHTML = '<div id="page-chats"></div><div id="skip-to-content"></div>';
-    mocks.createProxiedManagersForAccount.mockReset();
+    mocks.managerInvoke.mockReset().mockImplementation((_task: string, request: any) => Promise.resolve(
+      request.method === 'getState' ? {authState: {_: 'authStateSignIn'}} : undefined
+    ));
     mocks.mountAuthFlow.mockClear();
     mocks.switchAccount.mockReset();
     mocks.showRetryPrompt.mockClear();
   });
 
   it('hands the failure to the caller, which says the account was not added and offers to try again', async() => {
-    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => {
-      throw new Error('state unavailable');
-    }));
+    mocks.managerInvoke.mockRejectedValueOnce(new Error('state unavailable'));
 
     await expect(addAccount(2)).rejects.toThrow('state unavailable');
 
@@ -52,31 +54,28 @@ describe('adding an account when its sign-in screens fail to open', () => {
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
   });
 
-  it('treats a sign-in load failure after the overlay was closed as cancellation', async() => {
-    let rejectState!: (error: Error) => void;
-    const error = Object.assign(new Error('request dropped after overlay closed'), {type: 'MIDDLEWARE'});
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(() => new Promise((_resolve, reject) => {
-      rejectState = reject;
-    })));
+  it('does not mount when the initial state read succeeds after the overlay closes', async() => {
+    let resolveState!: (state: unknown) => void;
+    mocks.managerInvoke.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveState = resolve;
+    }));
 
-    const adding = addAccount(2, mocks.showRetryPrompt);
+    const adding = addAccount(2);
+    await vi.waitFor(() => expect(resolveState).toEqual(expect.any(Function)));
     closeAddAccount();
-    rejectState(error);
+    resolveState({authState: {_: 'authStateSignIn'}});
 
     await expect(adding).resolves.toBeUndefined();
     expect(mocks.mountAuthFlow).not.toHaveBeenCalled();
     expect(mocks.showRetryPrompt).not.toHaveBeenCalled();
-    expect(consoleError).not.toHaveBeenCalled();
-    consoleError.mockRestore();
   });
 
-  it('rethrows a real sign-in load failure after closing and lets the caller show its retry prompt', async() => {
+  it('preserves a real proxy state-read failure after closing and lets the caller show its retry prompt', async() => {
     let rejectState!: (error: Error) => void;
     const error = new Error('state unavailable');
-    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(() => new Promise((_resolve, reject) => {
+    mocks.managerInvoke.mockImplementationOnce(() => new Promise((_resolve, reject) => {
       rejectState = reject;
-    })));
+    }));
 
     const adding = addAccount(2).catch((loadError) => {
       mocks.showRetryPrompt();
@@ -91,7 +90,9 @@ describe('adding an account when its sign-in screens fail to open', () => {
   });
 
   it('closes the overlay and opens the retry prompt when a lazy card import fails after mount', async() => {
-    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => ({authState: {_: 'authStateSignIn'}})));
+    mocks.managerInvoke.mockImplementation((_task: string, request: any) => Promise.resolve(
+      request.method === 'getState' ? {authState: {_: 'authStateSignIn'}} : undefined
+    ));
     let options: any;
     mocks.mountAuthFlow.mockImplementation(((_state: unknown, flowOptions: any) => {
       options = flowOptions;
@@ -114,7 +115,9 @@ describe('adding an account when its sign-in screens fail to open', () => {
       expect(leave).toHaveBeenCalledOnce();
       expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
     });
-    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => ({authState: {_: 'authStateSignIn'}})));
+    mocks.managerInvoke.mockImplementation((_task: string, request: any) => Promise.resolve(
+      request.method === 'getState' ? {authState: {_: 'authStateSignIn'}} : undefined
+    ));
     mocks.mountAuthFlow.mockReturnValue({back: vi.fn(), leave, dispose: vi.fn()} as any);
     mocks.switchAccount.mockImplementation(async(_accountNumber: number, options: any) => {
       options.deferRetryPopup?.(showRetryPopup);

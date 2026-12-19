@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   privateTarget: false,
   renderRealQrCard: false,
   currentAccount: 1,
+  reload: vi.fn(),
   invokeApi: vi.fn(),
   getAppConfig: vi.fn(),
   setBaseDcId: vi.fn(),
@@ -37,6 +38,7 @@ vi.mock('@config/app', () => ({default: {id: 1, hash: 'test'}}));
 vi.mock('@components/scrollable2', () => ({
   default: (props: any) => <div class={props.class}>{props.children}</div>
 }));
+vi.mock('@components/appNavigationController', () => ({default: {reload: mocks.reload}}));
 
 vi.mock('@components/buttonTsx', () => {
   const Button = (props: any) => (
@@ -44,6 +46,7 @@ vi.mock('@components/buttonTsx', () => {
       {props.children ?? ({
         'Login.QR.Cancel': mocks.privateTarget ? 'Sign in with username' : 'Log in by phone number >',
         'Login.QR.Retry': 'Try again',
+        'BotWebViewReloadPage': 'Reload Page',
         'Login.QR.Username': 'Sign in with username'
       } as Record<string, string>)[props.text] ?? props.text}
     </button>
@@ -321,6 +324,7 @@ describe('AuthCardsHost target-specific routing', () => {
     mocks.privateTarget = false;
     mocks.renderRealQrCard = false;
     mocks.currentAccount = 1;
+    mocks.reload.mockClear();
     mocks.invokeApi.mockReset();
     mocks.getAppConfig.mockReset().mockResolvedValue({registration_mode: 'closed'});
     mocks.setUser.mockReset();
@@ -602,6 +606,11 @@ describe('AuthCardsHost target-specific routing', () => {
         'auth card failed to load',
         expect.objectContaining({cause: mocks.privateCardImportError})
       ));
+      const reloadButton = Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Reload Page');
+      expect(reloadButton).toBeDefined();
+      reloadButton!.click();
+      expect(mocks.reload).toHaveBeenCalledOnce();
     } finally {
       dispose?.();
       dispose = undefined;

@@ -519,6 +519,10 @@ test('the account-transition recovery stays within the approved chat-list bundle
   assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x coldChatList:') && finding.includes('merged re-baseline')));
 });
 
+test('the chat-list ceiling is pinned to the final measured build', () => {
+  assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, 4_870_159);
+});
+
 test('chat-list bundle growth beyond the final CI build measurement blocks', () => {
   const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
