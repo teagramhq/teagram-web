@@ -71,6 +71,25 @@ describe('adding an account when its sign-in screens fail to open', () => {
     consoleError.mockRestore();
   });
 
+  it('rethrows a real sign-in load failure after closing and lets the caller show its retry prompt', async() => {
+    let rejectState!: (error: Error) => void;
+    const error = new Error('state unavailable');
+    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(() => new Promise((_resolve, reject) => {
+      rejectState = reject;
+    })));
+
+    const adding = addAccount(2).catch((loadError) => {
+      mocks.showRetryPrompt();
+      throw loadError;
+    });
+    closeAddAccount();
+    await vi.waitFor(() => expect(rejectState).toEqual(expect.any(Function)));
+    rejectState(error);
+
+    await expect(adding).rejects.toBe(error);
+    expect(mocks.showRetryPrompt).toHaveBeenCalledOnce();
+  });
+
   it('closes the overlay and opens the retry prompt when a lazy card import fails after mount', async() => {
     mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => ({authState: {_: 'authStateSignIn'}})));
     let options: any;

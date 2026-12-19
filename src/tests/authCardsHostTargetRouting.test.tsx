@@ -582,4 +582,32 @@ describe('AuthCardsHost target-specific routing', () => {
       vi.resetModules();
     }
   });
+
+  it('logs a rejected card import when the host has no load-error handler', async() => {
+    mocks.privateCardImportError = new Error('private sign-in card chunk failed');
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpies.push(consoleError);
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-no-handler');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
+        'auth card failed to load',
+        expect.objectContaining({cause: mocks.privateCardImportError})
+      ));
+    } finally {
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      mocks.privateCardImportError = undefined;
+      vi.resetModules();
+    }
+  });
 });

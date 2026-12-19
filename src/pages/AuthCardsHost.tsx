@@ -219,6 +219,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
           <div class={classNames(styles.placeholder, styles.placeholderTop)} />
           <div class={styles.cardsContainer}>
             <ErrorBoundary fallback={(error) => {
+              console.error('auth card failed to load', error);
               props.onCardLoadError?.(error);
               return <></>;
             }}>

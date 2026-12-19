@@ -205,11 +205,11 @@ export default async function addAccount(accountNumber: ActiveAccountNumber, onC
       openAccount
     });
   } catch(err) {
-    if(!open) {
+    if(!open && (err as {type?: string} | null)?.type === 'MIDDLEWARE') {
       return;
     }
     console.error('add account: the sign-in screens did not open', err);
-    // * the caller must hear about a failed mount even if the user closed the screen while it loaded
+    // * the caller offers to try again for a real failure, even if the user closed the screen while it loaded
     close(true);
     // * the app is back underneath: the caller says the account was not added and offers to try again
     throw err;
