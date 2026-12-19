@@ -948,9 +948,13 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     this.serviceMessagePort.attachSendPort(this.lastServiceWorker = serviceWorker);
     this.invokeVoid('serviceWorkerOnline', true);
-    this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT);
-    this.serviceMessagePort.invokeVoid('setLogBufferEnabled', isLogBufferEnabled());
+    this.sendServiceWorkerEnvironment();
     this.sendPasscodeStateToServiceWorker();
+  }
+
+  private sendServiceWorkerEnvironment(source?: MessageEventSource) {
+    this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
+    this.serviceMessagePort.invokeVoid('setLogBufferEnabled', isLogBufferEnabled(), source);
   }
 
   /**
@@ -1233,8 +1237,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
           if(payload?.serverId !== getActiveServerId()) return;
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
-          this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
-          this.serviceMessagePort.invokeVoid('setLogBufferEnabled', isLogBufferEnabled(), source);
+          this.sendServiceWorkerEnvironment(source);
           this.serviceMessagePort.invokeVoid('tabAccount', getCurrentAccount());
           this.sendPasscodeStateToServiceWorker();
         },

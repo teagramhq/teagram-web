@@ -68,10 +68,6 @@ export class PushSingleManager {
     return {key, id: keyId, idBase64: keyIdBase64, accountNumber};
   }
 
-  public getKeysIdsBase64(): Promise<string[]> {
-    return this.getKeys().then((keys) => keys.map((key) => key.idBase64));
-  }
-
   public getKeysIdsWithAccounts(): Promise<PushKeyId[]> {
     return this.getKeys().then((keys) => keys.map(({idBase64, accountNumber}) => [idBase64, accountNumber] as PushKeyId));
   }
