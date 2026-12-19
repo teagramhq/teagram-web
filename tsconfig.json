@@ -125,7 +125,6 @@
     "src/vendor/**/*.js",
     "*.js",
     "*.cjs",
-    "tweb-design",
-    "teagram-web"
+    "tweb-design"
   ]
 }
