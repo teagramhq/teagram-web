@@ -11,7 +11,7 @@ import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
-import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
@@ -67,6 +67,8 @@ export function usePasscodeActions() {
   }
 
   async function enablePasscodeLocked(passcode: string) {
+    if(await isPasscodeStorageEnabledPersisted()) throw new Error('A passcode is already enabled');
+
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
 
@@ -211,14 +213,21 @@ export function usePasscodeActions() {
     await enableCacheStorages();
   }
 
-  async function isMyPasscode(passcode: string) {
-    const passcodeData = await commonStateStorage.get('passcode', false);
+  async function verifyPasscode(passcode: string, passcodeData: {
+    verificationHash?: Uint8Array,
+    verificationSalt?: Uint8Array
+  } | undefined) {
     if(!passcodeData?.verificationHash || !passcodeData?.verificationSalt) return false;
 
     const hashed = await hashPasscode(passcode, passcodeData.verificationSalt);
-    passcode = ''; // forget
-
     return bytesCmpConstTime(hashed, passcodeData.verificationHash);
+  }
+
+  async function isMyPasscode(passcode: string) {
+    const passcodeData = await commonStateStorage.get('passcode', false);
+    const isPasscodeCorrect = await verifyPasscode(passcode, passcodeData);
+    passcode = ''; // forget
+    return isPasscodeCorrect;
   }
 
   async function disablePasscode() {
@@ -308,8 +317,13 @@ export function usePasscodeActions() {
     const passcodeData = await commonStateStorage.get('passcode', false);
     if(!passcodeData?.encryptionSalt) throw new Error('No encryption salt found in storage');
 
+    if(!await verifyPasscode(passcode, passcodeData)) {
+      passcode = ''; // forget
+      throw new Error('Incorrect passcode');
+    }
+
     const encryptionKey = await deriveEncryptionKey(passcode, passcodeData.encryptionSalt);
-    passcode = ''; // forget;
+    passcode = ''; // forget
 
     if(passcodeData.recoveryPending) {
       try {

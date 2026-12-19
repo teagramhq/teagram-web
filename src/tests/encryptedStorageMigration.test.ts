@@ -57,6 +57,21 @@ async function seedEncryptedStorage(storage: EncryptedStorageLayer<any>, data: R
   await storage.mergeDecrypted(data);
 }
 
+async function setPersistedPasscodeMode(enabled: boolean, recoveryPending = false) {
+  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
+  const [settings, passcode] = await commonStorage.get<unknown>(['settings', 'passcode']) as [any, any];
+  await commonStorage.save('settings', {
+    ...settings,
+    passcode: {...settings?.passcode, enabled}
+  });
+
+  if(recoveryPending) {
+    await commonStorage.save('passcode', {...passcode, recoveryPending: true});
+  } else if(!enabled) {
+    await commonStorage.delete('passcode');
+  }
+}
+
 beforeAll(() => {
   (globalThis as any).indexedDB = indexedDB;
   (globalThis as any).IDBKeyRange = IDBKeyRange;
@@ -766,6 +781,7 @@ test('passcode enable batches plaintext transactions across large stores', async
 
 test('passcode enable routes an in-flight save to encrypted storage before the final plaintext scan', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
+  await setPersistedPasscodeMode(false);
   const db = makeDatabase();
   const plainStore = new IDBStorage(db, 'webapp');
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
@@ -821,6 +837,7 @@ test('passcode enable routes an in-flight save to encrypted storage before the f
     return save.apply(this, args as any);
   });
 
+  await setPersistedPasscodeMode(false, true);
   const racingSave = storage.set({racingSave: 'saved value'});
   await storageRequested;
   const migration = AppStorage.toggleEncryptedForAll(true);
@@ -1687,6 +1704,7 @@ test('startup rejects when plaintext leftovers cannot be migrated', async() => {
 
 test('passcode enable aborts on plaintext read failure and retries safely', async() => {
   DeferredIsUsingPasscode.resolveDeferred(false);
+  await setPersistedPasscodeMode(false);
   const db = makeDatabase();
   const plainStore = new IDBStorage(db, 'webapp');
   await plainStore.save('secret', 'plaintext');
@@ -1696,6 +1714,7 @@ test('passcode enable aborts on plaintext read failure and retries safely', asyn
   const readFailure = new Error('IndexedDB read failed');
   const getAllEntries = vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockRejectedValue(readFailure);
 
+  await setPersistedPasscodeMode(false, true);
   await expect(AppStorage.toggleEncryptedForAll(true)).rejects.toThrow('IndexedDB read failed');
   await expect(storage.get('secret', false)).resolves.toBe('plaintext');
   expect(await plainStore.get('secret')).toBe('plaintext');
@@ -1705,6 +1724,39 @@ test('passcode enable aborts on plaintext read failure and retries safely', asyn
   DeferredIsUsingPasscode.resolveDeferred(true);
   await expect(storage.get('secret', false)).resolves.toBe('plaintext');
   expect(await plainStore.getAllEntries()).toEqual([]);
+});
+
+test('a late store open waits for passcode migration before saving a token', async() => {
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  const db = makeDatabase();
+  db.stores.push({name: 'botTokens', encryptedName: 'botTokens__encrypted'});
+  const plainStore = new IDBStorage(db, 'webapp');
+  await plainStore.save('existing', 'plaintext');
+  new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+
+  let signalEncryption!: () => void;
+  const encryptionStarted = new Promise<void>((resolve) => signalEncryption = resolve);
+  let releaseEncryption!: () => void;
+  const encryptionWait = new Promise<void>((resolve) => releaseEncryption = resolve);
+  migrationHooks.encryptGate = {started: signalEncryption, wait: encryptionWait};
+
+  const migration = AppStorage.toggleEncryptedForAll(true);
+  try {
+    await encryptionStarted;
+    const botTokenStorage = new AppStorage<Record<string, unknown>, any>(db, 'botTokens');
+    const saveToken = botTokenStorage.set({botToken: 'secret token'});
+
+    releaseEncryption();
+    await Promise.all([migration, saveToken]);
+    await botTokenStorage.flush();
+
+    const encryptedStore = EncryptedStorageLayer.getInstance(db, 'botTokens__encrypted');
+    await expect(new IDBStorage(db, 'botTokens').get('botToken')).resolves.toBeUndefined();
+    await expect(encryptedStore.get(['botToken'])).resolves.toEqual(['secret token']);
+  } finally {
+    releaseEncryption();
+    await migration.catch((_error: unknown): void => {});
+  }
 });
 
 test('passcode migration rolls back earlier stores when a later store cannot be encrypted', async() => {

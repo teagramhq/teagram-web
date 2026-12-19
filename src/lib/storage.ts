@@ -172,12 +172,30 @@ export default class AppStorage<
       await DeferredIsUsingPasscode.isUsingPasscode() :
       false;
 
-    if(!isEncryptable) {
+    if(!this.isEncryptable) {
+      return {kind: 'plain', storage: this.getPlainStorage()};
+    }
+
+    if(!isEncryptable && !migrationLockHeld && (typeof navigator === 'undefined' || !navigator.locks)) {
+      this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
       return {kind: 'plain', storage: this.getPlainStorage()};
     }
 
     let storage: EncryptedStorageLayer<T>;
     try {
+      let shouldUseEncryptedStorage = isEncryptable;
+      if(!isEncryptable) {
+        shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(
+          isPasscodeStorageEnabledPersisted,
+          migrationLockHeld
+        );
+      }
+
+      if(!shouldUseEncryptedStorage) {
+        this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
+        return {kind: 'plain', storage: this.getPlainStorage()};
+      }
+
       storage = await this.getEncryptedStorage();
       await storage.ensureLoaded();
       const checkPersistedMode = async() => {
@@ -185,7 +203,7 @@ export default class AppStorage<
         await this.encryptLeftovers(storage);
         return true;
       };
-      const shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
+      shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
       if(!shouldUseEncryptedStorage) {
         this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
         return {kind: 'plain', storage: this.getPlainStorage()};

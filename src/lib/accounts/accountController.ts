@@ -57,13 +57,19 @@ export class AccountController extends StaticUtilityClass {
   }
 
   static async get(accountNumber: ActiveAccountNumber, updating?: boolean) {
-    const data = await sessionStorage.get(`account${accountNumber}`) || {} as AccountSessionData;
+    const key = `account${accountNumber}` as `account${ActiveAccountNumber}`;
+    let data: AccountSessionData = await sessionStorage.get(key) as AccountSessionData || {} as AccountSessionData;
 
-    if(!updating && this.fillMissingData(data)) {
-      await this.update(accountNumber, data);
+    if(!updating && this.hasMissingData(data)) {
+      data = await this.fillMissingDataForAccount(accountNumber) || data;
     }
 
     return data;
+  }
+
+  private static hasMissingData(data: AccountSessionData) {
+    return (!data.auth_key_fingerprint && !!data[`dc${App.baseDcId}_auth_key`]) ||
+      (!data.push_key && !!data.userId);
   }
 
   static fillMissingData(data: AccountSessionData) {
@@ -71,6 +77,17 @@ export class AccountController extends StaticUtilityClass {
       this.fillFingerprint(data),
       this.fillPushKey(data)
     ].some(Boolean);
+  }
+
+  private static async fillMissingDataForAccount(accountNumber: ActiveAccountNumber) {
+    return this.withAccountWriteLock(accountNumber, async() => {
+      const key = `account${accountNumber}` as `account${ActiveAccountNumber}`;
+      const data = await sessionStorage.getFresh(key) as AccountSessionData | undefined;
+      if(!data || !this.fillMissingData(data)) return data;
+
+      await this.saveAccountData(accountNumber, data);
+      return data;
+    });
   }
 
   static fillFingerprint(data: AccountSessionData) {
@@ -107,15 +124,7 @@ export class AccountController extends StaticUtilityClass {
 
       this.fillMissingData(updatedData);
 
-      await sessionStorage.set({
-        [`account${accountNumber}`]: updatedData
-      });
-
-      if(accountNumber === 1) {
-        await this.updateStorageForLegacy(updatedData);
-      }
-
-      await sessionStorage.flush();
+      await this.saveAccountData(accountNumber, updatedData);
 
       (async() => {
         sessionStorage.set({
@@ -125,6 +134,18 @@ export class AccountController extends StaticUtilityClass {
 
       return updatedData;
     });
+  }
+
+  private static async saveAccountData(accountNumber: ActiveAccountNumber, data: AccountSessionData) {
+    await sessionStorage.set({
+      [`account${accountNumber}`]: data
+    });
+
+    if(accountNumber === 1) {
+      await this.updateStorageForLegacy(data);
+    }
+
+    await sessionStorage.flush();
   }
 
   /**
