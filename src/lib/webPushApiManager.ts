@@ -213,7 +213,7 @@ export class WebPushApiManager extends EventListenerBase<{
     this.serviceMessagePort.addEventListener('pushClick', (payload) => {
       if(singleInstance.deactivatedReason) {
         appNavigationController.reload();
-        return;
+        return false;
       }
 
       return Promise.all(this.dispatchResultableEvent('push_notification_click', payload)).then((results) => results.some(Boolean));

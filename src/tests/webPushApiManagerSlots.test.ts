@@ -3,7 +3,9 @@ import {afterEach, expect, test, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   getAccounts: vi.fn(),
   getKeysIdsWithAccounts: vi.fn(),
-  invokeVoid: vi.fn()
+  invokeVoid: vi.fn(),
+  deactivatedReason: undefined as string | undefined,
+  reload: vi.fn()
 }));
 
 vi.mock('@lib/accounts/accountController', () => ({default: {getAccounts: mocks.getAccounts}}));
@@ -11,15 +13,21 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {pushSingleManager: {
   getKeysIdsWithAccounts: mocks.getKeysIdsWithAccounts
 }}}));
 vi.mock('@lib/langPack', () => ({default: {format: (key: string) => key}}));
-vi.mock('@lib/singleInstance', () => ({default: {}}));
-vi.mock('@components/appNavigationController', () => ({default: {}}));
+vi.mock('@lib/singleInstance', () => ({default: {
+  get deactivatedReason() {
+    return mocks.deactivatedReason;
+  }
+}}));
+vi.mock('@components/appNavigationController', () => ({default: {reload: mocks.reload}}));
 
 import {WebPushApiManager} from '@lib/webPushApiManager';
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.clearAllTimers();
   vi.clearAllMocks();
+  mocks.deactivatedReason = undefined;
 });
 
 test('sends push key IDs with their sparse account slots', async() => {
@@ -67,4 +75,27 @@ test('reschedules a failed ping and sends it after push managers recover', async
     accounts: {1: 100},
     keysIdsWithAccounts: [['key-one', 1]]
   }));
+});
+
+test('refuses a click while the tab is deactivated', async() => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'test',
+    serviceWorker: {ready: Promise.resolve()}
+  });
+  mocks.deactivatedReason = 'account-switch';
+
+  const manager = new WebPushApiManager() as any;
+  manager.isAvailable = true;
+  manager.isAliveNotify = vi.fn();
+  let handlePushClick: (payload: unknown) => Promise<boolean | undefined>;
+  manager.serviceMessagePort = {
+    addEventListener: (_name: string, handler: typeof handlePushClick) => handlePushClick = handler
+  };
+  const clickListener = vi.fn(() => true);
+  manager.addEventListener('push_notification_click', clickListener);
+  manager.setUpServiceWorkerChannel();
+
+  expect(handlePushClick!({})).toBe(false);
+  expect(mocks.reload).toHaveBeenCalledOnce();
+  expect(clickListener).not.toHaveBeenCalled();
 });

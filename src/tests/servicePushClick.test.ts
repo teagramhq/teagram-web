@@ -207,6 +207,45 @@ describe('a notification click', () => {
     expect(mocks.invoke, 'pending legacy delivery was replayed').toHaveBeenCalledTimes(1);
   });
 
+  test('keeps a deactivated tab click pending until a later ping acknowledges it', async() => {
+    const tab: {id: string, focus: ReturnType<typeof vi.fn>, deactivatedReason?: string} = {
+      id: 'deactivated-tab',
+      focus: vi.fn(),
+      deactivatedReason: 'account-switch'
+    };
+    handshake(tab);
+    reportClientAccount(tab, 2, 200);
+    mocks.getClientAccount.mockResolvedValue(2);
+    (window as any).clients = {matchAll: async() => [tab], openWindow: vi.fn()};
+    await ping();
+    mocks.invoke.mockImplementation(async(method: string, _data: any, _encrypt: boolean, target: any) => {
+      if(method === 'pushClick' && target === tab && target.deactivatedReason) {
+        return false;
+      }
+
+      return true;
+    });
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: 'deactivated'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+    const pushClickCount = () => mocks.invoke.mock.calls.filter(([method]) => method === 'pushClick').length;
+    expect(pushClickCount()).toBe(1);
+
+    await ping(tab);
+    expect(pushClickCount()).toBe(2);
+
+    delete tab.deactivatedReason;
+    await ping(tab);
+    expect(pushClickCount()).toBe(3);
+    await ping(tab);
+    expect(pushClickCount()).toBe(3);
+  });
+
   test('retries a click after a frozen recipient times out and refreshes the delivery deadline', async() => {
     vi.useFakeTimers();
     try {
