@@ -37,6 +37,11 @@ vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPassco
 
 import AccountController from '@lib/accounts/accountController';
 
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
 describe('AccountController.update', () => {
   beforeEach(() => {
     for(const key in storage.values) delete storage.values[key];
@@ -69,6 +74,44 @@ describe('AccountController.update', () => {
 
     expect(seen).toHaveReturnedWith(4);
     expect(storage.set.mock.calls.slice(sets).some(([obj]) => 'account2' in obj)).toBe(false);
+  });
+
+  test('fills missing fields on the account that is current after waiting for its write lock', async() => {
+    storage.values.account2 = {userId: '100', dc2_auth_key: 'old-auth-key', dcId: 2};
+
+    let unlock!: () => void;
+    let acquired!: () => void;
+    const lockAcquired = new Promise<void>((resolve) => acquired = resolve);
+    const releaseLock = new Promise<void>((resolve) => unlock = resolve);
+    const lock = vi.spyOn(AccountController, 'withAccountWriteLock');
+    const heldLock = AccountController.withAccountWriteLock(2, async() => {
+      acquired();
+      await releaseLock;
+    });
+    await lockAcquired;
+
+    const account = AccountController.get(2);
+    await vi.waitFor(() => expect(lock).toHaveBeenCalledTimes(2));
+
+    // Another tab replaced the signed-in user before the fill acquired the lock.
+    storage.values.account2 = {userId: '200', dc2_auth_key: 'new-auth-key', dcId: 2};
+    unlock();
+
+    await heldLock;
+    const filledAccount = await account;
+
+    expect(filledAccount).toMatchObject({
+      userId: 200,
+      dc2_auth_key: 'new-auth-key',
+      auth_key_fingerprint: 'new-auth',
+      push_key: expect.any(String)
+    });
+    expect(storage.values.account2).toMatchObject({
+      userId: '200',
+      dc2_auth_key: 'new-auth-key',
+      auth_key_fingerprint: 'new-auth',
+      push_key: expect.any(String)
+    });
   });
 
   test('accounts move to other slots only once what is on its way to them has landed', async() => {

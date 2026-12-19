@@ -161,11 +161,18 @@ export class AccountController extends StaticUtilityClass {
       await sessionStorage.get(`account${accountNumber}`);
     const data = this.toAccountData(stored);
 
-    if(!updating && !this.isForeign(data) && this.fillMissingData(data)) {
-      await this.update(accountNumber, data);
+    if(!updating && !this.isForeign(data) && this.hasMissingDataToFill(data)) {
+      return this.update(accountNumber, (freshData) => {
+        return this.fillMissingData(freshData) ? freshData : undefined;
+      });
     }
 
     return data;
+  }
+
+  static hasMissingDataToFill(data: AccountSessionData) {
+    return (!data.auth_key_fingerprint && !!data[`dc${App.baseDcId}_auth_key`]) ||
+      (!data.push_key && !!data.userId);
   }
 
   static fillMissingData(data: AccountSessionData) {

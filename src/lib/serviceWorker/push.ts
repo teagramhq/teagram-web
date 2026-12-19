@@ -252,32 +252,39 @@ function onPushEvent(event: PushEvent) {
     return;
   }
 
-  const keysIdsBase64 = getter.getCached('push_keys_ids_base64');
-  const keysIdsWithAccounts = getter.getCached('push_keys_ids_with_accounts');
-  const keyWithAccount = keysIdsWithAccounts.find(([keyIdBase64]) => p.startsWith(keyIdBase64));
-  const keyIndex = keyWithAccount ? -1 : keysIdsBase64?.findIndex((key) => p.startsWith(key)) ?? -1;
-  if(!keyWithAccount && keyIndex === -1) {
-    log('no key');
-    event.waitUntil(handlePushNotificationObject(emptyNotification));
-    return;
-  }
+  event.waitUntil((async() => {
+    const [keysIdsBase64, keysIdsWithAccounts] = await Promise.all([
+      getter.get('push_keys_ids_base64'),
+      getter.get('push_keys_ids_with_accounts')
+    ]);
+    const keyWithAccount = keysIdsWithAccounts.find(([keyIdBase64]) => p.startsWith(keyIdBase64));
+    const keyIndex = keyWithAccount ? -1 : keysIdsBase64.findIndex((key) => p.startsWith(key));
+    if(!keyWithAccount && keyIndex === -1) {
+      log('no key');
+      await handlePushNotificationObject(emptyNotification);
+      return;
+    }
 
-  const keyIdBase64 = keyWithAccount?.[0] ?? keysIdsBase64[keyIndex];
-  if(keyWithAccount) {
-    emptyNotification.accountNumber = keyWithAccount[1];
-  } else {
-    emptyNotification.accountNumber = +(Object.keys(getter.getCached('push_accounts'))[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
-  }
-  emptyNotification.p = p;
-  emptyNotification.keyIdBase64 = keyIdBase64;
-  event.waitUntil(
-    serviceMessagePort.invoke('decryptPush', {p, keyIdBase64}, undefined, undefined, undefined, 1000)
-    .catch((err) => {
+    const keyIdBase64 = keyWithAccount?.[0] ?? keysIdsBase64[keyIndex];
+    if(keyWithAccount) {
+      emptyNotification.accountNumber = keyWithAccount[1];
+    } else {
+      const accounts = await getter.get('push_accounts');
+      emptyNotification.accountNumber = +(Object.keys(accounts)[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
+    }
+    emptyNotification.p = p;
+    emptyNotification.keyIdBase64 = keyIdBase64;
+
+    let notification: PushNotificationObject;
+    try {
+      notification = await serviceMessagePort.invoke('decryptPush', {p, keyIdBase64}, undefined, undefined, undefined, 1000);
+    } catch(err) {
       log.error('decryptPush error', err);
-      return emptyNotification;
-    })
-    .then(handlePushNotificationObject)
-  );
+      notification = emptyNotification;
+    }
+
+    await handlePushNotificationObject(notification);
+  })());
 }
 
 async function isPasscodeLocked() {

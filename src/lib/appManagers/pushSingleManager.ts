@@ -212,7 +212,10 @@ export class PushSingleManager {
     const length = deserializer.fetchInt('length');
     const data = deserializer.fetchStringWithLength(length, 'data');
 
-    return JSON.parse(data);
+    return {
+      ...JSON.parse(data),
+      accountNumber: pushKey.accountNumber
+    };
   }
 }
 

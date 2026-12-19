@@ -43,13 +43,11 @@ test('clears previous account mirrors and loaded avatar URLs', () => {
   resetAccountMirrors(proxy);
 
   expect(mocks.forgetLoadedURL).toHaveBeenCalledWith('blob:old-avatar');
-  expect(proxy.mirrors).toMatchObject({
-    avatars: {},
-    messages: {},
-    groupedMessages: {},
-    peers: {},
-    availableReactions: undefined
-  });
+  expect(proxy.mirrors.avatars).toEqual({});
+  expect(proxy.mirrors.messages).toEqual({});
+  expect(proxy.mirrors.groupedMessages).toEqual({});
+  expect(proxy.mirrors.peers).toEqual({});
+  expect(proxy.mirrors.availableReactions).toBeUndefined();
   expect(proxy.appConfig).toBeUndefined();
   expect(mocks.resetPeers).toHaveBeenCalledOnce();
   expect(proxy.clearHistoryStorage).toHaveBeenCalledWith('history-key', historyValue, true);
