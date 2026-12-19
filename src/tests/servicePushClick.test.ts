@@ -8,11 +8,12 @@ import {describe, expect, test, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   invokeVoid: vi.fn(),
   invoke: vi.fn(),
-  getClientAccount: vi.fn()
+  getClientAccount: vi.fn(),
+  warn: vi.fn()
 }));
 
 vi.mock('@lib/serviceWorker/index.service', () => ({
-  log: Object.assign(() => {}, {error: () => {}, warn: () => {}}),
+  log: Object.assign(() => {}, {error: () => {}, warn: mocks.warn}),
   serviceMessagePort: {invoke: mocks.invoke, invokeVoid: mocks.invokeVoid}
 }));
 vi.mock('@lib/serviceWorker/clientAccounts', () => ({default: mocks.getClientAccount}));
@@ -116,9 +117,11 @@ describe('a notification click', () => {
   test('a tab of the account that has not handshaked is not focused', async() => {
     mocks.getClientAccount.mockImplementation(async() => 2);
     const unhandshakedTab = {id: 'tab-unknown', focus: vi.fn()};
+    connectedServerIds.delete(unhandshakedTab.id);
     (window as any).clients = {matchAll: async() => [unhandshakedTab], openWindow: vi.fn()};
     await ping();
     mocks.invokeVoid.mockClear();
+    mocks.warn.mockClear();
 
     const data = {user_id: 200, custom: {msg_id: '1'}};
     let handled: Promise<any>;
@@ -131,6 +134,12 @@ describe('a notification click', () => {
 
     expect(unhandshakedTab.focus).not.toHaveBeenCalled();
     expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), unhandshakedTab);
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'notification click refused for unverified window',
+      unhandshakedTab.id,
+      undefined,
+      getActiveServerId()
+    );
   });
 
   test('an older click delivered late leaves a newer one pending for the window opened for it', async() => {
@@ -250,8 +259,22 @@ describe('a notification click', () => {
     await handled!;
 
     // * a tab of account 2 that has not handshaked, or that belongs to another server, takes nothing
+    mocks.warn.mockClear();
     await ping(unhandshakedTab);
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'notification click refused for unverified window',
+      unhandshakedTab.id,
+      undefined,
+      getActiveServerId()
+    );
+    mocks.warn.mockClear();
     await ping(otherServerTab);
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'notification click refused for unverified window',
+      otherServerTab.id,
+      'other-server',
+      getActiveServerId()
+    );
     expect(mocks.invokeVoid, 'a tab outside this server took the click').not.toHaveBeenCalled();
 
     await ping(handshakedTab);

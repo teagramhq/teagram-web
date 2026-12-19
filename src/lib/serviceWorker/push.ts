@@ -344,7 +344,10 @@ function onNotificationClick(event: NotificationEvent) {
       }
 
       // * a window that has not proven it belongs to this server is not routed to
-      if(connectedServerIds.get(client.id) !== getActiveServerId()) {
+      const clientServerId = connectedServerIds.get(client.id);
+      const activeServerId = getActiveServerId();
+      if(clientServerId !== activeServerId) {
+        log.warn('notification click refused for unverified window', client.id, clientServerId, activeServerId);
         continue;
       }
 
@@ -550,7 +553,10 @@ async function deliverPendingNotification(
   // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
   const pingClient = getPingClient(source);
   // * a window that has not proven it belongs to this server gets no notification-click routing
-  if(connectedServerIds.get(pingClient.id) !== getActiveServerId()) {
+  const clientServerId = connectedServerIds.get(pingClient.id);
+  const activeServerId = getActiveServerId();
+  if(clientServerId !== activeServerId) {
+    log.warn('notification click refused for unverified window', pingClient.id, clientServerId, activeServerId);
     return;
   }
 
