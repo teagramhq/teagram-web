@@ -79,7 +79,7 @@ import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
 import uiNotificationsManager from '@lib/uiNotificationsManager';
 import type switchAccount from '@lib/accounts/switchAccount';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
-import type {closeAddAccount} from '@lib/accounts/addAccount';
+import type {closeAddAccount} from '@lib/accounts/addAccountState';
 import {useAppSettings} from '@stores/appSettings';
 import {useAppConfig} from '@stores/appState';
 import usePremium from '@stores/premium';
@@ -184,7 +184,7 @@ export type SolidJSHotReloadGuardContextValue = {
   switchAccount: typeof switchAccount;
   /** the sign-in of an account added over the app gives way to what was asked for from outside it */
   closeAddAccount: typeof closeAddAccount;
-  addAccount: (accountNumber: ActiveAccountNumber) => Promise<void>;
+  addAccount: (accountNumber: ActiveAccountNumber, onCardLoadFailure?: () => void) => Promise<void>;
   /** every tab scaffold: their registry imports each tab's component, i.e. the whole app */
   tabs: typeof tabs;
 };

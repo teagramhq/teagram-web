@@ -4,14 +4,11 @@ const mocks = vi.hoisted(() => ({
   createProxiedManagersForAccount: vi.fn(),
   mountAuthFlow: vi.fn(() => ({back: vi.fn(), leave: vi.fn(async(): Promise<void> => {}), dispose: vi.fn()})),
   switchAccount: vi.fn(),
-  showRetryPrompt: vi.fn(),
-  // * pending until a test decides what the user answered
-  confirmationPopup: vi.fn((_options: unknown) => new Promise<void>(() => {}))
+  showRetryPrompt: vi.fn()
 }));
 
 vi.mock('@lib/getProxiedManagers', () => ({createProxiedManagersForAccount: mocks.createProxiedManagersForAccount}));
 vi.mock('@/pages/mountAuthFlow', () => ({mountAuthFlow: mocks.mountAuthFlow}));
-vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({getAccountSwitchingTo: (): undefined => undefined}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {switchAccount: mocks.switchAccount}}));
 vi.mock('@components/appNavigationController', () => ({default: {pushItem: vi.fn(), removeItem: vi.fn()}}));
@@ -25,7 +22,6 @@ vi.mock('@helpers/overlayCounter', () => ({default: {isOverlayActive: false}}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: vi.fn(async() => {})}));
 vi.mock('@helpers/schedulers/pause', () => ({default: vi.fn(async() => {})}));
-vi.mock('@components/sidebarLeft/addAccountFailurePrompt', () => ({showAddAccountFailurePrompt: mocks.showRetryPrompt}));
 vi.mock('@config/modes', () => ({default: {a11y: false}, onKeptFlagsApplied: () => {}}));
 vi.mock('@config/state', () => ({STATE_INIT: {authState: {_: 'authStateSignIn'}}}));
 vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
@@ -42,7 +38,6 @@ describe('adding an account when its sign-in screens fail to open', () => {
     mocks.createProxiedManagersForAccount.mockReset();
     mocks.mountAuthFlow.mockClear();
     mocks.switchAccount.mockReset();
-    mocks.confirmationPopup.mockClear();
     mocks.showRetryPrompt.mockClear();
   });
 
@@ -53,7 +48,7 @@ describe('adding an account when its sign-in screens fail to open', () => {
 
     await expect(addAccount(2)).rejects.toThrow('state unavailable');
 
-    expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+    expect(mocks.showRetryPrompt).not.toHaveBeenCalled();
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
   });
 
@@ -65,7 +60,7 @@ describe('adding an account when its sign-in screens fail to open', () => {
       rejectState = reject;
     })));
 
-    const adding = addAccount(2);
+    const adding = addAccount(2, mocks.showRetryPrompt);
     closeAddAccount();
     rejectState(error);
 
@@ -84,7 +79,7 @@ describe('adding an account when its sign-in screens fail to open', () => {
       return {back: vi.fn(), leave: vi.fn(async() => {}), dispose: vi.fn()};
     }) as any);
 
-    await addAccount(2);
+    await addAccount(2, mocks.showRetryPrompt);
     expect(options.onCardLoadError).toEqual(expect.any(Function));
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(true);
 

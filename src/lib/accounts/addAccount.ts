@@ -15,24 +15,19 @@ import pause from '@helpers/schedulers/pause';
 import {STATE_INIT} from '@config/state';
 import {getAccountSwitchingTo} from '@lib/accounts/getCurrentAccount';
 import {ActiveAccountNumber} from '@lib/accounts/types';
+import {addAccountState, closeAddAccount} from '@lib/accounts/addAccountState';
 import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
 import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {AuthFlowHost, MountAuthFlowState} from '@/pages/mountAuthFlow';
-import {showAddAccountFailurePrompt} from '@components/sidebarLeft/addAccountFailurePrompt';
 
-// * the sign-in screens up now: what something else asked for of the app closes them (closeAddAccount)
-let adding: {close: () => void};
+export {closeAddAccount};
 
 /**
  * What the user asked for from outside the sign-in screens - a notification, a call's screen - is shown:
  * the screens of an account being added over the app give way to it. A navigation the app began before
  * they came finishes under them instead.
  */
-export function closeAddAccount() {
-  adding?.close();
-}
-
 /**
  * Signs in to another account over the app of this one, in the tab and without reloading it, the way
  * Android and iOS add an account: the app steps back and stays underneath as it was - the chat, its
@@ -43,12 +38,13 @@ export function closeAddAccount() {
  * Until then the tab stays on its account: the sign-in reaches the new one through managers of its own,
  * and the app goes on for the account it shows - its notifications, a call.
  */
-export default async function addAccount(accountNumber: ActiveAccountNumber) {
-  if(adding || getAccountSwitchingTo() !== undefined) {
+export default async function addAccount(accountNumber: ActiveAccountNumber, onCardLoadFailure?: () => void) {
+  if(addAccountState.close || getAccountSwitchingTo() !== undefined) {
     return;
   }
 
-  const self = adding = {close: () => signingIn || close(false, false)};
+  const self = {close: () => signingIn || close(false, false)};
+  addAccountState.close = self.close;
   const page = document.getElementById('page-chats');
   // * nothing of the app behind the screens takes the focus or a click; the link that skips to the
   // * conversation stands before it
@@ -122,7 +118,7 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
     }
 
     open = false;
-    if(adding === self) adding = undefined;
+    if(addAccountState.close === self.close) addAccountState.close = undefined;
     listenerSetter.removeAll();
     appNavigationController.removeItem(navigationItem);
     closeOwnOverlays();
@@ -199,7 +195,7 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
       back: () => close(),
       onCardLoadError: (error) => {
         console.error('add account: the sign-in screens did not open', error);
-        if(open) void close(true).then(showAddAccountFailurePrompt);
+        if(open) void close(true).then(onCardLoadFailure);
       },
       toIm: async() => {
         // * a page opened on the account boots into its chats from now on

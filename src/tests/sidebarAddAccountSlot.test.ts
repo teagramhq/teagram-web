@@ -85,7 +85,7 @@ describe('adding an account from the sidebar picks a free slot', () => {
   it('signs in over the app in place when clicked in the same tab, without reloading it', async() => {
     await appSidebarLeft.addAccount(sameTabClick);
 
-    expect(mocks.addAccount).toHaveBeenCalledWith(2);
+    expect(mocks.addAccount).toHaveBeenCalledWith(2, expect.any(Function));
     expect(mocks.changeAccount).not.toHaveBeenCalled();
   });
 
@@ -111,7 +111,7 @@ describe('adding an account from the sidebar picks a free slot', () => {
 
     await appSidebarLeft.addAccount(ctrlClick);
 
-    expect(mocks.addAccount).toHaveBeenCalledWith(1);
+    expect(mocks.addAccount).toHaveBeenCalledWith(1, expect.any(Function));
     expect(mocks.changeAccount).not.toHaveBeenCalled();
   });
 
@@ -123,7 +123,7 @@ describe('adding an account from the sidebar picks a free slot', () => {
 
     await appSidebarLeft.addAccount(sameTabClick);
 
-    expect(mocks.addAccount).toHaveBeenCalledWith(1);
+    expect(mocks.addAccount).toHaveBeenCalledWith(1, expect.any(Function));
     expect(mocks.changeAccount).not.toHaveBeenCalled();
   });
 

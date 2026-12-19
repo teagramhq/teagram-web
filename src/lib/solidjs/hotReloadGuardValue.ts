@@ -78,7 +78,7 @@ import lottieLoader from '@lib/lottie/lottieLoader';
 import rootScope from '@lib/rootScope';
 import uiNotificationsManager from '@lib/uiNotificationsManager';
 import switchAccount from '@lib/accounts/switchAccount';
-import {closeAddAccount} from '@lib/accounts/addAccount';
+import {closeAddAccount} from '@lib/accounts/addAccountState';
 import {useAppSettings} from '@stores/appSettings';
 import {useAppConfig} from '@stores/appState';
 import usePremium from '@stores/premium';
@@ -181,7 +181,7 @@ registerHotReloadGuard({
   switchAccount,
   closeAddAccount,
   // * the sign-in's code loads when a user first asks for it, not with the chat list
-  addAccount: (accountNumber) => import('@lib/accounts/addAccount').then(({default: addAccount}) => addAccount(accountNumber)),
+  addAccount: (accountNumber, onCardLoadFailure) => import('@lib/accounts/addAccount').then(({default: addAccount}) => addAccount(accountNumber, onCardLoadFailure)),
   tabs
 });
 

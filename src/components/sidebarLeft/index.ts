@@ -44,7 +44,6 @@ import ButtonIcon from '@components/buttonIcon';
 import confirmationPopup from '@components/confirmationPopup';
 import {replaceButtonIcon} from '@components/button';
 import noop from '@helpers/noop';
-import {showAddAccountFailurePrompt} from '@components/sidebarLeft/addAccountFailurePrompt';
 import ripple from '@components/ripple';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import lastItem from '@helpers/array/lastItem';
@@ -83,6 +82,7 @@ import wrapEmojiStatus from '@components/wrappers/emojiStatus';
 import {getSidebarEmojiStatus, openEmojiStatusPickerSafely, updateSidebarEmojiStatus} from './emojiStatus';
 
 const log = logger('SidebarLeft');
+
 import {makeMediaSize} from '@helpers/mediaSize';
 import ReactionElement from '@components/chat/reaction';
 import setBlankToAnchor from '@lib/richTextProcessor/setBlankToAnchor';
@@ -130,6 +130,14 @@ import verifyMenuItem from '@helpers/verifyMenuItem';
 import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
 import type {SearchActions, SearchInitResult} from './searchLoading';
 
+
+const showAddAccountFailurePrompt = () => {
+  confirmationPopup({
+    titleLangKey: 'Teagram.AddAccount.FailedTitle',
+    descriptionLangKey: 'Teagram.AddAccount.Failed',
+    button: {langKey: 'Teagram.AddAccount.Retry'}
+  }).then(() => appNavigationController.reload(false), noop);
+};
 
 // * the key of the search chip that keeps the search inside the archive
 const ARCHIVE_SEARCH_KEY = 'archive';
@@ -2016,7 +2024,7 @@ export class AppSidebarLeft extends SidebarSlider {
     if(!newTab && !hash && !forceSameTab) {
       // * the sign-in code loads on demand: when it does not load, nothing was added, so say so and let the user try again
       try {
-        await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber);
+        await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber, showAddAccountFailurePrompt);
       } catch(err) {
         console.error('add account: the sign-in did not open', err);
         // * a chunk that failed to load stays failed for this page: only a reload asks for it again
