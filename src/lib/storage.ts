@@ -16,6 +16,7 @@ import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStorageEnabledPersisted} from '@lib/passcode/storageMigrationLock';
 import type {StorageMigrationContext, StorageMigrationRegistry} from '@lib/passcode/storageMigration';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
@@ -185,7 +186,6 @@ export default class AppStorage<
       if(!isUsingPasscode) {
         if(!migrationLockHeld) return {kind: 'plain', storage: this.getPlainStorage()};
         if(!currentModeChecked) {
-          const {isPasscodeStorageEnabledPersisted} = await import('@lib/passcode/storageMigrationLock');
           if(!await isPasscodeStorageEnabledPersisted()) return {kind: 'plain', storage: this.getPlainStorage()};
           currentModeChecked = true;
         }

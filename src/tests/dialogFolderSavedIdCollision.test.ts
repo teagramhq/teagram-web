@@ -7,7 +7,7 @@ describe('folder and Saved dialogs with the same id', () => {
 
   beforeAll(async() => {
     client = await createTestClient({
-      seed: {userId: 2, dcId: 2, authKeys: {}},
+      seed: {userId: 2, dcId: 2, authKeys: {}, pushKey: 'test-push-key'},
       testDc: true
     });
   }, 60_000);
@@ -175,6 +175,8 @@ describe('folder and Saved dialogs with the same id', () => {
   }
 
   test('keeps a seeded folder separate from Saved Messages when the user id is 2', async() => {
+    const sessionStorage = (await import('@lib/sessionStorage')).default;
+    expect(await sessionStorage.get('account1')).toMatchObject({push_key: 'test-push-key'});
     await expectSeparateDialogs(2);
   });
 
