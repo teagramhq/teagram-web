@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   createProxiedManagersForAccount: vi.fn(),
   mountAuthFlow: vi.fn(() => ({back: vi.fn(), leave: vi.fn(async(): Promise<void> => {}), dispose: vi.fn()})),
   switchAccount: vi.fn(),
+  showRetryPrompt: vi.fn(),
   // * pending until a test decides what the user answered
   confirmationPopup: vi.fn((_options: unknown) => new Promise<void>(() => {}))
 }));
@@ -24,6 +25,7 @@ vi.mock('@helpers/overlayCounter', () => ({default: {isOverlayActive: false}}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: vi.fn(async() => {})}));
 vi.mock('@helpers/schedulers/pause', () => ({default: vi.fn(async() => {})}));
+vi.mock('@components/sidebarLeft/addAccountFailurePrompt', () => ({showAddAccountFailurePrompt: mocks.showRetryPrompt}));
 vi.mock('@config/modes', () => ({default: {a11y: false}, onKeptFlagsApplied: () => {}}));
 vi.mock('@config/state', () => ({STATE_INIT: {authState: {_: 'authStateSignIn'}}}));
 vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
@@ -41,6 +43,7 @@ describe('adding an account when its sign-in screens fail to open', () => {
     mocks.mountAuthFlow.mockClear();
     mocks.switchAccount.mockReset();
     mocks.confirmationPopup.mockClear();
+    mocks.showRetryPrompt.mockClear();
   });
 
   it('hands the failure to the caller, which says the account was not added and offers to try again', async() => {
@@ -54,9 +57,9 @@ describe('adding an account when its sign-in screens fail to open', () => {
     expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
   });
 
-  it('hands a sign-in mount failure to the caller even after its screen was closed', async() => {
+  it('treats a sign-in load failure after the overlay was closed as cancellation', async() => {
     let rejectState!: (error: Error) => void;
-    const error = new Error('sign-in chunk failed');
+    const error = Object.assign(new Error('request dropped after overlay closed'), {type: 'MIDDLEWARE'});
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(() => new Promise((_resolve, reject) => {
       rejectState = reject;
@@ -66,9 +69,29 @@ describe('adding an account when its sign-in screens fail to open', () => {
     closeAddAccount();
     rejectState(error);
 
-    await expect(adding).rejects.toBe(error);
+    await expect(adding).resolves.toBeUndefined();
     expect(mocks.mountAuthFlow).not.toHaveBeenCalled();
+    expect(mocks.showRetryPrompt).not.toHaveBeenCalled();
+    expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
+  });
+
+  it('closes the overlay and opens the retry prompt when a lazy card import fails after mount', async() => {
+    mocks.createProxiedManagersForAccount.mockReturnValue(managersWithState(async() => ({authState: {_: 'authStateSignIn'}})));
+    let options: any;
+    mocks.mountAuthFlow.mockImplementation(((_state: unknown, flowOptions: any) => {
+      options = flowOptions;
+      return {back: vi.fn(), leave: vi.fn(async() => {}), dispose: vi.fn()};
+    }) as any);
+
+    await addAccount(2);
+    expect(options.onCardLoadError).toEqual(expect.any(Function));
+    expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(true);
+
+    options.onCardLoadError(new Error('private sign-in card chunk failed'));
+    await vi.waitFor(() => expect(mocks.showRetryPrompt).toHaveBeenCalledOnce());
+
+    expect(document.getElementById('page-chats').classList.contains('main-screen-exit')).toBe(false);
   });
 
   it('shows the fresh-slot retry after the add-account screen closes', async() => {

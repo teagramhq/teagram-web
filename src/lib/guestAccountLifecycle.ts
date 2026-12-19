@@ -557,10 +557,14 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
             context.accountNumber : record.accountUserId === undefined && accountUserId === undefined &&
               record.accountNumber === context.accountNumber ? context.accountNumber : undefined;
           const remaining = records.filter((candidate) => candidate !== record);
-          await dependencies.writeCredentials(remaining);
+          if(dependencies.logOut && targetAccount !== undefined) {
+            // * the account worker removes signed-in credentials inside its slot-locked logout cleanup
+            await dependencies.logOut(targetAccount);
+          } else {
+            await dependencies.writeCredentials(remaining);
+          }
           record.password = '';
           notifyInvalidation(identity.serverId);
-          if(dependencies.logOut && targetAccount !== undefined) await dependencies.logOut(targetAccount);
           return {kind: 'forgotten'} as const;
         });
       } catch(error) {

@@ -43,7 +43,11 @@ export class PushSingleManager {
   }
 
   private getKeys(): Promise<PushKey[]> {
-    return this.keys ??= Promise.all([
+    if(this.keys) {
+      return this.keys;
+    }
+
+    const attempt = Promise.all([
       DeferredIsUsingPasscode.isUsingPasscode(),
       this.getLoggedInAccounts()
     ]).then(([isUsingPasscode, accounts]) => {
@@ -51,6 +55,13 @@ export class PushSingleManager {
         return this.getKeyForAccountNumber(accountNumber, isUsingPasscode);
       }));
     });
+    this.keys = attempt;
+    void attempt.catch(() => {
+      if(this.keys === attempt) {
+        this.keys = undefined;
+      }
+    });
+    return attempt;
   }
 
   private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean): Promise<PushKey> {

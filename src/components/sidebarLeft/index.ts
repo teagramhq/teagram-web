@@ -44,6 +44,7 @@ import ButtonIcon from '@components/buttonIcon';
 import confirmationPopup from '@components/confirmationPopup';
 import {replaceButtonIcon} from '@components/button';
 import noop from '@helpers/noop';
+import {showAddAccountFailurePrompt} from '@components/sidebarLeft/addAccountFailurePrompt';
 import ripple from '@components/ripple';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import lastItem from '@helpers/array/lastItem';
@@ -2019,11 +2020,7 @@ export class AppSidebarLeft extends SidebarSlider {
       } catch(err) {
         console.error('add account: the sign-in did not open', err);
         // * a chunk that failed to load stays failed for this page: only a reload asks for it again
-        confirmationPopup({
-          titleLangKey: 'Teagram.AddAccount.FailedTitle',
-          descriptionLangKey: 'Teagram.AddAccount.Failed',
-          button: {langKey: 'Teagram.AddAccount.Retry'}
-        }).then(() => appNavigationController.reload(false), noop);
+        showAddAccountFailurePrompt();
         return 'failed';
       }
       return 'added';

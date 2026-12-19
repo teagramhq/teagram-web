@@ -36,9 +36,9 @@ import {getActiveServerId} from '@config/serverContext';
 // * a tab takes part in routing once its handshake has proved it belongs to this worker's server
 const handshake = (tab: {id: string}) => connectedServerIds.set(tab.id, getActiveServerId());
 
-const ping = (source?: any, settings: any = {}) => onPing({
+const ping = (source?: any, settings: any = {}, accounts: Record<number, number> = {1: 100, 2: 200}) => onPing({
   localNotifications: true,
-  accounts: {1: 100, 2: 200},
+  accounts,
   settings
 } as any, source);
 
@@ -282,6 +282,36 @@ describe('a notification click', () => {
     await ping(openedTab);
     expect(mocks.invokeVoid).toHaveBeenCalledWith(
       'pushClick', expect.objectContaining({user_id: 100, accountNumber: 1}), openedTab
+    );
+  });
+
+  test('keeps a legacy plaintext click for slot 3 when slot 1 pings first', async() => {
+    const tabOfAccount1 = {id: 'tab-1', focus: vi.fn()};
+    const tabOfAccount3 = {id: 'tab-3', focus: vi.fn()};
+    handshake(tabOfAccount1);
+    handshake(tabOfAccount3);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client === tabOfAccount1 ? 1 : 3);
+    const openWindow = vi.fn();
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    mocks.invokeVoid.mockClear();
+
+    // * the worker's saved map is stale and does not yet know the user's slot 3
+    await ping();
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 300, custom: {msg_id: 'slot-three'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    // * the next ping has the current sparse slots, but slot 1 must not claim slot 3's click
+    await ping(tabOfAccount1, {}, {1: 100, 3: 300});
+    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), tabOfAccount1);
+
+    await ping(tabOfAccount3, {}, {1: 100, 3: 300});
+    expect(mocks.invokeVoid).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), tabOfAccount3
     );
   });
 

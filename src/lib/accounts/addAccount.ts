@@ -19,6 +19,7 @@ import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
 import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {AuthFlowHost, MountAuthFlowState} from '@/pages/mountAuthFlow';
+import {showAddAccountFailurePrompt} from '@components/sidebarLeft/addAccountFailurePrompt';
 
 // * the sign-in screens up now: what something else asked for of the app closes them (closeAddAccount)
 let adding: {close: () => void};
@@ -196,6 +197,10 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
       overApp: true,
       animateEnter: true,
       back: () => close(),
+      onCardLoadError: (error) => {
+        console.error('add account: the sign-in screens did not open', error);
+        if(open) void close(true).then(showAddAccountFailurePrompt);
+      },
       toIm: async() => {
         // * a page opened on the account boots into its chats from now on
         await managers.appStateManager.pushToState('authState', {_: 'authStateSignedIn'}).catch(noop);
@@ -204,6 +209,9 @@ export default async function addAccount(accountNumber: ActiveAccountNumber) {
       openAccount
     });
   } catch(err) {
+    if(!open) {
+      return;
+    }
     console.error('add account: the sign-in screens did not open', err);
     // * the caller must hear about a failed mount even if the user closed the screen while it loaded
     close(true);

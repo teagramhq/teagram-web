@@ -1,4 +1,4 @@
-import {JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
+import {ErrorBoundary, JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
 
 import Scrollable from '@components/scrollable2';
 import type {AppTheme} from '@config/state';
@@ -218,7 +218,12 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
         >
           <div class={classNames(styles.placeholder, styles.placeholderTop)} />
           <div class={styles.cardsContainer}>
-            <CardsTransition overApp={props.overApp} />
+            <ErrorBoundary fallback={(error) => {
+              props.onCardLoadError?.(error);
+              return <></>;
+            }}>
+              <CardsTransition overApp={props.overApp} />
+            </ErrorBoundary>
           </div>
           <div class={styles.placeholder} />
         </Scrollable>

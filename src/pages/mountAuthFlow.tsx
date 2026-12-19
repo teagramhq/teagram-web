@@ -47,7 +47,9 @@ export type AuthFlowOptions = Pick<AuthFlowContextValue, 'accountNumber' | 'mana
   /** Comes in from the screen it was opened on rather than being there at once. */
   animateEnter?: boolean,
   /** Saves the theme the sign-in screens switch to, where the tab has no account to keep it in. */
-  persistTheme?: (name: AppTheme['name']) => Promise<void>
+  persistTheme?: (name: AppTheme['name']) => Promise<void>,
+  /** A lazy card chunk failed after the host mounted. */
+  onCardLoadError?: (error: unknown) => void
 };
 
 let activeDispose: (() => void) | null = (import.meta.hot?.data as any)?.activeDispose ?? null;

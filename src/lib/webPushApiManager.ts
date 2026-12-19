@@ -161,28 +161,34 @@ export class WebPushApiManager extends EventListenerBase<{
       );
     }
 
-    const accounts: ServicePushPingTaskPayload['accounts'] = {};
-    const [signedInAccounts, keysIdsWithAccounts] = await Promise.all([
-      AccountController.getAccounts(),
-      apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts()
-    ]);
-    const keysIdsBase64 = keysIdsWithAccounts.map(([keyIdBase64]) => keyIdBase64);
-    signedInAccounts.forEach(([accountNumber, accountData]) => {
-      accounts[accountNumber] = accountData.userId;
-    });
+    try {
+      const accounts: ServicePushPingTaskPayload['accounts'] = {};
+      const [signedInAccounts, keysIdsWithAccounts] = await Promise.all([
+        AccountController.getAccounts(),
+        apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts()
+      ]);
+      const keysIdsBase64 = keysIdsWithAccounts.map(([keyIdBase64]) => keyIdBase64);
+      signedInAccounts.forEach(([accountNumber, accountData]) => {
+        accounts[accountNumber] = accountData.userId;
+      });
 
-    const payload: ServicePushPingTaskPayload = {
-      localNotifications: this.localNotificationsAvailable,
-      lang: lang,
-      settings: this.settings,
-      accounts,
-      keysIdsBase64,
-      keysIdsWithAccounts
-    };
+      const payload: ServicePushPingTaskPayload = {
+        localNotifications: this.localNotificationsAvailable,
+        lang: lang,
+        settings: this.settings,
+        accounts,
+        keysIdsBase64,
+        keysIdsWithAccounts
+      };
 
-    this.serviceMessagePort.invokeVoid('pushPing', payload);
-
-    this.isAliveTO = setTimeout(this.isAliveNotify, PING_PUSH_INTERVAL);
+      this.serviceMessagePort.invokeVoid('pushPing', payload);
+    } catch(error) {
+      this.log.error('failed to send push ping', error);
+    } finally {
+      if(this.isAvailable && !singleInstance.deactivatedReason) {
+        this.isAliveTO = setTimeout(this.isAliveNotify, PING_PUSH_INTERVAL);
+      }
+    }
   }
 
   public setSettings(newSettings: WebPushApiManager['settings']) {

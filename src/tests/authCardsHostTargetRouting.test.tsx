@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   sessionSet: vi.fn(),
   sessionDelete: vi.fn(),
   navigateCard: vi.fn(),
-  bootstrapIm: vi.fn()
+  bootstrapIm: vi.fn(),
+  privateCardImportError: undefined as Error | undefined
 }));
 
 vi.mock('@config/mtprotoTarget', () => ({
@@ -552,6 +553,33 @@ describe('AuthCardsHost target-specific routing', () => {
       dispose();
       dispose = undefined;
       document.body.replaceChildren();
+    }
+  });
+
+  it('reports a rejected private card import after the host has mounted', async() => {
+    mocks.privateCardImportError = new Error('private sign-in card chunk failed');
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const onCardLoadError = vi.fn();
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-failure');
+      dispose = render(() => <Host back={async() => {}} onCardLoadError={onCardLoadError}/>, document.body);
+      expect(onCardLoadError).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(onCardLoadError).toHaveBeenCalledOnce();
+        expect(onCardLoadError.mock.calls[0][0]).toMatchObject({cause: mocks.privateCardImportError});
+      });
+    } finally {
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      mocks.privateCardImportError = undefined;
+      vi.resetModules();
     }
   });
 });

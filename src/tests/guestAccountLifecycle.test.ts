@@ -696,15 +696,19 @@ describe('guest account lifecycle', () => {
       accountUserId: 42,
       accountNumber: 1
     }];
-    const logOut = vi.fn().mockResolvedValue(undefined);
+    const logOut = vi.fn(async() => {
+      state.records = [];
+    });
     const notifyInvalidation = vi.fn();
     state.dependencies.logOut = logOut;
     state.dependencies.notifyInvalidation = notifyInvalidation;
+    const writeCredentials = vi.spyOn(state.dependencies, 'writeCredentials');
 
     await expect(createGuestAccountLifecycle(state.dependencies).forget()).resolves.toEqual({kind: 'forgotten'});
 
     expect(state.records).toHaveLength(0);
     expect(logOut).toHaveBeenCalledWith(1);
+    expect(writeCredentials).not.toHaveBeenCalled();
     expect(notifyInvalidation).toHaveBeenCalledWith(IDENTITY.serverId);
   });
 
@@ -722,13 +726,52 @@ describe('guest account lifecycle', () => {
       accountUserId: 42,
       accountNumber: 1
     }];
-    const logOut = vi.fn().mockResolvedValue(undefined);
+    const logOut = vi.fn(async() => {
+      state.records = [];
+    });
     state.dependencies.logOut = logOut;
 
     await expect(createGuestAccountLifecycle(state.dependencies).forget()).resolves.toEqual({kind: 'forgotten'});
 
     expect(logOut).toHaveBeenCalledWith(2);
     expect(state.records).toHaveLength(0);
+  });
+
+  it('lets the locked logout cleanup finish removing guest credentials if the tab switches during its write', async() => {
+    const state = makeDependencies();
+    state.accountUserId = 42;
+    const guestA: GuestCredentialRecords[number] = {
+      version: 1,
+      serverId: IDENTITY.serverId,
+      keyFingerprint: IDENTITY.keyFingerprint,
+      username: `guest_${'a'.repeat(16)}`,
+      password: 'P'.repeat(43),
+      status: 'committed',
+      accountUserId: 42,
+      accountNumber: 1
+    };
+    state.records = [{...guestA}];
+    const flush = createDeferred<void>();
+    const originalWrite = state.dependencies.writeCredentials;
+    const writeCredentials = vi.fn(async(records: GuestCredentialRecords) => {
+      await originalWrite(records);
+      await flush.promise;
+    });
+    state.dependencies.writeCredentials = writeCredentials;
+    const logOut = vi.fn(async(accountNumber: 1 | 2 | 3 | 4) => {
+      if(state.currentAccountNumber !== accountNumber) throw new Error('logout target is no longer selected');
+      await state.dependencies.writeCredentials(state.records.filter((record) => record.accountUserId !== 42));
+    });
+    state.dependencies.logOut = logOut;
+
+    const pending = createGuestAccountLifecycle(state.dependencies).forget({accountNumber: 1, accountUserId: 42});
+    await vi.waitFor(() => expect(writeCredentials).toHaveBeenCalledOnce());
+    state.currentAccountNumber = 2;
+    flush.resolve();
+
+    await expect(pending).resolves.toEqual({kind: 'forgotten'});
+    expect(logOut).toHaveBeenCalledWith(1);
+    expect(state.records).toEqual([]);
   });
 
   it('does not forget another guest when the tab switched accounts while the sign-out waited', async() => {
@@ -794,6 +837,7 @@ describe('guest account lifecycle', () => {
     ];
     state.dependencies.logOut = vi.fn(async(accountNumber: 1 | 2 | 3 | 4) => {
       slots = accountNumber === 1 ? {1: 43} : slots;
+      state.records = state.records.filter((record) => record.accountUserId !== 42);
     });
     const lifecycle = createGuestAccountLifecycle(state.dependencies);
 

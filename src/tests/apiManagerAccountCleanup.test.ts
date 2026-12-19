@@ -121,6 +121,93 @@ describe('API manager account cleanup', () => {
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
   });
 
+  it('clears signed-in guest credentials inside logout cleanup if the selected account changes during the write', async() => {
+    writeSlot('account1', {userId: '42', dcId: 2});
+    writeSlot('account2', {userId: '43', dcId: 2});
+    expect(String((await AccountController.get(1, true)).userId)).toBe('42');
+    await sessionStorage.delete('guestCredentials');
+    await saveGuestCredentials([
+      {
+        version: 1,
+        serverId: identity.serverId,
+        keyFingerprint: identity.keyFingerprint,
+        username: `guest_${'a'.repeat(16)}`,
+        password: 'P'.repeat(43),
+        status: 'committed',
+        accountUserId: 42,
+        accountNumber: 1
+      },
+      {
+        version: 1,
+        serverId: identity.serverId,
+        keyFingerprint: identity.keyFingerprint,
+        username: `guest_${'b'.repeat(16)}`,
+        password: 'Q'.repeat(43),
+        status: 'committed',
+        accountUserId: 43,
+        accountNumber: 2
+      }
+    ]);
+
+    let selectedAccount: ActiveAccountNumber = 1;
+    let finishFlush!: () => void;
+    const flushPending = new Promise<void>((resolve) => { finishFlush = resolve; });
+    let startCredentialFlush!: () => void;
+    const credentialFlushStarted = new Promise<void>((resolve) => { startCredentialFlush = resolve; });
+    const flush = sessionStorage.flush.bind(sessionStorage);
+    const flushSpy = vi.spyOn(sessionStorage, 'flush').mockImplementation(async() => {
+      const records = await sessionStorage.get('guestCredentials', false);
+      if(records?.length === 1 && records[0].accountUserId === 43) {
+        startCredentialFlush();
+        await flushPending;
+      }
+      await flush();
+    });
+    const manager = createManager(1, 42);
+    const managerLogOut = vi.spyOn(manager, 'logOut');
+    const writeCredentials = vi.fn(saveGuestCredentials);
+    const lifecycle = createGuestAccountLifecycle({
+      getServerIdentity: () => identity,
+      isServerIdentityCurrent: () => true,
+      getCurrentAccountNumber: () => selectedAccount,
+      getAccountUserId: async(accountNumber) => (await AccountController.get(accountNumber)).userId,
+      readCredentials: () => sessionStorage.get('guestCredentials', false),
+      writeCredentials,
+      clearInvalidatedAccount: (accountNumber, userId, expectedSlotUserId) =>
+        manager.clearInvalidatedGuestAccount(accountNumber, userId, expectedSlotUserId),
+      withServerLock: async(_name, callback) => callback(),
+      invokeApi: async() => undefined,
+      setUser: async() => {},
+      updatePasswordSettings: async() => true,
+      verifyPassword: async() => true,
+      signInWithPassword: async() => false,
+      logOut: async(accountNumber) => {
+        if(selectedAccount !== accountNumber) throw new Error('logout target is no longer selected');
+        return manager.logOut();
+      },
+      notifyInvalidation: vi.fn(),
+      subscribeInvalidation: () => () => {}
+    });
+
+    const forgetting = lifecycle.forget({accountNumber: 1, accountUserId: 42});
+    await credentialFlushStarted;
+    expect(flushSpy).toHaveBeenCalled();
+    expect(managerLogOut).toHaveBeenCalledOnce();
+    expect(writeCredentials).not.toHaveBeenCalled();
+    selectedAccount = 2;
+    finishFlush();
+
+    const result = await forgetting;
+    expect(writeCredentials).not.toHaveBeenCalled();
+    expect(managerLogOut).toHaveBeenCalledOnce();
+    expect(result).toEqual({kind: 'forgotten'});
+    expect(await sessionStorage.get('guestCredentials', false)).toMatchObject([
+      {accountUserId: 43, username: `guest_${'b'.repeat(16)}`}
+    ]);
+    expect((await AccountController.get(1, true)).userId).toBe(43);
+    expect((await AccountController.get(2, true)).userId).toBeUndefined();
+  });
+
   it('migrates a duplicate to the slot its account actually moves to under the lock', async() => {
     writeSlot('account2', {userId: '9', dcId: 2});
     writeSlot('account3', {userId: '5', isTest: true, dcId: 2});

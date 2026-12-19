@@ -532,7 +532,10 @@ export async function canSaveAccounts() {
 }
 
 // * a click left for a tab of its account: a tab of another account that pings takes nothing and the click stays
-async function deliverPendingNotification(source: MessageEventSource) {
+async function deliverPendingNotification(
+  source: MessageEventSource,
+  accounts: ServicePushPingTaskPayload['accounts']
+) {
   const pending = pendingNotification;
   if(!pending) {
     return;
@@ -545,8 +548,18 @@ async function deliverPendingNotification(source: MessageEventSource) {
     return;
   }
 
+  let recipientAccountNumber = pending.accountNumber;
+  if(recipientAccountNumber === undefined) {
+    const recipient = Object.entries(accounts || {}).find(([, userId]) => String(userId) === String(pending.user_id));
+    if(!recipient) {
+      return;
+    }
+    recipientAccountNumber = +recipient[0] as ActiveAccountNumber;
+    pending.accountNumber = recipientAccountNumber;
+  }
+
   const accountNumber = await getClientAccount(pingClient);
-  if(pendingNotification !== pending || (pending.accountNumber !== undefined && accountNumber !== pending.accountNumber)) {
+  if(pendingNotification !== pending || accountNumber !== recipientAccountNumber) {
     return;
   }
 
@@ -558,7 +571,7 @@ export async function onPing(payload: ServicePushPingTaskPayload, source?: Messa
   localNotificationsAvailable = payload.localNotifications;
 
   if(pendingNotification && source) {
-    await deliverPendingNotification(source);
+    await deliverPendingNotification(source, payload.accounts);
   }
 
   if(payload.lang) {
