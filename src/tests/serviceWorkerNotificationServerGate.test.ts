@@ -1,10 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({invokeVoid: vi.fn()}));
+const mocks = vi.hoisted(() => ({invoke: vi.fn(async() => true)}));
 
 vi.mock('@lib/serviceWorker/index.service', () => ({
   log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()}),
-  serviceMessagePort: {invokeVoid: mocks.invokeVoid}
+  serviceMessagePort: {invoke: mocks.invoke}
 }));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
@@ -54,7 +54,7 @@ describe('service worker notification server gate', () => {
     await handled!;
 
     expect(client.focus).not.toHaveBeenCalled();
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), client);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, client);
   });
 
   it('does not route a notification click to a window that handshaked with another server, even on its account', async() => {
@@ -91,7 +91,7 @@ describe('service worker notification server gate', () => {
 
     expect(own.focus, 'the own server\'s window of the account was not routed to').toHaveBeenCalled();
     expect(foreign.focus).not.toHaveBeenCalled();
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), foreign);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200}), own);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, foreign);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200}), false, own);
   });
 });
