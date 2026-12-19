@@ -1,4 +1,4 @@
-import {beforeEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
 const session = vi.hoisted(() => ({
   cached: {} as Record<string, any>,
@@ -37,9 +37,24 @@ beforeEach(() => {
   session.writes.length = 0;
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 it('does not restore a cleared account from its cached backfill source', async() => {
   await AccountController.get(2);
 
   expect(session.persisted.account2).toBeUndefined();
   expect(session.writes.some((values) => Object.prototype.hasOwnProperty.call(values, 'account2'))).toBe(false);
+});
+
+it('keeps the account update successful when the account-count refresh fails', async() => {
+  vi.spyOn(AccountController, 'getTotalAccounts').mockRejectedValue(new Error('storage is unavailable'));
+  vi.spyOn(AccountController, 'updateStorageForLegacy').mockResolvedValue(undefined);
+
+  const updated = await AccountController.update(1, {userId: 2});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(updated.userId).toBe(2);
+  expect(session.persisted.number_of_accounts).toBeUndefined();
 });

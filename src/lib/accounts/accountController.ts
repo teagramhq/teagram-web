@@ -110,7 +110,7 @@ export class AccountController extends StaticUtilityClass {
   }
 
   static async update(accountNumber: ActiveAccountNumber, data: Partial<AccountSessionData>, overrideAll = false) {
-    return this.withAccountWriteLock(accountNumber, async() => {
+    const updatedData = await this.withAccountWriteLock(accountNumber, async() => {
       const prevData = await sessionStorage.getFresh(`account${accountNumber}`) || {} as AccountSessionData;
 
       const updatedData = {
@@ -121,15 +121,14 @@ export class AccountController extends StaticUtilityClass {
       this.fillMissingData(updatedData);
 
       await this.saveAccountData(accountNumber, updatedData);
-
-      (async() => {
-        sessionStorage.set({
-          number_of_accounts: await this.getTotalAccounts()
-        });
-      })();
-
       return updatedData;
     });
+
+    void this.getTotalAccounts()
+    .then((number_of_accounts) => sessionStorage.set({number_of_accounts}))
+    .catch(() => {});
+
+    return updatedData;
   }
 
   private static async saveAccountData(accountNumber: ActiveAccountNumber, data: AccountSessionData) {
