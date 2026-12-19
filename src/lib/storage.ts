@@ -192,7 +192,6 @@ export default class AppStorage<
       }
 
       if(!shouldUseEncryptedStorage) {
-        this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
         return {kind: 'plain', storage: this.getPlainStorage()};
       }
 

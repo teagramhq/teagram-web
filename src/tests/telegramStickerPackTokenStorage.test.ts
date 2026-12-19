@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const idbDatabase = vi.hoisted(() => ({
   stores: new Map<string, Map<string, unknown>>(),
   getFailure: undefined as Error | undefined,
+  getFailureDatabase: undefined as string | undefined,
   saveFailure: undefined as Error | undefined,
   clearFailure: undefined as Error | undefined
 }));
@@ -29,7 +30,9 @@ vi.mock('@lib/files/idb', () => ({
     }
 
     async get<T>(keys: string | string[], _storeName?: string, suppressValueLogging = false): Promise<T | T[]> {
-      if(idbDatabase.getFailure) throw idbDatabase.getFailure;
+      if(idbDatabase.getFailure && (!idbDatabase.getFailureDatabase || this.dbName === idbDatabase.getFailureDatabase)) {
+        throw idbDatabase.getFailure;
+      }
       const values = Array.isArray(keys) ? keys.map((key) => this.store.get(key)) as T[] : this.store.get(keys) as T;
       void suppressValueLogging;
       return values;
@@ -178,6 +181,7 @@ beforeEach(async() => {
   await AppStorage.toggleEncryptedForAll(false);
   await clearMockDatabases();
   idbDatabase.getFailure = undefined;
+  idbDatabase.getFailureDatabase = undefined;
   idbDatabase.saveFailure = undefined;
   idbDatabase.clearFailure = undefined;
   try {
@@ -188,6 +192,7 @@ beforeEach(async() => {
 afterEach(async() => {
   vi.restoreAllMocks();
   idbDatabase.getFailure = undefined;
+  idbDatabase.getFailureDatabase = undefined;
   idbDatabase.saveFailure = undefined;
   idbDatabase.clearFailure = undefined;
   DeferredIsUsingPasscode.resolveDeferred(false);
@@ -271,6 +276,7 @@ describe('Telegram bot token storage', () => {
     const errorLog = vi.fn();
     (storage as any).log = {error: errorLog};
     const failure = new Error('read failed');
+    idbDatabase.getFailureDatabase = getDatabaseState(accountNumber).name;
     idbDatabase.getFailure = failure;
 
     await expect(storage.get('telegramBotToken', false)).rejects.toBe(failure);
