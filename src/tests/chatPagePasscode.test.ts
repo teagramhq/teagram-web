@@ -1,18 +1,44 @@
 import {afterEach, expect, it, vi} from 'vitest';
 
-const state = vi.hoisted(() => ({
-  events: [] as string[],
-  rejectPrepare: false,
-  rejectServiceToggle: undefined as boolean | undefined,
-  mainToggleErrors: [] as (string | undefined)[],
-  legacyCleanupErrors: [] as (string | undefined)[],
-  waitForLegacyPasscode: false,
-  passcodeData: undefined as any,
-  settingsReadError: undefined as unknown,
-  settings: {passcode: {enabled: false}} as any,
-  managerSettings: {passcode: {enabled: false}} as any,
-  coldRestart: false
-}));
+const state = vi.hoisted(() => {
+  const toBytes = (value: string) => new Uint8Array([...value].map((character) => character.charCodeAt(0)));
+  const hashPasscode = (passcode: string, salt: Uint8Array) => {
+    const passcodeBytes = toBytes(passcode);
+    const hash = new Uint8Array(passcodeBytes.length + salt.length);
+    hash.set(passcodeBytes);
+    hash.set(salt, passcodeBytes.length);
+    return hash;
+  };
+
+  return {
+    events: [] as string[],
+    rejectPrepare: false,
+    rejectServiceToggle: undefined as boolean | undefined,
+    mainToggleErrors: [] as (string | undefined)[],
+    legacyCleanupErrors: [] as (string | undefined)[],
+    waitForLegacyPasscode: false,
+    passcodeData: undefined as any,
+    settingsReadError: undefined as unknown,
+    settings: {passcode: {enabled: false}} as any,
+    managerSettings: {passcode: {enabled: false}} as any,
+    accountGetCalls: [] as {accountNumber: number, updating?: boolean}[],
+    coldRestart: false,
+    recoveryToggleGate: null as null | {started: () => void, wait: Promise<void>},
+    enableToggleGate: null as null | {started: () => void, wait: Promise<void>},
+    changePasscodeGate: null as null | {started: () => void, wait: Promise<void>},
+    keySaves: [] as unknown[],
+    hashPasscode,
+    makePasscodeData: (passcode: string, recoveryPending = false) => {
+      const verificationSalt = toBytes(`${passcode}:verification`);
+      return {
+        verificationHash: hashPasscode(passcode, verificationSalt),
+        verificationSalt,
+        encryptionSalt: toBytes(`${passcode}:encryption`),
+        recoveryPending
+      };
+    }
+  };
+});
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
   rootScope: {
@@ -29,8 +55,27 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
       state.events.push(type);
       if(type === 'toggleCacheStorage') state.events.push(`main-cache:${payload}`);
       if(type === 'toggleLockOthers') state.events.push(`toggleLockOthers:${payload}`);
+      if(type === 'changePasscode') state.events.push(`change-passcode-lock-held:${payload.migrationLockHeld}`);
+      if(type === 'changePasscode' && state.changePasscodeGate) {
+        const gate = state.changePasscodeGate;
+        state.changePasscodeGate = null;
+        gate.started();
+        await gate.wait;
+      }
       if(type === 'toggleUsingPasscode') {
         state.events.push(`main-toggle:${payload.isUsingPasscode}`);
+        if(state.enableToggleGate && payload.isUsingPasscode) {
+          const gate = state.enableToggleGate;
+          state.enableToggleGate = null;
+          gate.started();
+          await gate.wait;
+        }
+        if(state.recoveryToggleGate && payload.isUsingPasscode) {
+          const gate = state.recoveryToggleGate;
+          state.recoveryToggleGate = null;
+          gate.started();
+          await gate.wait;
+        }
         const error = state.mainToggleErrors.shift();
         if(error) throw new Error(error);
       }
@@ -46,9 +91,21 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     }}
   }
 })}));
-vi.mock('@lib/passcode/utils', () => ({createEncryptionArtifactsForPasscode: async() => ({
-  verificationHash: new Uint8Array(), verificationSalt: new Uint8Array(), encryptionSalt: new Uint8Array(), encryptionKey: {}
-}), deriveEncryptionKey: async() => ({})}));
+vi.mock('@lib/passcode/utils', () => ({
+  createEncryptionArtifactsForPasscode: async(passcode: string) => ({
+    ...state.makePasscodeData(passcode),
+    encryptionKey: {passcode}
+  }),
+  deriveEncryptionKey: async(passcode: string, salt: Uint8Array) => ({passcode, salt: Array.from(salt)}),
+  hashPasscode: async(passcode: string, salt: Uint8Array) => state.hashPasscode(passcode, salt)
+}));
+vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>();
+  return {
+    ...original,
+    isPasscodeStorageEnabledPersisted: async() => !!state.settings?.passcode?.enabled || !!state.passcodeData?.recoveryPending
+  };
+});
 vi.mock('@lib/commonStateStorage', () => ({default: {
   get: async(key: string) => key === 'passcode' ? state.passcodeData : state.settings,
   getStrict: async(key: string) => {
@@ -89,7 +146,10 @@ vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, as
 vi.mock('@lib/accounts/accountController', async() => {
   const DeferredIsUsingPasscode = (await import('@lib/passcode/deferredIsUsingPasscode')).default;
   return {default: {
-    get: async() => ({}),
+    get: async(accountNumber: number, updating?: boolean) => {
+      state.accountGetCalls.push({accountNumber, updating});
+      return {};
+    },
     updateStorageForLegacy: async(value: any) => {
       state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`);
       if(value === null && state.waitForLegacyPasscode) {
@@ -101,19 +161,24 @@ vi.mock('@lib/accounts/accountController', async() => {
     }
   }};
 });
-vi.mock('@lib/passcode/keyStore', () => ({default: {save: (key: unknown) => { state.events.push(`key:${key === null ? 'clear' : 'set'}`); }}}));
+vi.mock('@lib/passcode/keyStore', () => ({default: {save: (key: unknown) => {
+  state.keySaves.push(key);
+  state.events.push(`key:${key === null ? 'clear' : 'set'}`);
+}}}));
 vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {
   lock: async() => { state.events.push('lock-screen'); }
 }}));
 
 import {usePasscodeActions} from '@lib/passcode/actions';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
 
 afterEach(() => {
   state.coldRestart = false;
   state.legacyCleanupErrors = [];
   state.waitForLegacyPasscode = false;
+  state.accountGetCalls.length = 0;
 });
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -154,12 +219,200 @@ it('clears snapshots before making a local passcode persistent', async() => {
   }
 });
 
+it('preserves the first passcode when a second tab enables it concurrently', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.keySaves.length = 0;
+  state.settings = {passcode: {enabled: false}};
+  state.passcodeData = undefined;
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(false);
+
+  let signalToggle!: () => void;
+  const toggleStarted = new Promise<void>((resolve) => signalToggle = resolve);
+  let releaseToggle!: () => void;
+  const toggleGate = new Promise<void>((resolve) => releaseToggle = resolve);
+  state.enableToggleGate = {started: signalToggle, wait: toggleGate};
+
+  let secondEnableRejected = false;
+  let firstPasscodeStillValid = false;
+  let firstPasscodeUnlocked = false;
+  try {
+    const actions = usePasscodeActions();
+    const firstEnable = actions.enablePasscode('first passcode');
+    await toggleStarted;
+    const secondEnable = actions.enablePasscode('second passcode');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    releaseToggle();
+
+    await firstEnable;
+    try {
+      await secondEnable;
+    } catch(error) {
+      secondEnableRejected = true;
+    }
+
+    firstPasscodeStillValid = await actions.isMyPasscode('first passcode');
+    state.coldRestart = true;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(true);
+    try {
+      await actions.unlockWithPasscode('first passcode');
+      firstPasscodeUnlocked = true;
+    } catch(error) {
+      firstPasscodeUnlocked = false;
+    }
+  } finally {
+    releaseToggle();
+    state.enableToggleGate = null;
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    state.coldRestart = false;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+
+  expect(secondEnableRejected).toBe(true);
+  expect(firstPasscodeStillValid).toBe(true);
+  expect(firstPasscodeUnlocked).toBe(true);
+  expect(state.keySaves[state.keySaves.length - 1]).toMatchObject({passcode: 'first passcode'});
+});
+
+it('rejects a queued unlock after another tab changes the passcode', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.keySaves.length = 0;
+  state.settings = {passcode: {enabled: true}};
+  state.passcodeData = state.makePasscodeData('old passcode');
+
+  let signalChange!: () => void;
+  const changeStarted = new Promise<void>((resolve) => signalChange = resolve);
+  let releaseChange!: () => void;
+  const changeGate = new Promise<void>((resolve) => releaseChange = resolve);
+  state.changePasscodeGate = {started: signalChange, wait: changeGate};
+
+  const lockManager = (navigator as any).locks;
+  const originalRequest = lockManager.request.bind(lockManager);
+  let requestCount = 0;
+  let signalQueued!: () => void;
+  const queued = new Promise<void>((resolve) => signalQueued = resolve);
+  vi.stubGlobal('navigator', {...navigator, locks: {request: (name: string, callback: () => Promise<unknown>) => {
+    if(name === 'passcode-storage-migration' && ++requestCount === 2) signalQueued();
+    return originalRequest(name, callback);
+  }}});
+
+  let oldPasscodeVerified = false;
+  let staleUnlockRejected = false;
+  try {
+    const actions = usePasscodeActions();
+    const change = actions.changePasscode('new passcode');
+    await changeStarted;
+    oldPasscodeVerified = await actions.isMyPasscode('old passcode');
+    const unlock = actions.unlockWithPasscode('old passcode');
+    await queued;
+
+    releaseChange();
+    await change;
+    try {
+      await unlock;
+    } catch(error) {
+      staleUnlockRejected = true;
+    }
+  } finally {
+    releaseChange();
+    state.changePasscodeGate = null;
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    vi.unstubAllGlobals();
+  }
+
+  expect(oldPasscodeVerified).toBe(true);
+  expect(staleUnlockRejected).toBe(true);
+  expect(state.keySaves).toHaveLength(1);
+  expect(state.keySaves[0]).toMatchObject({passcode: 'new passcode'});
+  expect(state.events).not.toContain('toggleLockOthers:false');
+});
+
 it('does not resume snapshots until passcode metadata has been removed', async() => {
   state.events.length = 0;
   blockSnapshotReads();
   await usePasscodeActions().disablePasscode();
   expect(state.events.indexOf('delete-passcode')).toBeGreaterThanOrEqual(0);
   expect(state.events.indexOf('delete-passcode')).toBeLessThan(state.events.indexOf('resumePasscodeSnapshots'));
+});
+
+it('avoids the account backfill lock while passcode migration is held', async() => {
+  blockSnapshotReads();
+  await usePasscodeActions().disablePasscode();
+  expect(state.accountGetCalls).toEqual([{accountNumber: 1, updating: true}]);
+});
+
+it('waits for an in-flight storage migration before changing the passcode', async() => {
+  state.events.length = 0;
+
+  let lockHeld = false;
+  const waiters: (() => void)[] = [];
+  let notifyQueued!: () => void;
+  const queued = new Promise<void>((resolve) => notifyQueued = resolve);
+  let queuedNotified = false;
+  const request = vi.fn(async(name: string, callback: () => Promise<unknown>) => {
+    if(lockHeld) {
+      if(!queuedNotified) {
+        queuedNotified = true;
+        notifyQueued();
+      }
+      await new Promise<void>((resolve) => waiters.push(resolve));
+    }
+
+    lockHeld = true;
+    try {
+      return await callback();
+    } finally {
+      lockHeld = false;
+      waiters.shift()?.();
+    }
+  });
+  vi.stubGlobal('navigator', {...navigator, locks: {request}});
+
+  let signalMigrationStarted!: () => void;
+  const migrationStarted = new Promise<void>((resolve) => signalMigrationStarted = resolve);
+  let releaseMigration!: () => void;
+  const migrationGate = new Promise<void>((resolve) => releaseMigration = resolve);
+  const migration = withPasscodeStorageMigrationLock(async() => {
+    state.events.push('migration-started');
+    signalMigrationStarted();
+    await migrationGate;
+    state.events.push('migration-finished');
+  });
+  await migrationStarted;
+
+  const passcodeChange = usePasscodeActions().changePasscode('new passcode');
+
+  try {
+    const outcome = await Promise.race([
+      queued.then(() => 'queued'),
+      passcodeChange.then(() => 'completed')
+    ]);
+
+    expect(outcome).toBe('queued');
+    expect(request.mock.calls.map(([name]) => name)).toEqual([
+      'passcode-storage-migration',
+      'passcode-storage-migration'
+    ]);
+    expect(state.events).toEqual(['migration-started']);
+  } finally {
+    releaseMigration();
+    try {
+      await Promise.all([migration, passcodeChange]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  expect(state.events.indexOf('migration-finished')).toBeLessThan(state.events.indexOf('changePasscode'));
+  expect(state.events).toContain('change-passcode-lock-held:true');
 });
 
 it('keeps passcode enabled until both workers finish disabling encryption', async() => {
@@ -225,12 +478,7 @@ it('retries a persisted passcode recovery before unlocking', async() => {
   state.coldRestart = true;
   state.mainToggleErrors = [];
   state.rejectServiceToggle = undefined;
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   state.settings = {passcode: {enabled: false}};
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
@@ -250,15 +498,51 @@ it('retries a persisted passcode recovery before unlocking', async() => {
   state.coldRestart = false;
 });
 
+it('serializes simultaneous startup recovery and rechecks the persisted recovery state', async() => {
+  const previousSettings = state.settings;
+  const previousPasscodeData = state.passcodeData;
+  state.events.length = 0;
+  state.coldRestart = true;
+  state.mainToggleErrors = [];
+  state.rejectServiceToggle = undefined;
+  state.passcodeData = state.makePasscodeData('a passcode', true);
+  state.settings = {passcode: {enabled: false}};
+  let signalToggle!: () => void;
+  const toggleStarted = new Promise<void>((resolve) => signalToggle = resolve);
+  let releaseToggle!: () => void;
+  const toggleGate = new Promise<void>((resolve) => releaseToggle = resolve);
+  state.recoveryToggleGate = {started: signalToggle, wait: toggleGate};
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(true);
+
+  try {
+    const firstUnlock = usePasscodeActions().unlockWithPasscode('a passcode');
+    await toggleStarted;
+    const secondUnlock = usePasscodeActions().unlockWithPasscode('a passcode');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(state.events.filter((event) => event === 'main-toggle:true')).toHaveLength(1);
+
+    releaseToggle();
+    await Promise.all([firstUnlock, secondUnlock]);
+
+    expect(state.events.filter((event) => event === 'main-toggle:true')).toHaveLength(1);
+    expect(state.passcodeData.recoveryPending).toBe(false);
+  } finally {
+    releaseToggle();
+    state.recoveryToggleGate = null;
+    state.settings = previousSettings;
+    state.passcodeData = previousPasscodeData;
+    state.coldRestart = false;
+    DeferredIsUsingPasscode.resetDeferred();
+    DeferredIsUsingPasscode.resolveDeferred(false);
+  }
+});
+
 it('keeps startup locked and the recovery marker when migration retry fails', async() => {
   state.events.length = 0;
   state.mainToggleErrors = ['startup migration failed'];
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 
@@ -278,12 +562,7 @@ it('syncs recovered settings into the live app state manager', async() => {
   state.events.length = 0;
   state.coldRestart = false;
   state.managerSettings = {passcode: {enabled: false}};
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 
@@ -315,12 +594,7 @@ it('retries recovery in the same tab after legacy cleanup fails', async() => {
   state.legacyCleanupErrors = ['first legacy cleanup failed'];
   state.settings = {passcode: {enabled: false}};
   state.managerSettings = {passcode: {enabled: false}};
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
   const resolveDeferred = DeferredIsUsingPasscode.resolveDeferred;
@@ -357,12 +631,7 @@ it('re-enables page and worker caches when recovery completes', async() => {
   state.events.length = 0;
   state.coldRestart = false;
   state.settings = {passcode: {enabled: false}};
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 
@@ -387,12 +656,7 @@ it('uses defaults when no settings row exists during recovery', async() => {
   state.events.length = 0;
   state.coldRestart = true;
   state.settings = undefined;
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 
@@ -418,12 +682,7 @@ it('keeps startup locked when the settings read fails during recovery', async() 
   state.events.length = 0;
   state.coldRestart = true;
   state.settingsReadError = new Error('settings read failed');
-  state.passcodeData = {
-    verificationHash: new Uint8Array(),
-    verificationSalt: new Uint8Array(),
-    encryptionSalt: new Uint8Array(),
-    recoveryPending: true
-  };
+  state.passcodeData = state.makePasscodeData('a passcode', true);
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(true);
 

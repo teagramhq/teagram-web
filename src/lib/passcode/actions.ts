@@ -11,6 +11,7 @@ import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
@@ -60,10 +61,14 @@ export function usePasscodeActions() {
   }
 
   async function enablePasscode(passcode: string) {
-    return withPasscodeSnapshotLock(() => enablePasscodeLocked(passcode));
+    return withPasscodeSnapshotLock(() =>
+      withPasscodeStorageMigrationLock(() => enablePasscodeLocked(passcode))
+    );
   }
 
   async function enablePasscodeLocked(passcode: string) {
+    if(await isPasscodeStorageEnabledPersisted()) throw new Error('A passcode is already enabled');
+
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
 
@@ -96,7 +101,7 @@ export function usePasscodeActions() {
     let serviceWorkerAttempted = false;
     try {
       mainWorkerAttempted = true;
-      await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+      await apiManagerProxy.invoke('toggleUsingPasscode', {...togglePayload, migrationLockHeld: true});
       serviceWorkerAttempted = true;
       await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', ...togglePayload});
     } catch(error) {
@@ -104,7 +109,7 @@ export function usePasscodeActions() {
 
       if(mainWorkerAttempted) {
         try {
-          await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+          await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false, migrationLockHeld: true});
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -122,7 +127,7 @@ export function usePasscodeActions() {
         const recoveryErrors: unknown[] = [];
 
         try {
-          await apiManagerProxy.invoke('toggleUsingPasscode', togglePayload);
+          await apiManagerProxy.invoke('toggleUsingPasscode', {...togglePayload, migrationLockHeld: true});
         } catch(recoveryError) {
           recoveryErrors.push(recoveryError);
         }
@@ -189,7 +194,7 @@ export function usePasscodeActions() {
       await commonStateStorage.setDurably({settings: state.settings});
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
-      await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+      await AccountController.updateStorageForLegacy(null, true); // remove access keys from unencrypted local storage
       await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
     } catch(error) {
       const lockErrors = await lockForPasscodeRecovery();
@@ -208,18 +213,27 @@ export function usePasscodeActions() {
     await enableCacheStorages();
   }
 
-  async function isMyPasscode(passcode: string) {
-    const passcodeData = await commonStateStorage.get('passcode', false);
+  async function verifyPasscode(passcode: string, passcodeData: {
+    verificationHash?: Uint8Array,
+    verificationSalt?: Uint8Array
+  } | undefined) {
     if(!passcodeData?.verificationHash || !passcodeData?.verificationSalt) return false;
 
     const hashed = await hashPasscode(passcode, passcodeData.verificationSalt);
-    passcode = ''; // forget
-
     return bytesCmpConstTime(hashed, passcodeData.verificationHash);
   }
 
+  async function isMyPasscode(passcode: string) {
+    const passcodeData = await commonStateStorage.get('passcode', false);
+    const isPasscodeCorrect = await verifyPasscode(passcode, passcodeData);
+    passcode = ''; // forget
+    return isPasscodeCorrect;
+  }
+
   async function disablePasscode() {
-    return withPasscodeSnapshotLock(disablePasscodeLocked);
+    return withPasscodeSnapshotLock(() =>
+      withPasscodeStorageMigrationLock(disablePasscodeLocked)
+    );
   }
 
   async function disablePasscodeLocked() {
@@ -229,7 +243,7 @@ export function usePasscodeActions() {
     await disableCacheStorages();
     await clearCacheStorages();
 
-    await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+    await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false, migrationLockHeld: true});
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
 
     const [, setAppSettings] = useAppSettings();
@@ -245,7 +259,8 @@ export function usePasscodeActions() {
       await commonStateStorage.delete('passcode');
 
       // Reverse the legacy-storage strip performed when enabling the passcode.
-      await AccountController.updateStorageForLegacy(await AccountController.get(1));
+      // Skip account backfill here; it takes account-write while this flow holds the migration lock.
+      await AccountController.updateStorageForLegacy(await AccountController.get(1, true), true);
     } finally {
       try {
         await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
@@ -259,6 +274,10 @@ export function usePasscodeActions() {
    * Note: Re-encrypts everything with a different hash even if the passcode is the same
    */
   async function changePasscode(passcode: string) {
+    return withPasscodeStorageMigrationLock(() => changePasscodeLocked(passcode));
+  }
+
+  async function changePasscodeLocked(passcode: string) {
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
     passcode = ''; // forget
@@ -274,7 +293,8 @@ export function usePasscodeActions() {
 
     await apiManagerProxy.invoke('changePasscode', {
       toStore,
-      encryptionKey
+      encryptionKey,
+      migrationLockHeld: true
     });
     await apiManagerProxy.serviceMessagePort.invoke('saveEncryptionKey', encryptionKey);
 
@@ -291,15 +311,24 @@ export function usePasscodeActions() {
    * Warning! don't call on an unverified password
    */
   async function unlockWithPasscode(passcode: string) {
+    return withPasscodeStorageMigrationLock(() => unlockWithPasscodeLocked(passcode));
+  }
+
+  async function unlockWithPasscodeLocked(passcode: string) {
     const passcodeData = await commonStateStorage.get('passcode', false);
     if(!passcodeData?.encryptionSalt) throw new Error('No encryption salt found in storage');
 
+    if(!await verifyPasscode(passcode, passcodeData)) {
+      passcode = ''; // forget
+      throw new Error('Incorrect passcode');
+    }
+
     const encryptionKey = await deriveEncryptionKey(passcode, passcodeData.encryptionSalt);
-    passcode = ''; // forget;
+    passcode = ''; // forget
 
     if(passcodeData.recoveryPending) {
       try {
-        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
+        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey, migrationLockHeld: true});
         await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
 
         const settings = await commonStateStorage.getStrict('settings');
@@ -313,7 +342,7 @@ export function usePasscodeActions() {
         }
         EncryptionKeyStore.save(encryptionKey);
         DeferredIsUsingPasscode.resolveDeferred(true);
-        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+        await AccountController.updateStorageForLegacy(null, true); // remove access keys from unencrypted local storage
         await enableCacheStorages();
         await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
       } catch(error) {

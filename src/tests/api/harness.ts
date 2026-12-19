@@ -7,6 +7,7 @@ export type AccountSeed = {
   userId: number;
   dcId: number;
   authKeys: Partial<Record<TrueDcSeed, {key: string; salt: string; fingerprint?: string}>>;
+  pushKey?: string;
   timeOffset?: number;
   /** the account lives on the test DCs (1), or the production ones (0) - the keys mean nothing to the others */
   isTest?: boolean | 0 | 1;
@@ -101,7 +102,7 @@ export async function createTestClient(opts: CreateTestClientOpts) {
     managers,
     apiManager: managers.apiManager,
     dispose() {
-      // best-effort cleanup; networker timers will clear when the process exits
+      managers.networkerFactory.stopAll();
     }
   };
 }
@@ -152,6 +153,7 @@ async function seedLocalStorage(accountNumber: 1 | 2 | 3 | 4, seed: AccountSeed)
     userId: seed.userId,
     dcId: seed.dcId
   };
+  if(seed.pushKey) accountData.push_key = seed.pushKey;
 
   for(const dcIdStr in seed.authKeys) {
     const dcId = Number(dcIdStr) as TrueDcSeed;

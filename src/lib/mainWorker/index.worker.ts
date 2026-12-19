@@ -279,12 +279,13 @@ port.addMultipleEventsListeners({
     }
 
     let appStorageMigrated = false;
+    const migrationLockHeld = payload.migrationLockHeld ?? false;
     try {
-      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode);
+      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode, migrationLockHeld);
       appStorageMigrated = true;
 
-      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable();
-      else await sessionStorage.decryptEncryptable();
+      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable(migrationLockHeld);
+      else await sessionStorage.decryptEncryptable(migrationLockHeld);
     } catch(error) {
       const rollbackErrors: unknown[] = [];
       const migrationRollbackErrors = (error as any)?.rollbackErrors;
@@ -292,7 +293,7 @@ port.addMultipleEventsListeners({
 
       if(appStorageMigrated) {
         try {
-          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode);
+          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode, migrationLockHeld);
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -303,13 +304,13 @@ port.addMultipleEventsListeners({
           const recoveryErrors: unknown[] = [];
 
           try {
-            await AppStorage.toggleEncryptedForAll(true);
+            await AppStorage.toggleEncryptedForAll(true, migrationLockHeld);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }
 
           try {
-            await sessionStorage.encryptEncryptable();
+            await sessionStorage.encryptEncryptable(migrationLockHeld);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }
@@ -366,14 +367,14 @@ port.addMultipleEventsListeners({
     isLocked = false;
   },
 
-  changePasscode: async({toStore, encryptionKey}, source) => {
+  changePasscode: async({toStore, encryptionKey, migrationLockHeld}, source) => {
     const previousKey = EncryptionKeyStore.getUndeferred();
     const previousPasscode = await commonStateStorage.get('passcode', false);
 
     // * the storages have to be read while the old key is still around, the ones that were never
     // * opened would otherwise stay encrypted with it and become unreadable
     await Promise.all([
-      AppStorage.loadEncryptedForAll(),
+      AppStorage.loadEncryptedForAll(migrationLockHeld),
       sessionStorage.loadEncryptable()
     ]);
 

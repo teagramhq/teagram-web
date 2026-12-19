@@ -18,13 +18,18 @@ test('startup support group keeps the selected shared modules and their dependen
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
+    'src/helpers/array/toArray.ts',
+    'src/helpers/bytes/convertToUint8Array.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',
     'src/components/autoHeight.tsx',
     'src/helpers/animation.ts',
     'src/helpers/eventListenerBase.ts',
+    'src/helpers/schedulers/asyncThrottle.ts',
     'src/helpers/dom/isKeyboardControl.ts',
     'src/lib/logger.ts',
+    'src/lib/crypto/cryptoMessagePort.ts',
+    'src/lib/passcode/keyStore.ts',
     'src/lib/richTextProcessor/mergeEntities.ts',
     'src/lib/superMessagePort.ts',
     '\u0000vite/modulepreload-polyfill.js'

@@ -15,7 +15,11 @@ import throttleWith from '@helpers/schedulers/throttleWith';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import EncryptedStorageLayer, {StorageLayer} from '@lib/encryptedStorageLayer';
+import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStorageEnabledPersisted} from '@lib/passcode/storageMigrationLock';
+import type {StorageMigrationContext, StorageMigrationRegistry} from '@lib/passcode/storageMigration';
+import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import type {StorageLayer} from '@lib/encryptedStorageLayer';
 
 function noop() {}
 
@@ -47,14 +51,18 @@ export class AppStorageMigrationError extends Error {
   }
 }
 
+export type StorageSelection<T extends Database<any>> =
+  | {kind: 'plain', storage: IDBStorage<T>}
+  | {kind: 'encrypted', storage: EncryptedStorageLayer<T>};
+
 /* Storage extends {[name: string]: any} *//* Storage extends Record<string, any> */
 export default class AppStorage<
   Storage extends Record<string, any>,
   T extends Database<any>
 > {
-  private static STORAGES: AppStorage<any, Database<any>>[] = [];
+  private static STORAGES: AppStorage<any, any>[] = [];
 
-  private storage: StorageLayer;
+  private storageState: StorageSelection<T>;
   private storagePromise: Promise<StorageLayer>;
 
   // private cache: Partial<{[key: string]: Storage[typeof key]}> = {};
@@ -79,6 +87,10 @@ export default class AppStorage<
   private sensitiveKeys: Set<keyof Storage>;
 
   private log: ReturnType<typeof logger>;
+
+  private get usingEncryptedStorage() {
+    return this.storageState?.kind === 'encrypted';
+  }
 
   constructor(private db: T, private storeName: T['stores'][number]['name'], sensitiveKeys: (keyof Storage)[] = []) {
     this.log = logger(`AS-${db.name}-${storeName}`);
@@ -112,56 +124,117 @@ export default class AppStorage<
   }
 
 
-  private getPlainStorage() {
+  private getPlainStorage(): IDBStorage<T> {
     return new IDBStorage(this.db, this.storeName);
   }
 
-  private getEncryptedStorage() {
+  private async getEncryptedStorage(): Promise<EncryptedStorageLayer<T>> {
+    const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
     return EncryptedStorageLayer.getInstance(this.db, this.encryptedStoreName);
   }
 
+  public getStorageMigrationContext(): StorageMigrationContext<T> {
+    return {
+      isEncryptable: this.isEncryptable,
+      db: this.db,
+      storeName: this.storeName,
+      getStorageState: () => this.storageState,
+      setStorageState: (selection) => this.setStorageState(selection),
+      restoreStorageState: (selection) => this.restoreStorageState(selection),
+      getEncryptedStorage: () => this.getEncryptedStorage(),
+      getPlainStorage: () => this.getPlainStorage(),
+      log: this.log
+    };
+  }
+
+  public setStorageState(selection: StorageSelection<T>) {
+    this.storageState = selection;
+    this.storagePromise = undefined;
+  }
+
+  public restoreStorageState(selection: StorageSelection<T> | undefined) {
+    this.storageState = selection;
+    this.storagePromise = undefined;
+  }
+
   private getStorage(): Promise<StorageLayer> {
-    if(this.storage) return Promise.resolve(this.storage);
+    if(this.storageState) return Promise.resolve(this.storageState.storage);
 
     return this.storagePromise ??= this.createStorage()
-    .then((storage) => this.storage ??= storage)
+    .then((selection) => {
+      const state = this.storageState ??= selection;
+      return state.storage;
+    })
     .finally(() => this.storagePromise = undefined); // * a failed open must not be cached, the next call retries
   }
 
-  private async createStorage(): Promise<StorageLayer> {
-    const isEncryptable = this.isEncryptable ?
-      await DeferredIsUsingPasscode.isUsingPasscode() :
-      false;
-
-    if(!isEncryptable) {
-      return this.getPlainStorage();
+  private async createStorage(
+    migrationLockHeld = false,
+    requireEncryptionKey = false,
+    persistedModeChecked = false
+  ): Promise<StorageSelection<T>> {
+    const isUsingPasscode = this.isEncryptable && await DeferredIsUsingPasscode.isUsingPasscode();
+    if(!this.isEncryptable) {
+      return {kind: 'plain', storage: this.getPlainStorage()};
+    }
+    if(!isUsingPasscode && !migrationLockHeld) {
+      return {kind: 'plain', storage: this.getPlainStorage()};
     }
 
-    const storage = this.getEncryptedStorage();
     try {
-      await storage.ensureLoaded();
-      await this.encryptLeftovers(storage);
+      let currentModeChecked = persistedModeChecked;
+      if(!isUsingPasscode) {
+        if(!migrationLockHeld) return {kind: 'plain', storage: this.getPlainStorage()};
+        if(!currentModeChecked) {
+          if(!await isPasscodeStorageEnabledPersisted()) return {kind: 'plain', storage: this.getPlainStorage()};
+          currentModeChecked = true;
+        }
+      }
+
+      const {createEncryptedStorageSelection} = await import('@lib/passcode/encryptedStorageSelection');
+      return await createEncryptedStorageSelection({
+        migrationLockHeld,
+        requireEncryptionKey,
+        persistedModeChecked: currentModeChecked,
+        hasEncryptionKey: () => !!EncryptionKeyStore.getUndeferred(),
+        waitForEncryptionKey: () => EncryptionKeyStore.get(),
+        getPlainStorage: () => this.getPlainStorage(),
+        getEncryptedStorage: () => this.getEncryptedStorage(),
+        encryptLeftovers: (storage, entries) => this.encryptLeftovers(storage, entries)
+      });
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
     }
-
-    return storage;
   }
 
   /**
    * A store that was never opened while the passcode was being enabled had nothing to migrate back then
    * (see `toggleEncrypted`), so its data was left lying in the unencrypted store - fold it in on the first open
    */
-  private async encryptLeftovers(encryptedStorage: EncryptedStorageLayer<T>) {
-    const plainStorage = this.getPlainStorage();
-
-    const entries = await plainStorage.getAllEntries();
+  private async encryptLeftovers(encryptedStorage: EncryptedStorageLayer<T>, entries?: IDBStorage.Entries) {
+    entries ??= await this.getPlainStorage().getAllEntries();
     if(!entries.length) return;
 
     this.log.warn('found unencrypted entries, encrypting them', entries.length);
 
-    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));
-    await plainStorage.clear();
+    await encryptedStorage.mergeDecrypted(Object.fromEntries(entries), {storeName: this.storeName, entries});
+  }
+
+  private async withStorageWrite<Result>(
+    callback: (selection: StorageSelection<T>, migrationLockHeld: boolean) => Promise<Result>
+  ): Promise<Result> {
+    const {withAppStorageWrite} = await import('@lib/passcode/appStorageWriteGuard');
+    return withAppStorageWrite({
+      load: () => this.getStorage(),
+      getSelection: () => this.storageState,
+      isEncryptable: this.isEncryptable,
+      isEncrypted: (selection) => selection.kind === 'encrypted',
+      hasEncryptionKey: () => !!EncryptionKeyStore.getUndeferred(),
+      createPlainStorage: () => ({kind: 'plain' as const, storage: this.getPlainStorage()}),
+      createStorage: () => this.createStorage(true, true, true),
+      setStorageState: (selection) => this.setStorageState(selection),
+      wrapError: (error) => new AppStorageMigrationError(this.db.name, this.storeName, error)
+    }, callback);
   }
 
   private _save = async() => {
@@ -193,17 +266,18 @@ export default class AppStorage<
           } as LocalStorageProxySetTask);
         } */
 
-        const storage = await this.getStorage();
-        if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
-          await storage.save(keys, values);
-        } else {
-          await storage.save(keys, values);
-        }
+        await this.withStorageWrite(async(selection, migrationLockHeld) => {
+          if(selection.kind === 'encrypted') await selection.storage.save(keys, values, migrationLockHeld);
+          else await selection.storage.save(keys, values);
+        });
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
-          this.log.error('set error for sensitive storage values', e, keys);
+        const usingEncryptedStorage = this.usingEncryptedStorage || e instanceof AppStorageMigrationError;
+        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
+          usingEncryptedStorage) {
+          const message = usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';
+          this.log.error(message, e, keys);
           deferred.reject(e);
         } else {
           this.log.error('set error', e, keys, values);
@@ -238,15 +312,13 @@ export default class AppStorage<
           } as LocalStorageProxyDeleteTask);
         } */
 
-        const storage = await this.getStorage();
-        if(this.sensitiveKeys.size && keys.some((key) => this.sensitiveKeys.has(key as keyof Storage))) {
-          await storage.delete(keys);
-        } else {
-          storage.delete(keys);
-        }
+        await this.withStorageWrite(async(selection) => {
+          await selection.storage.delete(keys);
+        });
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || this.usingEncryptedStorage ||
+          e instanceof AppStorageMigrationError) {
           deferred.reject(e);
         }
       }
@@ -344,9 +416,10 @@ export default class AppStorage<
       return this.getFromCache(key);
     } else if(this.useStorage) {
       if(!useCache && this.sensitiveKeys.has(key)) {
-        const storage = await this.getStorage();
-        if(storage instanceof EncryptedStorageLayer) {
-          const [value] = await storage.get<Storage[T]>([key as string], false);
+        await this.getStorage();
+        const storageState = this.storageState;
+        if(storageState?.kind === 'encrypted') {
+          const [value] = await storageState.storage.get<Storage[T]>([key as string], false);
           this.cache[key] = value;
           return value;
         }
@@ -393,8 +466,9 @@ export default class AppStorage<
   }
 
   public async flush() {
-    const storage = await this.getStorage();
-    if(storage instanceof EncryptedStorageLayer) await storage.flush();
+    await this.getStorage();
+    const storageState = this.storageState;
+    if(storageState?.kind === 'encrypted') await storageState.storage.flush();
   }
 
   private warnAboutSaving() {
@@ -498,7 +572,7 @@ export default class AppStorage<
     try {
       await Promise.all([
         this.getPlainStorage().clear(),
-        this.isEncryptable && this.getEncryptedStorage().clear()
+        this.isEncryptable && this.getEncryptedStorage().then(storage => storage.clear())
       ]);
     } catch(error) {
       this.log.error('clear error', error, this.storeName);
@@ -563,127 +637,38 @@ export default class AppStorage<
   }
 
   /**
-   * The direction is taken from the argument, never from `this.storage`: the store might not have been
-   * opened yet, and by the time this runs `getStorage` would already answer with the layer the new flag
-   * dictates, so the data would be read from the empty destination and left in the source
-   */
-  private async toggleEncrypted(shouldEncrypt: boolean) {
-    if(!this.isEncryptable) return;
-
-    const encryptedStorage = this.getEncryptedStorage();
-    const plainStorage = this.getPlainStorage();
-    if(this.storagePromise) await this.storagePromise;
-
-    const previousStorage = this.storage;
-    const plainEntries = await plainStorage.getAllEntries();
-    await encryptedStorage.ensureLoaded();
-    const encryptedEntries = await encryptedStorage.getAllEntries();
-
-    try {
-      if(shouldEncrypt) {
-        await encryptedStorage.mergeDecrypted(Object.fromEntries(plainEntries));
-        if(plainEntries.length) await plainStorage.clear();
-
-        this.storage = encryptedStorage;
-      } else {
-        if(encryptedEntries.length) {
-          await plainStorage.save(encryptedEntries.map((entry) => entry[0] as string), encryptedEntries.map((entry) => entry[1]));
-        }
-
-        await encryptedStorage.clear();
-
-        this.storage = plainStorage;
-      }
-
-      this.storagePromise = undefined;
-    } catch(error) {
-      const rollbackErrors: unknown[] = [];
-
-      try {
-        await plainStorage.clear();
-      } catch(rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-      if(plainEntries.length) {
-        try {
-          await plainStorage.save(plainEntries.map((entry) => entry[0] as string), plainEntries.map((entry) => entry[1]));
-        } catch(rollbackError) {
-          rollbackErrors.push(rollbackError);
-        }
-      }
-
-      try {
-        await encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
-      } catch(rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-
-      this.storage = previousStorage;
-      this.storagePromise = undefined;
-
-      if(rollbackErrors.length) {
-        const rollbackFailure = new Error(`Could not restore ${this.db.name}/${this.storeName} after passcode migration failed`);
-        (rollbackFailure as any).cause = error;
-        (rollbackFailure as any).rollbackErrors = rollbackErrors;
-        throw rollbackFailure;
-      }
-
-      throw error;
-    }
-  }
-
-  /**
    * Has to be awaited BEFORE the encryption key is replaced, otherwise a store nobody has opened yet
    * would stay encrypted with the old key and become unreadable
    */
-  private async loadEncrypted() {
+  private async loadEncrypted(migrationLockHeld = false) {
     if(!this.isEncryptable) return;
     if(!(await DeferredIsUsingPasscode.isUsingPasscode())) return;
 
-    await this.getStorage();
+    if(migrationLockHeld) {
+      this.storageState ??= await this.createStorage(true);
+    } else {
+      await this.getStorage();
+    }
   }
 
   private async reEncrypt(encryptionKey?: CryptoKey) {
-    if(!(this.storage instanceof EncryptedStorageLayer)) return;
+    const storageState = this.storageState;
+    if(storageState?.kind !== 'encrypted') return;
 
-    await this.storage.reEncrypt(encryptionKey);
+    await storageState.storage.reEncrypt(encryptionKey);
   }
 
-  public static async toggleEncryptedForAll(shouldEncrypt: boolean) {
-    // this.freezeSaving()
-    await this.freezeSavingAsync(async() => {
-      const migrated: AppStorage<any, Database<any>>[] = [];
-
-      try {
-        for(const storage of this.STORAGES) {
-          await storage.toggleEncrypted(shouldEncrypt);
-          migrated.push(storage);
-        }
-      } catch(error) {
-        const rollbackErrors: unknown[] = [];
-
-        for(const storage of migrated.reverse()) {
-          try {
-            await storage.toggleEncrypted(!shouldEncrypt);
-          } catch(rollbackError) {
-            rollbackErrors.push(rollbackError);
-          }
-        }
-
-        if(rollbackErrors.length) {
-          const rollbackFailure = new Error('Could not roll back every passcode storage migration');
-          (rollbackFailure as any).cause = error;
-          (rollbackFailure as any).rollbackErrors = rollbackErrors;
-          throw rollbackFailure;
-        }
-
-        throw error;
-      }
-    });
+  public static async toggleEncryptedForAll(shouldEncrypt: boolean, migrationLockHeld = false) {
+    const {toggleEncryptedForAll} = await import('@lib/passcode/storageMigration');
+    const registry: StorageMigrationRegistry = {
+      STORAGES: this.STORAGES.map((storage) => storage.getStorageMigrationContext()),
+      freezeSavingAsync: (callback) => this.freezeSavingAsync(callback)
+    };
+    await toggleEncryptedForAll(registry, shouldEncrypt, migrationLockHeld);
   }
 
-  public static async loadEncryptedForAll() {
-    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted()));
+  public static async loadEncryptedForAll(migrationLockHeld = false) {
+    await Promise.all(this.STORAGES.map((storage) => storage.loadEncrypted(migrationLockHeld)));
   }
 
   public static async reEncryptEncrypted(encryptionKey?: CryptoKey) {

@@ -7,6 +7,7 @@
 
 import {Database} from '@config/databases';
 import Modes from '@config/modes';
+import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import makeError from '@helpers/makeError';
 import safeAssign from '@helpers/object/safeAssign';
 import {logger} from '@lib/logger';
@@ -266,6 +267,8 @@ export class IDB {
 
 namespace IDBStorage {
   export type Entries = Array<[IDBValidKey, any]>
+  export type EntryState = {key: IDBValidKey, present: boolean, value?: any};
+  export type SourceSnapshot = {storeName: string, entries: Entries};
 }
 
 class IDBStorage<T extends Database<any>, StoreName extends string = T['stores'][number]['name']> {
@@ -296,6 +299,83 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'delete: ' + (entryName as string[]).join(', ') : '', storeName);
   }
 
+  public deleteAndSave(deleteEntryName: string | string[], saveEntryName: string | string[], value: any | any[], storeName?: StoreName) {
+    const deleteNames = Array.isArray(deleteEntryName) ? deleteEntryName : [deleteEntryName];
+    const saveNames = Array.isArray(saveEntryName) ? saveEntryName : [saveEntryName];
+    const values = Array.isArray(saveEntryName) ? value : [value];
+    if(saveNames.length !== values.length) throw new Error('deleteAndSave requires one value per saved key');
+
+    return this.getObjectStore('readwrite', (objectStore) => [
+      ...deleteNames.map((name) => objectStore.delete(name)),
+      ...saveNames.map((name, index) => objectStore.put(values[index], name))
+    ], DEBUG ? `deleteAndSave: ${deleteNames.join(', ')}, ${saveNames.join(', ')}` : '', storeName);
+  }
+
+  public async deleteIfValuesMatch(entries: [string, any][], storeName?: StoreName) {
+    const results = new Array<'deleted' | 'missing' | 'changed'>(entries.length);
+    if(!entries.length) return results;
+
+    await this.getObjectStore('readwrite', (objectStore) => {
+      entries.forEach(([entryName, expectedValue], index) => {
+        const keyRequest = objectStore.getKey(entryName);
+        keyRequest.onsuccess = () => {
+          if(keyRequest.result === undefined) {
+            results[index] = 'missing';
+            return;
+          }
+
+          const valueRequest = objectStore.get(entryName);
+          valueRequest.onsuccess = () => {
+            if(JSON.stringify(valueRequest.result) !== JSON.stringify(expectedValue)) {
+              results[index] = 'changed';
+              return;
+            }
+
+            const deleteRequest = objectStore.delete(entryName);
+            deleteRequest.onsuccess = () => results[index] = 'deleted';
+          };
+        };
+      });
+      return [];
+    }, DEBUG ? `deleteIfValuesMatch: ${entries.map(([name]) => name).join(', ')}` : '', storeName);
+
+    return results;
+  }
+
+  public async restoreIfValueMatches(
+    entryName: string,
+    expected: {present: boolean, value: any},
+    previous: {present: boolean, value: any},
+    storeName?: StoreName
+  ) {
+    let restored = false;
+    await this.getObjectStore('readwrite', (objectStore) => {
+      const keyRequest = objectStore.getKey(entryName);
+      keyRequest.onsuccess = () => {
+        const present = keyRequest.result !== undefined;
+        if(present !== expected.present) return;
+
+        const restore = () => {
+          const request = previous.present ? objectStore.put(previous.value, entryName) : objectStore.delete(entryName);
+          request.onsuccess = () => restored = true;
+        };
+
+        if(!present) {
+          restore();
+          return;
+        }
+
+        const valueRequest = objectStore.get(entryName);
+        valueRequest.onsuccess = () => {
+          if(JSON.stringify(valueRequest.result) === JSON.stringify(expected.value)) restore();
+        };
+      };
+      return [];
+    }, DEBUG ? `restoreIfValueMatches: ${entryName}` : '', storeName);
+
+    return restored;
+  }
+
   public clear(storeName?: StoreName): Promise<void> {
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }
@@ -322,6 +402,131 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
       const promises = (entryName as string[]).map((entryName, idx) => objectStore.put(value[idx], entryName));
       return isArray ? promises : promises[0];
     }, DEBUG ? 'save: ' + (entryName as string[]).join(', ') : '', storeName);
+  }
+
+  /** Commits only while the target values and optional full source snapshot still match. */
+  public async compareAndWrite(
+    expectedEntries: IDBStorage.EntryState[],
+    entriesToSave: IDBStorage.Entries,
+    entriesToDelete: IDBValidKey[] = [],
+    sourceToDelete?: IDBStorage.SourceSnapshot
+  ): Promise<boolean> {
+    const opened = this.idb.openDatabase();
+    const db = opened instanceof Promise ? await opened : opened;
+    const storeNames = Array.from(new Set([this.storeName, ...(sourceToDelete ? [sourceToDelete.storeName] : [])]));
+
+    return new Promise<boolean>((resolve, reject) => {
+      let transaction: IDBTransaction;
+      try {
+        transaction = db.transaction(storeNames, 'readwrite', {durability: 'relaxed'});
+      } catch(error) {
+        reject(error);
+        return;
+      }
+
+      let abortRequested = false;
+      let comparisonFailed = false;
+      let transactionError: unknown;
+      let checksRemaining = expectedEntries.length + (sourceToDelete ? 1 : 0);
+      let writesQueued = false;
+
+      const abort = (error: unknown, compareMismatch = false) => {
+        if(abortRequested) return;
+        abortRequested = true;
+        comparisonFailed = compareMismatch;
+        transactionError = error ?? new Error('IndexedDB compare-and-write failed');
+        try {
+          transaction.abort();
+        } catch(abortError) {
+          if(compareMismatch) resolve(false);
+          else reject(transactionError ?? abortError);
+        }
+      };
+
+      const sameValue = (left: unknown, right: unknown) => {
+        if(left instanceof Uint8Array && right instanceof Uint8Array) return compareUint8Arrays(left, right);
+        return JSON.stringify(left) === JSON.stringify(right);
+      };
+      const commit = () => {
+        if(checksRemaining || writesQueued || abortRequested) return;
+        writesQueued = true;
+        const target = transaction.objectStore(this.storeName);
+        entriesToDelete.forEach((key) => target.delete(key));
+        entriesToSave.forEach(([key, value]) => target.put(value, key));
+        if(sourceToDelete) {
+          const sourceStore = transaction.objectStore(sourceToDelete.storeName);
+          sourceToDelete.entries.forEach(([key]) => sourceStore.delete(key));
+        }
+      };
+
+      transaction.onerror = () => {
+        transactionError ??= transaction.error;
+      };
+      transaction.onabort = () => {
+        if(comparisonFailed) resolve(false);
+        else reject(transactionError ?? transaction.error ?? new Error('IndexedDB compare-and-write aborted'));
+      };
+      transaction.oncomplete = () => resolve(true);
+
+      const target = transaction.objectStore(this.storeName);
+      expectedEntries.forEach(({key, present, value}) => {
+        const keyRequest = target.getKey(key);
+        keyRequest.onerror = () => abort(keyRequest.error);
+        keyRequest.onsuccess = () => {
+          if(abortRequested) return;
+          const currentIsPresent = keyRequest.result !== undefined;
+          if(currentIsPresent !== present) {
+            abort(new Error('IndexedDB value changed before compare-and-write'), true);
+            return;
+          }
+          if(!present) {
+            checksRemaining--;
+            commit();
+            return;
+          }
+
+          const valueRequest = target.get(key);
+          valueRequest.onerror = () => abort(valueRequest.error);
+          valueRequest.onsuccess = () => {
+            if(abortRequested) return;
+            if(!sameValue(valueRequest.result, value)) {
+              abort(new Error('IndexedDB value changed before compare-and-write'), true);
+              return;
+            }
+            checksRemaining--;
+            commit();
+          };
+        };
+      });
+
+      if(sourceToDelete) {
+        const actualEntries: IDBStorage.Entries = [];
+        const cursorRequest = transaction.objectStore(sourceToDelete.storeName).openCursor();
+        cursorRequest.onerror = () => abort(cursorRequest.error);
+        cursorRequest.onsuccess = () => {
+          if(abortRequested) return;
+          const cursor = cursorRequest.result;
+          if(cursor) {
+            actualEntries.push([cursor.key, cursor.value]);
+            cursor.continue();
+            return;
+          }
+
+          const sourceMatches = actualEntries.length === sourceToDelete.entries.length && actualEntries.every(([key, value], index) => {
+            const [expectedKey, expectedValue] = sourceToDelete.entries[index];
+            return sameValue(key, expectedKey) && sameValue(value, expectedValue);
+          });
+          if(!sourceMatches) {
+            abort(new Error(`IndexedDB source store ${sourceToDelete.storeName} changed before compare-and-write`), true);
+            return;
+          }
+          checksRemaining--;
+          commit();
+        };
+      }
+
+      commit();
+    });
   }
 
   // public saveFile(fileName: string, blob: Blob | Uint8Array) {

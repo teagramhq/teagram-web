@@ -31,6 +31,10 @@ vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}))
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
 vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
+vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
+  isPasscodeStorageEnabledPersisted: async() => false
+}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 
 import sessionStorage from '@lib/sessionStorage';
