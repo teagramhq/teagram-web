@@ -2,7 +2,10 @@ import type {ActiveAccountNumber} from '@lib/accounts/types';
 import AccountController from '@lib/accounts/accountController';
 import type {BroadcastEvents} from '@lib/rootScope';
 import rootScope from '@lib/rootScope';
-import type {State} from '@config/state';
+import {_iterateHistoryStorages, type _useHistoryStorage} from '@stores/historyStorages';
+import {resetPeers} from '@stores/peers';
+import {forgetLoadedURL} from '@helpers/dom/loadedUrlCache';
+import type {Mirrors} from './apiManagerProxy';
 import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
 import appNavigationController from '@components/appNavigationController';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
@@ -36,9 +39,33 @@ export type AccountSwitchHost = {
   dispatchUserAuth: (single?: boolean, accountData?: AccountData) => Promise<void>,
   updateTabState: (key: 'accountNumber', value: ActiveAccountNumber) => void,
   serviceMessagePort?: {invokeVoid: (method: string, ...args: unknown[]) => unknown},
-  resetAccountMirrors: () => void,
-  mirrors: {state: State, peers: Record<string, unknown>}
+  clearHistoryStorage: (key: string, value: ReturnType<typeof _useHistoryStorage>, shouldDelete: boolean) => void,
+  appConfig: unknown,
+  mirrors: Mirrors
 };
+
+export function resetAccountMirrors(proxy: AccountSwitchHost) {
+  const {avatars} = proxy.mirrors;
+  for(const peerId in avatars) {
+    const sizes = avatars[peerId];
+    for(const size in sizes) {
+      const url = sizes[size as keyof typeof sizes];
+      typeof(url) === 'string' && forgetLoadedURL(url);
+    }
+  }
+
+  // * thumbs and stickerThumbs are left to the snapshot: it reconciles them in full
+  proxy.mirrors.avatars = {};
+  proxy.mirrors.messages = {};
+  proxy.mirrors.groupedMessages = {};
+  proxy.mirrors.peers = {};
+  proxy.mirrors.availableReactions = undefined;
+  proxy.appConfig = undefined;
+  resetPeers();
+  _iterateHistoryStorages((key, value) => {
+    proxy.clearHistoryStorage(key, value, true);
+  });
+}
 
 export function handleLoggingOut(
   stateKey: object,
@@ -125,7 +152,7 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
   proxy.updateTabState('accountNumber', accountNumber);
   // * the service worker streams media for the account of the tab, and the tab's url would not tell it
   proxy.serviceMessagePort?.invokeVoid('tabAccount', accountNumber);
-  proxy.resetAccountMirrors();
+  resetAccountMirrors(proxy);
 
   const [state] = await Promise.all([
     managers.appStateManager.getState(),

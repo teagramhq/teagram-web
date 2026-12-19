@@ -198,7 +198,7 @@ export class AppManagersManager {
         managerPromises[accountNumber] = promise;
         void promise.catch(() => {
           if(managerPromises[accountNumber] === promise) {
-            managerPromises[accountNumber] = undefined;
+            delete managerPromises[accountNumber];
           }
         });
       }
@@ -206,10 +206,9 @@ export class AppManagersManager {
       return promise.then((managers) => [accountNumber, managers] as const);
     });
 
-    const creation = Promise.all(promises).then((accountNumberToManagersPairs) => {
-      this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount;
-      return this.managersByAccount as ManagersByAccount;
-    });
+    const creation = Promise.all(promises).then((accountNumberToManagersPairs) =>
+      this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount
+    );
     return this.resolveManagerCreation(creation) as Promise<ManagersByAccount>;
   }
 

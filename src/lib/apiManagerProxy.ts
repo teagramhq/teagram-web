@@ -48,7 +48,7 @@ import {setAppStateSilent} from '@stores/appState';
 // * keeps the page's ignored restriction reasons in step with the mirrored state from the start
 import '@stores/contentSettings';
 import getObjectKeysAndSort from '@helpers/object/getObjectKeysAndSort';
-import {reconcilePeer, reconcilePeers, resetPeers} from '@stores/peers';
+import {reconcilePeer, reconcilePeers} from '@stores/peers';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import {createProxiedManagersForAccount, getAccountManagers, getOtherAccountManagers} from '@lib/getProxiedManagers';
@@ -1557,29 +1557,6 @@ class ApiManagerProxy extends MTProtoMessagePort {
   public async switchAccount(accountNumber: ActiveAccountNumber) {
     const {switchAccount} = await import('./apiManagerProxyAccountEvents');
     return switchAccount(this as unknown as AccountSwitchHost, accountNumber);
-  }
-
-  private resetAccountMirrors() {
-    const {avatars} = this.mirrors;
-    for(const peerId in avatars) {
-      const sizes = avatars[peerId];
-      for(const size in sizes) {
-        const url = sizes[size as keyof typeof sizes];
-        typeof(url) === 'string' && forgetLoadedURL(url);
-      }
-    }
-
-    // * thumbs and stickerThumbs are left to the snapshot: it reconciles them in full
-    this.mirrors.avatars = {};
-    this.mirrors.messages = {};
-    this.mirrors.groupedMessages = {};
-    this.mirrors.peers = {};
-    this.mirrors.availableReactions = undefined;
-    this.appConfig = undefined;
-    resetPeers();
-    _iterateHistoryStorages((key, value) => {
-      this.clearHistoryStorage(key, value, true);
-    });
   }
 
   public hasTabOpenFor(accountNumber: ActiveAccountNumber) {

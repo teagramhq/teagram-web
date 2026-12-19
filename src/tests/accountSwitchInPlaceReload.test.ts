@@ -104,17 +104,27 @@ test('a worker identity mismatch returns reload before publishing the new accoun
   const closeMTProtoWorker = vi.fn();
   const dispatchUserAuth = vi.fn();
   const updateTabState = vi.fn();
-  const resetAccountMirrors = vi.fn();
-
-  const result = await switchWorkerAccount({
+  const mirrors = {
+    avatars: {peer: {small: 'blob:old-avatar'}},
+    messages: {old: []},
+    groupedMessages: {old: []},
+    peers: {old: {}},
+    availableReactions: []
+  } as any;
+  const appConfig = {cached: true};
+  const clearHistoryStorage = vi.fn();
+  const proxy = {
     invoke,
     invokeVoid,
     closeMTProtoWorker,
     dispatchUserAuth,
     updateTabState,
-    resetAccountMirrors,
-    mirrors: {state: {} as any, peers: {}}
-  }, 2);
+    clearHistoryStorage,
+    appConfig,
+    mirrors
+  };
+
+  const result = await switchWorkerAccount(proxy, 2);
 
   expect(result).toBe('reload');
   expect(invoke).toHaveBeenCalledWith('getAccountUserId', {accountNumber: 2});
@@ -124,7 +134,10 @@ test('a worker identity mismatch returns reload before publishing the new accoun
   expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
   expect(dispatchUserAuth).not.toHaveBeenCalled();
   expect(updateTabState).not.toHaveBeenCalled();
-  expect(resetAccountMirrors).not.toHaveBeenCalled();
+  expect(mirrors.avatars).toEqual({peer: {small: 'blob:old-avatar'}});
+  expect(mirrors.messages).toEqual({old: []});
+  expect(proxy.appConfig).toBe(appConfig);
+  expect(clearHistoryStorage).not.toHaveBeenCalled();
 });
 
 test('a failed self lookup rejects before the switch success handlers run', async() => {
@@ -152,8 +165,9 @@ test('a failed self lookup rejects before the switch success handlers run', asyn
     closeMTProtoWorker: vi.fn(),
     dispatchUserAuth: vi.fn().mockResolvedValue(undefined),
     updateTabState: vi.fn(),
-    resetAccountMirrors: vi.fn(),
-    mirrors: {state: {} as any, peers: {}}
+    clearHistoryStorage: vi.fn(),
+    appConfig: undefined as unknown,
+    mirrors: {} as any
   };
   mocks.switchAccount.mockImplementationOnce(() => switchWorkerAccount(proxy, 2));
 
