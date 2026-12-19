@@ -3,13 +3,14 @@
  * that is waits for the tabs to say their accounts. A tab of another account pinging meanwhile must
  * not take the click as a pending one, nor leave the right tab with nothing.
  */
-import {describe, expect, test, vi} from 'vitest';
+import {beforeEach, describe, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   invokeVoid: vi.fn(),
-  invoke: vi.fn(),
+  invoke: vi.fn(async(..._args: any[]): Promise<any> => true),
   getClientAccount: vi.fn(),
-  warn: vi.fn()
+  warn: vi.fn(),
+  saved: new Map<string, unknown>()
 }));
 
 vi.mock('@lib/serviceWorker/index.service', () => ({
@@ -25,7 +26,9 @@ vi.mock('@lib/files/idb', () => ({
       return Promise.reject();
     }
 
-    save() {}
+    save(key: string, value: unknown) {
+      mocks.saved.set(key, value);
+    }
   }
 }));
 
@@ -34,13 +37,29 @@ import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
 import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {getActiveServerId} from '@config/serverContext';
 
+beforeEach(() => {
+  mocks.invoke.mockReset().mockResolvedValue(true);
+  mocks.invokeVoid.mockReset();
+  mocks.getClientAccount.mockReset();
+  mocks.warn.mockReset();
+  mocks.saved.clear();
+});
+
 // * a tab takes part in routing once its handshake has proved it belongs to this worker's server
 const handshake = (tab: {id: string}) => connectedServerIds.set(tab.id, getActiveServerId());
 
-const ping = (source?: any, settings: any = {}, accounts: Record<number, number> = {1: 100, 2: 200}) => onPing({
+const ping = (
+  source?: any,
+  settings: any = {},
+  accounts: Record<number, number> = {1: 100, 2: 200},
+  keysIdsBase64: string[] = [],
+  keysIdsWithAccounts: [string, number][] = []
+) => onPing({
   localNotifications: true,
   accounts,
-  settings
+  settings,
+  keysIdsBase64,
+  keysIdsWithAccounts
 } as any, source);
 
 describe('a notification click', () => {
@@ -73,16 +92,16 @@ describe('a notification click', () => {
 
     // * account 1's tab pings while the accounts are asked
     await ping(tabOfAccount1);
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), tabOfAccount1);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, tabOfAccount1);
 
     tellAccounts();
     await handled;
     expect(tabOfAccount2.focus).toHaveBeenCalled();
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), tabOfAccount2);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), false, tabOfAccount2);
 
     // * delivered: nothing is left pending for the next tab to ping
     await ping(tabOfAccount1);
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
 
   test('delivered at once, it supersedes an earlier click still pending', async() => {
@@ -91,7 +110,7 @@ describe('a notification click', () => {
     handshake(tabOfAccount2);
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     const click = (data: any) => {
       let handled: Promise<any>;
       window.dispatchEvent(Object.assign(new Event('notificationclick'), {
@@ -108,10 +127,10 @@ describe('a notification click', () => {
     // * the account's tab is there by the second click, which goes to it at once
     (window as any).clients = {matchAll: async() => [tabOfAccount2], openWindow: vi.fn()};
     await click({user_id: 200, custom: {msg_id: '2'}});
-    expect(mocks.invokeVoid).toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), tabOfAccount2);
+    expect(mocks.invoke).toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), false, tabOfAccount2);
 
     await ping(tabOfAccount2);
-    expect(mocks.invokeVoid, 'the earlier click came again').toHaveBeenCalledTimes(1);
+    expect(mocks.invoke, 'the earlier click came again').toHaveBeenCalledTimes(1);
   });
 
   test('a tab of the account that has not handshaked is not focused', async() => {
@@ -120,7 +139,7 @@ describe('a notification click', () => {
     connectedServerIds.delete(unhandshakedTab.id);
     (window as any).clients = {matchAll: async() => [unhandshakedTab], openWindow: vi.fn()};
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     mocks.warn.mockClear();
 
     const data = {user_id: 200, custom: {msg_id: '1'}};
@@ -133,7 +152,7 @@ describe('a notification click', () => {
     await handled!;
 
     expect(unhandshakedTab.focus).not.toHaveBeenCalled();
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), unhandshakedTab);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, unhandshakedTab);
     expect(mocks.warn).toHaveBeenCalledWith(
       'notification click refused for unverified window',
       unhandshakedTab.id,
@@ -145,7 +164,7 @@ describe('a notification click', () => {
   test('an older click delivered late leaves a newer one pending for the window opened for it', async() => {
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
 
     // * the first click's tab is slow to say its account; the second click finds no tab and opens one
     const slowTab = {id: 'slow-tab', focus: vi.fn()};
@@ -174,14 +193,14 @@ describe('a notification click', () => {
     tellAccount();
     await older;
     // * the older click goes to the tab it was for, and only that one; the newer click waits for its window
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), slowTab);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), false, slowTab);
 
     const newWindow = {id: 'new-window', focus: vi.fn()};
     handshake(newWindow);
     await ping(newWindow);
-    expect(mocks.invokeVoid, 'the newer click was lost').toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), newWindow);
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(2);
+    expect(mocks.invoke, 'the newer click was lost').toHaveBeenLastCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '2'}}), false, newWindow);
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 
   test('a click kept for another account is not taken by a tab of a different one', async() => {
@@ -194,7 +213,7 @@ describe('a notification click', () => {
     // * no tab of account 2 yet: the click waits for one, in a window opened for it
     (window as any).clients = {matchAll: async() => [tabOfAccount1], openWindow: vi.fn()};
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     let handled: Promise<any>;
     window.dispatchEvent(Object.assign(new Event('notificationclick'), {
       notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: '1'}}},
@@ -205,11 +224,11 @@ describe('a notification click', () => {
 
     // * account 1's tab pings first: the click is not its, and it stays for account 2's tab
     await ping(tabOfAccount1);
-    expect(mocks.invokeVoid, 'another account\'s tab took the click').not.toHaveBeenCalledWith('pushClick', expect.anything(), tabOfAccount1);
+    expect(mocks.invoke, 'another account\'s tab took the click').not.toHaveBeenCalledWith('pushClick', expect.anything(), false, tabOfAccount1);
 
     await ping(tabOfAccount2);
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), tabOfAccount2);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), false, tabOfAccount2);
   });
 
   test('a ping over the port of a tab takes the click for the account of that tab', async() => {
@@ -222,7 +241,7 @@ describe('a notification click', () => {
     mocks.getClientAccount.mockImplementation(async(client: any) => client === tabOfAccount2 ? 2 : undefined);
 
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
     let handled: Promise<any>;
     window.dispatchEvent(Object.assign(new Event('notificationclick'), {
@@ -231,11 +250,11 @@ describe('a notification click', () => {
       waitUntil: (promise: Promise<any>) => handled = promise
     }));
     await handled!;
-    expect(mocks.invokeVoid).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalled();
 
     await ping(port);
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), port);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), false, port);
   });
 
   test('a click kept for an account is not given to a tab that has not proved it belongs to this server', async() => {
@@ -249,7 +268,7 @@ describe('a notification click', () => {
     // * no tab of account 2 yet: the click waits for one
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow: vi.fn()};
     await ping();
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     let handled: Promise<any>;
     window.dispatchEvent(Object.assign(new Event('notificationclick'), {
       notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: '1'}}},
@@ -275,11 +294,11 @@ describe('a notification click', () => {
       'other-server',
       getActiveServerId()
     );
-    expect(mocks.invokeVoid, 'a tab outside this server took the click').not.toHaveBeenCalled();
+    expect(mocks.invoke, 'a tab outside this server took the click').not.toHaveBeenCalled();
 
     await ping(handshakedTab);
-    expect(mocks.invokeVoid).toHaveBeenCalledTimes(1);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), handshakedTab);
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({custom: {msg_id: '1'}}), false, handshakedTab);
   });
 
   test('opens account 1 without a stale account query and delivers its pending click', async() => {
@@ -287,7 +306,7 @@ describe('a notification click', () => {
     const openWindow = vi.fn();
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
     await ping(undefined, {baseUrl: 'https://web.teagram.io/?account=2'});
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
 
     let handled: Promise<any>;
     window.dispatchEvent(Object.assign(new Event('notificationclick'), {
@@ -303,8 +322,8 @@ describe('a notification click', () => {
     const openedTab = {id: 'opened-account-1'};
     handshake(openedTab);
     await ping(openedTab);
-    expect(mocks.invokeVoid).toHaveBeenCalledWith(
-      'pushClick', expect.objectContaining({user_id: 100, accountNumber: 1}), openedTab
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 100, accountNumber: 1}), false, openedTab
     );
   });
 
@@ -316,7 +335,7 @@ describe('a notification click', () => {
     mocks.getClientAccount.mockImplementation(async(client: any) => client === tabOfAccount1 ? 1 : 3);
     const openWindow = vi.fn();
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
 
     // * the worker's saved map is stale and does not yet know the user's slot 3
     await ping();
@@ -330,11 +349,11 @@ describe('a notification click', () => {
 
     // * the next ping has the current sparse slots, but slot 1 must not claim slot 3's click
     await ping(tabOfAccount1, {}, {1: 100, 3: 300});
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), tabOfAccount1);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, tabOfAccount1);
 
     await ping(tabOfAccount3, {}, {1: 100, 3: 300});
-    expect(mocks.invokeVoid).toHaveBeenCalledWith(
-      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), tabOfAccount3
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), false, tabOfAccount3
     );
   });
 
@@ -359,7 +378,7 @@ describe('a notification click', () => {
       return openedTab;
     });
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     await ping(undefined, {baseUrl: 'https://web.teagram.io/'}, {1: 100, 2: 200});
 
     let handled: Promise<any>;
@@ -374,11 +393,11 @@ describe('a notification click', () => {
     await ping(openedTab, {}, {1: 100, 3: 300});
     expect(openedTab.navigate).toHaveBeenCalledOnce();
     expect(new URL(openedTab.navigate.mock.calls[0][0]).searchParams.get('account')).toBe('3');
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), openedTab);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, openedTab);
 
     await ping(openedTab, {}, {1: 100, 3: 300});
-    expect(mocks.invokeVoid).toHaveBeenCalledWith(
-      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), openedTab
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 300, accountNumber: 3}), false, openedTab
     );
   });
 
@@ -403,7 +422,7 @@ describe('a notification click', () => {
       return openedTab;
     });
     (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
-    mocks.invokeVoid.mockClear();
+    mocks.invoke.mockClear();
     await ping(undefined, {baseUrl: 'https://web.teagram.io/'}, {1: 100, 2: 200});
 
     let handled: Promise<any>;
@@ -419,16 +438,16 @@ describe('a notification click', () => {
     expect(openedTab.navigate).toHaveBeenCalledOnce();
     expect(new URL(openedTab.navigate.mock.calls[0][0]).searchParams.has('account')).toBe(false);
     expect(openedTab.accountNumber).toBe(1);
-    expect(mocks.invokeVoid).not.toHaveBeenCalledWith('pushClick', expect.anything(), openedTab);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, openedTab);
 
     await ping(openedTab, {}, {1: 200, 2: 300});
-    expect(mocks.invokeVoid).toHaveBeenCalledWith(
-      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 1}), openedTab
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 1}), false, openedTab
     );
   });
 
   test('uses the key owner slot when a locked notification cannot be decrypted', async() => {
-    mocks.invoke.mockRejectedValue(new Error('notification is locked'));
+    mocks.invoke.mockRejectedValueOnce(new Error('notification is locked'));
     const showNotification = vi.fn().mockResolvedValue(undefined);
     (window as any).registration = {showNotification};
     (window as any).clients = {matchAll: async(): Promise<any[]> => []};
@@ -464,13 +483,44 @@ describe('a notification click', () => {
     }));
     await clicked!;
 
-    expect(mocks.invokeVoid).toHaveBeenCalledWith(
-      'pushClick', expect.objectContaining({accountNumber: 3}), tabOfAccount3
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({accountNumber: 3}), false, tabOfAccount3
+    );
+  });
+
+  test('retains the encryption key id on a successfully decrypted notification', async() => {
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    (window as any).registration = {showNotification};
+    (window as any).clients = {matchAll: async(): Promise<any[]> => []};
+    const decrypted = {
+      loc_key: 'message',
+      loc_args: [] as string[],
+      custom: {from_id: '200', msg_id: 'encrypted-message'},
+      random_id: 1,
+      description: 'message body',
+      mute: '0',
+      title: 'message title',
+      user_id: 200,
+      accountNumber: 2
+    };
+    mocks.invoke.mockResolvedValueOnce(decrypted);
+
+    await ping(undefined, {}, {1: 100, 2: 200}, [], [['key-for-200', 2]]);
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('push'), {
+      data: {json: () => ({p: 'key-for-200.encrypted'})},
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({data: expect.objectContaining({keyIdBase64: 'key-for-200'})})
     );
   });
 
   test('uses saved sparse account slots for a legacy key list when decryption is unavailable', async() => {
-    mocks.invoke.mockRejectedValue(new Error('notification is locked'));
+    mocks.invoke.mockRejectedValueOnce(new Error('notification is locked'));
     const showNotification = vi.fn().mockResolvedValue(undefined);
     (window as any).registration = {showNotification};
     (window as any).clients = {matchAll: async(): Promise<any[]> => []};
@@ -491,6 +541,130 @@ describe('a notification click', () => {
     expect(showNotification).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({data: expect.objectContaining({accountNumber: 3})})
+    );
+  });
+
+  test('keeps a direct click pending when the open slot has been reused by another user', async() => {
+    const tabOfSlot2: any = {id: 'tab-slot-2', accountNumber: 2, focus: vi.fn()};
+    const tabOfSlot1: any = {id: 'tab-slot-1', accountNumber: 1, focus: vi.fn()};
+    handshake(tabOfSlot2);
+    handshake(tabOfSlot1);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client.accountNumber);
+    (window as any).clients = {matchAll: async() => [tabOfSlot2], openWindow: vi.fn()};
+    await ping(undefined, {}, {1: 100, 2: 200});
+
+    mocks.invoke.mockResolvedValueOnce(false);
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: 'reused-slot'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 2}), false, tabOfSlot2
+    );
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    mocks.invoke.mockClear();
+
+    await ping(tabOfSlot2, {}, {1: 200, 2: 300});
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, tabOfSlot2);
+
+    await ping(tabOfSlot1, {}, {1: 200, 2: 300});
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 1}), false, tabOfSlot1
+    );
+  });
+
+  test('re-resolves an encrypted pending click by its key when the key moves before slot 2 pings', async() => {
+    const openedTab: any = {
+      id: 'opened-slot-2',
+      url: 'https://web.teagram.io/?account=2',
+      accountNumber: 2,
+      focus: vi.fn(),
+      navigate: vi.fn(async(target: URL | string) => {
+        const url = new URL(target);
+        openedTab.url = url.href;
+        openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+        return openedTab;
+      })
+    };
+    handshake(openedTab);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client.accountNumber);
+    const openWindow = vi.fn(async() => openedTab);
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    await ping(undefined, {}, {1: 100, 2: 200}, [], [['key-for-200', 2]]);
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {
+        user_id: 200,
+        accountNumber: 2,
+        p: 'key-for-200.encrypted',
+        keyIdBase64: 'key-for-200',
+        custom: {msg_id: 'moved-key'}
+      }},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    await ping(openedTab, {}, {1: 200, 2: 300}, [], [['key-for-200', 1]]);
+    expect(openedTab.navigate).toHaveBeenCalledOnce();
+    expect(new URL(openedTab.navigate.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, openedTab);
+
+    await ping(openedTab, {}, {1: 200, 2: 300}, [], [['key-for-200', 1]]);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      'pushClick', expect.objectContaining({keyIdBase64: 'key-for-200', accountNumber: 1}), false, openedTab
+    );
+  });
+
+  test('logs a failed account navigation, keeps the click, and persists the new maps', async() => {
+    const openedTab: any = {
+      id: 'opened-for-navigation-retry',
+      url: 'https://web.teagram.io/?account=2',
+      accountNumber: 2,
+      focus: vi.fn(),
+      navigate: vi.fn()
+        .mockRejectedValueOnce(new Error('navigation failed'))
+        .mockImplementation(async(target: URL | string) => {
+          const url = new URL(target);
+          openedTab.url = url.href;
+          openedTab.accountNumber = +(url.searchParams.get('account') || 1);
+          return openedTab;
+        })
+    };
+    handshake(openedTab);
+    mocks.getClientAccount.mockImplementation(async(client: any) => client.accountNumber);
+    const openWindow = vi.fn(async() => openedTab);
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    await ping(undefined, {}, {1: 100, 2: 200}, [], [['key-for-200', 2]]);
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: 'navigate-retry'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await handled!;
+
+    mocks.warn.mockClear();
+    await expect(ping(openedTab, {}, {1: 200, 2: 300}, [], [['key-for-200', 1]])).resolves.toBeUndefined();
+    expect(mocks.saved.get('push_accounts')).toEqual({1: 200, 2: 300});
+    expect(mocks.saved.get('push_keys_ids_with_accounts')).toEqual([['key-for-200', 1]]);
+    expect(mocks.warn).toHaveBeenCalledWith(
+      'notification click navigation failed',
+      openedTab.id,
+      1,
+      expect.any(Error)
+    );
+
+    await ping(openedTab, {}, {1: 200, 2: 300}, [], [['key-for-200', 1]]);
+    expect(openedTab.accountNumber).toBe(1);
+    await ping(openedTab, {}, {1: 200, 2: 300}, [], [['key-for-200', 1]]);
+    expect(mocks.invoke).toHaveBeenLastCalledWith(
+      'pushClick', expect.objectContaining({user_id: 200, accountNumber: 1}), false, openedTab
     );
   });
 });

@@ -1,18 +1,20 @@
 import {afterEach, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  forgetLoadedURL: vi.fn(),
+  resetLoadedURLCache: vi.fn(),
   resetPeers: vi.fn(),
+  resetHistoryStorages: vi.fn(),
   iterateHistoryStorages: vi.fn()
 }));
 
-vi.mock('@helpers/dom/loadedUrlCache', () => ({forgetLoadedURL: mocks.forgetLoadedURL}));
+vi.mock('@helpers/dom/loadedUrlCache', () => ({resetLoadedURLCache: mocks.resetLoadedURLCache}));
 vi.mock('@stores/peers', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/peers')>(),
   resetPeers: mocks.resetPeers
 }));
 vi.mock('@stores/historyStorages', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/historyStorages')>(),
+  _resetHistoryStorages: mocks.resetHistoryStorages,
   _iterateHistoryStorages: mocks.iterateHistoryStorages
 }));
 vi.mock('@lib/singleInstance', () => ({default: {}}));
@@ -22,12 +24,7 @@ import {resetAccountMirrors} from '@lib/apiManagerProxyAccountEvents';
 
 afterEach(() => vi.clearAllMocks());
 
-test('clears previous account mirrors and loaded avatar URLs', () => {
-  const historyStorage = {history: {slices: [] as unknown[]}};
-  const setHistoryStorage = vi.fn();
-  const historyValue = [historyStorage, setHistoryStorage];
-  mocks.iterateHistoryStorages.mockImplementation((callback) => callback('history-key', historyValue));
-
+test('resets account caches without walking their entries', () => {
   const proxy: any = {
     appConfig: {cached: true},
     mirrors: {
@@ -42,7 +39,7 @@ test('clears previous account mirrors and loaded avatar URLs', () => {
 
   resetAccountMirrors(proxy);
 
-  expect(mocks.forgetLoadedURL).toHaveBeenCalledWith('blob:old-avatar');
+  expect(mocks.resetLoadedURLCache).toHaveBeenCalledOnce();
   expect(proxy.mirrors.avatars).toEqual({});
   expect(proxy.mirrors.messages).toEqual({});
   expect(proxy.mirrors.groupedMessages).toEqual({});
@@ -50,5 +47,7 @@ test('clears previous account mirrors and loaded avatar URLs', () => {
   expect(proxy.mirrors.availableReactions).toBeUndefined();
   expect(proxy.appConfig).toBeUndefined();
   expect(mocks.resetPeers).toHaveBeenCalledOnce();
-  expect(proxy.clearHistoryStorage).toHaveBeenCalledWith('history-key', historyValue, true);
+  expect(mocks.resetHistoryStorages).toHaveBeenCalledOnce();
+  expect(mocks.iterateHistoryStorages).not.toHaveBeenCalled();
+  expect(proxy.clearHistoryStorage).not.toHaveBeenCalled();
 });

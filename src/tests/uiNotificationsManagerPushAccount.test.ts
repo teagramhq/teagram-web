@@ -1,7 +1,8 @@
-import {afterEach, expect, test, vi} from 'vitest';
+import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   currentAccount: 3,
+  currentUserId: undefined as number | undefined,
   addPushListener: vi.fn(),
   bindManagers: vi.fn(),
   decryptPush: vi.fn(),
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   setInnerPeer: vi.fn(),
   notification: {custom: {msg_id: '1'}},
   fillPushObject: vi.fn((_method: string, data: any) => data),
-  clickHandler: undefined as ((data: any) => Promise<void>) | undefined
+  clickHandler: undefined as ((data: any) => Promise<any>) | undefined
 }));
 
 vi.mock('@config/debug', async(importOriginal) => ({
@@ -67,7 +68,12 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {
   pushSingleManager: {decryptPush: mocks.decryptPush},
   serviceMessagePort: {invoke: mocks.fillPushObject}
 }}));
-vi.mock('@lib/rootScope', () => ({default: {addEventListener: mocks.rootScopeAddEventListener}}));
+vi.mock('@lib/rootScope', () => ({default: {
+  get myId() {
+    return mocks.currentUserId;
+  },
+  addEventListener: mocks.rootScopeAddEventListener
+}}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
   closeAddAccount: vi.fn(),
   appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: vi.fn()}
@@ -83,6 +89,32 @@ vi.mock('solid-js', async(importOriginal) => ({
 
 import {UiNotificationsManager} from '@lib/uiNotificationsManager';
 import pushSingleManager from '@lib/appManagers/pushSingleManager';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.currentAccount = 3;
+  mocks.currentUserId = undefined;
+  mocks.notification = {custom: {msg_id: '1'}};
+  mocks.clickHandler = undefined;
+  mocks.getAesKeyIv.mockReset().mockResolvedValue({aesKey: new Uint8Array(), aesIv: new Uint8Array()});
+  mocks.getMsgKey.mockReset().mockResolvedValue(new Uint8Array(16));
+  mocks.invokeCrypto.mockReset();
+  mocks.accountHolds.mockReset().mockResolvedValue(false);
+  mocks.bindManagers.mockReset().mockReturnValue({
+    appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
+    appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
+  });
+  mocks.rootScopeAddEventListener.mockReset();
+  mocks.setInnerPeer.mockReset();
+  mocks.fillPushObject.mockReset().mockImplementation((_method: string, data: any) => data);
+  mocks.addPushListener.mockReset().mockImplementation((name: string, callback: (data: any) => Promise<any>) => {
+    if(name === 'push_notification_click') {
+      mocks.clickHandler = callback;
+    }
+  });
+  (pushSingleManager as any).keys = Promise.resolve([]);
+  new UiNotificationsManager().construct();
+});
 
 test('does not open a pending push after switching away while it decrypts', async() => {
   let resolveDecryption!: (data: any) => void;
@@ -101,13 +133,6 @@ test('does not open a pending push after switching away while it decrypts', asyn
     ...data,
     custom: {...data.custom, peerId}
   }));
-  mocks.addPushListener.mockImplementation((name: string, callback: (data: any) => Promise<void>) => {
-    if(name === 'push_notification_click') {
-      mocks.clickHandler = callback;
-    }
-  });
-
-  new UiNotificationsManager().construct();
   expect(mocks.clickHandler).toBeDefined();
 
   const handlingClick = mocks.clickHandler!({p: 'AA==', keyIdBase64: 'slot-three-key'});
@@ -121,19 +146,10 @@ test('does not open a pending push after switching away while it decrypts', asyn
 
 test('does not open a plaintext push for another user who reused the displayed slot', async() => {
   mocks.currentAccount = 2;
-  mocks.rootScopeAddEventListener.mockClear();
-  mocks.addPushListener.mockClear();
-  mocks.accountHolds.mockReset().mockResolvedValue(false);
-  mocks.bindManagers.mockReset().mockReturnValue({
-    appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
-    appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
-  });
-  mocks.setInnerPeer.mockClear();
-  mocks.clickHandler = undefined;
+  mocks.currentUserId = 200;
   const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
   peerId.toPeerId = () => peerId;
 
-  new UiNotificationsManager().construct();
   const handlingClick = mocks.clickHandler!({
     user_id: 200,
     accountNumber: 2,
@@ -147,6 +163,27 @@ test('does not open a plaintext push for another user who reused the displayed s
   await vi.waitFor(() => {
     expect(mocks.accountHolds.mock.calls.length + mocks.setInnerPeer.mock.calls.length).toBeGreaterThan(0);
   });
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
+test('does not navigate when the displayed account holds the user but the tab shows another user', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 300;
+  mocks.accountHolds.mockResolvedValue(true);
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+
+  const handlingClick = mocks.clickHandler!({
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: '1', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+
   expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
   expect(mocks.setInnerPeer).not.toHaveBeenCalled();
 });

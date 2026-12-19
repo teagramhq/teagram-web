@@ -283,6 +283,7 @@ function onPushEvent(event: PushEvent) {
       notification = emptyNotification;
     }
 
+    notification.keyIdBase64 ||= keyIdBase64;
     await handlePushNotificationObject(notification);
   })());
 }
@@ -362,11 +363,15 @@ function onNotificationClick(event: NotificationEvent) {
         return;
       }
 
-      serviceMessagePort.invokeVoid('pushClick', data, client);
-      // * and an earlier click still pending is superseded by this one - not a newer one
-      if(pendingNotificationClickId < clickId) {
-        pendingNotification = undefined;
-        pendingNotificationOpenedClientId = undefined;
+      setPendingNotification(data, clickId);
+      try {
+        const accepted = await serviceMessagePort.invoke('pushClick', data, false, client);
+        if(accepted && pendingNotificationClickId === clickId) {
+          pendingNotification = undefined;
+          pendingNotificationOpenedClientId = undefined;
+        }
+      } catch(error) {
+        log.warn('notification click delivery failed', client.id, error);
       }
       return;
     }
@@ -543,7 +548,7 @@ export async function canSaveAccounts() {
 // * a click left for a tab of its account: a tab of another account that pings takes nothing and the click stays
 async function deliverPendingNotification(
   source: MessageEventSource,
-  accounts: ServicePushPingTaskPayload['accounts']
+  payload: ServicePushPingTaskPayload
 ) {
   const pending = pendingNotification;
   if(!pending) {
@@ -560,15 +565,39 @@ async function deliverPendingNotification(
     return;
   }
 
-  let recipientAccountNumber = pending.accountNumber;
-  if((!pending.p && pending.user_id !== undefined) || recipientAccountNumber === undefined) {
-    const recipient = Object.entries(accounts || {}).find(([, userId]) => String(userId) === String(pending.user_id));
+  const accounts = payload.accounts || {};
+  let recipientAccountNumber: ActiveAccountNumber;
+  if(pending.p || pending.keyIdBase64) {
+    const keyIdBase64 = pending.keyIdBase64;
+    if(!keyIdBase64) {
+      return;
+    }
+
+    const keyOwner = payload.keysIdsWithAccounts?.find(([keyId]) => keyId === keyIdBase64)?.[1];
+    if(keyOwner !== undefined) {
+      recipientAccountNumber = keyOwner;
+    } else {
+      const keyIndex = payload.keysIdsBase64?.indexOf(keyIdBase64) ?? -1;
+      const accountNumber = keyIndex === -1 ? undefined : Object.keys(accounts)[keyIndex];
+      if(accountNumber === undefined) {
+        return;
+      }
+
+      recipientAccountNumber = +accountNumber as ActiveAccountNumber;
+    }
+  } else if(pending.user_id !== undefined) {
+    const recipient = Object.entries(accounts).find(([, userId]) => String(userId) === String(pending.user_id));
     if(!recipient) {
+      pending.accountNumber = undefined;
       return;
     }
     recipientAccountNumber = +recipient[0] as ActiveAccountNumber;
-    pending.accountNumber = recipientAccountNumber;
+  } else if(pending.accountNumber !== undefined) {
+    recipientAccountNumber = pending.accountNumber;
+  } else {
+    return;
   }
+  pending.accountNumber = recipientAccountNumber;
 
   const accountNumber = await getClientAccount(pingClient);
   if(pendingNotification !== pending) {
@@ -583,22 +612,28 @@ async function deliverPendingNotification(
       } else {
         url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
       }
-      await (pingClient as WindowClient).navigate(url.href);
+      try {
+        await (pingClient as WindowClient).navigate(url.href);
+      } catch(error) {
+        log.warn('notification click navigation failed', pingClient.id, recipientAccountNumber, error);
+      }
     }
     return;
   }
 
-  serviceMessagePort.invokeVoid('pushClick', pending, source);
-  pendingNotification = undefined;
-  pendingNotificationOpenedClientId = undefined;
+  try {
+    const accepted = await serviceMessagePort.invoke('pushClick', pending, false, source);
+    if(accepted && pendingNotification === pending) {
+      pendingNotification = undefined;
+      pendingNotificationOpenedClientId = undefined;
+    }
+  } catch(error) {
+    log.warn('notification click delivery failed', pingClient.id, error);
+  }
 }
 
 export async function onPing(payload: ServicePushPingTaskPayload, source?: MessageEventSource) {
   localNotificationsAvailable = payload.localNotifications;
-
-  if(pendingNotification && source) {
-    await deliverPendingNotification(source, payload.accounts);
-  }
 
   if(payload.lang) {
     getter.set('push_lang', payload.lang);
@@ -612,6 +647,10 @@ export async function onPing(payload: ServicePushPingTaskPayload, source?: Messa
   getter.set('push_accounts', (canSave && payload.accounts) || defaults.push_accounts);
   getter.set('push_keys_ids_base64', payload.keysIdsBase64 || defaults.push_keys_ids_base64);
   getter.set('push_keys_ids_with_accounts', payload.keysIdsWithAccounts || defaults.push_keys_ids_with_accounts);
+
+  if(pendingNotification && source) {
+    await deliverPendingNotification(source, payload);
+  }
 }
 
 export function resetPushAccounts() {

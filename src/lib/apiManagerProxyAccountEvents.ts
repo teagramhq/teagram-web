@@ -2,9 +2,9 @@ import type {ActiveAccountNumber} from '@lib/accounts/types';
 import AccountController from '@lib/accounts/accountController';
 import type {BroadcastEvents} from '@lib/rootScope';
 import rootScope from '@lib/rootScope';
-import {_iterateHistoryStorages, type _useHistoryStorage} from '@stores/historyStorages';
+import {_resetHistoryStorages} from '@stores/historyStorages';
 import {resetPeers} from '@stores/peers';
-import {forgetLoadedURL} from '@helpers/dom/loadedUrlCache';
+import {resetLoadedURLCache} from '@helpers/dom/loadedUrlCache';
 import type {Mirrors} from './apiManagerProxy';
 import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
 import appNavigationController from '@components/appNavigationController';
@@ -39,22 +39,13 @@ export type AccountSwitchHost = {
   dispatchUserAuth: (single?: boolean, accountData?: AccountData) => Promise<void>,
   updateTabState: (key: 'accountNumber', value: ActiveAccountNumber) => void,
   serviceMessagePort?: {invokeVoid: (method: string, ...args: unknown[]) => unknown},
-  clearHistoryStorage: (key: string, value: ReturnType<typeof _useHistoryStorage>, shouldDelete: boolean) => void,
   appConfig: unknown,
   mirrors: Mirrors
 };
 
 export function resetAccountMirrors(proxy: AccountSwitchHost) {
-  const {avatars} = proxy.mirrors;
-  for(const peerId in avatars) {
-    const sizes = avatars[peerId];
-    for(const size in sizes) {
-      const url = sizes[size as keyof typeof sizes];
-      typeof(url) === 'string' && forgetLoadedURL(url);
-    }
-  }
-
   // * thumbs and stickerThumbs are left to the snapshot: it reconciles them in full
+  resetLoadedURLCache();
   proxy.mirrors.avatars = {};
   proxy.mirrors.messages = {};
   proxy.mirrors.groupedMessages = {};
@@ -62,9 +53,7 @@ export function resetAccountMirrors(proxy: AccountSwitchHost) {
   proxy.mirrors.availableReactions = undefined;
   proxy.appConfig = undefined;
   resetPeers();
-  _iterateHistoryStorages((key, value) => {
-    proxy.clearHistoryStorage(key, value, true);
-  });
+  _resetHistoryStorages();
 }
 
 export function handleLoggingOut(

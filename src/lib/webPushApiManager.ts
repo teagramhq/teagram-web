@@ -34,7 +34,7 @@ export type PushSubscriptionNotify = {
 const PING_PUSH_INTERVAL = 10000;
 
 export class WebPushApiManager extends EventListenerBase<{
-  push_notification_click: (n: PushNotificationObject) => void
+  push_notification_click: (n: PushNotificationObject) => MaybePromise<boolean>
 }> {
   public isAvailable = true;
   private localNotificationsAvailable = true;
@@ -216,7 +216,7 @@ export class WebPushApiManager extends EventListenerBase<{
         return;
       }
 
-      this.dispatchEvent('push_notification_click', payload);
+      return Promise.all(this.dispatchResultableEvent('push_notification_click', payload)).then((results) => results.some(Boolean));
     });
 
     navigator.serviceWorker.ready.then(this.isAliveNotify);

@@ -343,7 +343,7 @@ export class UiNotificationsManager {
             backdrop: 'single'
           })
         }); */
-        return;
+        return true;
       }
 
       // * can be undefined if push is decrypted here
@@ -351,7 +351,7 @@ export class UiNotificationsManager {
         notificationData.accountNumber !== undefined &&
         notificationData.accountNumber !== getCurrentAccount()
       ) {
-        return;
+        return false;
       }
 
       const {custom} = notificationData;
@@ -361,7 +361,7 @@ export class UiNotificationsManager {
 
       const peerId = custom && custom.peerId.toPeerId();
       if(!peerId && !isStoryReaction) {
-        return;
+        return true;
       }
 
       // oxlint-disable-next-line tweb/managers-before-await -- the push is for the account shown now, as checked above
@@ -372,15 +372,22 @@ export class UiNotificationsManager {
           return false;
         }
 
-        if(notificationData.user_id !== undefined && !(await AccountController.holds(accountNumber, notificationData.user_id))) {
-          return false;
+        if(notificationData.user_id !== undefined) {
+          if(!(await AccountController.holds(accountNumber, notificationData.user_id))) {
+            return false;
+          }
+
+          if(String(rootScope.myId) !== String(notificationData.user_id)) {
+            return false;
+          }
         }
 
-        return accountNumber === getCurrentAccount();
+        return accountNumber === getCurrentAccount() &&
+          (notificationData.user_id === undefined || String(rootScope.myId) === String(notificationData.user_id));
       };
-      this.topMessagesDeferred.then(async() => {
+      return this.topMessagesDeferred.then(async() => {
         if(!await isDisplayedRecipient()) {
-          return;
+          return false;
         }
 
         if(isStoryReaction) {
@@ -388,42 +395,42 @@ export class UiNotificationsManager {
           const storyId = +(custom?.story_id || custom?.msg_id) || undefined;
           const self = await managers.appUsersManager.getSelf();
           if(!await isDisplayedRecipient()) {
-            return;
+            return false;
           }
 
           hotReloadGuard.closeAddAccount?.();
           hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
-          return;
+          return true;
         }
 
         const chatId = peerId.isAnyChat() ? peerId.toChatId() : undefined;
         let channelId: ChatId;
         if(chatId) {
           if(!(await managers.appChatsManager.hasChat(chatId))) {
-            return;
+            return true;
           }
 
           channelId = await managers.appChatsManager.isChannel(chatId) ? chatId : undefined;
         }
 
         if(!chatId && !(await managers.appUsersManager.hasUser(peerId.toUserId()))) {
-          return;
+          return true;
         }
 
         // * what was clicked is shown: the sign-in of an account added over the app gives way to it
         if(custom.story_id) {
           if(!await isDisplayedRecipient()) {
-            return;
+            return false;
           }
 
           hotReloadGuard.closeAddAccount?.();
           hotReloadGuard.appImManager.openStoriesForPeer(peerId);
-          return;
+          return true;
         }
 
         const lastMsgId = await managers.appMessagesIdsManager.generateMessageId(+custom.msg_id, channelId);
         if(!await isDisplayedRecipient()) {
-          return;
+          return false;
         }
 
         hotReloadGuard.closeAddAccount?.();
@@ -431,6 +438,7 @@ export class UiNotificationsManager {
           peerId,
           lastMsgId
         });
+        return true;
       });
     });
   }

@@ -1,10 +1,12 @@
 type LoadedURLLoad = {
   valid: boolean,
-  url: string
+  url: string,
+  generation: number
 };
 
-const loadedURLs = new Set<string>();
-const pendingLoads = new Map<string, Set<LoadedURLLoad>>();
+let loadedURLs = new Set<string>();
+let pendingLoads = new Map<string, Set<LoadedURLLoad>>();
+let generation = 0;
 
 export function hasLoadedURL(url: string) {
   return loadedURLs.has(url);
@@ -15,7 +17,7 @@ export function markLoadedURL(url: string) {
 }
 
 export function beginLoadedURLLoad(url: string): LoadedURLLoad {
-  const load = {valid: true, url};
+  const load = {valid: true, url, generation};
   const loads = pendingLoads.get(url) ?? new Set();
   loads.add(load);
   pendingLoads.set(url, loads);
@@ -29,10 +31,16 @@ export function finishLoadedURLLoad(load: LoadedURLLoad, loaded: boolean) {
     pendingLoads.delete(load.url);
   }
 
-  if(loaded && load.valid) {
+  if(loaded && load.valid && load.generation === generation) {
     markLoadedURL(load.url);
   }
   load.valid = false;
+}
+
+export function resetLoadedURLCache() {
+  ++generation;
+  loadedURLs = new Set();
+  pendingLoads = new Map();
 }
 
 export function forgetLoadedURL(url: string) {
