@@ -459,9 +459,9 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = dcId;
 
-    AccountController.update(this.getAccountNumber(), {
+    void AccountController.update(this.getAccountNumber(), {
       dcId: this.baseDcId as TrueDcId
-    });
+    }).catch(noop);
   }
 
   public async logOut(migrateAccountTo?: ActiveAccountNumber) {
@@ -1077,9 +1077,9 @@ export class ApiManager extends ApiManagerMethods {
 
         if(error.code === 401 && this.baseDcId === dcId) {
           if(error.type !== 'SESSION_PASSWORD_NEEDED') {
-            AccountController.update(this.getAccountNumber(), {
+            void AccountController.update(this.getAccountNumber(), {
               dcId: undefined
-            });
+            }).catch(noop);
           }
           throw error;
         } else if(error.code === 401 && this.baseDcId && dcId !== this.baseDcId) {
