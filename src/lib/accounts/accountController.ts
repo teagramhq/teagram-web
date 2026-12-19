@@ -4,7 +4,7 @@ import tsNow from '@helpers/tsNow';
 import type {TrueDcId} from '@types';
 
 import sessionStorage from '@lib/sessionStorage';
-import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
 import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
@@ -170,39 +170,45 @@ export class AccountController extends StaticUtilityClass {
   /**
    * Use `null` when needing to remove the values (e.g. when enabling passcode)
    */
-  static async updateStorageForLegacy(accountData: Partial<AccountSessionData> | null) {
-    if(accountData !== null && await DeferredIsUsingPasscode.isUsingPasscode()) return; // We can't expose keys if there's a passcode set
+  static async updateStorageForLegacy(accountData: Partial<AccountSessionData> | null, migrationLockHeld = false) {
+    const update = async() => {
+      if(accountData !== null && await isPasscodeStorageEnabledPersisted()) return;
 
-    if(accountData === null) accountData = {};
+      if(accountData === null) accountData = {};
 
-    const obj: Parameters<typeof sessionStorage['set']>[0] = {};
-    const toClear: (keyof typeof obj)[] = [];
+      const obj: Parameters<typeof sessionStorage['set']>[0] = {};
+      const toClear: (keyof typeof obj)[] = [];
 
-    const set = <T extends keyof typeof obj>(key: T, value: typeof obj[T]) => {
-      if(value) obj[key] = value;
-      else toClear.push(key);
+      const set = <T extends keyof typeof obj>(key: T, value: typeof obj[T]) => {
+        if(value) obj[key] = value;
+        else toClear.push(key);
+      };
+
+      for(let i = 1; i <= 5; i++) {
+        const authKeyKey = `dc${i as TrueDcId}_auth_key` as const;
+        const serverSaltKey = `dc${i as TrueDcId}_server_salt` as const;
+
+        set(authKeyKey, accountData[authKeyKey]);
+        set(serverSaltKey, accountData[serverSaltKey]);
+      }
+
+      accountData['auth_key_fingerprint'] && set('auth_key_fingerprint', accountData['auth_key_fingerprint']);
+      set('user_auth', accountData['userId'] && {
+        date: tsNow(true),
+        id: accountData.userId,
+        dcID: accountData.dcId || 0
+      });
+      set('dc', accountData.dcId);
+
+      await Promise.all([
+        sessionStorage.set(obj, true),
+        Promise.all(toClear.map((key) => sessionStorage.delete(key, true)))
+      ]);
     };
 
-    for(let i = 1; i <= 5; i++) {
-      const authKeyKey = `dc${i as TrueDcId}_auth_key` as const;
-      const serverSaltKey = `dc${i as TrueDcId}_server_salt` as const;
-
-      set(authKeyKey, accountData[authKeyKey]);
-      set(serverSaltKey, accountData[serverSaltKey]);
-    }
-
-    accountData['auth_key_fingerprint'] && set('auth_key_fingerprint', accountData['auth_key_fingerprint']);
-    set('user_auth', accountData['userId'] && {
-      date: tsNow(true),
-      id: accountData.userId,
-      dcID: accountData.dcId || 0
-    });
-    set('dc', accountData.dcId);
-
-    await Promise.all([
-      sessionStorage.set(obj),
-      Promise.all(toClear.map((key) => sessionStorage.delete(key)))
-    ]);
+    if(migrationLockHeld) return update();
+    if((typeof navigator === 'undefined' || !navigator.locks) && !await isPasscodeStorageEnabledPersisted()) return update();
+    return withPasscodeStorageMigrationLock(update);
   }
 }
 

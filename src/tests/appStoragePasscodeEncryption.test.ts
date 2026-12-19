@@ -299,3 +299,150 @@ test('passcode migration fails closed when Web Locks are unavailable', async() =
     if(originalLocks) Object.defineProperty(navigator, 'locks', originalLocks);
   }
 });
+
+test('cold recovery releases the migration lock while waiting for the passcode key', async() => {
+  const baseDb = getDatabaseState(1);
+  const db = {...baseDb, name: `${baseDb.name}_coldRecovery`} as any;
+  const key = 'bot:device:token';
+  const plainStorage = new IDBStorage(db, 'webapp');
+  const encryptedStorage = new IDBStorage(db, 'webapp__encrypted');
+  await plainStorage.save(key, 'secret');
+  await setPersistedPasscodeMode(false, true);
+  DeferredIsUsingPasscode.resolveDeferred(true);
+  EncryptionKeyStore.resetDeferred();
+
+  const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  const lockQueues = new Map<string, Promise<void>>();
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: {
+    request: (name: string, callback: () => Promise<unknown>) => {
+      const previous = lockQueues.get(name) ?? Promise.resolve();
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => release = resolve);
+      const tail = previous.then(() => gate);
+      lockQueues.set(name, tail);
+      return previous.then(callback).finally(() => {
+        release();
+        if(lockQueues.get(name) === tail) lockQueues.delete(name);
+      });
+    }
+  }});
+
+  let signalPlainScan!: () => void;
+  const plainScan = new Promise<void>((resolve) => signalPlainScan = resolve);
+  let releasePlainScan!: () => void;
+  const plainScanGate = new Promise<void>((resolve) => releasePlainScan = resolve);
+  const originalGetAllEntries = IDBStorage.prototype.getAllEntries;
+  let didPausePlainScan = false;
+  vi.spyOn(IDBStorage.prototype, 'getAllEntries').mockImplementation(async function(this: any) {
+    const entries = await originalGetAllEntries.call(this);
+    if(this.storeName === 'webapp' && !didPausePlainScan) {
+      didPausePlainScan = true;
+      signalPlainScan();
+      await plainScanGate;
+    }
+    return entries;
+  });
+
+  const storage = new AppStorage(db, 'webapp');
+  const loading = storage.get(key);
+  let unlockAcquired = false;
+  let unlock!: Promise<unknown>;
+  try {
+    await plainScan;
+    unlock = withPasscodeStorageMigrationLock(async() => {
+      unlockAcquired = true;
+      EncryptionKeyStore.save(KEY_A);
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    const acquiredBeforeReleasingScan = unlockAcquired;
+    releasePlainScan();
+    if(!acquiredBeforeReleasingScan) EncryptionKeyStore.save(KEY_A);
+    await Promise.all([loading, unlock]);
+
+    expect(acquiredBeforeReleasingScan).toBe(true);
+    await expect(plainStorage.getAllEntries()).resolves.toEqual([]);
+    expect(decryptForTest(await encryptedStorage.get('data') as Uint8Array, KEY_A)).toEqual({[key]: 'secret'});
+  } finally {
+    releasePlainScan();
+    EncryptionKeyStore.save(KEY_A);
+    await Promise.allSettled([loading, unlock]);
+    vi.restoreAllMocks();
+    if(previousLocks) Object.defineProperty(navigator, 'locks', previousLocks);
+    else delete (navigator as any).locks;
+  }
+});
+
+test('rejects a stale plaintext AppStorage writer after another registry enables passcode storage', async() => {
+  const baseDb = getDatabaseState(2);
+  const db = {...baseDb, name: `${baseDb.name}_stalePlainWriter`} as any;
+  const key = 'bot:device:token';
+  const plainStorage = new IDBStorage(db, 'webapp');
+  const encryptedStorage = new IDBStorage(db, 'webapp__encrypted');
+  DeferredIsUsingPasscode.resolveDeferred(false);
+  EncryptionKeyStore.save(undefined);
+  await plainStorage.save(key, 'before-setup');
+
+  const staleStorage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await expect(staleStorage.get(key)).resolves.toBe('before-setup');
+
+  vi.resetModules();
+  const {default: CurrentAppStorage} = await import('@lib/storage');
+  const {default: currentPasscodeState} = await import('@lib/passcode/deferredIsUsingPasscode');
+  const {default: currentKeyStore} = await import('@lib/passcode/keyStore');
+  currentPasscodeState.resolveDeferred(true);
+  currentKeyStore.save(KEY_A);
+  await setPersistedPasscodeMode(false, true);
+
+  const currentStorage = new CurrentAppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await CurrentAppStorage.toggleEncryptedForAll(true);
+
+  await expect(plainStorage.getAllEntries()).resolves.toEqual([]);
+  await expect(staleStorage.set({[key]: 'after-setup'})).rejects.toThrow(/passcode|encrypted/i);
+  await flush();
+  await expect(plainStorage.getAllEntries()).resolves.toEqual([]);
+  expect(decryptForTest(await encryptedStorage.get('data') as Uint8Array, KEY_A)).toEqual({[key]: 'before-setup'});
+  await expect(currentStorage.get(key)).resolves.toBe('before-setup');
+});
+
+test('a stale encrypted worker cannot recreate a cleared record after passcode removal', async() => {
+  await setPersistedPasscodeMode(true);
+  const db = getDatabaseState(4);
+  const key = 'account1';
+
+  vi.resetModules();
+  const {default: KeyStoreA} = await import('@lib/passcode/keyStore');
+  const {default: LayerA} = await import('@lib/encryptedStorageLayer');
+  KeyStoreA.save(KEY_A);
+  const tabA = LayerA.getInstance(db, 'webapp__encrypted' as any);
+  await tabA.ensureLoaded();
+  await tabA.save(key, {dc2_server_salt: 'before-removal'});
+  await tabA.flush();
+
+  vi.resetModules();
+  const {default: KeyStoreB} = await import('@lib/passcode/keyStore');
+  const {default: LayerB} = await import('@lib/encryptedStorageLayer');
+  KeyStoreB.save(KEY_A);
+  const tabB = LayerB.getInstance(db, 'webapp__encrypted' as any);
+  await tabB.ensureLoaded();
+
+  await tabA.clear();
+  await setPersistedPasscodeMode(false);
+  await expect(tabB.get([key], false)).resolves.toEqual([undefined]);
+  await expect(tabB.save(key, {dc2_server_salt: 'stale-worker-salt'})).rejects.toThrow(/passcode|session|cleared/i);
+  await expectEncryptedDataCleared(4);
+
+  await setPersistedPasscodeMode(true);
+  vi.resetModules();
+  const {default: KeyStoreC} = await import('@lib/passcode/keyStore');
+  const {default: LayerC} = await import('@lib/encryptedStorageLayer');
+  KeyStoreC.save(KEY_B);
+  const currentTab = LayerC.getInstance(db, 'webapp__encrypted' as any);
+  await currentTab.ensureLoaded();
+  await currentTab.save(key, {dc2_server_salt: 'new-session-value'});
+  await currentTab.flush();
+
+  expect(decryptForTest(await encryptedData(4) as Uint8Array, KEY_B)).toEqual({
+    [key]: {dc2_server_salt: 'new-session-value'}
+  });
+});

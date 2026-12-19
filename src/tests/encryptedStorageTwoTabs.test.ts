@@ -26,6 +26,7 @@ const shared = vi.hoisted(() => {
     idb,
     locks,
     logs,
+    passcodeEnabled: true,
     createLogger,
     tick,
     onLockRequest: null as null | ((name: string) => void),
@@ -189,6 +190,13 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
 }));
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: {getInstance: () => ({invokeVoid: () => {}})}}));
 vi.mock('@lib/logger', () => ({logger: shared.createLogger}));
+vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>();
+  return {
+    ...original,
+    isPasscodeStorageEnabledPersisted: async() => shared.passcodeEnabled
+  };
+});
 
 const KEY_OLD = {id: 0x2b} as any as CryptoKey;
 const KEY_NEW = {id: 0x5d} as any as CryptoKey;
@@ -256,6 +264,7 @@ const seeded = () => ({
 beforeEach(() => {
   shared.idb.clear();
   shared.locks.clear();
+  shared.passcodeEnabled = true;
   shared.onLockRequest = null;
   shared.logs.length = 0;
   shared.saveCalls = 0;

@@ -13,10 +13,11 @@ import IDBStorage from '@lib/files/idb';
 import {logger, Logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 
 
 export interface StorageLayer {
-  save: (entryName: string | string[], value: any | any[]) => Promise<unknown>;
+  save: (entryName: string | string[], value: any | any[], migrationLockHeld?: boolean) => Promise<unknown>;
   get: <T>(entryNames: string[]) => Promise<T[]>;
   getAllEntries: () => Promise<IDBStorage.Entries>;
   getAll: <T>() => Promise<T[]>;
@@ -1140,7 +1141,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   /**
    * Resolves once the write that persists this save has finished, and rejects when that write fails
    */
-  public async save(entryName: string | string[], value: any | any[]): Promise<void> {
+  public async save(entryName: string | string[], value: any | any[], migrationLockHeld = false): Promise<void> {
     const generation = this.loadGeneration;
     const remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
@@ -1166,6 +1167,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
 
       if(this.record.kind === 'cleared') {
+        await withPasscodeStorageMigrationLock(async() => {
+          if(!await isPasscodeStorageEnabledPersisted() || !EncryptionKeyStore.getUndeferred()) {
+            throw new Error(
+              `Encrypted store ${this.encryptedStoreName} was cleared by another tab; ` +
+              'reload this tab and unlock before saving'
+            );
+          }
+        }, migrationLockHeld);
+
         // * This save is newer than the dropped batch, so it may start a fresh record
         this.record = {kind: 'empty', revision: this.record.revision, clearEpoch: this.record.clearEpoch};
       }

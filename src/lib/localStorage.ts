@@ -15,7 +15,8 @@ import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
+import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
@@ -386,6 +387,32 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     if(this.encryptionDeferred) await this.encryptionDeferred;
   }
 
+  private async withCurrentPasscodeMode<Result>(
+    callback: (enabled: boolean) => Promise<Result>,
+    migrationLockHeld = false
+  ): Promise<Result> {
+    if(migrationLockHeld) {
+      const enabled = await isPasscodeStorageEnabledPersisted();
+      if(enabled && !EncryptionKeyStore.getUndeferred()) {
+        throw new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving');
+      }
+      return callback(enabled);
+    }
+
+    if(typeof navigator === 'undefined' || !navigator.locks) {
+      const enabled = await isPasscodeStorageEnabledPersisted();
+      if(!enabled) return callback(false);
+    }
+
+    return withPasscodeStorageMigrationLock(async() => {
+      const enabled = await isPasscodeStorageEnabledPersisted();
+      if(enabled && !EncryptionKeyStore.getUndeferred()) {
+        throw new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving');
+      }
+      return callback(enabled);
+    });
+  }
+
 
   public async get<Key extends keyof Storage>(key: StringKey<Key>, useCache?: boolean) {
     await this.waitEncryptionToFinish();
@@ -411,40 +438,45 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return value;
   }
 
-  public async set(obj: Partial<Storage>) {
+  public async set(obj: Partial<Storage>, migrationLockHeld = false) {
     await this.waitEncryptionToFinish();
 
     obj = {...obj};
 
     const encryptableKeys = Object.keys(obj).filter(key => this.encryptableKeys.has(key));
+    const save = async(encrypted: boolean) => {
+      if(encrypted && encryptableKeys.length) {
+        const values = encryptableKeys.map((key) => obj[key]);
+        await this.encryptedStorageProxy('save', encryptableKeys, values, true);
+        encryptableKeys.forEach((key) => {
+          delete obj[key];
+        });
+      }
 
-    if(encryptableKeys.length && await this.shouldUseEncryptableStorage(encryptableKeys[0])) {
-      const values = encryptableKeys.map((key) => obj[key]);
-      await this.encryptedStorageProxy('save', encryptableKeys, values);
-      encryptableKeys.forEach((key) => {
-        delete obj[key];
-      });
-    }
+      if(Object.keys(obj).length) return this.localStorageProxy<void>('set', obj);
+    };
 
-    if(Object.keys(obj).length) {
-      return this.localStorageProxy<void>('set', obj);
-    }
+    if(!encryptableKeys.length) return save(false);
+    return this.withCurrentPasscodeMode(save, migrationLockHeld);
   }
 
-  public async delete(key: StringKey<keyof Storage>) {
+  public async delete(key: StringKey<keyof Storage>, migrationLockHeld = false) {
     await this.waitEncryptionToFinish();
 
-    if(await this.shouldUseEncryptableStorage(key)) {
-      return this.encryptedStorageProxy('delete', key);
-    }
-
-    return this.localStorageProxy<void>('delete', key);
+    if(!this.encryptableKeys.has(key)) return this.localStorageProxy<void>('delete', key);
+    return this.withCurrentPasscodeMode(
+      (enabled) => enabled ?
+        this.encryptedStorageProxy('delete', key) : this.localStorageProxy<void>('delete', key),
+      migrationLockHeld
+    );
   }
 
-  public async flush() {
+  public async flush(migrationLockHeld = false) {
     await this.waitEncryptionToFinish();
-    if(!this.encryptableKeys.size || !await DeferredIsUsingPasscode.isUsingPasscode()) return;
-    await this.encryptedStorageProxy('flush');
+    if(!this.encryptableKeys.size) return;
+    await this.withCurrentPasscodeMode(async(enabled) => {
+      if(enabled) await this.encryptedStorageProxy('flush');
+    }, migrationLockHeld);
   }
 
   public toggleStorage(enabled: boolean, clearWrite: boolean) {

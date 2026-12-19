@@ -194,7 +194,7 @@ export function usePasscodeActions() {
       await commonStateStorage.setDurably({settings: state.settings});
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
-      await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+      await AccountController.updateStorageForLegacy(null, true); // remove access keys from unencrypted local storage
       await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
     } catch(error) {
       const lockErrors = await lockForPasscodeRecovery();
@@ -259,7 +259,7 @@ export function usePasscodeActions() {
       await commonStateStorage.delete('passcode');
 
       // Reverse the legacy-storage strip performed when enabling the passcode.
-      await AccountController.updateStorageForLegacy(await AccountController.get(1));
+      await AccountController.updateStorageForLegacy(await AccountController.get(1), true);
     } finally {
       try {
         await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);
@@ -341,7 +341,7 @@ export function usePasscodeActions() {
         }
         EncryptionKeyStore.save(encryptionKey);
         DeferredIsUsingPasscode.resolveDeferred(true);
-        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+        await AccountController.updateStorageForLegacy(null, true); // remove access keys from unencrypted local storage
         await enableCacheStorages();
         await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
       } catch(error) {
