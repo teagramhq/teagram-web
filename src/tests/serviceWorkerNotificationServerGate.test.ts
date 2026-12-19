@@ -20,12 +20,15 @@ vi.mock('@lib/files/idb', () => ({
 
 import {onPing} from '@lib/serviceWorker/push';
 import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {deleteClientAccount, setClientAccount} from '@lib/serviceWorker/clientAccounts';
 import {getActiveServerId} from '@config/serverContext';
 
 describe('service worker notification server gate', () => {
   afterEach(() => {
     delete (self as any).clients;
     connectedServerIds.clear();
+    deleteClientAccount('window-a');
+    deleteClientAccount('window-b');
     vi.clearAllMocks();
   });
 
@@ -72,6 +75,7 @@ describe('service worker notification server gate', () => {
     };
     connectedServerIds.set(foreign.id, 'server-b');
     connectedServerIds.set(own.id, getActiveServerId());
+    setClientAccount(own.id, 2, 200);
     (self as any).clients = {
       matchAll: async() => [foreign, own],
       openWindow: vi.fn()
@@ -92,6 +96,13 @@ describe('service worker notification server gate', () => {
     expect(own.focus, 'the own server\'s window of the account was not routed to').toHaveBeenCalled();
     expect(foreign.focus).not.toHaveBeenCalled();
     expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, foreign);
-    expect(mocks.invoke).toHaveBeenCalledWith('pushClick', expect.objectContaining({user_id: 200}), false, own);
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      'pushClick',
+      expect.objectContaining({user_id: 200}),
+      false,
+      own,
+      undefined,
+      10000
+    );
   });
 });

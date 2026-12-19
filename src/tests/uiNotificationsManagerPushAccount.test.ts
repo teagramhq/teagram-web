@@ -299,7 +299,7 @@ test('binds the service worker fallback payload to its recipient without leaking
   const manager = new UiNotificationsManager();
   const notify = vi.spyOn(manager, 'notify').mockResolvedValue(undefined);
   const account = {managers: {
-    appPeersManager: {peerId: {toUserId: () => 200}}
+    appUsersManager: {userId: 200}
   }};
   const payload = {
     notification: {title: 'title', message: 'message'},
