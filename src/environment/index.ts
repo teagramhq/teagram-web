@@ -14,9 +14,9 @@ import IS_WEBP_SUPPORTED from '@environment/webpSupport';
 import IS_WEBRTC_SUPPORTED from '@environment/webrtcSupport';
 import * as userAgent from '@environment/userAgent';
 import IS_OPUS_SUPPORTED from '@environment/opusSupport';
-import IS_SHARED_WORKER_SUPPORTED from '@environment/sharedWorkerSupport';
+import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import IS_APPLE_MX from '@environment/appleMx';
-import IS_LIVE_STREAM_SUPPORTED from '@environment/liveStreamSupport';
+import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
 import * as IS_VIDEO_SUPPORTED from '@environment/videoSupport';
 
 const ENVIRONMENT = {
@@ -32,10 +32,14 @@ const ENVIRONMENT = {
   ...IS_VIDEO_SUPPORTED,
   IS_VIBRATE_SUPPORTED,
   IS_OPUS_SUPPORTED,
-  IS_SHARED_WORKER_SUPPORTED,
+  get IS_SHARED_WORKER_SUPPORTED() {
+    return IS_SHARED_WORKER_SUPPORTED;
+  },
   IS_WEBP_SUPPORTED,
   IS_WEBRTC_SUPPORTED,
-  IS_LIVE_STREAM_SUPPORTED,
+  get IS_LIVE_STREAM_SUPPORTED() {
+    return IS_LIVE_STREAM_SUPPORTED;
+  },
   IMAGE_MIME_TYPES_SUPPORTED,
   MEDIA_MIME_TYPES_SUPPORTED,
   VIDEO_MIME_TYPES_SUPPORTED,

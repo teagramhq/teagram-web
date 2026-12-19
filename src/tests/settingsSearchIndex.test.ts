@@ -3,6 +3,7 @@ import {resolve} from 'path';
 import {createRequire} from 'module';
 import {describe, expect, it} from 'vitest';
 import generated from '@lib/settingsSearch/generated';
+import {getSections} from '@lib/settingsSearch/registry';
 import lang from '../lang';
 import langSign from '../langSign';
 
@@ -83,6 +84,8 @@ describe('settings search index', () => {
       expect(seen.has(link.path), `duplicate ${link.path}`).toBe(false);
       seen.add(link.path);
       expect(sectionIds.has(link.sectionId), `unknown section in ${link.path}`).toBe(true);
+      // a step the search cannot open is dropped at runtime, and a link into it goes with it
+      expect(getSections().has(link.sectionId), `${link.path} lands in a step the search cannot open`).toBe(true);
 
       // the highlight names a label on the screen; most are indexed rows, the
       // rest are controls the table points at explicitly
@@ -90,6 +93,11 @@ describe('settings search index', () => {
         expect({...lang, ...langSign}, `unknown string in ${link.path}`).toHaveProperty(link.highlight);
       }
     }
+  });
+
+  it('opens the Two-Step Verification recovery email link on its own screen', () => {
+    const link = generated.links.find((entry) => entry.path === 'privacy/2sv/change-email');
+    expect(link?.sectionId).toBe('AppTwoStepVerificationTab');
   });
 
   it('covers the settings a user would look for', () => {

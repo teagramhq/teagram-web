@@ -1,4 +1,6 @@
 import {afterEach, expect, test, vi} from 'vitest';
+import {isLogBufferEnabled, setLogBufferEnabled} from '@lib/debug/logsBuffer';
+import {getActiveServerId} from '@config/serverContext';
 
 const workerState = vi.hoisted(() => {
   const instances: Array<{terminated: boolean, url: string}> = [];
@@ -31,7 +33,7 @@ const workerState = vi.hoisted(() => {
 vi.mock('@helpers/setWorkerProxy', () => ({makeWorkerURL: (url: string | URL) => new URL(url, location.href)}));
 vi.mock('@helpers/createPrivateWorkerBlobURL', () => ({rewritePrivateWorkerImports: (text: string) => text}));
 vi.mock('@components/animationIntersector', () => ({default: {}}));
-vi.mock('@environment/sharedWorkerSupport', () => ({default: false}));
+vi.mock('@environment/sharedWorkerSupport', () => ({IS_SHARED_WORKER_SUPPORTED: false}));
 vi.mock('@environment/webpSupport', () => ({default: false}));
 vi.mock('@environment/userAgent', async(importOriginal) => ({
   ...await importOriginal<typeof import('@environment/userAgent')>(),
@@ -166,4 +168,35 @@ test.each(['worker-source fetch', 'proxy-URL request', 'second worker attachment
   messagePort.emitPort(latePort);
   expect(invokeVoid).toHaveBeenCalledTimes(2);
   expect(invokeVoid).toHaveBeenLastCalledWith('threadedPort', 'lottie', undefined, [latePort]);
+});
+
+test('resends the disabled log buffer setting to a verified worker after hello', () => {
+  const previousLogBufferSetting = isLogBufferEnabled();
+  const serviceWorkerDescriptor = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+  const worker = new EventTarget();
+  Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: worker});
+
+  try {
+    setLogBufferEnabled(false);
+    const proxy = Object.create(Object.getPrototypeOf(apiManagerProxy)) as any;
+    proxy.log = Object.assign(vi.fn(), {warn: vi.fn(), error: vi.fn()});
+    proxy.serviceWorkerServerIds = new WeakMap();
+    proxy._registerServiceWorker = vi.fn();
+    proxy.sendPasscodeStateToServiceWorker = vi.fn();
+    proxy.registerServiceWorker();
+
+    const source = {} as ServiceWorker;
+    proxy.serviceWorkerServerIds.set(source, getActiveServerId());
+    const invokeVoid = vi.spyOn(proxy.serviceMessagePort, 'invokeVoid').mockImplementation(() => undefined);
+    proxy.serviceMessagePort.dispatchEvent('hello', {serverId: getActiveServerId()}, source, {} as MessageEvent);
+
+    expect(invokeVoid).toHaveBeenCalledWith('setLogBufferEnabled', false, source);
+  } finally {
+    setLogBufferEnabled(previousLogBufferSetting);
+    if(serviceWorkerDescriptor) {
+      Object.defineProperty(navigator, 'serviceWorker', serviceWorkerDescriptor);
+    } else {
+      delete (navigator as any).serviceWorker;
+    }
+  }
 });

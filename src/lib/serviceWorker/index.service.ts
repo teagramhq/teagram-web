@@ -5,8 +5,9 @@ import {closeAllNotifications, fillPushObject, onPing, onShownNotification, rese
 import CacheStorageController from '@lib/files/cacheStorage';
 import {IS_SAFARI} from '@environment/userAgent';
 import ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
-import {getLogEntries, setLogBufferEnabled} from '@lib/debug/logsBuffer';
+import {clearLogBuffer, getLogEntries, setLogBufferEnabled} from '@lib/debug/logsBuffer';
 import listenMessagePort from '@helpers/listenMessagePort';
+import {deleteClientAccount, setClientAccount} from '@lib/serviceWorker/clientAccounts';
 import {getWindowClients} from '@helpers/context';
 import {MessageSendPort} from '@lib/superMessagePort';
 import handleDownload from '@lib/serviceWorker/download';
@@ -24,6 +25,8 @@ import {onBackgroundsFetch} from '@lib/serviceWorker/backgrounds';
 import {watchMtprotoOnDev} from '@lib/serviceWorker/watchMtprotoOnDev';
 import {watchCacheStoragesLifetime} from './clearOldCache';
 import {getActiveServerId} from '@config/serverContext';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {isTelegramBotApiUrl} from '@config/telegramBotApi';
 import {IDB} from '@lib/files/idb';
 
@@ -33,7 +36,6 @@ import {IDB} from '@lib/files/idb';
 
 export const log = logger('SW', LogTypes.Error | LogTypes.Debug | LogTypes.Log | LogTypes.Warn, true);
 const ctx = self as any as ServiceWorkerGlobalScope;
-const connectedServerIds = new Map<string, string>();
 const pendingServerIds = new Map<string, string>();
 let connectServerClient = (_source: WindowClient, _from: string) => {};
 
@@ -86,6 +88,7 @@ ctx.addEventListener('message', (event: ExtendableMessageEvent) => {
 const sendMessagePort = (source: MessageSendPort) => {
   const channel = new MessageChannel();
   serviceMessagePort.attachPort(_mtprotoMessagePort = channel.port1);
+  setPortClient(channel.port1, source as any as Client);
   serviceMessagePort.invokeVoid('port', undefined, source, [channel.port2]);
 
   const channel2 = new MessageChannel();
@@ -142,6 +145,8 @@ serviceMessagePort.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
+  clearLogs: () => clearLogBuffer(),
+
   notificationsClear: closeAllNotifications,
 
   toggleStorages: ({enabled, clearWrite}) => {
@@ -162,6 +167,12 @@ serviceMessagePort.addMultipleEventsListeners({
   leaveRtmpCall: onRtmpLeftCall,
 
   toggleStreamInUse,
+
+  tabAccount: (accountNumber, source) => {
+    const client = source as any as WindowClient;
+    if(connectedServerIds.get(client.id) !== getActiveServerId()) return;
+    setClientAccount(client.id, accountNumber);
+  },
 
   toggleCacheStorage: (enabled) => {
     CacheStorageController.temporarilyToggle(enabled);
@@ -214,6 +225,7 @@ listenMessagePort(serviceMessagePort, undefined, (source) => {
   }
 
   connectedWindows.delete(source.id);
+  deleteClientAccount(source.id);
   connectedServerIds.delete(source.id);
   log('window disconnected, left', connectedWindows.size);
   if(!connectedWindows.size) {
@@ -240,26 +252,41 @@ listenMessagePort(serviceMessagePort, undefined, (source) => {
 });
 // #endif
 
-const getClientServerId = (client: WindowClient) => new Promise<string>((resolve) => {
+type ClientServerHandshakeResult = {serverId?: string, failureReason?: string};
+
+export const getClientServerId = (client: WindowClient) => new Promise<ClientServerHandshakeResult>((resolve) => {
   const channel = new MessageChannel();
+  const expectedServerId = getActiveServerId();
   let settled = false;
-  const finish = (serverId?: string) => {
+  const finish = (serverId?: string, failureReason?: string, error?: unknown) => {
     if(settled) return;
     settled = true;
     clearTimeout(timer);
     channel.port1.close();
-    resolve(serverId);
+    if(failureReason) log.warn('client server handshake failed', client.id, failureReason, error);
+    resolve({serverId, failureReason});
   };
-  const timer = setTimeout(() => finish(), 5000);
+  const timer = setTimeout(() => finish(undefined, 'timed out after 5 seconds'), 5000);
   channel.port1.addEventListener('message', (event) => {
     const response = event.data;
-    finish(response?.accepted === true && typeof response.serverId === 'string' ? response.serverId : undefined);
+    const responseServerId = typeof response?.serverId === 'string' ? response.serverId : undefined;
+    if(response?.accepted !== true || responseServerId === undefined) {
+      finish(undefined, `rejected response: expected ${expectedServerId}, received ${responseServerId ?? 'no server id'}`);
+      return;
+    }
+
+    if(responseServerId !== expectedServerId) {
+      finish(responseServerId, `server mismatch: expected ${expectedServerId}, received ${responseServerId}`);
+      return;
+    }
+
+    finish(responseServerId);
   }, {once: true});
   channel.port1.start();
   try {
-    client.postMessage({type: 'teagram:server-handshake-request', serverId: getActiveServerId()}, [channel.port2]);
-  } catch{
-    finish();
+    client.postMessage({type: 'teagram:server-handshake-request', serverId: expectedServerId}, [channel.port2]);
+  } catch(error) {
+    finish(undefined, 'postMessage failed', error);
   }
 });
 
@@ -315,8 +342,14 @@ async function startupCheck() {
 
     log('checking window', windowClient.id);
     try {
-      const serverId = await getClientServerId(windowClient);
-      if(serverId !== getActiveServerId()) return;
+      const {serverId, failureReason} = await getClientServerId(windowClient);
+      const activeServerId = getActiveServerId();
+      if(serverId !== activeServerId) {
+        if(!failureReason) {
+          log.warn('client server changed during startup check', windowClient.id, serverId, activeServerId);
+        }
+        return;
+      }
 
       connectedServerIds.set(windowClient.id, serverId);
       connectServerClient(windowClient, 'startup check');

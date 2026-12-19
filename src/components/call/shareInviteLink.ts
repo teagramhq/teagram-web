@@ -2,7 +2,13 @@ import shareUrlToPeers from '@components/popups/shareUrl';
 import {toastNew} from '@components/toast';
 import type {GroupCall} from '@layer';
 import type GroupCallInstance from '@lib/calls/groupCallInstance';
-import rootScope from '@lib/rootScope';
+import {showCallAccount} from '@lib/calls/callAccount';
+import {
+  getAccountSwitchingTo,
+  getAccountSession,
+  getCurrentAccount,
+  isAccountSessionCurrent
+} from '@lib/accounts/getCurrentAccount';
 
 /**
  * Export the call's own invite link and hand it to the sharing picker — the
@@ -17,8 +23,9 @@ import rootScope from '@lib/rootScope';
  * has nothing to do with the call and that a listener was never meant to hand
  * out.
  *
- * `isAlive` guards every await: it must return false once the surface that
- * started the share is gone (popup closed, call left, another call took over).
+ * `isAlive` guards the surface that started the share. When switching to the
+ * call closes that surface, the call's account session must last through export
+ * and picker creation. The link goes to that account's chats.
  */
 export default async function shareGroupCallInviteLink(
   instance: GroupCallInstance,
@@ -28,17 +35,26 @@ export default async function shareGroupCallInviteLink(
   const isRtmp = !!(instance.groupCall as GroupCall.groupCall)?.pFlags?.rtmp_stream;
   const canSelfUnmute = options.canManage && !isRtmp;
 
+  if(!isAlive()) return;
+
+  const wasAlreadyShowingCallAccount = instance.accountNumber === getCurrentAccount() && !getAccountSwitchingTo();
+  if(!await showCallAccount(instance.accountNumber)) return;
+  const callSession = getAccountSession();
+  const isStillWanted = () => (!wasAlreadyShowingCallAccount || isAlive()) &&
+    !instance.isClosing && isAccountSessionCurrent(callSession, instance.accountNumber);
+  if(!isStillWanted()) return;
+
   let link: string;
   try {
-    link = await rootScope.managers.appGroupCallsManager.exportGroupCallInvite(instance.id, canSelfUnmute);
+    link = await instance.managers.appGroupCallsManager.exportGroupCallInvite(instance.id, canSelfUnmute);
   } catch(err) {
-    if(!isAlive()) return;
+    if(!isStillWanted()) return;
     console.error('export group call invite failed', err);
     toastNew({langPackKey: 'Error.AnError'});
     return;
   }
 
-  if(!isAlive()) return;
+  if(!isStillWanted()) return;
 
   try {
     if(instance.e2e) {
@@ -49,7 +65,7 @@ export default async function shareGroupCallInviteLink(
       // the link's own menu; the picker alone offers no way to just take the
       // link. Imported here because the box reaches back into the call stack.
       const {default: showCallLinkPopup} = await import('@components/call/callLinkPopup');
-      if(!isAlive()) return;
+      if(!isStillWanted()) return;
 
       showCallLinkPopup({
         link,
@@ -66,7 +82,7 @@ export default async function shareGroupCallInviteLink(
       toastKeyForMany: 'InviteLinkSentMany'
     });
   } catch(err) {
-    if(!isAlive()) return;
+    if(!isStillWanted()) return;
     console.error('open share invite popup failed', err);
     toastNew({langPackKey: 'Error.AnError'});
   }

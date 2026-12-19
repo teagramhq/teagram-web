@@ -103,8 +103,9 @@ it('dispatches user auth before the snapshot read finishes', async() => {
 it('removes painted snapshot rows when the API proxy handles logout', async() => {
   const {paintChatPageSnapshot, watchChatPageSnapshot} = await import('@lib/chatPageSnapshotView');
   const {default: rootScope} = await import('@lib/rootScope');
+  const {default: appNavigationController} = await import('@components/appNavigationController');
   vi.spyOn(apiManagerProxy as any, 'invokeVoid').mockResolvedValue(undefined);
-  vi.spyOn(apiManagerProxy as any, 'onLoggedOut').mockResolvedValue(undefined);
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
   document.body.innerHTML = '<div id="page-chats"><div id="chatlist-container"></div></div>';
   watchChatPageSnapshot(1, false);
   paintChatPageSnapshot(rows);
@@ -113,4 +114,5 @@ it('removes painted snapshot rows when the API proxy handles logout', async() =>
   rootScope.dispatchEventSingle('logging_out', {accountNumber: 1});
 
   expect(document.querySelector('.chat-page-snapshot')).toBeNull();
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce(), {timeout: 5000});
 });

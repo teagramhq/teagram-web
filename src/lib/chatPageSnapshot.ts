@@ -135,7 +135,7 @@ export const captureChatPageSnapshotEpoch = snapshotStorage.captureSnapshotEpoch
 
 export async function getChatPageKey(accountNumber: ActiveAccountNumber): Promise<ChatPageKey | undefined> {
   const account = await sessionStorage.getFresh(`account${accountNumber}`);
-  return getChatPageKeyFromAccount(accountNumber, account);
+  return getChatPageKeyFromAccount(accountNumber, account as AccountSessionData);
 }
 
 export async function getChatPageKeyFromAccount(accountNumber: ActiveAccountNumber, account: AccountSessionData): Promise<ChatPageKey | undefined> {

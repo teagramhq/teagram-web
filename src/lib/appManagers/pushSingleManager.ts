@@ -21,8 +21,11 @@ import rootScope from '@lib/rootScope';
 export type PushKey = {
   key: Uint8Array,
   id: Uint8Array,
-  idBase64?: string
+  idBase64: string,
+  accountNumber: ActiveAccountNumber
 };
+
+export type PushKeyId = [keyIdBase64: string, accountNumber: ActiveAccountNumber];
 
 export class PushSingleManager {
   private log: ReturnType<typeof logger>;
@@ -40,7 +43,11 @@ export class PushSingleManager {
   }
 
   private getKeys(): Promise<PushKey[]> {
-    return this.keys ??= Promise.all([
+    if(this.keys) {
+      return this.keys;
+    }
+
+    const attempt = Promise.all([
       DeferredIsUsingPasscode.isUsingPasscode(),
       this.getLoggedInAccounts()
     ]).then(([isUsingPasscode, accounts]) => {
@@ -48,6 +55,13 @@ export class PushSingleManager {
         return this.getKeyForAccountNumber(accountNumber, isUsingPasscode);
       }));
     });
+    this.keys = attempt;
+    void attempt.catch(() => {
+      if(this.keys === attempt) {
+        this.keys = undefined;
+      }
+    });
+    return attempt;
   }
 
   private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean): Promise<PushKey> {
@@ -62,11 +76,11 @@ export class PushSingleManager {
     .replace(/=+$/, '')
     .slice(0, -1);
 
-    return {key: key, id: keyId, idBase64: keyIdBase64};
+    return {key, id: keyId, idBase64: keyIdBase64, accountNumber};
   }
 
-  public getKeysIdsBase64(): Promise<string[]> {
-    return this.getKeys().then((keys) => keys.map((key) => key.idBase64));
+  public getKeysIdsWithAccounts(): Promise<PushKeyId[]> {
+    return this.getKeys().then((keys) => keys.map(({idBase64, accountNumber}) => [idBase64, accountNumber] as PushKeyId));
   }
 
   public registerAgain() {
@@ -88,11 +102,11 @@ export class PushSingleManager {
       managers: typeof managersByAccount[keyof typeof managersByAccount]
     }[] = [];
 
-    Object.values(managersByAccount).forEach((managers, idx) => {
+    Object.entries(managersByAccount).forEach(([accountNumber, managers]) => {
       const peerId = managers.appPeersManager.peerId;
       if(!!peerId) {
         out.push({
-          accountNumber: idx + 1 as ActiveAccountNumber,
+          accountNumber: +accountNumber as ActiveAccountNumber,
           userId: peerId.toUserId(),
           managers
         });
@@ -209,7 +223,10 @@ export class PushSingleManager {
     const length = deserializer.fetchInt('length');
     const data = deserializer.fetchStringWithLength(length, 'data');
 
-    return JSON.parse(data);
+    return {
+      ...JSON.parse(data),
+      accountNumber: pushKey.accountNumber
+    };
   }
 }
 

@@ -1,4 +1,6 @@
 import serverKeyConfirmationStyles from './simpleConfirmation.scss?inline';
+import rootScope from '@lib/rootScope';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import PopupElement, {addCancelButton, createPopup, PopupButton} from '@components/popups/indexTsx';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {doubleRaf} from '@helpers/schedulers';
@@ -101,6 +103,7 @@ type ServerConfirmationOptions = {
 /** Confirmation UI for server identity and terms, retaining the Teagram-specific safety behavior. */
 export const SimpleConfirmationPopup = {
   async show(options: ServerConfirmationOptions) {
+    const managers = bindManagersToSession(rootScope.managers);
     if(options.titleLangKey.startsWith('Teagram.Server.')) {
       try {
         await ensureServerLangPackFallbacks();
@@ -240,6 +243,7 @@ export const SimpleConfirmationPopup = {
 
     createPopup(() => (
       <PopupElement
+        managers={managers}
         class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}${options.disableTextEnterConfirm ? ' popup-key-confirmation' : ''}`}
         closable={false}
         onCloseAfterTimeout={() => {

@@ -20,9 +20,12 @@ export function changeAccount(
   accountNumber: ActiveAccountNumber,
   newTab = false,
   preserveHash?: boolean,
-  hash?: string
+  hash?: string,
+  // * the first slot is named too, as an invite's slot is kept reserved by the URL (see isInviteReservedSlot)
+  namesSlot = false
 ) {
   const url = getAccountURL(accountNumber, preserveHash, hash);
+  if(namesSlot) url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, accountNumber + '');
 
   if(newTab) {
     window.open(url, '_blank');
@@ -35,5 +38,9 @@ export function changeAccountWithPrivateInviteHandoff(
   accountNumber: ActiveAccountNumber,
   handoff: PrivateUsernameInviteAccountHandoff
 ) {
-  return handoff.transferTo(getAccountURL(accountNumber));
+  const url = getAccountURL(accountNumber);
+  // * the first slot is named too: the bootstrap takes a handoff from the URL's slot, and the slot stays reserved
+  // * for the invite (see isInviteReservedSlot)
+  url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, accountNumber + '');
+  return handoff.transferTo(url);
 }

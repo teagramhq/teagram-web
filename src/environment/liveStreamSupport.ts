@@ -1,5 +1,7 @@
-import Modes from '@config/modes';
+import Modes, {onKeptFlagsApplied} from '@config/modes';
 
-const IS_LIVE_STREAM_SUPPORTED = 'serviceWorker' in navigator && !Modes.noServiceWorker;
-
-export default IS_LIVE_STREAM_SUPPORTED;
+// * live: it follows the kept flags once the page's server is set (onKeptFlagsApplied), and importers read it at call time
+export let IS_LIVE_STREAM_SUPPORTED = 'serviceWorker' in navigator && !Modes.noServiceWorker;
+onKeptFlagsApplied(() => {
+  IS_LIVE_STREAM_SUPPORTED = 'serviceWorker' in navigator && !Modes.noServiceWorker;
+});

@@ -52,6 +52,7 @@ vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
   preparePrivateUsernameInviteAccountHandoff: vi.fn()
 }));
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));
+vi.mock('@config/modes', () => ({applyServerKeptFlags: () => {}}));
 vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn()}));
 vi.mock('@components/serverEndpointDetails', () => ({createServerEndpointBlock: vi.fn()}));
 vi.mock('../index', () => {

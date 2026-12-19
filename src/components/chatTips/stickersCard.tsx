@@ -58,10 +58,12 @@ export default function StickersTipCard() {
       title={i18n('Stickers.SuggestStickers')}
       buttons={buttons()}
       contentTitle={i18n('Stickers.Trending')}
-      description={i18n('ChatTips.Stickers.Description', [anchorCallback(async() => {
-        const {AppStickersTab} = await import('@components/solidJsTabs/tabs');
-        openSettingsTab(appSidebarLeft, AppStickersTab);
-      })])}
+      description={i18n('ChatTips.Stickers.Description', [
+        anchorCallback(async() => {
+          const {AppStickersTab} = await import('@components/solidJsTabs/tabs');
+          openSettingsTab(appSidebarLeft, AppStickersTab);
+        })
+      ])}
     >
       <div class={styles.stickerSets}>
         <For each={featured()}>{(set) => <TrendingStickerSet set={set} />}</For>

@@ -15,6 +15,7 @@ import {toast} from '@components/toast';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import groupCallsController from '@lib/calls/groupCallsController';
 import {i18n, LangPackKey} from '@lib/langPack';
+import type GroupCallInstance from '@lib/calls/groupCallInstance';
 
 export type ConferenceInviteOutcome =
   | 'invited'
@@ -51,6 +52,37 @@ export function createConferenceInviteResult(): ConferenceInviteResult {
   };
 }
 
+type InvitePickerContext = {
+  participants: Awaited<GroupCallInstance['participants']>,
+  link: string | undefined,
+  isStillWanted: () => boolean
+};
+
+type InvitePickerOptions = {
+  isStillWanted: () => boolean,
+  openPicker: (context: InvitePickerContext) => Promise<void>
+};
+
+export async function openConferenceInvitePicker(
+  instance: GroupCallInstance,
+  options: InvitePickerOptions
+) {
+  // The link is fetched with the participants rather than on the click: the clipboard only accepts a write
+  // in the same tick as the user gesture, and a round trip in between loses that activation.
+  if(!options.isStillWanted()) return;
+
+  const [participants, link] = await Promise.all([
+    instance.participants,
+    instance.managers.appGroupCallsManager.exportGroupCallInvite(instance.id).catch((err): undefined => {
+      console.error('export group call invite failed', err);
+      return undefined;
+    })
+  ]);
+  if(!options.isStillWanted()) return;
+
+  return options.openPicker({participants, link, isStillWanted: options.isStillWanted});
+}
+
 /**
  * Invite everyone in one batch, in parallel, and never let one person's
  * verdict hide another's.
@@ -73,6 +105,11 @@ export async function inviteConferenceParticipants(
   }));
 
   if(isAlive && !isAlive()) {
+    settled.forEach((outcome, index) => {
+      if(outcome.status === 'rejected') {
+        console.error('invite conference participant failed', outcome.reason, peerIds[index]);
+      }
+    });
     return createConferenceInviteResult();
   }
 
@@ -120,7 +157,8 @@ const OUTCOME_ORDER: ConferenceInviteOutcome[] = [
  * and counting them otherwise.
  */
 export async function composeConferenceInviteToast(
-  result: ConferenceInviteResult
+  result: ConferenceInviteResult,
+  isStillWanted: () => boolean = () => true
 ): Promise<DocumentFragment | undefined> {
   const lines = await Promise.all(OUTCOME_ORDER.map(async(outcome) => {
     const peerIds = result[outcome];
@@ -129,9 +167,11 @@ export async function composeConferenceInviteToast(
     }
 
     const [userKey, manyKey] = OUTCOME_LANG_KEYS[outcome];
-    return peerIds.length === 1 ?
-      i18n(userKey, [await wrapPeerTitle({peerId: peerIds[0], onlyFirstName: true})]) :
-      i18n(manyKey, [peerIds.length]);
+    if(peerIds.length !== 1) return i18n(manyKey, [peerIds.length]);
+
+    const title = await wrapPeerTitle({peerId: peerIds[0], onlyFirstName: true});
+    if(!isStillWanted()) return;
+    return i18n(userKey, [title]);
   }));
 
   const elements = lines.filter(Boolean);
@@ -149,9 +189,13 @@ export async function composeConferenceInviteToast(
   return fragment;
 }
 
-export async function showConferenceInviteResultToast(result: ConferenceInviteResult) {
-  const content = await composeConferenceInviteToast(result);
-  if(content) {
+export async function showConferenceInviteResultToast(
+  result: ConferenceInviteResult,
+  isStillWanted: () => boolean = () => true
+) {
+  if(!isStillWanted()) return;
+  const content = await composeConferenceInviteToast(result, isStillWanted);
+  if(content && isStillWanted()) {
     toast(content);
   }
 }

@@ -5,7 +5,7 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 
 type S = ReturnType<typeof createStore<HistoryStorage>>;
 
-const cache: {
+let cache: {
   [key in HistoryStorageKey]: S
 } = {};
 
@@ -31,6 +31,11 @@ export function _iterateHistoryStorages(callback: (key: HistoryStorageKey, value
   for(const i in cache) {
     callback(i as HistoryStorageKey, cache[i as HistoryStorageKey]);
   }
+}
+
+export function _resetHistoryStorages() {
+  cache = {};
+  MOUNT_CLASS_TO && (MOUNT_CLASS_TO.historyStorages = cache);
 }
 
 MOUNT_CLASS_TO && (MOUNT_CLASS_TO.historyStorages = cache);

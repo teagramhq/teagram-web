@@ -129,7 +129,7 @@ export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: nu
       throw new Error('chat-list history lazy-load queue is unavailable');
     }
     const rows = [...document.querySelectorAll<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`)];
-    if(!rows.length) throw new Error(`fixture peer ${peerId} has no chat-list row before the cold history flush`);
+    if(!rows.length) return false;
     // An in-flight item can outlive its row when dialog reconciliation replaces the DOM node.
     return ![...(includeQueued ? queue.queue : []), ...queue.inProcess].some((item) => item.div?.dataset.peerId === String(peerId));
   }, {peerId, includeQueued}, {timeout: 60_000, polling: 20});

@@ -158,6 +158,8 @@ async function switchTheme(page: import('@playwright/test').Page, theme: 'day' |
 }
 
 async function openInviteSettings(page: import('@playwright/test').Page) {
+  // * the sign-in screen leaves over the app for about a second and keeps taking clicks until it is gone
+  await expect(page.locator('#auth-pages')).toHaveCount(0);
   await page.locator('.sidebar-tools-button').click();
   await page.getByRole('menuitem', {name: 'Settings', exact: true}).click();
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();

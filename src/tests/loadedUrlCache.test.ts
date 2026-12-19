@@ -2,7 +2,9 @@ import {
   beginLoadedURLLoad,
   finishLoadedURLLoad,
   forgetLoadedURL,
-  hasLoadedURL
+  hasLoadedURL,
+  markLoadedURL,
+  resetLoadedURLCache
 } from '@helpers/dom/loadedUrlCache';
 
 describe('loaded URL cache', () => {
@@ -14,5 +16,17 @@ describe('loaded URL cache', () => {
     finishLoadedURLLoad(load, true);
 
     expect(hasLoadedURL(url)).toBe(false);
+  });
+
+  it('invalidates in-flight loads on account reset', () => {
+    const url = 'blob:loaded-cache/account-switch';
+    const load = beginLoadedURLLoad(url);
+    markLoadedURL('blob:loaded-cache/loaded-account-image');
+
+    resetLoadedURLCache();
+    finishLoadedURLLoad(load, true);
+
+    expect(hasLoadedURL(url)).toBe(false);
+    expect(hasLoadedURL('blob:loaded-cache/loaded-account-image')).toBe(false);
   });
 });

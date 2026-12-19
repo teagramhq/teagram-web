@@ -87,6 +87,9 @@ export class AppInlineBotsManager extends AppManager {
       this.appStateManager.setKeyValueToStorage('topPeersCache');
 
       // rootScope.$broadcast('inline_bots_popular')
+    }).catch((error) => {
+      // * the ranking is best-effort: a failed lookup must not leave an unhandled rejection behind the sent result
+      this.log.warn('failed to rank popular inline bot:', error);
     });
   }
 

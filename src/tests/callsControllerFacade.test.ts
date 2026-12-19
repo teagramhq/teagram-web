@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => {
   return {rootScope, controller, handled};
 });
 
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: {}}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: {}}));
 vi.mock('@environment/callSupport', () => ({default: true}));
 vi.mock('@lib/rootScope', () => ({default: mocks.rootScope}));
 vi.mock('@lib/calls/groupCallsController', () => ({default: {groupCall: undefined}}));

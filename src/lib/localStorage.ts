@@ -19,6 +19,24 @@ import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcas
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
 
+/** and read back as the number the account data keeps */
+function fromAccountSlot(key: string, value: any) {
+  if(/^account\d+$/.test(key) && typeof value?.userId === 'string') {
+    return {...value, userId: +value.userId};
+  }
+
+  return value;
+}
+
+/** an account slot is kept as Web A writes and compares it: the user id as a string */
+function asAccountSlot(key: string, value: any) {
+  if(/^account\d+$/.test(key) && value?.userId !== undefined) {
+    return {...value, userId: '' + value.userId};
+  }
+
+  return value;
+}
+
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
   private cache: Partial<Storage> = {};
@@ -59,7 +77,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 
       if(value !== null) {
         try {
-          value = JSON.parse(value);
+          value = fromAccountSlot(key as string, JSON.parse(value));
         } catch(err) {
           // console.error(err);
         }
@@ -86,7 +104,7 @@ class LocalStorage<Storage extends Record<string, any>> {
               throw makeError('STORAGE_OFFLINE');
             }
 
-            const stringified = JSON.stringify(value);
+            const stringified = JSON.stringify(asAccountSlot(key, value));
             localStorage.setItem(this.prefix + key, stringified);
           } catch(err) {
             this.useStorage = false;

@@ -50,4 +50,16 @@ describe('private worker blob URL', () => {
     expect(connected[0]).toBe(port1);
     port1.close();
   });
+
+  it('hands the entry URL query to the worker, whose blob URL has no query of its own', async() => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:worker');
+    const source = await readBlobSource(await createPrivateWorkerBlobURL(`${ENTRY_URL}?noObjectUrlRevoke=1&debug=1`, 'custom-a', {mode: 'private'}));
+
+    const scope = new EventTarget() as EventTarget & Record<string, unknown>;
+    const importEntry = vi.fn(async() => {});
+    const AsyncFunction = Object.getPrototypeOf(async() => {}).constructor;
+    await new AsyncFunction('globalThis', 'importEntry', source.replace(/\bimport\(/g, 'importEntry('))(scope, importEntry);
+
+    expect(scope.__TEAGRAM_WORKER_SEARCH__).toBe('?noObjectUrlRevoke=1&debug=1');
+  });
 });

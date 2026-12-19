@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   privateTarget: false,
   renderRealQrCard: false,
   currentAccount: 1,
+  reload: vi.fn(),
   invokeApi: vi.fn(),
   getAppConfig: vi.fn(),
   setBaseDcId: vi.fn(),
@@ -24,7 +25,8 @@ const mocks = vi.hoisted(() => ({
   sessionSet: vi.fn(),
   sessionDelete: vi.fn(),
   navigateCard: vi.fn(),
-  bootstrapIm: vi.fn()
+  bootstrapIm: vi.fn(),
+  privateCardImportError: undefined as Error | undefined
 }));
 
 vi.mock('@config/mtprotoTarget', () => ({
@@ -36,6 +38,7 @@ vi.mock('@config/app', () => ({default: {id: 1, hash: 'test'}}));
 vi.mock('@components/scrollable2', () => ({
   default: (props: any) => <div class={props.class}>{props.children}</div>
 }));
+vi.mock('@components/appNavigationController', () => ({default: {reload: mocks.reload}}));
 
 vi.mock('@components/buttonTsx', () => {
   const Button = (props: any) => (
@@ -43,6 +46,7 @@ vi.mock('@components/buttonTsx', () => {
       {props.children ?? ({
         'Login.QR.Cancel': mocks.privateTarget ? 'Sign in with username' : 'Log in by phone number >',
         'Login.QR.Retry': 'Try again',
+        'BotWebViewReloadPage': 'Reload Page',
         'Login.QR.Username': 'Sign in with username'
       } as Record<string, string>)[props.text] ?? props.text}
     </button>
@@ -320,6 +324,7 @@ describe('AuthCardsHost target-specific routing', () => {
     mocks.privateTarget = false;
     mocks.renderRealQrCard = false;
     mocks.currentAccount = 1;
+    mocks.reload.mockClear();
     mocks.invokeApi.mockReset();
     mocks.getAppConfig.mockReset().mockResolvedValue({registration_mode: 'closed'});
     mocks.setUser.mockReset();
@@ -360,7 +365,8 @@ describe('AuthCardsHost target-specific routing', () => {
       await import('@/pages/AuthCardsHost?official-target-test');
     authFlow.navigateAuth(spec);
     mocks.navigateCard.mockClear();
-    dispose = render(() => <AuthCardsHost/>, document.body);
+    // * a back handler, so the back button is shown: which slots get one is backToPreviousAccount's test
+    dispose = render(() => <AuthCardsHost back={async() => {}}/>, document.body);
     return authFlow.navigateAuth;
   }
 
@@ -551,6 +557,66 @@ describe('AuthCardsHost target-specific routing', () => {
       dispose();
       dispose = undefined;
       document.body.replaceChildren();
+    }
+  });
+
+  it('reports a rejected private card import after the host has mounted', async() => {
+    mocks.privateCardImportError = new Error('private sign-in card chunk failed');
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const onCardLoadError = vi.fn();
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-failure');
+      dispose = render(() => <Host back={async() => {}} onCardLoadError={onCardLoadError}/>, document.body);
+      expect(onCardLoadError).not.toHaveBeenCalled();
+      await vi.waitFor(() => {
+        expect(onCardLoadError).toHaveBeenCalledOnce();
+        expect(onCardLoadError.mock.calls[0][0]).toMatchObject({cause: mocks.privateCardImportError});
+      });
+    } finally {
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      mocks.privateCardImportError = undefined;
+      vi.resetModules();
+    }
+  });
+
+  it('logs a rejected card import when the host has no load-error handler', async() => {
+    mocks.privateCardImportError = new Error('private sign-in card chunk failed');
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    consoleSpies.push(consoleError);
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-no-handler');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith(
+        'auth card failed to load',
+        expect.objectContaining({cause: mocks.privateCardImportError})
+      ));
+      const reloadButton = Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Reload Page');
+      expect(reloadButton).toBeDefined();
+      reloadButton!.click();
+      expect(mocks.reload).toHaveBeenCalledOnce();
+    } finally {
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      mocks.privateCardImportError = undefined;
+      vi.resetModules();
     }
   });
 });

@@ -14,23 +14,37 @@ export default function DemoGuestBanner() {
   const [visible, setVisible] = createSignal(false);
 
   onMount(() => {
+    // * only the latest check decides: an answer about an account the tab has since left is dropped
+    let latestCheck = 0;
     const checkGuestAccount = (authorizedUserId?: PeerId) => {
+      const check = ++latestCheck;
       if(!isAutoGuestEnabled() || getActiveServerHost() !== DEMO_SERVER_HOST) {
         setVisible(false);
         return;
       }
       void isCurrentAccountGuest(authorizedUserId).then((isGuest) => {
+        if(check !== latestCheck) return;
         setVisible(isGuest);
         if(isGuest) markAutoGuestAttempted();
       }).catch((error) => {
+        if(check !== latestCheck) return;
         console.error('Could not verify the current demo guest account', error);
       });
     };
     const onAccountLoggedIn = ({accountNumber, userId}: {accountNumber: ActiveAccountNumber, userId: UserId}) => {
       if(accountNumber === getCurrentAccount()) checkGuestAccount(Number(userId));
     };
+    // * the banner belongs to the account the tab was on: it goes at once, and the new account decides it again
+    const onAccountSwitched = () => {
+      setVisible(false);
+      checkGuestAccount();
+    };
     rootScope.addEventListener('account_logged_in', onAccountLoggedIn);
-    onCleanup(() => rootScope.removeEventListener('account_logged_in', onAccountLoggedIn));
+    rootScope.addEventListener('account_switched', onAccountSwitched);
+    onCleanup(() => {
+      rootScope.removeEventListener('account_logged_in', onAccountLoggedIn);
+      rootScope.removeEventListener('account_switched', onAccountSwitched);
+    });
     checkGuestAccount();
   });
 
