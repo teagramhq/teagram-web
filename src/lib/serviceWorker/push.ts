@@ -364,6 +364,10 @@ function onNotificationClick(event: NotificationEvent) {
       }
 
       setPendingNotification(data, clickId);
+      if(!claimNotificationClickDelivery(clickId)) {
+        return;
+      }
+
       try {
         const accepted = await serviceMessagePort.invoke('pushClick', data, false, client);
         if(accepted && pendingNotificationClickId === clickId) {
@@ -372,6 +376,8 @@ function onNotificationClick(event: NotificationEvent) {
         }
       } catch(error) {
         log.warn('notification click delivery failed', client.id, error);
+      } finally {
+        notificationClickDeliveries.delete(clickId);
       }
       return;
     }
@@ -401,6 +407,17 @@ function onNotificationClick(event: NotificationEvent) {
 
 const notifications: Set<Notification> = new Set();
 let pendingNotification: PushNotificationObject, pendingNotificationClickId = 0, pendingNotificationOpenedClientId: string, lastClickId = 0;
+const notificationClickDeliveries = new Set<number>();
+
+function claimNotificationClickDelivery(clickId: number) {
+  if(notificationClickDeliveries.has(clickId)) {
+    return false;
+  }
+
+  notificationClickDeliveries.add(clickId);
+  return true;
+}
+
 // * a click left for a tab to ping for: an older one does not take the place of a newer
 function setPendingNotification(data: PushNotificationObject, clickId: number) {
   if(pendingNotification && pendingNotificationClickId > clickId) {
@@ -551,10 +568,22 @@ async function deliverPendingNotification(
   payload: ServicePushPingTaskPayload
 ) {
   const pending = pendingNotification;
-  if(!pending) {
+  const clickId = pendingNotificationClickId;
+  if(!pending || !claimNotificationClickDelivery(clickId)) {
     return;
   }
 
+  return deliverPendingNotificationOnce(source, payload, pending, clickId).finally(() => {
+    notificationClickDeliveries.delete(clickId);
+  });
+}
+
+async function deliverPendingNotificationOnce(
+  source: MessageEventSource,
+  payload: ServicePushPingTaskPayload,
+  pending: PushNotificationObject,
+  clickId: number
+) {
   // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
   const pingClient = getPingClient(source);
   // * a window that has not proven it belongs to this server gets no notification-click routing
@@ -600,7 +629,7 @@ async function deliverPendingNotification(
   pending.accountNumber = recipientAccountNumber;
 
   const accountNumber = await getClientAccount(pingClient);
-  if(pendingNotification !== pending) {
+  if(pendingNotification !== pending || pendingNotificationClickId !== clickId) {
     return;
   }
 
@@ -623,7 +652,7 @@ async function deliverPendingNotification(
 
   try {
     const accepted = await serviceMessagePort.invoke('pushClick', pending, false, source);
-    if(accepted && pendingNotification === pending) {
+    if(accepted && pendingNotification === pending && pendingNotificationClickId === clickId) {
       pendingNotification = undefined;
       pendingNotificationOpenedClientId = undefined;
     }

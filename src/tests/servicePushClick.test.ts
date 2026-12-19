@@ -104,6 +104,34 @@ describe('a notification click', () => {
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
   });
 
+  test('a concurrent ping does not redeliver a click while direct delivery awaits acknowledgement', async() => {
+    const tab = {id: 'tab-2', focus: vi.fn()};
+    handshake(tab);
+    mocks.getClientAccount.mockResolvedValue(2);
+    (window as any).clients = {matchAll: async() => [tab], openWindow: vi.fn()};
+    await ping();
+    mocks.invoke.mockClear();
+
+    let acknowledge: (accepted: boolean) => void;
+    const acknowledgement = new Promise<boolean>((resolve) => acknowledge = resolve);
+    mocks.invoke.mockImplementation(async() => acknowledgement);
+
+    let handled: Promise<any>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: 'concurrent-ack'}}},
+      action: '',
+      waitUntil: (promise: Promise<any>) => handled = promise
+    }));
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+
+    const concurrentPing = ping(tab, {nopreview: true});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    acknowledge!(true);
+    await Promise.all([handled!, concurrentPing]);
+
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  });
+
   test('delivered at once, it supersedes an earlier click still pending', async() => {
     mocks.getClientAccount.mockImplementation(async() => 2);
     const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};
