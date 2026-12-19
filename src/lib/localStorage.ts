@@ -391,26 +391,16 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     callback: (enabled: boolean) => Promise<Result>,
     migrationLockHeld = false
   ): Promise<Result> {
-    if(migrationLockHeld) {
+    const update = async() => {
       const enabled = await isPasscodeStorageEnabledPersisted();
       if(enabled && !EncryptionKeyStore.getUndeferred()) {
-        throw new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving');
+        throw new Error('Passcode is enabled but this worker has no current encryption session; unlock again before saving');
       }
       return callback(enabled);
-    }
+    };
 
-    if(typeof navigator === 'undefined' || !navigator.locks) {
-      const enabled = await isPasscodeStorageEnabledPersisted();
-      if(!enabled) return callback(false);
-    }
-
-    return withPasscodeStorageMigrationLock(async() => {
-      const enabled = await isPasscodeStorageEnabledPersisted();
-      if(enabled && !EncryptionKeyStore.getUndeferred()) {
-        throw new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving');
-      }
-      return callback(enabled);
-    });
+    if(migrationLockHeld || typeof navigator === 'undefined' || !navigator.locks) return update();
+    return withPasscodeStorageMigrationLock(update);
   }
 
 

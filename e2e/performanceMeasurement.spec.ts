@@ -176,6 +176,27 @@ test('waits for an in-flight prefetch belonging to a replaced fixture row', asyn
   expect(resolved).toBe(true);
 });
 
+test('waits for a fixture row that appears after dialog reconciliation', async({page}) => {
+  await page.setContent('<div id="chatlist-container"></div>');
+  await page.evaluate(() => {
+    (window as any).appDialogsManager = {lazyLoadQueue: {queue: [], inProcess: new Set()}};
+  });
+
+  let resolved = false;
+  const waiting = waitForPartnerDialogHistoryPrefetch(page, 42, false).then(() => { resolved = true; });
+  await page.waitForTimeout(30);
+  expect(resolved).toBe(false);
+
+  await page.evaluate(() => {
+    const row = document.createElement('div');
+    row.className = 'chatlist-chat';
+    row.dataset.peerId = '42';
+    document.querySelector('#chatlist-container')!.append(row);
+  });
+  await waiting;
+  expect(resolved).toBe(true);
+});
+
 test('drains another peer before a warm open and releases queued prefetch on mousedown', async({page}) => {
   await page.setContent('<button class="chatlist-chat" data-peer-id="42">Open chat</button>');
   await page.evaluate(() => {

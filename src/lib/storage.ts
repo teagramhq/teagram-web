@@ -16,7 +16,6 @@ import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
-import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import type {StorageMigrationContext, StorageMigrationRegistry} from '@lib/passcode/storageMigration';
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import type {StorageLayer} from '@lib/encryptedStorageLayer';
@@ -168,62 +167,44 @@ export default class AppStorage<
     .finally(() => this.storagePromise = undefined); // * a failed open must not be cached, the next call retries
   }
 
-  private async createStorage(migrationLockHeld = false): Promise<StorageSelection<T>> {
+  private async createStorage(
+    migrationLockHeld = false,
+    requireEncryptionKey = false,
+    persistedModeChecked = false
+  ): Promise<StorageSelection<T>> {
+    const isUsingPasscode = this.isEncryptable && await DeferredIsUsingPasscode.isUsingPasscode();
     if(!this.isEncryptable) {
       return {kind: 'plain', storage: this.getPlainStorage()};
     }
-
-    if(!migrationLockHeld && (typeof navigator === 'undefined' || !navigator.locks) &&
-      !await isPasscodeStorageEnabledPersisted()) {
+    if(!isUsingPasscode && !migrationLockHeld) {
       return {kind: 'plain', storage: this.getPlainStorage()};
     }
 
-    let storage: EncryptedStorageLayer<T>;
     try {
-      let shouldUseEncryptedStorage = await withPasscodeStorageMigrationLock(
-        isPasscodeStorageEnabledPersisted,
-        migrationLockHeld
-      );
-      if(!shouldUseEncryptedStorage) {
-        return {kind: 'plain', storage: this.getPlainStorage()};
-      }
-
-      storage = await this.getEncryptedStorage();
-      await storage.ensureLoaded();
-      const plainStorage = this.getPlainStorage();
-      while(true) {
-        const sourceEntries = await plainStorage.getAllEntries();
-        if(sourceEntries.length && !EncryptionKeyStore.getUndeferred()) {
-          if(migrationLockHeld) throw new Error('Passcode recovery cannot wait for the encryption key while holding the migration lock');
-          await EncryptionKeyStore.get();
+      let currentModeChecked = persistedModeChecked;
+      if(!isUsingPasscode) {
+        if(!migrationLockHeld) return {kind: 'plain', storage: this.getPlainStorage()};
+        if(!currentModeChecked) {
+          const {isPasscodeStorageEnabledPersisted} = await import('@lib/passcode/storageMigrationLock');
+          if(!await isPasscodeStorageEnabledPersisted()) return {kind: 'plain', storage: this.getPlainStorage()};
+          currentModeChecked = true;
         }
-
-        const checkPersistedMode = async() => {
-          if(!await isPasscodeStorageEnabledPersisted()) return false;
-
-          const currentEntries = await plainStorage.getAllEntries();
-          if(currentEntries.length && !EncryptionKeyStore.getUndeferred()) return 'key-not-ready' as const;
-          await this.encryptLeftovers(storage, currentEntries);
-          return true;
-        };
-        const result = await withPasscodeStorageMigrationLock(checkPersistedMode, migrationLockHeld);
-        if(result !== 'key-not-ready') {
-          shouldUseEncryptedStorage = result;
-          break;
-        }
-
-        if(migrationLockHeld) throw new Error('Passcode recovery cannot wait for the encryption key while holding the migration lock');
-        await EncryptionKeyStore.get();
       }
-      if(!shouldUseEncryptedStorage) {
-        this.log.warn(`passcode storage is disabled for ${this.db.name}/${this.storeName}; using plaintext storage`);
-        return {kind: 'plain', storage: this.getPlainStorage()};
-      }
+
+      const {createEncryptedStorageSelection} = await import('@lib/passcode/encryptedStorageSelection');
+      return await createEncryptedStorageSelection({
+        migrationLockHeld,
+        requireEncryptionKey,
+        persistedModeChecked: currentModeChecked,
+        hasEncryptionKey: () => !!EncryptionKeyStore.getUndeferred(),
+        waitForEncryptionKey: () => EncryptionKeyStore.get(),
+        getPlainStorage: () => this.getPlainStorage(),
+        getEncryptedStorage: () => this.getEncryptedStorage(),
+        encryptLeftovers: (storage, entries) => this.encryptLeftovers(storage, entries)
+      });
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);
     }
-
-    return {kind: 'encrypted', storage};
   }
 
   /**
@@ -242,58 +223,18 @@ export default class AppStorage<
   private async withStorageWrite<Result>(
     callback: (selection: StorageSelection<T>, migrationLockHeld: boolean) => Promise<Result>
   ): Promise<Result> {
-    await this.getStorage();
-    const selection = this.storageState;
-    if(!this.isEncryptable) return callback(selection, false);
-    if(selection.kind === 'encrypted') {
-      if(!EncryptionKeyStore.getUndeferred()) {
-        throw new AppStorageMigrationError(
-          this.db.name,
-          this.storeName,
-          new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving')
-        );
-      }
-      return callback(selection, false);
-    }
-
-    if(typeof navigator === 'undefined' || !navigator.locks) {
-      if(!await isPasscodeStorageEnabledPersisted()) return callback(selection, false);
-    }
-
-    let enteredLock = false;
-    try {
-      return await withPasscodeStorageMigrationLock(async() => {
-        enteredLock = true;
-
-        let currentSelection: StorageSelection<T>;
-        try {
-          if(!await isPasscodeStorageEnabledPersisted()) {
-            currentSelection = {kind: 'plain', storage: this.getPlainStorage()};
-            this.setStorageState(currentSelection);
-          } else {
-            if(!EncryptionKeyStore.getUndeferred()) {
-              throw new Error('Passcode is enabled but this worker has no encryption key; unlock again before saving');
-            }
-
-            currentSelection = this.storageState?.kind === 'encrypted' ? this.storageState : undefined;
-            if(!currentSelection) {
-              const encryptedStorage = await this.getEncryptedStorage();
-              await encryptedStorage.ensureLoaded();
-              await this.encryptLeftovers(encryptedStorage, await this.getPlainStorage().getAllEntries());
-              currentSelection = {kind: 'encrypted', storage: encryptedStorage};
-              this.setStorageState(currentSelection);
-            }
-          }
-        } catch(error) {
-          throw new AppStorageMigrationError(this.db.name, this.storeName, error);
-        }
-
-        return callback(currentSelection, true);
-      });
-    } catch(error) {
-      if(error instanceof AppStorageMigrationError || enteredLock) throw error;
-      throw new AppStorageMigrationError(this.db.name, this.storeName, error);
-    }
+    const {withAppStorageWrite} = await import('@lib/passcode/appStorageWriteGuard');
+    return withAppStorageWrite({
+      load: () => this.getStorage(),
+      getSelection: () => this.storageState,
+      isEncryptable: this.isEncryptable,
+      isEncrypted: (selection) => selection.kind === 'encrypted',
+      hasEncryptionKey: () => !!EncryptionKeyStore.getUndeferred(),
+      createPlainStorage: () => ({kind: 'plain' as const, storage: this.getPlainStorage()}),
+      createStorage: () => this.createStorage(true, true, true),
+      setStorageState: (selection) => this.setStorageState(selection),
+      wrapError: (error) => new AppStorageMigrationError(this.db.name, this.storeName, error)
+    }, callback);
   }
 
   private _save = async() => {

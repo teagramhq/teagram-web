@@ -107,8 +107,15 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {invokeCryptoNew: async({args}: any) => args[0].data || args[0].encryptedData}
 }));
 
-vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<CryptoKey> => encryptedStore.encryptionKey}}));
+vi.mock('@lib/passcode/keyStore', () => ({default: {
+  get: async(): Promise<CryptoKey> => encryptedStore.encryptionKey,
+  getUndeferred: () => encryptedStore.encryptionKey
+}}));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
+vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
+  isPasscodeStorageEnabledPersisted: async() => true
+}));
 vi.mock('@lib/logger', () => ({
   logger: () => Object.assign((...args: unknown[]) => encryptedStore.logs.push(args), {
     warn: (): void => undefined,
