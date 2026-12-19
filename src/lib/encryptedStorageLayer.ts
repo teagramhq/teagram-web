@@ -978,6 +978,13 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.record = this.presentRecord(record, revision, clearEpoch);
     } else if(observedRemoteClear) {
       this.record = {kind: 'cleared', revision, clearEpoch};
+      const droppedSaves = this.pendingSaves;
+      this.pendingSaves = [];
+      const droppedEntries = Array.from(this.pendingChanges.keys()).join(', ') || 'record contents';
+      const error = new Error(
+        `Encrypted store ${this.encryptedStoreName} was cleared by another tab; dropped entries: ${droppedEntries}`
+      );
+      droppedSaves.forEach((save) => save.reject(error));
       this.pendingChanges.clear();
       this.failedEntries.clear();
     } else if(this.record.kind === 'cleared') {

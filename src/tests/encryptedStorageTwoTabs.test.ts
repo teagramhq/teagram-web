@@ -1149,6 +1149,37 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.saveCalls).toBe(0);
   });
 
+  test('a remote clear rejects saves waiting on the throttle before accepting a new save', async() => {
+    const clearingTab = await openTab(KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    tab.saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+
+    const beforeClear = tab.save('account1', {dc2_server_salt: 'before-clear'});
+    const beforeClearOutcome = beforeClear.then(
+      () => ({settled: 'resolved' as const}),
+      (error: unknown) => ({settled: 'rejected' as const, error})
+    );
+    await vi.waitFor(() => {
+      expect(tab.pendingChanges.has('account1')).toBe(true);
+      expect(tab.pendingSaves).toHaveLength(1);
+    });
+
+    await clearingTab.clear();
+    const afterClear = tab.save('account2', {dc4_auth_key: 'after-clear'});
+    await vi.waitFor(() => {
+      expect(tab.pendingChanges.has('account2')).toBe(true);
+      expect(tab.pendingSaves.length).toBeGreaterThanOrEqual(1);
+    });
+
+    const flushing = tab.flush();
+    const beforeClearResult = await beforeClearOutcome;
+    expect(beforeClearResult.settled).toBe('rejected');
+    if(beforeClearResult.settled === 'rejected') expect(String(beforeClearResult.error)).toMatch(/cleared/);
+    await flushing;
+    await expect(afterClear).resolves.toBeUndefined();
+    expect(readRecord(KEY_OLD)).toEqual({account2: {dc4_auth_key: 'after-clear'}});
+  });
+
   test('re-encryption rejects when the store is cleared locally while waiting for the key', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
