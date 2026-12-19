@@ -14,6 +14,7 @@ describe('folder and Saved dialogs with the same id', () => {
 
   afterAll(() => {
     client?.dispose();
+    expect(client?.managers.networkerFactory.akStopped).toBe(true);
   });
 
   async function expectSeparateDialogs(userId: number) {

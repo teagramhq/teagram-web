@@ -102,7 +102,7 @@ export async function createTestClient(opts: CreateTestClientOpts) {
     managers,
     apiManager: managers.apiManager,
     dispose() {
-      // best-effort cleanup; networker timers will clear when the process exits
+      managers.networkerFactory.stopAll();
     }
   };
 }
