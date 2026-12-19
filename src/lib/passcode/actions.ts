@@ -259,7 +259,8 @@ export function usePasscodeActions() {
       await commonStateStorage.delete('passcode');
 
       // Reverse the legacy-storage strip performed when enabling the passcode.
-      await AccountController.updateStorageForLegacy(await AccountController.get(1), true);
+      // Skip account backfill here; it takes account-write while this flow holds the migration lock.
+      await AccountController.updateStorageForLegacy(await AccountController.get(1, true), true);
     } finally {
       try {
         await apiManagerProxy.invoke('resumePasscodeSnapshots', snapshotGuard);

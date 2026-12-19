@@ -969,7 +969,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private refreshRecordState(record: DecryptedRecord | CachedRecord | null, revision: number, clearEpoch: number) {
     this.discardFailedEntriesFromOlderClearEpoch(clearEpoch);
-    const observedRemoteClear = (this.hasLoadedData && clearEpoch > this.getRecordClearEpoch()) ||
+    const observedRemoteClear = (this.record.kind !== 'unseen' && clearEpoch > this.getRecordClearEpoch()) ||
       (!record && this.hasObservedRemoteClear(revision));
     if(observedRemoteClear) this.remoteClearGeneration++;
 
@@ -1143,7 +1143,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public async save(entryName: string | string[], value: any | any[], migrationLockHeld = false): Promise<void> {
     const generation = this.loadGeneration;
-    const remoteClearGeneration = this.remoteClearGeneration;
+    let remoteClearGeneration = this.remoteClearGeneration;
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the save');
     this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
@@ -1160,7 +1160,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           this.assertCurrentGeneration(generation, 'before the save');
           this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
           const snapshot = await this.readRecordSnapshot();
-          if(!snapshot.ciphertext) this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
+          if(!snapshot.ciphertext) {
+            this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
+            remoteClearGeneration = this.remoteClearGeneration;
+          }
         });
         this.assertCurrentGeneration(generation, 'before the save');
         this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');

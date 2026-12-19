@@ -21,6 +21,7 @@ const state = vi.hoisted(() => {
     settingsReadError: undefined as unknown,
     settings: {passcode: {enabled: false}} as any,
     managerSettings: {passcode: {enabled: false}} as any,
+    accountGetCalls: [] as {accountNumber: number, updating?: boolean}[],
     coldRestart: false,
     recoveryToggleGate: null as null | {started: () => void, wait: Promise<void>},
     enableToggleGate: null as null | {started: () => void, wait: Promise<void>},
@@ -145,7 +146,10 @@ vi.mock('@stores/appSettings', () => ({useAppSettings: () => [state.settings, as
 vi.mock('@lib/accounts/accountController', async() => {
   const DeferredIsUsingPasscode = (await import('@lib/passcode/deferredIsUsingPasscode')).default;
   return {default: {
-    get: async() => ({}),
+    get: async(accountNumber: number, updating?: boolean) => {
+      state.accountGetCalls.push({accountNumber, updating});
+      return {};
+    },
     updateStorageForLegacy: async(value: any) => {
       state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`);
       if(value === null && state.waitForLegacyPasscode) {
@@ -174,6 +178,7 @@ afterEach(() => {
   state.coldRestart = false;
   state.legacyCleanupErrors = [];
   state.waitForLegacyPasscode = false;
+  state.accountGetCalls.length = 0;
 });
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -336,6 +341,12 @@ it('does not resume snapshots until passcode metadata has been removed', async()
   await usePasscodeActions().disablePasscode();
   expect(state.events.indexOf('delete-passcode')).toBeGreaterThanOrEqual(0);
   expect(state.events.indexOf('delete-passcode')).toBeLessThan(state.events.indexOf('resumePasscodeSnapshots'));
+});
+
+it('avoids the account backfill lock while passcode migration is held', async() => {
+  blockSnapshotReads();
+  await usePasscodeActions().disablePasscode();
+  expect(state.accountGetCalls).toEqual([{accountNumber: 1, updating: true}]);
 });
 
 it('waits for an in-flight storage migration before changing the passcode', async() => {

@@ -1134,6 +1134,21 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'b3-new'}});
   });
 
+  test('an empty tab cannot recreate the encrypted record after passcode removal', async() => {
+    const staleTab = await openTab(KEY_OLD);
+    const removalTab = await openTab(KEY_OLD);
+
+    await removalTab.clear();
+    shared.passcodeEnabled = false;
+
+    await expect(staleTab.save('account1', {dc2_server_salt: 'stale'})).rejects.toThrow(
+      'Encrypted store localStorage__encrypted was cleared by another tab'
+    );
+
+    expect(shared.idb.has('data')).toBe(false);
+    expect(shared.saveCalls).toBe(0);
+  });
+
   test('re-encryption rejects when the store is cleared locally while waiting for the key', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tab = await openTab(KEY_OLD);
