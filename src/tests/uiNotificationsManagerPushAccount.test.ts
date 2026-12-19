@@ -10,8 +10,13 @@ const mocks = vi.hoisted(() => ({
   getMsgKey: vi.fn(async() => new Uint8Array(16)),
   invokeCrypto: vi.fn(),
   accountHolds: vi.fn(),
+  accountCount: vi.fn(async() => 2),
+  passcodeLocked: false,
+  switchingTo: undefined as number | undefined,
+  getKeysIdsWithAccounts: vi.fn(async() => [['key-for-200', 2]] as [string, number][]),
   rootScopeAddEventListener: vi.fn(),
   setInnerPeer: vi.fn(),
+  openStoriesForPeer: vi.fn(),
   notification: {custom: {msg_id: '1'}},
   fillPushObject: vi.fn((_method: string, data: any) => data),
   clickHandler: undefined as ((data: any) => Promise<any>) | undefined
@@ -22,7 +27,11 @@ vi.mock('@config/debug', async(importOriginal) => ({
   MOUNT_CLASS_TO: {}
 }));
 vi.mock('@appManagers/appManagersManager', () => ({default: {getManagersByAccount: vi.fn()}}));
-vi.mock('@lib/accounts/accountController', () => ({default: {get: vi.fn(), holds: mocks.accountHolds}}));
+vi.mock('@lib/accounts/accountController', () => ({default: {
+  get: vi.fn(),
+  holds: mocks.accountHolds,
+  getTotalAccounts: mocks.accountCount
+}}));
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({default: {invokeCrypto: mocks.invokeCrypto}}));
 vi.mock('@lib/mtproto/messageKeyUtils', () => ({
   MessageKeyUtils: {getAesKeyIv: mocks.getAesKeyIv, getMsgKey: mocks.getMsgKey}
@@ -62,11 +71,17 @@ vi.mock('@helpers/middleware', () => ({getMiddleware: () => ({clean: vi.fn()})})
 vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: mocks.bindManagers}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({
   getCurrentAccount: () => mocks.currentAccount,
-  getAccountSwitchingTo: (): undefined => undefined
+  getAccountSwitchingTo: () => mocks.switchingTo
 }));
 vi.mock('@lib/apiManagerProxy', () => ({default: {
-  pushSingleManager: {decryptPush: mocks.decryptPush},
+  pushSingleManager: {
+    decryptPush: mocks.decryptPush,
+    getKeysIdsWithAccounts: mocks.getKeysIdsWithAccounts
+  },
   serviceMessagePort: {invoke: mocks.fillPushObject}
+}}));
+vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {
+  getIsLocked: () => mocks.passcodeLocked
 }}));
 vi.mock('@lib/rootScope', () => ({default: {
   get myId() {
@@ -76,7 +91,7 @@ vi.mock('@lib/rootScope', () => ({default: {
 }}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
   closeAddAccount: vi.fn(),
-  appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: vi.fn()}
+  appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: mocks.openStoriesForPeer}
 }}));
 vi.mock('@lib/webPushApiManager', () => ({default: {addEventListener: mocks.addPushListener}}));
 vi.mock('@stores/appSettings', () => ({useAppSettings: () => [{notifications: {push: false}}]}));
@@ -94,18 +109,23 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.currentAccount = 3;
   mocks.currentUserId = undefined;
+  mocks.switchingTo = undefined;
+  mocks.passcodeLocked = false;
   mocks.notification = {custom: {msg_id: '1'}};
   mocks.clickHandler = undefined;
   mocks.getAesKeyIv.mockReset().mockResolvedValue({aesKey: new Uint8Array(), aesIv: new Uint8Array()});
   mocks.getMsgKey.mockReset().mockResolvedValue(new Uint8Array(16));
   mocks.invokeCrypto.mockReset();
   mocks.accountHolds.mockReset().mockResolvedValue(false);
+  mocks.accountCount.mockReset().mockResolvedValue(2);
+  mocks.getKeysIdsWithAccounts.mockReset().mockResolvedValue([['key-for-200', 2]]);
   mocks.bindManagers.mockReset().mockReturnValue({
     appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
     appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
   });
   mocks.rootScopeAddEventListener.mockReset();
   mocks.setInnerPeer.mockReset();
+  mocks.openStoriesForPeer.mockReset();
   mocks.fillPushObject.mockReset().mockImplementation((_method: string, data: any) => data);
   mocks.addPushListener.mockReset().mockImplementation((name: string, callback: (data: any) => Promise<any>) => {
     if(name === 'push_notification_click') {
@@ -186,6 +206,180 @@ test('does not navigate when the displayed account holds the user but the tab sh
 
   expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
   expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
+test('rejects a push for the account being left while an in-place switch is paused', async() => {
+  mocks.currentAccount = 1;
+  mocks.currentUserId = 200;
+  mocks.switchingTo = 2;
+  mocks.accountHolds.mockResolvedValue(true);
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+
+  const handlingClick = mocks.clickHandler!({
+    user_id: 200,
+    accountNumber: 1,
+    custom: {msg_id: 'paused-switch', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
+test('waits for chat navigation before acknowledging and keeps a rejected click retryable', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.setInnerPeer.mockRejectedValueOnce(new Error('chat did not open'));
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+  const data = {user_id: 200, accountNumber: 2, custom: {msg_id: 'retry-open', peerId}};
+
+  const failedOpen = mocks.clickHandler!(data);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(failedOpen).resolves.toBe(false);
+
+  mocks.setInnerPeer.mockResolvedValueOnce(undefined);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(mocks.setInnerPeer).toHaveBeenCalledTimes(2);
+});
+
+test('waits for story navigation before acknowledging and retries a rejected story open', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.openStoriesForPeer.mockRejectedValueOnce(new Error('story did not open'));
+  mocks.bindManagers.mockReturnValue({
+    appUsersManager: {getSelf: vi.fn(async() => ({id: {toPeerId: () => 200}}))}
+  });
+  const data = {
+    user_id: 200,
+    accountNumber: 2,
+    loc_key: 'REACT_STORY',
+    custom: {msg_id: 'story-1', story_id: 'story-1', peerId: {toPeerId: () => 200}}
+  };
+
+  const failedOpen = mocks.clickHandler!(data);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(failedOpen).resolves.toBe(false);
+  mocks.openStoriesForPeer.mockResolvedValueOnce(undefined);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(mocks.openStoriesForPeer).toHaveBeenCalledTimes(2);
+});
+
+test('routes passcode fallback clicks by key id when user id is redacted', async() => {
+  mocks.currentAccount = 2;
+  mocks.accountHolds.mockResolvedValue(false);
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+  const handlingClick = mocks.clickHandler!({
+    user_id: 0,
+    accountNumber: 2,
+    keyIdBase64: 'key-for-200',
+    custom: {msg_id: 'locked-fallback', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(true);
+
+  expect(mocks.accountHolds).not.toHaveBeenCalled();
+  expect(mocks.getKeysIdsWithAccounts).toHaveBeenCalledTimes(2);
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
+});
+
+test('binds the service worker fallback payload to its recipient without leaking it under passcode lock', async() => {
+  const manager = new UiNotificationsManager();
+  const notify = vi.spyOn(manager, 'notify').mockResolvedValue(undefined);
+  const account = {managers: {
+    appPeersManager: {peerId: {toUserId: () => 200}}
+  }};
+  const payload = {
+    notification: {title: 'title', message: 'message'},
+    account,
+    accountNumber: 2,
+    isDifferentAccount: false,
+    isOtherTabActive: false,
+    peerId: 123 as any,
+    peerString: 'peer',
+    peerTitle: 'peer title',
+    hideContent: true,
+    custom: {msg_id: 'fallback', peerId: {
+      isAnyChat: () => true,
+      toChatId: () => 1,
+      toPeerId() { return this; }
+    }}
+  };
+
+  await (manager as any).finishNotification(payload);
+  const fallbackPayload = notify.mock.calls[0][1];
+  expect(fallbackPayload).toEqual(expect.objectContaining({accountNumber: 2, user_id: 200}));
+
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 300;
+  mocks.accountHolds.mockResolvedValue(true);
+  const handlingClick = mocks.clickHandler!(fallbackPayload);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+
+  notify.mockClear();
+  mocks.passcodeLocked = true;
+  await (manager as any).finishNotification(payload);
+  expect(notify.mock.calls[0][1]).toEqual(expect.objectContaining({accountNumber: 2, keyIdBase64: 'key-for-200'}));
+  expect(notify.mock.calls[0][1]).not.toHaveProperty('user_id');
+});
+
+test('rejects an expired click delivery before it can navigate late', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+
+  const handlingClick = mocks.clickHandler!({
+    user_id: 200,
+    accountNumber: 2,
+    deliveryExpiresAt: Date.now() - 1,
+    custom: {msg_id: 'late-delivery', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
+test('does not navigate a click id again after its first navigation completes', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+  const data = {
+    clickId: 'duplicate-navigation',
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: 'duplicate-navigation', peerId}
+  };
+
+  const firstDelivery = mocks.clickHandler!(data);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(firstDelivery).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
 afterEach(() => vi.restoreAllMocks());

@@ -140,7 +140,7 @@ export async function switchAccount(proxy: AccountSwitchHost, accountNumber: Act
   const managers = bindManagersToSession(rootScope.managers);
   proxy.updateTabState('accountNumber', accountNumber);
   // * the service worker streams media for the account of the tab, and the tab's url would not tell it
-  proxy.serviceMessagePort?.invokeVoid('tabAccount', accountNumber);
+  proxy.serviceMessagePort?.invokeVoid('tabAccount', {accountNumber, userId: accountData.userId});
   resetAccountMirrors(proxy);
 
   const [state] = await Promise.all([

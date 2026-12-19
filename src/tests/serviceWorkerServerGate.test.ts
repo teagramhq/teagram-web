@@ -182,8 +182,8 @@ describe('service worker server gate', () => {
     const listeners = (serviceWorker.serviceMessagePort as any).listeners.tabAccount as Set<{callback: Function}>;
     const [listener] = listeners;
     if(!listener) throw new Error('service worker tabAccount handler was not registered');
-    listener.callback(2, foreign);
-    listener.callback(2, own);
+    listener.callback({accountNumber: 2, userId: 200}, foreign);
+    listener.callback({accountNumber: 2, userId: 200}, own);
 
     expect(await getClientAccount(own as any)).toBe(2);
     // * no report taken: the account falls back to the url's, after the answer timeout

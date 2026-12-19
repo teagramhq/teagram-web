@@ -59,6 +59,7 @@ export type SWToggleUsingPasscodePayload = {
 };
 
 export type ServiceWorkerHelloPayload = {serverId: string};
+export type ServiceWorkerTabAccountPayload = {accountNumber: ActiveAccountNumber, userId?: UserId};
 
 export default class ServiceMessagePort<Master extends boolean = false> extends SuperMessagePort<{
   // from main thread to service worker
@@ -71,7 +72,7 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   leaveRtmpCall: (payload: [Long, boolean]) => void,
   toggleStreamInUse: (payload: {url: string, inUse: boolean, accountNumber: ActiveAccountNumber}) => void,
   // * the account the tab shows - on every hello, and whenever it switches in place
-  tabAccount: (payload: ActiveAccountNumber, source: MessageEventSource) => void,
+  tabAccount: (payload: ServiceWorkerTabAccountPayload, source: MessageEventSource) => void,
   toggleCacheStorage: (value: boolean) => void,
   resetEncryptableCacheStorages: () => void,
   toggleUsingPasscode: (payload: SWToggleUsingPasscodePayload, source: MessageEventSource) => void,

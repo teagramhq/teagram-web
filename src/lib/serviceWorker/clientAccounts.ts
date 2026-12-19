@@ -3,7 +3,7 @@ import {ActiveAccountNumber} from '@lib/accounts/types';
 import {logger, LogTypes} from '@lib/logger';
 
 /**
- * The account a tab shows. A tab switches accounts in place and says so (`tabAccount`), while a
+ * The account and user a tab shows. A tab switches accounts in place and says so (`tabAccount`), while a
  * client's `url` stays the one the tab was opened with - Chromium does not follow `history`.
  * A worker that has just started knows none of them yet: it asks every tab (`hello`) and gives the
  * answer a moment before falling back to the url.
@@ -12,16 +12,27 @@ const ANSWER_TIMEOUT = 300;
 const log = logger('SW-client-accounts', LogTypes.Warn, true);
 
 const accounts: Map<string, ActiveAccountNumber> = new Map();
+const userIds: Map<string, UserId> = new Map();
 const waiting: Map<string, Array<() => void>> = new Map();
 
-export function setClientAccount(clientId: string, accountNumber: ActiveAccountNumber) {
+export function setClientAccount(clientId: string, accountNumber: ActiveAccountNumber, userId?: UserId) {
   accounts.set(clientId, accountNumber);
+  if(userId === undefined) {
+    userIds.delete(clientId);
+  } else {
+    userIds.set(clientId, userId);
+  }
   waiting.get(clientId)?.forEach((resolve) => resolve());
   waiting.delete(clientId);
 }
 
+export function getClientUserId(clientId: string) {
+  return userIds.get(clientId);
+}
+
 export function deleteClientAccount(clientId: string) {
   accounts.delete(clientId);
+  userIds.delete(clientId);
   waiting.delete(clientId);
 }
 

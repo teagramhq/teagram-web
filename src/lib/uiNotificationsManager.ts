@@ -67,6 +67,8 @@ const STORY_REACTION_LOC_KEY = 'REACT_STORY';
 // * cancels are fired per message, so batch them into a single storage write
 const CANCEL_FLUSH_TIMEOUT = 100;
 const MAX_PENDING_NOTIFICATIONS = 1000;
+const handledPushClickIds = new Set<string>();
+const inFlightPushClickIds = new Set<string>();
 
 type Account = {managers: AppManagers};
 type NotificationKey = BroadcastEvents['notification_cancel'];
@@ -330,8 +332,15 @@ export class UiNotificationsManager {
 
     webPushApiManager.addEventListener('push_notification_click', async(notificationData) => {
       if(notificationData.p) { // * decrypt push notification
+        const {accountNumber, clickId, clickOrder, deliveryExpiresAt, keyIdBase64, user_id} = notificationData;
         notificationData = await apiManagerProxy.pushSingleManager.decryptPush(notificationData.p, notificationData.keyIdBase64);
         notificationData = await apiManagerProxy.serviceMessagePort.invoke('fillPushObject', notificationData);
+        notificationData.accountNumber = accountNumber ?? notificationData.accountNumber;
+        notificationData.clickId = clickId;
+        notificationData.clickOrder = clickOrder;
+        notificationData.deliveryExpiresAt = deliveryExpiresAt;
+        notificationData.keyIdBase64 = keyIdBase64 ?? notificationData.keyIdBase64;
+        notificationData.user_id = user_id ?? notificationData.user_id;
       }
 
       if(notificationData.action === 'push_settings') {
@@ -364,26 +373,53 @@ export class UiNotificationsManager {
         return true;
       }
 
+      const clickId = notificationData.clickId;
+      if(clickId && handledPushClickIds.has(clickId)) {
+        return true;
+      }
+
+      if(clickId && inFlightPushClickIds.has(clickId)) {
+        return false;
+      }
+
+      if(clickId) {
+        inFlightPushClickIds.add(clickId);
+      }
+
       // oxlint-disable-next-line tweb/managers-before-await -- the push is for the account shown now, as checked above
       const managers = bindManagersToSession(rootScope.managers);
       const isDisplayedRecipient = async() => {
         const accountNumber = getCurrentAccount();
-        if(notificationData.accountNumber !== undefined && notificationData.accountNumber !== accountNumber) {
+        const recipientUserId = notificationData.user_id && notificationData.user_id !== 0 ?
+          notificationData.user_id : undefined;
+        if(
+          getAccountSwitchingTo() !== undefined ||
+          notificationData.deliveryExpiresAt !== undefined && notificationData.deliveryExpiresAt <= Date.now() ||
+          notificationData.accountNumber !== undefined && notificationData.accountNumber !== accountNumber
+        ) {
           return false;
         }
 
-        if(notificationData.user_id !== undefined) {
-          if(!(await AccountController.holds(accountNumber, notificationData.user_id))) {
+        if(recipientUserId !== undefined) {
+          if(!(await AccountController.holds(accountNumber, recipientUserId))) {
             return false;
           }
 
-          if(String(rootScope.myId) !== String(notificationData.user_id)) {
+          if(String(rootScope.myId) !== String(recipientUserId)) {
             return false;
           }
         }
 
-        return accountNumber === getCurrentAccount() &&
-          (notificationData.user_id === undefined || String(rootScope.myId) === String(notificationData.user_id));
+        if(recipientUserId === undefined && notificationData.keyIdBase64) {
+          const keyOwner = (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
+          .find(([keyId]) => keyId === notificationData.keyIdBase64)?.[1];
+          if(keyOwner !== accountNumber) {
+            return false;
+          }
+        }
+
+        return getAccountSwitchingTo() === undefined && accountNumber === getCurrentAccount() &&
+          (recipientUserId === undefined || String(rootScope.myId) === String(recipientUserId));
       };
       return this.topMessagesDeferred.then(async() => {
         if(!await isDisplayedRecipient()) {
@@ -399,8 +435,13 @@ export class UiNotificationsManager {
           }
 
           hotReloadGuard.closeAddAccount?.();
-          hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
-          return true;
+          try {
+            await hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
+            return true;
+          } catch(error) {
+            this.log.error('notification click navigation failed', error);
+            return false;
+          }
         }
 
         const chatId = peerId.isAnyChat() ? peerId.toChatId() : undefined;
@@ -424,8 +465,13 @@ export class UiNotificationsManager {
           }
 
           hotReloadGuard.closeAddAccount?.();
-          hotReloadGuard.appImManager.openStoriesForPeer(peerId);
-          return true;
+          try {
+            await hotReloadGuard.appImManager.openStoriesForPeer(peerId);
+            return true;
+          } catch(error) {
+            this.log.error('notification click navigation failed', error);
+            return false;
+          }
         }
 
         const lastMsgId = await managers.appMessagesIdsManager.generateMessageId(+custom.msg_id, channelId);
@@ -434,11 +480,36 @@ export class UiNotificationsManager {
         }
 
         hotReloadGuard.closeAddAccount?.();
-        hotReloadGuard.appImManager.setInnerPeer({
-          peerId,
-          lastMsgId
-        });
-        return true;
+        try {
+          await hotReloadGuard.appImManager.setInnerPeer({
+            peerId,
+            lastMsgId
+          });
+          return true;
+        } catch(error) {
+          this.log.error('notification click navigation failed', error);
+          return false;
+        }
+      }).then((handled) => {
+        if(!handled || !clickId) {
+          return handled;
+        }
+
+        handledPushClickIds.add(clickId);
+        if(handledPushClickIds.size > 256) {
+          const oldestClickId = handledPushClickIds.values().next().value;
+          if(oldestClickId) {
+            handledPushClickIds.delete(oldestClickId);
+          }
+        }
+        return handled;
+      }).catch((error) => {
+        this.log.error('notification click handling failed', error);
+        return false;
+      }).finally(() => {
+        if(clickId) {
+          inFlightPushClickIds.delete(clickId);
+        }
       });
     });
   }
@@ -760,6 +831,7 @@ export class UiNotificationsManager {
       notification.message = I18n.format('PasscodeLock.NotificationDescription', true);
     }
 
+    const passcodeLocked = PasscodeLockScreenController.getIsLocked();
     return this.notify(notification, {
       custom,
       // * only routing matters here: the service-worker fallback reads it back on click
@@ -769,7 +841,14 @@ export class UiNotificationsManager {
       mute: '',
       random_id: 0,
       title: '',
-      accountNumber
+      accountNumber,
+      ...(!passcodeLocked && account.managers.appPeersManager.peerId ? {
+        user_id: Number(account.managers.appPeersManager.peerId.toUserId())
+      } : {}),
+      ...(passcodeLocked ? {
+        keyIdBase64: (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
+        .find(([, owner]) => owner === accountNumber)?.[0]
+      } : {})
     });
   }
 

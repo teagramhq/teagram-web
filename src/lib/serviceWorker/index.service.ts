@@ -168,10 +168,10 @@ serviceMessagePort.addMultipleEventsListeners({
 
   toggleStreamInUse,
 
-  tabAccount: (accountNumber, source) => {
+  tabAccount: ({accountNumber, userId}, source) => {
     const client = source as any as WindowClient;
     if(connectedServerIds.get(client.id) !== getActiveServerId()) return;
-    setClientAccount(client.id, accountNumber);
+    setClientAccount(client.id, accountNumber, userId);
   },
 
   toggleCacheStorage: (enabled) => {
