@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getAesKeyIv: vi.fn(async() => ({aesKey: new Uint8Array(), aesIv: new Uint8Array()})),
   getMsgKey: vi.fn(async() => new Uint8Array(16)),
   invokeCrypto: vi.fn(),
+  getAccountUserId: vi.fn(async(_accountNumber: number) => undefined as number | undefined),
   accountHolds: vi.fn(),
   accountCount: vi.fn(async() => 2),
   passcodeLocked: false,
@@ -74,6 +75,8 @@ vi.mock('@lib/accounts/getCurrentAccount', () => ({
   getAccountSwitchingTo: () => mocks.switchingTo
 }));
 vi.mock('@lib/apiManagerProxy', () => ({default: {
+  invoke: vi.fn((method: string, payload: any) => method === 'getAccountUserId' ?
+    mocks.getAccountUserId(payload.accountNumber) : Promise.resolve(undefined)),
   pushSingleManager: {
     decryptPush: mocks.decryptPush,
     getKeysIdsWithAccounts: mocks.getKeysIdsWithAccounts
@@ -116,6 +119,7 @@ beforeEach(() => {
   mocks.getAesKeyIv.mockReset().mockResolvedValue({aesKey: new Uint8Array(), aesIv: new Uint8Array()});
   mocks.getMsgKey.mockReset().mockResolvedValue(new Uint8Array(16));
   mocks.invokeCrypto.mockReset();
+  mocks.getAccountUserId.mockReset().mockResolvedValue(undefined);
   mocks.accountHolds.mockReset().mockResolvedValue(false);
   mocks.accountCount.mockReset().mockResolvedValue(2);
   mocks.getKeysIdsWithAccounts.mockReset().mockResolvedValue([['key-for-200', 2]]);
@@ -295,12 +299,37 @@ test('routes passcode fallback clicks by key id when user id is redacted', async
   expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
+test('preserves a decrypted recipient when the locked envelope has user id zero', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 300;
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.decryptPush.mockResolvedValue({
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: 'decrypted-recipient', peerId: {
+      isAnyChat: () => true,
+      toChatId: () => 1,
+      toPeerId() { return this; }
+    }}
+  });
+
+  const handlingClick = mocks.clickHandler!({p: 'AA==', user_id: 0, accountNumber: 2, keyIdBase64: 'key-for-200'});
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
 test('binds the service worker fallback payload to its recipient without leaking it under passcode lock', async() => {
   const manager = new UiNotificationsManager();
   const notify = vi.spyOn(manager, 'notify').mockResolvedValue(undefined);
   const account = {managers: {
-    appUsersManager: {userId: 200}
+    appUsersManager: {userId: vi.fn(() => 200)}
   }};
+  mocks.getAccountUserId.mockResolvedValue(200);
   const payload = {
     notification: {title: 'title', message: 'message'},
     account,
@@ -321,6 +350,7 @@ test('binds the service worker fallback payload to its recipient without leaking
   await (manager as any).finishNotification(payload);
   const fallbackPayload = notify.mock.calls[0][1];
   expect(fallbackPayload).toEqual(expect.objectContaining({accountNumber: 2, user_id: 200}));
+  expect(mocks.getAccountUserId).toHaveBeenCalledWith(2);
 
   mocks.currentAccount = 2;
   mocks.currentUserId = 300;
@@ -340,6 +370,38 @@ test('binds the service worker fallback payload to its recipient without leaking
   expect(notify.mock.calls[0][1]).not.toHaveProperty('user_id');
 });
 
+test('redacts a fallback recipient if passcode lock starts during the account lookup', async() => {
+  const manager = new UiNotificationsManager();
+  const notify = vi.spyOn(manager, 'notify').mockResolvedValue(undefined);
+  let resolveUserId!: (userId: number) => void;
+  mocks.getAccountUserId.mockReturnValue(new Promise<number>((resolve) => resolveUserId = resolve));
+  const payload = {
+    notification: {title: 'title', message: 'message'},
+    account: {managers: {appUsersManager: {userId: vi.fn(() => 200)}}},
+    accountNumber: 2,
+    isDifferentAccount: false,
+    isOtherTabActive: false,
+    peerId: 123 as any,
+    peerString: 'peer',
+    peerTitle: 'peer title',
+    hideContent: true,
+    custom: {msg_id: 'fallback', peerId: {
+      isAnyChat: () => true,
+      toChatId: () => 1,
+      toPeerId() { return this; }
+    }}
+  };
+
+  const finishingNotification = (manager as any).finishNotification(payload);
+  await vi.waitFor(() => expect(mocks.getAccountUserId).toHaveBeenCalledWith(2));
+  mocks.passcodeLocked = true;
+  resolveUserId(200);
+  await finishingNotification;
+
+  expect(notify.mock.calls[0][1]).not.toHaveProperty('user_id');
+  expect(notify.mock.calls[0][1]).toHaveProperty('keyIdBase64', 'key-for-200');
+});
+
 test('rejects an expired click delivery before it can navigate late', async() => {
   mocks.currentAccount = 2;
   mocks.currentUserId = 200;
@@ -356,6 +418,32 @@ test('rejects an expired click delivery before it can navigate late', async() =>
   const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
   .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
   dialogsMultiupdate();
+  await expect(handlingClick).resolves.toBe(false);
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+});
+
+test('rechecks the delivery deadline after the recipient lookup', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  let resolveHolds!: (holds: boolean) => void;
+  mocks.accountHolds.mockReturnValue(new Promise<boolean>((resolve) => resolveHolds = resolve));
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+  const now = vi.spyOn(Date, 'now').mockReturnValue(100);
+
+  const handlingClick = mocks.clickHandler!({
+    user_id: 200,
+    accountNumber: 2,
+    deliveryExpiresAt: 150,
+    custom: {msg_id: 'slow-recipient-check', peerId}
+  });
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await vi.waitFor(() => expect(mocks.accountHolds).toHaveBeenCalledOnce());
+  now.mockReturnValue(200);
+  resolveHolds(true);
+
   await expect(handlingClick).resolves.toBe(false);
   expect(mocks.setInnerPeer).not.toHaveBeenCalled();
 });

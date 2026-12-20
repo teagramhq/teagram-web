@@ -725,6 +725,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     // });
 
     rootScope.addEventListener('language_change', this.onLanguageChange);
+    rootScope.addEventListener('user_auth', ({id}) => this.sendCurrentTabAccount(id));
 
     rootScope.addEventListener('state_cleared', () => {
       _iterateHistoryStorages((key, value) => {
@@ -971,6 +972,13 @@ class ApiManagerProxy extends MTProtoMessagePort {
     });
 
     return true;
+  }
+
+  private sendCurrentTabAccount(userId = rootScope.myId) {
+    this.serviceMessagePort?.invokeVoid('tabAccount', {
+      accountNumber: getCurrentAccount(),
+      userId
+    });
   }
 
   private rejectServiceWorkerAttachment() {
@@ -1238,10 +1246,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
           this.sendServiceWorkerEnvironment(source);
-          this.serviceMessagePort.invokeVoid('tabAccount', {
-            accountNumber: getCurrentAccount(),
-            userId: rootScope.myId
-          });
+          this.sendCurrentTabAccount();
           this.sendPasscodeStateToServiceWorker();
         },
 

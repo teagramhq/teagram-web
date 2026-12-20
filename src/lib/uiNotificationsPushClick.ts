@@ -26,7 +26,7 @@ export function handlePushNotificationClick(
       notificationData.clickOrder = clickOrder;
       notificationData.deliveryExpiresAt = deliveryExpiresAt;
       notificationData.keyIdBase64 = keyIdBase64 ?? notificationData.keyIdBase64;
-      notificationData.user_id = user_id ?? notificationData.user_id;
+      notificationData.user_id = user_id && user_id !== 0 ? user_id : notificationData.user_id;
       return handleDecryptedPushClick(notificationData, topMessagesReady, logError);
     })
     .catch((error) => {
@@ -107,6 +107,7 @@ function handleDecryptedPushClick(
     }
 
     return getAccountSwitchingTo() === undefined && accountNumber === getCurrentAccount() &&
+      (notificationData.deliveryExpiresAt === undefined || notificationData.deliveryExpiresAt > Date.now()) &&
       (recipientUserId === undefined || String(rootScope.myId) === String(recipientUserId));
   };
 

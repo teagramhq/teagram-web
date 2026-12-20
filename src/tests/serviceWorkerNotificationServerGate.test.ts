@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
-const mocks = vi.hoisted(() => ({invoke: vi.fn(async() => true)}));
+const mocks = vi.hoisted(() => ({invoke: vi.fn(async(..._args: any[]) => true)}));
 
 vi.mock('@lib/serviceWorker/index.service', () => ({
   log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()}),
@@ -39,6 +39,8 @@ describe('service worker notification server gate', () => {
       url: 'https://web.teagram.io/?account=2&server=server-b',
       focus: vi.fn()
     };
+    connectedServerIds.set(client.id, 'server-b');
+    setClientAccount(client.id, 2, 200);
     (self as any).clients = {
       matchAll: async() => [client],
       openWindow: vi.fn()
@@ -57,7 +59,14 @@ describe('service worker notification server gate', () => {
     await handled!;
 
     expect(client.focus).not.toHaveBeenCalled();
-    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, client);
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      'pushClick',
+      expect.anything(),
+      false,
+      client,
+      undefined,
+      10000
+    );
   });
 
   it('does not route a notification click to a window that handshaked with another server, even on its account', async() => {
@@ -75,6 +84,7 @@ describe('service worker notification server gate', () => {
     };
     connectedServerIds.set(foreign.id, 'server-b');
     connectedServerIds.set(own.id, getActiveServerId());
+    setClientAccount(foreign.id, 2, 200);
     setClientAccount(own.id, 2, 200);
     (self as any).clients = {
       matchAll: async() => [foreign, own],
@@ -95,7 +105,14 @@ describe('service worker notification server gate', () => {
 
     expect(own.focus, 'the own server\'s window of the account was not routed to').toHaveBeenCalled();
     expect(foreign.focus).not.toHaveBeenCalled();
-    expect(mocks.invoke).not.toHaveBeenCalledWith('pushClick', expect.anything(), false, foreign);
+    expect(mocks.invoke).not.toHaveBeenCalledWith(
+      'pushClick',
+      expect.anything(),
+      false,
+      foreign,
+      undefined,
+      10000
+    );
     expect(mocks.invoke).toHaveBeenCalledWith(
       'pushClick',
       expect.objectContaining({user_id: 200}),
@@ -104,5 +121,15 @@ describe('service worker notification server gate', () => {
       undefined,
       10000
     );
+    expect(mocks.invoke.mock.calls.filter(([method]) => method === 'pushClick')).toEqual([
+      [
+        'pushClick',
+        expect.objectContaining({user_id: 200}),
+        false,
+        own,
+        undefined,
+        10000
+      ]
+    ]);
   });
 });

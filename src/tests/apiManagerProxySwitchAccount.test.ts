@@ -99,3 +99,28 @@ test('a worker account mismatch reloads before publishing the new tab account', 
     rootScope.myId = previousMyId;
   }
 });
+
+test('refreshes the worker user id when the current account authenticates after hello', async() => {
+  const proxy = (await import('@lib/apiManagerProxy')).default as any;
+  const previousMyId = rootScope.myId;
+  rootScope.myId = undefined as any;
+  const tabAccount = vi.fn();
+  proxy.serviceMessagePort = {invokeVoid: tabAccount};
+
+  try {
+    (proxy as any).sendCurrentTabAccount();
+    expect(tabAccount).toHaveBeenLastCalledWith('tabAccount', {accountNumber: 1, userId: undefined});
+
+    rootScope.dispatchEvent('user_auth', {
+      dcID: 2,
+      date: 0,
+      id: (200).toPeerId(false)
+    });
+
+    expect(tabAccount).toHaveBeenLastCalledWith('tabAccount', {accountNumber: 1, userId: 200});
+    expect(tabAccount).toHaveBeenCalledTimes(2);
+    expect(setCurrentAccount).not.toHaveBeenCalled();
+  } finally {
+    rootScope.myId = previousMyId;
+  }
+});

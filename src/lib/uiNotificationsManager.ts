@@ -659,7 +659,8 @@ export class UiNotificationsManager {
     }
 
     const passcodeLocked = PasscodeLockScreenController.getIsLocked();
-    const userId = account.managers.appUsersManager.userId;
+    const userId = passcodeLocked ? undefined : await apiManagerProxy.invoke('getAccountUserId', {accountNumber});
+    const hideRecipientIdentity = passcodeLocked || PasscodeLockScreenController.getIsLocked();
     return this.notify(notification, {
       custom,
       // * only routing matters here: the service-worker fallback reads it back on click
@@ -670,10 +671,10 @@ export class UiNotificationsManager {
       random_id: 0,
       title: '',
       accountNumber,
-      ...(!passcodeLocked && userId ? {
+      ...(!hideRecipientIdentity && userId ? {
         user_id: Number(userId)
       } : {}),
-      ...(passcodeLocked ? {
+      ...(hideRecipientIdentity ? {
         keyIdBase64: (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
         .find(([, owner]) => owner === accountNumber)?.[0]
       } : {})
