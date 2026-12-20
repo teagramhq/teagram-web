@@ -135,11 +135,11 @@ export default class Chat extends EventListenerBase<{
   public setPeerPromise: Promise<void>;
   private setPeerPromiseStartedAt: number;
   /** the change in flight opens the chat, not only moves in it */
-  private setPeerPromiseOpens: boolean;
+  private openingPeer: boolean;
   /** the change in flight builds the list for a new search (`sameSearch` off) */
-  private setPeerPromiseChangesSearch: boolean;
+  private changingSearch: boolean;
   /** where in the chat to go once it has opened, asked for while it was opening */
-  private jumpAfterOpening: ChatSetPeerOptions;
+  private queuedJump: ChatSetPeerOptions;
   public peerChanged: boolean;
   public peerChangeFailed = false;
 
@@ -1151,7 +1151,7 @@ export default class Chat extends EventListenerBase<{
     return options;
   }
 
-  public setPeer(options: ChatSetPeerOptions) {
+  public setPeer(options: ChatSetPeerOptions): Promise<{cached?: boolean, promise: Promise<void | DeferredPeerChange>}> {
     const {peerId, threadId, monoforumThreadId, messages, type} = options;
     if(!peerId) {
       this.inited = undefined;
@@ -1161,6 +1161,7 @@ export default class Chat extends EventListenerBase<{
     }
 
     const samePeer = this.appImManager.isSamePeer(this, options) && !this.peerChangeFailed;
+    const hasSearch = samePeer && CHAT_SEARCH_KEYS.some((key) => options.hasOwnProperty(key));
     this.peerChangeFailed = false;
     let takesOverSearchChange = false;
     if(!samePeer) {
@@ -1200,29 +1201,30 @@ export default class Chat extends EventListenerBase<{
       // search result clicked while the last jump still waited for its media went nowhere. It takes
       // over from a jump on its way the same way; the opening of the chat it waits out, which has
       // more to finish than the scroll (`finishPeerChange`).
-      const isJump = options.lastMsgId !== undefined || CHAT_SEARCH_KEYS.some((key) => options.hasOwnProperty(key));
-      if(!isJump) {
+      if(options.lastMsgId === undefined && !hasSearch) {
         return;
       }
 
-      if(this.setPeerPromiseOpens) {
-        const jump = this.jumpAfterOpening = options;
-        this.setPeerPromise.then(() => {
-          if(this.jumpAfterOpening !== jump) return;
-          this.jumpAfterOpening = undefined;
-          if(this.appImManager.isSamePeer(this, options)) {
-            this.setPeer(options);
+      if(this.openingPeer) {
+        this.queuedJump = options;
+        const queued = this.setPeerPromise.then(() => {
+          if(this.queuedJump === options) {
+            this.queuedJump = undefined;
+            if(this.appImManager.isSamePeer(this, options)) return this.setPeer(options);
           }
+          if(options.waitForRender) throw PEER_CHANGED_ERROR;
         });
+        if(options.waitForRender) return queued;
+        queued.catch(noop);
         return;
       }
 
       // a jump on its way that was building the list for a new search (a reaction filter, say) hands
       // that over too: the chat holds the new search already, and its list is still to be built
-      takesOverSearchChange = this.setPeerPromiseChangesSearch;
+      takesOverSearchChange = this.changingSearch;
     }
 
-    this.jumpAfterOpening = undefined;
+    this.queuedJump = undefined;
 
     this.staticMessages = messages || [];
 
@@ -1255,7 +1257,7 @@ export default class Chat extends EventListenerBase<{
     this.peerChanged = samePeer;
 
     let sameSearch = !takesOverSearchChange;
-    if(!samePeer || CHAT_SEARCH_KEYS.some((key) => options.hasOwnProperty(key))) {
+    if(!samePeer || hasSearch) {
       CHAT_SEARCH_KEYS.forEach((key) => {
         // @ts-ignore
         this[key] = options[key];
@@ -1287,8 +1289,8 @@ export default class Chat extends EventListenerBase<{
 
     const bubblesSetPeerPromise = this.bubbles.setPeer({...options, samePeer, sameSearch});
     this.setPeerPromiseStartedAt = Date.now();
-    this.setPeerPromiseOpens = !samePeer;
-    this.setPeerPromiseChangesSearch = !sameSearch;
+    this.openingPeer = !samePeer;
+    this.changingSearch = !sameSearch;
     const setPeerPromise = this.setPeerPromise = bubblesSetPeerPromise.then((result) => {
       return result?.promise;
     }).catch((error: unknown) => {

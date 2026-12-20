@@ -1,6 +1,9 @@
 import '@/tests/mocks/chatInputIntegrationUi';
 import '@helpers/peerIdPolyfill';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
+import deferredPromise from '@helpers/cancellablePromise';
+import Chat from '@components/chat/chat';
+import {PEER_CHANGED_ERROR} from '@components/chat/bubbles';
 import {AppImManager} from '@lib/appImManager';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
@@ -60,39 +63,79 @@ function navigation() {
   return {manager, chat, nextChat};
 }
 
-test('a worker click stays retryable after a delayed cached render failure', async() => {
+function messageNavigation(queued: boolean) {
   const {manager, chat} = navigation();
+  const opening = deferredPromise<void>();
+  const render = deferredPromise<void>();
+  const setPeer = vi.fn().mockResolvedValueOnce({cached: true, promise: render})
+  .mockResolvedValue({cached: true, promise: Promise.resolve()});
+  if(queued) {
+    // Hold the initial open while the real Chat.setPeer queues the notification jump.
+    const current = Object.assign(Object.create(Chat.prototype), {
+      appImManager: manager, inited: true, peerId, bubbles: {setPeer},
+      changeHistoryStorageKey: vi.fn(), log: {error: vi.fn()},
+      openingPeer: true, setPeerPromiseStartedAt: Date.now()
+    });
+    current.setPeerPromise = opening.finally(() => current.setPeerPromise = null);
+    manager.chats = [current];
+  } else {
+    chat.setPeer = setPeer;
+  }
+
+  const waitForRender = async() => {
+    if(queued) {
+      await vi.waitFor(() => expect(manager.chat.queuedJump?.lastMsgId).toBe(9));
+      expect(setPeer).not.toHaveBeenCalled();
+      opening.resolve();
+    }
+    await vi.waitFor(() => expect(setPeer).toHaveBeenCalledOnce());
+    expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 9}));
+  };
+  return {manager, opening, render, setPeer, waitForRender};
+}
+
+test('a queued notification cannot claim a later jump to another message', async() => {
+  const {manager, opening, render, setPeer} = messageNavigation(true);
+  const first = manager.chat.setPeer({peerId, lastMsgId: 9, waitForRender: true});
+  const last = manager.chat.setPeer({peerId, lastMsgId: 10, waitForRender: true});
+  opening.resolve();
+  await expect(first).rejects.toBe(PEER_CHANGED_ERROR);
+  render.resolve();
+  await last;
+  expect(setPeer).toHaveBeenCalledOnce();
+  expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 10}));
+});
+
+test.each([false, true])('a worker click stays retryable after a delayed cached render failure (queued %s)', async(queued) => {
+  const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
   rootScope.managers = {
     appUsersManager: {hasUser: async() => true},
     appMessagesIdsManager: {generateMessageId: async() => 9}
   } as any;
-  let reject!: (error: Error) => void;
-  chat.setPeer.mockResolvedValueOnce({cached: true, promise: new Promise<void>((_, fail) => reject = fail)});
   const log = vi.fn();
   const deliver = () => handlePushNotificationClick({
-    clickId: 'render-failure', accountNumber: 1, custom: {peerId: '7', msg_id: '9'}
+    clickId: 'render-failure-' + queued, accountNumber: 1, custom: {peerId: '7', msg_id: '9'}
   } as any, Promise.resolve(), log);
   const first = deliver();
-  await vi.waitFor(() => expect(chat.setPeer).toHaveBeenCalledOnce());
+  await waitForRender();
   const failure = new Error('render failed');
-  reject(failure);
+  render.reject(failure);
   await expect(first).resolves.toBe(false);
   expect(log).toHaveBeenCalledWith('notification click navigation failed', failure);
   await expect(deliver()).resolves.toBe(true);
   expect(await deliver()).toBe(true);
-  expect(chat.setPeer).toHaveBeenCalledTimes(2);
+  expect(setPeer).toHaveBeenCalledTimes(2);
+  expect(setPeer).toHaveBeenLastCalledWith(expect.objectContaining({peerId, lastMsgId: 9}));
   expect(manager.chatsSelectTab).toHaveBeenCalledOnce();
 });
 
-test('a native message clears only after retrying a rejected cached render', async() => {
-  const {manager, chat} = navigation();
+test.each([false, true])('a native message clears only after retrying a rejected cached render (queued %s)', async(queued) => {
+  const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
   rootScope.myId = 100;
   vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
   vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
   vi.mocked(apiManagerProxy.invoke).mockResolvedValueOnce(100 as any);
   apiManagerProxy.pushSingleManager = {isRegistered: async() => false} as any;
-  let reject!: (error: Error) => void;
-  chat.setPeer.mockResolvedValueOnce({cached: true, promise: new Promise<void>((_, fail) => reject = fail)});
   const retry = hotReloadGuard.confirmationPopup = vi.fn().mockRejectedValue('canceled').mockResolvedValueOnce(undefined);
   vi.spyOn(appNavigationController, 'focus').mockImplementation(() => {});
   const close = vi.fn();
@@ -117,13 +160,14 @@ test('a native message clears only after retrying a rejected cached render', asy
   });
   await notifications.buildNotification({accountNumber: 1, message, peerTypeNotifySettings: {show_previews: false}});
   const click = shown.onclick();
-  await vi.waitFor(() => expect(chat.setPeer).toHaveBeenCalledOnce());
+  await waitForRender();
   expect(clear).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
-  reject(new Error('render failed'));
+  render.reject(new Error('render failed'));
   await click;
   expect(retry).toHaveBeenCalledOnce();
-  expect(chat.setPeer).toHaveBeenCalledTimes(2);
+  expect(setPeer).toHaveBeenCalledTimes(2);
+  expect(setPeer).toHaveBeenLastCalledWith(expect.objectContaining({peerId, lastMsgId: 9}));
   expect(manager.chatsSelectTab).toHaveBeenCalledOnce();
   expect(manager.chatsSelectTab).toHaveBeenCalledBefore(close);
   expect(close).toHaveBeenCalledOnce();

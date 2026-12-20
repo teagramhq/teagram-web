@@ -227,14 +227,14 @@ export type ChatSetPeerOptions = {
   call?: string | number,
   isDeleting?: boolean,
   fromTemporaryThread?: boolean,
+  /** Notification delivery waits for the chat to render before acknowledging the click. */
+  waitForRender?: boolean,
   messages?: MyMessage[]
 } & Partial<ChatSearchKeys>;
 
 export type ChatSetInnerPeerOptions = Modify<ChatSetPeerOptions, {
   peerId: PeerId,
-  type?: ChatType,
-  /** Notification delivery waits for the chat to render before acknowledging the click. */
-  waitForRender?: boolean
+  type?: ChatType
 }>;
 
 type JoinChatFlow = {
