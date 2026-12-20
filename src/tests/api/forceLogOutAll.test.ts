@@ -51,7 +51,6 @@ vi.mock('@lib/appManagers/appStoragesManager', () => ({
 }));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.deleteAllStorages}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: vi.fn(() => ({}))}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
   ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
   isPasscodeStorageEnabledPersisted: async() => false
@@ -64,12 +63,14 @@ vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}))
 vi.mock('@lib/rootScope', () => ({default: {dispatchEvent: mocks.dispatchEvent}}));
 
 import {ApiManager} from '@appManagers/apiManager';
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import sessionStorage from '@lib/sessionStorage';
 
 describe('ApiManager.forceLogOutAll', () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    DeferredIsUsingPasscode.resolveDeferred(false);
     mocks.logs.length = 0;
     mocks.state.guestInvalidated = false;
     mocks.state.encryptedRecordPresent = true;

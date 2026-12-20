@@ -337,7 +337,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     }
   }
 
-  private async getEncryptedStorage() {
+  private async getEncryptedStorage(load = true) {
     if(!this.encryptedStorage) {
       const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
       this.encryptedStorage = EncryptedStorageLayer.getInstance(
@@ -345,7 +345,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       );
     }
 
-    await this.encryptedStorage.ensureLoaded();
+    if(load) await this.encryptedStorage.ensureLoaded();
 
     return this.encryptedStorage;
   }
@@ -388,15 +388,26 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   }
 
   private async withCurrentPasscodeMode<Result>(
-    callback: (enabled: boolean) => Promise<Result>,
+    callback: (enabled: boolean, clearEpoch?: number) => Promise<Result>,
     migrationLockHeld = false
   ): Promise<Result> {
+    let clearEpoch: number | undefined;
+    if(!migrationLockHeld && !EncryptionKeyStore.getUndeferred() && DeferredIsUsingPasscode.isUsingPasscodeUndeferred()) {
+      // Unlock can itself need the migration lock. Remember the epoch before
+      // waiting so logout cannot turn this request into a fresh write.
+      const storage = await this.getEncryptedStorage(false);
+      clearEpoch = await storage.getPersistedClearEpoch();
+      if(!await isPasscodeStorageEnabledPersisted()) throw new Error('Passcode was removed before unlock');
+      await EncryptionKeyStore.get();
+    }
+
     const update = async() => {
       const enabled = await isPasscodeStorageEnabledPersisted();
+      if(clearEpoch !== undefined && !enabled) throw new Error('Passcode was removed while waiting for unlock');
       if(enabled && !EncryptionKeyStore.getUndeferred()) {
         throw new Error('Passcode is enabled but this worker has no current encryption session; unlock again before saving');
       }
-      return callback(enabled);
+      return callback(enabled, clearEpoch);
     };
 
     if(migrationLockHeld || typeof navigator === 'undefined' || !navigator.locks) return update();
@@ -434,10 +445,10 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     obj = {...obj};
 
     const encryptableKeys = Object.keys(obj).filter(key => this.encryptableKeys.has(key));
-    const save = async(encrypted: boolean) => {
+    const save = async(encrypted: boolean, clearEpoch?: number) => {
       if(encrypted && encryptableKeys.length) {
         const values = encryptableKeys.map((key) => obj[key]);
-        await this.encryptedStorageProxy('save', encryptableKeys, values, true);
+        await this.encryptedStorageProxy('save', encryptableKeys, values, true, clearEpoch);
         encryptableKeys.forEach((key) => {
           delete obj[key];
         });
@@ -455,8 +466,8 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
     if(!this.encryptableKeys.has(key)) return this.localStorageProxy<void>('delete', key);
     return this.withCurrentPasscodeMode(
-      (enabled) => enabled ?
-        this.encryptedStorageProxy('delete', key, true) : this.localStorageProxy<void>('delete', key),
+      (enabled, clearEpoch) => enabled ?
+        this.encryptedStorageProxy('delete', key, true, clearEpoch) : this.localStorageProxy<void>('delete', key),
       migrationLockHeld
     );
   }

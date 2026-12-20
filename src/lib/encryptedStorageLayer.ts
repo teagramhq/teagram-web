@@ -940,6 +940,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     };
   }
 
+  public async getPersistedClearEpoch() {
+    return (await this.readRecordCounters()).clearEpoch;
+  }
+
   private async readRecordCounters() {
     const [storedRevision, storedClearEpoch] = await this.storage.get<unknown>([
       EncryptedStorageLayer.STORAGE_REVISION_KEY,
@@ -1156,24 +1160,30 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   /**
    * Resolves once the write that persists this save has finished, and rejects when that write fails
    */
-  public async save(entryName: string | string[], value: any | any[], migrationLockHeld = false): Promise<void> {
+  public async save(entryName: string | string[], value: any | any[], migrationLockHeld = false, clearEpoch?: number): Promise<void> {
     const values = toArray(value);
-    return this.queueChanges(toArray(entryName), (idx) => ({present: true, value: values[idx]}), migrationLockHeld);
+    return this.queueChanges(toArray(entryName), (idx) => ({present: true, value: values[idx]}), migrationLockHeld, clearEpoch);
   }
 
-  public async delete(entryName: string | string[], migrationLockHeld = false): Promise<void> {
-    return this.queueChanges(toArray(entryName), () => ({present: false}), migrationLockHeld);
+  public async delete(entryName: string | string[], migrationLockHeld = false, clearEpoch?: number): Promise<void> {
+    return this.queueChanges(toArray(entryName), () => ({present: false}), migrationLockHeld, clearEpoch);
   }
 
-  private async queueChanges(names: string[], change: (index: number) => PendingChange, migrationLockHeld: boolean) {
+  private async queueChanges(
+    names: string[],
+    change: (index: number) => PendingChange,
+    migrationLockHeld: boolean,
+    epochBeforeUnlock?: number
+  ) {
     const generation = this.loadGeneration;
     let remoteClearGeneration = this.remoteClearGeneration;
     // An empty cache can predate a completed clear. Sample the persisted epoch
     // before waiting for a load, the key or a lock, then check it under the store lock.
-    const [base] = await Promise.all([
-      this.record.kind === 'present' ? this.record : this.readRecordCounters(),
+    const [clearEpoch] = await Promise.all([
+      this.record.kind === 'present' ? this.record.clearEpoch : this.getPersistedClearEpoch(),
       this.waitToLoad()
     ]);
+    const baseEpoch = epochBeforeUnlock === undefined ? clearEpoch : Math.min(epochBeforeUnlock, clearEpoch);
     const assertCurrentSave = () => {
       this.assertCurrentGeneration(generation, 'before the save');
       this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
@@ -1182,7 +1192,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     const stageChanges = () => {
       // Coalescing saves must never advance the epoch of an older pending change.
-      this.pendingClearEpoch = this.pendingChanges.size ? Math.min(this.pendingClearEpoch, base.clearEpoch) : base.clearEpoch;
+      this.pendingClearEpoch = this.pendingChanges.size ? Math.min(this.pendingClearEpoch, baseEpoch) : baseEpoch;
       names.forEach((name, idx) => {
         this.pendingChanges.set(name, change(idx));
         this.failedEntries.delete(name);

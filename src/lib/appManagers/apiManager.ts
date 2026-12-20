@@ -461,7 +461,7 @@ export class ApiManager extends ApiManagerMethods {
 
     void AccountController.update(this.getAccountNumber(), {
       dcId: this.baseDcId as TrueDcId
-    }).catch(noop);
+    }).catch((error) => this.log.error('failed to persist base dc', error));
   }
 
   public async logOut(migrateAccountTo?: ActiveAccountNumber) {
@@ -1077,9 +1077,10 @@ export class ApiManager extends ApiManagerMethods {
 
         if(error.code === 401 && this.baseDcId === dcId) {
           if(error.type !== 'SESSION_PASSWORD_NEEDED') {
-            void AccountController.update(this.getAccountNumber(), {
+            const accountNumber = this.getAccountNumber();
+            void AccountController.update(accountNumber, {
               dcId: undefined
-            }).catch(noop);
+            }).catch((storageError) => this.log.error('failed to clear base dc', accountNumber, dcId, storageError));
           }
           throw error;
         } else if(error.code === 401 && this.baseDcId && dcId !== this.baseDcId) {

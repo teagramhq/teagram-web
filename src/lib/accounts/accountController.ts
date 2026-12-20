@@ -1,5 +1,6 @@
 import {MOUNT_CLASS_TO} from '@config/debug';
 import App from '@config/app';
+import {logger} from '@lib/logger';
 import sessionStorage from '@lib/sessionStorage';
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
@@ -8,6 +9,8 @@ import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import randomize from '@helpers/array/randomize';
 import {getServerStoragePrefix} from '@config/serverContext';
+
+const log = logger('AccountController');
 
 export class AccountController extends StaticUtilityClass {
   private static accountWriteQueues = new Map<string, Promise<void>>();
@@ -126,7 +129,7 @@ export class AccountController extends StaticUtilityClass {
 
     void this.getTotalAccounts()
     .then((number_of_accounts) => sessionStorage.set({number_of_accounts}))
-    .catch(() => {});
+    .catch((error) => log.error('failed to refresh number_of_accounts', error));
 
     return updatedData;
   }

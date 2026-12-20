@@ -11,7 +11,6 @@ const mocks = vi.hoisted(() => ({
   encryptedClear: vi.fn(async() => {}),
   cacheDeleteAll: vi.fn(async() => {}),
   closeDatabases: vi.fn(),
-  isUsingPasscode: vi.fn(async() => false),
   saveEncryptionKey: vi.fn(async() => {})
 }));
 
@@ -30,13 +29,13 @@ vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({cle
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
 vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
 vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
   ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
   isPasscodeStorageEnabledPersisted: async() => false
 }));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import sessionStorage from '@lib/sessionStorage';
 import {createGuestAccountLifecycle, type GuestAccountLifecycleDependencies} from '@lib/guestAccountLifecycle';
 import {clearInvalidatedGuestAccount} from '@lib/guestAccountLocalCleanup';
@@ -92,7 +91,7 @@ beforeEach(async() => {
   localStorage.clear();
   vi.clearAllMocks();
   mocks.getTotalAccounts.mockResolvedValue(1);
-  mocks.isUsingPasscode.mockResolvedValue(false);
+  DeferredIsUsingPasscode.resolveDeferred(false);
   await sessionStorage.delete('guestCredentials');
   await sessionStorage.delete('account1');
 });
