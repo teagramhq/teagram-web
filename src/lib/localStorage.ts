@@ -456,7 +456,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     if(!this.encryptableKeys.has(key)) return this.localStorageProxy<void>('delete', key);
     return this.withCurrentPasscodeMode(
       (enabled) => enabled ?
-        this.encryptedStorageProxy('delete', key) : this.localStorageProxy<void>('delete', key),
+        this.encryptedStorageProxy('delete', key, true) : this.localStorageProxy<void>('delete', key),
       migrationLockHeld
     );
   }

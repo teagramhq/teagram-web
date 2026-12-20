@@ -305,6 +305,7 @@ export default class AppStorage<
       const keys = Array.from(set.values()) as string[];
       set.clear();
 
+      let encryptedDelete = false;
       try {
         /* if(db === DATABASE_SESSION && !('localStorage' in self)) { // * support legacy Webogram's localStorage
           self.postMessage({
@@ -316,12 +317,15 @@ export default class AppStorage<
           } as LocalStorageProxyDeleteTask);
         } */
 
-        await this.withStorageWrite(async(selection) => {
-          await selection.storage.delete(keys);
+        await this.withStorageWrite(async(selection, migrationLockHeld) => {
+          if(selection.kind === 'encrypted') {
+            encryptedDelete = true;
+            await selection.storage.delete(keys, migrationLockHeld);
+          } else await selection.storage.delete(keys);
         });
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || this.usingEncryptedStorage ||
+        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || encryptedDelete || this.usingEncryptedStorage ||
           e instanceof AppStorageMigrationError) {
           deferred.reject(e);
         }

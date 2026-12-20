@@ -1178,6 +1178,28 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.saveCalls).toBe(0);
   });
 
+  test('losing the key before the first write releases the migration lock without waiting for unlock', async() => {
+    const tab = await openTab(KEY_OLD);
+    tab.saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+    const saving = tab.save('account1', {dc2_server_salt: 'stale'});
+    await vi.waitFor(() => expect(tab.pendingSaves).toHaveLength(1));
+
+    tab.keyStore.resetDeferred();
+    const migrated = vi.fn();
+    const migration = navigator.locks.request('passcode-storage-migration', migrated);
+    const outcomes = Promise.allSettled([saving, tab.flush()]);
+    try {
+      await vi.waitFor(() => expect(migrated).toHaveBeenCalled());
+    } finally {
+      tab.keyStore.save(KEY_OLD);
+    }
+
+    await migration;
+    expect(await outcomes).toMatchObject([{status: 'rejected'}, {status: 'rejected'}]);
+    await tab.flush();
+    expect(shared.idb.has('data')).toBe(false);
+  });
+
   test('a remote clear rejects saves waiting on the throttle before accepting a new save', async() => {
     const clearingTab = await openTab(KEY_OLD);
     const tab = await openTab(KEY_OLD);

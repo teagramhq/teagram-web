@@ -5,6 +5,8 @@ import {getCommonDatabaseState} from '@config/databases/state';
 import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {toggleEncryptedStorage} from '@lib/passcode/storageMigration';
+import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import LocalStorageController from '@lib/localStorage';
 import AppStorage, {AppStorageMigrationError} from '@lib/storage';
@@ -1143,7 +1145,36 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
 });
 
-test('passcode removal finishes while an AppStorage save waits to recover from a remote clear', async() => {
+test.each(['save', 'delete'])('passcode removal while an empty AppStorage %s waits for its key prevents the first ciphertext write', async(operation) => {
+  const db = makeDatabase();
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await storage.getStrict('pending');
+  const otherTab = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  const removal = otherTab.getStorageMigrationContext();
+  const otherLayer = new (EncryptedStorageLayer as any)(db, 'webapp__encrypted');
+  removal.getEncryptedStorage = async() => otherLayer;
+
+  let releaseKey!: (key: CryptoKey) => void;
+  const keyGate = new Promise<CryptoKey>((resolve) => releaseKey = resolve);
+  const getKey = vi.spyOn(EncryptionKeyStore, 'get').mockReturnValueOnce(keyGate);
+  const saving = operation === 'save' ? storage.set({pending: 'stale'}) : storage.delete('pending');
+  try {
+    await vi.waitFor(() => expect(getKey).toHaveBeenCalled());
+    await withPasscodeStorageMigrationLock(async() => {
+      await toggleEncryptedStorage(removal, false);
+      await setPersistedPasscodeMode(false);
+    });
+  } finally {
+    releaseKey(KEY);
+  }
+
+  await expect(saving).rejects.toThrow(/cleared|passcode/i);
+  await storage.flush();
+  await expect(new IDBStorage(db, 'webapp__encrypted').get('data')).resolves.toBeUndefined();
+  await expect(new IDBStorage(db, 'webapp').get('pending')).resolves.toBeUndefined();
+});
+
+test.each(['save', 'delete'])('passcode removal finishes while an AppStorage %s waits to recover from a remote clear', async(operation) => {
   const db = makeDatabase();
   const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
   await storage.getStrict('pending');
@@ -1154,7 +1185,7 @@ test('passcode removal finishes while an AppStorage save waits to recover from a
   let saving!: Promise<void>;
   await navigator.locks.request(migrationLock, async() => {
     const requests = vi.spyOn(navigator.locks, 'request');
-    saving = storage.set({pending: 'stale'});
+    saving = operation === 'save' ? storage.set({pending: 'stale'}) : storage.delete('pending');
     await vi.waitFor(() => expect(requests).toHaveBeenCalledWith(migrationLock, expect.any(Function)));
 
     await AppStorage.toggleEncryptedForAll(false, true);

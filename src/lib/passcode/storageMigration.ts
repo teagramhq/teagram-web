@@ -169,7 +169,7 @@ export async function toggleEncryptedStorage(storage: StorageMigrationContext, s
             });
 
             if(copiedNames.length) {
-              await encryptedStorage.save(copiedNames, copiedValues);
+              await encryptedStorage.save(copiedNames, copiedValues, true);
               copiedNames.forEach((key: string, valueIndex: number) => {
                 const value = copiedValues[valueIndex];
                 copiedEncryptedEntries.push({name: key, value: JSON.stringify(value)});

@@ -597,8 +597,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.assertCurrentGeneration(generation, 'before the write');
 
     const startTime = performance.now();
-    const activeKey = await EncryptionKeyStore.get();
+    // A first write already waited for the key before taking the migration lock.
+    // If the tab locked again during the throttle, release the lock without waiting for unlock.
+    const firstWrite = hadFreshWrites && this.record.kind !== 'present';
+    const activeKey = firstWrite ? EncryptionKeyStore.getUndeferred() : await EncryptionKeyStore.get();
     this.assertCurrentGeneration(generation, 'before the write');
+    if(firstWrite && !activeKey) {
+      this.pendingChanges.clear();
+      throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}`);
+    }
     let failedBase: StoredData | null = null;
     let failedBaseKnown = false;
     let failedBaseRevision = this.record.kind === 'unseen' ? undefined : this.record.revision;
@@ -1149,6 +1156,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * Resolves once the write that persists this save has finished, and rejects when that write fails
    */
   public async save(entryName: string | string[], value: any | any[], migrationLockHeld = false): Promise<void> {
+    const values = toArray(value);
+    return this.queueChanges(toArray(entryName), (idx) => ({present: true, value: values[idx]}), migrationLockHeld);
+  }
+
+  public async delete(entryName: string | string[], migrationLockHeld = false): Promise<void> {
+    return this.queueChanges(toArray(entryName), () => ({present: false}), migrationLockHeld);
+  }
+
+  private async queueChanges(names: string[], change: (index: number) => PendingChange, migrationLockHeld: boolean) {
     const generation = this.loadGeneration;
     let remoteClearGeneration = this.remoteClearGeneration;
     const assertCurrentSave = () => {
@@ -1158,19 +1174,30 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.waitToLoad();
     assertCurrentSave();
 
-    const names = toArray(entryName);
-    const values = toArray(value);
     const stageChanges = () => {
       names.forEach((name, idx) => {
-        this.pendingChanges.set(name, {present: true, value: values[idx]});
+        this.pendingChanges.set(name, change(idx));
         this.failedEntries.delete(name);
       });
+    };
+    const persist = () => {
+      assertCurrentSave();
+      const persisted = new Promise<void>((resolve, reject) => {
+        this.pendingSaves.push({resolve, reject});
+      });
+      this.saveToIDBThrottled();
+      return persisted;
     };
 
     const needsMigrationLock = await this.queueOperation(async() => {
       assertCurrentSave();
+      if(this.record.kind === 'present') {
+        stageChanges();
+        return false;
+      }
 
-      if(this.record.kind === 'unseen' || this.record.kind === 'empty') {
+      // A clear can supersede an earlier first write still waiting on the throttle.
+      if(this.pendingChanges.size && this.record.kind === 'empty') {
         await this.withStoreLock(async() => {
           assertCurrentSave();
           const snapshot = await this.readRecordSnapshot();
@@ -1179,40 +1206,31 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
             remoteClearGeneration = this.remoteClearGeneration;
           }
         });
-        assertCurrentSave();
       }
-
-      if(this.record.kind === 'cleared') return true;
-      stageChanges();
-      return false;
+      return true;
     });
+    if(!needsMigrationLock) return persist();
 
-    // Passcode removal holds the migration lock while queuing its snapshot. Let that queue drain first.
-    if(needsMigrationLock) {
-      await withPasscodeStorageMigrationLock(async() => {
-        const enabled = await isPasscodeStorageEnabledPersisted();
-        await this.queueOperation(async() => {
-          assertCurrentSave();
-          if(!enabled || !EncryptionKeyStore.getUndeferred()) {
-            throw new Error(
-              `Encrypted store ${this.encryptedStoreName} was cleared by another tab; ` +
-              'reload this tab and unlock before saving'
-            );
-          }
-          if(this.record.kind === 'cleared') {
-            this.record = {kind: 'empty', revision: this.record.revision, clearEpoch: this.record.clearEpoch};
-          }
-          stageChanges();
-        });
-      }, migrationLockHeld);
-    }
-    assertCurrentSave();
-
-    const persisted = new Promise<void>((resolve, reject) => {
-      this.pendingSaves.push({resolve, reject});
-    });
-    this.saveToIDBThrottled();
-    await persisted;
+    // Removal queues a snapshot under the migration lock. Wait for the key outside
+    // both the queue and the lock, then protect the first write through commit.
+    if(!migrationLockHeld) await EncryptionKeyStore.get();
+    return withPasscodeStorageMigrationLock(async() => {
+      const enabled = await isPasscodeStorageEnabledPersisted();
+      await this.queueOperation(async() => {
+        assertCurrentSave();
+        if(!enabled || !EncryptionKeyStore.getUndeferred()) {
+          throw new Error(
+            `Encrypted store ${this.encryptedStoreName} was cleared by another tab; ` +
+            'reload this tab and unlock before saving'
+          );
+        }
+        if(this.record.kind === 'cleared') {
+          this.record = {kind: 'empty', revision: this.record.revision, clearEpoch: this.record.clearEpoch};
+        }
+        stageChanges();
+      });
+      return persist();
+    }, migrationLockHeld);
   }
 
   public async get<T>(entryNames: string[], useCache = true): Promise<T[]> {
@@ -1238,33 +1256,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.ensureLoaded();
 
     return Object.keys(this.getCachedData());
-  }
-
-  public async delete(entryName: string | string[]): Promise<void> {
-    const generation = this.loadGeneration;
-    const remoteClearGeneration = this.remoteClearGeneration;
-    await this.waitToLoad();
-    this.assertCurrentGeneration(generation, 'before the delete');
-    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
-
-    const names = toArray(entryName);
-    await this.queueOperation(async() => {
-      this.assertCurrentGeneration(generation, 'before the delete');
-      this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
-
-      names.forEach(name => {
-        this.pendingChanges.set(name, {present: false});
-        this.failedEntries.delete(name);
-      });
-    });
-    this.assertCurrentGeneration(generation, 'before the delete');
-    this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the delete');
-
-    const persisted = new Promise<void>((resolve, reject) => {
-      this.pendingSaves.push({resolve, reject});
-    });
-    this.saveToIDBThrottled();
-    await persisted;
   }
 
   public async clear(): Promise<void> {
