@@ -110,7 +110,8 @@ export async function switchAccount(
   proxy: AccountSwitchHost,
   accountNumber: ActiveAccountNumber,
   expectedUserId?: number,
-  beforeSwitch?: () => void
+  beforeSwitch?: () => void,
+  verifyKey?: () => Promise<boolean>
 ): Promise<AccountSwitchResult> {
   const accountData = await AccountController.get(accountNumber, true);
   if(expectedUserId && accountData.userId !== expectedUserId) return 'stale';
@@ -122,6 +123,7 @@ export async function switchAccount(
 
   // * Web A can replace a production slot while its worker still holds the previous user's managers and mirrors.
   const workerUserId = await proxy.invoke('getAccountUserId', {accountNumber});
+  if(verifyKey && !await verifyKey()) return 'stale';
   if(!await AccountController.holds(accountNumber, expectedUserId ?? accountData.userId)) {
     if(expectedUserId) return 'stale';
     throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});

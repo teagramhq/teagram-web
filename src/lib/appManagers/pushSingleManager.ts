@@ -12,7 +12,7 @@ import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
 import {MessageKeyUtils} from '@lib/mtproto/messageKeyUtils';
 import {TLDeserialization} from '@lib/mtproto/tl_utils';
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
-import {ActiveAccountNumber} from '@lib/accounts/types';
+import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import bytesToBase64 from '@helpers/bytes/bytesToBase64';
 import AccountController from '@lib/accounts/accountController';
 import bytesFromHex from '@helpers/bytes/bytesFromHex';
@@ -64,8 +64,8 @@ export class PushSingleManager {
     return attempt;
   }
 
-  private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean): Promise<PushKey> {
-    const accountData = await AccountController.get(accountNumber);
+  private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean, accountData?: AccountSessionData): Promise<PushKey> {
+    accountData ??= await AccountController.get(accountNumber);
     const key = isUsingPasscode ? bytesFromHex(accountData.push_key) : new Uint8Array();
     const keyHash = key.length ? await CryptoWorker.invokeCrypto('sha1', key) : new Uint8Array(),
       keyId = keyHash.slice(-8);
@@ -79,8 +79,17 @@ export class PushSingleManager {
     return {key, id: keyId, idBase64: keyIdBase64, accountNumber};
   }
 
-  public getKeysIdsWithAccounts(): Promise<PushKeyId[]> {
-    return this.getKeys().then((keys) => keys.map(({idBase64, accountNumber}) => [idBase64, accountNumber] as PushKeyId));
+  public async getKeysIdsWithAccounts(freshFor?: ActiveAccountNumber): Promise<PushKeyId[]> {
+    // Registration keys may outlive a slot change in another tab. Clicks need the current owner.
+    if(freshFor) {
+      if(!await DeferredIsUsingPasscode.isUsingPasscode()) return [];
+      const account = await AccountController.get(freshFor, true);
+      if(!account.push_key || !AccountController.isSignedIn(account)) return [];
+      const key = await this.getKeyForAccountNumber(freshFor, true, account);
+      return [[key.idBase64, freshFor]];
+    }
+
+    return (await this.getKeys()).map(({idBase64, accountNumber}) => [idBase64, accountNumber]);
   }
 
   public registerAgain() {

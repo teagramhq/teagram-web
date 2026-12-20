@@ -1549,11 +1549,16 @@ class ApiManagerProxy extends MTProtoMessagePort {
   /**
    * Moves this tab's mirrors to another signed-in account: whatever the previous one left is dropped,
    * the worker sends the new one's snapshots, and its state replaces the old one's.
-   * The UI of the previous account must be gone by now.
+   * A notification can defer closing the previous UI until the recipient has been verified.
    */
-  public async switchAccount(accountNumber: ActiveAccountNumber, expectedUserId?: number, beforeSwitch?: () => void) {
-    const {switchAccount} = await import('./apiManagerProxyAccountEvents');
-    return switchAccount(this as unknown as AccountSwitchHost, accountNumber, expectedUserId, beforeSwitch);
+  public async switchAccount(
+    accountNumber: ActiveAccountNumber,
+    expectedUserId?: number,
+    beforeSwitch?: () => void,
+    verifyKey?: () => Promise<boolean>
+  ) {
+    const {switchAccount} = await this.loadAccountTransitionHandlers();
+    return switchAccount(this as unknown as AccountSwitchHost, accountNumber, expectedUserId, beforeSwitch, verifyKey);
   }
 
   public hasTabOpenFor(accountNumber: ActiveAccountNumber) {

@@ -164,7 +164,7 @@ function handleDecryptedPushClick(
 }
 
 async function ownsNotificationKey({keyIdBase64, accountNumber = getCurrentAccount()}: PushNotificationObject) {
-  const keys = await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts();
+  const keys = await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts(accountNumber);
   return keys.find(([keyId]) => keyId === keyIdBase64)?.[1] === accountNumber;
 }
 
@@ -206,10 +206,12 @@ export async function openNativeNotification(data: PushNotificationObject, open:
   hotReloadGuard.closeAddAccount?.();
   // Let the failed switch settle before asking again, so a retry never joins its own promise.
   const switchToRecipient = async(): Promise<boolean> => {
-    if(!data.user_id && !await ownsNotificationKey(data)) return false;
+    const verifyKey = data.user_id ? undefined : () => ownsNotificationKey(data);
+    if(verifyKey && !await verifyKey()) return false;
     let retry: (resume: () => Promise<boolean>) => Promise<boolean>;
     const switched = await hotReloadGuard.switchAccount(accountNumber, {
       expectedUserId: data.user_id,
+      verifyKey,
       deferRetryPopup: (show) => { retry = show; }
     });
     return switched || (retry ? retry(switchToRecipient) : false);
