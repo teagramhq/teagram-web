@@ -9,13 +9,12 @@ describe('first inbound private messages', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990100, dcId: 2, authKeys: {}},
+      localDialogs: true,
       testDc: true
     });
   }, 60_000);
 
-  afterAll(() => {
-    client?.dispose();
-  });
+  afterAll(() => client?.disposeAndWaitForStorage());
 
   afterEach(() => {
     vi.restoreAllMocks();
