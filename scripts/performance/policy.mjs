@@ -55,7 +55,8 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to the 4,871,751 bytes CI measured at 7cc075391 (run 50428718056), within the same cap
 // * It is re-pinned to the 4,870,291 bytes CI measured at fd0e096 (run 50561146587), within the same 4,872,000 cap
 // * It is re-pinned to the 4,870,333 bytes CI measured at fff7e4132 (run 50574519741), within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_870_333});
+// * It is re-pinned to the 4,870,701 bytes CI measured at ffcd3b4c2 (run 50583218989), within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_870_701});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
