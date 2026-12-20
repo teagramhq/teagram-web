@@ -192,7 +192,11 @@ function makeSetPeerHarness(pendingHistory: Promise<void>, finishPeerChangePromi
     managers: {
       appPeersManager: {isAnyGroup},
       apiFileManager: {setQueueId: vi.fn()},
-      appMessagesManager: {getReadMaxIdIfUnread: vi.fn(async() => 0), getInboxReadMaxId: vi.fn(async() => 0)},
+      appMessagesManager: {
+        getReadMaxIdIfUnread: vi.fn(async() => 0),
+        getInboxReadMaxId: vi.fn(async() => 0),
+        getEphemeralHistory: vi.fn(async() => [])
+      },
       appProfileManager: {getPeerSettings: vi.fn(() => new Promise<never>(() => undefined))},
       acknowledged: {appProfileManager: {getPeerSettings: vi.fn(async() => ({cached: false, result: Promise.resolve(undefined)}))}}
     },
@@ -249,7 +253,10 @@ function makeMountableSetPeerHarness(pendingHistory: Promise<void> = Promise.res
   harness.loadEphemeralHistory = vi.fn();
   harness.setFetchReactionsInterval = vi.fn(async() => undefined);
   harness.setFetchHistoryInterval = vi.fn(async() => undefined);
-  harness.managers.appMessagesManager = {getDialogOnly: vi.fn(async() => undefined)};
+  harness.managers.appMessagesManager = {
+    getDialogOnly: vi.fn(async() => undefined),
+    getEphemeralHistory: vi.fn(async() => [])
+  };
 
   return {...setup, events};
 }
@@ -364,6 +371,27 @@ test('reuses new-peer metadata and skips bot startup lookups for regular peers',
   expect(isStartButtonNeeded).not.toHaveBeenCalled();
   expect(isAnyGroup).not.toHaveBeenCalled();
   expect(harness.passEntities).toEqual({messageEntityBotCommand: true});
+});
+
+test('prefetches read cursor and ephemeral history before the opening chat renders bubbles', async() => {
+  const openingPeerId = (peerId as ChatId).toPeerId(true);
+  const pendingHistory = new Promise<void>(() => {});
+  const {harness} = makeSetPeerHarness(pendingHistory);
+  const readCursorPromise = new Promise<number>(() => {});
+  const ephemeralHistoryPromise = Promise.resolve([]);
+  const getInboxReadMaxId = vi.fn(() => readCursorPromise);
+  const getEphemeralHistory = vi.fn(() => ephemeralHistoryPromise);
+  harness.chat.type = ChatType.Chat;
+  harness.chat.peerId = openingPeerId;
+  harness.managers.appMessagesManager.getInboxReadMaxId = getInboxReadMaxId;
+  harness.managers.appMessagesManager.getEphemeralHistory = getEphemeralHistory;
+
+  await harness.setPeer({peerId: openingPeerId, samePeer: false, sameSearch: false});
+
+  expect(getInboxReadMaxId).toHaveBeenCalledWith(openingPeerId, undefined);
+  expect(harness.openingReadMaxId.promise).toBe(readCursorPromise);
+  expect(getEphemeralHistory).toHaveBeenCalledWith({peerId: openingPeerId, threadId: undefined});
+  expect(harness.openingEphemeralHistory.promise).toBe(ephemeralHistoryPromise);
 });
 
 test('dismisses the loading indicator only after current chat messages are mounted', () => {
@@ -727,7 +755,10 @@ test('starts unread and dialog lookups alongside peer metadata setup', async() =
   const getDialogOrTopic = vi.fn(async() => ({unread_count: 0}));
   chat.getDialogOrTopic = getDialogOrTopic;
   chat.getMessage = vi.fn(() => ({}));
-  harness.managers.appMessagesManager = {getReadMaxIdIfUnread};
+  harness.managers.appMessagesManager = {
+    getReadMaxIdIfUnread,
+    getEphemeralHistory: vi.fn(async() => [])
+  };
 
   const setPeer = harness.setPeer({peerId, samePeer: false, sameSearch: false});
   await new Promise((resolve) => setTimeout(resolve, 0));

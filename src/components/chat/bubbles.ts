@@ -6881,6 +6881,13 @@ export default class ChatBubbles {
       chatInner.classList.add('bubbles-inner');
     }
 
+    if(!samePeer && !savedPosition?.mids && isGoingToBottomEnd &&
+      (chatType === ChatType.Chat || chatType === ChatType.Discussion)) {
+      // * it only reads the worker's cache: asked for along with the history, not in the middle of rendering its first
+      // * screen. Merging it and the loaded flag stay with performHistoryResult, so they still make the first frame
+      this.openingEphemeralHistory = this.requestEphemeralHistory();
+    }
+
     let haveToScrollToBubble: boolean;
     let scrollFromDown: boolean;
     let scrollFromUp: boolean;
@@ -6895,6 +6902,12 @@ export default class ChatBubbles {
     let historyRenderError: unknown;
     let historyRenderPromise: Promise<unknown>;
     let historyRequestFailed = false;
+    let openingReadMaxId: ChatBubbles['openingReadMaxId'];
+    const dropOpeningReadMaxId = () => {
+      if(this.openingReadMaxId === openingReadMaxId) {
+        this.openingReadMaxId = undefined;
+      }
+    };
     try {
       this.lazyLoadQueue.lock();
       const canScroll = samePeer && sameSearch;
@@ -7004,6 +7017,12 @@ export default class ChatBubbles {
         }
       }
 
+      if(peerId.isAnyChat()) {
+        const promise = this.managers.appMessagesManager.getInboxReadMaxId(peerId, this.chat.threadId);
+        promise.catch(noop);
+        this.openingReadMaxId = openingReadMaxId = {key: getReadMaxIdKey(peerId, this.chat.threadId), promise};
+      }
+
       const finishPeerChangeOptions: Parameters<Chat['finishPeerChange']>[0] = {
         peerId,
         isTarget,
@@ -7098,6 +7117,7 @@ export default class ChatBubbles {
         throw error;
       });
     } catch(error) {
+      dropOpeningReadMaxId();
       const isCurrent = middleware();
       if(error !== PEER_CHANGED_ERROR) {
         if(isCurrent) {
@@ -7182,6 +7202,7 @@ export default class ChatBubbles {
     const peerReadyPromise = Promise.all([historyRenderPromise, peerUiReadyPromise]);
 
     const setPeerPromise = peerReadyPromise.then(async() => {
+      dropOpeningReadMaxId();
       log.warn('promise fulfilled');
 
       const mountedByLastMsgId = haveToScrollToBubble ? await m(lastMsgFullMid !== EMPTY_FULL_MID ? this.getMountedBubble(lastMsgFullMid) : {bubble: this.getLastBubble()}) : undefined;
@@ -7370,6 +7391,7 @@ export default class ChatBubbles {
 
       // this.chatInner.classList.remove('disable-hover', 'is-scrolling'); // warning, performance!
     }).catch((err: unknown) => {
+      dropOpeningReadMaxId();
       const isCurrent = middleware();
       if(err !== PEER_CHANGED_ERROR) {
         if(isCurrent) {
