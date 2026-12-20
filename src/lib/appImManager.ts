@@ -1732,10 +1732,9 @@ export class AppImManager extends EventListenerBase<{
     });
   }
 
-  // * opens the peer's full story ring positioned at the first unread story
-  // * (like tapping their avatar), matching how Android opens a story notification
+  // * the notification handler needs the result of this attempt to decide whether to retry
   public openStoriesForPeer(peerId: PeerId, storyId?: number, shouldOpen?: () => boolean | Promise<boolean>) {
-    return createStoriesViewerWithPeer({peerId, id: storyId, shouldOpen});
+    return createStoriesViewerWithPeer({peerId, id: storyId, shouldOpen}, 'notification');
   }
 
   public getStackFromElement(element: HTMLElement): ChatSetPeerOptions['stack'] {
@@ -2131,7 +2130,7 @@ export class AppImManager extends EventListenerBase<{
             const peerId = postId ? p.toPeerId(true) : p.toPeerId();
             if(params.story !== undefined) { // open the peer's stories (e.g. from a cross-account story notification)
               // * story_id opens that exact story instead of the peer's whole ring
-              this.openStoriesForPeer(peerId, params.story_id !== undefined ? +params.story_id : undefined);
+              void createStoriesViewerWithPeer({peerId, id: params.story_id !== undefined ? +params.story_id : undefined});
               break;
             }
 

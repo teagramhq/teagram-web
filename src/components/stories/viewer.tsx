@@ -44,6 +44,7 @@ import ButtonMenuToggle from '@components/buttonMenuToggle';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {openPeerStories} from '@components/stories/openPeerStories';
+import openWithRetry from '@components/openWithRetry';
 import {hideToast, toastNew} from '@components/toast';
 import debounce from '@helpers/schedulers/debounce';
 import appDownloadManager from '@lib/appDownloadManager';
@@ -97,7 +98,7 @@ import {IconTsx} from '@components/iconTsx';
 import {Transition} from 'solid-transition-group';
 import {TransitionGroup} from '@helpers/solid/transitionGroup';
 import openStoriesSearch, {openStoriesSearchByHashtag} from '@components/stories/openStoriesSearch';
-import {getAccountSession} from '@lib/accounts/getCurrentAccount';
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import createMiddleware from '@helpers/solid/createMiddleware';
 import showTooltip from '@components/tooltip';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
@@ -4634,10 +4635,15 @@ export const createStoriesViewerWithStory = (
   });
 };
 
-export const createStoriesViewerWithPeer = (props: Parameters<typeof openPeerStories>[0]) =>
-  openPeerStories(props, bindManagersToSession(rootScope.managers).appStoriesManager, {
+export const createStoriesViewerWithPeer = (props: Parameters<typeof openPeerStories>[0], source?: 'notification') => {
+  const session = getAccountSession();
+  const {appStoriesManager} = bindManagersToSession(rootScope.managers);
+  const open = () => openPeerStories(props, appStoriesManager, {
     createStoriesViewer, createStoriesViewerWithStory, toastNew
   });
+  // Notification delivery owns retries and revalidates the recipient on each attempt.
+  return source === 'notification' ? open() : openWithRetry(open, console.error, () => !isSessionLeaving(session));
+};
 
 // export const openStories = (target?: Parameters<typeof StoriesViewer>[0]['target'], onExit?: () => void) => {
 //   const dispose = render(

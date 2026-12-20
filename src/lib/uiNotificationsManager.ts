@@ -39,6 +39,7 @@ import {unwrap} from 'solid-js/store';
 import AudioAssetPlayer from '@helpers/audioAssetPlayer';
 import {createEffect, createRoot, on} from 'solid-js';
 import appNavigationController from '@components/appNavigationController';
+import openWithRetry from '@components/openWithRetry';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 type MyNotification = Notification & {
@@ -973,27 +974,17 @@ export class UiNotificationsManager {
       ++this.pendingClicks;
       try {
         appNavigationController.focus();
-        while(true) {
-          try {
-            const {openNativeNotification} = await loadNotificationClicks();
-            if(!await openNativeNotification(pushData, data.onclick)) return;
-            break;
-          } catch(error) {
-            this.log.error('notification click failed', error);
-            await hotReloadGuard.confirmationPopup({
-              titleLangKey: 'Error.AnError',
-              button: {langKey: 'MultiAccount.TryAgain'},
-              cancelButton: {langKey: 'Cancel'},
-              rejectWithReason: true
-            });
-          }
-        }
+        const opened = await openWithRetry(async() => {
+          const {openNativeNotification} = await loadNotificationClicks();
+          return openNativeNotification(pushData, data.onclick);
+        }, (error) => this.log.error('notification click failed', error));
+        if(!opened) return;
 
         delete this.notificationsShown[key];
         this.closeNotification(notification);
         this.clear(pushData.accountNumber);
       } catch(error) {
-        if(error !== 'canceled' && error !== 'closed') this.log.error('notification click failed', error);
+        this.log.error('notification click failed', error);
       } finally {
         opening = false;
         --this.pendingClicks;
