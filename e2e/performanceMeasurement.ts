@@ -1,4 +1,29 @@
-import type {Locator, Page} from '@playwright/test';
+import {expect, type Locator, type Page} from '@playwright/test';
+
+export async function captureFixtureStorage(page: Page, peerId: number) {
+  // The first visible row can precede both batched writes. A restored dialog
+  // needs its preview to sort correctly and its user to resolve the peer.
+  await expect.poll(() => page.evaluate(async(peerId) => {
+    const name = (await indexedDB.databases()).find(({name}) => name?.endsWith('-account-1'))?.name;
+    if(!name) return false;
+    return new Promise<boolean>((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const transaction = db.transaction(['dialogs', 'users']);
+        const dialog = transaction.objectStore('dialogs').get(String(peerId));
+        const user = transaction.objectStore('users').get(String(peerId));
+        transaction.oncomplete = () => resolve(
+          dialog.result?.peerId === peerId && !!dialog.result.topMessage && user.result?.id === peerId
+        );
+        transaction.onabort = () => reject(transaction.error);
+        db.close();
+      };
+    });
+  }, peerId), {message: `Waiting for fixture dialog and user ${peerId} in IndexedDB`, timeout: 60_000}).toBe(true);
+  return page.context().storageState({indexedDB: true});
+}
 
 export async function finishIncompleteScroll(message: string, required: boolean, stopTrace?: () => Promise<unknown>) {
   if(stopTrace) {

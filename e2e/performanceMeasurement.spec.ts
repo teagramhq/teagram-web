@@ -1,5 +1,5 @@
 import {expect, test} from '@playwright/test';
-import {beginMeasurement, finishIncompleteScroll, getContactsFailureDetails, getContactsRpcFailureDetails, observeFirstVisibleChatList, startMeasurementAtClick, waitForFirstVisibleBubble, waitForFirstVisibleChatList, waitForDialogHistoryPrefetches, waitForPartnerDialogHistoryPrefetch, withLockedDialogHistoryPrefetch} from './performanceMeasurement';
+import {beginMeasurement, captureFixtureStorage, finishIncompleteScroll, getContactsFailureDetails, getContactsRpcFailureDetails, observeFirstVisibleChatList, startMeasurementAtClick, waitForFirstVisibleBubble, waitForFirstVisibleChatList, waitForDialogHistoryPrefetches, waitForPartnerDialogHistoryPrefetch, withLockedDialogHistoryPrefetch} from './performanceMeasurement';
 import {createServer, type ServerResponse} from 'node:http';
 import * as bundleMeasurement from './performanceBundleBytes';
 import {LOTTIE_FRAME_BG_CSS, waitForFirstStickerFrame, waitUntilOnScreen} from './lottieFrameMeasurement';
@@ -195,6 +195,52 @@ test('waits for a fixture row that appears after dialog reconciliation', async({
   });
   await waiting;
   expect(resolved).toBe(true);
+});
+
+test('captures a restorable fixture after the dialog and its user commit separately', async({page, browser}) => {
+  const origin = 'https://fixture.test';
+  await page.route(origin + '/', (route) => route.fulfill({contentType: 'text/html', body: '<div>Other chat</div>'}));
+  await page.goto(origin);
+  await page.evaluate(async() => {
+    const request = indexedDB.open('tweb-account-1', 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore('dialogs').put({peerId: 7}, '7');
+      request.result.createObjectStore('users').put({id: 7}, '7');
+    };
+    await new Promise<void>((resolve) => { request.onsuccess = () => resolve(); });
+    (window as any).db = request.result;
+  });
+
+  let captured = false;
+  const snapshot = captureFixtureStorage(page, 42).then((state) => { captured = true; return state; });
+  await page.waitForTimeout(100);
+  expect(captured).toBe(false);
+  await page.evaluate(() => {
+    (window as any).db.transaction('dialogs', 'readwrite').objectStore('dialogs').put({peerId: 42, topMessage: {id: 9}}, '42');
+  });
+  await page.waitForTimeout(100);
+  expect(captured).toBe(false);
+  await page.evaluate(() => {
+    (window as any).db.transaction('users', 'readwrite').objectStore('users').put({id: 42}, '42');
+  });
+
+  const restored = await browser.newContext({storageState: await snapshot});
+  try {
+    const tab = await restored.newPage();
+    await tab.route(origin + '/', (route) => route.fulfill({body: 'Restored'}));
+    await tab.goto(origin);
+    expect(await tab.evaluate(async() => {
+      const request = indexedDB.open('tweb-account-1');
+      await new Promise<void>((resolve) => { request.onsuccess = () => resolve(); });
+      const transaction = request.result.transaction(['dialogs', 'users']);
+      const dialog = transaction.objectStore('dialogs').get('42');
+      const user = transaction.objectStore('users').get('42');
+      await new Promise<void>((resolve) => { transaction.oncomplete = () => resolve(); });
+      return [dialog.result?.peerId, user.result?.id];
+    })).toEqual([42, 42]);
+  } finally {
+    await restored.close();
+  }
 });
 
 test('loads a missing cold fixture dialog for a non-contact before pausing its preview', async({page}) => {

@@ -481,7 +481,7 @@ test('sticker timing gates against the PR base and keeps the pre-178 client repo
 });
 
 test('the pre-178 sticker comparison signs in on its own origin instead of reusing the base browser storage', () => {
-  assert.match(performanceScale, /firstStickerPinnedRun = await prepareVariant\(browser, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
+  assert.match(performanceScale, /firstStickerPinnedRun = await prepareVariant\(browser, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!, fixtures\['1x'\]!\.partner\)/);
   assert.doesNotMatch(performanceScale, /withOrigin\(preparedVariants\['1x'\]\.base!, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
 });
 
@@ -1004,7 +1004,7 @@ test('performance builds prepare browser state independently for each variant', 
   const variantSetup = beforeAll?.match(/for\(const \[variant, origin\] of variants\) \{([\s\S]*?)\n    \}/)?.[1];
 
   assert.ok(beforeAll && variantSetup, 'each performance variant must be prepared in the setup loop');
-  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin\)/);
+  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin, fixture!\.partner\)/);
   assert.doesNotMatch(beforeAll, /const signedIn = await prepareVariant\(browser, 'head'/);
 });
 

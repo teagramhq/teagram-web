@@ -491,97 +491,28 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return true;
   }
 
-  public async encryptEncryptable(migrationLockHeld = false): Promise<void> {
-    if(this.warnAboutEncrypting('encryptEncryptable')) return;
-    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.encryptEncryptable(true));
+  public encryptEncryptable(migrationLockHeld = false) {
+    return this.migrateLocalStorage('encrypt', migrationLockHeld);
+  }
+
+  public decryptEncryptable(migrationLockHeld = false) {
+    return this.migrateLocalStorage('decrypt', migrationLockHeld);
+  }
+
+  private async migrateLocalStorage(direction: 'encrypt' | 'decrypt', migrationLockHeld: boolean): Promise<void> {
+    if(this.warnAboutEncrypting(direction + 'Encryptable')) return;
+    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.migrateLocalStorage(direction, true));
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
-      const encryptableKeys = Array.from(this.encryptableKeys.values());
-      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('getStrict', key)));
-
-      const filteredEntries = encryptableKeys
-      /*                    */.map((key, idx) => [key, values[idx]] as const)
-      /*                    */.filter((entry) => entry[1]);
-
-      const data = Object.fromEntries(filteredEntries);
-
-      this.encryptedStorage = await this.getEncryptedStorage();
-      let mergeReceipt: Awaited<ReturnType<typeof this.encryptedStorage.mergeDecrypted>> | undefined;
-      const removedKeys = new Set<keyof Storage>();
-
-      try {
-        mergeReceipt = await this.encryptedStorage.mergeDecrypted(data);
-
-        // Let window clients have the values in cache while we delete them, they might not have the values yet tho
-        for(const [key, value] of filteredEntries) {
-          await this.localStorageProxy('set', {[key]: value}, /* onlyLocal = */true);
-        }
-
-        const staleKeys: string[] = [];
-        const changedKeys: string[] = [];
-        for(const [key, value] of filteredEntries) {
-          const result = await this.localStorageProxy<'deleted' | 'missing' | 'changed'>('deleteIfValueMatches', key, value);
-          if(result === 'deleted') {
-            removedKeys.add(key as keyof Storage);
-          } else {
-            staleKeys.push(key as string);
-            if(result === 'changed') changedKeys.push(key as string);
-          }
-        }
-
-        if(staleKeys.length) await this.encryptedStorage.removeMergedEntriesMissingFromPlain(mergeReceipt, staleKeys);
-        if(changedKeys.length) {
-          throw new Error(`Local storage keys changed during encryption migration: ${changedKeys.join(', ')}`);
-        }
-
-        const remainingValues = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('getStrict', key)));
-        const remainingKeys = encryptableKeys.filter((_, index) => remainingValues[index] !== undefined);
-        if(remainingKeys.length) {
-          throw new Error(`Local storage keys remain in plaintext after encryption migration: ${remainingKeys.join(', ')}`);
-        }
-      } catch(error) {
-        const rollbackErrors: unknown[] = [];
-        const failedRestoreNames = new Set<string>();
-
-        for(let i = 0; i < encryptableKeys.length; ++i) {
-          const key = encryptableKeys[i];
-          if(!removedKeys.has(key)) continue;
-
-          try {
-            const restored = await this.localStorageProxy<boolean>(
-              'restoreIfValueMatches',
-              key,
-              {present: false, value: undefined},
-              {present: true, value: values[i]}
-            );
-            if(!restored) {
-              // Roll back our copied snapshot so a later retry can migrate the newer plaintext value.
-              this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during migration rollback`);
-            }
-          } catch(rollbackError) {
-            failedRestoreNames.add(key as string);
-            rollbackErrors.push(rollbackError);
-          }
-        }
-
-        if(mergeReceipt) {
-          try {
-            await this.encryptedStorage.rollbackMergeDecrypted(mergeReceipt, [], failedRestoreNames);
-          } catch(rollbackError) {
-            rollbackErrors.push(rollbackError);
-          }
-        }
-
-        if(rollbackErrors.length) {
-          const rollbackFailure = new Error('Could not roll back local storage encryption');
-          (rollbackFailure as any).cause = error;
-          (rollbackFailure as any).rollbackErrors = rollbackErrors;
-          throw rollbackFailure;
-        }
-
-        throw error;
-      }
+      const {encrypt, decrypt} = await import('@lib/passcode/localStorageMigration');
+      const migrate = direction === 'encrypt' ? encrypt : decrypt;
+      await migrate<Storage>({
+        encryptableKeys: this.encryptableKeys,
+        localStorageProxy: this.localStorageProxy.bind(this),
+        getEncryptedStorage: () => this.getEncryptedStorage(),
+        log: this.log
+      });
     } finally {
       encryptionDeferred.resolve();
       if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;
@@ -605,62 +536,6 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     try {
       const encryptedStorage = await this.getEncryptedStorage();
       await encryptedStorage.reEncrypt(encryptionKey);
-    } finally {
-      encryptionDeferred.resolve();
-      if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;
-    }
-  }
-
-  public async decryptEncryptable(migrationLockHeld = false): Promise<void> {
-    if(this.warnAboutEncrypting('decryptEncryptable')) return;
-    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.decryptEncryptable(true));
-
-    const encryptionDeferred = this.encryptionDeferred = deferredPromise();
-    try {
-      const encryptedStorage = await this.getEncryptedStorage();
-
-      const encryptedSnapshot = await encryptedStorage.readDecryptedSnapshot();
-      const entries = Object.entries(encryptedSnapshot.data);
-      const filteredEntries = entries.filter((entry) => this.encryptableKeys.has(entry[0] as any)); // just in case
-      const keys = filteredEntries.map(([key]) => key as keyof Storage);
-      const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key)));
-      const data = Object.fromEntries(filteredEntries) as Partial<Storage>;
-      const copiedEntries: {key: keyof Storage, value: any, previousValue: any}[] = [];
-
-      try {
-        for(let i = 0; i < keys.length; ++i) {
-          const key = keys[i];
-          const value = data[key];
-          await this.localStorageProxy('set', {[key]: value});
-          copiedEntries.push({key, value, previousValue: previousValues[i]});
-        }
-        await encryptedStorage.clearIfUnchanged(encryptedSnapshot);
-      } catch(error) {
-        const rollbackErrors: unknown[] = [];
-
-        for(const {key, value, previousValue} of copiedEntries) {
-          try {
-            const restored = await this.localStorageProxy<boolean>(
-              'restoreIfValueMatches',
-              key,
-              {present: true, value},
-              {present: previousValue !== undefined, value: previousValue}
-            );
-            if(!restored) this.log.warn(`skipped restoring local storage key ${String(key)} because it changed during rollback`);
-          } catch(rollbackError) {
-            rollbackErrors.push(rollbackError);
-          }
-        }
-
-        if(rollbackErrors.length) {
-          const rollbackFailure = new Error('Could not roll back local storage decryption');
-          (rollbackFailure as any).cause = error;
-          (rollbackFailure as any).rollbackErrors = rollbackErrors;
-          throw rollbackFailure;
-        }
-
-        throw error;
-      }
     } finally {
       encryptionDeferred.resolve();
       if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;

@@ -1,7 +1,23 @@
 // @vitest-environment node
+import {build} from 'esbuild';
 import {STARTUP_CHUNK_GROUPS} from '../../scripts/startupChunkGroups';
 
 const groupFor = (moduleId: string) => STARTUP_CHUNK_GROUPS.find(({test}) => test(moduleId))?.name;
+
+test('session migration and rollback load only when changing passcode mode', async() => {
+  const result = await build({
+    entryPoints: ['src/lib/localStorage.ts'],
+    format: 'esm',
+    bundle: true,
+    external: ['*'],
+    metafile: true,
+    write: false
+  });
+  const imports = result.metafile.inputs['src/lib/localStorage.ts'].imports;
+  expect(imports.filter(({path}) => path.endsWith('/localStorageMigration')).map(({kind}) => kind))
+  .toEqual(['dynamic-import']);
+  expect(result.outputFiles[0].text).not.toContain('rollbackMergeDecrypted');
+});
 
 test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/scss/style.scss')).toBe('style');
