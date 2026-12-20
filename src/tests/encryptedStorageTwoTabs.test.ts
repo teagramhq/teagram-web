@@ -1149,6 +1149,35 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(shared.saveCalls).toBe(0);
   });
 
+  test.each(['local', 'remote'])('a second %s clear invalidates a save waiting for the migration lock', async(origin) => {
+    const tab = await openTab(KEY_OLD);
+    const otherTab = await openTab(KEY_OLD);
+    await otherTab.clear();
+
+    const migrationLock = 'passcode-storage-migration';
+    let saving!: Promise<void>;
+    await navigator.locks.request(migrationLock, async() => {
+      const waiting = new Promise<void>((resolve) => {
+        shared.onLockRequest = (name) => {
+          if(name === migrationLock) resolve();
+        };
+      });
+      saving = tab.save('account1', {dc2_server_salt: 'stale'});
+      await waiting;
+      if(origin === 'local') {
+        await tab.clear();
+      } else {
+        await otherTab.clear();
+        await tab.get(['account1'], false);
+      }
+    });
+
+    await expect(saving).rejects.toThrow(/cleared/);
+    await tab.flush();
+    expect(shared.idb.has('data')).toBe(false);
+    expect(shared.saveCalls).toBe(0);
+  });
+
   test('a remote clear rejects saves waiting on the throttle before accepting a new save', async() => {
     const clearingTab = await openTab(KEY_OLD);
     const tab = await openTab(KEY_OLD);

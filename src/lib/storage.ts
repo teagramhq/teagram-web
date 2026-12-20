@@ -250,6 +250,7 @@ export default class AppStorage<
       keys.forEach((key) => this.keysToRejectOnSaveError.delete(key as keyof Storage));
 
       const values = keys.map((key) => this.cache[key]);
+      let encryptedSave = false;
       try {
         // console.log('setItem: will set', key/* , value */);
         // await this.cacheStorage.delete(key); // * try to prevent memory leak in Chrome leading to 'Unexpected internal error.'
@@ -267,13 +268,16 @@ export default class AppStorage<
         } */
 
         await this.withStorageWrite(async(selection, migrationLockHeld) => {
-          if(selection.kind === 'encrypted') await selection.storage.save(keys, values, migrationLockHeld);
-          else await selection.storage.save(keys, values);
+          if(selection.kind === 'encrypted') {
+            // Passcode removal can switch this store to plaintext before the save rejects.
+            encryptedSave = true;
+            await selection.storage.save(keys, values, migrationLockHeld);
+          } else await selection.storage.save(keys, values);
         });
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        const usingEncryptedStorage = this.usingEncryptedStorage || e instanceof AppStorageMigrationError;
+        const usingEncryptedStorage = encryptedSave || this.usingEncryptedStorage || e instanceof AppStorageMigrationError;
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
           usingEncryptedStorage) {
           const message = usingEncryptedStorage ? 'set error in encrypted storage' : 'set error for sensitive storage values';

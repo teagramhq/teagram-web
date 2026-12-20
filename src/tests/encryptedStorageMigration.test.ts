@@ -1143,6 +1143,29 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
 });
 
+test('passcode removal finishes while an AppStorage save waits to recover from a remote clear', async() => {
+  const db = makeDatabase();
+  const storage = new AppStorage<Record<string, unknown>, any>(db, 'webapp');
+  await storage.getStrict('pending');
+  const otherTab = new (EncryptedStorageLayer as any)(db, 'webapp__encrypted');
+  await otherTab.clear();
+
+  const migrationLock = 'passcode-storage-migration';
+  let saving!: Promise<void>;
+  await navigator.locks.request(migrationLock, async() => {
+    const requests = vi.spyOn(navigator.locks, 'request');
+    saving = storage.set({pending: 'stale'});
+    await vi.waitFor(() => expect(requests).toHaveBeenCalledWith(migrationLock, expect.any(Function)));
+
+    await AppStorage.toggleEncryptedForAll(false, true);
+    await setPersistedPasscodeMode(false);
+  });
+
+  await expect(saving).rejects.toThrow(/cleared/);
+  await expect(new IDBStorage(db, 'webapp__encrypted').get('data')).resolves.toBeUndefined();
+  await expect(new IDBStorage(db, 'webapp').get('pending')).resolves.toBeUndefined();
+});
+
 test('passcode removal preserves ciphertext when the conditional record write fails', async() => {
   const db = makeDatabase();
   const encryptedStorage = EncryptedStorageLayer.getInstance(db, 'webapp__encrypted');
