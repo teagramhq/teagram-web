@@ -520,7 +520,7 @@ test('the account-transition recovery stays within the approved chat-list bundle
 });
 
 test('the chat-list ceiling is pinned to the final measured build', () => {
-  assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, 4_871_820);
+  assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, 4_871_774);
 });
 
 test('chat-list bundle growth beyond the final CI build measurement blocks', () => {
