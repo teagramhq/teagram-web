@@ -94,6 +94,23 @@ function messageNavigation(queued: boolean) {
   return {manager, opening, render, setPeer, waitForRender};
 }
 
+test.each([new Error('jump failed'), PEER_CHANGED_ERROR])('a queued jump reports only unexpected replay failures (%s)', async(failure) => {
+  const {manager, opening, setPeer} = messageNavigation(true);
+  const chat = manager.chat;
+  chat.changeHistoryStorageKey.mockImplementationOnce(() => { throw failure; });
+  chat.setPeer({peerId, lastMsgId: 9});
+  expect(chat.changeHistoryStorageKey).not.toHaveBeenCalled();
+  opening.resolve();
+  await vi.waitFor(() => expect(chat.changeHistoryStorageKey).toHaveBeenCalledOnce());
+
+  expect(setPeer).not.toHaveBeenCalled();
+  if(failure === PEER_CHANGED_ERROR) {
+    expect(chat.log.error).not.toHaveBeenCalled();
+  } else {
+    expect(chat.log.error).toHaveBeenCalledExactlyOnceWith(expect.any(String), peerId, failure);
+  }
+});
+
 test('a queued notification cannot claim a later jump to another message', async() => {
   const {manager, opening, render, setPeer} = messageNavigation(true);
   const first = manager.chat.setPeer({peerId, lastMsgId: 9, waitForRender: true});
@@ -129,8 +146,7 @@ test.each([false, true])('a worker click stays retryable after a delayed cached 
   expect(manager.chatsSelectTab).toHaveBeenCalledOnce();
 });
 
-test.each([false, true])('a native message clears only after retrying a rejected cached render (queued %s)', async(queued) => {
-  const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
+async function nativeMessageClick() {
   rootScope.myId = 100;
   vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
   vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
@@ -159,7 +175,28 @@ test.each([false, true])('a native message clears only after retrying a rejected
     }}]])
   });
   await notifications.buildNotification({accountNumber: 1, message, peerTypeNotifySettings: {show_previews: false}});
-  const click = shown.onclick();
+  return {click: shown.onclick(), retry, close, clear};
+}
+
+test('a later message jump supersedes the queued native click without a retry', async() => {
+  const {manager, opening, render, setPeer} = messageNavigation(true);
+  const {click, retry, clear, close} = await nativeMessageClick();
+  await vi.waitFor(() => expect(manager.chat.queuedJump?.lastMsgId).toBe(9));
+  await manager.setInnerPeer({peerId, lastMsgId: 10});
+  opening.resolve();
+  render.resolve();
+  await click;
+
+  expect(setPeer).toHaveBeenCalledOnce();
+  expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 10}));
+  expect(retry).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
+test.each([false, true])('a native message clears only after retrying a rejected cached render (queued %s)', async(queued) => {
+  const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
+  const {click, retry, clear, close} = await nativeMessageClick();
   await waitForRender();
   expect(clear).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();

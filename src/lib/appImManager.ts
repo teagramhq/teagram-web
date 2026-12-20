@@ -3812,7 +3812,7 @@ export class AppImManager extends EventListenerBase<{
 
   public async setInnerPeer(options: ChatSetInnerPeerOptions) {
     let {peerId} = options;
-    if(peerId === NULL_PEER_ID || !peerId) {
+    if(!peerId) {
       return;
     }
 
@@ -3822,9 +3822,9 @@ export class AppImManager extends EventListenerBase<{
 
     if(!options.type) {
       if(options.threadId) {
-        if(options.peerId === rootScope.myId) {
+        if(peerId === rootScope.myId) {
           options.type = ChatType.Saved;
-        } else if(!apiManagerProxy.isForum(options.peerId) && !apiManagerProxy.isBotforum(options.peerId)) {
+        } else if(!apiManagerProxy.isForum(peerId) && !apiManagerProxy.isBotforum(peerId)) {
           options.type = ChatType.Discussion;
         }
       }
@@ -3840,10 +3840,7 @@ export class AppImManager extends EventListenerBase<{
     }
 
     const oldChat = this.chat;
-    let chat = oldChat;
-    if(oldChat.inited) { // * use first not inited chat
-      chat = this.createNewChat();
-    }
+    const chat = oldChat.inited ? this.createNewChat() : oldChat;
 
     if(chat !== oldChat && oldChat.peerId) {
       chat.preferredBackgroundTransition = 'crossfade-forwards';
@@ -4193,12 +4190,14 @@ export class AppImManager extends EventListenerBase<{
   }
 
   public isSamePeer(options1: {peerId: PeerId, threadId?: number, monoforumThreadId?: PeerId, type?: ChatType}, options2: typeof options1) {
+    const type1 = options1.type;
+    const type2 = options2.type;
     return options1.peerId === options2.peerId &&
       options1.threadId === options2.threadId &&
       options1.monoforumThreadId === options2.monoforumThreadId &&
-      (options1.type !== ChatType.Static && options2.type !== ChatType.Static) &&
-      (options1.type !== ChatType.Logs && options2.type !== ChatType.Logs) &&
-      (typeof(options1.type) !== typeof(options2.type) || options1.type === options2.type);
+      type1 !== ChatType.Static && type2 !== ChatType.Static &&
+      type1 !== ChatType.Logs && type2 !== ChatType.Logs &&
+      (typeof(type1) !== typeof(type2) || type1 === type2);
   }
 
   public giftPremium(peerId: PeerId) {

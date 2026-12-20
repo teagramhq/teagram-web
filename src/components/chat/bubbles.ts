@@ -9,6 +9,7 @@ import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
 import BubbleGroups from '@components/chat/bubbleGroups';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import createDateBubble from '@components/chat/dateBubble';
 import showDatePickerPopup from '@components/popups/datePicker';
 import confirmationPopup from '@components/confirmationPopup';
@@ -442,7 +443,7 @@ const loadPollMessageContent = () => pollMessageContentPromise ??= import('./bub
 });
 // * Peer setup includes network-bound UI parts, so allow them longer than individual media waits.
 const PEER_CHANGE_PREPARATION_TIMEOUT = 30000;
-export const PEER_CHANGED_ERROR = new Error('peer changed');
+export {PEER_CHANGED_ERROR};
 const HIDDEN_LINKS_PENDING_ATTRIBUTE = 'data-hidden-links-pending';
 const HIDDEN_LINKS_FALLBACK_ATTRIBUTE = 'data-hidden-links-fallback';
 

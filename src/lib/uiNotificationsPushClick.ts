@@ -1,4 +1,5 @@
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import {getAccountSession, getAccountSwitchingTo, getCurrentAccount, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import AccountController from '@lib/accounts/accountController';
@@ -200,9 +201,15 @@ async function isNotificationRecipient(notificationData: PushNotificationObject)
 
 async function openMessage(peerId: PeerId, lastMsgId: number, threadId?: number) {
   const session = getAccountSession();
-  // Restoring the current chat from the list resolves false even on success.
-  await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId, threadId, waitForRender: true});
-  return !isSessionLeaving(session);
+  try {
+    // Restoring the current chat from the list resolves false even on success.
+    await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId, threadId, waitForRender: true});
+    return !isSessionLeaving(session);
+  } catch(error) {
+    // A newer navigation owns the chat. Retrying would undo the user's choice.
+    if(error === PEER_CHANGED_ERROR) return false;
+    throw error;
+  }
 }
 
 export async function openNativeNotification(data: PushNotificationObject, open?: () => void | Promise<unknown>, threadId?: number) {

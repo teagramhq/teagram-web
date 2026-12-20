@@ -749,6 +749,25 @@ test('a native forum click keeps the topic and full message ID through render', 
   expect(clear).toHaveBeenCalledExactlyOnceWith(2);
 });
 
+test('a newer navigation cancels a native message click without prompting or reopening it', async() => {
+  // Use the same error instance as the lazy click handler after the story tests reset modules.
+  const {PEER_CHANGED_ERROR} = await import('@components/chat/peerChangedError');
+  const {buildMessage, shown, clear, logError} = nativeNotification();
+  await buildMessage();
+  let rejectRender!: (error: Error) => void;
+  mocks.setInnerPeer.mockImplementationOnce(() => new Promise((_, reject) => rejectRender = reject));
+  const click = shown().onclick(new Event('click'));
+  await vi.waitFor(() => expect(mocks.setInnerPeer).toHaveBeenCalledOnce());
+  rejectRender(PEER_CHANGED_ERROR);
+  await click;
+
+  expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
+  expect(logError).not.toHaveBeenCalled();
+  expect(shown().close).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+});
+
 test('clears once when a narrow screen restores the current chat without changing peer', async() => {
   const {buildMessage, shown, clear} = nativeNotification();
   mocks.setInnerPeer.mockResolvedValueOnce(false);

@@ -1160,12 +1160,18 @@ export default class Chat extends EventListenerBase<{
       this.inited = true;
     }
 
-    const samePeer = this.appImManager.isSamePeer(this, options) && !this.peerChangeFailed;
+    const {appImManager, setPeerPromise: pending} = this;
+    const samePeer = appImManager.isSamePeer(this, options) && !this.peerChangeFailed;
     const hasSearch = samePeer && CHAT_SEARCH_KEYS.some((key) => options.hasOwnProperty(key));
+    const logPeerError = (error: unknown) => {
+      if(error !== PEER_CHANGED_ERROR) {
+        this.log.error('chat peer change failed:', peerId, error);
+      }
+    };
     this.peerChangeFailed = false;
-    let takesOverSearchChange = false;
+    let sameSearch = true;
     if(!samePeer) {
-      this.appImManager.dispatchEvent('peer_changing', this);
+      appImManager.dispatchEvent('peer_changing', this);
       this.peerIdSignal[1](this.peerId = peerId || NULL_PEER_ID);
       this.threadId = threadId;
       this.monoforumThreadId = monoforumThreadId;
@@ -1190,7 +1196,7 @@ export default class Chat extends EventListenerBase<{
           this.autoDownload = useAutoDownloadSettings(this.peer, this.appSettings);
         });
       });
-    } else if(this.setPeerPromise && (Date.now() - this.setPeerPromiseStartedAt) < STUCK_SET_PEER_TIMEOUT) {
+    } else if(pending && (Date.now() - this.setPeerPromiseStartedAt) < STUCK_SET_PEER_TIMEOUT) {
       // Deduplicating a peer change that is already in flight is only correct while that change can
       // still finish. If it never settles, this early return silently swallows every retry and the
       // chat can never be opened again for the lifetime of the tab. Past the deadline, fall through
@@ -1207,21 +1213,21 @@ export default class Chat extends EventListenerBase<{
 
       if(this.openingPeer) {
         this.queuedJump = options;
-        const queued = this.setPeerPromise.then(() => {
+        const queued = pending.then(() => {
           if(this.queuedJump === options) {
             this.queuedJump = undefined;
-            if(this.appImManager.isSamePeer(this, options)) return this.setPeer(options);
+            if(appImManager.isSamePeer(this, options)) return this.setPeer(options);
           }
-          if(options.waitForRender) throw PEER_CHANGED_ERROR;
+          throw PEER_CHANGED_ERROR;
         });
         if(options.waitForRender) return queued;
-        queued.catch(noop);
+        queued.catch(logPeerError);
         return;
       }
 
       // a jump on its way that was building the list for a new search (a reaction filter, say) hands
       // that over too: the chat holds the new search already, and its list is still to be built
-      takesOverSearchChange = this.changingSearch;
+      sameSearch = !this.changingSearch;
     }
 
     this.queuedJump = undefined;
@@ -1232,7 +1238,7 @@ export default class Chat extends EventListenerBase<{
       this.peerIdSignal[1](this.peerId = 0);
       let promise: Promise<any>;
 
-      if(this === this.appImManager.chat) {
+      if(this === appImManager.chat) {
         this.currentTheme = undefined;
         this.currentWallPaper = undefined;
         promise = this.publishBackground('auto');
@@ -1242,7 +1248,7 @@ export default class Chat extends EventListenerBase<{
         hotReloadGuard.appSidebarRight.toggleSidebar(false);
         this.cleanup(true);
         this.bubbles.setPeer({peerId, samePeer: false, sameSearch: false});
-        this.appImManager.dispatchEvent('peer_changed', this);
+        appImManager.dispatchEvent('peer_changed', this);
 
         if(!this.excludeParts.sharedMedia) {
           hotReloadGuard.appSidebarRight.replaceSharedMediaTab();
@@ -1256,7 +1262,6 @@ export default class Chat extends EventListenerBase<{
 
     this.peerChanged = samePeer;
 
-    let sameSearch = !takesOverSearchChange;
     if(!samePeer || hasSearch) {
       CHAT_SEARCH_KEYS.forEach((key) => {
         // @ts-ignore
@@ -1293,11 +1298,7 @@ export default class Chat extends EventListenerBase<{
     this.changingSearch = !sameSearch;
     const setPeerPromise = this.setPeerPromise = bubblesSetPeerPromise.then((result) => {
       return result?.promise;
-    }).catch((error: unknown) => {
-      if(error !== PEER_CHANGED_ERROR) {
-        this.log.error('chat peer change failed:', peerId, error);
-      }
-    }).finally(() => {
+    }).catch(logPeerError).finally(() => {
       if(this.setPeerPromise === setPeerPromise) {
         this.setPeerPromise = null;
       }
