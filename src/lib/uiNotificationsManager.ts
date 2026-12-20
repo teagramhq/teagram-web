@@ -451,7 +451,7 @@ export class UiNotificationsManager {
     const isDifferentAccount = accountNumber !== getCurrentAccount();
 
     notification.onclick = () => {
-      this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId}));
+      return this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId}));
     };
 
     notification.message = notificationMessage;
@@ -504,7 +504,7 @@ export class UiNotificationsManager {
         // * stories shouldn't play the notification sound nor bump the tab-title counter
         noIncrement: true,
         onclick: () => {
-          this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.openStoriesForPeer(peerId));
+          return this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.openStoriesForPeer(peerId));
         }
       },
       account,
@@ -555,7 +555,7 @@ export class UiNotificationsManager {
         noIncrement: true,
         // * open our own story that was reacted to, as the mobile clients do
         onclick: () => {
-          this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.openStoriesForPeer(selfPeerId, storyId));
+          return this.openForAccount(accountNumber, () => hotReloadGuard.appImManager.openStoriesForPeer(selfPeerId, storyId));
         }
       },
       account,

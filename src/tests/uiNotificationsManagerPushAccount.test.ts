@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, expect, test, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
 
 const mocks = vi.hoisted(() => ({
   currentAccount: 3,
@@ -102,6 +103,7 @@ vi.mock('@lib/appManagers/appTabsManager', () => ({default: {
 vi.mock('@lib/apiManagerProxy', () => ({default: {
   invoke: (...args: [string, any]) => mocks.proxyInvoke(...args),
   pushSingleManager: {
+    isRegistered: async() => false,
     decryptPush: mocks.decryptPush,
     getKeysIdsWithAccounts: mocks.getKeysIdsWithAccounts
   },
@@ -531,7 +533,11 @@ test('redacts a fallback recipient if passcode lock starts during the account lo
   expect(notify.mock.calls[0][1]).toHaveProperty('keyIdBase64', 'key-for-200');
 });
 
-test('keeps a native notification available with a retry after navigation fails following an account switch', async() => {
+test.each([
+  {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9}]},
+  {kind: 'story', open: mocks.openStoriesForPeer, target: [7]},
+  {kind: 'story reaction', open: mocks.openStoriesForPeer, target: [200, 11]}
+])('retries a failed native $kind click before clearing the notification', async({kind, open, target}) => {
   vi.useFakeTimers();
   let shownNotification: any;
   class MockNotification {
@@ -559,35 +565,55 @@ test('keeps a native notification available with a retry after navigation fails 
     novibrate: true
   }};
   (manager as any).toggleToggler = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(manager as any, 'addPendingNotification').mockResolvedValue(undefined);
   const clear = vi.spyOn(manager, 'clear').mockResolvedValue(undefined);
   const logError = vi.spyOn((manager as any).log, 'error');
   mocks.currentAccount = 1;
-  mocks.setInnerPeer.mockRejectedValueOnce(new Error('chat did not open')).mockResolvedValueOnce(undefined);
-  mocks.confirmationPopup.mockImplementationOnce(async() => {
-    expect(shownNotification.close).not.toHaveBeenCalled();
-  });
+  const peerId = (7).toPeerId();
+  const message = {_: 'message', peerId, fromId: peerId, mid: 9, pFlags: {unread: true}};
+  manager.accounts.set(2, {managers: {
+    appPeersManager: {getPeerString: async() => 'u7'},
+    appUsersManager: {
+      getUser: async() => ({first_name: 'Sender'}),
+      getSelf: async() => ({id: 200, first_name: 'Recipient'})
+    },
+    appMessagesManager: {getMessageByPeer: async() => message}
+  } as any});
+  const failure = new Error('navigation failed');
+  open.mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
 
-  await manager.notify({
-    title: 'message',
-    message: 'body',
-    noIncrement: true,
-    onclick: () => (manager as any).openForAccount(2, () => mocks.setInnerPeer({peerId: 7, lastMsgId: 9}))
-  }, {accountNumber: 2} as any);
+  if(kind === 'message') {
+    await manager.buildNotification({
+      accountNumber: 2,
+      message: message as any,
+      peerTypeNotifySettings: {_: 'peerNotifySettings', show_previews: false}
+    });
+  } else if(kind === 'story') {
+    await manager.buildNotification({accountNumber: 2, story: {peerId, storyId: 11}});
+  } else {
+    await manager.buildNotification({
+      accountNumber: 2,
+      storyReaction: {peerId, storyId: 11, reaction: {_: 'reactionEmoji', emoticon: '❤️'}, showPreview: true}
+    });
+  }
 
   await shownNotification.onclick(new Event('click'));
 
   expect(mocks.switchAccount).toHaveBeenCalledWith(2);
   expect(mocks.appNavigationFocus).toHaveBeenCalledOnce();
-  expect(mocks.setInnerPeer).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open.mock.calls[1]).toEqual(target);
   expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
     titleLangKey: 'Error.AnError',
     button: {langKey: 'MultiAccount.TryAgain'},
     cancelButton: {langKey: 'Cancel'}
   }));
-  expect(logError).toHaveBeenCalledWith('notification click failed', expect.any(Error));
+  expect(logError).toHaveBeenCalledWith('notification click failed', failure);
+  expect(mocks.confirmationPopup).toHaveBeenCalledBefore(shownNotification.close);
+  expect(mocks.confirmationPopup).toHaveBeenCalledBefore(clear);
   expect(shownNotification.close).toHaveBeenCalledOnce();
+  expect(clear).toHaveBeenCalledOnce();
   expect(clear).toHaveBeenCalledWith(2);
-  vi.useRealTimers();
 });
 
 test('retries the same click after a chat is missing from cache and opens it once it loads', async() => {
