@@ -150,11 +150,20 @@ export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () 
     // The restored chat list can contain other dialogs but omit the fixture peer.
     // Load it through the app before locking previews or starting the RPC trace.
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${waitForPeerId}"]`).first();
-    if(!await row.count()) {
+    if(!await row.isVisible()) {
       await page.evaluate(async(peerId) => {
         const managers = (window as any).rootScope.managers;
-        await managers.appUsersManager.getContacts(undefined, false, 'none');
-        await managers.appMessagesManager.reloadConversationOrThrow(peerId);
+        // The seeded partner heads the dialog list but isn't a contact. A partial
+        // restore can omit both its row and the user needed for a peer reload.
+        const dialogs = await managers.apiManager.invokeApi('messages.getDialogs', {
+          folder_id: 0, offset_date: 0, offset_id: 0, offset_peer: {_: 'inputPeerEmpty'}, limit: 100, hash: '0'
+        });
+        const partner = dialogs.users?.find((user: {id: number}) => user.id === peerId);
+        if(!partner?.access_hash) throw new Error(`Fixture peer ${peerId} missing from the first dialog page`);
+        const dialog = await managers.appMessagesManager.reloadConversationOrThrow({
+          _: 'inputPeerUser', user_id: peerId, access_hash: partner.access_hash
+        });
+        if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
       }, waitForPeerId);
     }
     await row.waitFor({state: 'visible', timeout: 60_000});

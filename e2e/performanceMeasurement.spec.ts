@@ -197,18 +197,25 @@ test('waits for a fixture row that appears after dialog reconciliation', async({
   expect(resolved).toBe(true);
 });
 
-test('loads a missing cold fixture dialog before pausing its preview', async({page}) => {
+test('loads a missing cold fixture dialog for a non-contact before pausing its preview', async({page}) => {
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="7">Other</button></div>');
   await page.evaluate(() => {
     const events: string[] = (window as any).events = [];
     (window as any).rootScope = {managers: {
-      appUsersManager: {getContacts: async() => events.push('contacts')},
-      appMessagesManager: {reloadConversationOrThrow: async(peerId: number) => {
+      appUsersManager: {getContacts: async() => [7]},
+      apiManager: {invokeApi: async(method: string) => {
+        events.push(method);
+        return {users: [{id: 7, access_hash: 'other'}, {id: 42, access_hash: 'partner'}]};
+      }},
+      appMessagesManager: {reloadConversationOrThrow: async(peer: any) => {
+        if(peer._ !== 'inputPeerUser' || peer.access_hash !== 'partner') throw new Error('unknown fixture peer');
+        const peerId = peer.user_id;
         events.push(`load:${peerId}`);
         const row = document.createElement('button');
         row.className = 'chatlist-chat';
         row.dataset.peerId = String(peerId);
         document.querySelector('#chatlist-container')!.append(row);
+        return {peerId};
       }}
     }};
     (window as any).appDialogsManager = {lazyLoadQueue: {
@@ -221,13 +228,22 @@ test('loads a missing cold fixture dialog before pausing its preview', async({pa
   await withLockedDialogHistoryPrefetch(page, async() => {
     await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
   }, 42);
-  expect(await page.evaluate(() => (window as any).events)).toEqual(['contacts', 'load:42', 'lock', 'unlock']);
+  expect(await page.evaluate(() => (window as any).events)).toEqual(['messages.getDialogs', 'load:42', 'lock', 'unlock']);
+});
+
+test('rejects a dialog page containing only other peers before measuring', async({page}) => {
+  await page.evaluate(() => {
+    (window as any).rootScope = {managers: {
+      apiManager: {invokeApi: async() => ({users: [{id: 7, access_hash: 'other'}]})}
+    }};
+  });
+  await expect(withLockedDialogHistoryPrefetch(page, async() => {}, 42)).rejects.toThrow('Fixture peer 42 missing');
 });
 
 test('reports a fixture dialog reload failure before starting the cold measurement', async({page}) => {
   await page.evaluate(() => {
     (window as any).rootScope = {managers: {
-      appUsersManager: {getContacts: async(): Promise<number[]> => []},
+      apiManager: {invokeApi: async() => ({users: [{id: 42, access_hash: 'partner'}]})},
       appMessagesManager: {reloadConversationOrThrow: async() => { throw new Error('dialog reload failed'); }}
     }};
   });
