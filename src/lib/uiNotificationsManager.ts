@@ -52,7 +52,7 @@ export type NotifyOptions = Partial<{
   title: string;
   message: string;
   silent: boolean;
-  onclick: () => void;
+  onclick: () => void | Promise<void>;
   noIncrement: boolean;
 }>;
 
@@ -327,18 +327,19 @@ export class UiNotificationsManager {
       this.topMessagesDeferred.resolve();
     }, {once: true});
 
-    webPushApiManager.addEventListener('push_notification_click', (notificationData) =>
-      import('@lib/uiNotificationsPushClick')
-      .then(({handlePushNotificationClick}) => handlePushNotificationClick(
-        notificationData,
-        this.topMessagesDeferred,
-        (message, error) => this.log.error(message, error)
-      ))
-      .catch((error) => {
+    webPushApiManager.addEventListener('push_notification_click', async(notificationData): Promise<boolean> => {
+      try {
+        const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+        return await handlePushNotificationClick(
+          notificationData,
+          this.topMessagesDeferred,
+          (message, error) => this.log.error(message, error)
+        );
+      } catch(error) {
         this.log.error('notification click handler could not load', error);
         return false;
-      })
-    );
+      }
+    });
   }
 
   public onPushConditionsChange = async() => {
@@ -580,18 +581,19 @@ export class UiNotificationsManager {
    * click, the tab may have switched since the notification was built - brings the tab over to that
    * account first, as Desktop does; a call goes on through the switch.
    */
-  private openForAccount(accountNumber: ActiveAccountNumber, open: () => void) {
+  private async openForAccount(accountNumber: ActiveAccountNumber, open: () => void | Promise<unknown>) {
     // * what was clicked is shown: the sign-in of an account added over the app gives way to it
     hotReloadGuard.closeAddAccount?.();
     // * a switch under way would close what opened now: the click waits its turn behind it
     if(accountNumber === getCurrentAccount() && !getAccountSwitchingTo()) {
-      open();
+      await open();
       return;
     }
 
-    hotReloadGuard.switchAccount(accountNumber).then((switched) => {
-      switched && getCurrentAccount() === accountNumber && open();
-    });
+    const switched = await hotReloadGuard.switchAccount(accountNumber);
+    if(switched && getCurrentAccount() === accountNumber) {
+      await open();
+    }
   }
 
   // * the peer a notification is attributed to: its title is (part of) the notification
@@ -661,6 +663,14 @@ export class UiNotificationsManager {
     const passcodeLocked = PasscodeLockScreenController.getIsLocked();
     const userId = passcodeLocked ? undefined : await apiManagerProxy.invoke('getAccountUserId', {accountNumber});
     const hideRecipientIdentity = passcodeLocked || PasscodeLockScreenController.getIsLocked();
+    const keyIdBase64 = hideRecipientIdentity ? (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
+    .find(([, owner]) => owner === accountNumber)?.[0] : undefined;
+    if(hideRecipientIdentity) {
+      notification.title = I18n.format('PasscodeLock.NotificationTitle', true);
+      notification.message = I18n.format('PasscodeLock.NotificationDescription', true);
+      notification.image = NOTIFICATION_ICON_PATH;
+    }
+
     return this.notify(notification, {
       custom,
       // * only routing matters here: the service-worker fallback reads it back on click
@@ -675,8 +685,7 @@ export class UiNotificationsManager {
         user_id: Number(userId)
       } : {}),
       ...(hideRecipientIdentity ? {
-        keyIdBase64: (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
-        .find(([, owner]) => owner === accountNumber)?.[0]
+        keyIdBase64
       } : {})
     });
   }
@@ -967,12 +976,34 @@ export class UiNotificationsManager {
       }
     }
 
-    notification.onclick = () => {
+    notification.onclick = async() => {
       this.log('notification onclick');
-      notification.close();
       appNavigationController.focus();
-      this.clear(pushData.accountNumber);
-      data.onclick?.();
+
+      while(true) {
+        try {
+          await data.onclick?.();
+          notification.close();
+          this.clear(pushData.accountNumber);
+          return;
+        } catch(error) {
+          this.log.error('notification click failed', error);
+          try {
+            const {default: confirmationPopup} = await import('@components/confirmationPopup');
+            await confirmationPopup({
+              titleLangKey: 'Error.AnError',
+              button: {langKey: 'MultiAccount.TryAgain'},
+              cancelButton: {langKey: 'Cancel'},
+              rejectWithReason: true
+            });
+          } catch(retryError) {
+            if(retryError !== 'canceled' && retryError !== 'closed') {
+              this.log.error('notification click retry prompt failed', retryError);
+            }
+            return;
+          }
+        }
+      }
     };
 
     notification.onclose = () => {

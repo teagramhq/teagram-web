@@ -1734,8 +1734,8 @@ export class AppImManager extends EventListenerBase<{
 
   // * opens the peer's full story ring positioned at the first unread story
   // * (like tapping their avatar), matching how Android opens a story notification
-  public openStoriesForPeer(peerId: PeerId, storyId?: number) {
-    return createStoriesViewerWithPeer({peerId, id: storyId});
+  public openStoriesForPeer(peerId: PeerId, storyId?: number, shouldOpen?: () => boolean | Promise<boolean>) {
+    return createStoriesViewerWithPeer({peerId, id: storyId, shouldOpen});
   }
 
   public getStackFromElement(element: HTMLElement): ChatSetPeerOptions['stack'] {

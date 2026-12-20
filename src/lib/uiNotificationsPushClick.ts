@@ -125,8 +125,7 @@ function handleDecryptedPushClick(
 
       hotReloadGuard.closeAddAccount?.();
       try {
-        await hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
-        return true;
+        return await hotReloadGuard.appImManager.openStoriesForPeer(self.id.toPeerId(), storyId, isDisplayedRecipient);
       } catch(error) {
         logError('notification click navigation failed', error);
         return false;
@@ -137,14 +136,14 @@ function handleDecryptedPushClick(
     let channelId: ChatId;
     if(chatId) {
       if(!(await managers.appChatsManager.hasChat(chatId))) {
-        return true;
+        return false;
       }
 
       channelId = await managers.appChatsManager.isChannel(chatId) ? chatId : undefined;
     }
 
     if(!chatId && !(await managers.appUsersManager.hasUser(peerId.toUserId()))) {
-      return true;
+      return false;
     }
 
     if(custom.story_id) {
@@ -154,8 +153,7 @@ function handleDecryptedPushClick(
 
       hotReloadGuard.closeAddAccount?.();
       try {
-        await hotReloadGuard.appImManager.openStoriesForPeer(peerId);
-        return true;
+        return await hotReloadGuard.appImManager.openStoriesForPeer(peerId, undefined, isDisplayedRecipient);
       } catch(error) {
         logError('notification click navigation failed', error);
         return false;

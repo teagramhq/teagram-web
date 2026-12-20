@@ -4637,17 +4637,26 @@ export const createStoriesViewerWithPeer = async(
   props: Omit<Parameters<typeof createStoriesViewer>[0], 'peers' | 'index'> & {
     peerId: PeerId,
     id?: number,
+    shouldOpen?: () => boolean | Promise<boolean>
   }
-): Promise<void> => {
+): Promise<boolean> => {
   const managers = bindManagersToSession(rootScope.managers);
-  const [, rest] = splitProps(props, ['peerId', 'id']);
+  const [, rest] = splitProps(props, ['peerId', 'id', 'shouldOpen']);
   const peerStories = await managers.appStoriesManager.getPeerStories(props.peerId);
+  if(props.shouldOpen && !await props.shouldOpen()) {
+    return false;
+  }
+
   const storyIndex = props.id ? peerStories.stories.findIndex((story) => story.id === props.id) : undefined;
   if(props.id) {
     const storyItem = await managers.appStoriesManager.getStoryById(props.peerId, props.id);
+    if(props.shouldOpen && !await props.shouldOpen()) {
+      return false;
+    }
+
     if(!storyItem) {
       toastNew({langPackKey: 'Story.ExpiredToast'});
-      return;
+      return false;
     }
     // if(storyItem) { // own story can be missed in PeerStories
     //   return createStoriesViewerWithPeer(props);
@@ -4659,7 +4668,7 @@ export const createStoriesViewerWithPeer = async(
       storyItem,
       singleStory: true
     });
-    return;
+    return true;
   }
 
   createStoriesViewer({
@@ -4673,6 +4682,7 @@ export const createStoriesViewerWithPeer = async(
     }],
     index: 0
   });
+  return true;
 };
 
 // export const openStories = (target?: Parameters<typeof StoriesViewer>[0]['target'], onExit?: () => void) => {

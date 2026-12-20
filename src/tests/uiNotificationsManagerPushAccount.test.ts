@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   getMsgKey: vi.fn(async() => new Uint8Array(16)),
   invokeCrypto: vi.fn(),
   getAccountUserId: vi.fn(async(_accountNumber: number) => undefined as number | undefined),
+  switchAccount: vi.fn(async(_accountNumber: number) => true),
+  confirmationPopup: vi.fn(async() => undefined),
+  appNavigationFocus: vi.fn(),
+  createNotificationImage: vi.fn(async() => 'avatar.png'),
   proxyInvoke: vi.fn((method: string, payload: any) => method === 'getAccountUserId' ?
     mocks.getAccountUserId(payload.accountNumber) : Promise.resolve(undefined)),
   appManagersManager: {
@@ -81,6 +85,9 @@ vi.mock('@helpers/cancellablePromise', () => ({
 }));
 vi.mock('@helpers/middleware', () => ({getMiddleware: () => ({clean: vi.fn()})}));
 vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: mocks.bindManagers}));
+vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
+vi.mock('@components/appNavigationController', () => ({default: {focus: mocks.appNavigationFocus}}));
+vi.mock('@helpers/createNotificationImage', () => ({default: mocks.createNotificationImage}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({
   getCurrentAccount: () => mocks.currentAccount,
   getAccountSwitchingTo: () => mocks.switchingTo
@@ -111,6 +118,7 @@ vi.mock('@lib/rootScope', () => ({default: {
 }}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
   closeAddAccount: vi.fn(),
+  switchAccount: mocks.switchAccount,
   appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: mocks.openStoriesForPeer}
 }}));
 vi.mock('@lib/webPushApiManager', () => ({default: {addEventListener: mocks.addPushListener}}));
@@ -124,6 +132,8 @@ vi.mock('solid-js', async(importOriginal) => ({
 
 import {UiNotificationsManager} from '@lib/uiNotificationsManager';
 import pushSingleManager from '@lib/appManagers/pushSingleManager';
+import I18n from '@lib/langPack';
+import {NOTIFICATION_ICON_PATH} from '@config/notifications';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -137,6 +147,13 @@ beforeEach(() => {
   mocks.getMsgKey.mockReset().mockResolvedValue(new Uint8Array(16));
   mocks.invokeCrypto.mockReset();
   mocks.getAccountUserId.mockReset().mockResolvedValue(undefined);
+  mocks.switchAccount.mockReset().mockImplementation(async(accountNumber: number) => {
+    mocks.currentAccount = accountNumber;
+    return true;
+  });
+  mocks.confirmationPopup.mockReset().mockResolvedValue(undefined);
+  mocks.appNavigationFocus.mockReset();
+  mocks.createNotificationImage.mockReset().mockResolvedValue('avatar.png');
   mocks.proxyInvoke.mockReset().mockImplementation((method: string, payload: any) => method === 'getAccountUserId' ?
     mocks.getAccountUserId(payload.accountNumber) : Promise.resolve(undefined));
   mocks.appManagersManager.getManagersByAccount.mockReset().mockReturnValue({});
@@ -147,6 +164,7 @@ beforeEach(() => {
   mocks.getKeysIdsWithAccounts.mockReset().mockResolvedValue([['key-for-200', 2]]);
   mocks.bindManagers.mockReset().mockReturnValue({
     appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
+    appUsersManager: {hasUser: vi.fn(async() => true)},
     appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
   });
   mocks.rootScopeAddEventListener.mockReset();
@@ -295,9 +313,62 @@ test('waits for story navigation before acknowledging and retries a rejected sto
   .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
   dialogsMultiupdate();
   await expect(failedOpen).resolves.toBe(false);
-  mocks.openStoriesForPeer.mockResolvedValueOnce(undefined);
+  mocks.openStoriesForPeer.mockResolvedValueOnce(true);
   await expect(mocks.clickHandler!(data)).resolves.toBe(true);
   expect(mocks.openStoriesForPeer).toHaveBeenCalledTimes(2);
+});
+
+test('a story fetch that expires does not mount after another tab handles the retry', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.bindManagers.mockReturnValue({
+    appUsersManager: {getSelf: vi.fn(async() => ({id: {toPeerId: () => 200}}))}
+  });
+  let resolveStoryRead!: () => void;
+  const storyRead = new Promise<void>((resolve) => resolveStoryRead = resolve);
+  let viewerMounts = 0;
+  mocks.openStoriesForPeer.mockImplementation(async(_peerId, _storyId, shouldOpen) => {
+    if(mocks.openStoriesForPeer.mock.calls.length === 1) {
+      await storyRead;
+    }
+
+    if(!shouldOpen || await shouldOpen()) {
+      viewerMounts++;
+      return true;
+    }
+
+    return false;
+  });
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+  const peerId = {toPeerId: () => 200};
+  const firstDeliveryData = {
+    clickId: 'delayed-story-retry',
+    user_id: 200,
+    accountNumber: 2,
+    deliveryExpiresAt: 10_000,
+    loc_key: 'REACT_STORY',
+    custom: {story_id: 'story-1', peerId}
+  };
+
+  const firstDelivery = mocks.clickHandler!(firstDeliveryData);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await vi.waitFor(() => expect(mocks.openStoriesForPeer).toHaveBeenCalledOnce());
+
+  now.mockReturnValue(11_000);
+  vi.resetModules();
+  const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+  const retryDelivery = handlePushNotificationClick({
+    ...firstDeliveryData,
+    deliveryExpiresAt: 21_000
+  } as any, Promise.resolve(), vi.fn());
+
+  await expect(retryDelivery).resolves.toBe(true);
+  resolveStoryRead();
+  await expect(firstDelivery).resolves.toBe(false);
+  expect(viewerMounts).toBe(1);
 });
 
 test('routes passcode fallback clicks by key id when user id is redacted', async() => {
@@ -429,7 +500,7 @@ test('redacts a fallback recipient if passcode lock starts during the account lo
   let resolveUserId!: (userId: number) => void;
   mocks.getAccountUserId.mockReturnValue(new Promise<number>((resolve) => resolveUserId = resolve));
   const payload = {
-    notification: {title: 'title', message: 'message'},
+    notification: {title: 'sender', message: 'private message'},
     account: {managers: {appUsersManager: {userId: vi.fn(() => 200)}}},
     accountNumber: 2,
     isDifferentAccount: false,
@@ -437,7 +508,7 @@ test('redacts a fallback recipient if passcode lock starts during the account lo
     peerId: 123 as any,
     peerString: 'peer',
     peerTitle: 'peer title',
-    hideContent: true,
+    hideContent: false,
     custom: {msg_id: 'fallback', peerId: {
       isAnyChat: () => true,
       toChatId: () => 1,
@@ -451,8 +522,132 @@ test('redacts a fallback recipient if passcode lock starts during the account lo
   resolveUserId(200);
   await finishingNotification;
 
+  expect(notify.mock.calls[0][0]).toEqual(expect.objectContaining({
+    title: I18n.format('PasscodeLock.NotificationTitle', true),
+    message: I18n.format('PasscodeLock.NotificationDescription', true),
+    image: NOTIFICATION_ICON_PATH
+  }));
   expect(notify.mock.calls[0][1]).not.toHaveProperty('user_id');
   expect(notify.mock.calls[0][1]).toHaveProperty('keyIdBase64', 'key-for-200');
+});
+
+test('keeps a native notification available with a retry after navigation fails following an account switch', async() => {
+  vi.useFakeTimers();
+  let shownNotification: any;
+  class MockNotification {
+    static permission = 'granted';
+    tag: string;
+    close = vi.fn();
+    show = vi.fn();
+    onclick?: (event: Event) => unknown;
+    onclose?: (event: Event) => unknown;
+
+    constructor(_title: string, options: NotificationOptions) {
+      this.tag = options.tag || '';
+      shownNotification = this;
+    }
+  }
+  vi.stubGlobal('Notification', MockNotification);
+
+  const manager = new UiNotificationsManager();
+  manager.construct();
+  (manager as any).stopped = false;
+  (manager as any).appSettings = {notifications: {
+    desktop: true,
+    volume: 0,
+    sound: false,
+    novibrate: true
+  }};
+  (manager as any).toggleToggler = vi.fn().mockResolvedValue(undefined);
+  const clear = vi.spyOn(manager, 'clear').mockResolvedValue(undefined);
+  const logError = vi.spyOn((manager as any).log, 'error');
+  mocks.currentAccount = 1;
+  mocks.setInnerPeer.mockRejectedValueOnce(new Error('chat did not open')).mockResolvedValueOnce(undefined);
+  mocks.confirmationPopup.mockImplementationOnce(async() => {
+    expect(shownNotification.close).not.toHaveBeenCalled();
+  });
+
+  await manager.notify({
+    title: 'message',
+    message: 'body',
+    noIncrement: true,
+    onclick: () => (manager as any).openForAccount(2, () => mocks.setInnerPeer({peerId: 7, lastMsgId: 9}))
+  }, {accountNumber: 2} as any);
+
+  await shownNotification.onclick(new Event('click'));
+
+  expect(mocks.switchAccount).toHaveBeenCalledWith(2);
+  expect(mocks.appNavigationFocus).toHaveBeenCalledOnce();
+  expect(mocks.setInnerPeer).toHaveBeenCalledTimes(2);
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'Error.AnError',
+    button: {langKey: 'MultiAccount.TryAgain'},
+    cancelButton: {langKey: 'Cancel'}
+  }));
+  expect(logError).toHaveBeenCalledWith('notification click failed', expect.any(Error));
+  expect(shownNotification.close).toHaveBeenCalledOnce();
+  expect(clear).toHaveBeenCalledWith(2);
+  vi.useRealTimers();
+});
+
+test('retries the same click after a chat is missing from cache and opens it once it loads', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  const hasChat = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  mocks.bindManagers.mockReturnValue({
+    appChatsManager: {hasChat, isChannel: vi.fn(async() => false)},
+    appUsersManager: {hasUser: vi.fn(async() => true)},
+    appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
+  });
+  const peerId: any = {isAnyChat: () => true, toChatId: () => 1};
+  peerId.toPeerId = () => peerId;
+  const data = {
+    clickId: 'chat-cache-retry',
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: 'cache-retry', peerId}
+  };
+
+  const firstDelivery = mocks.clickHandler!(data);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(firstDelivery).resolves.toBe(false);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(hasChat).toHaveBeenCalledTimes(2);
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
+});
+
+test('retries the same click after a user is missing from cache and opens it once it loads', async() => {
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 200;
+  mocks.accountHolds.mockResolvedValue(true);
+  const hasUser = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  mocks.bindManagers.mockReturnValue({
+    appChatsManager: {hasChat: vi.fn(async() => true), isChannel: vi.fn(async() => false)},
+    appUsersManager: {hasUser},
+    appMessagesIdsManager: {generateMessageId: vi.fn(async() => 5)}
+  });
+  const peerId: any = {isAnyChat: () => false, toUserId: () => 77};
+  peerId.toPeerId = () => peerId;
+  const data = {
+    clickId: 'user-cache-retry',
+    user_id: 200,
+    accountNumber: 2,
+    custom: {msg_id: 'cache-retry', peerId}
+  };
+
+  const firstDelivery = mocks.clickHandler!(data);
+  const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
+  .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
+  dialogsMultiupdate();
+  await expect(firstDelivery).resolves.toBe(false);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(hasUser).toHaveBeenCalledTimes(2);
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
 test('rejects an expired click delivery before it can navigate late', async() => {
@@ -523,4 +718,8 @@ test('does not navigate a click id again after its first navigation completes', 
   expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
