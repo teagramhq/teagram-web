@@ -232,7 +232,9 @@ export type ChatSetPeerOptions = {
 
 export type ChatSetInnerPeerOptions = Modify<ChatSetPeerOptions, {
   peerId: PeerId,
-  type?: ChatType
+  type?: ChatType,
+  /** Notification delivery waits for the chat to render before acknowledging the click. */
+  waitForRender?: boolean
 }>;
 
 type JoinChatFlow = {
@@ -3706,8 +3708,10 @@ export class AppImManager extends EventListenerBase<{
   }
   public async setPeer(options: Partial<ChatSetInnerPeerOptions> = {}, animate?: boolean): Promise<boolean> {
     const managers = bindManagersToSession(this.managers);
+    const session = getManagersSession(managers);
     options.peerId ??= NULL_PEER_ID;
     options.peerId = await this.getPeerMigratedTo(options.peerId, managers) || options.peerId;
+    if(isSessionLeaving(session)) return;
 
     const {peerId} = options;
 
@@ -3730,6 +3734,7 @@ export class AppImManager extends EventListenerBase<{
           channel_id: peerId.toChatId()
         });
       }
+      if(isSessionLeaving(session)) return;
     }
 
     const chat = this.chat;
@@ -3781,23 +3786,21 @@ export class AppImManager extends EventListenerBase<{
     if(peerId || mediaSizes.activeScreen !== ScreenSize.mobile) {
       const result = await chat.setPeer(options as any as Parameters<Chat['setPeer']>[0]);
 
-      // * wait for cached render
-      const promise = result?.cached ? result.promise : Promise.resolve();
       if(peerId) {
-        Promise.all([
-          promise,
-          this.appChatBackground.getReadyPromise()
-        ]).then(() => {
-          // window.requestAnimationFrame(() => {
-          setTimeout(() => { // * setTimeout is better here
-            setTimeout(() => {
-              this.chatsSelectTab(this.chat, undefined);
-            }, 0);
-            this.selectTab(APP_TABS.CHAT, animate);
-          }, 0);
-        }).catch((error: unknown) => {
-          this.log.error('cached peer render failed:', peerId, error);
+        const current = () => !isSessionLeaving(session) && this.chat === chat;
+        // A cold chat can show its loading UI immediately. Delivery still waits for the render.
+        const visible = Promise.all([result?.cached && result.promise, this.appChatBackground.getReadyPromise()]).then(async() => {
+          await pause(0);
+          if(!current()) return;
+          this.selectTab(APP_TABS.CHAT, animate);
+          await pause(0);
+          if(current()) this.chatsSelectTab(chat, undefined);
         });
+        if(options.waitForRender) {
+          await Promise.all([visible, result?.promise]);
+        } else {
+          visible.catch((error: unknown) => this.log.error('cached peer render failed:', peerId, error));
+        }
       }
     }
 
@@ -3813,7 +3816,9 @@ export class AppImManager extends EventListenerBase<{
       return;
     }
 
+    const session = getAccountSession();
     peerId = options.peerId = await this.getPeerMigratedTo(peerId) || peerId;
+    if(isSessionLeaving(session)) return;
 
     if(!options.type) {
       if(options.threadId) {

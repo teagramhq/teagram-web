@@ -1,5 +1,5 @@
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
-import {getAccountSwitchingTo, getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {getAccountSession, getAccountSwitchingTo, getCurrentAccount, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import AccountController from '@lib/accounts/accountController';
 import rootScope from '@lib/rootScope';
@@ -134,8 +134,7 @@ function handleDecryptedPushClick(
 
     hotReloadGuard.closeAddAccount?.();
     try {
-      await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId});
-      return true;
+      return await openMessage(peerId, lastMsgId);
     } catch(error) {
       logError('notification click navigation failed', error);
       return false;
@@ -199,11 +198,18 @@ async function isNotificationRecipient(notificationData: PushNotificationObject)
     (recipientUserId === undefined || String(rootScope.myId) === String(recipientUserId));
 }
 
-export async function openNativeNotification(data: PushNotificationObject, open: () => void | Promise<unknown>) {
-  const {accountNumber} = data;
-  if(!data.user_id && !data.keyIdBase64) return false;
+async function openMessage(peerId: PeerId, lastMsgId: number, threadId?: number) {
+  const session = getAccountSession();
+  // Restoring the current chat from the list resolves false even on success.
+  await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId, threadId, waitForRender: true});
+  return !isSessionLeaving(session);
+}
 
-  hotReloadGuard.closeAddAccount?.();
+export async function openNativeNotification(data: PushNotificationObject, open?: () => void | Promise<unknown>, threadId?: number) {
+  const {accountNumber, custom} = data;
+  if(!data.user_id && !data.keyIdBase64) return false;
+  if(!open && !custom?.peerId) return false;
+
   // Let the failed switch settle before asking again, so a retry never joins its own promise.
   const switchToRecipient = async(): Promise<boolean> => {
     const verifyKey = data.user_id ? undefined : () => ownsNotificationKey(data);
@@ -222,5 +228,14 @@ export async function openNativeNotification(data: PushNotificationObject, open:
   }
 
   if(!await isNotificationRecipient(data)) return false;
-  return await open?.() !== false;
+  hotReloadGuard.closeAddAccount?.();
+  if(open) return await open() !== false;
+
+  // The local builder already supplied the full message ID and the story owner's peer.
+  const peerId = custom.peerId.toPeerId();
+  if(!custom.story_id) return openMessage(peerId, +custom.msg_id, threadId);
+  const story = data.loc_key === STORY_REACTION_LOC_KEY ?
+    hotReloadGuard.appImManager.openStoriesForPeer(peerId, +custom.story_id) :
+    hotReloadGuard.appImManager.openStoriesForPeer(peerId);
+  return await story !== false;
 }

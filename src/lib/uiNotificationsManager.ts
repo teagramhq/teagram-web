@@ -40,7 +40,6 @@ import AudioAssetPlayer from '@helpers/audioAssetPlayer';
 import {createEffect, createRoot, on} from 'solid-js';
 import appNavigationController from '@components/appNavigationController';
 import openWithRetry from '@components/openWithRetry';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 type MyNotification = Notification & {
   hidden?: boolean,
@@ -54,6 +53,7 @@ export type NotifyOptions = Partial<{
   title: string;
   message: string;
   silent: boolean;
+  threadId: number;
   onclick: () => void | Promise<unknown>;
   noIncrement: boolean;
 }>;
@@ -455,11 +455,7 @@ export class UiNotificationsManager {
 
     const isDifferentAccount = accountNumber !== getCurrentAccount();
 
-    notification.onclick = async() => {
-      // Restoring the current chat from the list resolves false even on success.
-      await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId});
-    };
-
+    notification.threadId = threadId;
     notification.message = notificationMessage;
     notification.key = `msg_${accountNumber}_${message.peerId}_${message.mid}`;
 
@@ -508,10 +504,7 @@ export class UiNotificationsManager {
         message: I18n.format('Story.Notification', true),
         key: `story_${accountNumber}_${peerId}_${storyId}`,
         // * stories shouldn't play the notification sound nor bump the tab-title counter
-        noIncrement: true,
-        onclick: () => {
-          return hotReloadGuard.appImManager.openStoriesForPeer(peerId);
-        }
+        noIncrement: true
       },
       account,
       accountNumber,
@@ -558,11 +551,7 @@ export class UiNotificationsManager {
           I18n.format('Story.Notification.Reacted', true, [fixEmoji(emoticon)]),
         key: `storyReaction_${accountNumber}_${peerId}_${storyId}`,
         // * reactions shouldn't play the notification sound nor bump the tab-title counter
-        noIncrement: true,
-        // * open our own story that was reacted to, as the mobile clients do
-        onclick: () => {
-          return hotReloadGuard.appImManager.openStoriesForPeer(selfPeerId, storyId);
-        }
+        noIncrement: true
       },
       account,
       accountNumber,
@@ -976,7 +965,7 @@ export class UiNotificationsManager {
         appNavigationController.focus();
         const opened = await openWithRetry(async() => {
           const {openNativeNotification} = await loadNotificationClicks();
-          return openNativeNotification(pushData, data.onclick);
+          return openNativeNotification(pushData, data.onclick, data.threadId);
         }, (error) => this.log.error('notification click failed', error));
         if(!opened) return;
 

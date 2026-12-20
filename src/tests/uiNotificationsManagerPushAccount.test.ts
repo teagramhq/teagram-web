@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   invokeCrypto: vi.fn(),
   getAccountUserId: vi.fn(async(_accountNumber: number) => undefined as number | undefined),
   switchAccount: vi.fn(async(_accountNumber: number) => true),
+  closeAddAccount: vi.fn(),
   confirmationPopup: vi.fn(async() => undefined),
   appNavigationFocus: vi.fn(),
   createNotificationImage: vi.fn(async() => 'avatar.png'),
@@ -88,6 +89,8 @@ vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopu
 vi.mock('@components/appNavigationController', () => ({default: {focus: mocks.appNavigationFocus}}));
 vi.mock('@helpers/createNotificationImage', () => ({default: mocks.createNotificationImage}));
 vi.mock('@lib/accounts/getCurrentAccount', () => ({
+  getAccountSession: () => ({accountNumber: mocks.currentAccount}),
+  isSessionLeaving: (session: {accountNumber: number}) => session.accountNumber !== mocks.currentAccount || mocks.switchingTo !== undefined,
   getCurrentAccount: () => mocks.currentAccount,
   getAccountSwitchingTo: () => mocks.switchingTo
 }));
@@ -99,6 +102,7 @@ vi.mock('@lib/appManagers/appTabsManager', () => ({default: {
   onTabStateChange: vi.fn()
 }}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {
+  getChat: () => ({title: 'Forum'}),
   isCurrentServiceWorker: (worker: unknown) => worker === mocks.verifiedWorker,
   invoke: (...args: [string, any]) => mocks.proxyInvoke(...args),
   pushSingleManager: {
@@ -118,7 +122,7 @@ vi.mock('@lib/rootScope', () => ({default: {
   addEventListener: mocks.rootScopeAddEventListener
 }}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
-  closeAddAccount: vi.fn(),
+  closeAddAccount: mocks.closeAddAccount,
   switchAccount: mocks.switchAccount,
   confirmationPopup: mocks.confirmationPopup,
   appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: mocks.openStoriesForPeer}
@@ -723,6 +727,28 @@ test('retries a failed notification module import and opens the message once', a
   }
 });
 
+test('a native forum click keeps the topic and full message ID through render', async() => {
+  const {manager, shown, clear} = nativeNotification();
+  const peerId = (7).toPeerId(true);
+  const message = {
+    _: 'message', peerId, fromId: peerId, mid: 123456789, pFlags: {unread: true},
+    reply_to: {_: 'messageReplyHeader', pFlags: {forum_topic: true}, reply_to_top_id: 17}
+  };
+  manager.accounts.set(2, {managers: {
+    appPeersManager: {getPeerString: async() => 'c7', isForum: async() => true},
+    dialogsStorage: {getForumTopic: async() => ({title: 'Topic'})},
+    appMessagesManager: {getMessageByPeer: async() => message},
+    appUsersManager: {getSelf: async() => ({id: 200, first_name: 'Recipient'})}
+  } as any});
+  await manager.buildNotification({
+    accountNumber: 2, message: message as any,
+    peerTypeNotifySettings: {_: 'peerNotifySettings', show_previews: false}
+  });
+  await shown().onclick(new Event('click'));
+  expect(mocks.setInnerPeer).toHaveBeenCalledExactlyOnceWith({peerId, lastMsgId: message.mid, threadId: 17, waitForRender: true});
+  expect(clear).toHaveBeenCalledExactlyOnceWith(2);
+});
+
 test('clears once when a narrow screen restores the current chat without changing peer', async() => {
   const {buildMessage, shown, clear} = nativeNotification();
   mocks.setInnerPeer.mockResolvedValueOnce(false);
@@ -741,12 +767,26 @@ test('does not switch for a locked notification after its key moved to another s
   mocks.getKeysIdsWithAccounts.mockResolvedValue([['key-for-200', 3]]);
   await shown().onclick(new Event('click'));
   expect(mocks.switchAccount).not.toHaveBeenCalled();
+  expect(mocks.closeAddAccount).not.toHaveBeenCalled();
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+});
+
+test('keeps Add Account open when the notification recipient was replaced', async() => {
+  const {buildMessage, shown, clear} = nativeNotification();
+  await buildMessage();
+  mocks.currentAccount = 2;
+  mocks.currentUserId = 300;
+  mocks.accountHolds.mockResolvedValue(false);
+  await shown().onclick(new Event('click'));
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.closeAddAccount).not.toHaveBeenCalled();
   expect(mocks.setInnerPeer).not.toHaveBeenCalled();
   expect(clear).not.toHaveBeenCalled();
 });
 
 test.each([
-  {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9}]},
+  {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9, waitForRender: true}]},
   {kind: 'story', open: mocks.openStoriesForPeer, target: [7]},
   {kind: 'story reaction', open: mocks.openStoriesForPeer, target: [200, 11]}
 ])('retries a failed native $kind click before clearing the notification', async({kind, open, target}) => {
