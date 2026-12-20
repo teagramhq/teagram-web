@@ -829,14 +829,18 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     expect(readRecord(KEY_OLD)).toEqual({account1: {dc2_server_salt: 'new-after-clear'}});
   });
 
-  test('an empty-cache tab accepts a save queued before another tab clears an empty record', async() => {
+  test.each([
+    {cache: 'empty', load: true, storeAccount: true},
+    {cache: 'unloaded', load: false, storeAccount: true},
+    {cache: 'empty throughout', load: true, storeAccount: false}
+  ])('a clear invalidates a save waiting for its key with the cache $cache', async({load, storeAccount}) => {
     const tabA = await openTab(KEY_OLD);
-    const tabB = await openTab(KEY_OLD);
+    const tabB = await openTab(KEY_OLD, load);
     let signalKeyRead: () => void;
     const keyRead = new Promise<void>((resolve) => signalKeyRead = resolve);
     let releaseKeyRead: () => void;
     const keyGate = new Promise<void>((resolve) => releaseKeyRead = resolve);
-    vi.spyOn(tabB.keyStore, 'get').mockImplementation(async() => {
+    vi.spyOn(tabB.keyStore, 'get').mockImplementationOnce(async() => {
       signalKeyRead();
       await keyGate;
       return KEY_OLD;
@@ -844,14 +848,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     const staleSave = tabB.save('account3', {dc4_auth_key: 'stale'});
     await keyRead;
+    if(storeAccount) await tabA.save('account3', {dc4_auth_key: 'active'});
     await tabA.clear();
     releaseKeyRead();
 
-    await expect(staleSave).resolves.toBeUndefined();
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'stale'}});
+    await expect(staleSave).rejects.toThrow(/cleared/);
+    await tabB.flush();
+    expect(shared.idb.has('data')).toBe(false);
+
+    await tabB.save('account3', {dc4_auth_key: 'fresh'});
+    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'fresh'}});
   });
 
-  test('an empty-cache tab accepts a pre-clear save waiting behind the clear lock', async() => {
+  test('an empty-cache tab rejects a pre-clear save waiting behind the clear lock', async() => {
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
     const prefix = getServerStoragePrefix();
@@ -881,8 +890,8 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
     await blockingLock;
     await clearing;
-    await expect(staleSave).resolves.toBeUndefined();
-    expect(readRecord(KEY_OLD)).toEqual({account3: {dc4_auth_key: 'stale'}});
+    await expect(staleSave).rejects.toThrow(/cleared/);
+    expect(shared.idb.has('data')).toBe(false);
   });
 
   test('a save queued before clear cannot recreate an empty encrypted record afterward', async() => {

@@ -110,6 +110,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private storage: IDBStorage<T>;
   private record: RecordState = {kind: 'unseen'};
   private pendingChanges = new Map<string, PendingChange>();
+  private pendingClearEpoch = 0;
   private failedEntries = new Map<string, FailedEntry>();
   private mergeReceipts = new WeakMap<EncryptedStorageMergeReceipt, EncryptedStorageMergeReceiptData>();
   // Keep each cached payload tied to its ciphertext without exposing bytes through getCachedRecord.
@@ -589,9 +590,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     sourceSnapshot?: IDBStorage.SourceSnapshot
   ) => {
     const generation = this.loadGeneration;
-    const writeBaseClearEpoch = this.getRecordClearEpoch();
-    const hadLoadedDataAtWrite = this.hasLoadedData;
     const hadFreshWrites = this.pendingChanges.size > 0;
+    const writeBaseClearEpoch = hadFreshWrites ? this.pendingClearEpoch :
+      this.hasLoadedData ? this.getRecordClearEpoch() : undefined;
     let failedBaseClearEpoch = this.getRecordClearEpoch();
     await this.waitToLoad();
     this.assertCurrentGeneration(generation, 'before the write');
@@ -654,7 +655,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
 
         const hasPendingWrite = hadFreshWrites || Object.keys(leftovers ?? {}).length > 0 || rekey;
-        if(hasPendingWrite && hadLoadedDataAtWrite && snapshot.clearEpoch > writeBaseClearEpoch) {
+        if(hasPendingWrite && writeBaseClearEpoch !== undefined && snapshot.clearEpoch > writeBaseClearEpoch) {
           this.refreshRecordState(
             storedRecord,
             snapshot.revision,
@@ -1167,14 +1168,21 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private async queueChanges(names: string[], change: (index: number) => PendingChange, migrationLockHeld: boolean) {
     const generation = this.loadGeneration;
     let remoteClearGeneration = this.remoteClearGeneration;
+    // An empty cache can predate a completed clear. Sample the persisted epoch
+    // before waiting for a load, the key or a lock, then check it under the store lock.
+    const [base] = await Promise.all([
+      this.record.kind === 'present' ? this.record : this.readRecordCounters(),
+      this.waitToLoad()
+    ]);
     const assertCurrentSave = () => {
       this.assertCurrentGeneration(generation, 'before the save');
       this.assertCurrentRemoteClearGeneration(remoteClearGeneration, 'before the save');
     };
-    await this.waitToLoad();
     assertCurrentSave();
 
     const stageChanges = () => {
+      // Coalescing saves must never advance the epoch of an older pending change.
+      this.pendingClearEpoch = this.pendingChanges.size ? Math.min(this.pendingClearEpoch, base.clearEpoch) : base.clearEpoch;
       names.forEach((name, idx) => {
         this.pendingChanges.set(name, change(idx));
         this.failedEntries.delete(name);
@@ -1201,7 +1209,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         await this.withStoreLock(async() => {
           assertCurrentSave();
           const snapshot = await this.readRecordSnapshot();
-          if(!snapshot.ciphertext) {
+          if(!snapshot.ciphertext && snapshot.clearEpoch > this.pendingClearEpoch) {
             this.refreshRecordState(null, snapshot.revision, snapshot.clearEpoch);
             remoteClearGeneration = this.remoteClearGeneration;
           }
