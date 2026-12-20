@@ -45,6 +45,8 @@ export type SwitchAccountOptions = {
   // * the app is out of sight behind the sign-in screens of the account switched to (see addAccount): its
   // * chats need not slide away and back
   underCover?: boolean,
+  /** A notification belongs to the recipient who occupied the slot when it was shown. */
+  expectedUserId?: number,
   /** The caller can close its screen first or wait for the retry to resume a pending action. */
   deferRetryPopup?: (showRetryPopup: (retry?: () => Promise<boolean>) => Promise<boolean>) => void
 };
@@ -143,6 +145,8 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     toastNew({langPackKey: 'MultiAccount.SwitchFailedTitle'});
     return false;
   }
+
+  if(options.expectedUserId && accountData.userId !== options.expectedUserId) return false;
 
   if(!accountData.userId) {
     // * the sign-in screen is a page of its own: a call here is not ended for it

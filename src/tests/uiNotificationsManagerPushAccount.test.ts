@@ -82,14 +82,6 @@ vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPassco
 vi.mock('@helpers/bytes/bytesCmp', () => ({default: () => true}));
 vi.mock('@helpers/bytes/bytesCmpConstTime', () => ({default: () => true}));
 vi.mock('@helpers/audioAssetPlayer', () => ({default: class {}}));
-vi.mock('@helpers/cancellablePromise', () => ({
-  default: () => {
-    let resolve!: () => void;
-    const promise = new Promise<void>((done) => resolve = done);
-    return Object.assign(promise, {resolve, resolveDeferred: resolve});
-  },
-  CancellablePromise: class {}
-}));
 vi.mock('@helpers/middleware', () => ({getMiddleware: () => ({clean: vi.fn()})}));
 vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: mocks.bindManagers}));
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
@@ -140,6 +132,7 @@ vi.mock('solid-js', async(importOriginal) => ({
   on: vi.fn()
 }));
 
+import AppStoriesManager from '@appManagers/appStoriesManager';
 import {openPeerStories} from '@components/stories/openPeerStories';
 import {UiNotificationsManager} from '@lib/uiNotificationsManager';
 import pushSingleManager from '@lib/appManagers/pushSingleManager';
@@ -350,6 +343,31 @@ function storyViewer() {
   dialogsMultiupdate();
   return {mount, toast, getPeerStories, getStoryById};
 }
+
+test('retries the same reaction after a failed story fetch without caching expiry', async() => {
+  const {toast, mount, getStoryById} = storyViewer();
+  const invokeApi = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({stories: [{id: 9}]});
+  const manager = Object.assign(Object.create(AppStoriesManager.prototype), {
+    cache: {},
+    apiManager: {invokeApi},
+    appPeersManager: {getInputPeerById: vi.fn()},
+    rootScope: {dispatchEvent: vi.fn()},
+    saveStoriesStories: ({stories}: any) => stories
+  }) as AppStoriesManager;
+  getStoryById.mockImplementation(manager.getStoryById.bind(manager));
+  const data = {
+    clickId: 'offline-reaction', accountNumber: 2, user_id: 200, loc_key: 'REACT_STORY',
+    custom: {story_id: '9', peerId: '200'}
+  };
+  await expect(mocks.clickHandler!(data)).resolves.toBe(false);
+  expect(manager.getPeerStoriesCache((200).toPeerId()).deleted.has(9)).toBe(false);
+  expect(mount).not.toHaveBeenCalled();
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(invokeApi).toHaveBeenCalledTimes(2);
+  expect(mount).toHaveBeenCalledOnce();
+  expect(toast).not.toHaveBeenCalled();
+});
 
 test('acknowledges an expired reaction so subsequent pings do not repeat its toast', async() => {
   const {toast, mount, getStoryById} = storyViewer();
@@ -616,11 +634,7 @@ test('redacts the fallback and routes by key if the screen locks while the worke
   expect(registration.showNotification.mock.calls[0][1].data).not.toHaveProperty('user_id');
 });
 
-test.each([
-  {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9}]},
-  {kind: 'story', open: mocks.openStoriesForPeer, target: [7]},
-  {kind: 'story reaction', open: mocks.openStoriesForPeer, target: [200, 11]}
-])('retries a failed native $kind click before clearing the notification', async({kind, open, target}) => {
+function nativeNotification() {
   vi.useFakeTimers();
   let shownNotification: any;
   class MockNotification {
@@ -660,15 +674,67 @@ test.each([
     },
     appMessagesManager: {getMessageByPeer: async() => message}
   } as any});
+  const buildMessage = () => manager.buildNotification({
+    accountNumber: 2,
+    message: message as any,
+    peerTypeNotifySettings: {_: 'peerNotifySettings', show_previews: false}
+  });
+  return {manager, clear, logError, peerId, buildMessage, shown: () => shownNotification};
+}
+
+test('retries a failed notification module import and opens the message once', async() => {
+  const {buildMessage, shown, clear} = nativeNotification();
+  await buildMessage();
+  vi.doMock('@lib/uiNotificationsPushClick', () => { throw new Error('chunk unavailable'); });
+  mocks.confirmationPopup.mockRejectedValue('canceled').mockImplementationOnce(async() => {
+    vi.doUnmock('@lib/uiNotificationsPushClick');
+  });
+  try {
+    await shown().onclick(new Event('click'));
+    expect(mocks.confirmationPopup).toHaveBeenCalledOnce();
+    expect(mocks.confirmationPopup).toHaveBeenCalledBefore(mocks.setInnerPeer);
+    expect(mocks.confirmationPopup).toHaveBeenCalledBefore(clear);
+    expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
+    expect(mocks.setInnerPeer).toHaveBeenCalledWith(expect.objectContaining({peerId: 7, lastMsgId: 9}));
+    expect(clear).toHaveBeenCalledOnce();
+  } finally {
+    vi.doUnmock('@lib/uiNotificationsPushClick');
+  }
+});
+
+test('clears once when a narrow screen restores the current chat without changing peer', async() => {
+  const {buildMessage, shown, clear} = nativeNotification();
+  mocks.setInnerPeer.mockResolvedValueOnce(false);
+  await buildMessage();
+  await shown().onclick(new Event('click'));
+  expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
+  expect(shown().close).toHaveBeenCalledOnce();
+  expect(clear).toHaveBeenCalledOnce();
+  expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+});
+
+test('does not switch for a locked notification after its key moved to another slot', async() => {
+  const {buildMessage, shown, clear} = nativeNotification();
+  mocks.passcodeLocked = true;
+  await buildMessage();
+  mocks.getKeysIdsWithAccounts.mockResolvedValue([['key-for-200', 3]]);
+  await shown().onclick(new Event('click'));
+  expect(mocks.switchAccount).not.toHaveBeenCalled();
+  expect(mocks.setInnerPeer).not.toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
+});
+
+test.each([
+  {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9}]},
+  {kind: 'story', open: mocks.openStoriesForPeer, target: [7]},
+  {kind: 'story reaction', open: mocks.openStoriesForPeer, target: [200, 11]}
+])('retries a failed native $kind click before clearing the notification', async({kind, open, target}) => {
+  const {manager, clear, logError, peerId, buildMessage, shown} = nativeNotification();
   const failure = new Error('navigation failed');
   open.mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
 
   if(kind === 'message') {
-    await manager.buildNotification({
-      accountNumber: 2,
-      message: message as any,
-      peerTypeNotifySettings: {_: 'peerNotifySettings', show_previews: false}
-    });
+    await buildMessage();
   } else if(kind === 'story') {
     await manager.buildNotification({accountNumber: 2, story: {peerId, storyId: 11}});
   } else {
@@ -678,6 +744,7 @@ test.each([
     });
   }
 
+  const shownNotification = shown();
   await shownNotification.onclick(new Event('click'));
 
   expect(mocks.switchAccount).toHaveBeenCalledWith(2, expect.objectContaining({deferRetryPopup: expect.any(Function)}));

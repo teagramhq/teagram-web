@@ -163,6 +163,11 @@ function handleDecryptedPushClick(
   });
 }
 
+async function ownsNotificationKey({keyIdBase64, accountNumber = getCurrentAccount()}: PushNotificationObject) {
+  const keys = await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts();
+  return keys.find(([keyId]) => keyId === keyIdBase64)?.[1] === accountNumber;
+}
+
 async function isNotificationRecipient(notificationData: PushNotificationObject) {
   const accountNumber = getCurrentAccount();
   const recipientUserId = notificationData.user_id && notificationData.user_id !== 0 ?
@@ -185,12 +190,8 @@ async function isNotificationRecipient(notificationData: PushNotificationObject)
     }
   }
 
-  if(recipientUserId === undefined && notificationData.keyIdBase64) {
-    const keyOwner = (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
-    .find(([keyId]) => keyId === notificationData.keyIdBase64)?.[1];
-    if(keyOwner !== accountNumber) {
-      return false;
-    }
+  if(recipientUserId === undefined && notificationData.keyIdBase64 && !await ownsNotificationKey(notificationData)) {
+    return false;
   }
 
   return getAccountSwitchingTo() === undefined && accountNumber === getCurrentAccount() &&
@@ -205,8 +206,10 @@ export async function openNativeNotification(data: PushNotificationObject, open:
   hotReloadGuard.closeAddAccount?.();
   // Let the failed switch settle before asking again, so a retry never joins its own promise.
   const switchToRecipient = async(): Promise<boolean> => {
+    if(!data.user_id && !await ownsNotificationKey(data)) return false;
     let retry: (resume: () => Promise<boolean>) => Promise<boolean>;
     const switched = await hotReloadGuard.switchAccount(accountNumber, {
+      expectedUserId: data.user_id,
       deferRetryPopup: (show) => { retry = show; }
     });
     return switched || (retry ? retry(switchToRecipient) : false);
@@ -218,31 +221,4 @@ export async function openNativeNotification(data: PushNotificationObject, open:
 
   if(!await isNotificationRecipient(data)) return false;
   return await open?.() !== false;
-}
-
-export async function handleNativeNotificationClick(
-  data: PushNotificationObject,
-  open: () => void | Promise<unknown>,
-  logError: (message: string, error: unknown) => void
-) {
-  while(true) {
-    try {
-      return await openNativeNotification(data, open);
-    } catch(error) {
-      logError('notification click failed', error);
-      try {
-        await hotReloadGuard.confirmationPopup({
-          titleLangKey: 'Error.AnError',
-          button: {langKey: 'MultiAccount.TryAgain'},
-          cancelButton: {langKey: 'Cancel'},
-          rejectWithReason: true
-        });
-      } catch(retryError) {
-        if(retryError !== 'canceled' && retryError !== 'closed') {
-          logError('notification click retry prompt failed', retryError);
-        }
-        return false;
-      }
-    }
-  }
 }

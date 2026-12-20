@@ -1674,15 +1674,19 @@ export default class AppStoriesManager extends AppManager {
       promise.then((storiesStories) => {
         const storyItems = this.saveStoriesStories(storiesStories, cache, undefined, true);
         resolve(storyItems);
-      }, () => {
-        resolve([]);
-      }).then(() => {
+        this.rootScope.dispatchEvent('stories_downloaded', {peerId: cache.peerId, ids});
+      }, (error) => {
+        // Only a successful response can confirm that a story is gone.
+        for(const id of ids) {
+          const pending = cache.getStoriesPromises.get(id);
+          cache.getStoriesPromises.delete(id);
+          pending.reject(error);
+        }
+      }).finally(() => {
         cache.getStoriesPromise = undefined;
         if(cache.getStoriesPromises.size) {
           this.fetchSingleStories(cache);
         }
-
-        this.rootScope.dispatchEvent('stories_downloaded', {peerId: cache.peerId, ids});
       });
     });
   }
@@ -1692,7 +1696,7 @@ export default class AppStoriesManager extends AppManager {
     return cache.storiesMap.get(id);
   }
 
-  public getStoryById(peerId: PeerId, id: StoryItem['id'], overwrite?: boolean): MaybePromise<StoryItem.storyItem> {
+  public getStoryById(peerId: PeerId, id: StoryItem['id'], overwrite?: boolean, onError?: 'reject'): MaybePromise<StoryItem.storyItem> {
     const cache = this.getPeerStoriesCache(peerId);
     const storyItem = cache.storiesMap.get(id);
     if(cache.deleted.has(id)) {
@@ -1701,13 +1705,13 @@ export default class AppStoriesManager extends AppManager {
       return storyItem;
     } else {
       let promise = cache.getStoriesPromises.get(id);
-      if(promise) {
-        return promise;
+      if(!promise) {
+        cache.getStoriesPromises.set(id, promise = deferredPromise());
+        this.fetchSingleStories(cache);
       }
 
-      cache.getStoriesPromises.set(id, promise = deferredPromise());
-      this.fetchSingleStories(cache);
-      return promise;
+      // Background prefetches are best effort. A viewer must distinguish a failed read from expiry.
+      return onError === 'reject' ? promise : promise.catch((): undefined => undefined);
     }
   }
 

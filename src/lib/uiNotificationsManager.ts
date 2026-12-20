@@ -74,6 +74,8 @@ type PendingNotifications = Partial<Record<ActiveAccountNumber, NotificationKey[
 /** peerId -> the message id everything is read up to */
 type CancelledRanges = Map<PeerId, number>;
 
+const loadNotificationClicks = () => import('@lib/uiNotificationsPushClick');
+
 function matchesCancelledRange(key: NotificationKey, accountNumber: ActiveAccountNumber, ranges: CancelledRanges) {
   if(!ranges) {
     return false;
@@ -331,7 +333,7 @@ export class UiNotificationsManager {
 
     webPushApiManager.addEventListener('push_notification_click', async(notificationData): Promise<boolean> => {
       try {
-        const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+        const {handlePushNotificationClick} = await loadNotificationClicks();
         return await handlePushNotificationClick(
           notificationData,
           this.topMessagesDeferred,
@@ -452,8 +454,9 @@ export class UiNotificationsManager {
 
     const isDifferentAccount = accountNumber !== getCurrentAccount();
 
-    notification.onclick = () => {
-      return hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId});
+    notification.onclick = async() => {
+      // Restoring the current chat from the list resolves false even on success.
+      await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId});
     };
 
     notification.message = notificationMessage;
@@ -970,14 +973,27 @@ export class UiNotificationsManager {
       ++this.pendingClicks;
       try {
         appNavigationController.focus();
-        const {handleNativeNotificationClick} = await import('@lib/uiNotificationsPushClick');
-        if(await handleNativeNotificationClick(pushData, data.onclick, (message, error) => this.log.error(message, error))) {
-          delete this.notificationsShown[key];
-          this.closeNotification(notification);
-          this.clear(pushData.accountNumber);
+        while(true) {
+          try {
+            const {openNativeNotification} = await loadNotificationClicks();
+            if(!await openNativeNotification(pushData, data.onclick)) return;
+            break;
+          } catch(error) {
+            this.log.error('notification click failed', error);
+            await hotReloadGuard.confirmationPopup({
+              titleLangKey: 'Error.AnError',
+              button: {langKey: 'MultiAccount.TryAgain'},
+              cancelButton: {langKey: 'Cancel'},
+              rejectWithReason: true
+            });
+          }
         }
+
+        delete this.notificationsShown[key];
+        this.closeNotification(notification);
+        this.clear(pushData.accountNumber);
       } catch(error) {
-        this.log.error('notification click failed', error);
+        if(error !== 'canceled' && error !== 'closed') this.log.error('notification click failed', error);
       } finally {
         opening = false;
         --this.pendingClicks;

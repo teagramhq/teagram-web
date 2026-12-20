@@ -125,8 +125,27 @@ it.each([200, 300])('keeps the click through a failed slot read and revalidates 
   expect(open).not.toHaveBeenCalled();
   accept();
   await expect(click).resolves.toBe(userId === 200);
-  expect(mocks.proxySwitch).toHaveBeenCalledOnce();
+  expect(mocks.proxySwitch).toHaveBeenCalledTimes(userId === 200 ? 1 : 0);
+  expect(mocks.account).toBe(userId === 200 ? 2 : 1);
+  expect(mocks.userId).toBe(userId === 200 ? 200 : 1);
   expect(open).toHaveBeenCalledTimes(userId === 200 ? 1 : 0);
+});
+
+it('rechecks the recipient after the switch before opening', async() => {
+  hotReloadGuard.switchAccount = switchAccount;
+  const open = vi.fn();
+  vi.spyOn(AccountController, 'get')
+  .mockResolvedValueOnce({userId: 200} as any)
+  .mockResolvedValue({userId: 300} as any);
+  vi.spyOn(AccountController, 'isForeign').mockReturnValue(false);
+  mocks.proxySwitch.mockImplementation(async(accountNumber) => {
+    mocks.account = accountNumber;
+    mocks.userId = 200;
+    return 'switched';
+  });
+  await expect(openNativeNotification({accountNumber: 2, user_id: 200} as any, open)).resolves.toBe(false);
+  expect(mocks.proxySwitch).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
 });
 
 it('retries switching to the requested account after its fresh slot read fails', async() => {

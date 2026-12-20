@@ -251,14 +251,33 @@ test.describe('switching accounts over open screens', () => {
       return document.querySelector<HTMLElement>('#folders-container .chatlist-chat[data-peer-id]').dataset.peerId.toPeerId();
     });
 
-    // * the switch to 2 is still closing account 1's screens when account 1's notification is clicked
-    await page.evaluate((peerId) => {
+    const switched = await page.evaluate(async({myId, peerId}) => {
       const w = window as any;
-      w.__switchTo2 = w.switchAccount(2);
-      w.uiNotificationsManager.openForAccount(1, () => w.appImManager.setInnerPeer({peerId}));
-    }, peerId);
-    // * what opened at once would be up now, only for the switch to take it away
-    await page.evaluate(() => (window as any).__switchTo2);
+      const NativeNotification = w.Notification;
+      let notification: {onclick?: () => Promise<void>};
+      w.Notification = class {
+        static permission = 'granted';
+        onclick?: () => Promise<void>;
+        constructor() { notification = this; }
+        close() {}
+      };
+      try {
+        await w.uiNotificationsManager.notify({
+          title: 'Account 1', noIncrement: true,
+          onclick: () => w.appImManager.setInnerPeer({peerId})
+        }, {accountNumber: 1, user_id: myId});
+      } finally {
+        w.Notification = NativeNotification;
+      }
+
+      // * click while the switch to 2 is still closing account 1's screens
+      const switching = w.switchAccount(2);
+      const click = notification.onclick();
+      const result = await switching;
+      await click;
+      return result;
+    }, {myId, peerId});
+    expect(switched).toBe(true);
 
     await expect.poll(() => page.evaluate(() => {
       const w = window as any;

@@ -22,7 +22,7 @@ export async function openPeerStories(
 
   const storyIndex = props.id ? peerStories.stories.findIndex((story) => story.id === props.id) : undefined;
   if(props.id) {
-    const storyItem = await appStoriesManager.getStoryById(props.peerId, props.id);
+    const storyItem = await appStoriesManager.getStoryById(props.peerId, props.id, false, 'reject');
     if(props.shouldOpen && !await props.shouldOpen()) {
       return false;
     }
