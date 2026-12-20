@@ -788,6 +788,7 @@ export async function onPing(payload: ServicePushPingTaskPayload, source?: Messa
 }
 
 export function resetPushAccounts() {
+  volatilePushAccounts = defaults.push_accounts;
   void setPushStorage('push_accounts', defaults.push_accounts);
 }
 

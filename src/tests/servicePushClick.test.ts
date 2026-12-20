@@ -6,6 +6,7 @@
 import {beforeEach, describe, expect, test, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  isUsingPasscode: false,
   invokeVoid: vi.fn(),
   invoke: vi.fn(async(..._args: any[]): Promise<any> => true),
   getClientAccount: vi.fn(),
@@ -30,7 +31,7 @@ vi.mock('@lib/serviceWorker/clientAccounts', () => ({
   setClientAccount: mocks.setClientAccount,
   getClientUserId: mocks.getClientUserId
 }));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => mocks.isUsingPasscode}}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
 vi.mock('@lib/files/idb', () => ({
   default: class {
@@ -53,12 +54,13 @@ vi.mock('@lib/files/idb', () => ({
   }
 }));
 
-import {onPing} from '@lib/serviceWorker/push';
+import {onPing, resetPushAccounts} from '@lib/serviceWorker/push';
 import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
 import {setPortClient} from '@lib/serviceWorker/pingClients';
 import {getActiveServerId} from '@config/serverContext';
 
 beforeEach(() => {
+  mocks.isUsingPasscode = false;
   mocks.invoke.mockReset().mockResolvedValue(true);
   mocks.invokeVoid.mockReset();
   mocks.getClientAccount.mockReset();
@@ -500,6 +502,32 @@ describe('a notification click', () => {
     await ping(handshakedTab);
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
     expectPushClick({custom: {msg_id: '1'}}, handshakedTab);
+  });
+
+  test('forgets passcode-protected account routing when the last window closes', async() => {
+    const openWindow = vi.fn();
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    const click = (msgId: string) => {
+      let handled: Promise<any>;
+      window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+        notification: {close: () => {}, data: {user_id: 200, custom: {msg_id: msgId}}},
+        action: '',
+        waitUntil: (promise: Promise<any>) => handled = promise
+      }));
+      return handled!;
+    };
+
+    mocks.isUsingPasscode = true;
+    await ping(undefined, {baseUrl: 'https://web.teagram.io/'}, {1: 100, 2: 200});
+    expect(mocks.saved.get('push_accounts') ?? {}).toEqual({});
+    await click('before-reset');
+    expect(openWindow).toHaveBeenCalledOnce();
+    expect(new URL(openWindow.mock.calls[0][0]).searchParams.get('account')).toBe('2');
+
+    resetPushAccounts();
+    await click('after-reset');
+    expect(openWindow).toHaveBeenCalledTimes(2);
+    expect(new URL(openWindow.mock.calls[1][0]).searchParams.has('account')).toBe(false);
   });
 
   test('opens account 1 without a stale account query and delivers its pending click', async() => {
