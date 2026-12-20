@@ -43,7 +43,7 @@ import showStoryViewersPopup from '@components/popups/storyViewers';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {copyTextToClipboard} from '@helpers/clipboard';
-import {openPeerStories} from '@components/stories/openPeerStories';
+import type {openPeerStories} from '@components/stories/openPeerStories';
 import openWithRetry from '@components/openWithRetry';
 import {hideToast, toastNew} from '@components/toast';
 import debounce from '@helpers/schedulers/debounce';
@@ -4638,11 +4638,15 @@ export const createStoriesViewerWithStory = (
 export const createStoriesViewerWithPeer = (props: Parameters<typeof openPeerStories>[0], source?: 'notification') => {
   const session = getAccountSession();
   const {appStoriesManager} = bindManagersToSession(rootScope.managers);
-  const open = () => openPeerStories(props, appStoriesManager, {
-    createStoriesViewer, createStoriesViewerWithStory, toastNew
-  });
+  const canOpen = () => !isSessionLeaving(session);
+  const open = async() => {
+    const {openPeerStories} = await import('./openPeerStories');
+    return canOpen() && openPeerStories(props, appStoriesManager, {
+      canOpen, createStoriesViewer, createStoriesViewerWithStory, toastNew
+    });
+  };
   // Notification delivery owns retries and revalidates the recipient on each attempt.
-  return source === 'notification' ? open() : openWithRetry(open, console.error, () => !isSessionLeaving(session));
+  return source === 'notification' ? open() : openWithRetry(open, console.error, canOpen);
 };
 
 // export const openStories = (target?: Parameters<typeof StoriesViewer>[0]['target'], onExit?: () => void) => {

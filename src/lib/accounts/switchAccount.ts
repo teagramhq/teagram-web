@@ -117,7 +117,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   } catch(error) {
     log.error('could not read account before switching', to, error);
     const storageOffline = !!error && typeof error === 'object' && 'type' in error && error.type === 'STORAGE_OFFLINE';
-    const showRetryPopup = (retry = () => switchAccount(to)) => {
+    const showRetryPopup = (retry = () => switchAccount(to, {expectedUserId: options.expectedUserId})) => {
       return confirmationPopup({
         titleLangKey: 'MultiAccount.SwitchFailedTitle',
         descriptionLangKey: 'MultiAccount.SwitchFailed',
@@ -156,7 +156,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     }
 
     appImManager.goOffline();
-    await reloadIntoAccount(to);
+    await reloadIntoAccount(to, from);
     return false;
   }
 
@@ -164,12 +164,12 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     return await switchInPlace(from, to, options);
   } catch(err) {
     log.error('account switch failed, reloading into the account', err);
-    await reloadIntoAccount(to);
+    await reloadIntoAccount(to, from, options.expectedUserId);
     return false;
   }
 }
 
-export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber, {underCover}: SwitchAccountOptions): Promise<boolean> {
+export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccountNumber, {underCover, expectedUserId}: SwitchAccountOptions): Promise<boolean> {
   // * in the document before anything changes, or the first announcement is not read
   const announcement = getAnnouncementRegion();
 
@@ -190,10 +190,21 @@ export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccount
     Promise.race([closedScreensSaved, pause(CLOSED_SCREENS_SAVE_TIMEOUT)])
   ]);
 
-  appImManager.closeForAccountSwitch(to);
-  appDialogsManager.closeForAccountSwitch();
+  // Keep the current chat intact until the proxy confirms the notification recipient.
+  const closeChats = () => {
+    appImManager.closeForAccountSwitch(to);
+    appDialogsManager.closeForAccountSwitch();
+  };
+  if(!expectedUserId) closeChats();
 
-  if(await apiManagerProxy.switchAccount(to) === 'reload') return false;
+  const result = expectedUserId ?
+    await apiManagerProxy.switchAccount(to, expectedUserId, closeChats) :
+    await apiManagerProxy.switchAccount(to);
+  if(result === 'stale') {
+    if(!underCover) await toggleChatListShown(true);
+    return false;
+  }
+  if(result === 'reload') return false;
 
   // * a call's panels stay, and so does what Escape and Back do to them
   appNavigationController.resetForAccountSwitch(createAppURLForAccount(to), [
@@ -223,12 +234,17 @@ export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccount
 }
 
 // * the reload into the account: what a switch in place cannot do, or failed doing
-async function reloadIntoAccount(accountNumber: ActiveAccountNumber) {
+async function reloadIntoAccount(accountNumber: ActiveAccountNumber, from: ActiveAccountNumber, expectedUserId?: number) {
   // * the reloaded tab has to find the passcode key again, unless another tab is there to hand it over
   if(await DeferredIsUsingPasscode.isUsingPasscode() && apiManagerProxy.getOpenTabsCount() <= 1) {
     await saveEncryptionKeyForHandoff();
   }
 
+  // Recovery may follow a partial switch. Never reload into a replacement account.
+  if(expectedUserId && !await AccountController.holds(accountNumber, expectedUserId).catch(() => false)) {
+    changeAccount(from);
+    return;
+  }
   changeAccount(accountNumber);
 }
 

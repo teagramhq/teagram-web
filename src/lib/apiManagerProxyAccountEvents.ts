@@ -30,7 +30,7 @@ type LoggingOutState = {
 const loggingOutStates = new WeakMap<object, LoggingOutState>();
 
 type AccountData = Awaited<ReturnType<typeof AccountController.get>>;
-export type AccountSwitchResult = 'switched' | 'reload';
+export type AccountSwitchResult = 'switched' | 'reload' | 'stale';
 
 export type AccountSwitchHost = {
   invoke: (method: string, params?: unknown) => Promise<unknown>,
@@ -106,33 +106,34 @@ export function handleLoggingOut(
   });
 }
 
-async function workerUserMatches(
+export async function switchAccount(
+  proxy: AccountSwitchHost,
   accountNumber: ActiveAccountNumber,
-  userId: PeerId,
-  readWorkerUserId: () => Promise<PeerId | undefined>
-) {
-  const workerUserId = await readWorkerUserId();
-  if(!(await AccountController.holds(accountNumber, userId))) {
-    throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});
-  }
-  return String(workerUserId) === String(userId);
-}
-
-export async function switchAccount(proxy: AccountSwitchHost, accountNumber: ActiveAccountNumber): Promise<AccountSwitchResult> {
+  expectedUserId?: number,
+  beforeSwitch?: () => void
+): Promise<AccountSwitchResult> {
   const accountData = await AccountController.get(accountNumber, true);
+  if(expectedUserId && accountData.userId !== expectedUserId) return 'stale';
   // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
   if(!AccountController.isSignedIn(accountData)) {
+    if(expectedUserId) return 'stale';
     throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});
   }
 
   // * Web A can replace a production slot while its worker still holds the previous user's managers and mirrors.
-  if(!(await workerUserMatches(accountNumber, accountData.userId, () => proxy.invoke('getAccountUserId', {accountNumber}) as Promise<PeerId | undefined>))) {
+  const workerUserId = await proxy.invoke('getAccountUserId', {accountNumber});
+  if(!await AccountController.holds(accountNumber, expectedUserId ?? accountData.userId)) {
+    if(expectedUserId) return 'stale';
+    throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});
+  }
+  if(String(workerUserId) !== String(accountData.userId)) {
     proxy.invokeVoid('terminate', undefined);
     proxy.closeMTProtoWorker();
     appNavigationController.reload(createAppURLForAccount(accountNumber));
     return 'reload';
   }
 
+  beforeSwitch?.();
   setCurrentAccount(accountNumber);
   void proxy.dispatchUserAuth(true, accountData);
   // * the session of the account switched to, which begins here

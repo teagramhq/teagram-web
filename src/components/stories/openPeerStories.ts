@@ -8,7 +8,8 @@ export async function openPeerStories(
     shouldOpen?: () => boolean | Promise<boolean>
   },
   appStoriesManager: Pick<AppManagers['appStoriesManager'], 'getPeerStories' | 'getStoryById'>,
-  {createStoriesViewer, createStoriesViewerWithStory, toastNew}: {
+  {canOpen, createStoriesViewer, createStoriesViewerWithStory, toastNew}: {
+    canOpen: () => boolean,
     createStoriesViewer: typeof import('./viewer').createStoriesViewer,
     createStoriesViewerWithStory: typeof import('./viewer').createStoriesViewerWithStory,
     toastNew: typeof import('@components/toast').toastNew
@@ -16,14 +17,13 @@ export async function openPeerStories(
 ): Promise<boolean> {
   const [, rest] = splitProps(props, ['peerId', 'id', 'shouldOpen']);
   const peerStories = await appStoriesManager.getPeerStories(props.peerId);
-  if(props.shouldOpen && !await props.shouldOpen()) {
+  if((props.shouldOpen && !await props.shouldOpen()) || !canOpen()) {
     return false;
   }
 
-  const storyIndex = props.id ? peerStories.stories.findIndex((story) => story.id === props.id) : undefined;
   if(props.id) {
     const storyItem = await appStoriesManager.getStoryById(props.peerId, props.id, false, 'reject');
-    if(props.shouldOpen && !await props.shouldOpen()) {
+    if((props.shouldOpen && !await props.shouldOpen()) || !canOpen()) {
       return false;
     }
 
@@ -41,13 +41,17 @@ export async function openPeerStories(
     return true;
   }
 
+  if(!peerStories.stories.length) {
+    toastNew({langPackKey: 'Story.ExpiredToast'});
+    return true;
+  }
+
   createStoriesViewer({
     ...rest,
     peers: [{
       peerId: props.peerId,
       stories: peerStories.stories,
       maxReadId: peerStories.max_read_id,
-      index: storyIndex,
       count: peerStories.stories.length
     }],
     index: 0

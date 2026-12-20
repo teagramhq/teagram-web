@@ -1646,18 +1646,16 @@ export default class AppStoriesManager extends AppManager {
   }
 
   public fetchSingleStories(cache: StoriesPeerCache) {
-    return cache.getStoriesPromise ??= pause(0).then(() => {
+    return cache.getStoriesPromise ??= pause(0).then(async() => {
       const ids = [...cache.getStoriesPromises.keys()];
 
-      const promise = this.apiManager.invokeApi('stories.getStoriesByID', {
-        peer: this.appPeersManager.getInputPeerById(cache.peerId),
-        id: ids
-      }, {floodMaxTimeout: Infinity});
-
-      const resolve = (storyItems: StoryItem.storyItem[]) => {
-        const map: Map<typeof storyItems[0]['id'], typeof storyItems[0]> = new Map(
-          storyItems.map((storyItem) => [storyItem.id, storyItem])
-        );
+      try {
+        const response = await this.apiManager.invokeApi('stories.getStoriesByID', {
+          peer: this.appPeersManager.getInputPeerById(cache.peerId),
+          id: ids
+        }, {floodMaxTimeout: Infinity});
+        const storyItems = this.saveStoriesStories(response, cache, undefined, true);
+        const map = new Map(storyItems.map((storyItem) => [storyItem.id, storyItem]));
 
         for(const id of ids) {
           const storyItem = map.get(id);
@@ -1669,25 +1667,20 @@ export default class AppStoriesManager extends AppManager {
           cache.getStoriesPromises.delete(id);
           promise.resolve(storyItem);
         }
-      };
-
-      promise.then((storiesStories) => {
-        const storyItems = this.saveStoriesStories(storiesStories, cache, undefined, true);
-        resolve(storyItems);
         this.rootScope.dispatchEvent('stories_downloaded', {peerId: cache.peerId, ids});
-      }, (error) => {
-        // Only a successful response can confirm that a story is gone.
+      } catch(error) {
+        // Only a successfully processed response can confirm that a story is gone.
         for(const id of ids) {
           const pending = cache.getStoriesPromises.get(id);
           cache.getStoriesPromises.delete(id);
-          pending.reject(error);
+          pending?.reject(error);
         }
-      }).finally(() => {
+      } finally {
         cache.getStoriesPromise = undefined;
         if(cache.getStoriesPromises.size) {
           this.fetchSingleStories(cache);
         }
-      });
+      }
     });
   }
 

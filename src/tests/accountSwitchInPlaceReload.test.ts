@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   dispatchEventSingle: vi.fn(),
   notificationSwitch: vi.fn(),
   openAfterAccountSwitch: vi.fn(),
+  closeChat: vi.fn(),
+  closeDialogs: vi.fn(),
+  closeScreens: vi.fn(),
   openDialogsAfterAccountSwitch: vi.fn(),
   resetNavigation: vi.fn(),
   resetPlayback: vi.fn(),
@@ -42,14 +45,14 @@ vi.mock('@stores/appState', () => ({replaceAppStateSilent: mocks.replaceAppState
 vi.mock('@lib/apiManagerProxy', () => ({default: {switchAccount: mocks.switchAccount}}));
 vi.mock('@helpers/toggleStorages', () => ({default: vi.fn()}));
 vi.mock('@lib/webPushApiManager', () => ({default: {unsubscribe: vi.fn()}}));
-vi.mock('@lib/appImManager', () => ({default: {closeForAccountSwitch: vi.fn(), openAfterAccountSwitch: mocks.openAfterAccountSwitch}}));
-vi.mock('@lib/appDialogsManager', () => ({default: {closeForAccountSwitch: vi.fn(), openAfterAccountSwitch: mocks.openDialogsAfterAccountSwitch}}));
+vi.mock('@lib/appImManager', () => ({default: {closeForAccountSwitch: mocks.closeChat, openAfterAccountSwitch: mocks.openAfterAccountSwitch}}));
+vi.mock('@lib/appDialogsManager', () => ({default: {closeForAccountSwitch: mocks.closeDialogs, openAfterAccountSwitch: mocks.openDialogsAfterAccountSwitch}}));
 vi.mock('@lib/rootScope', () => ({default: {dispatchEventSingle: mocks.dispatchEventSingle, premium: false, myId: 1}}));
 vi.mock('@lib/singleInstance', () => ({default: {onAccountSwitch: vi.fn()}}));
 vi.mock('@lib/uiNotificationsManager', () => ({default: {onAccountSwitch: mocks.notificationSwitch}}));
 vi.mock('@components/sidebarLeft', () => ({default: {
   sidebarEl: {append: vi.fn(), querySelector: () => ({classList: {remove: vi.fn(), add: vi.fn()}})},
-  closeEverythingInside: vi.fn(),
+  closeEverythingInside: mocks.closeScreens,
   initNavigation: vi.fn()
 }}));
 vi.mock('@components/sidebarRight', () => ({default: {closeAllTabs: vi.fn(), hide: vi.fn()}}));
@@ -82,6 +85,56 @@ import switchAccount, {switchInPlace} from '@lib/accounts/switchAccount';
 import {switchAccount as switchWorkerAccount} from '@lib/apiManagerProxyAccountEvents';
 
 afterEach(() => vi.restoreAllMocks());
+
+test.each(['teardown', 'worker lookup'])('keeps the current chat when the notification slot changes during %s', async(phase) => {
+  vi.clearAllMocks();
+  let userId = 200;
+  mocks.accountGet.mockImplementation(async() => ({userId}));
+  mocks.accountIsForeign.mockReturnValue(false);
+  mocks.accountIsSignedIn.mockReturnValue(true);
+  mocks.accountHolds.mockImplementation(async(_slot, expected) => expected === userId);
+  mocks.closeScreens.mockImplementationOnce(() => {
+    if(phase === 'teardown') userId = 300;
+  });
+  const proxy = {
+    invoke: vi.fn(async() => {
+      userId = 300;
+      return 200;
+    }),
+    invokeVoid: vi.fn(),
+    closeMTProtoWorker: vi.fn(),
+    updateTabState: vi.fn(),
+    dispatchUserAuth: vi.fn(),
+    mirrors: {} as any,
+    appConfig: undefined as unknown
+  };
+  mocks.switchAccount.mockImplementationOnce((to, expectedUserId, beforeSwitch) =>
+    switchWorkerAccount(proxy, to, expectedUserId, beforeSwitch));
+  await expect(switchAccount(2, {expectedUserId: 200})).resolves.toBe(false);
+  expect(userId).toBe(300);
+  expect(mocks.closeChat).not.toHaveBeenCalled();
+  expect(mocks.closeDialogs).not.toHaveBeenCalled();
+  expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
+  expect(mocks.changeAccount).not.toHaveBeenCalled();
+  expect(mocks.reload).not.toHaveBeenCalled();
+  expect(proxy.updateTabState).not.toHaveBeenCalled();
+  expect(proxy.invokeVoid).not.toHaveBeenCalled();
+  expect(mocks.resetNavigation).not.toHaveBeenCalled();
+});
+
+test('reload recovery revalidates the notification recipient before navigating', async() => {
+  vi.clearAllMocks();
+  mocks.accountGet.mockResolvedValue({userId: 200});
+  mocks.accountIsForeign.mockReturnValue(false);
+  mocks.switchAccount.mockRejectedValueOnce(new Error('mirror failed'));
+  mocks.accountHolds.mockResolvedValue(false);
+  await expect(switchAccount(2, {expectedUserId: 200})).resolves.toBe(false);
+  expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
+  expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
+  expect(mocks.changeAccount).not.toHaveBeenCalledWith(2);
+  expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
+  vi.clearAllMocks();
+});
 
 test('a switch that reloads skips all in-place success handlers', async() => {
   const switched = await switchInPlace(1, 2, {});
@@ -140,7 +193,8 @@ test('a worker identity mismatch returns reload before publishing the new accoun
   expect(clearHistoryStorage).not.toHaveBeenCalled();
 });
 
-test('a failed self lookup rejects before the switch success handlers run', async() => {
+test.each([undefined, 1])('a failed self lookup rejects before success handlers with expected user %s', async(expectedUserId) => {
+  vi.clearAllMocks();
   const error = new Error('self lookup failed');
   const state = {};
   const selfLookup = vi.fn().mockRejectedValue(error);
@@ -169,10 +223,15 @@ test('a failed self lookup rejects before the switch success handlers run', asyn
     appConfig: undefined as unknown,
     mirrors: {} as any
   };
-  mocks.switchAccount.mockImplementationOnce(() => switchWorkerAccount(proxy, 2));
+  mocks.switchAccount.mockImplementationOnce((to, expected, beforeSwitch) =>
+    switchWorkerAccount(proxy, to, expected, beforeSwitch));
 
-  await expect(switchInPlace(1, 2, {})).rejects.toBe(error);
+  await expect(switchInPlace(1, 2, {expectedUserId})).rejects.toBe(error);
 
+  expect(mocks.closeChat).toHaveBeenCalledExactlyOnceWith(2);
+  expect(mocks.closeDialogs).toHaveBeenCalledOnce();
+  expect(mocks.closeDialogs).toHaveBeenCalledBefore(mocks.setCurrentAccount);
+  if(expectedUserId) expect(mocks.accountHolds).toHaveBeenCalledBefore(mocks.closeChat);
   expect(selfLookup).toHaveBeenCalledWith([{_: 'inputUserSelf'}]);
   expect(mocks.dispatchEventSingle).not.toHaveBeenCalled();
   expect(mocks.notificationSwitch).not.toHaveBeenCalled();

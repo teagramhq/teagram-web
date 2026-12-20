@@ -11,8 +11,8 @@ const toast = vi.hoisted(() => vi.fn());
 vi.mock('@components/stories/openPeerStories', async(importOriginal) => {
   const {openPeerStories} = await importOriginal<typeof import('@components/stories/openPeerStories')>();
   return {
-    openPeerStories: (...[props, stories]: Parameters<typeof openPeerStories>) =>
-      openPeerStories(props, stories, {createStoriesViewer: mount, createStoriesViewerWithStory: mount, toastNew: toast})
+    openPeerStories: (...[props, stories, ui]: Parameters<typeof openPeerStories>) =>
+      openPeerStories(props, stories, {...ui, createStoriesViewer: mount, createStoriesViewerWithStory: mount, toastNew: toast})
   };
 });
 
@@ -68,6 +68,25 @@ test.each(['cancel', 'switch'])('stops a failed story URL open on %s', async(act
   expect(getStoryById).toHaveBeenCalledOnce();
   expect(mount).not.toHaveBeenCalled();
   expect(toast).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['URL', 'peer'], ['URL', 'single'], ['notification', 'peer'], ['notification', 'single']
+])('discards a successful %s %s read while the account is leaving', async(source, read) => {
+  const delayed = read === 'peer' ? getPeerStories : getStoryById;
+  let finish!: () => void;
+  delayed.mockReturnValueOnce(new Promise((resolve) => {
+    finish = () => resolve(read === 'peer' ? {stories: [{id: 9}]} : {id: 9});
+  }));
+  const opened = source === 'URL' ? openStoryUrl() : new AppImManager().openStoriesForPeer((200).toPeerId(), 9);
+  await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
+  setAccountSwitchingTo(2);
+  finish();
+  await expect(opened).resolves.toBe(false);
+  expect(getStoryById).toHaveBeenCalledTimes(read === 'peer' ? 0 : 1);
+  expect(mount).not.toHaveBeenCalled();
+  expect(toast).not.toHaveBeenCalled();
+  expect(retry).not.toHaveBeenCalled();
 });
 
 test('leaves a rejected story open to the notification retry handler', async() => {

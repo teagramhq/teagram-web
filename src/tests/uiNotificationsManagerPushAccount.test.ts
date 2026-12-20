@@ -330,13 +330,13 @@ function storyViewer() {
   const getPeerStories = vi.fn().mockResolvedValue({stories: [{id: 9}]});
   const getStoryById = vi.fn().mockResolvedValue({id: 9});
   mocks.bindManagers.mockReturnValue({
-    appUsersManager: {getSelf: async() => ({id: 200})}
+    appUsersManager: {getSelf: async() => ({id: 200}), hasUser: async() => true}
   });
   const mount = vi.fn();
   const toast = vi.fn();
   mocks.openStoriesForPeer.mockImplementation((peerId, id, shouldOpen) =>
     openPeerStories({peerId, id, shouldOpen}, {getPeerStories, getStoryById}, {
-      createStoriesViewer: mount, createStoriesViewerWithStory: mount, toastNew: toast
+      canOpen: () => true, createStoriesViewer: mount, createStoriesViewerWithStory: mount, toastNew: toast
     }));
   const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
   .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
@@ -344,29 +344,50 @@ function storyViewer() {
   return {mount, toast, getPeerStories, getStoryById};
 }
 
-test('retries the same reaction after a failed story fetch without caching expiry', async() => {
+test.each(['fetch', 'save'])('retries the same reaction after a failed story %s without caching expiry', async(phase) => {
   const {toast, mount, getStoryById} = storyViewer();
-  const invokeApi = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({stories: [{id: 9}]});
+  const invokeApi = vi.fn().mockResolvedValue({stories: [{id: 9}]});
+  const saveStoriesStories = vi.fn(({stories}) => stories);
+  if(phase === 'fetch') invokeApi.mockRejectedValueOnce(new Error('offline'));
+  else saveStoriesStories.mockImplementationOnce(() => {throw new Error('save failed');});
   const manager = Object.assign(Object.create(AppStoriesManager.prototype), {
     cache: {},
     apiManager: {invokeApi},
     appPeersManager: {getInputPeerById: vi.fn()},
     rootScope: {dispatchEvent: vi.fn()},
-    saveStoriesStories: ({stories}: any) => stories
+    saveStoriesStories
   }) as AppStoriesManager;
   getStoryById.mockImplementation(manager.getStoryById.bind(manager));
   const data = {
-    clickId: 'offline-reaction', accountNumber: 2, user_id: 200, loc_key: 'REACT_STORY',
+    clickId: phase + '-reaction', accountNumber: 2, user_id: 200, loc_key: 'REACT_STORY',
     custom: {story_id: '9', peerId: '200'}
   };
   await expect(mocks.clickHandler!(data)).resolves.toBe(false);
-  expect(manager.getPeerStoriesCache((200).toPeerId()).deleted.has(9)).toBe(false);
+  const cache = manager.getPeerStoriesCache((200).toPeerId());
+  expect(cache.deleted.has(9)).toBe(false);
+  expect(cache.getStoriesPromises.size).toBe(0);
+  expect(invokeApi).toHaveBeenCalledOnce();
   expect(mount).not.toHaveBeenCalled();
   await expect(mocks.clickHandler!(data)).resolves.toBe(true);
   await expect(mocks.clickHandler!(data)).resolves.toBe(true);
   expect(invokeApi).toHaveBeenCalledTimes(2);
   expect(mount).toHaveBeenCalledOnce();
   expect(toast).not.toHaveBeenCalled();
+});
+
+test('acknowledges an empty story list once without mounting a viewer', async() => {
+  const {toast, mount, getPeerStories, getStoryById} = storyViewer();
+  getPeerStories.mockResolvedValue({stories: []});
+  const data = {
+    clickId: 'expired-stories', accountNumber: 2, user_id: 200, loc_key: 'STORY',
+    custom: {story_id: '9', peerId: '7'}
+  };
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(getPeerStories).toHaveBeenCalledOnce();
+  expect(getStoryById).not.toHaveBeenCalled();
+  expect(toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Story.ExpiredToast'});
+  expect(mount).not.toHaveBeenCalled();
 });
 
 test('acknowledges an expired reaction so subsequent pings do not repeat its toast', async() => {

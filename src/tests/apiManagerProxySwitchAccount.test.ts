@@ -25,6 +25,17 @@ afterEach(() => {
   vi.mocked(setCurrentAccount).mockClear();
 });
 
+test('the proxy refuses a replaced notification slot before switching or reloading', async() => {
+  const proxy = (await import('@lib/apiManagerProxy')).default;
+  vi.spyOn(AccountController, 'get').mockResolvedValue({userId: (300).toPeerId()});
+  const reload = vi.spyOn(appNavigationController, 'reload').mockImplementation(() => {});
+  const invoke = vi.spyOn(proxy, 'invoke').mockResolvedValue(200 as any);
+  await expect(proxy.switchAccount(2, 200)).resolves.toBe('stale');
+  expect(invoke).not.toHaveBeenCalled();
+  expect(reload).not.toHaveBeenCalled();
+  expect(setCurrentAccount).not.toHaveBeenCalled();
+});
+
 // * the menu of accounts was opened while the slot still held this client's account; by the click Web A has
 // * taken it, or the sign-out emptied it
 test.each([
