@@ -53,6 +53,66 @@ test('overlapping account saves survive a fresh read through real IndexedDB tran
   expect(await fresh.get(['account1', 'account3'])).toEqual([account1, account3]);
 });
 
+test('a concurrent account save does not restore a deleted account in IndexedDB', async() => {
+  const tabA = await openTab();
+  await tabA.save(['account2', 'account3'], [{userId: 2}, {userId: 3}]);
+  const tabB = await openTab();
+  const updated = {userId: 3, dcId: 4};
+
+  await Promise.all([tabA.delete('account2'), tabB.save('account3', updated)]);
+
+  const fresh = await openTab();
+  expect(await fresh.get(['account2', 'account3'])).toEqual([undefined, updated]);
+});
+
+test('a clear prevents a stale tab from restoring accounts and permits fresh IndexedDB writes', async() => {
+  const tabA = await openTab();
+  await tabA.save('account2', {userId: 2});
+  const tabB = await openTab();
+
+  await tabA.clear();
+  await expect(tabB.save('account3', {userId: 3})).rejects.toThrow(/cleared/);
+  await tabB.flush();
+  const fresh = await openTab();
+  expect(await fresh.getAllEntries()).toEqual([]);
+  await fresh.save('account1', {userId: 1});
+  const reopened = await openTab();
+  expect(await reopened.getAllEntries()).toEqual([['account1', {userId: 1}]]);
+});
+
+test('a stale ciphertext comparison aborts both updates and deletes in one IndexedDB transaction', async() => {
+  const {getCommonDatabaseState} = await import('@config/databases/state');
+  const {default: IDBStorage} = await import('@lib/files/idb');
+  const store = new IDBStorage(getCommonDatabaseState(), 'localStorage__encrypted');
+  await store.save(['data', 'data_revision'], [new Uint8Array([1]), 4]);
+  const stale = await store.get<Uint8Array>('data');
+  const newer = new Uint8Array([2]);
+  await store.save('data', newer);
+
+  await expect(store.compareAndWrite([
+    {key: 'data_revision', present: true, value: 4},
+    {key: 'data', present: true, value: stale}
+  ], [['data_revision', 5]], ['data'])).resolves.toBe(false);
+  expect(await store.get(['data', 'data_revision'])).toEqual([newer, 4]);
+});
+
+test('locked recovery names the store and explains how to retry without waiting inside the lock', async() => {
+  const {default: AppStorage} = await import('@lib/storage');
+  const {default: passcode} = await import('@lib/passcode/deferredIsUsingPasscode');
+  const {getDatabaseState} = await import('@config/databases/state');
+  const {default: IDBStorage} = await import('@lib/files/idb');
+  const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
+  const db = getDatabaseState(1);
+  passcode.resolveDeferred(true);
+  const plain = new IDBStorage(db, 'webapp');
+  await plain.save('item', 'pending');
+  new AppStorage(db, 'webapp');
+
+  await expect(withPasscodeStorageMigrationLock(() => AppStorage.loadEncryptedForAll(true)))
+  .rejects.toThrow(/webapp.*unlock the app, then retry/i);
+  expect(await plain.get('item')).toBe('pending');
+});
+
 test.each(['unlock', 'clear', 'remove'])('a locked session waits outside the migration lock until %s', async(action) => {
   const otherTab = await openTab();
   const tab = await openTab();

@@ -76,6 +76,7 @@ export class ApiManager extends ApiManagerMethods {
   // * Perfect Forward Secrecy: temporary keys per DC, and per its media cluster
   private tempAuthKeys: {[dcIdAndCluster: string]: TempAuthKeys};
   private baseDcId: DcId;
+  private baseDcWrite?: {failed: boolean};
   private finishFirstDialogsDispatchTrace?: () => void;
 
   private afterMessageTempIds: {
@@ -447,11 +448,9 @@ export class ApiManager extends ApiManagerMethods {
   public setBaseDcId(dcId: DcId) {
     dcId = assertValidDcId(dcId);
     const wasDcId = this.baseDcId;
-    if(wasDcId && wasDcId === dcId) {
-      return;
-    }
+    if(wasDcId === dcId && !this.baseDcWrite?.failed) return;
 
-    if(wasDcId) { // if migrated set ondrain
+    if(wasDcId && wasDcId !== dcId) { // if migrated set ondrain
       this.getNetworker(wasDcId).then((networker) => {
         this.setOnDrainIfNeeded(networker);
       });
@@ -459,9 +458,15 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = dcId;
 
+    // Only the latest write can make the next explicit save retry this DC.
+    const write = {failed: false};
+    this.baseDcWrite = write;
     void AccountController.update(this.getAccountNumber(), {
       dcId: this.baseDcId as TrueDcId
-    }).catch((error) => this.log.error('failed to persist base dc', error));
+    }).catch((error) => {
+      write.failed = true;
+      this.log.error('failed to persist base dc', error);
+    });
   }
 
   public async logOut(migrateAccountTo?: ActiveAccountNumber) {
@@ -1077,6 +1082,7 @@ export class ApiManager extends ApiManagerMethods {
 
         if(error.code === 401 && this.baseDcId === dcId) {
           if(error.type !== 'SESSION_PASSWORD_NEEDED') {
+            this.baseDcWrite = undefined;
             const accountNumber = this.getAccountNumber();
             void AccountController.update(accountNumber, {
               dcId: undefined

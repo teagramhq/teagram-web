@@ -1,3 +1,4 @@
+import {setImmediate} from 'node:timers/promises';
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest';
 
 import {getServerStoragePrefix} from '@config/serverContext';
@@ -21,7 +22,7 @@ const shared = vi.hoisted(() => {
       error: (...args: unknown[]) => writeLog('error', prefix, args)
     }
   );
-  const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
+  const tick = () => vi.isFakeTimers() ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, 2));
   return {
     idb,
     locks,
@@ -280,7 +281,14 @@ beforeEach(() => {
   Object.defineProperty(navigator, 'locks', {value: {request: requestLock}, configurable: true});
 });
 
+// Drain the mock IDB and lock promises while the real save throttle stays paused.
+async function waitForStagedSave() {
+  await setImmediate();
+  expect(vi.getTimerCount()).toBeGreaterThan(0);
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   delete (navigator as any).locks;
 });
 
@@ -525,21 +533,18 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
-    const originalThrottle = (tabB as any).saveToIDBThrottled;
-    (tabB as any).saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+    vi.useFakeTimers();
 
     const cancelledSave = tabB.save('account2', {dc4_auth_key: 'cancelled'});
-    await vi.waitFor(() => {
-      expect((tabB as any).pendingChanges.has('account2')).toBe(true);
-      expect((tabB as any).pendingSaves).toHaveLength(1);
-    });
+    await waitForStagedSave();
+    expect(await tabB.get(['account2'])).toEqual([{dc4_auth_key: 'cancelled'}]);
 
     shared.failNextDataDelete = true;
     const clearing = tabB.clear();
     await expect(cancelledSave).rejects.toThrow('injected IndexedDB data delete failure');
     await expect(clearing).rejects.toThrow('injected IndexedDB data delete failure');
 
-    (tabB as any).saveToIDBThrottled = originalThrottle;
+    vi.useRealTimers();
     await tabA.delete('account2');
     await tabB.save('account3', {dc4_auth_key: 'b3'});
 
@@ -570,8 +575,10 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const encryptedUnderNewKey = shared.idb.get('data')?.slice();
     expect(readRecord(KEY_NEW)).toEqual(seeded());
 
-    tab.pendingChanges.set('account1', {present: true, value: {dc2_server_salt: 'a1-before-key-switch'}});
-    await expect(tab.flush()).rejects.toThrow();
+    vi.useFakeTimers();
+    const saving = tab.save('account1', {dc2_server_salt: 'a1-before-key-switch'});
+    await waitForStagedSave();
+    await Promise.all([expect(saving).rejects.toThrow(), expect(tab.flush()).rejects.toThrow()]);
     expect(shared.idb.get('data')).toEqual(encryptedUnderNewKey);
 
     tab.keyStore.save(KEY_NEW);
@@ -818,7 +825,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     tabB.keyStore.resetDeferred();
 
     const staleSave = tabB.save('account2', {dc4_auth_key: 'stale'});
-    await vi.waitFor(() => expect(tabB.pendingChanges.has('account2')).toBe(true));
+    await vi.waitFor(async() => expect(await tabB.get(['account2'])).toEqual([{dc4_auth_key: 'stale'}]));
     await tabA.clear();
     await tabA.save('account1', {dc2_server_salt: 'new-after-clear'});
     tabB.keyStore.save(KEY_OLD);
@@ -974,12 +981,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
     const tabB = await openTab(KEY_OLD);
-    const suppressAutoFlush = (): undefined => undefined;
-    (suppressAutoFlush as any).clear = (): undefined => undefined;
-    tabB.saveToIDBThrottled = suppressAutoFlush;
-
+    vi.useFakeTimers();
     const saving = tabB.save('account3', {dc4_auth_key: 'stale'});
-    await vi.waitFor(() => expect(tabB.pendingSaves).toHaveLength(1));
+    await waitForStagedSave();
     await tabA.clear();
 
     await expect(tabB.flush()).rejects.toThrow(
@@ -1044,11 +1048,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     );
     await tabA.delete('account2');
 
-    const suppressAutoFlush = (): undefined => undefined;
-    (suppressAutoFlush as any).clear = (): undefined => undefined;
-    (tabB as any).saveToIDBThrottled = suppressAutoFlush;
+    vi.useFakeTimers();
     const pendingSave = tabB.save('account3', {dc4_auth_key: 'saved'});
-    await vi.waitFor(() => expect(tabB.pendingSaves).toHaveLength(1));
+    await waitForStagedSave();
 
     await expect(tabB.get(['account2'], false)).resolves.toEqual([undefined]);
     await expect(pendingSave).resolves.toBeUndefined();
@@ -1189,9 +1191,9 @@ describe('two tabs, one encrypted record (passcode on)', () => {
 
   test('losing the key before the first write releases the migration lock without waiting for unlock', async() => {
     const tab = await openTab(KEY_OLD);
-    tab.saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+    vi.useFakeTimers();
     const saving = tab.save('account1', {dc2_server_salt: 'stale'});
-    await vi.waitFor(() => expect(tab.pendingSaves).toHaveLength(1));
+    await waitForStagedSave();
 
     tab.keyStore.resetDeferred();
     const migrated = vi.fn();
@@ -1204,7 +1206,15 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     }
 
     await migration;
-    expect(await outcomes).toMatchObject([{status: 'rejected'}, {status: 'rejected'}]);
+    for(const outcome of await outcomes) {
+      expect(outcome).toMatchObject({
+        status: 'rejected',
+        reason: {message: expect.stringMatching(/localStorage__encrypted.*unlock the passcode, then save again/i)}
+      });
+    }
+    const dropped = shared.logs.find(({level, args}) => level === 'error' && String(args[0]).includes('account1'));
+    expect(dropped).toBeDefined();
+    expect(JSON.stringify(dropped)).not.toContain('stale');
     await tab.flush();
     expect(shared.idb.has('data')).toBe(false);
   });
@@ -1212,24 +1222,19 @@ describe('two tabs, one encrypted record (passcode on)', () => {
   test('a remote clear rejects saves waiting on the throttle before accepting a new save', async() => {
     const clearingTab = await openTab(KEY_OLD);
     const tab = await openTab(KEY_OLD);
-    tab.saveToIDBThrottled = Object.assign((): void => undefined, {clear: (): void => undefined});
+    vi.useFakeTimers();
 
     const beforeClear = tab.save('account1', {dc2_server_salt: 'before-clear'});
     const beforeClearOutcome = beforeClear.then(
       () => ({settled: 'resolved' as const}),
       (error: unknown) => ({settled: 'rejected' as const, error})
     );
-    await vi.waitFor(() => {
-      expect(tab.pendingChanges.has('account1')).toBe(true);
-      expect(tab.pendingSaves).toHaveLength(1);
-    });
+    await waitForStagedSave();
 
     await clearingTab.clear();
     const afterClear = tab.save('account2', {dc4_auth_key: 'after-clear'});
-    await vi.waitFor(() => {
-      expect(tab.pendingChanges.has('account2')).toBe(true);
-      expect(tab.pendingSaves.length).toBeGreaterThanOrEqual(1);
-    });
+    await waitForStagedSave();
+    expect(await tab.get(['account2'])).toEqual([{dc4_auth_key: 'after-clear'}]);
 
     const flushing = tab.flush();
     const beforeClearResult = await beforeClearOutcome;
@@ -1311,8 +1316,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     const loading = tab.loadEncrypted();
 
     await vi.waitFor(() => expect(shared.recordReadCalls).toBeGreaterThan(0));
-    tab.pendingChanges.set('account1', {present: true, value: {dc2_server_salt: 'stale'}});
-    const queuedSave = tab.queueOperation(() => tab.saveToIDB()).catch((error: unknown) => error);
+    const queuedSave = tab.save('account1', {dc2_server_salt: 'stale'}).catch((error: unknown) => error);
     await Promise.resolve();
     const clearing = tab.clear();
     try {
@@ -1329,6 +1333,7 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     }
 
     await expect(loading).resolves.toBeUndefined();
+    expect(await queuedSave).toBeInstanceOf(Error);
     expect(await tab.getAllEntries()).toEqual([]);
   });
 

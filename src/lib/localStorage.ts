@@ -350,6 +350,11 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return this.encryptedStorage;
   }
 
+  private requiresStrictStorage(key: string) {
+    // Legacy DC credentials are stored separately from the encryptable account slots.
+    return this.encryptableKeys.has(key) || /^dc\d+_(auth_key|server_salt)$/.test(key);
+  }
+
   private async shouldUseEncryptableStorage(key: keyof Storage) {
     const isEncryptable = this.encryptableKeys.has(key);
     if(isEncryptable === false) return false;
@@ -423,7 +428,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       return result[0] as Storage[Key];
     }
 
-    return this.localStorageProxy<Storage[Key]>('get', key, useCache);
+    return this.localStorageProxy<Storage[Key]>('get', key, useCache, this.requiresStrictStorage(key));
   }
 
   public async getFresh<Key extends keyof Storage>(key: StringKey<Key>) {
@@ -434,7 +439,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       return value as Storage[Key];
     }
 
-    const value = await this.localStorageProxy<Storage[Key]>('get', key, false);
+    const value = await this.localStorageProxy<Storage[Key]>('get', key, false, this.requiresStrictStorage(key));
     await this.localStorageProxy<void>('set', {[key]: value}, true);
     return value;
   }
@@ -464,10 +469,11 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   public async delete(key: StringKey<keyof Storage>, migrationLockHeld = false) {
     await this.waitEncryptionToFinish();
 
-    if(!this.encryptableKeys.has(key)) return this.localStorageProxy<void>('delete', key);
+    const deletePlain = () => this.localStorageProxy<void>(this.requiresStrictStorage(key) ? 'deleteStrict' : 'delete', key);
+    if(!this.encryptableKeys.has(key)) return deletePlain();
     return this.withCurrentPasscodeMode(
       (enabled, clearEpoch) => enabled ?
-        this.encryptedStorageProxy('delete', key, true, clearEpoch) : this.localStorageProxy<void>('delete', key),
+        this.encryptedStorageProxy('delete', key, true, clearEpoch) : deletePlain(),
       migrationLockHeld
     );
   }

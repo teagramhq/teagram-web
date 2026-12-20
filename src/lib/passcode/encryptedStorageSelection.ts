@@ -32,14 +32,15 @@ export async function createEncryptedStorageSelection<T extends Database<any>>(
   const storage = await context.getEncryptedStorage();
   await storage.ensureLoaded();
   const plainStorage = context.getPlainStorage();
+  const waitForRecoveryKey = () => {
+    if(context.migrationLockHeld) {
+      throw new Error('Passcode recovery needs the encryption key. Unlock the app, then retry.');
+    }
+    return context.waitForEncryptionKey();
+  };
   while(true) {
     const sourceEntries = await plainStorage.getAllEntries();
-    if(sourceEntries.length && !context.hasEncryptionKey()) {
-      if(context.migrationLockHeld) {
-        throw new Error('Passcode recovery cannot wait for the encryption key while holding the migration lock');
-      }
-      await context.waitForEncryptionKey();
-    }
+    if(sourceEntries.length && !context.hasEncryptionKey()) await waitForRecoveryKey();
 
     const result = await withPasscodeStorageMigrationLock(async() => {
       if(!await isPasscodeStorageEnabledPersisted()) return false;
@@ -50,10 +51,7 @@ export async function createEncryptedStorageSelection<T extends Database<any>>(
       return true;
     }, context.migrationLockHeld);
     if(result === undefined) {
-      if(context.migrationLockHeld) {
-        throw new Error('Passcode recovery cannot wait for the encryption key while holding the migration lock');
-      }
-      await context.waitForEncryptionKey();
+      await waitForRecoveryKey();
       continue;
     }
     if(!result) return {kind: 'plain', storage: plainStorage};

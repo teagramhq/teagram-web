@@ -118,6 +118,7 @@ describe('default server localStorage cleanup', () => {
 
     try {
       await expect(storage.localStorageProxy('delete', 'key')).resolves.toBeUndefined();
+      expect(logError).toHaveBeenCalledWith('local storage delete error', failure, 'key');
       await expect(storage.localStorageProxy('deleteStrict', 'key')).rejects.toBe(failure);
       expect(removeItem).toHaveBeenCalledTimes(2);
       expect(logError).toHaveBeenCalledTimes(2);

@@ -7,6 +7,7 @@ import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import LocalStorageController from '@lib/localStorage';
+import sessionStorage from '@lib/sessionStorage';
 
 const KEY = {id: 0x2b} as any as CryptoKey;
 
@@ -48,6 +49,31 @@ beforeEach(async() => {
 afterEach(() => {
   delete (navigator as any).locks;
   vi.resetModules();
+});
+
+test('account removal rejects when the browser cannot delete the plaintext slot', async() => {
+  await sessionStorage.set({account4: {dc2_auth_key: 'original'}});
+  const failure = new Error('removal denied');
+  const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw failure; });
+  try {
+    await expect(AccountController.shiftAccounts(4)).rejects.toBe(failure);
+    await expect(sessionStorage.getFresh('account4')).resolves.toEqual({dc2_auth_key: 'original'});
+    await expect(sessionStorage.delete('dc2_auth_key')).rejects.toBe(failure);
+  } finally {
+    remove.mockRestore();
+  }
+});
+
+test.each(['account2', 'dc2_auth_key', 'user_auth'] as const)('rejects malformed plaintext %s on cached and fresh read paths', async(key) => {
+  localStorage.setItem(key, '{broken');
+  await expect(sessionStorage.get(key)).rejects.toThrow(`Could not parse local storage value for ${key}`);
+  await expect(sessionStorage.getFresh(key)).rejects.toThrow(`Could not parse local storage value for ${key}`);
+});
+
+test('a partial account update preserves malformed credentials for recovery', async() => {
+  localStorage.setItem('account2', '{broken');
+  await expect(AccountController.update(2, {dcId: 2})).rejects.toThrow('Could not parse local storage value for account2');
+  expect(localStorage.getItem('account2')).toBe('{broken');
 });
 
 test('a stale worker cannot save account and legacy auth values after passcode setup', async() => {

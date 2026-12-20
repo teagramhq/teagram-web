@@ -604,8 +604,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const activeKey = firstWrite ? EncryptionKeyStore.getUndeferred() : await EncryptionKeyStore.get();
     this.assertCurrentGeneration(generation, 'before the write');
     if(firstWrite && !activeKey) {
+      const names = Array.from(this.pendingChanges.keys()).join(', ');
       this.pendingChanges.clear();
-      throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}`);
+      this.log.error(`Dropped entries for encrypted store ${this.encryptedStoreName} after key loss: ${names}`);
+      throw new Error(`Missing encryption key for encrypted store ${this.encryptedStoreName}. Unlock the passcode, then save again.`);
     }
     let failedBase: StoredData | null = null;
     let failedBaseKnown = false;
