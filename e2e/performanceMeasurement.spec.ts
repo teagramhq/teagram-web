@@ -197,6 +197,41 @@ test('waits for a fixture row that appears after dialog reconciliation', async({
   expect(resolved).toBe(true);
 });
 
+test('lets the fixture preview finish before locking prefetch for a cold open', async({page}) => {
+  await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="42">Chat</button></div>');
+  await page.evaluate(() => {
+    const item = {div: document.querySelector('.chatlist-chat')};
+    const pending = [item];
+    const events: string[] = (window as any).events = [];
+    (window as any).appDialogsManager = {lazyLoadQueue: {
+      get queue() {
+        if(pending.length && !events.length) {
+          events.push('queued');
+          requestAnimationFrame(() => {
+            if(this.lockPromise) return;
+            pending.pop();
+            this.inProcess.add(item);
+            requestAnimationFrame(() => {
+              this.inProcess.delete(item);
+              events.push('finished');
+            });
+          });
+        }
+        return pending;
+      },
+      inProcess: new Set(),
+      lockPromise: null as Promise<void> | null,
+      lock() { events.push('lock'); this.lockPromise = Promise.resolve(); },
+      unlockAndRefresh() { events.push('unlock'); this.lockPromise = null; }
+    }};
+  });
+
+  await withLockedDialogHistoryPrefetch(page, async() => {
+    await page.evaluate(() => (window as any).events.push('prepare'));
+  }, 42);
+  expect(await page.evaluate(() => (window as any).events)).toEqual(['queued', 'finished', 'lock', 'prepare', 'unlock']);
+});
+
 test('drains another peer before a warm open and releases queued prefetch on mousedown', async({page}) => {
   await page.setContent('<button class="chatlist-chat" data-peer-id="42">Open chat</button>');
   await page.evaluate(() => {

@@ -145,7 +145,9 @@ export async function waitForDialogHistoryPrefetches(page: Page) {
   }, undefined, {timeout: 60_000, polling: 20});
 }
 
-export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>): Promise<T> {
+export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>, waitForPeerId?: number): Promise<T> {
+  // Queued previews cannot start once the dialog queue is locked.
+  if(waitForPeerId !== undefined) await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
   await page.evaluate(() => {
     const queue = (window as any).appDialogsManager?.lazyLoadQueue;
     if(typeof queue?.lock !== 'function' || typeof queue?.unlockAndRefresh !== 'function') {

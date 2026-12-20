@@ -1943,6 +1943,18 @@ test.beforeAll(async({browser}) => {
   }
 });
 
+async function withColdFixtureChat(page: Page, fixture: Fixture, action: (row: Locator) => Promise<void>) {
+  // The first live row can belong to another peer. Let the fixture preview run
+  // before pausing the queue, then drain any in-flight replacement under lock.
+  const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+  await expect(row).toBeVisible({timeout: 60_000});
+  return withLockedDialogHistoryPrefetch(page, async() => {
+    await prepareColdChatOpenStartState(page, fixture);
+    await expect(row).toBeVisible();
+    await action(row);
+  }, fixture.partner);
+}
+
 test('cold fixture chat does not accept another peer history RPC', async({browser}) => {
   const fixture = fixtures['100x']!;
   const otherPeer = fixture.contacts.find((peerId) => peerId !== fixture.partner);
@@ -1958,10 +1970,7 @@ test('cold fixture chat does not accept another peer history RPC', async({browse
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     await page.evaluate(async() => { await (window as any).rootScope.managers.appUsersManager.getContacts(undefined, false, 'none'); });
-    await withLockedDialogHistoryPrefetch(page, async() => {
-      await prepareColdChatOpenStartState(page, fixture);
-      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-      await expect(row).toBeVisible();
+    await withColdFixtureChat(page, fixture, async(row) => {
       await beginScenario(page, requests, true);
       await page.evaluate((partner) => {
         const proxy = (window as any).apiManagerProxy;
@@ -2022,10 +2031,7 @@ test('captures the cold fixture chat history RPC', async({browser}) => {
     await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
-    await withLockedDialogHistoryPrefetch(page, async() => {
-      await prepareColdChatOpenStartState(page, fixture);
-      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-      await expect(row).toBeVisible();
+    await withColdFixtureChat(page, fixture, async(row) => {
       await beginScenario(page, requests, true);
       const offset = serverRpcTraceOffset();
       await startMeasurementAtClick(row, true);
@@ -2056,10 +2062,7 @@ test('cold fixture chat can start its history RPC before click', async({browser}
     await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
-    await withLockedDialogHistoryPrefetch(page, async() => {
-      await prepareColdChatOpenStartState(page, fixture);
-      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-      await expect(row).toBeVisible();
+    await withColdFixtureChat(page, fixture, async(row) => {
       await beginScenario(page, requests, true);
       const offset = serverRpcTraceOffset();
       await startMeasurementAtClick(row, true);
