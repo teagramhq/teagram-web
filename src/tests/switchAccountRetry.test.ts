@@ -1,6 +1,8 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  account: 1,
+  userId: 1,
   proxySwitch: vi.fn(async(_accountNumber: number) => 'reload'),
   confirmationPopup: vi.fn(),
   reload: vi.fn(),
@@ -41,7 +43,7 @@ vi.mock('@lib/logger', async(importOriginal) => {
   };
 });
 vi.mock('@lib/accounts/getCurrentAccount', () => ({
-  getCurrentAccount: () => 1,
+  getCurrentAccount: () => mocks.account,
   getAccountSwitchingTo: (): undefined => undefined,
   setAccountSwitchingTo: vi.fn(),
   setCurrentAccount: vi.fn(),
@@ -56,12 +58,12 @@ vi.mock('@lib/appImManager', () => ({default: {
   goOffline: vi.fn()
 }}));
 vi.mock('@lib/appDialogsManager', () => ({default: {closeForAccountSwitch: vi.fn(), openAfterAccountSwitch: vi.fn()}}));
-vi.mock('@lib/rootScope', () => ({default: Object.assign(new EventTarget(), {dispatchEventSingle: vi.fn(), premium: false, myId: 1})}));
+vi.mock('@lib/rootScope', () => ({default: {dispatchEventSingle: vi.fn(), premium: false, get myId() { return mocks.userId; }}}));
 vi.mock('@lib/singleInstance', () => ({default: {onAccountSwitch: vi.fn()}}));
 vi.mock('@lib/uiNotificationsManager', () => ({default: {onAccountSwitch: vi.fn()}}));
 vi.mock('@components/sidebarLeft', () => ({default: mocks.sidebar}));
 vi.mock('@components/sidebarRight', () => ({default: {closeAllTabs: vi.fn(), hide: vi.fn()}}));
-vi.mock('@components/appNavigationController', () => ({default: {findItemByType: vi.fn(), removeItem: vi.fn(), reload: mocks.reload}}));
+vi.mock('@components/appNavigationController', () => ({default: {findItemByType: vi.fn(), removeItem: vi.fn(), resetForAccountSwitch: vi.fn(), reload: mocks.reload}}));
 vi.mock('@components/appMediaPlaybackController', () => ({default: {resetForAccountSwitch: vi.fn()}}));
 vi.mock('@lib/calls/callAccount', () => ({hasCallInTab: () => false}));
 vi.mock('@components/popups/indexTsx', () => ({default: {POPUPS: []}}));
@@ -86,9 +88,13 @@ vi.mock('@helpers/schedulers', async(importOriginal) => ({
 
 import AccountController from '@lib/accounts/accountController';
 import switchAccount from '@lib/accounts/switchAccount';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {openNativeNotification} from '@lib/uiNotificationsPushClick';
 import appNavigationController from '@components/appNavigationController';
 
 beforeEach(() => {
+  mocks.account = 1;
+  mocks.userId = 1;
   localStorage.clear();
   window.dispatchEvent(new StorageEvent('storage', {key: null}));
   mocks.proxySwitch.mockReset().mockResolvedValue('reload');
@@ -99,6 +105,29 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+it.each([200, 300])('keeps the click through a failed slot read and revalidates user %i after retry', async(userId) => {
+  hotReloadGuard.switchAccount = switchAccount;
+  const open = vi.fn();
+  vi.spyOn(AccountController, 'get')
+  .mockRejectedValueOnce(new Error('fresh slot read failed'))
+  .mockResolvedValue({userId} as any);
+  vi.spyOn(AccountController, 'isForeign').mockReturnValue(false);
+  mocks.proxySwitch.mockImplementation(async(accountNumber) => {
+    mocks.account = accountNumber;
+    mocks.userId = userId;
+    return 'switched';
+  });
+  let accept!: () => void;
+  mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((resolve) => accept = resolve));
+  const click = openNativeNotification({accountNumber: 2, user_id: 200} as any, open);
+  await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledOnce());
+  expect(open).not.toHaveBeenCalled();
+  accept();
+  await expect(click).resolves.toBe(userId === 200);
+  expect(mocks.proxySwitch).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledTimes(userId === 200 ? 1 : 0);
+});
 
 it('retries switching to the requested account after its fresh slot read fails', async() => {
   const getAccount = vi.spyOn(AccountController, 'get')

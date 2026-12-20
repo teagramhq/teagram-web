@@ -45,8 +45,8 @@ export type SwitchAccountOptions = {
   // * the app is out of sight behind the sign-in screens of the account switched to (see addAccount): its
   // * chats need not slide away and back
   underCover?: boolean,
-  /** Lets a caller close its own screen before creating the retry popup. */
-  deferRetryPopup?: (showRetryPopup: () => void) => void
+  /** The caller can close its screen first or wait for the retry to resume a pending action. */
+  deferRetryPopup?: (showRetryPopup: (retry?: () => Promise<boolean>) => Promise<boolean>) => void
 };
 
 let switching: Promise<boolean>;
@@ -115,8 +115,8 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   } catch(error) {
     log.error('could not read account before switching', to, error);
     const storageOffline = !!error && typeof error === 'object' && 'type' in error && error.type === 'STORAGE_OFFLINE';
-    const showRetryPopup = () => {
-      void confirmationPopup({
+    const showRetryPopup = (retry = () => switchAccount(to)) => {
+      return confirmationPopup({
         titleLangKey: 'MultiAccount.SwitchFailedTitle',
         descriptionLangKey: 'MultiAccount.SwitchFailed',
         button: {langKey: storageOffline ? 'BotWebViewReloadPage' : 'MultiAccount.TryAgain'},
@@ -124,11 +124,13 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
       }).then(() => {
         if(storageOffline) {
           appNavigationController.reload();
-        } else {
-          return switchAccount(to);
+          return false;
         }
-      }, noop).catch((retryError) => {
+
+        return retry();
+      }, () => false).catch((retryError) => {
         log.error('account switch retry failed', retryError);
+        return false;
       });
     };
     options.deferRetryPopup ? options.deferRetryPopup(showRetryPopup) : showRetryPopup();

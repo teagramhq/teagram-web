@@ -43,6 +43,7 @@ import showStoryViewersPopup from '@components/popups/storyViewers';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {copyTextToClipboard} from '@helpers/clipboard';
+import {openPeerStories} from '@components/stories/openPeerStories';
 import {hideToast, toastNew} from '@components/toast';
 import debounce from '@helpers/schedulers/debounce';
 import appDownloadManager from '@lib/appDownloadManager';
@@ -4633,57 +4634,10 @@ export const createStoriesViewerWithStory = (
   });
 };
 
-export const createStoriesViewerWithPeer = async(
-  props: Omit<Parameters<typeof createStoriesViewer>[0], 'peers' | 'index'> & {
-    peerId: PeerId,
-    id?: number,
-    shouldOpen?: () => boolean | Promise<boolean>
-  }
-): Promise<boolean> => {
-  const managers = bindManagersToSession(rootScope.managers);
-  const [, rest] = splitProps(props, ['peerId', 'id', 'shouldOpen']);
-  const peerStories = await managers.appStoriesManager.getPeerStories(props.peerId);
-  if(props.shouldOpen && !await props.shouldOpen()) {
-    return false;
-  }
-
-  const storyIndex = props.id ? peerStories.stories.findIndex((story) => story.id === props.id) : undefined;
-  if(props.id) {
-    const storyItem = await managers.appStoriesManager.getStoryById(props.peerId, props.id);
-    if(props.shouldOpen && !await props.shouldOpen()) {
-      return false;
-    }
-
-    if(!storyItem) {
-      toastNew({langPackKey: 'Story.ExpiredToast'});
-      return false;
-    }
-    // if(storyItem) { // own story can be missed in PeerStories
-    //   return createStoriesViewerWithPeer(props);
-    // }
-
-    createStoriesViewerWithStory({
-      ...rest,
-      peerId: props.peerId,
-      storyItem,
-      singleStory: true
-    });
-    return true;
-  }
-
-  createStoriesViewer({
-    ...rest,
-    peers: [{
-      peerId: props.peerId,
-      stories: peerStories.stories,
-      maxReadId: peerStories.max_read_id,
-      index: storyIndex,
-      count: peerStories.stories.length
-    }],
-    index: 0
+export const createStoriesViewerWithPeer = (props: Parameters<typeof openPeerStories>[0]) =>
+  openPeerStories(props, bindManagersToSession(rootScope.managers).appStoriesManager, {
+    createStoriesViewer, createStoriesViewerWithStory, toastNew
   });
-  return true;
-};
 
 // export const openStories = (target?: Parameters<typeof StoriesViewer>[0]['target'], onExit?: () => void) => {
 //   const dispose = render(

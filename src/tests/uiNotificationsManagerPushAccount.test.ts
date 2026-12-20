@@ -2,6 +2,8 @@ import {afterEach, beforeEach, expect, test, vi} from 'vitest';
 import '@helpers/peerIdPolyfill';
 
 const mocks = vi.hoisted(() => ({
+  noServiceWorker: false,
+  verifiedWorker: {server: 'profile', userId: 200},
   currentAccount: 3,
   currentUserId: undefined as number | undefined,
   addPushListener: vi.fn(),
@@ -39,6 +41,10 @@ const mocks = vi.hoisted(() => ({
   clickHandler: undefined as ((data: any) => Promise<any>) | undefined
 }));
 
+vi.mock('@config/modes', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@config/modes')>();
+  return {...actual, default: {...actual.default, get noServiceWorker() { return mocks.noServiceWorker; }}};
+});
 vi.mock('@config/debug', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/debug')>(),
   MOUNT_CLASS_TO: {}
@@ -101,6 +107,7 @@ vi.mock('@lib/appManagers/appTabsManager', () => ({default: {
   onTabStateChange: vi.fn()
 }}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {
+  isCurrentServiceWorker: (worker: unknown) => worker === mocks.verifiedWorker,
   invoke: (...args: [string, any]) => mocks.proxyInvoke(...args),
   pushSingleManager: {
     isRegistered: async() => false,
@@ -121,9 +128,10 @@ vi.mock('@lib/rootScope', () => ({default: {
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
   closeAddAccount: vi.fn(),
   switchAccount: mocks.switchAccount,
+  confirmationPopup: mocks.confirmationPopup,
   appImManager: {setInnerPeer: mocks.setInnerPeer, openStoriesForPeer: mocks.openStoriesForPeer}
 }}));
-vi.mock('@lib/webPushApiManager', () => ({default: {addEventListener: mocks.addPushListener}}));
+vi.mock('@lib/webPushApiManager', () => ({default: {addEventListener: mocks.addPushListener, setLocalNotificationsDisabled: vi.fn()}}));
 vi.mock('@stores/appSettings', () => ({useAppSettings: () => [{notifications: {push: false}}]}));
 vi.mock('solid-js', async(importOriginal) => ({
   ...await importOriginal<typeof import('solid-js')>(),
@@ -132,6 +140,7 @@ vi.mock('solid-js', async(importOriginal) => ({
   on: vi.fn()
 }));
 
+import {openPeerStories} from '@components/stories/openPeerStories';
 import {UiNotificationsManager} from '@lib/uiNotificationsManager';
 import pushSingleManager from '@lib/appManagers/pushSingleManager';
 import I18n from '@lib/langPack';
@@ -139,6 +148,7 @@ import {NOTIFICATION_ICON_PATH} from '@config/notifications';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.noServiceWorker = false;
   mocks.currentAccount = 3;
   mocks.currentUserId = undefined;
   mocks.switchingTo = undefined;
@@ -320,57 +330,69 @@ test('waits for story navigation before acknowledging and retries a rejected sto
   expect(mocks.openStoriesForPeer).toHaveBeenCalledTimes(2);
 });
 
-test('a story fetch that expires does not mount after another tab handles the retry', async() => {
+function storyViewer() {
   mocks.currentAccount = 2;
   mocks.currentUserId = 200;
   mocks.accountHolds.mockResolvedValue(true);
+  const getPeerStories = vi.fn().mockResolvedValue({stories: [{id: 9}]});
+  const getStoryById = vi.fn().mockResolvedValue({id: 9});
   mocks.bindManagers.mockReturnValue({
-    appUsersManager: {getSelf: vi.fn(async() => ({id: {toPeerId: () => 200}}))}
+    appUsersManager: {getSelf: async() => ({id: 200})}
   });
-  let resolveStoryRead!: () => void;
-  const storyRead = new Promise<void>((resolve) => resolveStoryRead = resolve);
-  let viewerMounts = 0;
-  mocks.openStoriesForPeer.mockImplementation(async(_peerId, _storyId, shouldOpen) => {
-    if(mocks.openStoriesForPeer.mock.calls.length === 1) {
-      await storyRead;
-    }
-
-    if(!shouldOpen || await shouldOpen()) {
-      viewerMounts++;
-      return true;
-    }
-
-    return false;
-  });
-  const now = vi.spyOn(Date, 'now').mockReturnValue(0);
-  const peerId = {toPeerId: () => 200};
-  const firstDeliveryData = {
-    clickId: 'delayed-story-retry',
-    user_id: 200,
-    accountNumber: 2,
-    deliveryExpiresAt: 10_000,
-    loc_key: 'REACT_STORY',
-    custom: {story_id: 'story-1', peerId}
-  };
-
-  const firstDelivery = mocks.clickHandler!(firstDeliveryData);
+  const mount = vi.fn();
+  const toast = vi.fn();
+  mocks.openStoriesForPeer.mockImplementation((peerId, id, shouldOpen) =>
+    openPeerStories({peerId, id, shouldOpen}, {getPeerStories, getStoryById}, {
+      createStoriesViewer: mount, createStoriesViewerWithStory: mount, toastNew: toast
+    }));
   const dialogsMultiupdate = mocks.rootScopeAddEventListener.mock.calls
   .find(([eventName]) => eventName === 'dialogs_multiupdate')?.[1];
   dialogsMultiupdate();
-  await vi.waitFor(() => expect(mocks.openStoriesForPeer).toHaveBeenCalledOnce());
+  return {mount, toast, getPeerStories, getStoryById};
+}
 
+test('acknowledges an expired reaction so subsequent pings do not repeat its toast', async() => {
+  const {toast, mount, getStoryById} = storyViewer();
+  getStoryById.mockResolvedValue(undefined);
+  const data = {
+    clickId: 'expired-reaction', accountNumber: 2, user_id: 200, loc_key: 'REACT_STORY',
+    custom: {story_id: '9', peerId: '200'}
+  };
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  await expect(mocks.clickHandler!(data)).resolves.toBe(true);
+  expect(toast).toHaveBeenCalledOnce();
+  expect(toast).toHaveBeenCalledWith({langPackKey: 'Story.ExpiredToast'});
+  expect(mount).not.toHaveBeenCalled();
+});
+
+test.each(['peer', 'single'])('only the retry mounts when the %s story read outlives its delivery', async(read) => {
+  const {mount, toast, getPeerStories, getStoryById} = storyViewer();
+  const delayed = read === 'peer' ? getPeerStories : getStoryById;
+  let finish!: () => void;
+  delayed.mockReturnValueOnce(new Promise((resolve) => {
+    finish = () => resolve(read === 'peer' ? {stories: [{id: 9}]} : {id: 9});
+  }));
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+  const data = {
+    clickId: 'delayed-story-' + read, user_id: 200, accountNumber: 2,
+    deliveryExpiresAt: 10_000, loc_key: 'REACT_STORY',
+    custom: {story_id: '9', peerId: '200'}
+  };
+
+  const firstDelivery = mocks.clickHandler!(data);
+  await vi.waitFor(() => expect(delayed).toHaveBeenCalledOnce());
   now.mockReturnValue(11_000);
   vi.resetModules();
   const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
-  const retryDelivery = handlePushNotificationClick({
-    ...firstDeliveryData,
-    deliveryExpiresAt: 21_000
-  } as any, Promise.resolve(), vi.fn());
-
-  await expect(retryDelivery).resolves.toBe(true);
-  resolveStoryRead();
+  await expect(handlePushNotificationClick({
+    ...data, deliveryExpiresAt: 21_000
+  } as any, Promise.resolve(), vi.fn())).resolves.toBe(true);
+  expect(mount).toHaveBeenCalledOnce();
+  finish();
   await expect(firstDelivery).resolves.toBe(false);
-  expect(viewerMounts).toBe(1);
+  expect(mount).toHaveBeenCalledOnce();
+  expect(getStoryById).toHaveBeenCalledTimes(read === 'peer' ? 1 : 2);
+  expect(toast).not.toHaveBeenCalled();
 });
 
 test('routes passcode fallback clicks by key id when user id is redacted', async() => {
@@ -533,6 +555,67 @@ test('redacts a fallback recipient if passcode lock starts during the account lo
   expect(notify.mock.calls[0][1]).toHaveProperty('keyIdBase64', 'key-for-200');
 });
 
+function desktopManager() {
+  const manager = new UiNotificationsManager();
+  manager.construct();
+  (manager as any).stopped = false;
+  (manager as any).appSettings = {notifications: {
+    desktop: true,
+    volume: 0,
+    sound: false,
+    novibrate: true
+  }};
+  (manager as any).toggleToggler = vi.fn().mockResolvedValue(undefined);
+  vi.spyOn(manager as any, 'addPendingNotification').mockResolvedValue(undefined);
+  return manager;
+}
+
+function fallbackNotification(active: object) {
+  vi.stubGlobal('Notification', class {
+    static permission = 'granted';
+    constructor() { throw new Error('native notifications unavailable'); }
+  });
+  let resolveReady!: () => void;
+  const registration = {
+    active,
+    showNotification: vi.fn().mockResolvedValue(undefined),
+    getNotifications: async() => [{}]
+  };
+  const ready = new Promise((resolve) => resolveReady = () => resolve(registration));
+  const getReady = vi.fn(() => ready);
+  vi.stubGlobal('navigator', {serviceWorker: {get ready() { return getReady(); }}});
+  const result = desktopManager().notify({
+    title: 'Sender', message: 'private message', image: 'avatar.png', tag: 'peer', noIncrement: true
+  }, {accountNumber: 2, user_id: 200, custom: {msg_id: '9', peerId: '7'}} as any);
+  return {registration, getReady, resolveReady, result};
+}
+
+test.each([true, false])('does not publish to another server with the same user ID (workers disabled: %s)', async(disabled) => {
+  mocks.noServiceWorker = disabled;
+  const {registration, getReady, resolveReady, result} = fallbackNotification({server: 'original', userId: 200});
+  resolveReady();
+  await result;
+  if(disabled) expect(getReady).not.toHaveBeenCalled();
+  expect(registration.showNotification).not.toHaveBeenCalled();
+});
+
+test('redacts the fallback and routes by key if the screen locks while the worker becomes ready', async() => {
+  const {registration, getReady, resolveReady, result} = fallbackNotification(mocks.verifiedWorker);
+  await vi.waitFor(() => expect(getReady).toHaveBeenCalledOnce());
+  mocks.passcodeLocked = true;
+  resolveReady();
+  await result;
+  expect(registration.showNotification).toHaveBeenCalledWith(
+    I18n.format('PasscodeLock.NotificationTitle', true),
+    expect.objectContaining({
+      body: I18n.format('PasscodeLock.NotificationDescription', true),
+      icon: NOTIFICATION_ICON_PATH,
+      data: expect.objectContaining({accountNumber: 2, keyIdBase64: 'key-for-200'})
+    })
+  );
+  expect(registration.showNotification.mock.calls[0][1].data).not.toHaveProperty('user_id');
+});
+
 test.each([
   {kind: 'message', open: mocks.setInnerPeer, target: [{peerId: 7, lastMsgId: 9}]},
   {kind: 'story', open: mocks.openStoriesForPeer, target: [7]},
@@ -555,17 +638,15 @@ test.each([
   }
   vi.stubGlobal('Notification', MockNotification);
 
-  const manager = new UiNotificationsManager();
-  manager.construct();
-  (manager as any).stopped = false;
-  (manager as any).appSettings = {notifications: {
-    desktop: true,
-    volume: 0,
-    sound: false,
-    novibrate: true
-  }};
-  (manager as any).toggleToggler = vi.fn().mockResolvedValue(undefined);
-  vi.spyOn(manager as any, 'addPendingNotification').mockResolvedValue(undefined);
+  const manager = desktopManager();
+  mocks.getAccountUserId.mockResolvedValue(200);
+  mocks.accountHolds.mockResolvedValue(true);
+  mocks.switchAccount.mockImplementationOnce(async(account) => {
+    mocks.currentAccount = account;
+    mocks.currentUserId = 200;
+    manager.onAccountSwitch(2);
+    return true;
+  });
   const clear = vi.spyOn(manager, 'clear').mockResolvedValue(undefined);
   const logError = vi.spyOn((manager as any).log, 'error');
   mocks.currentAccount = 1;
@@ -599,7 +680,7 @@ test.each([
 
   await shownNotification.onclick(new Event('click'));
 
-  expect(mocks.switchAccount).toHaveBeenCalledWith(2);
+  expect(mocks.switchAccount).toHaveBeenCalledWith(2, expect.objectContaining({deferRetryPopup: expect.any(Function)}));
   expect(mocks.appNavigationFocus).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledTimes(2);
   expect(open.mock.calls[1]).toEqual(target);

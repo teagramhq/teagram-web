@@ -170,6 +170,19 @@ test.each(['worker-source fetch', 'proxy-URL request', 'second worker attachment
   expect(invokeVoid).toHaveBeenLastCalledWith('threadedPort', 'lottie', undefined, [latePort]);
 });
 
+test('only accepts the attached notification worker verified for the current server', () => {
+  const proxy = Object.create(Object.getPrototypeOf(apiManagerProxy));
+  const worker = {scriptURL: 'https://web.teagram.io/sw.js?__tg_server=default'};
+  proxy.lastServiceWorker = worker;
+  proxy.serviceWorkerServerIds = new WeakMap();
+  expect(proxy.isCurrentServiceWorker(worker)).toBe(false);
+  proxy.serviceWorkerServerIds.set(worker, 'other-server');
+  expect(proxy.isCurrentServiceWorker(worker)).toBe(false);
+  proxy.serviceWorkerServerIds.set(worker, getActiveServerId());
+  expect(proxy.isCurrentServiceWorker(worker)).toBe(true);
+  expect(proxy.isCurrentServiceWorker({...worker})).toBe(false);
+});
+
 test('resends the disabled log buffer setting to a verified worker after hello', () => {
   const previousLogBufferSetting = isLogBufferEnabled();
   const serviceWorkerDescriptor = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');

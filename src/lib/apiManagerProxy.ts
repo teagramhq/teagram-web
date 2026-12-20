@@ -971,6 +971,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
     return false;
   }
 
+  public isCurrentServiceWorker(worker: ServiceWorker | null) {
+    return !!worker && worker === this.lastServiceWorker && this.serviceWorkerServerIds.get(worker) === getActiveServerId();
+  }
+
   private isServiceWorkerForServer(serviceWorker: ServiceWorker, serverId: string) {
     try {
       return new URL(serviceWorker.scriptURL).searchParams.get('__tg_server') === serverId;

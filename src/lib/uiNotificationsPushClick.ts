@@ -76,40 +76,7 @@ function handleDecryptedPushClick(
 
   // oxlint-disable-next-line tweb/managers-before-await -- the push is for the account shown now, as checked above
   const managers = bindManagersToSession(rootScope.managers);
-  const isDisplayedRecipient = async() => {
-    const accountNumber = getCurrentAccount();
-    const recipientUserId = notificationData.user_id && notificationData.user_id !== 0 ?
-      notificationData.user_id : undefined;
-    if(
-      getAccountSwitchingTo() !== undefined ||
-      notificationData.deliveryExpiresAt !== undefined && notificationData.deliveryExpiresAt <= Date.now() ||
-      notificationData.accountNumber !== undefined && notificationData.accountNumber !== accountNumber
-    ) {
-      return false;
-    }
-
-    if(recipientUserId !== undefined) {
-      if(!(await AccountController.holds(accountNumber, recipientUserId))) {
-        return false;
-      }
-
-      if(String(rootScope.myId) !== String(recipientUserId)) {
-        return false;
-      }
-    }
-
-    if(recipientUserId === undefined && notificationData.keyIdBase64) {
-      const keyOwner = (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
-      .find(([keyId]) => keyId === notificationData.keyIdBase64)?.[1];
-      if(keyOwner !== accountNumber) {
-        return false;
-      }
-    }
-
-    return getAccountSwitchingTo() === undefined && accountNumber === getCurrentAccount() &&
-      (notificationData.deliveryExpiresAt === undefined || notificationData.deliveryExpiresAt > Date.now()) &&
-      (recipientUserId === undefined || String(rootScope.myId) === String(recipientUserId));
-  };
+  const isDisplayedRecipient = () => isNotificationRecipient(notificationData);
 
   return topMessagesReady.then(async() => {
     if(!await isDisplayedRecipient()) {
@@ -194,4 +161,88 @@ function handleDecryptedPushClick(
       inFlightPushClickIds.delete(clickId);
     }
   });
+}
+
+async function isNotificationRecipient(notificationData: PushNotificationObject) {
+  const accountNumber = getCurrentAccount();
+  const recipientUserId = notificationData.user_id && notificationData.user_id !== 0 ?
+    notificationData.user_id : undefined;
+  if(
+    getAccountSwitchingTo() !== undefined ||
+    notificationData.deliveryExpiresAt !== undefined && notificationData.deliveryExpiresAt <= Date.now() ||
+    notificationData.accountNumber !== undefined && notificationData.accountNumber !== accountNumber
+  ) {
+    return false;
+  }
+
+  if(recipientUserId !== undefined) {
+    if(!(await AccountController.holds(accountNumber, recipientUserId))) {
+      return false;
+    }
+
+    if(String(rootScope.myId) !== String(recipientUserId)) {
+      return false;
+    }
+  }
+
+  if(recipientUserId === undefined && notificationData.keyIdBase64) {
+    const keyOwner = (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
+    .find(([keyId]) => keyId === notificationData.keyIdBase64)?.[1];
+    if(keyOwner !== accountNumber) {
+      return false;
+    }
+  }
+
+  return getAccountSwitchingTo() === undefined && accountNumber === getCurrentAccount() &&
+    (notificationData.deliveryExpiresAt === undefined || notificationData.deliveryExpiresAt > Date.now()) &&
+    (recipientUserId === undefined || String(rootScope.myId) === String(recipientUserId));
+}
+
+export async function openNativeNotification(data: PushNotificationObject, open: () => void | Promise<unknown>) {
+  const {accountNumber} = data;
+  if(!data.user_id && !data.keyIdBase64) return false;
+
+  hotReloadGuard.closeAddAccount?.();
+  // Let the failed switch settle before asking again, so a retry never joins its own promise.
+  const switchToRecipient = async(): Promise<boolean> => {
+    let retry: (resume: () => Promise<boolean>) => Promise<boolean>;
+    const switched = await hotReloadGuard.switchAccount(accountNumber, {
+      deferRetryPopup: (show) => { retry = show; }
+    });
+    return switched || (retry ? retry(switchToRecipient) : false);
+  };
+
+  if(accountNumber !== getCurrentAccount() || getAccountSwitchingTo()) {
+    if(!await switchToRecipient()) return false;
+  }
+
+  if(!await isNotificationRecipient(data)) return false;
+  return await open?.() !== false;
+}
+
+export async function handleNativeNotificationClick(
+  data: PushNotificationObject,
+  open: () => void | Promise<unknown>,
+  logError: (message: string, error: unknown) => void
+) {
+  while(true) {
+    try {
+      return await openNativeNotification(data, open);
+    } catch(error) {
+      logError('notification click failed', error);
+      try {
+        await hotReloadGuard.confirmationPopup({
+          titleLangKey: 'Error.AnError',
+          button: {langKey: 'MultiAccount.TryAgain'},
+          cancelButton: {langKey: 'Cancel'},
+          rejectWithReason: true
+        });
+      } catch(retryError) {
+        if(retryError !== 'canceled' && retryError !== 'closed') {
+          logError('notification click retry prompt failed', retryError);
+        }
+        return false;
+      }
+    }
+  }
 }
