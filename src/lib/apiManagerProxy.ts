@@ -67,7 +67,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import CacheStorageController, {CacheStorageDbName} from '@lib/files/cacheStorage';
 import type {PushSingleManager} from '@appManagers/pushSingleManager';
 import getDeepProperty from '@helpers/object/getDeepProperty';
-import {_changeHistoryStorageKey, _deleteHistoryStorage, _iterateHistoryStorages, _useHistoryStorage} from '@stores/historyStorages';
+import {_changeHistoryStorageKey, _clearHistoryStorage, _iterateHistoryStorages, _useHistoryStorage} from '@stores/historyStorages';
 import {
   reconcileCommunityDialog,
   reconcileCommunityDialogs,
@@ -76,7 +76,7 @@ import {
   reconcileCommunityPeerLinkRequests,
   reconcileCommunityPeerLinkRequestsState
 } from '@stores/communities';
-import SlicedArray, {SliceEnd} from '@helpers/slicedArray';
+import SlicedArray from '@helpers/slicedArray';
 import {createHistoryStorageSearchSlicedArray} from '@appManagers/utils/messages/createHistoryStorage';
 import tabId from '@config/tabId';
 import Modes, {getURLWithoutFlags} from '@config/modes';
@@ -762,22 +762,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     value: ReturnType<typeof _useHistoryStorage>,
     shouldDelete: boolean
   ) {
-    const [historyStorage, setHistoryStorage] = value;
-    const slicedArray: SlicedArray<any> = historyStorage.searchHistory || historyStorage.history;
-    slicedArray.slices.splice(0, Infinity);
-    const slice = slicedArray.constructSlice();
-    // slice.setEnd(SliceEnd.Bottom);
-    slicedArray.slices.unshift(slice);
-    shouldDelete && _deleteHistoryStorage(historyStorageKey as any);
-    setHistoryStorage({
-      count: null,
-      _maxId: undefined,
-      maxOutId: undefined,
-      replyMarkup: undefined,
-      readMaxId: undefined,
-      readOutboxMaxId: undefined,
-      triedToReadMaxId: undefined
-    });
+    _clearHistoryStorage(historyStorageKey as any, value, shouldDelete);
   }
 
   // * The worker and broadcast channel deliver the same event; separate sign-outs can arrive before this tab reloads.
