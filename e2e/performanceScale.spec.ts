@@ -1944,12 +1944,9 @@ test.beforeAll(async({browser}) => {
 });
 
 async function withColdFixtureChat(page: Page, fixture: Fixture, action: (row: Locator) => Promise<void>) {
-  // The first live row can belong to another peer. Let the fixture preview run
-  // before pausing the queue, then drain any in-flight replacement under lock.
-  const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-  await expect(row).toBeVisible({timeout: 60_000});
   return withLockedDialogHistoryPrefetch(page, async() => {
     await prepareColdChatOpenStartState(page, fixture);
+    const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
     await expect(row).toBeVisible();
     await action(row);
   }, fixture.partner);

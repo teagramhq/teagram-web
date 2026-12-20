@@ -197,6 +197,43 @@ test('waits for a fixture row that appears after dialog reconciliation', async({
   expect(resolved).toBe(true);
 });
 
+test('loads a missing cold fixture dialog before pausing its preview', async({page}) => {
+  await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="7">Other</button></div>');
+  await page.evaluate(() => {
+    const events: string[] = (window as any).events = [];
+    (window as any).rootScope = {managers: {
+      appUsersManager: {getContacts: async() => events.push('contacts')},
+      appMessagesManager: {reloadConversationOrThrow: async(peerId: number) => {
+        events.push(`load:${peerId}`);
+        const row = document.createElement('button');
+        row.className = 'chatlist-chat';
+        row.dataset.peerId = String(peerId);
+        document.querySelector('#chatlist-container')!.append(row);
+      }}
+    }};
+    (window as any).appDialogsManager = {lazyLoadQueue: {
+      queue: [], inProcess: new Set(), lockPromise: null as Promise<void> | null,
+      lock() { events.push('lock'); this.lockPromise = Promise.resolve(); },
+      unlockAndRefresh() { events.push('unlock'); this.lockPromise = null; }
+    }};
+  });
+
+  await withLockedDialogHistoryPrefetch(page, async() => {
+    await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
+  }, 42);
+  expect(await page.evaluate(() => (window as any).events)).toEqual(['contacts', 'load:42', 'lock', 'unlock']);
+});
+
+test('reports a fixture dialog reload failure before starting the cold measurement', async({page}) => {
+  await page.evaluate(() => {
+    (window as any).rootScope = {managers: {
+      appUsersManager: {getContacts: async(): Promise<number[]> => []},
+      appMessagesManager: {reloadConversationOrThrow: async() => { throw new Error('dialog reload failed'); }}
+    }};
+  });
+  await expect(withLockedDialogHistoryPrefetch(page, async() => {}, 42)).rejects.toThrow('dialog reload failed');
+});
+
 test('lets the fixture preview finish before locking prefetch for a cold open', async({page}) => {
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="42">Chat</button></div>');
   await page.evaluate(() => {

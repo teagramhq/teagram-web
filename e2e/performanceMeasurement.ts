@@ -146,8 +146,20 @@ export async function waitForDialogHistoryPrefetches(page: Page) {
 }
 
 export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>, waitForPeerId?: number): Promise<T> {
-  // Queued previews cannot start once the dialog queue is locked.
-  if(waitForPeerId !== undefined) await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
+  if(waitForPeerId !== undefined) {
+    // The restored chat list can contain other dialogs but omit the fixture peer.
+    // Load it through the app before locking previews or starting the RPC trace.
+    const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${waitForPeerId}"]`).first();
+    if(!await row.count()) {
+      await page.evaluate(async(peerId) => {
+        const managers = (window as any).rootScope.managers;
+        await managers.appUsersManager.getContacts(undefined, false, 'none');
+        await managers.appMessagesManager.reloadConversationOrThrow(peerId);
+      }, waitForPeerId);
+    }
+    await row.waitFor({state: 'visible', timeout: 60_000});
+    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
+  }
   await page.evaluate(() => {
     const queue = (window as any).appDialogsManager?.lazyLoadQueue;
     if(typeof queue?.lock !== 'function' || typeof queue?.unlockAndRefresh !== 'function') {
