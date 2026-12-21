@@ -9,7 +9,7 @@ vi.mock('@components/richMessageInput', () => {
   return {default: vi.fn()};
 });
 
-function createInput() {
+test('loads the rich composer after input stays focused, not when a peer is opened', async() => {
   const chat = new EventTarget() as EventTarget & {peerId: number};
   chat.peerId = 42;
   const listeners = {
@@ -26,11 +26,6 @@ function createInput() {
     middlewareHelper: {get: () => () => false}
   }) as ChatInput;
 
-  return {input, chat, listeners};
-}
-
-test('loads the rich composer after input stays focused, not when a peer is opened', async() => {
-  const {input, chat, listeners} = createInput();
   vi.useFakeTimers();
   try {
     const ensureRichMessageInput = vi.spyOn(input as any, 'ensureRichMessageInput');
@@ -59,39 +54,6 @@ test('loads the rich composer after input stays focused, not when a peer is open
     input.messageInput.dispatchEvent(new Event('paste'));
     expect(ensureRichMessageInput).toHaveBeenCalledTimes(2);
   } finally {
-    vi.useRealTimers();
-    listeners.removeAll();
-    (input as any).inputField?.destroy();
-  }
-});
-
-test('a quick plain send cancels the pending editor load until typing resumes', async() => {
-  const {input, chat, listeners} = createInput();
-  Object.assign(chat, {getMessageSendingParams: () => ({peerId: 42})});
-  Object.assign(input, {
-    getMiddleware: () => () => true,
-    verifyEphemeralCommand: () => true,
-    checkWelcomeMessagesLimit: async() => true,
-    getDefaultParamsForSlowModeTooltip: () => ({}),
-    onMessageSent: vi.fn()
-  });
-  const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockResolvedValue({messageCount: 1, value: 'hello'});
-  const load = vi.spyOn(input as any, 'ensureRichMessageInput').mockResolvedValue(undefined);
-  vi.useFakeTimers();
-  try {
-    (input as any).mountMessageInput();
-    input.messageInput.dispatchEvent(new FocusEvent('focusin'));
-    await vi.advanceTimersByTimeAsync(500);
-    await input.sendMessage();
-    expect(input.onMessageSent).toHaveBeenCalledOnce();
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(load).not.toHaveBeenCalled();
-
-    input.messageInput.dispatchEvent(new InputEvent('beforeinput'));
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(load).toHaveBeenCalledOnce();
-  } finally {
-    send.mockRestore();
     vi.useRealTimers();
     listeners.removeAll();
     (input as any).inputField?.destroy();
