@@ -5119,13 +5119,11 @@ export default class ChatInput {
       return;
     }
 
-    const {peerId, threadId} = chat;
+    const {peerId} = chat;
     const focusGeneration = this.richMessageInputFocusGeneration;
-    const middleware = this.getMiddleware();
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
-    const inputGeneration = this.inputValueGeneration;
-    const isCurrent = () => middleware() && this.editMsgId === editMsgId &&
-      this.inputValueGeneration === inputGeneration && contentIsCurrent(this.messageInputEditor);
+    const messageInputContextIsCurrent = this.captureMessageInputContext();
+    const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
     if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) {
       return;
     }
@@ -5170,8 +5168,7 @@ export default class ChatInput {
         return;
       }
 
-      if(result.value && this.richMessageInputFocusTimeout !== undefined &&
-        focusGeneration === this.richMessageInputFocusGeneration && chat.peerId === peerId && chat.threadId === threadId) {
+      if(result.value && focusGeneration === this.richMessageInputFocusGeneration) {
         this.cancelRichMessageInputFocusLoad();
       }
 
