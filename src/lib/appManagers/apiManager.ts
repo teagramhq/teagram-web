@@ -240,9 +240,7 @@ export class ApiManager extends ApiManagerMethods {
 
   private async writeAccountData(accountNumber: ActiveAccountNumber, accountData: Record<string, any>) {
     AccountController.fillMissingData(accountData);
-    await sessionStorage.set({[`account${accountNumber}`]: accountData} as any);
-    if(accountNumber === 1) await AccountController.updateStorageForLegacy(accountData);
-    await sessionStorage.flush();
+    await AccountController.saveAccountData(accountNumber, accountData);
   }
 
   private async writeAuthKeyData(

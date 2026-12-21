@@ -7,9 +7,18 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
       new Uint8Array(data ?? encryptedData).map((byte) => byte ^ 0x2b)
   }
 }));
+vi.mock('@lib/chatPageSnapshot', () => ({beginChatPageSnapshotShift: vi.fn(), finishChatPageSnapshotShift: vi.fn()}));
+vi.mock('@lib/appManagers/appStoragesManager', () => ({AppStoragesManager: {clearAllStoresForAccount: vi.fn()}}));
+vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: vi.fn()}}));
+vi.mock('@lib/guestCredentialBroadcast', () => ({
+  listenForGuestCredentialInvalidation: vi.fn(),
+  notifyGuestCredentialInvalidation: vi.fn()
+}));
+vi.mock('@lib/rootScope', () => ({default: {dispatchEvent: vi.fn()}}));
 
 beforeEach(async() => {
   vi.resetModules();
+  localStorage.clear();
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.stubGlobal('IDBKeyRange', IDBKeyRange);
   // fake-indexeddb returns typed arrays from the Node realm.
@@ -36,6 +45,100 @@ async function openTab() {
   await tab.ensureLoaded();
   return tab;
 }
+
+async function openAccountTab(enabled = true) {
+  const tab = await openTab();
+  const {default: mode} = await import('@lib/passcode/deferredIsUsingPasscode');
+  mode.resolveDeferred(enabled);
+  const {default: session} = await import('@lib/sessionStorage');
+  const {default: accounts} = await import('@lib/accounts/accountController');
+  const {getCommonDatabaseState} = await import('@config/databases/state');
+  const {default: IDBStorage} = await import('@lib/files/idb');
+  const common = new IDBStorage(getCommonDatabaseState(), 'session');
+  vi.spyOn(session, 'encryptedStorageProxy').mockImplementation((type, ...args) => (tab as any)[type](...args));
+  return {tab, session, accounts, common};
+}
+
+const account = {userId: 33, dcId: 4, dc4_auth_key: 'original', push_key: 'existing'} as const;
+const completedPasscode = {
+  verificationHash: new Uint8Array([1]),
+  verificationSalt: new Uint8Array([2]),
+  encryptionSalt: new Uint8Array([3]),
+  recoveryPending: false
+};
+
+test('completed passcode metadata protects account saves and startup after a stale settings write', async() => {
+  const {session, accounts, common} = await openAccountTab();
+  await common.save('passcode', completedPasscode);
+  await common.save('settings', {theme: 'night', passcode: {enabled: false}});
+
+  await accounts.update(1, account);
+
+  for(const key of ['account1', 'dc4_auth_key', 'user_auth']) {
+    expect(await session.localStorageProxy('getStrict', key)).toBeUndefined();
+  }
+  const fresh = await openTab();
+  expect(await fresh.get(['account1'])).toEqual([account]);
+  await import('@lib/commonStateStorage');
+  const {default: mode} = await import('@lib/passcode/deferredIsUsingPasscode');
+  await expect(mode.isUsingPasscode()).resolves.toBe(true);
+});
+
+test('a stale encrypted tab cannot overwrite a migrated plaintext account with a partial update', async() => {
+  const {tab, session, common} = await openAccountTab();
+  const {decrypt} = await import('@lib/passcode/localStorageMigration');
+  const {logger} = await import('@lib/logger');
+  await common.save('passcode', completedPasscode);
+  await tab.save('account3', account);
+  const stale = await openAccountTab();
+  await decrypt({
+    encryptableKeys: new Set(['account3']),
+    getEncryptedStorage: async() => tab,
+    localStorageProxy: session.localStorageProxy.bind(session),
+    log: logger('test')
+  });
+  await common.save('settings', {passcode: {enabled: false}});
+  await common.delete('passcode');
+
+  await expect(stale.accounts.update(3, {dc4_server_salt: 'new'})).rejects.toThrow(/passcode.*reload/i);
+  expect(await session.localStorageProxy('getStrict', 'account3')).toEqual(account);
+  expect(await (await openTab()).getAllEntries()).toEqual([]);
+});
+
+test('logout after an encrypted account commit cannot trigger legacy credential restoration', async() => {
+  const {ApiManager} = await import('@appManagers/apiManager');
+  const {default: mode} = await import('@lib/passcode/deferredIsUsingPasscode');
+  await mode.isUsingPasscode();
+  const {tab, session, accounts} = await openAccountTab();
+  const legacy = vi.spyOn(accounts, 'updateStorageForLegacy');
+  const save = session.set.bind(session);
+  let loggedOut = false;
+  vi.spyOn(session, 'set').mockImplementation(async(...args) => {
+    const result = await save(...args);
+    if(args[0].account1) {
+      expect(await tab.get(['account1'], false)).toEqual([account]);
+      await ApiManager.forceLogOutAll();
+      loggedOut = true;
+    }
+    return result;
+  });
+
+  await expect(accounts.update(1, account)).rejects.toThrow(/passcode.*reload/i);
+  expect(loggedOut).toBe(true);
+  for(const key of ['account1', 'dc4_auth_key', 'user_auth', 'dc']) {
+    expect(await session.localStorageProxy('getStrict', key)).toBeUndefined();
+  }
+  expect(legacy).not.toHaveBeenCalled();
+  expect(await (await openTab()).getAllEntries()).toEqual([]);
+});
+
+test('a plaintext account commit still updates the legacy credentials', async() => {
+  const {session, accounts, common} = await openAccountTab(false);
+  await common.save('settings', {passcode: {enabled: false}});
+  await accounts.update(1, account);
+  expect(await session.localStorageProxy('getStrict', 'dc4_auth_key')).toBe(account.dc4_auth_key);
+  expect(await session.localStorageProxy('getStrict', 'user_auth')).toMatchObject({id: account.userId});
+});
 
 test('overlapping account saves survive a fresh read through real IndexedDB transactions', async() => {
   const tabA = await openTab();

@@ -397,7 +397,8 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     migrationLockHeld = false
   ): Promise<Result> {
     let clearEpoch: number | undefined;
-    if(!migrationLockHeld && !EncryptionKeyStore.getUndeferred() && DeferredIsUsingPasscode.isUsingPasscodeUndeferred()) {
+    const localMode = DeferredIsUsingPasscode.isUsingPasscodeUndeferred();
+    if(!migrationLockHeld && !EncryptionKeyStore.getUndeferred() && localMode) {
       // Unlock can itself need the migration lock. Remember the epoch before
       // waiting so logout cannot turn this request into a fresh write.
       const storage = await this.getEncryptedStorage(false);
@@ -408,7 +409,10 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
     const update = async() => {
       const enabled = await isPasscodeStorageEnabledPersisted();
-      if(clearEpoch !== undefined && !enabled) throw new Error('Passcode was removed while waiting for unlock');
+      // A partial update may have read its previous value from the other store.
+      if(localMode !== undefined && localMode !== enabled) {
+        throw new Error('Passcode mode changed in another tab. Reload this tab before saving.');
+      }
       if(enabled && !EncryptionKeyStore.getUndeferred()) {
         throw new Error('Passcode is enabled but this worker has no current encryption session; unlock again before saving');
       }
@@ -444,7 +448,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return value;
   }
 
-  public async set(obj: Partial<Storage>, migrationLockHeld = false) {
+  public async set(obj: Partial<Storage>, migrationLockHeld = false, onPlainCommit?: () => Promise<void>) {
     await this.waitEncryptionToFinish();
 
     obj = {...obj};
@@ -459,10 +463,12 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         });
       }
 
-      if(Object.keys(obj).length) return this.localStorageProxy<void>('set', obj);
+      if(Object.keys(obj).length) await this.localStorageProxy<void>('set', obj);
+      // Keep dependent plaintext writes in the same migration lock as the original commit.
+      if(!encrypted && onPlainCommit) await onPlainCommit();
     };
 
-    if(!encryptableKeys.length) return save(false);
+    if(!encryptableKeys.length && !onPlainCommit) return save(false);
     return this.withCurrentPasscodeMode(save, migrationLockHeld);
   }
 

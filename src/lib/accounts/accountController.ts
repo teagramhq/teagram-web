@@ -134,15 +134,10 @@ export class AccountController extends StaticUtilityClass {
     return updatedData;
   }
 
-  private static async saveAccountData(accountNumber: ActiveAccountNumber, data: AccountSessionData) {
-    await sessionStorage.set({
-      [`account${accountNumber}`]: data
-    });
-
-    if(accountNumber === 1) {
-      await this.updateStorageForLegacy(data);
-    }
-
+  /** Called with the account write lock held. */
+  static async saveAccountData(accountNumber: ActiveAccountNumber, data: AccountSessionData) {
+    const syncLegacy = accountNumber === 1 ? () => this.updateStorageForLegacy(data, true) : undefined;
+    await sessionStorage.set({[`account${accountNumber}`]: data}, false, syncLegacy);
     await sessionStorage.flush();
   }
 

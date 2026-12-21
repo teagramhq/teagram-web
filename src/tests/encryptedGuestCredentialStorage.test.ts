@@ -111,7 +111,10 @@ vi.mock('@lib/passcode/keyStore', () => ({default: {
   get: async(): Promise<CryptoKey> => encryptedStore.encryptionKey,
   getUndeferred: () => encryptedStore.encryptionKey
 }}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {
+  isUsingPasscode: async() => true,
+  isUsingPasscodeUndeferred: () => true
+}}));
 vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
   ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
   isPasscodeStorageEnabledPersisted: async() => true

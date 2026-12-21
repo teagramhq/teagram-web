@@ -103,7 +103,7 @@ vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => {
   const original = await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>();
   return {
     ...original,
-    isPasscodeStorageEnabledPersisted: async() => !!state.settings?.passcode?.enabled || !!state.passcodeData?.recoveryPending
+    isPasscodeStorageEnabledPersisted: async() => !!state.passcodeData || !!state.settings?.passcode?.enabled
   };
 });
 vi.mock('@lib/commonStateStorage', () => ({default: {
@@ -175,6 +175,7 @@ import {withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLo
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
 
 afterEach(() => {
+  state.passcodeData = undefined;
   state.coldRestart = false;
   state.legacyCleanupErrors = [];
   state.waitForLegacyPasscode = false;
