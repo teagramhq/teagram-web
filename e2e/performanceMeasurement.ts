@@ -191,8 +191,10 @@ export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: nu
         });
         if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
         // A worker reload can finish before the active list receives the dialog.
+        // Refresh through the list's first-page path; updateDialog may reject a
+        // peer outside the currently loaded page.
         const activeList = dialogsManager.xd;
-        if(!activeList.sortedList.has(peerId)) activeList.updateDialog(dialog);
+        if(!activeList.sortedList.has(peerId)) activeList.fullReset();
         return 'reloaded';
       }
       if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {

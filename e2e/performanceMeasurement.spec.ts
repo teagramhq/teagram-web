@@ -346,6 +346,21 @@ test('loads a missing cold fixture dialog for a non-contact before pausing its p
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="7">Other</button></div>');
   await page.evaluate(() => {
     const events: string[] = (window as any).events = [];
+    let hasFixturePeer = false;
+    const dialogsList = {
+      sortedList: {has: (peerId: number) => peerId === 42 && hasFixturePeer},
+      updateDialog() {
+        throw new Error('updateDialog does not insert a missing dialog outside the loaded page');
+      },
+      fullReset() {
+        events.push('refresh');
+        hasFixturePeer = true;
+        const row = document.createElement('button');
+        row.className = 'chatlist-chat';
+        row.dataset.peerId = '42';
+        document.querySelector('#chatlist-container')!.append(row);
+      }
+    };
     (window as any).rootScope = {managers: {
       appUsersManager: {getContacts: async() => [7]},
       apiManager: {invokeApi: async(method: string) => {
@@ -359,16 +374,7 @@ test('loads a missing cold fixture dialog for a non-contact before pausing its p
         return {peerId};
       }}
     }};
-    (window as any).appDialogsManager = {xd: {
-      sortedList: {has: () => false},
-      updateDialog({peerId}: {peerId: number}) {
-        events.push(`render:${peerId}`);
-        const row = document.createElement('button');
-        row.className = 'chatlist-chat';
-        row.dataset.peerId = String(peerId);
-        document.querySelector('#chatlist-container')!.append(row);
-      }
-    }, lazyLoadQueue: {
+    (window as any).appDialogsManager = {xd: dialogsList, lazyLoadQueue: {
       queue: [], inProcess: new Set(), lockPromise: null as Promise<void> | null,
       lock() { events.push('lock'); this.lockPromise = Promise.resolve(); },
       unlockAndRefresh() { events.push('unlock'); this.lockPromise = null; }
@@ -378,7 +384,7 @@ test('loads a missing cold fixture dialog for a non-contact before pausing its p
   await withLockedDialogHistoryPrefetch(page, async() => {
     await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
   }, 42);
-  expect(await page.evaluate(() => (window as any).events)).toEqual(['messages.getDialogs', 'load:42', 'render:42', 'lock', 'unlock']);
+  expect(await page.evaluate(() => (window as any).events)).toEqual(['messages.getDialogs', 'load:42', 'refresh', 'lock', 'unlock']);
 });
 
 test('rejects a dialog page containing only other peers before measuring', async({page}) => {
@@ -449,8 +455,8 @@ test('restores a fixture row dropped after mousedown without restarting the RPC 
       lazyLoadQueue: queue,
       xd: {
         sortedList: {has: () => false},
-        updateDialog({peerId}: {peerId: number}) {
-          if(!queue.lockPromise || peerId !== 42) throw new Error('unexpected reload');
+        fullReset() {
+          if(!queue.lockPromise) throw new Error('unexpected reload');
           const replacement = row.cloneNode(true);
           document.querySelector('#chatlist-container')!.append(replacement);
           queue.queue.push({div: replacement as Element});
