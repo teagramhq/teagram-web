@@ -6,6 +6,7 @@
  */
 
 import type {ActiveAccountNumber} from '@lib/accounts/types';
+import type {PushKeyId} from '@appManagers/pushSingleManager';
 import {Database} from '@config/databases';
 import {CommonDatabase, getCommonDatabaseState} from '@config/databases/state';
 import {NOTIFICATION_BADGE_PATH, NOTIFICATION_ICON_PATH} from '@config/notifications';
@@ -244,7 +245,7 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
     const [muteUntil, settings, lang, windowClients] = await Promise.all([
       getter.get('push_mute_until'),
       getter.get('push_settings'),
-      getter.get('push_lang'),
+      Promise.resolve(getter.get('push_lang')).catch(() => defaults.push_lang),
       getWindowClients()
     ]);
     _lang = lang;
@@ -298,6 +299,20 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
 
 (ctx as any).handlePushNotificationObject = handlePushNotificationObject;
 
+async function findPushKey(p: string): Promise<PushKeyId | undefined> {
+  const [keys, keysWithAccounts] = await Promise.all([
+    getter.get('push_keys_ids_base64'),
+    getter.get('push_keys_ids_with_accounts')
+  ]);
+  const mapped = keysWithAccounts.find(([key]) => p.startsWith(key));
+  if(mapped) return mapped;
+
+  const index = keys.findIndex((key) => p.startsWith(key));
+  if(index === -1) return;
+  const accounts = await getter.get('push_accounts');
+  return [keys[index], +(Object.keys(accounts)[index] ?? index + 1) as ActiveAccountNumber];
+}
+
 function onPushEvent(event: PushEvent) {
   const obj: EncryptedPushNotificationObject | PushNotificationObject = event.data.json();
   if(!('p' in obj)) {
@@ -315,8 +330,7 @@ function onPushEvent(event: PushEvent) {
     description: '',
     title: '',
     mute: '0',
-    user_id: 0,
-    accountNumber: 1
+    accountNumber: undefined
   };
 
   log('encrypted push', obj);
@@ -329,25 +343,15 @@ function onPushEvent(event: PushEvent) {
   }
 
   event.waitUntil((async() => {
-    const [keysIdsBase64, keysIdsWithAccounts] = await Promise.all([
-      getter.get('push_keys_ids_base64'),
-      getter.get('push_keys_ids_with_accounts')
-    ]);
-    const keyWithAccount = keysIdsWithAccounts.find(([keyIdBase64]) => p.startsWith(keyIdBase64));
-    const keyIndex = keyWithAccount ? -1 : keysIdsBase64.findIndex((key) => p.startsWith(key));
-    if(!keyWithAccount && keyIndex === -1) {
+    // A failed read is already logged. Leave the notification untargeted until a later push can read the map.
+    const key = await findPushKey(p).catch((): undefined => undefined);
+    if(!key) {
       log('no key');
-      await handlePushNotificationObject(emptyNotification);
-      return;
+      return handlePushNotificationObject(emptyNotification);
     }
 
-    const keyIdBase64 = keyWithAccount?.[0] ?? keysIdsBase64[keyIndex];
-    if(keyWithAccount) {
-      emptyNotification.accountNumber = keyWithAccount[1];
-    } else {
-      const accounts = await getter.get('push_accounts');
-      emptyNotification.accountNumber = +(Object.keys(accounts)[keyIndex] ?? keyIndex + 1) as ActiveAccountNumber;
-    }
+    const [keyIdBase64, accountNumber] = key;
+    emptyNotification.accountNumber = accountNumber;
     emptyNotification.p = p;
     emptyNotification.keyIdBase64 = keyIdBase64;
 

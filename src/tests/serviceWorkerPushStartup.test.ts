@@ -3,6 +3,8 @@ import {afterEach, expect, test, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   error: vi.fn(),
+  getWindowClients: vi.fn(async(): Promise<unknown[]> => [{}]),
+  read: vi.fn<(key: string) => Promise<unknown>>(),
   readAccounts: vi.fn(),
   resolveSlotMap: undefined as ((value: [string, number][]) => void) | undefined
 }));
@@ -13,13 +15,14 @@ vi.mock('@lib/serviceWorker/index.service', () => ({
 }));
 vi.mock('@helpers/context', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/context')>(),
-  getWindowClients: async() => [{}]
+  getWindowClients: mocks.getWindowClients
 }));
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
 vi.mock('@lib/files/idb', () => ({
   default: class {
     get(key: string) {
+      if(mocks.read.getMockImplementation()) return mocks.read(key);
       if(key === 'push_accounts') return mocks.readAccounts();
       if(key === 'push_keys_ids_base64') {
         return Promise.resolve(['slot-three-key']);
@@ -35,6 +38,72 @@ vi.mock('@lib/files/idb', () => ({
     save() {}
   }
 }));
+
+async function startWorkerWithFailedRead(key: string, storage: Record<string, unknown>) {
+  const error = new Error('storage unavailable');
+  // Both the startup preload and the first push encounter the outage.
+  const read = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValue(storage[key]);
+  mocks.read.mockImplementation((name) => name === key ? read() : Promise.resolve(storage[name]));
+  mocks.getWindowClients.mockResolvedValue([]);
+  const listeners = new Map<string, EventListener>();
+  const showNotification = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('self', {
+    addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback),
+    registration: {showNotification}
+  });
+  vi.stubGlobal('setInterval', vi.fn());
+  await import('@lib/serviceWorker/push');
+  await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith('push storage read failed', key, error));
+
+  const push = async(data: object) => {
+    const waitUntil = vi.fn();
+    listeners.get('push')!({data: {json: () => data}, waitUntil} as unknown as PushEvent);
+    expect(waitUntil).toHaveBeenCalledOnce();
+    await waitUntil.mock.calls[0][0];
+  };
+  return {push, read, showNotification};
+}
+
+test.each(['push_keys_ids_with_accounts', 'push_keys_ids_base64', 'push_accounts'])(
+  'shows a generic notification when %s fails and retries on the next encrypted push', async(key) => {
+    const {push, read, showNotification} = await startWorkerWithFailedRead(key, {
+      push_keys_ids_with_accounts: key === 'push_keys_ids_with_accounts' ? [['third-key', 3]] : [],
+      push_keys_ids_base64: ['third-key'],
+      push_accounts: {3: 300}
+    });
+    const payload = {p: 'third-key.encrypted'};
+    await push(payload);
+    expect(mocks.invoke).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
+      body: 'You have a new message', tag: 'unknown_peer'
+    }));
+    const {data} = showNotification.mock.calls[0][1];
+    expect(data.accountNumber).toBeUndefined();
+    expect(data.user_id).toBeUndefined();
+    expect(data.keyIdBase64).toBeUndefined();
+    expect(data.p).toBeUndefined();
+
+    mocks.invoke.mockRejectedValueOnce(new Error('locked'));
+    await push(payload);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('decryptPush', {...payload, keyIdBase64: 'third-key'},
+      undefined, undefined, undefined, 1000);
+    expect(showNotification.mock.calls[1][1].data).toMatchObject({accountNumber: 3, keyIdBase64: 'third-key'});
+  }
+);
+
+test('a plaintext push uses default language only until the next successful read', async() => {
+  const {push, read, showNotification} = await startWorkerWithFailedRead('push_lang', {
+    push_lang: {push_message_nopreview: 'New message in the saved language'},
+    push_settings: {nopreview: true}
+  });
+  const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
+  await push({...message, custom: {msg_id: '1'}});
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({body: 'You have a new message'}));
+  await push({...message, custom: {msg_id: '2'}});
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({body: 'New message in the saved language'}));
+});
 
 test.each([false, true])('retries failed startup reads when routing a click (second read fails: %s)', async(failAgain) => {
   const error = new Error('account storage unavailable');
@@ -111,6 +180,8 @@ test('keeps an encrypted push alive while the account slot map loads after worke
 });
 
 afterEach(() => {
+  mocks.getWindowClients.mockReset();
+  mocks.read.mockReset();
   vi.unstubAllGlobals();
   vi.resetModules();
   vi.clearAllMocks();
