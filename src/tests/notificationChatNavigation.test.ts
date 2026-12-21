@@ -7,8 +7,11 @@ import {PEER_CHANGED_ERROR} from '@components/chat/bubbles';
 import {AppImManager} from '@lib/appImManager';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import {APP_TABS} from '@lib/appColumns';
-import {getAccountSession, setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {APP_TABS, LEFT_COLUMN_ACTIVE_CLASSNAME} from '@lib/appColumns';
+import {getAccountSession, getCurrentAccount, setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import getProxiedManagers from '@lib/getProxiedManagers';
+import {getActiveServerId} from '@config/serverContext';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {handlePushNotificationClick} from '@lib/uiNotificationsPushClick';
 import {UiNotificationsManager} from '@lib/uiNotificationsManager';
@@ -20,6 +23,7 @@ vi.mock('@helpers/createNotificationImage', () => ({default: async() => 'avatar.
 
 const originalManager = hotReloadGuard.appImManager;
 const originalPopup = hotReloadGuard.confirmationPopup;
+const originalSwitch = hotReloadGuard.switchAccount;
 const originalManagers = rootScope.managers;
 const originalId = rootScope.myId;
 const originalScreen = mediaSizes.activeScreen;
@@ -33,6 +37,8 @@ afterEach(() => {
   rootScope.myId = originalId;
   hotReloadGuard.appImManager = originalManager;
   hotReloadGuard.confirmationPopup = originalPopup;
+  hotReloadGuard.switchAccount = originalSwitch;
+  vi.mocked(apiManagerProxy.invoke).mockReset();
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -123,6 +129,57 @@ test('a queued notification cannot claim a later jump to another message', async
   expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 10}));
 });
 
+test('a worker ping after a jump to message 10 never reopens message 9', async({onTestFinished}) => {
+  const {manager, opening, render, setPeer} = messageNavigation(true);
+  rootScope.myId = 100;
+  rootScope.managers = {
+    appUsersManager: {hasUser: async() => true},
+    appMessagesIdsManager: {generateMessageId: async() => 9}
+  } as any;
+  vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
+  const log = vi.fn();
+  const deliver = vi.fn((_method, data) => handlePushNotificationClick(data, Promise.resolve(), log));
+  vi.doMock('@lib/serviceWorker/index.service', () => ({
+    serviceMessagePort: {invoke: deliver}, log: Object.assign(vi.fn(), {error: log, warn: log})
+  }));
+  vi.doMock('@lib/serviceWorker/clientAccounts', () => ({default: async() => 1, getClientUserId: () => 100}));
+  vi.doMock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+  vi.doMock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
+  vi.doMock('@lib/files/idb', () => ({default: class {
+    get = async(): Promise<undefined> => undefined;
+    save = async(): Promise<void> => undefined;
+  }}));
+  const tab = {id: 'recipient-tab', focus: vi.fn()};
+  onTestFinished(() => {
+    connectedServerIds.delete(tab.id);
+    vi.doUnmock('@lib/serviceWorker/index.service');
+    vi.doUnmock('@lib/serviceWorker/clientAccounts');
+    vi.doUnmock('@lib/passcode/deferredIsUsingPasscode');
+    vi.doUnmock('@lib/passcode/keyStore');
+    vi.doUnmock('@lib/files/idb');
+  });
+  const {onPing} = await import('@lib/serviceWorker/push');
+  connectedServerIds.set(tab.id, getActiveServerId());
+  vi.stubGlobal('clients', {matchAll: async() => [tab]});
+  const ping = () => onPing({localNotifications: true, accounts: {1: 100}} as any, tab as any);
+  await ping();
+  let handled!: Promise<void>;
+  window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+    notification: {close: vi.fn(), data: {user_id: 100, custom: {peerId: '7', msg_id: '9'}}},
+    action: '',
+    waitUntil: (promise: Promise<void>) => handled = promise
+  }));
+  await vi.waitFor(() => expect(manager.chat.queuedJump?.lastMsgId).toBe(9));
+  await manager.setInnerPeer({peerId, lastMsgId: 10});
+  opening.resolve();
+  render.resolve();
+  await handled;
+  await ping();
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(setPeer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({peerId, lastMsgId: 10}));
+  expect(log).not.toHaveBeenCalled();
+});
+
 test.each([false, true])('a worker click stays retryable after a delayed cached render failure (queued %s)', async(queued) => {
   const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
   rootScope.managers = {
@@ -146,7 +203,7 @@ test.each([false, true])('a worker click stays retryable after a delayed cached 
   expect(manager.chatsSelectTab).toHaveBeenCalledOnce();
 });
 
-async function nativeMessageClick() {
+async function nativeClick(target = peerId, story = false) {
   rootScope.myId = 100;
   vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
   vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
@@ -162,7 +219,7 @@ async function nativeMessageClick() {
     constructor() { shown = this; }
   });
   const clear = vi.fn();
-  const message = {_: 'message', peerId, fromId: peerId, mid: 9, pFlags: {unread: true}};
+  const message = {_: 'message', peerId: target, fromId: peerId, mid: 9, pFlags: {unread: true}};
   const notifications = new UiNotificationsManager() as any;
   Object.assign(notifications, {
     notificationsShown: {}, notificationIndex: 0, notificationsUiSupport: true,
@@ -170,17 +227,62 @@ async function nativeMessageClick() {
     appSettings: {notifications: {desktop: true}},
     addPendingNotification: vi.fn(), toggleToggler: vi.fn(), clear,
     accounts: new Map([[1, {managers: {
-      appPeersManager: {getPeerString: async() => 'u7'},
+      appPeersManager: {getPeerString: async() => 'u7', isForum: async() => false},
       appMessagesManager: {getMessageByPeer: async() => message}
     }}]])
   });
-  await notifications.buildNotification({accountNumber: 1, message, peerTypeNotifySettings: {show_previews: false}});
+  await notifications.buildNotification(story ?
+    {accountNumber: 1, story: {peerId: target, storyId: 11}} :
+    {accountNumber: 1, message, peerTypeNotifySettings: {show_previews: false}});
   return {click: shown.onclick(), retry, close, clear};
 }
 
+test('a mobile notification waits for the selected chat to open and the queued message to render', async() => {
+  const {manager, opening, render, setPeer} = messageNavigation(true);
+  mediaSizes.activeScreen = ScreenSize.mobile;
+  document.body.classList.add(LEFT_COLUMN_ACTIVE_CLASSNAME);
+  try {
+    const {click, clear, close} = await nativeClick();
+    await vi.waitFor(() => expect(manager.chat.queuedJump?.lastMsgId).toBe(9));
+    expect(setPeer).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+    opening.resolve();
+    await vi.waitFor(() => expect(setPeer).toHaveBeenCalledOnce());
+    expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 9}));
+    expect(clear).not.toHaveBeenCalled();
+    render.resolve();
+    await click;
+    expect(manager.chatsSelectTab).toHaveBeenCalledBefore(close);
+    expect(clear).toHaveBeenCalledExactlyOnceWith(1);
+  } finally {
+    document.body.classList.remove(LEFT_COLUMN_ACTIVE_CLASSNAME);
+  }
+});
+
+test.each(['message', 'story'])('a dropped native %s lookup never prompts or switches back', async(kind) => {
+  const {manager} = navigation();
+  const lookup = deferredPromise<any>();
+  const story = kind === 'story';
+  manager.managers = rootScope.managers = getProxiedManagers();
+  apiManagerProxy.getChat = vi.fn();
+  vi.mocked(apiManagerProxy.invoke).mockReturnValue(lookup as any);
+  const switchBack = hotReloadGuard.switchAccount = vi.fn(async() => false);
+  const {click, retry, clear} = await nativeClick(story ? peerId : (-7).toPeerId(), story);
+  await vi.waitFor(() => expect(apiManagerProxy.invoke).toHaveBeenCalledWith('manager', expect.objectContaining({
+    method: story ? 'getPeerStories' : 'getPeerMigratedTo', accountNumber: 1
+  }), false));
+  setCurrentAccount(2);
+  lookup.resolve(story ? {stories: []} : undefined);
+  await click;
+  expect(retry).not.toHaveBeenCalled();
+  expect(switchBack).not.toHaveBeenCalled();
+  expect(getCurrentAccount()).toBe(2);
+  expect(clear).not.toHaveBeenCalled();
+});
+
 test('a later message jump supersedes the queued native click without a retry', async() => {
   const {manager, opening, render, setPeer} = messageNavigation(true);
-  const {click, retry, clear, close} = await nativeMessageClick();
+  const {click, retry, clear, close} = await nativeClick();
   await vi.waitFor(() => expect(manager.chat.queuedJump?.lastMsgId).toBe(9));
   await manager.setInnerPeer({peerId, lastMsgId: 10});
   opening.resolve();
@@ -196,7 +298,7 @@ test('a later message jump supersedes the queued native click without a retry', 
 
 test.each([false, true])('a native message clears only after retrying a rejected cached render (queued %s)', async(queued) => {
   const {manager, render, setPeer, waitForRender} = messageNavigation(queued);
-  const {click, retry, clear, close} = await nativeMessageClick();
+  const {click, retry, clear, close} = await nativeClick();
   await waitForRender();
   expect(clear).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();

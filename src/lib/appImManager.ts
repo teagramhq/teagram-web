@@ -3713,24 +3713,24 @@ export class AppImManager extends EventListenerBase<{
     options.peerId = await this.getPeerMigratedTo(options.peerId, managers) || options.peerId;
     if(isSessionLeaving(session)) return;
 
-    const {peerId} = options;
+    const {peerId, stack, waitForRender} = options;
 
     // * replenish `min` peer
-    if(peerId && options.stack) {
+    if(peerId && stack) {
       const peer = apiManagerProxy.getPeer(peerId);
       const isMin = peer && (peer as User.user).pFlags.min;
       if(isMin && peerId.isUser()) {
         await managers.appUsersManager.getApiUsers([{
           _: 'inputUserFromMessage',
-          msg_id: getServerMessageId(options.stack.mid),
-          peer: await managers.appPeersManager.getInputPeerById(options.stack.peerId),
+          msg_id: getServerMessageId(stack.mid),
+          peer: await managers.appPeersManager.getInputPeerById(stack.peerId),
           user_id: peerId.toUserId()
         }]);
       } else if(isMin) {
         await managers.appChatsManager.resolveChannel({
           _: 'inputChannelFromMessage',
-          msg_id: getServerMessageId(options.stack.mid),
-          peer: await managers.appPeersManager.getInputPeerById(options.stack.peerId),
+          msg_id: getServerMessageId(stack.mid),
+          peer: await managers.appPeersManager.getInputPeerById(stack.peerId),
           channel_id: peerId.toChatId()
         });
       }
@@ -3761,7 +3761,7 @@ export class AppImManager extends EventListenerBase<{
         const spliced = this.chats.splice(1, this.chats.length - 1);
         this.createNewChat();
         this.chats.splice(0, 1); */
-      const spliced = this.chats.splice(1, this.chats.length - 1);
+      const spliced = this.chats.splice(1);
       if(this.chat.peerId === peerId) {
         this.spliceChats(0, true, true, spliced);
         return;
@@ -3777,8 +3777,9 @@ export class AppImManager extends EventListenerBase<{
       // return ret;
     }
 
-    // * don't reset peer if returning
-    if(isSamePeer && !chat.peerChangeFailed && mediaSizes.activeScreen <= ScreenSize.medium && document.body.classList.contains(LEFT_COLUMN_ACTIVE_CLASSNAME)) {
+    // An opening chat still needs to queue the notification's message jump.
+    if(isSamePeer && !chat.peerChangeFailed && !(waitForRender && chat.setPeerPromise) &&
+      mediaSizes.activeScreen <= ScreenSize.medium && document.body.classList.contains(LEFT_COLUMN_ACTIVE_CLASSNAME)) {
       this.selectTab(APP_TABS.CHAT, animate);
       return false;
     }
@@ -3796,7 +3797,7 @@ export class AppImManager extends EventListenerBase<{
           await pause(0);
           if(current()) this.chatsSelectTab(chat, undefined);
         });
-        if(options.waitForRender) {
+        if(waitForRender) {
           await Promise.all([visible, result?.promise]);
         } else {
           visible.catch((error: unknown) => this.log.error('cached peer render failed:', peerId, error));

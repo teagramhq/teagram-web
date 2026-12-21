@@ -137,6 +137,8 @@ function handleDecryptedPushClick(
     try {
       return await openMessage(peerId, lastMsgId);
     } catch(error) {
+      // The next worker ping must not replay a jump the user replaced.
+      if(error === PEER_CHANGED_ERROR) return true;
       logError('notification click navigation failed', error);
       return false;
     }
@@ -201,15 +203,9 @@ async function isNotificationRecipient(notificationData: PushNotificationObject)
 
 async function openMessage(peerId: PeerId, lastMsgId: number, threadId?: number) {
   const session = getAccountSession();
-  try {
-    // Restoring the current chat from the list resolves false even on success.
-    await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId, threadId, waitForRender: true});
-    return !isSessionLeaving(session);
-  } catch(error) {
-    // A newer navigation owns the chat. Retrying would undo the user's choice.
-    if(error === PEER_CHANGED_ERROR) return false;
-    throw error;
-  }
+  // Restoring the current chat from the list resolves false even on success.
+  await hotReloadGuard.appImManager.setInnerPeer({peerId, lastMsgId, threadId, waitForRender: true});
+  return !isSessionLeaving(session);
 }
 
 export async function openNativeNotification(data: PushNotificationObject, open?: () => void | Promise<unknown>, threadId?: number) {
@@ -234,15 +230,22 @@ export async function openNativeNotification(data: PushNotificationObject, open?
     if(!await switchToRecipient()) return false;
   }
 
-  if(!await isNotificationRecipient(data)) return false;
-  hotReloadGuard.closeAddAccount?.();
-  if(open) return await open() !== false;
+  // Bind the attempt after any requested switch. A dropped lookup must never prompt the next account.
+  const session = getAccountSession();
+  try {
+    if(!await isNotificationRecipient(data) || isSessionLeaving(session)) return false;
+    hotReloadGuard.closeAddAccount?.();
+    if(open) return await open() !== false;
 
-  // The local builder already supplied the full message ID and the story owner's peer.
-  const peerId = custom.peerId.toPeerId();
-  if(!custom.story_id) return openMessage(peerId, +custom.msg_id, threadId);
-  const story = data.loc_key === STORY_REACTION_LOC_KEY ?
-    hotReloadGuard.appImManager.openStoriesForPeer(peerId, +custom.story_id) :
-    hotReloadGuard.appImManager.openStoriesForPeer(peerId);
-  return await story !== false;
+    // The local builder already supplied the full message ID and the story owner's peer.
+    const peerId = custom.peerId.toPeerId();
+    if(!custom.story_id) return await openMessage(peerId, +custom.msg_id, threadId);
+    const story = data.loc_key === STORY_REACTION_LOC_KEY ?
+      hotReloadGuard.appImManager.openStoriesForPeer(peerId, +custom.story_id) :
+      hotReloadGuard.appImManager.openStoriesForPeer(peerId);
+    return await story !== false;
+  } catch(error) {
+    if(error === PEER_CHANGED_ERROR || isSessionLeaving(session)) return false;
+    throw error;
+  }
 }
