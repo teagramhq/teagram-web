@@ -177,6 +177,9 @@ export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () 
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${waitForPeerId}"]`).first();
     if(!await row.isVisible()) {
       await page.evaluate(async(peerId) => {
+        const dialogsManager = (window as any).appDialogsManager;
+        if(dialogsManager?.xd?.sortedList.has(peerId)) return;
+
         const managers = (window as any).rootScope.managers;
         // The seeded partner heads the dialog list but isn't a contact. A partial
         // restore can omit both its row and the user needed for a peer reload.
@@ -189,9 +192,25 @@ export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () 
           _: 'inputPeerUser', user_id: peerId, access_hash: partner.access_hash
         });
         if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
+        // A worker reload can finish before the active list receives the dialog.
+        const list = dialogsManager.xd;
+        if(!list.sortedList.has(peerId)) list.updateDialog(dialog);
       }, waitForPeerId);
+
+      // Only a window of the sorted list is mounted. Its order can change as
+      // restored dialogs reconcile, so locate the peer again on each scroll.
+      await expect.poll(async() => {
+        if(await row.isVisible()) return true;
+        await page.evaluate((peerId) => {
+          const {sortedList, scrollable} = (window as any).appDialogsManager.xd;
+          const index = sortedList.getSortedItems().findIndex((item: {id: number}) => item.id === peerId);
+          const container: HTMLElement = scrollable.container;
+          const height = container.querySelector<HTMLElement>('.chatlist-chat')?.offsetHeight;
+          if(index >= 0 && height) container.scrollTop = index * height;
+        }, waitForPeerId);
+        return false;
+      }, {timeout: 60_000, message: `Waiting for fixture peer ${waitForPeerId} in the live chat list`}).toBe(true);
     }
-    await row.waitFor({state: 'visible', timeout: 60_000});
     await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
   }
   await page.evaluate(() => {
