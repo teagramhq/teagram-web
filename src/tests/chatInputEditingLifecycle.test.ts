@@ -481,7 +481,7 @@ for(const interruption of ['none', 'peer', 'typed', 'new-edit'] as const) test(`
     inputValueGeneration: 0,
     getMiddleware: () => () => current,
     captureMessageInputContext: (ChatInput.prototype as any).captureMessageInputContext,
-    cancelRichMessageInputFocusLoad: (ChatInput.prototype as any).cancelRichMessageInputFocusLoad,
+    cancelEditorTimer: (ChatInput.prototype as any).cancelEditorTimer,
     richMessageInputFocusTimeout: undefined as ReturnType<typeof setTimeout> | undefined,
     messageInputEditor: {captureSelection: () => ({revision})},
     messageInputField: {input: document.createElement('div')},

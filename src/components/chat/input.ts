@@ -337,7 +337,7 @@ export default class ChatInput {
     const scheduleRichMessageInput = () => {
       if(this.richMessageInput || this.richMessageInputLoad) return;
       // Even an edit back to the submitted text belongs to the next message.
-      ++this.richMessageInputFocusGeneration;
+      ++this.editorLoadGeneration;
       if(this.richMessageInputFocusTimeout !== undefined) return;
       this.richMessageInputFocusTimeout = setTimeout(() => {
         this.richMessageInputFocusTimeout = undefined;
@@ -345,7 +345,7 @@ export default class ChatInput {
       }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
     };
     this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
-    this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelRichMessageInputFocusLoad());
+    this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
     this.listenerSetter.add(this.messageInput)('input', (event) => {
       if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
       this.onMessageInput(event);
@@ -407,14 +407,14 @@ export default class ChatInput {
     };
   }
 
-  private cancelRichMessageInputFocusLoad() {
+  private cancelEditorTimer() {
     if(this.richMessageInputFocusTimeout === undefined) return;
     clearTimeout(this.richMessageInputFocusTimeout);
     this.richMessageInputFocusTimeout = undefined;
   }
 
   private ensureRichMessageInput() {
-    this.cancelRichMessageInputFocusLoad();
+    this.cancelEditorTimer();
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
@@ -442,7 +442,7 @@ export default class ChatInput {
 
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
-  private richMessageInputFocusGeneration = 0;
+  private editorLoadGeneration = 0;
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
 
   private mountMessageInputAccessories() {
@@ -2772,7 +2772,7 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
-    this.cancelRichMessageInputFocusLoad();
+    this.cancelEditorTimer();
     if(this.richMessageInput) this.richMessageInput.destroy();
     else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
@@ -5120,7 +5120,7 @@ export default class ChatInput {
     }
 
     const {peerId} = chat;
-    const focusGeneration = this.richMessageInputFocusGeneration;
+    const focusGenerationAtSend = this.editorLoadGeneration;
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
     const messageInputContextIsCurrent = this.captureMessageInputContext();
     const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
@@ -5168,8 +5168,8 @@ export default class ChatInput {
         return;
       }
 
-      if(result.value && focusGeneration === this.richMessageInputFocusGeneration) {
-        this.cancelRichMessageInputFocusLoad();
+      if(result.value && focusGenerationAtSend === this.editorLoadGeneration) {
+        this.cancelEditorTimer();
       }
 
       if(isEphemeral) {
