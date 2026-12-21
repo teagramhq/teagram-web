@@ -105,6 +105,27 @@ test('a plaintext push uses default language only until the next successful read
   expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({body: 'New message in the saved language'}));
 });
 
+test.each(['push_settings', 'push_mute_until'])(
+  'shows a plaintext push when the %s read fails and retries on the next push', async(key) => {
+    const {push, read, showNotification} = await startWorkerWithFailedRead(key, {
+      push_settings: {nopreview: true}
+    });
+    const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
+
+    await push({...message, custom: {msg_id: '1'}});
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
+      body: 'You have a new message', tag: 'unknown_peer'
+    }));
+
+    await push({...message, custom: {msg_id: '2'}});
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(showNotification).toHaveBeenCalledTimes(2);
+    expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({
+      body: 'You have a new message', tag: 'unknown_peer'
+    }));
+  }
+);
+
 test.each([false, true])('retries failed startup reads when routing a click (second read fails: %s)', async(failAgain) => {
   const error = new Error('account storage unavailable');
   mocks.readAccounts.mockRejectedValueOnce(error);

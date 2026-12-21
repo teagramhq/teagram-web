@@ -129,6 +129,24 @@ describe('a notification click', () => {
     expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('conflict'), 1, 3);
   });
 
+  test('opens the default app when a generic notification without a recipient is tapped', async() => {
+    const openWindow = vi.fn();
+    (window as any).clients = {matchAll: async(): Promise<any[]> => [], openWindow};
+    await ping(undefined, {baseUrl: 'https://web.teagram.io/?account=2'});
+
+    let handled!: Promise<unknown>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: vi.fn(), data: {custom: {msg_id: 'generic'}}},
+      action: '',
+      waitUntil: (promise: Promise<unknown>) => handled = promise
+    }));
+    await handled;
+
+    expect(openWindow).toHaveBeenCalledOnce();
+    expect(new URL(openWindow.mock.calls[0][0]).href).toBe('https://web.teagram.io/');
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
   test('waits for the tabs\' accounts without handing the click to a tab that pings meanwhile', async() => {
     const tabOfAccount1 = {id: 'tab-1', focus: vi.fn()};
     const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};

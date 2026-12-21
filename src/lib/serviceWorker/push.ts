@@ -243,8 +243,8 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
     }
 
     const [muteUntil, settings, lang, windowClients] = await Promise.all([
-      getter.get('push_mute_until'),
-      getter.get('push_settings'),
+      Promise.resolve(getter.get('push_mute_until')).catch(() => defaults.push_mute_until),
+      Promise.resolve(getter.get('push_settings')).catch(() => ({nopreview: true})),
       Promise.resolve(getter.get('push_lang')).catch(() => defaults.push_lang),
       getWindowClients()
     ]);
@@ -434,7 +434,11 @@ function onNotificationClick(event: NotificationEvent) {
           pendingNotificationOpenedClientId = openedClient.id;
         }
       } else {
-        log.warn('notification click refused without recipient identity', data.accountNumber);
+        if(ctx.clients.openWindow) {
+          const url = new URL(settings.baseUrl || defaultBaseUrl);
+          url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+          await ctx.clients.openWindow(url);
+        }
       }
       return;
     }
