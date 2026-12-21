@@ -334,7 +334,22 @@ export default class ChatInput {
     this.newMessageWrapper.append(this.inputMessageContainer);
     this.messageInput = this.inputField.input;
     this.chatInput.classList.add('rich-message-input');
-    this.listenerSetter.add(this.messageInput)('input', this.onMessageInput);
+    const scheduleRichMessageInput = () => {
+      if(this.richMessageInput || this.richMessageInputLoad) return;
+      // Even an edit back to the submitted text belongs to the next message.
+      ++this.richMessageInputFocusGeneration;
+      if(this.richMessageInputFocusTimeout !== undefined) return;
+      this.richMessageInputFocusTimeout = setTimeout(() => {
+        this.richMessageInputFocusTimeout = undefined;
+        void this.ensureRichMessageInput();
+      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
+    };
+    this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
+    this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelRichMessageInputFocusLoad());
+    this.listenerSetter.add(this.messageInput)('input', (event) => {
+      if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
+      this.onMessageInput(event);
+    });
     this.listenerSetter.add(this.messageInput)('keydown', (event: KeyboardEvent) => {
       if(event.defaultPrevented || event.key !== 'Enter') return;
       if(isUnderModalPopup(this.messageInput)) {
@@ -344,18 +359,6 @@ export default class ChatInput {
       if(!isSendShortcutPressed(event)) return;
       cancelEvent(event);
       void this.sendMessage();
-    });
-    this.listenerSetter.add(this.messageInput)('focusin', () => {
-      if(this.richMessageInput || this.richMessageInputLoad || this.richMessageInputFocusTimeout !== undefined) return;
-      this.richMessageInputFocusTimeout = setTimeout(() => {
-        this.richMessageInputFocusTimeout = undefined;
-        void this.ensureRichMessageInput();
-      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
-    });
-    this.listenerSetter.add(this.messageInput)('focusout', () => {
-      if(this.richMessageInputFocusTimeout === undefined) return;
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
     });
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
@@ -404,11 +407,14 @@ export default class ChatInput {
     };
   }
 
+  private cancelRichMessageInputFocusLoad() {
+    if(this.richMessageInputFocusTimeout === undefined) return;
+    clearTimeout(this.richMessageInputFocusTimeout);
+    this.richMessageInputFocusTimeout = undefined;
+  }
+
   private ensureRichMessageInput() {
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelRichMessageInputFocusLoad();
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
@@ -436,6 +442,7 @@ export default class ChatInput {
 
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
+  private richMessageInputFocusGeneration = 0;
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
 
   private mountMessageInputAccessories() {
@@ -2765,10 +2772,7 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelRichMessageInputFocusLoad();
     if(this.richMessageInput) this.richMessageInput.destroy();
     else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
@@ -5115,7 +5119,8 @@ export default class ChatInput {
       return;
     }
 
-    const {peerId} = chat;
+    const {peerId, threadId} = chat;
+    const focusGeneration = this.richMessageInputFocusGeneration;
     const middleware = this.getMiddleware();
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
     const inputGeneration = this.inputValueGeneration;
@@ -5163,6 +5168,11 @@ export default class ChatInput {
 
       if(!result || !result.messageCount || !isCurrent()) {
         return;
+      }
+
+      if(result.value && this.richMessageInputFocusTimeout !== undefined &&
+        focusGeneration === this.richMessageInputFocusGeneration && chat.peerId === peerId && chat.threadId === threadId) {
+        this.cancelRichMessageInputFocusLoad();
       }
 
       if(isEphemeral) {
