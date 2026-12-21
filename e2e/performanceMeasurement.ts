@@ -147,17 +147,53 @@ export async function beginMeasurement(page: Page, requests: {value: number}, re
   }, {recordSpans: recordRpcSpans, traceEnabled, captureWorkerMessages});
 }
 
-export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: number, includeQueued = true) {
-  await page.waitForFunction(({peerId, includeQueued}) => {
-    const queue = (window as any).appDialogsManager?.lazyLoadQueue;
-    if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
-      throw new Error('chat-list history lazy-load queue is unavailable');
-    }
-    const rows = [...document.querySelectorAll<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`)];
-    if(!rows.length) return false;
-    // An in-flight item can outlive its row when dialog reconciliation replaces the DOM node.
-    return ![...(includeQueued ? queue.queue : []), ...queue.inProcess].some((item) => item.div?.dataset.peerId === String(peerId));
-  }, {peerId, includeQueued}, {timeout: 60_000, polling: 20});
+export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: number, includeQueued = true, restoreMissing = false) {
+  let reloaded = false;
+  await expect.poll(async() => {
+    const status = await page.evaluate(async({peerId, includeQueued, restoreMissing, reloaded}) => {
+      const dialogsManager = (window as any).appDialogsManager;
+      const queue = dialogsManager?.lazyLoadQueue;
+      const row = document.querySelector<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`);
+      // Reconciliation can also drop the fixture after prefetch has been locked.
+      // Keep following its position, but issue at most one reload per wait.
+      if(!row && (restoreMissing || queue?.lockPromise)) {
+        const list = dialogsManager?.xd;
+        if(list?.sortedList.has(peerId)) {
+          const index = list.sortedList.getSortedItems().findIndex((item: {id: number}) => item.id === peerId);
+          const container: HTMLElement = list.scrollable.container;
+          const height = container.querySelector<HTMLElement>('.chatlist-chat')?.offsetHeight;
+          if(index >= 0 && height) container.scrollTop = index * height;
+          return 'waiting';
+        }
+        if(reloaded) return 'waiting';
+        const managers = (window as any).rootScope.managers;
+        // The seeded partner heads the dialog list but isn't a contact. A partial
+        // restore can omit both its row and the user needed for a peer reload.
+        const dialogs = await managers.apiManager.invokeApi('messages.getDialogs', {
+          folder_id: 0, offset_date: 0, offset_id: 0, offset_peer: {_: 'inputPeerEmpty'}, limit: 100, hash: '0'
+        });
+        const partner = dialogs.users?.find((user: {id: number}) => user.id === peerId);
+        if(!partner?.access_hash) throw new Error(`Fixture peer ${peerId} missing from the first dialog page`);
+        const dialog = await managers.appMessagesManager.reloadConversationOrThrow({
+          _: 'inputPeerUser', user_id: peerId, access_hash: partner.access_hash
+        });
+        if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
+        // A worker reload can finish before the active list receives the dialog.
+        const activeList = dialogsManager.xd;
+        if(!activeList.sortedList.has(peerId)) activeList.updateDialog(dialog);
+        return 'reloaded';
+      }
+      if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
+        throw new Error('chat-list history lazy-load queue is unavailable');
+      }
+      if(!row || (restoreMissing && !row.getClientRects().length)) return 'waiting';
+      // An in-flight item can outlive its row. Queued work cannot start under the lock.
+      const pending = [...(includeQueued ? queue.queue : []), ...queue.inProcess];
+      return pending.some((item) => item.div?.dataset.peerId === String(peerId)) ? 'waiting' : 'ready';
+    }, {peerId, includeQueued, restoreMissing, reloaded});
+    if(status === 'reloaded') reloaded = true;
+    return status;
+  }, {timeout: 60_000, intervals: [20], message: `Waiting for fixture peer ${peerId} and its history preview`}).toBe('ready');
 }
 
 export async function waitForDialogHistoryPrefetches(page: Page) {
@@ -172,46 +208,7 @@ export async function waitForDialogHistoryPrefetches(page: Page) {
 
 export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>, waitForPeerId?: number): Promise<T> {
   if(waitForPeerId !== undefined) {
-    // The restored chat list can contain other dialogs but omit the fixture peer.
-    // Load it through the app before locking previews or starting the RPC trace.
-    const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${waitForPeerId}"]`).first();
-    if(!await row.isVisible()) {
-      await page.evaluate(async(peerId) => {
-        const dialogsManager = (window as any).appDialogsManager;
-        if(dialogsManager?.xd?.sortedList.has(peerId)) return;
-
-        const managers = (window as any).rootScope.managers;
-        // The seeded partner heads the dialog list but isn't a contact. A partial
-        // restore can omit both its row and the user needed for a peer reload.
-        const dialogs = await managers.apiManager.invokeApi('messages.getDialogs', {
-          folder_id: 0, offset_date: 0, offset_id: 0, offset_peer: {_: 'inputPeerEmpty'}, limit: 100, hash: '0'
-        });
-        const partner = dialogs.users?.find((user: {id: number}) => user.id === peerId);
-        if(!partner?.access_hash) throw new Error(`Fixture peer ${peerId} missing from the first dialog page`);
-        const dialog = await managers.appMessagesManager.reloadConversationOrThrow({
-          _: 'inputPeerUser', user_id: peerId, access_hash: partner.access_hash
-        });
-        if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
-        // A worker reload can finish before the active list receives the dialog.
-        const list = dialogsManager.xd;
-        if(!list.sortedList.has(peerId)) list.updateDialog(dialog);
-      }, waitForPeerId);
-
-      // Only a window of the sorted list is mounted. Its order can change as
-      // restored dialogs reconcile, so locate the peer again on each scroll.
-      await expect.poll(async() => {
-        if(await row.isVisible()) return true;
-        await page.evaluate((peerId) => {
-          const {sortedList, scrollable} = (window as any).appDialogsManager.xd;
-          const index = sortedList.getSortedItems().findIndex((item: {id: number}) => item.id === peerId);
-          const container: HTMLElement = scrollable.container;
-          const height = container.querySelector<HTMLElement>('.chatlist-chat')?.offsetHeight;
-          if(index >= 0 && height) container.scrollTop = index * height;
-        }, waitForPeerId);
-        return false;
-      }, {timeout: 60_000, message: `Waiting for fixture peer ${waitForPeerId} in the live chat list`}).toBe(true);
-    }
-    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
+    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId, true, true);
   }
   await page.evaluate(() => {
     const queue = (window as any).appDialogsManager?.lazyLoadQueue;

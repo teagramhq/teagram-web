@@ -375,6 +375,42 @@ test('lets the fixture preview finish before locking prefetch for a cold open', 
   expect(await page.evaluate(() => (window as any).events)).toEqual(['queued', 'finished', 'lock', 'prepare', 'unlock']);
 });
 
+test('restores a fixture row dropped during reconciliation after locking prefetch', async({page}) => {
+  await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="42">Chat</button></div>');
+  await page.evaluate(() => {
+    const row = document.querySelector('.chatlist-chat')!;
+    const queue = {
+      queue: [] as {div: Element}[], inProcess: new Set(), lockPromise: null as Promise<void> | null,
+      lock() {
+        this.lockPromise = Promise.resolve();
+        row.remove();
+      },
+      unlockAndRefresh() { this.lockPromise = null; }
+    };
+    (window as any).appDialogsManager = {
+      lazyLoadQueue: queue,
+      xd: {
+        sortedList: {has: () => false},
+        updateDialog({peerId}: {peerId: number}) {
+          if(!queue.lockPromise || peerId !== 42) throw new Error('unexpected reload');
+          const replacement = row.cloneNode(true);
+          document.querySelector('#chatlist-container')!.append(replacement);
+          queue.queue.push({div: replacement as Element});
+        }
+      }
+    };
+    (window as any).rootScope = {managers: {
+      apiManager: {invokeApi: async() => ({users: [{id: 42, access_hash: 'partner'}]})},
+      appMessagesManager: {reloadConversationOrThrow: async() => ({peerId: 42})}
+    }};
+  });
+  await withLockedDialogHistoryPrefetch(page, async() => {
+    await waitForPartnerDialogHistoryPrefetch(page, 42, false);
+    await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
+    expect(await page.evaluate(() => (window as any).appDialogsManager.lazyLoadQueue.queue.length)).toBe(1);
+  }, 42);
+});
+
 test('drains another peer before a warm open and releases queued prefetch on mousedown', async({page}) => {
   await page.setContent('<button class="chatlist-chat" data-peer-id="42">Open chat</button>');
   await page.evaluate(() => {

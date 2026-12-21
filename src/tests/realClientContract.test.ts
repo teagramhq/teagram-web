@@ -8328,7 +8328,9 @@ describe('real client poll send diagnostics', () => {
       });
       await harness.registry.waitForSetup();
 
-      const observed = await harness.registry.readPollSendObservation(harness.alice.observer);
+      const before = await harness.registry.readPollSendObservation(harness.alice.observer);
+      expect(before.status).toBe('pending');
+      const observed = await harness.registry.readPollSendObservation(harness.alice.observer, {prepare: true});
       expect(observed).toEqual({
         status: 'installed',
         attempts: [{
@@ -8344,13 +8346,15 @@ describe('real client poll send diagnostics', () => {
         }],
         droppedAttempts: 0
       });
-      const declarations = harness.calls.flatMap(({method, params}) => {
+      const commands = harness.calls.flatMap(({method, params}) => {
         if(method !== 'Target.sendMessageToTarget') return [];
         const nested = JSON.parse(params.message);
-        return nested.method === 'Runtime.callFunctionOn' ? [nested.params.functionDeclaration] : [];
+        return nested.method === 'Runtime.callFunctionOn' ? [nested.params] : [];
       });
-      expect(declarations.some((declaration: string) => declaration.includes('function installWorkerPollSendObserver'))).toBe(true);
-      expect(declarations.some((declaration: string) => declaration.includes('function readWorkerPollSendObservation'))).toBe(true);
+      expect(commands).toMatchObject([
+        {functionDeclaration: expect.stringContaining('function installWorkerPollSendObserver'), awaitPromise: true},
+        {functionDeclaration: expect.stringContaining('function readWorkerPollSendObservation')}
+      ]);
       expect(JSON.stringify(observed)).not.toContain(HOSTILE.phrase);
     } finally {
       await harness.stop();
@@ -8820,6 +8824,24 @@ describe('real client poll option interaction', () => {
       question,
       persistedIdentity
     }).status).toBe('ambiguous_attempt');
+  });
+
+  it('arms the poll observer when the managers become ready without relying on worker timers', async() => {
+    const install = (realClientBrowser as any).installWorkerPollSendObserver;
+    const apiManager = {invokeApi: vi.fn()};
+    const managers = {
+      areManagersCreated: false,
+      getManagersByAccount: vi.fn(async() => ({1: {appPollsManager: {apiManager}}}))
+    };
+    const scope = {appManagersManager: managers, setInterval: vi.fn(), clearInterval: vi.fn()};
+    expect(await install(scope)).toEqual({status: 'pending'});
+    expect(managers.getManagersByAccount).not.toHaveBeenCalled();
+    managers.areManagersCreated = true;
+    expect(await install(scope)).toEqual({status: 'installed'});
+    const wrapped = apiManager.invokeApi;
+    expect(await install(scope)).toEqual({status: 'installed'});
+    expect(apiManager.invokeApi).toBe(wrapped);
+    expect(scope.setInterval).not.toHaveBeenCalled();
   });
 
   it('observes actual SharedWorker sendMedia outcomes for both synthetic poll shapes without retaining payload text', async() => {
