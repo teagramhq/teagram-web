@@ -126,6 +126,7 @@ it.each([200, 300])('keeps the click through a failed slot read and revalidates 
   accept();
   await expect(click).resolves.toBe(userId === 200);
   expect(mocks.proxySwitch).toHaveBeenCalledTimes(userId === 200 ? 1 : 0);
+  if(userId === 300) expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('recipient'), 2, 200, 300);
   expect(mocks.account).toBe(userId === 200 ? 2 : 1);
   expect(mocks.userId).toBe(userId === 200 ? 200 : 1);
   expect(open).toHaveBeenCalledTimes(userId === 200 ? 1 : 0);

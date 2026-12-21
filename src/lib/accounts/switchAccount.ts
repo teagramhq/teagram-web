@@ -20,7 +20,7 @@ import PopupElement from '@components/popups/indexTsx';
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
 import {closeInAppBrowser} from '@components/browser';
 import {hideToast, toastNew} from '@components/toast';
-import confirmationPopup from '@components/confirmationPopup';
+import confirmationPopup, {type PopupConfirmationOptions} from '@components/confirmationPopup';
 import {closeAllMediaEditors} from '@components/mediaEditor/openEditors';
 import {whenTabsDestroyed} from '@components/slider';
 import contextMenuController from '@helpers/contextMenuController';
@@ -107,6 +107,14 @@ export default function switchAccount(accountNumber: ActiveAccountNumber, option
   return switching = promise;
 }
 
+function showSwitchFailure(button: PopupConfirmationOptions['button']) {
+  return confirmationPopup({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button
+  });
+}
+
 async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOptions = {}): Promise<boolean> {
   const from = getCurrentAccount();
   if(to === from) {
@@ -121,12 +129,7 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     log.error('could not read account before switching', to, error);
     const storageOffline = (error as {type?: string})?.type === 'STORAGE_OFFLINE';
     const showRetryPopup = (retry = () => switchAccount(to, {expectedUserId, verifyKey})) => {
-      return confirmationPopup({
-        titleLangKey: 'MultiAccount.SwitchFailedTitle',
-        descriptionLangKey: 'MultiAccount.SwitchFailed',
-        button: {langKey: storageOffline ? 'BotWebViewReloadPage' : 'MultiAccount.TryAgain'},
-        cancelButton: {langKey: 'Cancel'}
-      }).then(() => {
+      return showSwitchFailure({langKey: storageOffline ? 'BotWebViewReloadPage' : 'MultiAccount.TryAgain'}).then(() => {
         if(storageOffline) {
           appNavigationController.reload();
           return false;
@@ -149,10 +152,12 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
     return false;
   }
 
-  if(expectedUserId && accountData.userId !== expectedUserId) return false;
+  if((expectedUserId && accountData.userId !== expectedUserId) || (verifyKey && !accountData.userId)) {
+    log.warn('recipient mismatch', to, expectedUserId, accountData.userId);
+    return false;
+  }
 
   if(!accountData.userId) {
-    if(verifyKey) return false;
     // * the sign-in screen is a page of its own: a call here is not ended for it
     if(hasCallInTab()) {
       changeAccount(to, true);
@@ -248,12 +253,18 @@ async function reloadIntoAccount(accountNumber: ActiveAccountNumber, from: Activ
 
   // Recovery may follow a partial switch. Never reload into a replacement account.
   try {
-    if((verifyKey && !await verifyKey()) || (expectedUserId && !await AccountController.holds(accountNumber, expectedUserId))) {
+    const keyMoved = verifyKey && !await verifyKey();
+    if(keyMoved || (expectedUserId && !await AccountController.holds(accountNumber, expectedUserId))) {
+      log.warn(keyMoved ? 'key moved' : 'recipient changed', accountNumber);
       accountNumber = from;
     }
   } catch(error) {
     log.error('could not verify reload recipient', accountNumber, error);
     accountNumber = from;
+  }
+  if(accountNumber === from) {
+    // Dismissal must also recover the tab after a partially completed switch.
+    await showSwitchFailure({langKey: 'BotWebViewReloadPage', isCancel: true}).catch(noop);
   }
   changeAccount(accountNumber);
 }

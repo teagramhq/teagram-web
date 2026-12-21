@@ -1,4 +1,5 @@
 import {logger, LogTypes} from '@lib/logger';
+import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import {CACHE_ASSETS_NAME, requestCache} from '@lib/serviceWorker/cache';
 import onStreamFetch, {toggleStreamInUse} from '@lib/serviceWorker/stream';
 import {closeAllNotifications, fillPushObject, onPing, onShownNotification, resetPushAccounts} from '@lib/serviceWorker/push';
@@ -168,10 +169,15 @@ serviceMessagePort.addMultipleEventsListeners({
 
   toggleStreamInUse,
 
-  tabAccount: ({accountNumber, userId}, source) => {
+  tabAccount: (payload, source) => {
     const client = source as any as WindowClient;
     if(connectedServerIds.get(client.id) !== getActiveServerId()) return;
-    setClientAccount(client.id, accountNumber, userId);
+    const accountNumber = payload?.accountNumber;
+    if(!Number.isInteger(accountNumber) || accountNumber < 1 || accountNumber > MAX_ACCOUNTS) {
+      log.warn('invalid tabAccount report', client.id);
+      return;
+    }
+    setClientAccount(client.id, accountNumber, payload.userId);
   },
 
   toggleCacheStorage: (enabled) => {

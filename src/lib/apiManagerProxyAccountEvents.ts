@@ -1,5 +1,6 @@
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import AccountController from '@lib/accounts/accountController';
+import {logger} from '@lib/logger';
 import type {BroadcastEvents} from '@lib/rootScope';
 import rootScope from '@lib/rootScope';
 import {_resetHistoryStorages} from '@stores/historyStorages';
@@ -28,6 +29,7 @@ type LoggingOutState = {
 };
 
 const loggingOutStates = new WeakMap<object, LoggingOutState>();
+const log = logger('AccountEvents');
 
 type AccountData = Awaited<ReturnType<typeof AccountController.get>>;
 export type AccountSwitchResult = 'switched' | 'reload' | 'stale';
@@ -114,17 +116,23 @@ export async function switchAccount(
   verifyKey?: () => Promise<boolean>
 ): Promise<AccountSwitchResult> {
   const accountData = await AccountController.get(accountNumber, true);
-  if(expectedUserId && accountData.userId !== expectedUserId) return 'stale';
+  const warnMismatch = (actual?: PeerId) => log.warn('notification recipient mismatch', accountNumber, expectedUserId, actual);
   // * the menu may be stale: a slot Web A took, or one signed out, since it was opened is not this tab's to switch to
-  if(!AccountController.isSignedIn(accountData)) {
-    if(expectedUserId) return 'stale';
+  if(!AccountController.isSignedIn(accountData) || (expectedUserId && accountData.userId !== expectedUserId)) {
+    if(expectedUserId) {
+      warnMismatch(accountData.userId);
+      return 'stale';
+    }
     throw Object.assign(new Error('Account is not signed in'), {type: 'ACCOUNT_NOT_SIGNED_IN'});
   }
 
   // * Web A can replace a production slot while its worker still holds the previous user's managers and mirrors.
   const workerUserId = await proxy.invoke('getAccountUserId', {accountNumber});
-  if(verifyKey && !await verifyKey()) return 'stale';
-  if(!await AccountController.holds(accountNumber, expectedUserId ?? accountData.userId)) {
+  if(verifyKey && !await verifyKey()) {
+    log.warn('notification key no longer belongs to account', accountNumber);
+    return 'stale';
+  }
+  if(!await AccountController.holds(accountNumber, expectedUserId ?? accountData.userId, expectedUserId ? warnMismatch : undefined)) {
     if(expectedUserId) return 'stale';
     throw Object.assign(new Error('Account slot changed before switching'), {type: 'ACCOUNT_SLOT_CHANGED'});
   }

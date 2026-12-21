@@ -129,8 +129,11 @@ describe('sign-out of a guest slot', () => {
     localStorage.setItem('account1', JSON.stringify(signedIn(7)));
     dropCache();
 
-    expect(await AccountController.holds(1, 7)).toBe(true);
-    expect(await AccountController.holds(1, 8)).toBe(false);
+    const onMismatch = vi.fn();
+    expect(await AccountController.holds(1, 7, onMismatch)).toBe(true);
+    expect(onMismatch).not.toHaveBeenCalled();
+    expect(await AccountController.holds(1, 8, onMismatch)).toBe(false);
+    expect(onMismatch).toHaveBeenCalledExactlyOnceWith(7);
 
     localStorage.setItem('account1', JSON.stringify({dcId: 2, dc2_auth_key: AUTH_KEY, userId: '7', isTest: true}));
     dropCache();

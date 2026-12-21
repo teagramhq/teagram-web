@@ -92,7 +92,7 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
     }
 
     const promise = this.storage.get(key as string) as Promise<Storage[T]>;
-    return promise.then((value) => value, () => undefined as Storage[T]).then((value) => {
+    return promise.then((value) => {
       if(this.cache.hasOwnProperty(key)) {
         return this.cache[key];
       }
@@ -100,6 +100,9 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
       value ??= this.getDefault(key);
 
       return this.cache[key] = value;
+    }, (error) => {
+      log.error('push storage read failed', key, error);
+      throw error;
     });
   }
 
@@ -193,7 +196,8 @@ function resolveNotificationAccount(
   }
 
   if(userRecipient !== undefined && keyRecipient !== undefined && +userRecipient !== +keyRecipient) {
-    return undefined;
+    log.warn('notification user and key slots conflict', +userRecipient, +keyRecipient);
+    return 'conflict';
   }
 
   const recipient = userRecipient ?? keyRecipient;
@@ -222,10 +226,8 @@ function invokeNotificationClick(data: PushNotificationObject, target: MessageEv
   ]).finally(() => clearTimeout(timeoutId));
 }
 
-// fill cache
-for(const i in defaults) {
-  getter.get(i as keyof PushStorage);
-}
+// Failed warm-up reads are logged and left uncached for the next event.
+void Promise.allSettled(Object.keys(defaults).map((key) => getter.get(key as keyof PushStorage)));
 
 async function handlePushNotificationObject(obj: PushNotificationObject) {
   const copy = JSON.parse(JSON.stringify(obj));
@@ -394,6 +396,9 @@ function onNotificationClick(event: NotificationEvent) {
   // * clicks can overlap while the tabs' accounts are looked up: the order tells which one is newer
   const clickOrder = ++lastClickId;
   const clickId = `${Date.now().toString(36)}-${clickOrder}-${Math.random().toString(36).slice(2)}`;
+  data.action = action;
+  data.clickId = clickId;
+  data.clickOrder = clickOrder;
 
   const promise = Promise.all([
     ctx.clients.matchAll({type: 'window'}),
@@ -402,12 +407,14 @@ function onNotificationClick(event: NotificationEvent) {
     getter.get('push_keys_ids_base64'),
     getter.get('push_keys_ids_with_accounts'),
     isPasscodeLocked()
-  ]).then(async([clientList, settings, accounts, keysIdsBase64, keysIdsWithAccounts, isLocked]) => {
+  ]).catch((error) => {
+    // A verified tab's next ping can supply the missing routing data.
+    if(data.user_id || data.keyIdBase64) setPendingNotification(data, clickId);
+    throw error;
+  }).then(async([clientList, settings, accounts, keysIdsBase64, keysIdsWithAccounts, isLocked]) => {
     const accountsForRouting = volatilePushAccounts ?? accounts;
-    data.action = action;
-    data.clickId = clickId;
-    data.clickOrder = clickOrder;
     const recipientAccountNumber = resolveNotificationAccount(data, accountsForRouting, keysIdsBase64, keysIdsWithAccounts);
+    if(recipientAccountNumber === 'conflict') return;
     if(recipientAccountNumber === undefined) {
       if(data.user_id !== undefined || data.keyIdBase64) {
         // * the saved map is not current yet; a later ping can resolve the stable recipient
@@ -505,7 +512,7 @@ function onNotificationClick(event: NotificationEvent) {
       return openedClient;
     }
   }).catch((error) => {
-    log.error('Clients.matchAll error', error);
+    log.error('notification click routing failed', error);
   })
 
   event.waitUntil(promise);
@@ -712,6 +719,11 @@ async function deliverPendingNotificationOnce(
     payload.keysIdsBase64 || [],
     payload.keysIdsWithAccounts || []
   );
+  if(recipientAccountNumber === 'conflict') {
+    pendingNotification = undefined;
+    pendingNotificationOpenedClientId = undefined;
+    return;
+  }
   if(recipientAccountNumber === undefined) {
     pending.accountNumber = undefined;
     return;

@@ -36,7 +36,7 @@ vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefi
 vi.mock('@lib/files/idb', () => ({
   default: class {
     get() {
-      return Promise.reject();
+      return Promise.resolve(undefined);
     }
 
     save(key: string, value: unknown) {
@@ -104,6 +104,31 @@ const expectNoPushClick = (target: any) => {
 };
 
 describe('a notification click', () => {
+  test.each(['click', 'ping'])('refuses conflicting user and key slots detected on %s even if a later ping omits the key', async(phase) => {
+    const tab = {id: 'slot-one', focus: vi.fn()};
+    handshake(tab);
+    reportClientAccount(tab, 1, 100);
+    mocks.getClientAccount.mockResolvedValue(1);
+    const openWindow = vi.fn();
+    (window as any).clients = {matchAll: async() => [tab], openWindow};
+    const accounts = {1: 100, 3: 300};
+    if(phase === 'click') await ping(undefined, {}, accounts, [], [['third-key', 3]]);
+    else await ping(undefined, {}, {});
+    let handled!: Promise<unknown>;
+    window.dispatchEvent(Object.assign(new Event('notificationclick'), {
+      notification: {close: vi.fn(), data: {user_id: 100, keyIdBase64: 'third-key', custom: {msg_id: 'conflict'}}},
+      action: '',
+      waitUntil: (promise: Promise<unknown>) => handled = promise
+    }));
+    await handled;
+    if(phase === 'ping') await ping(tab, {}, accounts, [], [['third-key', 3]]);
+    await ping(tab, {}, accounts);
+    expectNoPushClick(tab);
+    expect(tab.focus).not.toHaveBeenCalled();
+    expect(openWindow).toHaveBeenCalledTimes(phase === 'click' ? 0 : 1);
+    expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('conflict'), 1, 3);
+  });
+
   test('waits for the tabs\' accounts without handing the click to a tab that pings meanwhile', async() => {
     const tabOfAccount1 = {id: 'tab-1', focus: vi.fn()};
     const tabOfAccount2 = {id: 'tab-2', focus: vi.fn()};

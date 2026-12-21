@@ -627,18 +627,22 @@ function fallbackNotification(active: object) {
   const ready = new Promise((resolve) => resolveReady = () => resolve(registration));
   const getReady = vi.fn(() => ready);
   vi.stubGlobal('navigator', {serviceWorker: {get ready() { return getReady(); }}});
-  const result = desktopManager().notify({
+  const manager = desktopManager();
+  const warn = vi.spyOn((manager as any).log, 'warn');
+  const result = manager.notify({
     title: 'Sender', message: 'private message', image: 'avatar.png', tag: 'peer', noIncrement: true
   }, {accountNumber: 2, user_id: 200, custom: {msg_id: '9', peerId: '7'}} as any);
-  return {registration, getReady, resolveReady, result};
+  return {registration, getReady, resolveReady, result, manager, warn};
 }
 
 test.each([true, false])('does not publish to another server with the same user ID (workers disabled: %s)', async(disabled) => {
   mocks.noServiceWorker = disabled;
-  const {registration, getReady, resolveReady, result} = fallbackNotification({server: 'original', userId: 200});
+  const {registration, getReady, resolveReady, result, manager, warn} = fallbackNotification({server: 'original', userId: 200});
   resolveReady();
   await result;
   if(disabled) expect(getReady).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining(disabled ? 'unavailable' : 'unverified'));
+  expect((manager as any).notificationsUiSupport).toBe(false);
   expect(registration.showNotification).not.toHaveBeenCalled();
 });
 

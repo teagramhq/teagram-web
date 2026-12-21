@@ -11,7 +11,7 @@ vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefi
 vi.mock('@lib/files/idb', () => ({
   default: class {
     get() {
-      return Promise.reject();
+      return Promise.resolve(undefined);
     }
 
     save() {}

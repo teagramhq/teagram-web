@@ -186,6 +186,10 @@ describe('service worker server gate', () => {
     listener.callback({accountNumber: 2, userId: 200}, own);
 
     expect(await getClientAccount(own as any)).toBe(2);
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    listener.callback(3, own);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('tabAccount'), own.id);
+    expect(await getClientAccount(own as any)).toBe(2);
     // * no report taken: the account falls back to the url's, after the answer timeout
     expect(await getClientAccount(foreign as any)).toBe(1);
   });

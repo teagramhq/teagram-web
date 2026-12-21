@@ -332,9 +332,11 @@ export class AccountController extends StaticUtilityClass {
    * Whether `accountNumber` still holds the account `userId` (none for a slot without one): Web A may have
    * replaced it since the sign-out began
    */
-  static async holds(accountNumber: ActiveAccountNumber, userId?: PeerId) {
+  static async holds(accountNumber: ActiveAccountNumber, userId?: PeerId, onMismatch?: (actual?: PeerId) => void) {
     const data = await this.get(accountNumber, true);
-    return !this.isForeign(data) && String(data.userId) === String(userId);
+    if(!this.isForeign(data) && String(data.userId) === String(userId)) return true;
+    onMismatch?.(data.userId);
+    return false;
   }
 
   /**

@@ -932,19 +932,23 @@ export class UiNotificationsManager {
       notification = new Notification(data.title, notificationOptions);
     } catch(e) {
       // A cross-server profile shares the original server's worker registration.
-      if(Modes.noServiceWorker || !navigator.serviceWorker) return;
       try {
-        const registration = await navigator.serviceWorker.ready;
-        if(PasscodeLockScreenController.getIsLocked()) {
+        const registration = !Modes.noServiceWorker && await navigator.serviceWorker?.ready;
+        if(registration && PasscodeLockScreenController.getIsLocked()) {
           await this.redactNotification(data, pushData);
           notificationOptions.body = data.message;
           notificationOptions.icon = data.image;
         }
 
-        if(Modes.noServiceWorker || !apiManagerProxy.isCurrentServiceWorker(registration.active)) return;
-        await registration.showNotification(data.title, notificationOptions);
-        const notifications = await registration.getNotifications({tag: notificationOptions.tag});
-        notification = notifications[notifications.length - 1];
+        if(!registration || Modes.noServiceWorker) {
+          this.log.warn('notification worker unavailable');
+        } else if(!apiManagerProxy.isCurrentServiceWorker(registration.active)) {
+          this.log.warn('notification worker unverified');
+        } else {
+          await registration.showNotification(data.title, notificationOptions);
+          const notifications = await registration.getNotifications({tag: notificationOptions.tag});
+          notification = notifications[notifications.length - 1];
+        }
       } catch(err) {
         this.log.error('creating push error', err);
       }

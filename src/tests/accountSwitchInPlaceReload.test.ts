@@ -16,7 +16,8 @@ const mocks = vi.hoisted(() => ({
   accountHolds: vi.fn(),
   accountIsSignedIn: vi.fn(),
   accountIsForeign: vi.fn(),
-  confirmationPopup: vi.fn(),
+  confirmationPopup: vi.fn(async(_options: unknown) => {}),
+  logWarn: vi.fn(),
   logError: vi.fn(),
   reload: vi.fn(),
   changeAccount: vi.fn(),
@@ -80,7 +81,7 @@ vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPassco
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: vi.fn()}));
 vi.mock('@components/wrappers/getPeerTitle', () => ({default: vi.fn(() => Promise.resolve('Account'))}));
 vi.mock('@lib/langPack', () => ({i18n: vi.fn(() => 'Switched')}));
-vi.mock('@lib/logger', () => ({logger: () => ({warn: vi.fn(), error: mocks.logError})}));
+vi.mock('@lib/logger', () => ({logger: () => ({warn: mocks.logWarn, error: mocks.logError})}));
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: () => Promise.resolve()}));
@@ -90,7 +91,10 @@ import {switchAccount as switchWorkerAccount} from '@lib/apiManagerProxyAccountE
 import {openNativeNotification} from '@lib/uiNotificationsPushClick';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  mocks.confirmationPopup.mockReset();
+  vi.restoreAllMocks();
+});
 
 test.each(['teardown', 'worker lookup', 'recovery'])('keeps account 1 visible when the locked notification key moves during %s', async(phase) => {
   vi.clearAllMocks();
@@ -126,8 +130,13 @@ test.each(['teardown', 'worker lookup', 'recovery'])('keeps account 1 visible wh
   expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
   expect(mocks.reload).not.toHaveBeenCalled();
   expect(mocks.changeAccount).not.toHaveBeenCalledWith(2);
-  if(phase === 'recovery') expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
-  else expect(mocks.changeAccount).not.toHaveBeenCalled();
+  if(phase === 'recovery') {
+    expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('key'), 2);
+    expect(mocks.confirmationPopup).toHaveBeenCalledBefore(mocks.changeAccount);
+    expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
+  } else {
+    expect(mocks.changeAccount).not.toHaveBeenCalled();
+  }
   expect(proxy.invokeVoid).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
   expect(mocks.getKeysIdsWithAccounts).toHaveBeenLastCalledWith(2);
@@ -139,7 +148,10 @@ test.each(['teardown', 'worker lookup'])('keeps the current chat when the notifi
   mocks.accountGet.mockImplementation(async() => ({userId}));
   mocks.accountIsForeign.mockReturnValue(false);
   mocks.accountIsSignedIn.mockReturnValue(true);
-  mocks.accountHolds.mockImplementation(async(_slot, expected) => expected === userId);
+  mocks.accountHolds.mockImplementation(async(_slot, expected, onMismatch) => {
+    if(expected !== userId) onMismatch?.(userId);
+    return expected === userId;
+  });
   mocks.closeScreens.mockImplementationOnce(() => {
     if(phase === 'teardown') userId = 300;
   });
@@ -159,6 +171,7 @@ test.each(['teardown', 'worker lookup'])('keeps the current chat when the notifi
     switchWorkerAccount(proxy, to, expectedUserId, beforeSwitch));
   await expect(switchAccount(2, {expectedUserId: 200})).resolves.toBe(false);
   expect(userId).toBe(300);
+  expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('recipient'), 2, 200, 300);
   expect(mocks.closeChat).not.toHaveBeenCalled();
   expect(mocks.closeDialogs).not.toHaveBeenCalled();
   expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
@@ -167,6 +180,27 @@ test.each(['teardown', 'worker lookup'])('keeps the current chat when the notifi
   expect(proxy.updateTabState).not.toHaveBeenCalled();
   expect(proxy.invokeVoid).not.toHaveBeenCalled();
   expect(mocks.resetNavigation).not.toHaveBeenCalled();
+});
+
+test('a failed key check explains the fallback before reloading the source account', async() => {
+  vi.clearAllMocks();
+  mocks.accountGet.mockResolvedValue({userId: 200});
+  mocks.accountIsForeign.mockReturnValue(false);
+  mocks.switchAccount.mockRejectedValueOnce(new Error('mirror failed'));
+  const error = new Error('key lookup failed');
+  const verifyKey = vi.fn().mockRejectedValueOnce(error);
+  let dismiss!: () => void;
+  mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((_, reject) => dismiss = reject));
+  const switching = switchAccount(2, {verifyKey});
+  await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('could not verify reload recipient', 2, error));
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed'
+  }));
+  expect(mocks.changeAccount).not.toHaveBeenCalled();
+  dismiss();
+  await expect(switching).resolves.toBe(false);
+  expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
 });
 
 test.each(['replaced', 'unreadable'])('reload recovery returns to the original account when the recipient is %s', async(reason) => {
@@ -180,6 +214,7 @@ test.each(['replaced', 'unreadable'])('reload recovery returns to the original a
   await expect(switchAccount(2, {expectedUserId: 200})).resolves.toBe(false);
   expect(mocks.accountHolds).toHaveBeenCalledWith(2, 200);
   if(reason === 'unreadable') expect(mocks.logError).toHaveBeenCalledWith(expect.stringContaining('verify'), 2, error);
+  expect(mocks.confirmationPopup).toHaveBeenCalledBefore(mocks.changeAccount);
   expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
   expect(mocks.changeAccount).not.toHaveBeenCalledWith(2);
   expect(mocks.setCurrentAccount).not.toHaveBeenCalled();
