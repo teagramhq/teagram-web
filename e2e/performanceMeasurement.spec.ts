@@ -197,7 +197,7 @@ test('waits for a fixture row that appears after dialog reconciliation', async({
   expect(resolved).toBe(true);
 });
 
-test('captures a restorable fixture after the dialog and its user commit separately', async({page, browser}) => {
+test('captures a restorable fixture after the first page of dialogs and peers commit separately', async({page, browser}) => {
   const origin = 'https://fixture.test';
   await page.route(origin + '/', (route) => route.fulfill({contentType: 'text/html', body: '<div>Other chat</div>'}));
   await page.goto(origin);
@@ -206,9 +206,14 @@ test('captures a restorable fixture after the dialog and its user commit separat
     request.onupgradeneeded = () => {
       request.result.createObjectStore('dialogs').put({peerId: 7}, '7');
       request.result.createObjectStore('users').put({id: 7}, '7');
+      request.result.createObjectStore('chats');
     };
     await new Promise<void>((resolve) => { request.onsuccess = () => resolve(); });
     (window as any).db = request.result;
+    (window as any).appDialogsManager = {xd: {
+      loadedDialogsAtLeastOnce: true,
+      sortedList: {getSortedItems: () => [{id: 42}, {id: 7}, {id: -9}]}
+    }};
   });
 
   let captured = false;
@@ -223,6 +228,16 @@ test('captures a restorable fixture after the dialog and its user commit separat
   await page.evaluate(() => {
     (window as any).db.transaction('users', 'readwrite').objectStore('users').put({id: 42}, '42');
   });
+  await page.waitForTimeout(300);
+  expect(captured).toBe(false);
+  await page.evaluate(() => {
+    (window as any).db.transaction('dialogs', 'readwrite').objectStore('dialogs').put({peerId: -9}, '-9');
+  });
+  await page.waitForTimeout(500);
+  expect(captured).toBe(false);
+  await page.evaluate(() => {
+    (window as any).db.transaction('chats', 'readwrite').objectStore('chats').put({id: 9}, '9');
+  });
 
   const restored = await browser.newContext({storageState: await snapshot});
   try {
@@ -232,12 +247,14 @@ test('captures a restorable fixture after the dialog and its user commit separat
     expect(await tab.evaluate(async() => {
       const request = indexedDB.open('tweb-account-1');
       await new Promise<void>((resolve) => { request.onsuccess = () => resolve(); });
-      const transaction = request.result.transaction(['dialogs', 'users']);
+      const transaction = request.result.transaction(['dialogs', 'users', 'chats']);
       const dialog = transaction.objectStore('dialogs').get('42');
       const user = transaction.objectStore('users').get('42');
+      const group = transaction.objectStore('dialogs').get('-9');
+      const chat = transaction.objectStore('chats').get('9');
       await new Promise<void>((resolve) => { transaction.oncomplete = () => resolve(); });
-      return [dialog.result?.peerId, user.result?.id];
-    })).toEqual([42, 42]);
+      return [dialog.result?.peerId, user.result?.id, group.result?.peerId, chat.result?.id];
+    })).toEqual([42, 42, -9, 9]);
   } finally {
     await restored.close();
   }

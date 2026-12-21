@@ -1,9 +1,18 @@
 import {expect, type Locator, type Page} from '@playwright/test';
 
 export async function captureFixtureStorage(page: Page, peerId: number) {
-  // The first visible row can precede both batched writes. A restored dialog
-  // needs its preview to sort correctly and its user to resolve the peer.
+  // Dialogs, users and chats commit in separate batches. A partner alone is
+  // insufficient to restore the first page at the fixture's 800px viewport.
   await expect.poll(() => page.evaluate(async(peerId) => {
+    const list = (window as any).appDialogsManager?.xd;
+    if(!list?.loadedDialogsAtLeastOnce) return false;
+    const items = list.sortedList.getSortedItems();
+    const peers = new Set<number>();
+    for(const {id} of items.slice(0, 20)) {
+      if(Number.isSafeInteger(id) && id !== 0) peers.add(id);
+    }
+    if(!peers.size) return false;
+    peers.add(peerId);
     const name = (await indexedDB.databases()).find(({name}) => name?.endsWith('-account-1'))?.name;
     if(!name) return false;
     return new Promise<boolean>((resolve, reject) => {
@@ -11,17 +20,20 @@ export async function captureFixtureStorage(page: Page, peerId: number) {
       request.onerror = () => reject(request.error);
       request.onsuccess = () => {
         const db = request.result;
-        const transaction = db.transaction(['dialogs', 'users']);
-        const dialog = transaction.objectStore('dialogs').get(String(peerId));
-        const user = transaction.objectStore('users').get(String(peerId));
-        transaction.oncomplete = () => resolve(
-          dialog.result?.peerId === peerId && !!dialog.result.topMessage && user.result?.id === peerId
-        );
+        const transaction = db.transaction(['dialogs', 'users', 'chats']);
+        const rows = Array.from(peers, (id) => ({
+          id,
+          dialog: transaction.objectStore('dialogs').get(String(id)),
+          peer: transaction.objectStore(id > 0 ? 'users' : 'chats').get(String(Math.abs(id)))
+        }));
+        transaction.oncomplete = () => resolve(rows.every(({id, dialog, peer}) =>
+          dialog.result?.peerId === id && peer.result?.id === Math.abs(id) && (id !== peerId || !!dialog.result.topMessage)
+        ));
         transaction.onabort = () => reject(transaction.error);
         db.close();
       };
     });
-  }, peerId), {message: `Waiting for fixture dialog and user ${peerId} in IndexedDB`, timeout: 60_000}).toBe(true);
+  }, peerId), {message: `Waiting for the first dialog page and fixture peer ${peerId} in IndexedDB`, timeout: 60_000}).toBe(true);
   return page.context().storageState({indexedDB: true});
 }
 

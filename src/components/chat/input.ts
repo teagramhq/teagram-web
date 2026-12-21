@@ -345,18 +345,20 @@ export default class ChatInput {
       cancelEvent(event);
       void this.sendMessage();
     });
-    this.listenerSetter.add(this.messageInput)('focusin', () => {
-      if(this.richMessageInput || this.richMessageInputLoad || this.richMessageInputFocusTimeout !== undefined) return;
-      this.richMessageInputFocusTimeout = setTimeout(() => {
-        this.richMessageInputFocusTimeout = undefined;
+    const scheduleEditorLoad = () => {
+      if(this.richMessageInput || this.richMessageInputLoad || this.cancelEditorFocusLoad) return;
+      const timer = setTimeout(() => {
+        this.cancelEditorFocusLoad = undefined;
         void this.ensureRichMessageInput();
       }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
-    });
-    this.listenerSetter.add(this.messageInput)('focusout', () => {
-      if(this.richMessageInputFocusTimeout === undefined) return;
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    });
+      this.cancelEditorFocusLoad = () => {
+        clearTimeout(timer);
+        this.cancelEditorFocusLoad = undefined;
+      };
+    };
+    this.listenerSetter.add(this.messageInput)('focusin', scheduleEditorLoad);
+    this.listenerSetter.add(this.messageInput)('beforeinput', scheduleEditorLoad);
+    this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorFocusLoad?.());
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
 
@@ -405,10 +407,7 @@ export default class ChatInput {
   }
 
   private ensureRichMessageInput() {
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelEditorFocusLoad?.();
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
@@ -436,7 +435,7 @@ export default class ChatInput {
 
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
-  private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
+  private cancelEditorFocusLoad?: () => void;
 
   private mountMessageInputAccessories() {
     if(this.richMessageInput) {
@@ -2765,10 +2764,7 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelEditorFocusLoad?.();
     if(this.richMessageInput) this.richMessageInput.destroy();
     else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
@@ -5165,6 +5161,8 @@ export default class ChatInput {
         return;
       }
 
+      // Enter keeps focus after a quick send. Resume the idle load on the next edit.
+      this.cancelEditorFocusLoad?.();
       if(isEphemeral) {
         this.onMessageSent(true, true, true);
       } else if(PEER_EXCEPTIONS.has(this.chat.type)) {
