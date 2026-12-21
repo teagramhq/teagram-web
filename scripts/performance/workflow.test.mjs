@@ -481,7 +481,7 @@ test('sticker timing gates against the PR base and keeps the pre-178 client repo
 });
 
 test('the pre-178 sticker comparison signs in on its own origin instead of reusing the base browser storage', () => {
-  assert.match(performanceScale, /firstStickerPinnedRun = await prepareVariant\(browser, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!, fixtures\['1x'\]!\.partner\)/);
+  assert.match(performanceScale, /firstStickerPinnedRun = await prepareVariant\(browser, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
   assert.doesNotMatch(performanceScale, /withOrigin\(preparedVariants\['1x'\]\.base!, 'base', process\.env\.PERF_STICKER_BASE_ORIGIN!\)/);
 });
 
@@ -978,8 +978,7 @@ test('ordinary 100x chat-open drains active dialog prefetches before the gate', 
   const openPartnerChat = performanceScale.match(/async function openPartnerChat\([\s\S]*?(?=\nasync function scrollBackTwoThousand)/)?.[0];
 
   assert.ok(openPartnerChat, 'the measured chat-open helper must be present');
-  assert.match(openPartnerChat, /await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner\)[\s\S]*?await expect\(row\)\.toBeVisible/, 'restore the warm fixture before waiting on its row');
-  assert.match(performanceScale, /if\(clickRetried\) \{\s*await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner, false\);\s*await row\.click\(\);/, 'restore the locked fixture before retrying a lost click');
+  assert.match(openPartnerChat, /await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner\)/);
   assert.match(openPartnerChat, /withLockedDialogHistoryPrefetch\(page, async\(\) => \{\s*await waitForDialogHistoryPrefetches\(page\);\s*return measure\(\)/);
   assert.match(openPartnerChat, /startMeasurementAtClick\(row, collectServerRpcTrace, collectServerRpcTrace\)/);
   assert.doesNotMatch(openPartnerChat, /flushStoragesByPeerId/, 'preserve the warmed chat-open state');
@@ -1005,7 +1004,7 @@ test('performance builds prepare browser state independently for each variant', 
   const variantSetup = beforeAll?.match(/for\(const \[variant, origin\] of variants\) \{([\s\S]*?)\n    \}/)?.[1];
 
   assert.ok(beforeAll && variantSetup, 'each performance variant must be prepared in the setup loop');
-  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin, fixture!\.partner\)/);
+  assert.match(variantSetup, /await prepareVariant\(browser, variant, origin\)/);
   assert.doesNotMatch(beforeAll, /const signedIn = await prepareVariant\(browser, 'head'/);
 });
 

@@ -11,24 +11,21 @@ import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {IS_WORKER} from '@helpers/context';
 import makeError from '@helpers/makeError';
 import {StringKey, WorkerTaskTemplate} from '@types';
-import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import EncryptionKeyStore from '@lib/passcode/keyStore';
-import {isPasscodeStorageEnabledPersisted, withPasscodeStorageMigrationLock} from '@lib/passcode/storageMigrationLock';
+import {writePasscodeStorage} from '@lib/passcode/storageLock';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
-type LocalStorageEntrySnapshot = {present: boolean, value: any};
-const ErrorWithCause = Error as new(message?: string, options?: {cause?: unknown}) => Error;
 
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
   private cache: Partial<Storage> = {};
   private useStorage = true;
 
-  constructor(private log: ReturnType<typeof logger>) {
+  constructor() {
     if(Modes.test) {
       this.prefix = 't_';
     }
@@ -49,7 +46,7 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
   }
 
-  public get<T extends keyof Storage>(key: T, useCache = true, strict = false): Storage[T] {
+  public get<T extends keyof Storage>(key: T, useCache = true): Storage[T] {
     if(this.cache.hasOwnProperty(key) && useCache) {
       return this.cache[key];
     } else if(this.useStorage) {
@@ -64,11 +61,8 @@ class LocalStorage<Storage extends Record<string, any>> {
       if(value !== null) {
         try {
           value = JSON.parse(value);
-        } catch(error) {
-          delete this.cache[key];
-          if(strict) throw new ErrorWithCause(`Could not parse local storage value for ${String(key)}`, {cause: error});
-          this.log.warn('could not parse local storage value', key, error);
-          value = undefined;
+        } catch(err) {
+          // console.error(err);
         }
       } else {
         value = undefined;
@@ -80,17 +74,11 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
   }
 
-  public getStrict<T extends keyof Storage>(key: T) {
-    return this.get(key, false, true);
-  }
-
   public set(obj: Partial<Storage>, onlyLocal = false) {
     let lastError: any;
     for(const key in obj) {
       if(obj.hasOwnProperty(key)) {
         const value = obj[key];
-        const hadPreviousCache = Object.prototype.hasOwnProperty.call(this.cache, key);
-        const previousCache = this.cache[key];
         this.cache[key] = value;
 
         if(!onlyLocal) {
@@ -102,8 +90,6 @@ class LocalStorage<Storage extends Record<string, any>> {
             const stringified = JSON.stringify(value);
             localStorage.setItem(this.prefix + key, stringified);
           } catch(err) {
-            if(hadPreviousCache) this.cache[key] = previousCache;
-            else delete this.cache[key];
             this.useStorage = false;
             lastError = err;
           }
@@ -116,56 +102,7 @@ class LocalStorage<Storage extends Record<string, any>> {
     }
   }
 
-  public restoreIfValueMatches(
-    key: keyof Storage,
-    expected: LocalStorageEntrySnapshot,
-    previous: LocalStorageEntrySnapshot
-  ) {
-    const storageKey = this.prefix + (key as string);
-    let currentValue: string | null;
-    try {
-      currentValue = localStorage.getItem(storageKey);
-    } catch(error) {
-      this.useStorage = false;
-      throw error;
-    }
-
-    const matchesExpectedValue = expected.present ? currentValue !== null &&
-      currentValue === String(JSON.stringify(expected.value)) : currentValue === null;
-    if(!matchesExpectedValue) {
-      if(currentValue === null) {
-        delete this.cache[key];
-      } else {
-        let cachedValue: any = currentValue;
-        try {
-          cachedValue = JSON.parse(currentValue);
-        } catch(error) {
-          delete this.cache[key];
-          this.log.warn('could not parse local storage value', key, error);
-          return false;
-        }
-        this.cache[key] = cachedValue;
-      }
-      return false;
-    }
-
-    try {
-      if(!previous.present) {
-        localStorage.removeItem(storageKey);
-        delete this.cache[key];
-      } else {
-        localStorage.setItem(storageKey, JSON.stringify(previous.value));
-        this.cache[key] = previous.value;
-      }
-    } catch(error) {
-      this.useStorage = false;
-      throw error;
-    }
-
-    return true;
-  }
-
-  private deleteItem(key: keyof Storage, saveLocal: boolean, strict: boolean) {
+  public delete(key: keyof Storage, saveLocal = false) {
     // ! it is needed here
     key = '' + (key as string);
 
@@ -177,57 +114,9 @@ class LocalStorage<Storage extends Record<string, any>> {
     try {
       localStorage.removeItem(this.prefix + (key as string));
     } catch(err) {
-      this.log.error('local storage delete error', err, key);
-      if(strict) throw err;
+
     }
     // }
-  }
-
-  public delete(key: keyof Storage, saveLocal = false) {
-    this.deleteItem(key, saveLocal, false);
-  }
-
-  public deleteStrict(key: keyof Storage, saveLocal = false) {
-    this.deleteItem(key, saveLocal, true);
-  }
-
-  public deleteIfValueMatches(key: keyof Storage, expectedValue: any): 'deleted' | 'missing' | 'changed' {
-    const storageKey = this.prefix + (key as string);
-    let currentValue: string | null;
-    try {
-      currentValue = localStorage.getItem(storageKey);
-    } catch(error) {
-      this.useStorage = false;
-      throw error;
-    }
-
-    if(currentValue === null) {
-      delete this.cache[key];
-      return 'missing';
-    }
-
-    let parsedValue: any;
-    try {
-      parsedValue = JSON.parse(currentValue);
-    } catch(error) {
-      delete this.cache[key];
-      throw new ErrorWithCause(`Could not parse local storage value for ${String(key)}`, {cause: error});
-    }
-
-    if(JSON.stringify(parsedValue) !== JSON.stringify(expectedValue)) {
-      delete this.cache[key];
-      return 'changed';
-    }
-
-    try {
-      localStorage.removeItem(storageKey);
-    } catch(error) {
-      this.useStorage = false;
-      throw error;
-    }
-
-    delete this.cache[key];
-    return 'deleted';
   }
 
   public clear(preserveKeys: (keyof Storage)[] = []) {
@@ -264,8 +153,7 @@ class LocalStorage<Storage extends Record<string, any>> {
         this.set(obj);
       }
     } catch(err) {
-      this.log.error('local storage clear error', err);
-      throw err;
+
     }
   }
 
@@ -285,7 +173,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 export interface LocalStorageProxyTask extends WorkerTaskTemplate {
   type: 'localStorageProxy',
   payload: {
-    type: 'set' | 'get' | 'getStrict' | 'delete' | 'deleteStrict' | 'deleteIfValueMatches' | 'clear' | 'toggleStorage' | 'restoreIfValueMatches',
+    type: 'set' | 'get' | 'delete' | 'clear' | 'toggleStorage',
     args: any[]
   }
 };
@@ -316,7 +204,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     this.encryptableKeys = new Set(encryptableKeys);
 
     if(!IS_WORKER) {
-      this.storage = new LocalStorage(this.log);
+      this.storage = new LocalStorage();
     }
 
     const guestCredentialsKey = 'guestCredentials' as keyof Storage;
@@ -337,22 +225,14 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     }
   }
 
-  private async getEncryptedStorage(load = true) {
-    if(!this.encryptedStorage) {
-      const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
-      this.encryptedStorage = EncryptedStorageLayer.getInstance(
-        LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
-      );
-    }
+  private async getEncryptedStorage() {
+    this.encryptedStorage ??= EncryptedStorageLayer.getInstance(
+      LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
+    );
 
-    if(load) await this.encryptedStorage.ensureLoaded();
+    await this.encryptedStorage.ensureLoaded();
 
     return this.encryptedStorage;
-  }
-
-  private requiresStrictStorage(key: string) {
-    // Legacy DC credentials are stored separately from the encryptable account slots.
-    return this.encryptableKeys.has(key) || /^dc\d+_(auth_key|server_salt)$/.test(key);
   }
 
   private async shouldUseEncryptableStorage(key: keyof Storage) {
@@ -392,37 +272,6 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     if(this.encryptionDeferred) await this.encryptionDeferred;
   }
 
-  private async withCurrentPasscodeMode<Result>(
-    callback: (enabled: boolean, clearEpoch?: number) => Promise<Result>,
-    migrationLockHeld = false
-  ): Promise<Result> {
-    let clearEpoch: number | undefined;
-    const localMode = DeferredIsUsingPasscode.isUsingPasscodeUndeferred();
-    if(!migrationLockHeld && !EncryptionKeyStore.getUndeferred() && localMode) {
-      // Unlock can itself need the migration lock. Remember the epoch before
-      // waiting so logout cannot turn this request into a fresh write.
-      const storage = await this.getEncryptedStorage(false);
-      clearEpoch = await storage.getPersistedClearEpoch();
-      if(!await isPasscodeStorageEnabledPersisted()) throw new Error('Passcode was removed before unlock');
-      await EncryptionKeyStore.get();
-    }
-
-    const update = async() => {
-      const enabled = await isPasscodeStorageEnabledPersisted();
-      // A partial update may have read its previous value from the other store.
-      if(localMode !== undefined && localMode !== enabled) {
-        throw new Error('Passcode mode changed in another tab. Reload this tab before saving.');
-      }
-      if(enabled && !EncryptionKeyStore.getUndeferred()) {
-        throw new Error('Passcode is enabled but this worker has no current encryption session; unlock again before saving');
-      }
-      return callback(enabled, clearEpoch);
-    };
-
-    if(migrationLockHeld || typeof navigator === 'undefined' || !navigator.locks) return update();
-    return withPasscodeStorageMigrationLock(update);
-  }
-
 
   public async get<Key extends keyof Storage>(key: StringKey<Key>, useCache?: boolean) {
     await this.waitEncryptionToFinish();
@@ -432,7 +281,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       return result[0] as Storage[Key];
     }
 
-    return this.localStorageProxy<Storage[Key]>('get', key, useCache, this.requiresStrictStorage(key));
+    return this.localStorageProxy<Storage[Key]>('get', key, useCache);
   }
 
   public async getFresh<Key extends keyof Storage>(key: StringKey<Key>) {
@@ -443,53 +292,49 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       return value as Storage[Key];
     }
 
-    const value = await this.localStorageProxy<Storage[Key]>('get', key, false, this.requiresStrictStorage(key));
+    const value = await this.localStorageProxy<Storage[Key]>('get', key, false);
     await this.localStorageProxy<void>('set', {[key]: value}, true);
     return value;
   }
 
-  public async set(obj: Partial<Storage>, migrationLockHeld = false, onPlainCommit?: () => Promise<void>) {
+  public async set(obj: Partial<Storage>) {
     await this.waitEncryptionToFinish();
 
     obj = {...obj};
 
     const encryptableKeys = Object.keys(obj).filter(key => this.encryptableKeys.has(key));
-    const save = async(encrypted: boolean, clearEpoch?: number) => {
-      if(encrypted && encryptableKeys.length) {
-        const values = encryptableKeys.map((key) => obj[key]);
-        await this.encryptedStorageProxy('save', encryptableKeys, values, true, clearEpoch);
-        encryptableKeys.forEach((key) => {
-          delete obj[key];
-        });
-      }
 
-      if(Object.keys(obj).length) await this.localStorageProxy<void>('set', obj);
-      // Keep dependent plaintext writes in the same migration lock as the original commit.
-      if(!encrypted && onPlainCommit) await onPlainCommit();
-    };
+    if(encryptableKeys.length) {
+      const values = encryptableKeys.map((key) => obj[key as keyof Storage]);
+      const plain = Object.fromEntries(encryptableKeys.map((key, idx) => [key, values[idx]]));
+      encryptableKeys.forEach((key) => {
+        delete obj[key as keyof Storage];
+      });
 
-    if(!encryptableKeys.length && !onPlainCommit) return save(false);
-    return this.withCurrentPasscodeMode(save, migrationLockHeld);
+      await writePasscodeStorage(
+        () => this.localStorageProxy<void>('set', plain),
+        () => this.encryptedStorageProxy('save', encryptableKeys, values)
+      );
+    }
+
+    if(Object.keys(obj).length) {
+      return this.localStorageProxy<void>('set', obj);
+    }
   }
 
-  public async delete(key: StringKey<keyof Storage>, migrationLockHeld = false) {
+  public async delete(key: StringKey<keyof Storage>) {
     await this.waitEncryptionToFinish();
 
-    const deletePlain = () => this.localStorageProxy<void>(this.requiresStrictStorage(key) ? 'deleteStrict' : 'delete', key);
+    const deletePlain = () => this.localStorageProxy<void>('delete', key);
     if(!this.encryptableKeys.has(key)) return deletePlain();
-    return this.withCurrentPasscodeMode(
-      (enabled, clearEpoch) => enabled ?
-        this.encryptedStorageProxy('delete', key, true, clearEpoch) : deletePlain(),
-      migrationLockHeld
-    );
+
+    return writePasscodeStorage(deletePlain, () => this.encryptedStorageProxy('delete', key));
   }
 
-  public async flush(migrationLockHeld = false) {
+  public async flush() {
     await this.waitEncryptionToFinish();
-    if(!this.encryptableKeys.size) return;
-    await this.withCurrentPasscodeMode(async(enabled) => {
-      if(enabled) await this.encryptedStorageProxy('flush');
-    }, migrationLockHeld);
+    if(!this.encryptableKeys.size || !await DeferredIsUsingPasscode.isUsingPasscode()) return;
+    await this.encryptedStorageProxy('flush');
   }
 
   public toggleStorage(enabled: boolean, clearWrite: boolean) {
@@ -503,28 +348,63 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return true;
   }
 
-  public encryptEncryptable(migrationLockHeld = false) {
-    return this.migrateLocalStorage('encrypt', migrationLockHeld);
-  }
-
-  public decryptEncryptable(migrationLockHeld = false) {
-    return this.migrateLocalStorage('decrypt', migrationLockHeld);
-  }
-
-  private async migrateLocalStorage(direction: 'encrypt' | 'decrypt', migrationLockHeld: boolean): Promise<void> {
-    if(this.warnAboutEncrypting(direction + 'Encryptable')) return;
-    if(!migrationLockHeld) return withPasscodeStorageMigrationLock(() => this.migrateLocalStorage(direction, true));
+  public async encryptEncryptable() {
+    if(this.warnAboutEncrypting('encryptEncryptable')) return;
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
-      const {encrypt, decrypt} = await import('@lib/passcode/localStorageMigration');
-      const migrate = direction === 'encrypt' ? encrypt : decrypt;
-      await migrate<Storage>({
-        encryptableKeys: this.encryptableKeys,
-        localStorageProxy: this.localStorageProxy.bind(this),
-        getEncryptedStorage: () => this.getEncryptedStorage(),
-        log: this.log
-      });
+      const encryptableKeys = Array.from(this.encryptableKeys.values());
+      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('get', key, false)));
+
+      const filteredEntries = encryptableKeys
+      /*                    */.map((key, idx) => [key, values[idx]])
+      /*                    */.filter((entry) => entry[1]);
+
+      const data = Object.fromEntries(filteredEntries);
+
+      this.encryptedStorage = EncryptedStorageLayer.getInstance(
+        LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
+      );
+      const encryptedEntries = await this.encryptedStorage.readEntries();
+
+      try {
+        await this.encryptedStorage.mergeDecrypted(data);
+
+        // Let window clients have the values in cache while we delete them, they might not have the values yet tho
+        for(const [key] of filteredEntries) {
+          await this.localStorageProxy('set', key, /* onlyLocal = */true);
+        }
+
+        for(const [key] of filteredEntries) {
+          await this.localStorageProxy('delete', key);
+        }
+      } catch(error) {
+        const rollbackErrors: unknown[] = [];
+
+        for(let i = 0; i < encryptableKeys.length; ++i) {
+          try {
+            if(values[i] === undefined) await this.localStorageProxy('delete', encryptableKeys[i]);
+            else await this.localStorageProxy('set', {[encryptableKeys[i]]: values[i]});
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+
+        try {
+          await this.encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+
+        if(rollbackErrors.length) {
+          const rollbackFailure = new Error('Could not roll back local storage encryption');
+          (rollbackFailure as any).cause = error;
+          (rollbackFailure as any).rollbackErrors = rollbackErrors;
+          throw rollbackFailure;
+        }
+
+        throw error;
+      }
     } finally {
       encryptionDeferred.resolve();
       if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;
@@ -532,13 +412,14 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   }
 
   /**
-   * Reads the encrypted store into memory with the current key, to be awaited before that key is replaced
+   * Reads the encrypted store with the current key, to be awaited under the passcode storage lock before that key
+   * is replaced. Fails when another tab has replaced it already
    */
   public async loadEncryptable() {
     if(this.warnAboutEncrypting('loadEncryptable')) return;
 
     const encryptedStorage = await this.getEncryptedStorage();
-    await encryptedStorage.ensureLoaded();
+    await encryptedStorage.readEntries();
   }
 
   public async reEncryptEncryptable(encryptionKey?: CryptoKey) {
@@ -548,6 +429,55 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     try {
       const encryptedStorage = await this.getEncryptedStorage();
       await encryptedStorage.reEncrypt(encryptionKey);
+    } finally {
+      encryptionDeferred.resolve();
+      if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;
+    }
+  }
+
+  public async decryptEncryptable() {
+    if(this.warnAboutEncrypting('decryptEncryptable')) return;
+
+    const encryptionDeferred = this.encryptionDeferred = deferredPromise();
+    try {
+      const encryptedStorage = await this.getEncryptedStorage();
+
+      const entries = await encryptedStorage.readEntries();
+      const filteredEntries = entries.filter((entry) => this.encryptableKeys.has(entry[0] as any)); // just in case
+      const keys = filteredEntries.map(([key]) => key as keyof Storage);
+      const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key, false)));
+      const data = Object.fromEntries(filteredEntries);
+
+      try {
+        await this.localStorageProxy('set', data);
+        await encryptedStorage.clearLocked();
+      } catch(error) {
+        const rollbackErrors: unknown[] = [];
+
+        for(let i = 0; i < keys.length; ++i) {
+          try {
+            if(previousValues[i] === undefined) await this.localStorageProxy('delete', keys[i]);
+            else await this.localStorageProxy('set', {[keys[i]]: previousValues[i]});
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+
+        try {
+          await encryptedStorage.loadDecrypted(Object.fromEntries(entries));
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+
+        if(rollbackErrors.length) {
+          const rollbackFailure = new Error('Could not roll back local storage decryption');
+          (rollbackFailure as any).cause = error;
+          (rollbackFailure as any).rollbackErrors = rollbackErrors;
+          throw rollbackFailure;
+        }
+
+        throw error;
+      }
     } finally {
       encryptionDeferred.resolve();
       if(this.encryptionDeferred === encryptionDeferred) this.encryptionDeferred = undefined;

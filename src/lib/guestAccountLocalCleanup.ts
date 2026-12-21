@@ -2,6 +2,7 @@ import type {ActiveAccountNumber} from '@lib/accounts/types';
 import AccountController from '@lib/accounts/accountController';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
 import commonStateStorage from '@lib/commonStateStorage';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {getCommonDatabaseState} from '@config/databases/state';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {IDB} from '@lib/files/idb';
@@ -36,7 +37,6 @@ export async function clearGuestAccountLocalState(
 
     await Promise.all(keys.map((key) => sessionStorage.delete(key)));
     await sessionStorage.flush();
-    const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
     await Promise.all([
       AppStoragesManager.clearAllStoresForAccount(1),
       AppStoragesManager.clearSessionStores(),

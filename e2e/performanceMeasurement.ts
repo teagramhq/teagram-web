@@ -1,41 +1,4 @@
-import {expect, type Locator, type Page} from '@playwright/test';
-
-export async function captureFixtureStorage(page: Page, peerId: number) {
-  // Dialogs, users and chats commit in separate batches. A partner alone is
-  // insufficient to restore the first page at the fixture's 800px viewport.
-  await expect.poll(() => page.evaluate(async(peerId) => {
-    const list = (window as any).appDialogsManager?.xd;
-    if(!list?.loadedDialogsAtLeastOnce) return false;
-    const items = list.sortedList.getSortedItems();
-    const peers = new Set<number>();
-    for(const {id} of items.slice(0, 20)) {
-      if(Number.isSafeInteger(id) && id !== 0) peers.add(id);
-    }
-    if(!peers.size) return false;
-    peers.add(peerId);
-    const name = (await indexedDB.databases()).find(({name}) => name?.endsWith('-account-1'))?.name;
-    if(!name) return false;
-    return new Promise<boolean>((resolve, reject) => {
-      const request = indexedDB.open(name);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const transaction = db.transaction(['dialogs', 'users', 'chats']);
-        const rows = Array.from(peers, (id) => ({
-          id,
-          dialog: transaction.objectStore('dialogs').get(String(id)),
-          peer: transaction.objectStore(id > 0 ? 'users' : 'chats').get(String(Math.abs(id)))
-        }));
-        transaction.oncomplete = () => resolve(rows.every(({id, dialog, peer}) =>
-          dialog.result?.peerId === id && peer.result?.id === Math.abs(id) && (id !== peerId || !!dialog.result.topMessage)
-        ));
-        transaction.onabort = () => reject(transaction.error);
-        db.close();
-      };
-    });
-  }, peerId), {message: `Waiting for the first dialog page and fixture peer ${peerId} in IndexedDB`, timeout: 60_000}).toBe(true);
-  return page.context().storageState({indexedDB: true});
-}
+import type {Locator, Page} from '@playwright/test';
 
 export async function finishIncompleteScroll(message: string, required: boolean, stopTrace?: () => Promise<unknown>) {
   if(stopTrace) {
@@ -160,62 +123,16 @@ export async function beginMeasurement(page: Page, requests: {value: number}, re
 }
 
 export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: number, includeQueued = true) {
-  let reloaded = false;
-  await expect.poll(async() => {
-    const status = await page.evaluate(async({peerId, includeQueued, reloaded}) => {
-      const dialogsManager = (window as any).appDialogsManager;
-      const queue = dialogsManager?.lazyLoadQueue;
-      const row = document.querySelector<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`);
-      // Reconciliation can drop the fixture before or after prefetch is locked.
-      // Keep following its position, but issue at most one reload per wait.
-      if(!row && (includeQueued || queue?.lockPromise)) {
-        const list = dialogsManager?.xd;
-        if(list?.sortedList.has(peerId)) {
-          const index = list.sortedList.getSortedItems().findIndex((item: {id: number}) => item.id === peerId);
-          const container: HTMLElement = list.scrollable.container;
-          const height = container.querySelector<HTMLElement>('.chatlist-chat')?.offsetHeight;
-          if(index >= 0 && height) container.scrollTop = index * height;
-          return 'waiting for the virtual list to mount the fixture';
-        }
-        if(reloaded) return 'waiting for the reloaded dialog to enter the list';
-        const managers = (window as any).rootScope.managers;
-        // The seeded partner heads the dialog list but isn't a contact. A partial
-        // restore can omit both its row and the user needed for a peer reload.
-        const dialogs = await managers.apiManager.invokeApi('messages.getDialogs', {
-          folder_id: 0, offset_date: 0, offset_id: 0, offset_peer: {_: 'inputPeerEmpty'}, limit: 100, hash: '0'
-        });
-        const partner = dialogs.users?.find((user: {id: number}) => user.id === peerId);
-        if(!partner?.access_hash) throw new Error(`Fixture peer ${peerId} missing from the first dialog page`);
-        const dialog = await managers.appMessagesManager.reloadConversationOrThrow({
-          _: 'inputPeerUser', user_id: peerId, access_hash: partner.access_hash
-        });
-        if(dialog?.peerId !== peerId) throw new Error(`Fixture dialog ${peerId} missing after reload`);
-        // A worker reload can finish before the active list receives the dialog.
-        // Refresh through the list's first-page path; updateDialog may reject a
-        // peer outside the currently loaded page.
-        const activeList = dialogsManager.xd;
-        if(!activeList.sortedList.has(peerId)) activeList.fullReset();
-        return 'reloaded';
-      }
-      if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
-        throw new Error('chat-list history lazy-load queue is unavailable');
-      }
-      if(!row || (includeQueued && !row.getClientRects().length)) return 'waiting for the fixture row';
-      type Preview = {div: HTMLElement, wasSeen?: boolean};
-      const forPeer = (item: Preview) => item.div?.dataset.peerId === String(peerId);
-      // LazyLoadQueue can still run a replaced row once seen. An unseen,
-      // detached row cannot trigger its observer. The lock stops all queued work.
-      const queued = includeQueued && queue.queue.find((item: Preview) => forPeer(item) && (item.div.isConnected || item.wasSeen));
-      if(queued) {
-        // The virtual list mounts rows outside the visible scroll area.
-        if(queued.div === row) row.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
-        return 'waiting for the queued fixture preview';
-      }
-      return [...queue.inProcess].some(forPeer) ? 'waiting for an in-flight fixture preview' : 'ready';
-    }, {peerId, includeQueued, reloaded});
-    if(status === 'reloaded') reloaded = true;
-    return status;
-  }, {timeout: 60_000, intervals: [20], message: `Waiting for fixture peer ${peerId} and its history preview`}).toBe('ready');
+  await page.waitForFunction(({peerId, includeQueued}) => {
+    const queue = (window as any).appDialogsManager?.lazyLoadQueue;
+    if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
+      throw new Error('chat-list history lazy-load queue is unavailable');
+    }
+    const rows = [...document.querySelectorAll<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`)];
+    if(!rows.length) throw new Error(`fixture peer ${peerId} has no chat-list row before the cold history flush`);
+    // An in-flight item can outlive its row when dialog reconciliation replaces the DOM node.
+    return ![...(includeQueued ? queue.queue : []), ...queue.inProcess].some((item) => item.div?.dataset.peerId === String(peerId));
+  }, {peerId, includeQueued}, {timeout: 60_000, polling: 20});
 }
 
 export async function waitForDialogHistoryPrefetches(page: Page) {
@@ -228,10 +145,7 @@ export async function waitForDialogHistoryPrefetches(page: Page) {
   }, undefined, {timeout: 60_000, polling: 20});
 }
 
-export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>, waitForPeerId?: number): Promise<T> {
-  if(waitForPeerId !== undefined) {
-    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
-  }
+export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>): Promise<T> {
   await page.evaluate(() => {
     const queue = (window as any).appDialogsManager?.lazyLoadQueue;
     if(typeof queue?.lock !== 'function' || typeof queue?.unlockAndRefresh !== 'function') {

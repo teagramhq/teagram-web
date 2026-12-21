@@ -1,23 +1,7 @@
 // @vitest-environment node
-import {build} from 'esbuild';
 import {STARTUP_CHUNK_GROUPS} from '../../scripts/startupChunkGroups';
 
 const groupFor = (moduleId: string) => STARTUP_CHUNK_GROUPS.find(({test}) => test(moduleId))?.name;
-
-test('session migration and rollback load only when changing passcode mode', async() => {
-  const result = await build({
-    entryPoints: ['src/lib/localStorage.ts'],
-    format: 'esm',
-    bundle: true,
-    external: ['*'],
-    metafile: true,
-    write: false
-  });
-  const imports = result.metafile.inputs['src/lib/localStorage.ts'].imports;
-  expect(imports.filter(({path}) => path.endsWith('/localStorageMigration')).map(({kind}) => kind))
-  .toEqual(['dynamic-import']);
-  expect(result.outputFiles[0].text).not.toContain('rollbackMergeDecrypted');
-});
 
 test('startup stylesheet group contains no executable support modules', () => {
   expect(groupFor('src/scss/style.scss')).toBe('style');
@@ -34,18 +18,13 @@ test('startup support group keeps the selected shared modules and their dependen
   for(const moduleId of [
     'src/config/modes.ts',
     'src/config/debug.ts',
-    'src/helpers/array/toArray.ts',
-    'src/helpers/bytes/convertToUint8Array.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',
     'src/components/autoHeight.tsx',
     'src/helpers/animation.ts',
     'src/helpers/eventListenerBase.ts',
-    'src/helpers/schedulers/asyncThrottle.ts',
     'src/helpers/dom/isKeyboardControl.ts',
     'src/lib/logger.ts',
-    'src/lib/crypto/cryptoMessagePort.ts',
-    'src/lib/passcode/keyStore.ts',
     'src/lib/richTextProcessor/mergeEntities.ts',
     'src/lib/superMessagePort.ts',
     '\u0000vite/modulepreload-polyfill.js'

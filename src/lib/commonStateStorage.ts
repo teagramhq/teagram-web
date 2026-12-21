@@ -54,7 +54,7 @@ Promise.all([
   commonStateStorage.get('settings', false),
   commonStateStorage.get('passcode', false)
 ]).then(([settings, passcode]) => {
-  DeferredIsUsingPasscode.resolveDeferred(!!passcode || !!settings?.passcode?.enabled);
+  DeferredIsUsingPasscode.resolveDeferred(!!settings?.passcode?.enabled || !!passcode?.recoveryPending);
 }).catch((error) => {
   console.error('failed to load passcode state; storage access remains blocked', error);
 });

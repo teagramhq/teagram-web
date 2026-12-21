@@ -1,0 +1,312 @@
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+
+// * fake keys that simply xor the payload, so reading with another key gives garbage, just like the real thing
+const KEY = {id: 0x2b} as any as CryptoKey;
+const NEXT_KEY = {id: 0x5d} as any as CryptoKey;
+
+const crypt = (bytes: Uint8Array, key: CryptoKey) => new Uint8Array(Array.from(bytes, (byte) => byte ^ (key as any).id));
+const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => crypt(new TextEncoder().encode(JSON.stringify(data)), key);
+const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new TextDecoder().decode(crypt(bytes, key)));
+
+const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>}));
+
+vi.mock('@lib/crypto/cryptoMessagePort', () => ({
+  default: {
+    invokeCryptoNew: async({method, args}: any) => {
+      const {key, data, encryptedData} = args[0];
+      if(method === 'aes-local-encrypt') await cryptoGate.beforeEncrypt?.();
+      const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData);
+      return bytes.map((byte) => byte ^ key.id);
+    }
+  }
+}));
+
+/** Web Locks shared by every tab of the test, the way they are by the tabs of one origin */
+function createLocks() {
+  type Waiter = {mode: LockMode, grant: () => void};
+  const locks = new Map<string, {held: LockMode[], queue: Waiter[]}>();
+
+  const next = (name: string) => {
+    const lock = locks.get(name);
+    while(lock.queue.length) {
+      const {mode, grant} = lock.queue[0];
+      if(lock.held.length && (mode === 'exclusive' || lock.held.includes('exclusive'))) return;
+      lock.queue.shift();
+      lock.held.push(mode);
+      grant();
+    }
+  };
+
+  return {
+    request: async(name: string, ...args: any[]) => {
+      const callback = args[args.length - 1];
+      const mode: LockMode = args.length > 1 ? args[0].mode : 'exclusive';
+      const lock = locks.get(name) ?? {held: [], queue: []};
+      locks.set(name, lock);
+      await new Promise<void>((grant) => {
+        lock.queue.push({mode, grant});
+        next(name);
+      });
+      try {
+        return await callback();
+      } finally {
+        lock.held.splice(lock.held.indexOf(mode), 1);
+        next(name);
+      }
+    }
+  };
+}
+
+const PLAIN_KEYS = ['account1', 'account2', 'account3', 'account4', 'guestCredentials', 'user_auth', 'dc', 'dc2_auth_key'];
+const plainValues = () => Object.keys(localStorage).filter((key) => PLAIN_KEYS.some((name) => key.endsWith(name)));
+
+/** A tab of the published build: its own worker, so its own copy of every module */
+async function openTab({passcode = true, key = KEY} = {}) {
+  vi.resetModules();
+  const [
+    {getCommonDatabaseState, getDatabaseState},
+    {default: IDBStorage},
+    {default: EncryptedStorageLayer},
+    {default: DeferredIsUsingPasscode},
+    {default: EncryptionKeyStore},
+    {default: sessionStorage},
+    {default: AccountController},
+    {default: AppStorage}
+  ] = await Promise.all([
+    import('@config/databases/state'),
+    import('@lib/files/idb'),
+    import('@lib/encryptedStorageLayer'),
+    import('@lib/passcode/deferredIsUsingPasscode'),
+    import('@lib/passcode/keyStore'),
+    import('@lib/sessionStorage'),
+    import('@lib/accounts/accountController'),
+    import('@lib/storage')
+  ]);
+
+  DeferredIsUsingPasscode.resolveDeferred(passcode);
+  EncryptionKeyStore.save(passcode ? key : undefined);
+
+  const db = getCommonDatabaseState();
+  const layer = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
+  if(passcode) await layer.ensureLoaded();
+
+  // * run here what a window would ask its worker to do
+  const controller = sessionStorage as any;
+  controller.encryptedStorageProxy = (type: string, ...args: any[]) => (layer as any)[type](...args);
+  controller.warnAboutEncrypting = () => false;
+
+  return {
+    layer,
+    sessionStorage: controller,
+    AccountController,
+    AppStorage,
+    DeferredIsUsingPasscode,
+    EncryptionKeyStore,
+    IDBStorage,
+    getDatabaseState,
+    record: new IDBStorage(db, 'localStorage__encrypted'),
+    metadata: new IDBStorage(db, 'session')
+  };
+}
+
+type Tab = Awaited<ReturnType<typeof openTab>>;
+
+const storedCiphertext = async(tab: Tab) => await tab.record.get('data') as Uint8Array;
+const stored = async(tab: Tab, key = KEY) => decryptForTest(await storedCiphertext(tab), key);
+
+const initial = () => ({
+  account1: {dc2_server_salt: 'a1-old'},
+  account2: {dc4_auth_key: 'a2-old'},
+  account3: {dc4_auth_key: 'a3-old'}
+});
+
+beforeAll(() => {
+  // * fake-indexeddb returns typed arrays from node's realm, which jsdom's own `Uint8Array` disowns
+  (globalThis as any).Uint8Array = new TextEncoder().encode('').constructor;
+});
+
+beforeEach(async() => {
+  Object.defineProperty(navigator, 'locks', {configurable: true, value: createLocks()});
+  localStorage.clear();
+  const tab = await openTab({passcode: false});
+  await tab.record.save('data', encryptForTest(initial(), KEY));
+  await tab.metadata.save('passcode', {});
+});
+
+afterEach(() => {
+  cryptoGate.beforeEncrypt = undefined;
+  Reflect.deleteProperty(navigator, 'locks');
+  vi.restoreAllMocks();
+});
+
+const save = async(tab: Tab, name: string, value: unknown) => {
+  await tab.layer.save(name, value);
+  await tab.layer.flush();
+};
+
+describe('writes of two tabs with a passcode', () => {
+  it('keeps both of two overlapping writes to different accounts', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await Promise.all([
+      save(a, 'account1', {dc2_server_salt: 'a1'}),
+      save(b, 'account3', {dc4_auth_key: 'b3'})
+    ]);
+
+    expect(await stored(a)).toEqual({...initial(), account1: {dc2_server_salt: 'a1'}, account3: {dc4_auth_key: 'b3'}});
+    expect(plainValues()).toEqual([]);
+  });
+
+  it('keeps both of two overlapping writes to other keys', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await Promise.all([
+      save(a, 'guestCredentials', {username: 'guest'}),
+      save(b, '__proto__', 'ordinary entry')
+    ]);
+
+    const data = await stored(a);
+    expect(data.guestCredentials).toEqual({username: 'guest'});
+    expect(Object.getOwnPropertyDescriptor(data, '__proto__').value).toBe('ordinary entry');
+  });
+
+  it.each(['delete first', 'save first'])('keeps a delete while another tab saves, %s', async(order) => {
+    const [a, b] = [await openTab(), await openTab()];
+    const remove = async() => {
+      await a.layer.delete('account2');
+      await a.layer.flush();
+    };
+    const write = () => save(b, 'account3', {dc4_auth_key: 'b3'});
+
+    await Promise.all(order === 'delete first' ? [remove(), write()] : [write(), remove()]);
+
+    expect(await stored(a)).toEqual({account1: initial().account1, account3: {dc4_auth_key: 'b3'}});
+  });
+
+  it('finishes account updates made under their slot locks', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await Promise.all([
+      a.AccountController.update(1, {dc2_server_salt: 'a1'}),
+      b.AccountController.update(3, {dc4_auth_key: 'b3'})
+    ]);
+
+    const data = await stored(a);
+    expect(data.account1.dc2_server_salt).toBe('a1');
+    expect(data.account3.dc4_auth_key).toBe('b3');
+    expect(plainValues()).toEqual([]);
+  });
+
+  it('writes once for saves made together', async() => {
+    const a = await openTab();
+    const write = vi.spyOn(a.IDBStorage.prototype, 'compareAndSave');
+
+    await Promise.all([a.layer.save('account1', 1), a.layer.save('account2', 2), a.layer.delete('account3')]);
+    await a.layer.flush();
+
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(await stored(a)).toEqual({account1: 1, account2: 2});
+  });
+
+  it('keeps an empty record, and writes to it', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await a.layer.delete(['account1', 'account2', 'account3']);
+    expect(await stored(a)).toEqual({});
+
+    await save(b, 'account4', 4);
+    expect(await stored(a)).toEqual({account4: 4});
+  });
+});
+
+describe('a tab that missed a passcode change', () => {
+  it('writes nothing once another tab has changed the passcode', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await a.layer.reEncrypt(NEXT_KEY);
+    const before = await storedCiphertext(a);
+
+    await expect(b.layer.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow('passcode');
+    expect(Array.from(await storedCiphertext(a))).toEqual(Array.from(before));
+    expect(await stored(a, NEXT_KEY)).toEqual(initial());
+  });
+
+  it('does not overwrite a record replaced while it was writing by a tab that takes no lock', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+    cryptoGate.beforeEncrypt = async() => {
+      await a.record.save('data', encryptForTest(initial(), NEXT_KEY));
+    };
+
+    await expect(b.layer.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow('passcode');
+    expect(await stored(a, NEXT_KEY)).toEqual(initial());
+  });
+
+  it('does not create a record of another store with the old key', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(1), 'webapp');
+
+    await a.layer.reEncrypt(NEXT_KEY);
+
+    await expect(storage.set({token: 'secret'})).rejects.toThrow('passcode');
+    expect(await new a.IDBStorage(a.getDatabaseState(1), 'webapp__encrypted').get('data')).toBeUndefined();
+  });
+
+  it.each<[string, (tab: Tab) => Promise<unknown>]>([
+    ['removed the passcode', (tab) => tab.sessionStorage.decryptEncryptable()],
+    ['logged out of everything', (tab) => tab.layer.clear()]
+  ])('does not bring the record back after another tab has %s', async(_name, clear) => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    await clear(a);
+    const plainBefore = plainValues();
+
+    await expect(b.layer.save('account3', {dc4_auth_key: 'b3'})).rejects.toThrow('passcode');
+    await expect(b.layer.delete('account1')).rejects.toThrow('passcode');
+    await b.layer.flush();
+    expect(await storedCiphertext(a)).toBeUndefined();
+    expect(plainValues()).toEqual(plainBefore);
+  });
+});
+
+describe('a tab that still believes the passcode is off', () => {
+  beforeEach(async() => {
+    await (await openTab({passcode: false})).record.delete('data');
+  });
+
+  it('writes no keys to the unencrypted store once another tab has enabled it', async() => {
+    const b = await openTab({passcode: false});
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(2), 'webapp');
+    await storage.set({token: 'before'});
+    await new b.IDBStorage(b.getDatabaseState(2), 'webapp').clear();
+
+    await b.record.save('data', encryptForTest({}, KEY));
+
+    await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
+    await expect(b.AccountController.updateStorageForLegacy({dc2_auth_key: 'secret', userId: 1 as any})).rejects.toThrow('passcode');
+    await expect(storage.set({token: 'secret'})).rejects.toThrow('passcode');
+
+    expect(plainValues()).toEqual([]);
+    expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').getAllEntries()).toEqual([]);
+  });
+
+  it('moves a write made while this worker was enabling it to the encrypted store', async() => {
+    const a = await openTab({passcode: false});
+    const {withPasscodeStorageLock} = await import('@lib/passcode/storageLock');
+    a.sessionStorage.encryptedStorageProxy = (type: string, ...args: any[]) => (a.layer as any)[type](...args);
+
+    let release: () => void;
+    const transition = withPasscodeStorageLock(async() => {
+      await new Promise<void>((resolve) => release = resolve);
+      a.EncryptionKeyStore.save(KEY);
+      await a.layer.mergeDecrypted({});
+      a.DeferredIsUsingPasscode.resolveDeferred(true);
+    });
+    const write = a.sessionStorage.set({account1: {dc2_auth_key: 'secret'}});
+    await vi.waitFor(() => expect(release).toBeTruthy());
+    release();
+    await Promise.all([transition, write]);
+
+    expect((await stored(a)).account1).toEqual({dc2_auth_key: 'secret'});
+    expect(plainValues()).toEqual([]);
+  });
+});

@@ -34,16 +34,15 @@ import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {getCommonDatabaseState} from '@config/databases/state';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
-import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
-import {logger} from '@lib/logger';
 /**
  * To not be used in an ApiManager instance as there is no account number attached to it
  */
@@ -56,7 +55,6 @@ import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';
 const PREMIUM_FILE_NETWORKERS_COUNT = 6;
 const REGULAR_FILE_NETWORKERS_COUNT = 3;
 const DESTROY_NETWORKERS = true;
-const forceLogoutLog = logger('API-force-logout');
 
 export class ApiManager extends ApiManagerMethods {
   private static fillTimeManagerOffsetPromise: Promise<void>;
@@ -76,7 +74,6 @@ export class ApiManager extends ApiManagerMethods {
   // * Perfect Forward Secrecy: temporary keys per DC, and per its media cluster
   private tempAuthKeys: {[dcIdAndCluster: string]: TempAuthKeys};
   private baseDcId: DcId;
-  private baseDcWrite?: {failed: boolean};
   private finishFirstDialogsDispatchTrace?: () => void;
 
   private afterMessageTempIds: {
@@ -240,7 +237,9 @@ export class ApiManager extends ApiManagerMethods {
 
   private async writeAccountData(accountNumber: ActiveAccountNumber, accountData: Record<string, any>) {
     AccountController.fillMissingData(accountData);
-    await AccountController.saveAccountData(accountNumber, accountData);
+    await sessionStorage.set({[`account${accountNumber}`]: accountData} as any);
+    if(accountNumber === 1) await AccountController.updateStorageForLegacy(accountData);
+    await sessionStorage.flush();
   }
 
   private async writeAuthKeyData(
@@ -251,7 +250,7 @@ export class ApiManager extends ApiManagerMethods {
     onlyIfUnbound = false
   ) {
     return await AccountController.withAccountWriteLock(accountNumber, async() => {
-      const accountData = {...(await this.readAccountData(accountNumber))};
+      const accountData = await this.readAccountData(accountNumber);
       if(onlyIfUnbound && accountData.userId) return false;
 
       const authKeyName = `dc${dcId}_auth_key`;
@@ -446,9 +445,11 @@ export class ApiManager extends ApiManagerMethods {
   public setBaseDcId(dcId: DcId) {
     dcId = assertValidDcId(dcId);
     const wasDcId = this.baseDcId;
-    if(wasDcId === dcId && !this.baseDcWrite?.failed) return;
+    if(wasDcId && wasDcId === dcId) {
+      return;
+    }
 
-    if(wasDcId && wasDcId !== dcId) { // if migrated set ondrain
+    if(wasDcId) { // if migrated set ondrain
       this.getNetworker(wasDcId).then((networker) => {
         this.setOnDrainIfNeeded(networker);
       });
@@ -456,14 +457,8 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = dcId;
 
-    // Only the latest write can make the next explicit save retry this DC.
-    const write = {failed: false};
-    this.baseDcWrite = write;
-    void AccountController.update(this.getAccountNumber(), {
+    AccountController.update(this.getAccountNumber(), {
       dcId: this.baseDcId as TrueDcId
-    }).catch((error) => {
-      write.failed = true;
-      this.log.error('failed to persist base dc', error);
     });
   }
 
@@ -595,51 +590,22 @@ export class ApiManager extends ApiManagerMethods {
 
   public static async forceLogOutAll() {
     const held = await beginChatPageSnapshotShift(1);
-    const clearAllStores = ([1, 2, 3, 4] as ActiveAccountNumber[])
-    .map(accountNumber => ({accountNumber, clear: () => AppStoragesManager.clearAllStoresForAccount(accountNumber)}));
+    // * first: from here on no tab can write to an encrypted store, so nothing comes back behind the other clears
+    const clearEncryptedAccounts = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear();
+    await clearEncryptedAccounts.catch(noop); // * reported below, the rest is cleared either way
+
+    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
+    .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
 
     try {
-      const clearAllStoresResultsPromise = Promise.allSettled(
-        clearAllStores.map(({clear}) => Promise.resolve().then(clear))
-      );
-      const initialClearResults = await Promise.allSettled([
-        Promise.resolve().then(() => sessionStorage.localStorageProxy('clear')),
-        // * This low-level deletion does not wait for the passcode key and removes any plaintext guest credentials
-        Promise.resolve().then(() => sessionStorage.localStorageProxy('deleteStrict', 'guestCredentials'))
+      await sessionStorage.localStorageProxy('clear');
+      await Promise.all([
+        clearAllGuestCredentials(),
+        commonStateStorage.clear(),
+        clearEncryptedAccounts,
+        ...clearAllStoresPromises,
+        CacheStorageController.deleteAllStorages()
       ]);
-      const remainingClearResults = await Promise.allSettled([
-        Promise.resolve().then(() => commonStateStorage.clear()),
-        Promise.resolve().then(async() => {
-          const {default: EncryptedStorageLayer} = await import('@lib/encryptedStorageLayer');
-          await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear();
-        }),
-        Promise.resolve().then(() => CacheStorageController.deleteAllStorages())
-      ]);
-      const clearAllStoresResults = await clearAllStoresResultsPromise;
-      notifyGuestCredentialInvalidation();
-
-      const failures = [
-        ...initialClearResults.map((result, index) => ({
-          name: ['session storage', 'plaintext guest credentials'][index],
-          result
-        })),
-        ...clearAllStoresResults.map((result, index) => ({
-          name: `account ${clearAllStores[index].accountNumber} stores`,
-          result
-        })),
-        ...remainingClearResults.map((result, index) => ({
-          name: ['common state storage', 'encrypted common state storage', 'cache storages'][index],
-          result
-        }))
-      ];
-      failures.forEach(({name, result}) => {
-        if(result.status === 'rejected') {
-          forceLogoutLog.error(`failed to clear ${name} during force logout`, result.reason);
-        }
-      });
-
-      const firstFailure = failures.find(({result}) => result.status === 'rejected')?.result;
-      if(firstFailure?.status === 'rejected') throw firstFailure.reason;
     } finally {
       await finishChatPageSnapshotShift(held);
     }
@@ -1080,11 +1046,9 @@ export class ApiManager extends ApiManagerMethods {
 
         if(error.code === 401 && this.baseDcId === dcId) {
           if(error.type !== 'SESSION_PASSWORD_NEEDED') {
-            this.baseDcWrite = undefined;
-            const accountNumber = this.getAccountNumber();
-            void AccountController.update(accountNumber, {
+            AccountController.update(this.getAccountNumber(), {
               dcId: undefined
-            }).catch((storageError) => this.log.error('failed to clear base dc', accountNumber, dcId, storageError));
+            });
           }
           throw error;
         } else if(error.code === 401 && this.baseDcId && dcId !== this.baseDcId) {

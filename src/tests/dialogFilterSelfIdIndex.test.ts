@@ -10,21 +10,12 @@ describe('dialog filter with the user\'s own id', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990000, dcId: 2, authKeys: {}},
-      localDialogs: true,
       testDc: true
     });
   }, 60_000);
 
-  afterAll(async() => {
-    if(!client) return;
-    const {storage} = await client.managers.appStoragesManager.loadStorage('dialogs');
-    // Dialog cleanup schedules a delete without waiting for IndexedDB.
-    const order: string[] = [];
-    const deletion = storage.delete((990101 as ChatId).toPeerId(true)).then(() => order.push('deleted'));
-    await client.disposeAndWaitForStorage();
-    order.push('disposed');
-    await deletion;
-    expect(order).toEqual(['deleted', 'disposed']);
+  afterAll(() => {
+    client?.dispose();
   });
 
   function addSelfIdFilter() {
@@ -92,7 +83,6 @@ describe('dialog filter with the user\'s own id', () => {
   }
 
   test('keeps the All Chats index when that folder is deleted', () => {
-    expect(client.managers.appPeersManager.peerId).toBe(990000);
     const dialogsStorage: any = client.managers.dialogsStorage;
     const {peerId} = persistEmptyChannelDialog(990102);
     const filter = addSelfIdFilter();

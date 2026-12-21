@@ -9,7 +9,6 @@ describe('invited channel dialogs', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990000, dcId: 2, authKeys: {}},
-      localDialogs: true,
       testDc: true
     });
     // Keep unrelated manager side effects from sending real MTProto requests.
@@ -34,7 +33,9 @@ describe('invited channel dialogs', () => {
     appStickersManager.getLocalStickerSet = () => Promise.resolve(undefined);
   }, 60_000);
 
-  afterAll(() => client?.disposeAndWaitForStorage());
+  afterAll(() => {
+    client?.dispose();
+  });
 
   function applyEmptyChannelDialog(channel: any) {
     client.managers.dialogsStorage.applyDialogs(makeEmptyChannelDialogResult(channel, 'messages.peerDialogs'));

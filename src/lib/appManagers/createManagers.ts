@@ -156,7 +156,7 @@ export default function createManagers(
 
   Object.assign(managers.rootScope, {managers});
 
-  const promises: Array<Promise<(() => void) | void> | void> = [];
+  const promises: Array<Promise<(() => void) | void> | void>[] = [];
   let names = Object.keys(managers) as (keyof T)[];
   names.unshift(
     'appCommunitiesManager',
@@ -183,7 +183,7 @@ export default function createManagers(
   }
 
   if(userId) {
-    promises.push(managers.apiManager.setUserAuth(userId));
+    managers.apiManager.setUserAuth(userId);
   }
 
   return Promise.all(promises).then(() => {

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   encryptedClear: vi.fn(async() => {}),
   cacheDeleteAll: vi.fn(async() => {}),
   closeDatabases: vi.fn(),
+  isUsingPasscode: vi.fn(async() => false),
   saveEncryptionKey: vi.fn(async() => {})
 }));
 
@@ -28,14 +29,18 @@ vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}})
 vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
-vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
-vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
-  ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
-  isPasscodeStorageEnabledPersisted: async() => false
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {closeDatabases: mocks.closeDatabases}
 }));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {
+  isUsingPasscode: mocks.isUsingPasscode,
+  isUsingPasscodeUndeferred: () => false
+}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 
-import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import sessionStorage from '@lib/sessionStorage';
 import {createGuestAccountLifecycle, type GuestAccountLifecycleDependencies} from '@lib/guestAccountLifecycle';
 import {clearInvalidatedGuestAccount} from '@lib/guestAccountLocalCleanup';
@@ -91,7 +96,7 @@ beforeEach(async() => {
   localStorage.clear();
   vi.clearAllMocks();
   mocks.getTotalAccounts.mockResolvedValue(1);
-  DeferredIsUsingPasscode.resolveDeferred(false);
+  mocks.isUsingPasscode.mockResolvedValue(false);
   await sessionStorage.delete('guestCredentials');
   await sessionStorage.delete('account1');
 });

@@ -77,10 +77,8 @@ export class NetworkerFactory extends AppManager {
         this.rootScope.dispatchEvent('connection_status_change', status);
       },
       onServerSalt: (serverSalt) => {
-        void AccountController.update(this.getAccountNumber(), {
+        AccountController.update(this.getAccountNumber(), {
           [`dc${options.dcId}_server_salt`]: bytesToHex(serverSalt)
-        }).catch((error) => {
-          this.log.error('failed to persist updated server salt', error);
         });
       }
     });

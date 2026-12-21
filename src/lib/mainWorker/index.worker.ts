@@ -23,6 +23,7 @@ import commonStateStorage from '@lib/commonStateStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import {isPasscodeStoragePersisted, PasscodeStorageError, withPasscodeStorageLock} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {ApiManager} from '@appManagers/apiManager';
@@ -271,200 +272,205 @@ port.addMultipleEventsListeners({
 
   toggleUsingPasscode: async(payload, source) => {
     if(payload.isUsingPasscode) await disableChatPageSnapshots();
-    // * when disabling, the old key stays until everything is decrypted - a store nobody has opened
-    // * yet still has to be read with it
-    const previousKey = EncryptionKeyStore.getUndeferred();
-    if(payload.isUsingPasscode) {
-      EncryptionKeyStore.save(payload.encryptionKey);
-    }
+    // * no tab writes to either store until the data is where the new mode expects it
+    await withPasscodeStorageLock(async() => {
+      // * when disabling, the old key stays until everything is decrypted - a store nobody has opened
+      // * yet still has to be read with it
+      const previousKey = EncryptionKeyStore.getUndeferred();
+      if(payload.isUsingPasscode) {
+        EncryptionKeyStore.save(payload.encryptionKey);
+      }
 
-    let appStorageMigrated = false;
-    const migrationLockHeld = payload.migrationLockHeld ?? false;
-    try {
-      await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode, migrationLockHeld);
-      appStorageMigrated = true;
+      let appStorageMigrated = false;
+      try {
+        await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode);
+        appStorageMigrated = true;
 
-      if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable(migrationLockHeld);
-      else await sessionStorage.decryptEncryptable(migrationLockHeld);
-    } catch(error) {
-      const rollbackErrors: unknown[] = [];
-      const migrationRollbackErrors = (error as any)?.rollbackErrors;
-      if(Array.isArray(migrationRollbackErrors)) rollbackErrors.push(...migrationRollbackErrors);
+        if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable();
+        else await sessionStorage.decryptEncryptable();
+      } catch(error) {
+        const rollbackErrors: unknown[] = [];
+        const migrationRollbackErrors = (error as any)?.rollbackErrors;
+        if(Array.isArray(migrationRollbackErrors)) rollbackErrors.push(...migrationRollbackErrors);
 
-      if(appStorageMigrated) {
+        if(appStorageMigrated) {
+          try {
+            await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode);
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+
+        if(rollbackErrors.length) {
+          if(payload.isUsingPasscode) {
+            const recoveryErrors: unknown[] = [];
+
+            try {
+              await AppStorage.toggleEncryptedForAll(true);
+            } catch(recoveryError) {
+              recoveryErrors.push(recoveryError);
+            }
+
+            try {
+              await sessionStorage.encryptEncryptable();
+            } catch(recoveryError) {
+              recoveryErrors.push(recoveryError);
+            }
+
+            if(recoveryErrors.length) {
+              DeferredIsUsingPasscode.resetDeferred();
+              isLocked = true;
+
+              const recoveryFailure = new Error('Passcode enable recovery failed before every store was encrypted');
+              (recoveryFailure as any).cause = error;
+              (recoveryFailure as any).rollbackErrors = rollbackErrors;
+              (recoveryFailure as any).recoveryErrors = recoveryErrors;
+              throw recoveryFailure;
+            }
+
+            try {
+              await port.invokeExceptSourceAsync('toggleUsingPasscode', payload, source);
+            } catch(recoveryError) {
+              DeferredIsUsingPasscode.resetDeferred();
+              isLocked = true;
+
+              const recoveryFailure = new Error('Passcode enable recovery could not notify other contexts');
+              (recoveryFailure as any).cause = error;
+              (recoveryFailure as any).recoveryErrors = [recoveryError];
+              throw recoveryFailure;
+            }
+
+            DeferredIsUsingPasscode.resolveDeferred(true);
+            pushSingleManager.registerAgain();
+            isLocked = false;
+            return;
+          }
+
+          const rollbackFailure = new Error('Could not roll back all passcode storage migrations');
+          (rollbackFailure as any).cause = error;
+          (rollbackFailure as any).rollbackErrors = rollbackErrors;
+          throw rollbackFailure;
+        }
+
+        if(payload.isUsingPasscode) EncryptionKeyStore.save(previousKey);
+        throw error;
+      }
+
+      if(!payload.isUsingPasscode) {
+        EncryptionKeyStore.save(null);
+      }
+
+      DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
+
+      pushSingleManager.registerAgain();
+
+      await port.invokeExceptSourceAsync('toggleUsingPasscode', payload, source);
+
+      isLocked = false;
+    });
+  },
+
+  changePasscode: async({toStore, encryptionKey}, source) => {
+    // * the storages have to be read while the old key is still around, the ones that were never
+    // * opened would otherwise stay encrypted with it and become unreadable
+    await AppStorage.loadEncryptedForAll();
+
+    await withPasscodeStorageLock(async() => {
+      // * another tab might have removed or changed the passcode, then nothing may be written
+      if(!await isPasscodeStoragePersisted()) throw new PasscodeStorageError();
+      await sessionStorage.loadEncryptable();
+
+      const previousKey = EncryptionKeyStore.getUndeferred();
+      const previousPasscode = await commonStateStorage.get('passcode', false);
+
+      let metadataWriteAttempted = false;
+      let keySwitched = false;
+      try {
+        await AppStorage.reEncryptEncrypted(encryptionKey);
+        await sessionStorage.reEncryptEncryptable(encryptionKey);
+        metadataWriteAttempted = true;
+        await commonStateStorage.set({passcode: toStore});
+        EncryptionKeyStore.save(encryptionKey);
+        keySwitched = true;
+
+        await port.invokeExceptSourceAsync('saveEncryptionKey', encryptionKey, source);
+      } catch(error) {
+        const rollbackErrors: unknown[] = [];
+
         try {
-          await AppStorage.toggleEncryptedForAll(!payload.isUsingPasscode, migrationLockHeld);
+          await AppStorage.reEncryptEncrypted(previousKey);
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
-      }
 
-      if(rollbackErrors.length) {
-        if(payload.isUsingPasscode) {
+        try {
+          await sessionStorage.reEncryptEncryptable(previousKey);
+        } catch(rollbackError) {
+          rollbackErrors.push(rollbackError);
+        }
+
+        if(metadataWriteAttempted) {
+          try {
+            await commonStateStorage.set({passcode: previousPasscode});
+          } catch(rollbackError) {
+            rollbackErrors.push(rollbackError);
+          }
+        }
+
+        if(rollbackErrors.length) {
           const recoveryErrors: unknown[] = [];
 
           try {
-            await AppStorage.toggleEncryptedForAll(true, migrationLockHeld);
+            await AppStorage.reEncryptEncrypted(encryptionKey);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }
 
           try {
-            await sessionStorage.encryptEncryptable(migrationLockHeld);
+            await sessionStorage.reEncryptEncryptable(encryptionKey);
+          } catch(recoveryError) {
+            recoveryErrors.push(recoveryError);
+          }
+
+          try {
+            await commonStateStorage.set({passcode: toStore});
+          } catch(recoveryError) {
+            recoveryErrors.push(recoveryError);
+          }
+
+          EncryptionKeyStore.save(encryptionKey);
+          try {
+            await port.invokeExceptSourceAsync('saveEncryptionKey', encryptionKey, source);
           } catch(recoveryError) {
             recoveryErrors.push(recoveryError);
           }
 
           if(recoveryErrors.length) {
-            DeferredIsUsingPasscode.resetDeferred();
-            isLocked = true;
-
-            const recoveryFailure = new Error('Passcode enable recovery failed before every store was encrypted');
+            const recoveryFailure = new Error('Passcode change recovery could not re-encrypt every store');
             (recoveryFailure as any).cause = error;
             (recoveryFailure as any).rollbackErrors = rollbackErrors;
             (recoveryFailure as any).recoveryErrors = recoveryErrors;
             throw recoveryFailure;
           }
 
-          try {
-            await port.invokeExceptSourceAsync('toggleUsingPasscode', payload, source);
-          } catch(recoveryError) {
-            DeferredIsUsingPasscode.resetDeferred();
-            isLocked = true;
-
-            const recoveryFailure = new Error('Passcode enable recovery could not notify other contexts');
-            (recoveryFailure as any).cause = error;
-            (recoveryFailure as any).recoveryErrors = [recoveryError];
-            throw recoveryFailure;
-          }
-
-          DeferredIsUsingPasscode.resolveDeferred(true);
-          pushSingleManager.registerAgain();
-          isLocked = false;
           return;
         }
 
-        const rollbackFailure = new Error('Could not roll back all passcode storage migrations');
-        (rollbackFailure as any).cause = error;
-        (rollbackFailure as any).rollbackErrors = rollbackErrors;
-        throw rollbackFailure;
+        if(keySwitched) {
+          EncryptionKeyStore.save(previousKey);
+          try {
+            await port.invokeExceptSourceAsync('saveEncryptionKey', previousKey, source);
+          } catch(rollbackError) {
+            const rollbackFailure = new Error('Passcode change rolled back but the old key could not be restored in other tabs');
+            (rollbackFailure as any).cause = error;
+            (rollbackFailure as any).rollbackError = rollbackError;
+            throw rollbackFailure;
+          }
+        }
+
+        throw error;
       }
-
-      if(payload.isUsingPasscode) EncryptionKeyStore.save(previousKey);
-      throw error;
-    }
-
-    if(!payload.isUsingPasscode) {
-      EncryptionKeyStore.save(null);
-    }
-
-    DeferredIsUsingPasscode.resolveDeferred(payload.isUsingPasscode);
-
-    pushSingleManager.registerAgain();
-
-    await port.invokeExceptSourceAsync('toggleUsingPasscode', payload, source);
-
-    isLocked = false;
-  },
-
-  changePasscode: async({toStore, encryptionKey, migrationLockHeld}, source) => {
-    const previousKey = EncryptionKeyStore.getUndeferred();
-    const previousPasscode = await commonStateStorage.get('passcode', false);
-
-    // * the storages have to be read while the old key is still around, the ones that were never
-    // * opened would otherwise stay encrypted with it and become unreadable
-    await Promise.all([
-      AppStorage.loadEncryptedForAll(migrationLockHeld),
-      sessionStorage.loadEncryptable()
-    ]);
-
-    let metadataWriteAttempted = false;
-    let keySwitched = false;
-    try {
-      await AppStorage.reEncryptEncrypted(encryptionKey);
-      await sessionStorage.reEncryptEncryptable(encryptionKey);
-      metadataWriteAttempted = true;
-      await commonStateStorage.set({passcode: toStore});
-      EncryptionKeyStore.save(encryptionKey);
-      keySwitched = true;
-
-      await port.invokeExceptSourceAsync('saveEncryptionKey', encryptionKey, source);
-    } catch(error) {
-      const rollbackErrors: unknown[] = [];
-
-      try {
-        await AppStorage.reEncryptEncrypted(previousKey);
-      } catch(rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-
-      try {
-        await sessionStorage.reEncryptEncryptable(previousKey);
-      } catch(rollbackError) {
-        rollbackErrors.push(rollbackError);
-      }
-
-      if(metadataWriteAttempted) {
-        try {
-          await commonStateStorage.set({passcode: previousPasscode});
-        } catch(rollbackError) {
-          rollbackErrors.push(rollbackError);
-        }
-      }
-
-      if(rollbackErrors.length) {
-        const recoveryErrors: unknown[] = [];
-
-        try {
-          await AppStorage.reEncryptEncrypted(encryptionKey);
-        } catch(recoveryError) {
-          recoveryErrors.push(recoveryError);
-        }
-
-        try {
-          await sessionStorage.reEncryptEncryptable(encryptionKey);
-        } catch(recoveryError) {
-          recoveryErrors.push(recoveryError);
-        }
-
-        try {
-          await commonStateStorage.set({passcode: toStore});
-        } catch(recoveryError) {
-          recoveryErrors.push(recoveryError);
-        }
-
-        EncryptionKeyStore.save(encryptionKey);
-        try {
-          await port.invokeExceptSourceAsync('saveEncryptionKey', encryptionKey, source);
-        } catch(recoveryError) {
-          recoveryErrors.push(recoveryError);
-        }
-
-        if(recoveryErrors.length) {
-          const recoveryFailure = new Error('Passcode change recovery could not re-encrypt every store');
-          (recoveryFailure as any).cause = error;
-          (recoveryFailure as any).rollbackErrors = rollbackErrors;
-          (recoveryFailure as any).recoveryErrors = recoveryErrors;
-          throw recoveryFailure;
-        }
-
-        return;
-      }
-
-      if(keySwitched) {
-        EncryptionKeyStore.save(previousKey);
-        try {
-          await port.invokeExceptSourceAsync('saveEncryptionKey', previousKey, source);
-        } catch(rollbackError) {
-          const rollbackFailure = new Error('Passcode change rolled back but the old key could not be restored in other tabs');
-          (rollbackFailure as any).cause = error;
-          (rollbackFailure as any).rollbackError = rollbackError;
-          throw rollbackFailure;
-        }
-      }
-
-      throw error;
-    }
+    });
   },
 
   isLocked: async(_, source) => {

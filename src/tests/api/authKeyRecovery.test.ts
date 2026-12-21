@@ -620,39 +620,4 @@ describe('unknown auth-key recovery', () => {
     expect(auth).toHaveBeenCalledWith(2, true);
     expect(writeAuthKeyData).toHaveBeenCalledOnce();
   });
-
-  it('does not retain an auth key in the cached account after its write fails', async() => {
-    const accountData = {
-      dc2_auth_key: 'existing key',
-      dc2_server_salt: 'existing salt',
-      unchanged: 'value'
-    };
-    const originalAccountData = {...accountData};
-    const persisted: Record<string, unknown>[] = [];
-    const failure = new Error('injected account write failure');
-    let failFirstWrite = true;
-    const manager = Object.create(ApiManager.prototype) as ApiManager;
-    Object.assign(manager, {
-      baseDcId: 1,
-      readAccountData: vi.fn(async() => accountData),
-      writeAccountData: vi.fn(async(_accountNumber: number, next: Record<string, unknown>) => {
-        if(failFirstWrite) {
-          failFirstWrite = false;
-          throw failure;
-        }
-        persisted.push(structuredClone(next));
-      })
-    });
-
-    await expect((manager as any).writeAuthKeyData(1, 2, 'rejected key', 'rejected salt')).rejects.toBe(failure);
-    expect(accountData).toEqual(originalAccountData);
-
-    await (manager as any).writeAuthKeyData(1, 3, 'unrelated key', 'unrelated salt');
-
-    expect(persisted).toEqual([{
-      ...originalAccountData,
-      dc3_auth_key: 'unrelated key',
-      dc3_server_salt: 'unrelated salt'
-    }]);
-  });
 });

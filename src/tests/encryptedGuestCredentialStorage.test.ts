@@ -1,8 +1,7 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const encryptedStore = vi.hoisted(() => ({
-  values: new Map<string, unknown>(),
-  encryptionKey: {} as CryptoKey,
+  values: new Map<string, Uint8Array>(),
   writeGate: undefined as Promise<void> | undefined,
   writeStarted: 0,
   readGate: undefined as Promise<void> | undefined,
@@ -12,93 +11,36 @@ const encryptedStore = vi.hoisted(() => ({
 
 vi.mock('@lib/files/idb', () => ({
   default: class {
-    private keyPrefix: string;
-    private dbName: string;
+    private key: string;
 
     constructor(db: {name: string}, storeName: string) {
-      this.dbName = db.name;
-      this.keyPrefix = `${db.name}:${storeName}:`;
+      this.key = `${db.name}:${storeName}:data`;
     }
 
-    async get(entryName: string | string[] = 'data') {
-      const entries = Array.isArray(entryName) ? entryName : [entryName];
+    async get() {
+      const value = encryptedStore.values.get(this.key);
       encryptedStore.readStarted++;
       if(encryptedStore.readGate) await encryptedStore.readGate;
-      const values = entries.map((entry) => {
-        const value = encryptedStore.values.get(`${this.keyPrefix}${entry}`);
-        return Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value as Uint8Array) : value;
-      });
-      return Array.isArray(entryName) ? values : values[0];
+      return value && new Uint8Array(value);
     }
 
-    async save(entryName: string | string[], value: any) {
-      const names = Array.isArray(entryName) ? entryName : [entryName];
-      const values = Array.isArray(entryName) ? value : [value];
+    async save(_entryName: string, value: Uint8Array) {
       encryptedStore.writeStarted++;
       if(encryptedStore.writeGate) await encryptedStore.writeGate;
-      names.forEach((name, index) => {
-        const entry = values[index];
-        encryptedStore.values.set(
-          `${this.keyPrefix}${name}`,
-          Object.prototype.toString.call(entry) === '[object Uint8Array]' ? new Uint8Array(entry as Uint8Array) : entry
-        );
-      });
+      encryptedStore.values.set(this.key, new Uint8Array(value));
     }
 
-    async compareAndWrite(expectedEntries: {key: string, present: boolean, value?: any}[], entriesToSave: [string, any][], entriesToDelete: string[] = [], sourceToDelete?: {storeName: string, entries: [string, any][]}) {
-      encryptedStore.writeStarted++;
-      if(encryptedStore.writeGate) await encryptedStore.writeGate;
-
-      const read = (prefix: string, key: string) => encryptedStore.values.get(`${prefix}${key}`);
-      const sameValue = (left: unknown, right: unknown) => {
-        if(Object.prototype.toString.call(left) === '[object Uint8Array]' && Object.prototype.toString.call(right) === '[object Uint8Array]') {
-          const leftBytes = left as Uint8Array;
-          const rightBytes = right as Uint8Array;
-          if(leftBytes.length !== rightBytes.length) return false;
-          for(let index = 0; index < leftBytes.length; index++) {
-            if(leftBytes[index] !== rightBytes[index]) return false;
-          }
-          return true;
-        }
-        return JSON.stringify(left) === JSON.stringify(right);
-      };
-      for(const {key, present, value} of expectedEntries) {
-        const storageKey = `${this.keyPrefix}${key}`;
-        if(encryptedStore.values.has(storageKey) !== present) return false;
-        if(present && !sameValue(read(this.keyPrefix, key), value)) return false;
-      }
-
-      let sourcePrefix: string | undefined;
-      if(sourceToDelete) {
-        sourcePrefix = `${this.dbName}:${sourceToDelete.storeName}:`;
-        const actualEntries = Array.from(encryptedStore.values.entries())
-          .filter(([key]) => key.startsWith(sourcePrefix!))
-          .map(([key, value]) => [key.slice(sourcePrefix!.length), value] as [string, unknown]);
-        if(actualEntries.length !== sourceToDelete.entries.length || actualEntries.some(([key, value], index) => {
-          const [expectedKey, expectedValue] = sourceToDelete.entries[index];
-          return !sameValue(key, expectedKey) || !sameValue(value, expectedValue);
-        })) return false;
-      }
-
-      entriesToDelete.forEach((key) => encryptedStore.values.delete(`${this.keyPrefix}${key}`));
-      entriesToSave.forEach(([key, value]) => encryptedStore.values.set(
-        `${this.keyPrefix}${key}`,
-        Object.prototype.toString.call(value) === '[object Uint8Array]' ? new Uint8Array(value) : value
-      ));
-      sourceToDelete?.entries.forEach(([key]) => encryptedStore.values.delete(`${sourcePrefix}${key}`));
+    async compareAndSave(entryName: string, _expected: Uint8Array | undefined, value: Uint8Array) {
+      await this.save(entryName, value);
       return true;
     }
 
-    async delete(entryName: string | string[] = 'data') {
-      (Array.isArray(entryName) ? entryName : [entryName]).forEach((name) => {
-        encryptedStore.values.delete(`${this.keyPrefix}${name}`);
-      });
+    async delete() {
+      encryptedStore.values.delete(this.key);
     }
 
     async clear() {
-      for(const key of encryptedStore.values.keys()) {
-        if(key.startsWith(this.keyPrefix)) encryptedStore.values.delete(key);
-      }
+      encryptedStore.values.clear();
     }
   }
 }));
@@ -107,23 +49,13 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {invokeCryptoNew: async({args}: any) => args[0].data || args[0].encryptedData}
 }));
 
-vi.mock('@lib/passcode/keyStore', () => ({default: {
-  get: async(): Promise<CryptoKey> => encryptedStore.encryptionKey,
-  getUndeferred: () => encryptedStore.encryptionKey
-}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {
-  isUsingPasscode: async() => true,
-  isUsingPasscodeUndeferred: () => true
-}}));
-vi.mock('@lib/passcode/storageMigrationLock', async(importOriginal) => ({
-  ...await importOriginal<typeof import('@lib/passcode/storageMigrationLock')>(),
-  isPasscodeStorageEnabledPersisted: async() => true
-}));
+vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
 vi.mock('@lib/logger', () => ({
-  logger: () => Object.assign((...args: unknown[]) => encryptedStore.logs.push(args), {
-    warn: (): void => undefined,
-    error: (): void => undefined
-  })
+  logger: () => {
+    const log = (...args: unknown[]) => encryptedStore.logs.push(args);
+    return Object.assign(log, {warn: log, error: log});
+  }
 }));
 
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
@@ -173,6 +105,8 @@ beforeEach(() => {
   encryptedStore.readStarted = 0;
   encryptedStore.logs.length = 0;
   delete (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__;
+  // * the record of the accounts is there for as long as the passcode is on
+  encryptedStore.values.set('tweb-common:localStorage__encrypted:data', new TextEncoder().encode('{}'));
 });
 
 describe('passcode guest credential persistence', () => {
@@ -180,7 +114,7 @@ describe('passcode guest credential persistence', () => {
     const secret = 'guest-password-secret';
     const tab = createPasscodeStorage();
 
-    await tab.encrypted.mergeDecrypted({
+    await tab.encrypted.loadDecrypted({
       guestCredentials: [{username: 'guest_saved', password: secret}]
     });
 
@@ -210,10 +144,10 @@ describe('passcode guest credential persistence', () => {
 
     vi.useFakeTimers();
     try {
-      // * a save resolves once its write is done, so the authoritative read goes first, while the write is pending
-      const saving = tab.encrypted.save('account2', {state_id: 2});
+      // * the save resolves once written, the read writes it without waiting for the throttle
+      const saved = tab.encrypted.save('account2', {state_id: 2});
       await tab.encrypted.get(['guestCredentials'], false);
-      await saving;
+      await saved;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.encrypted.get(['account2'])).resolves.toEqual([{state_id: 2}]);
@@ -231,9 +165,9 @@ describe('passcode guest credential persistence', () => {
     vi.useFakeTimers();
     try {
       const updated = [{username: 'guest_updated', password: 'new-secret'}];
-      const setting = tab.storage.set({guestCredentials: updated});
+      const saved = tab.storage.set({guestCredentials: updated});
       await expect(tab.storage.get('guestCredentials', false)).resolves.toEqual(updated);
-      await setting;
+      await saved;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.storage.get('guestCredentials')).resolves.toEqual(updated);
@@ -298,7 +232,7 @@ describe('passcode guest credential persistence', () => {
     encryptedStore.writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
     const tab = createPasscodeStorage();
 
-    const setting = tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
+    const saved = tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
     await vi.waitFor(() => expect(encryptedStore.writeStarted).toBeGreaterThan(0));
 
     let flushed = false;
@@ -307,13 +241,12 @@ describe('passcode guest credential persistence', () => {
     expect(flushed).toBe(false);
 
     releaseWrite();
-    await flushPromise;
-    await setting;
+    await Promise.all([saved, flushPromise]);
     expect(encryptedStore.values.has(`${tab.db.name}:encrypted:data`)).toBe(true);
 
     await tab.storage.delete('guestCredentials');
     await tab.storage.flush();
-    const emptyRecord = encryptedStore.values.get(`${tab.db.name}:encrypted:data`) as Uint8Array;
-    expect(new TextDecoder().decode(emptyRecord)).toBe('{}');
+    // * an empty record stays: it tells that the passcode is on
+    expect(new TextDecoder().decode(encryptedStore.values.get(`${tab.db.name}:encrypted:data`))).toBe('{}');
   });
 });

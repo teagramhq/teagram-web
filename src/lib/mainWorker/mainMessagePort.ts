@@ -29,7 +29,6 @@ type MTProtoBroadcastEvent = {
 export type ToggleUsingPasscodePayload = {
   isUsingPasscode: boolean;
   encryptionKey?: CryptoKey;
-  migrationLockHeld?: boolean;
 };
 
 export type ThreadedWorkerEvents = {
@@ -61,7 +60,7 @@ export default class MTProtoMessagePort<Master extends boolean = true> extends S
   preparePasscodeSnapshots: (payload: string, source: MessageEventSource) => Promise<void>,
   resumePasscodeSnapshots: (payload: string) => Promise<void>,
   toggleUsingPasscode: (payload: ToggleUsingPasscodePayload, source: MessageEventSource) => void,
-  changePasscode: (payload: {toStore: PasscodeStorageValue, encryptionKey: CryptoKey, migrationLockHeld?: boolean}, source: MessageEventSource) => void,
+  changePasscode: (payload: {toStore: PasscodeStorageValue, encryptionKey: CryptoKey}, source: MessageEventSource) => void,
   saveEncryptionKey: (payload: CryptoKey, source: MessageEventSource) => void,
   isLocked: (payload: void, source: MessageEventSource) => Promise<boolean>,
   toggleLockOthers: (isLocked: boolean, source: MessageEventSource) => void

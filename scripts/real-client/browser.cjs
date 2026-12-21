@@ -893,6 +893,18 @@ function createWorkerDiscovery() {
       if(pollTarget && Number.isSafeInteger(context?.id) && context?.auxData?.isDefault !== false &&
           pollTarget.executionContextId === null) {
         pollTarget.executionContextId = context.id;
+        const setup = sendNested(event.sessionId, 'Runtime.callFunctionOn', {
+          executionContextId: context.id,
+          functionDeclaration: installWorkerPollSendObserver.toString(),
+          returnByValue: true,
+          silent: true
+        }).then((result) => {
+          const status = result?.result?.value?.status;
+          pollTarget.status = ['pending', 'installed', 'unavailable'].includes(status) ? status : 'unavailable';
+        }).catch(() => {
+          pollTarget.status = 'unavailable';
+        }).finally(() => setupPromises.delete(setup));
+        setupPromises.add(setup);
       }
     }
     const wasOverflowed = observer.state.overflow;
@@ -1046,27 +1058,13 @@ function createWorkerDiscovery() {
     async waitForSetup() {
       await waitForSetup();
     },
-    async readPollSendObservation(observer, {prepare = false} = {}) {
-      if(prepare) await waitForSetup();
+    async readPollSendObservation(observer) {
       const targets = [...pollSendTargets.values()].filter((target) => target.observer === observer);
       const snapshots = await Promise.all(targets.map(async(target) => {
-        if(!Number.isSafeInteger(target.executionContextId) || (!prepare && target.status !== 'installed')) {
+        if(!Number.isSafeInteger(target.executionContextId) || target.status === 'unavailable') {
           return {status: target.status, attempts: [], droppedAttempts: 0};
         }
         try {
-          // The group is active now. Arm the observer before taking the cursor,
-          // without relying on timers that ran while the worker was starting.
-          if(prepare) {
-            const setup = await sendNested(target.sessionId, 'Runtime.callFunctionOn', {
-              executionContextId: target.executionContextId,
-              functionDeclaration: installWorkerPollSendObserver.toString(),
-              awaitPromise: true,
-              returnByValue: true,
-              silent: true
-            });
-            target.status = setup?.result?.value?.status === 'installed' ? 'installed' : 'unavailable';
-            if(target.status !== 'installed') return {status: target.status, attempts: [], droppedAttempts: 0};
-          }
           const result = await sendNested(target.sessionId, 'Runtime.callFunctionOn', {
             executionContextId: target.executionContextId,
             functionDeclaration: readWorkerPollSendObservation.toString(),
@@ -4134,22 +4132,43 @@ function getPollCreationRejectionErrorType(diagnostic) {
   )?.[0] || null;
 }
 
-async function installWorkerPollSendObserver(scope = globalThis) {
+function installWorkerPollSendObserver(scope = globalThis) {
   const observerKey = '__realClientPollSendObservation';
   const existing = scope[observerKey];
-  if(existing?.status === 'installed') return {status: existing.status};
+  if(existing) return {status: existing.status};
 
   const state = {status: 'pending', attempts: [], droppedAttempts: 0};
   try {
+    Object.defineProperty(scope, observerKey, {value: state, configurable: true});
+  } catch {
+    return {status: 'unavailable'};
+  }
+
+  let timer;
+  let elapsedMs = 0;
+  let installing = false;
+  const stop = () => {
+    if(timer !== undefined) {
+      scope.clearInterval(timer);
+      timer = undefined;
+    }
+  };
+  const markUnavailable = () => {
+    state.status = 'unavailable';
+    stop();
+  };
+  const install = async() => {
+    if(state.status !== 'pending' || installing) return;
     const managerRegistry = scope.appManagersManager;
-    if(managerRegistry?.areManagersCreated === true) {
-      Object.defineProperty(scope, observerKey, {value: state, configurable: true});
-      // Alice signs in to slot one in a fresh context. createManagers publishes
-      // that slot's managers before the other slots have necessarily finished.
-      const fixturePolls = scope.appPollsManager;
-      const managersByAccount = fixturePolls?.getAccountNumber?.() === 1 && typeof fixturePolls.apiManager?.invokeApi === 'function'
-        ? {1: {appPollsManager: fixturePolls}}
-        : await managerRegistry.getManagersByAccount();
+    if(!managerRegistry || managerRegistry.areManagersCreated !== true) {
+      elapsedMs += 100;
+      if(elapsedMs >= 30_000) markUnavailable();
+      return;
+    }
+
+    installing = true;
+    try {
+      const managersByAccount = await managerRegistry.getManagersByAccount();
       let installedManagers = 0;
       for(const managers of Object.values(managersByAccount || {})) {
         const apiManager = managers?.appPollsManager?.apiManager;
@@ -4263,11 +4282,23 @@ async function installWorkerPollSendObserver(scope = globalThis) {
         if(apiManager.invokeApi === wrapped) installedManagers++;
       }
 
-      state.status = installedManagers > 0 ? 'installed' : 'unavailable';
+      if(installedManagers > 0) {
+        state.status = 'installed';
+        stop();
+      } else {
+        elapsedMs += 100;
+        if(elapsedMs >= 30_000) markUnavailable();
+      }
+    } catch {
+      elapsedMs += 100;
+      if(elapsedMs >= 30_000) markUnavailable();
+    } finally {
+      installing = false;
     }
-  } catch{
-    state.status = 'unavailable';
-  }
+  };
+
+  timer = scope.setInterval(() => { install(); }, 100);
+  install();
   return {status: state.status};
 }
 
@@ -4339,7 +4370,6 @@ function sanitizePollSendObservation(value) {
 
 function pollSendAttemptCursor(observation) {
   const safeObservation = sanitizePollSendObservation(observation);
-  if(safeObservation.status !== 'installed') failStage('alice_poll_send_observer_not_ready');
   return {attemptCount: safeObservation.attempts.length, droppedAttempts: safeObservation.droppedAttempts};
 }
 
@@ -4448,7 +4478,7 @@ async function runPollCreationNegativeControl({alice, bob, registry, runtime, gr
   for(const testCase of cases) {
     const pollErrorStart = await alice.page.evaluate(() => window.__realClientPollErrors?.().length || 0).catch(() => 0);
     const workerErrorsBefore = alice.observer?.workerErrorSnapshot?.();
-    const attemptCursor = pollSendAttemptCursor(await registry.readPollSendObservation(alice.observer, {prepare: true}));
+    const attemptCursor = pollSendAttemptCursor(await registry.readPollSendObservation(alice.observer));
     const submission = {createClicked: false, composerClosed: false};
     await alice.page.evaluate((question) => { window.__realClientActivePollQuestion = question; }, testCase.question);
     let rpcErrorsBeforeCreation;
@@ -5071,7 +5101,7 @@ async function runPollLifecycle({alice, bob, registry, runtime, groupName, scree
     const prefix = testCase.stage;
     const pollErrorStart = await alice.page.evaluate(() => window.__realClientPollErrors?.().length || 0).catch(() => 0);
     const workerErrorsBefore = alice.observer?.workerErrorSnapshot?.();
-    const attemptCursor = pollSendAttemptCursor(await registry.readPollSendObservation(alice.observer, {prepare: true}));
+    const attemptCursor = pollSendAttemptCursor(await registry.readPollSendObservation(alice.observer));
     const submission = {createClicked: false, composerClosed: false};
     await alice.page.evaluate((question) => { window.__realClientActivePollQuestion = question; }, testCase.question);
     let rpcErrorsBeforeCreation;

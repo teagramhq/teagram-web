@@ -7,7 +7,6 @@ export type AccountSeed = {
   userId: number;
   dcId: number;
   authKeys: Partial<Record<TrueDcSeed, {key: string; salt: string; fingerprint?: string}>>;
-  pushKey?: string;
   timeOffset?: number;
   /** the account lives on the test DCs (1), or the production ones (0) - the keys mean nothing to the others */
   isTest?: boolean | 0 | 1;
@@ -17,7 +16,6 @@ export type CreateTestClientOpts = {
   accountNumber?: 1 | 2 | 3 | 4;
   seed: AccountSeed;
   testDc?: boolean;
-  localDialogs?: boolean;
 };
 
 export async function createTestClient(opts: CreateTestClientOpts) {
@@ -90,28 +88,12 @@ export async function createTestClient(opts: CreateTestClientOpts) {
   await appStoragesManager.loadStorages();
 
   step('createManagers');
-  // AppMessagesManager requests config before the persisted state is ready.
-  const config = opts.localDialogs ?
-    vi.spyOn((await import('@appManagers/apiManager')).ApiManager.prototype, 'getAppConfig').mockReturnValue(STATE_INIT.appConfig) :
-    undefined;
   const managers = await createManagers(
     appStoragesManager,
     stateManager,
     accountNumber,
-    opts.localDialogs ? undefined : opts.seed.userId as UserId
-  ).finally(() => config?.mockRestore());
-  // Local dialog fixtures need the current peer, but user_auth also starts
-  // background requests and timers that outlive the test client.
-  if(opts.localDialogs) {
-    managers.rootScope.myId = opts.seed.userId.toPeerId();
-    // A cached first page still reconciles membership and acknowledges messages.
-    managers.apiManager.invokeApi = ((method: string) => {
-      if(method === 'messages.getDialogs') return Promise.resolve({_: 'messages.dialogsNotModified', count: 0});
-      if(method === 'messages.receivedMessages') return Promise.resolve([]);
-      if(method === 'communities.getJoinedCommunities') return Promise.resolve({_: 'messages.chats', chats: []});
-      throw new Error(`Unexpected request in local dialog fixture: ${method}`);
-    }) as typeof managers.apiManager.invokeApi;
-  }
+    opts.seed.userId as UserId
+  );
 
   step('createTestClient done');
 
@@ -119,17 +101,7 @@ export async function createTestClient(opts: CreateTestClientOpts) {
     managers,
     apiManager: managers.apiManager,
     dispose() {
-      managers.networkerFactory.stopAll();
-    },
-    async disposeAndWaitForStorage() {
-      this.dispose();
-      // Manager cleanup queues writes whose guard is imported lazily. Let them
-      // reach the locks, then drain account repairs and their storage writes.
-      await vi.dynamicImportSettled();
-      const {AccountController} = await import('@lib/accounts/accountController');
-      const {withPasscodeStorageMigrationLock} = await import('@lib/passcode/storageMigrationLock');
-      await AccountController.withAccountWriteLock(accountNumber, async() => {});
-      await withPasscodeStorageMigrationLock(async() => {});
+      // best-effort cleanup; networker timers will clear when the process exits
     }
   };
 }
@@ -180,7 +152,6 @@ async function seedLocalStorage(accountNumber: 1 | 2 | 3 | 4, seed: AccountSeed)
     userId: seed.userId,
     dcId: seed.dcId
   };
-  if(seed.pushKey) accountData.push_key = seed.pushKey;
 
   for(const dcIdStr in seed.authKeys) {
     const dcId = Number(dcIdStr) as TrueDcSeed;

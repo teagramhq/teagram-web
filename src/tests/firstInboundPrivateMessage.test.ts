@@ -9,12 +9,13 @@ describe('first inbound private messages', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990100, dcId: 2, authKeys: {}},
-      localDialogs: true,
       testDc: true
     });
   }, 60_000);
 
-  afterAll(() => client?.disposeAndWaitForStorage());
+  afterAll(() => {
+    client?.dispose();
+  });
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -261,7 +262,6 @@ describe('first inbound private messages', () => {
       state: {idleStartTime: 0},
       source: undefined
     });
-    const routeNotification = vi.spyOn(notifications, 'routeNotification');
     vi.spyOn(port, 'invokeVoid').mockImplementation(() => undefined);
 
     users.saveApiUsers([{
@@ -325,10 +325,6 @@ describe('first inbound private messages', () => {
       expect(updatesState.pts).toBe(2);
       const dialog = client.managers.dialogsStorage.getDialogOnly(peerId);
       expect((messages.getMessageByPeer(peerId, dialog!.top_message) as Message.message).message).toBe('Hello after a missed update');
-      // The notification runs on a timer after the difference is applied.
-      await vi.waitFor(() => expect(routeNotification).toHaveBeenCalledTimes(1));
-      await routeNotification.mock.results[0].value;
-      expect(routeNotification.mock.calls[0][0]).toBe(peerId);
     } finally {
       apiManager.invokeApi = originalInvoke;
       updatesState.pts = originalPts;

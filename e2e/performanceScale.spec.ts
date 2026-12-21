@@ -7,7 +7,7 @@ import Icons from '../src/icons';
 import {COLD_CHAT_LIST_REPEATS, evaluatePerformance, PERFORMANCE_MEASUREMENT_VERSION, PERFORMANCE_REPEATS} from '../scripts/performance/policy.mjs';
 import {createBundleRequestTracker, isNetworkRequestURL, sumBundleBytes, trackBundleDocumentNavigation, type BundleRequestTracker} from './performanceBundleBytes';
 import {buildWalkComparison, CACHED_DIALOG_RECONCILE_PHASE_NAME, cachedDialogReconcileWindowMs, collectCachedDialogReconcileSummaries, findLongTasksOverlappingWalkMirrors, getScenarioPreservedPerformancePhases, mergeCachedDialogReconcilePhaseSnapshots, settleInterruptedCachedDialogReconciles, observeLongAnimationFrames, rpcInvocationsBetween, rpcInvocationsInMeasurementWindow, rpcMethodCounts, summarizeCpuProfile, summarizeLongTaskAttribution, summarizeLongTaskTrace, summarizeLongTaskWindow, summarizePerformancePhases, summarizeReconcileMirrorTasks, summarizeRpcTrace, validateCachedDialogReconcileDiagnostics, type CachedDialogReconcilePhase, type CachedDialogReconcileSummary, type PerformanceCpuProfile, type PerformanceCpuSummary, type PerformancePhaseSummary, type PerformanceRpcCall, type PerformanceSpan, type PerformanceTaskAttribution, type ReconcileMirrorTask} from './performanceRpcTrace';
-import {beginMeasurement as begin, captureFixtureStorage, finishIncompleteScroll, getContactsFailureDetails, getContactsRpcFailureDetails, observeFirstVisibleChatList, startMeasurementAtClick, waitForFirstVisibleBubble, waitForFirstVisibleChatList, waitForDialogHistoryPrefetches, waitForPartnerDialogHistoryPrefetch, withLockedDialogHistoryPrefetch, type DomNodeCounts, type FirstVisibleChatListBoundary} from './performanceMeasurement';
+import {beginMeasurement as begin, finishIncompleteScroll, getContactsFailureDetails, getContactsRpcFailureDetails, observeFirstVisibleChatList, startMeasurementAtClick, waitForFirstVisibleBubble, waitForFirstVisibleChatList, waitForDialogHistoryPrefetches, waitForPartnerDialogHistoryPrefetch, withLockedDialogHistoryPrefetch, type DomNodeCounts, type FirstVisibleChatListBoundary} from './performanceMeasurement';
 import {endPresentedFrameCapture, startFrameTrace, startPresentedFrameCapture, stopFrameTrace, summarizeDroppedFrames, summarizeFrameScripts, withPresentedFrameCleanup} from './performanceFrameTrace';
 import {LOTTIE_FRAME_BG_CSS, scheduleAfterInterveningPaint, waitForFirstStickerFrame, waitForFirstStickerPaint, waitUntilOnScreen} from './lottieFrameMeasurement';
 import {globalSearchSampleMs, isCurrentGlobalSearchResult} from '../scripts/performance/global-search-measurement.mjs';
@@ -1104,7 +1104,6 @@ async function reloadChatList(page: Page, requests: {value: number}, collectWalk
 
 async function openPartnerChat(page: Page, requests: {value: number}, fixture: Fixture, traceRpc = false, collectWalkDiagnostics = false, collectServerRpcTrace = false) {
   const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-  if(collectServerRpcTrace) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
   await expect(row).toBeVisible({timeout: 60_000});
   const measure = async() => {
     resetRequestBreakdown(page);
@@ -1123,6 +1122,7 @@ async function openPartnerChat(page: Page, requests: {value: number}, fixture: F
     return sample;
   };
   if(!collectServerRpcTrace) return measure();
+  await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
   // Keep older preview handlers outside the RPC window; resume queued work at mousedown.
   return withLockedDialogHistoryPrefetch(page, async() => {
     await waitForDialogHistoryPrefetches(page);
@@ -1615,7 +1615,6 @@ async function sendMessage(page: Page, requests: {value: number}, fixture: Fixtu
       await expect(activeSearch).toHaveCount(0);
     }
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-    if(!await row.count()) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
     await expect(row).toBeVisible({timeout: 60_000});
     try {
       await row.click({timeout: 15_000});
@@ -1656,12 +1655,12 @@ async function sendMessage(page: Page, requests: {value: number}, fixture: Fixtu
   };
 }
 
-async function prepareVariant(browser: Browser, variant: Variant, origin: string, partner: number): Promise<VariantRun> {
+async function prepareVariant(browser: Browser, variant: Variant, origin: string): Promise<VariantRun> {
   const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width: 1280, height: 800}});
   try {
     const page = await context.newPage();
     await signIn(page, origin);
-    return {variant, origin, storageState: await captureFixtureStorage(page, partner)};
+    return {variant, origin, storageState: await context.storageState({indexedDB: true})};
   } finally {
     await context.close();
   }
@@ -1934,24 +1933,15 @@ test.beforeAll(async({browser}) => {
     ] : [['head', headOrigin!]];
     // Keep each build's browser storage in the format and cache state it created itself.
     for(const [variant, origin] of variants) {
-      preparedVariants[scale][variant] = await prepareVariant(browser, variant, origin, fixture!.partner);
+      preparedVariants[scale][variant] = await prepareVariant(browser, variant, origin);
     }
   }
 
   // Like head and base, the pre-178 build signs in on its own origin and keeps the browser storage it wrote.
   if(report.requireBase) {
-    firstStickerPinnedRun = await prepareVariant(browser, 'base', process.env.PERF_STICKER_BASE_ORIGIN!, fixtures['1x']!.partner);
+    firstStickerPinnedRun = await prepareVariant(browser, 'base', process.env.PERF_STICKER_BASE_ORIGIN!);
   }
 });
-
-async function withColdFixtureChat(page: Page, fixture: Fixture, action: (row: Locator) => Promise<void>) {
-  return withLockedDialogHistoryPrefetch(page, async() => {
-    await prepareColdChatOpenStartState(page, fixture);
-    const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-    await expect(row).toBeVisible();
-    await action(row);
-  }, fixture.partner);
-}
 
 test('cold fixture chat does not accept another peer history RPC', async({browser}) => {
   const fixture = fixtures['100x']!;
@@ -1968,7 +1958,10 @@ test('cold fixture chat does not accept another peer history RPC', async({browse
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     await page.evaluate(async() => { await (window as any).rootScope.managers.appUsersManager.getContacts(undefined, false, 'none'); });
-    await withColdFixtureChat(page, fixture, async(row) => {
+    await withLockedDialogHistoryPrefetch(page, async() => {
+      await prepareColdChatOpenStartState(page, fixture);
+      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+      await expect(row).toBeVisible();
       await beginScenario(page, requests, true);
       await page.evaluate((partner) => {
         const proxy = (window as any).apiManagerProxy;
@@ -2029,7 +2022,10 @@ test('captures the cold fixture chat history RPC', async({browser}) => {
     await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
-    await withColdFixtureChat(page, fixture, async(row) => {
+    await withLockedDialogHistoryPrefetch(page, async() => {
+      await prepareColdChatOpenStartState(page, fixture);
+      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+      await expect(row).toBeVisible();
       await beginScenario(page, requests, true);
       const offset = serverRpcTraceOffset();
       await startMeasurementAtClick(row, true);
@@ -2060,7 +2056,10 @@ test('cold fixture chat can start its history RPC before click', async({browser}
     await installInstrumentation(page, requests, run.origin, false, true);
     await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
-    await withColdFixtureChat(page, fixture, async(row) => {
+    await withLockedDialogHistoryPrefetch(page, async() => {
+      await prepareColdChatOpenStartState(page, fixture);
+      const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+      await expect(row).toBeVisible();
       await beginScenario(page, requests, true);
       const offset = serverRpcTraceOffset();
       await startMeasurementAtClick(row, true);
@@ -2072,10 +2071,7 @@ test('cold fixture chat can start its history RPC before click', async({browser}
       }, fixture.partner), {timeout: 30_000}).toBe(true);
       await page.mouse.up();
       const clickRetried = !await page.evaluate(() => Number.isFinite((window as any).__teagramPerf.clickAt));
-      if(clickRetried) {
-        await waitForPartnerDialogHistoryPrefetch(page, fixture.partner, false);
-        await row.click();
-      }
+      if(clickRetried) await row.click();
       const boundary = await waitForFirstVisibleBubble(page);
       const sample = {...await capture(page, requests, boundary, false, true, true, false, false, true, true), serverRpcFixturePeer: `user:${fixture.partner}`};
       const tracePath = test.info().outputPath('cold-chat-early-history-trace.json');
@@ -2329,7 +2325,6 @@ async function traceDateJump(browser: Browser, run: VariantRun, fixture: Fixture
     await page.reload({waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-    if(!await row.count()) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
     await expect(row).toBeVisible({timeout: 60_000});
     await beginScenario(page, requests, true);
     await startMeasurementAtClick(row);
@@ -2393,9 +2388,9 @@ async function traceTargetScenarios(browser: Browser, runs: Partial<Record<Varia
         await addCachedDialogReconcileTarget(page, reconcileTargets, warmSample, 'warmChatList');
 
         const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+        await expect(row).toBeVisible({timeout: 60_000});
         const chatOpenSample = await withLockedDialogHistoryPrefetch(page, async() => {
           await prepareColdChatOpenStartState(page, fixture);
-          await expect(row).toBeVisible({timeout: 60_000});
           await beginScenario(page, requests, true);
           await installPeerChangeTracing(page);
           const chatProfile = await startCpuProfile(page);
@@ -2422,7 +2417,7 @@ async function traceTargetScenarios(browser: Browser, runs: Partial<Record<Varia
           serverRpcTraceOffsetsBySample.set(chatOpenSample, serverTraceOffset);
           await finalizeServerRpcTrace(page, chatOpenSample, true);
           return chatOpenSample;
-        }, fixture.partner);
+        });
         traceSamples.chatOpen.push(chatOpenSample);
         await addCachedDialogReconcileTarget(page, reconcileTargets, chatOpenSample, 'chatOpen');
 

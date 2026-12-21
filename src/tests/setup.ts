@@ -6,21 +6,6 @@ installNodeEnv();
 
 vi.stubGlobal('ResizeObserver', ResizeObserverMock);
 
-if(typeof navigator !== 'undefined' && !navigator.locks) {
-  const locks = new Map<string, Promise<void>>();
-  Object.defineProperty(navigator, 'locks', {
-    configurable: true,
-    value: {
-      request: <Result>(name: string, callback: () => Promise<Result>): Promise<Result> => {
-        const previous = locks.get(name) ?? Promise.resolve();
-        const result = previous.then(callback);
-        locks.set(name, result.then((): void => undefined, (): void => undefined));
-        return result;
-      }
-    }
-  });
-}
-
 class IntersectionObserverMock {
   public constructor(_callback: IntersectionObserverCallback) {}
   public observe() {}

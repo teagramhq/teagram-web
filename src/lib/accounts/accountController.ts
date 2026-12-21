@@ -1,7 +1,11 @@
 import {MOUNT_CLASS_TO} from '@config/debug';
 import App from '@config/app';
-import {logger} from '@lib/logger';
+import tsNow from '@helpers/tsNow';
+import type {TrueDcId} from '@types';
+
 import sessionStorage from '@lib/sessionStorage';
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {writePasscodeStorage} from '@lib/passcode/storageLock';
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
 import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
@@ -9,8 +13,6 @@ import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import randomize from '@helpers/array/randomize';
 import {getServerStoragePrefix} from '@config/serverContext';
-
-const log = logger('AccountController');
 
 export class AccountController extends StaticUtilityClass {
   private static accountWriteQueues = new Map<string, Promise<void>>();
@@ -56,19 +58,13 @@ export class AccountController extends StaticUtilityClass {
   }
 
   static async get(accountNumber: ActiveAccountNumber, updating?: boolean) {
-    const key = `account${accountNumber}` as `account${ActiveAccountNumber}`;
-    let data: AccountSessionData = await sessionStorage.get(key) as AccountSessionData || {} as AccountSessionData;
+    const data = await sessionStorage.get(`account${accountNumber}`) || {} as AccountSessionData;
 
-    if(!updating && this.hasMissingData(data)) {
-      data = await this.fillMissingDataForAccount(accountNumber) || data;
+    if(!updating && this.fillMissingData(data)) {
+      await this.update(accountNumber, data);
     }
 
     return data;
-  }
-
-  private static hasMissingData(data: AccountSessionData) {
-    return (!data.auth_key_fingerprint && !!data[`dc${App.baseDcId}_auth_key`]) ||
-      (!data.push_key && !!data.userId);
   }
 
   static fillMissingData(data: AccountSessionData) {
@@ -76,17 +72,6 @@ export class AccountController extends StaticUtilityClass {
       this.fillFingerprint(data),
       this.fillPushKey(data)
     ].some(Boolean);
-  }
-
-  private static async fillMissingDataForAccount(accountNumber: ActiveAccountNumber) {
-    return this.withAccountWriteLock(accountNumber, async() => {
-      const key = `account${accountNumber}` as `account${ActiveAccountNumber}`;
-      const data = await sessionStorage.getFresh(key) as AccountSessionData | undefined;
-      if(!data || !this.fillMissingData(data)) return data;
-
-      await this.saveAccountData(accountNumber, data);
-      return data;
-    });
   }
 
   static fillFingerprint(data: AccountSessionData) {
@@ -113,7 +98,7 @@ export class AccountController extends StaticUtilityClass {
   }
 
   static async update(accountNumber: ActiveAccountNumber, data: Partial<AccountSessionData>, overrideAll = false) {
-    const updatedData = await this.withAccountWriteLock(accountNumber, async() => {
+    return this.withAccountWriteLock(accountNumber, async() => {
       const prevData = await sessionStorage.getFresh(`account${accountNumber}`) || {} as AccountSessionData;
 
       const updatedData = {
@@ -123,22 +108,24 @@ export class AccountController extends StaticUtilityClass {
 
       this.fillMissingData(updatedData);
 
-      await this.saveAccountData(accountNumber, updatedData);
+      await sessionStorage.set({
+        [`account${accountNumber}`]: updatedData
+      });
+
+      if(accountNumber === 1) {
+        await this.updateStorageForLegacy(updatedData);
+      }
+
+      await sessionStorage.flush();
+
+      (async() => {
+        sessionStorage.set({
+          number_of_accounts: await this.getTotalAccounts()
+        });
+      })();
+
       return updatedData;
     });
-
-    void this.getTotalAccounts()
-    .then((number_of_accounts) => sessionStorage.set({number_of_accounts}))
-    .catch((error) => log.error('failed to refresh number_of_accounts', error));
-
-    return updatedData;
-  }
-
-  /** Called with the account write lock held. */
-  static async saveAccountData(accountNumber: ActiveAccountNumber, data: AccountSessionData) {
-    const syncLegacy = accountNumber === 1 ? () => this.updateStorageForLegacy(data, true) : undefined;
-    await sessionStorage.set({[`account${accountNumber}`]: data}, false, syncLegacy);
-    await sessionStorage.flush();
   }
 
   /**
@@ -163,9 +150,51 @@ export class AccountController extends StaticUtilityClass {
   /**
    * Use `null` when needing to remove the values (e.g. when enabling passcode)
    */
-  static async updateStorageForLegacy(accountData: Partial<AccountSessionData> | null, migrationLockHeld = false) {
-    const {updateLegacyStorage} = await import('@lib/accounts/legacyStorage');
-    return updateLegacyStorage(accountData, migrationLockHeld, sessionStorage);
+  static async updateStorageForLegacy(accountData: Partial<AccountSessionData> | null) {
+    if(accountData !== null && await DeferredIsUsingPasscode.isUsingPasscode()) return; // We can't expose keys if there's a passcode set
+
+    const isRemoval = accountData === null;
+    if(isRemoval) accountData = {};
+
+    const obj: Parameters<typeof sessionStorage['set']>[0] = {};
+    const toClear: (keyof typeof obj)[] = [];
+
+    const set = <T extends keyof typeof obj>(key: T, value: typeof obj[T]) => {
+      if(value) obj[key] = value;
+      else toClear.push(key);
+    };
+
+    for(let i = 1; i <= 5; i++) {
+      const authKeyKey = `dc${i as TrueDcId}_auth_key` as const;
+      const serverSaltKey = `dc${i as TrueDcId}_server_salt` as const;
+
+      set(authKeyKey, accountData[authKeyKey]);
+      set(serverSaltKey, accountData[serverSaltKey]);
+    }
+
+    accountData['auth_key_fingerprint'] && set('auth_key_fingerprint', accountData['auth_key_fingerprint']);
+    set('user_auth', accountData['userId'] && {
+      date: tsNow(true),
+      id: accountData.userId,
+      dcID: accountData.dcId || 0
+    });
+    set('dc', accountData.dcId);
+
+    if(isRemoval) {
+      await Promise.all([
+        sessionStorage.set(obj),
+        Promise.all(toClear.map((key) => sessionStorage.delete(key)))
+      ]);
+      return;
+    }
+
+    // * these keys are not all encryptable, so the passcode is checked for the whole copy at once
+    await writePasscodeStorage(async() => {
+      await Promise.all([
+        sessionStorage.localStorageProxy('set', obj),
+        ...toClear.map((key) => sessionStorage.localStorageProxy('delete', key))
+      ]);
+    }, async() => {});
   }
 }
 

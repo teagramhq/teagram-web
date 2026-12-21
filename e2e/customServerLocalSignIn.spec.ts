@@ -1706,12 +1706,9 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
       await secondControlledTab.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
       await expect(secondControlledTab.locator('#auth-pages')).toBeVisible({timeout: 30_000});
       await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(true);
-      const secondTabId = await secondControlledTab.evaluate(() => (window as any).apiManagerProxy.getTabState().id);
-      await expect.poll(() => page.evaluate((tabId) =>
-        (window as any).apiManagerProxy.getAllTabStates().some((state: any) => state?.id === tabId), secondTabId
-      )).toBe(true);
+      await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.getOpenTabsCount())).toBeGreaterThan(1);
 
-      const streamingStateAfterSecondTab = await secondControlledTab.evaluate(async(id) => {
+      const streamingStateAfterSecondTab = await page.evaluate(async(id) => {
         const saved = await (window as any).rootScope.managers.appDocsManager.getDoc(id);
         return {
           supportsStreaming: saved?.supportsStreaming,

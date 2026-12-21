@@ -204,13 +204,12 @@ describe('E2eCall — two-party flow', () => {
     const second = await aliceCall.encrypt(0, new Uint8Array([2]), 0);
     const inFlight = bobCall.decrypt(aliceId, 0, second);
     const sending = bobCall.encrypt(0, new Uint8Array([3]), 0);
-    const inFlightRejected = expect(inFlight).rejects.toThrow(/CALL_FAILED/);
-    const sendingRejected = expect(sending).rejects.toThrow(/CALL_FAILED/);
     bobCall.destroy();
     expect(epoch.headerKey).toBeUndefined();
     expect(epoch.groupSharedKey.every((b) => b === 0)).toBe(true);
 
-    await Promise.all([inFlightRejected, sendingRejected]);
+    await expect(inFlight).rejects.toThrow(/CALL_FAILED/);
+    await expect(sending).rejects.toThrow(/CALL_FAILED/);
   });
 
   it('re-anchors on an accepted self-add without replacing the private key or packet sequence', async() => {

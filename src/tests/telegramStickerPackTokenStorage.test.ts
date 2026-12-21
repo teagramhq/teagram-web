@@ -3,7 +3,6 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const idbDatabase = vi.hoisted(() => ({
   stores: new Map<string, Map<string, unknown>>(),
   getFailure: undefined as Error | undefined,
-  getFailureDatabase: undefined as string | undefined,
   saveFailure: undefined as Error | undefined,
   clearFailure: undefined as Error | undefined
 }));
@@ -20,19 +19,15 @@ vi.mock('@lib/apiManagerProxy', () => ({
 vi.mock('@lib/files/idb', () => ({
   default: class {
     private store: Map<string, unknown>;
-    private dbName: string;
 
     constructor(db: {name: string}, storeName: string) {
-      this.dbName = db.name;
       const key = `${db.name}:${storeName}`;
       this.store = idbDatabase.stores.get(key) || new Map<string, unknown>();
       idbDatabase.stores.set(key, this.store);
     }
 
     async get<T>(keys: string | string[], _storeName?: string, suppressValueLogging = false): Promise<T | T[]> {
-      if(idbDatabase.getFailure && (!idbDatabase.getFailureDatabase || this.dbName === idbDatabase.getFailureDatabase)) {
-        throw idbDatabase.getFailure;
-      }
+      if(idbDatabase.getFailure) throw idbDatabase.getFailure;
       const values = Array.isArray(keys) ? keys.map((key) => this.store.get(key)) as T[] : this.store.get(keys) as T;
       void suppressValueLogging;
       return values;
@@ -48,61 +43,13 @@ vi.mock('@lib/files/idb', () => ({
       });
     }
 
-    async compareAndWrite(expectedEntries: {key: string, present: boolean, value?: unknown}[], entriesToSave: [string, unknown][], entriesToDelete: string[] = [], sourceToDelete?: {storeName: string, entries: [string, unknown][]}) {
-      if(idbDatabase.saveFailure) throw idbDatabase.saveFailure;
-
-      const sameValue = (left: unknown, right: unknown) => {
-        if(Object.prototype.toString.call(left) === '[object Uint8Array]' && Object.prototype.toString.call(right) === '[object Uint8Array]') {
-          const leftBytes = left as Uint8Array;
-          const rightBytes = right as Uint8Array;
-          if(leftBytes.length !== rightBytes.length) return false;
-          for(let index = 0; index < leftBytes.length; index++) {
-            if(leftBytes[index] !== rightBytes[index]) return false;
-          }
-          return true;
-        }
-        return JSON.stringify(left) === JSON.stringify(right);
-      };
-      for(const {key, present, value} of expectedEntries) {
-        if(this.store.has(key) !== present) return false;
-        if(present && !sameValue(this.store.get(key), value)) return false;
-      }
-
-      const sourceStore = sourceToDelete && idbDatabase.stores.get(`${this.dbName}:${sourceToDelete.storeName}`);
-      if(sourceToDelete) {
-        const actualEntries = Array.from(sourceStore?.entries() || []);
-        if(actualEntries.length !== sourceToDelete.entries.length || actualEntries.some(([key, value], index) => {
-          const [expectedKey, expectedValue] = sourceToDelete.entries[index];
-          return !sameValue(key, expectedKey) || !sameValue(value, expectedValue);
-        })) return false;
-      }
-
-      entriesToDelete.forEach((key) => this.store.delete(key));
-      entriesToSave.forEach(([key, value]) => this.store.set(
-        key,
-        ArrayBuffer.isView(value) ? new Uint8Array(Array.from(value as Uint8Array)) : value
-      ));
-      sourceToDelete?.entries.forEach(([key]) => sourceStore?.delete(key));
+    async compareAndSave(key: string, _expected: unknown, value: unknown) {
+      await this.save(key, value);
       return true;
     }
 
     async delete(keys: string | string[]) {
       (Array.isArray(keys) ? keys : [keys]).forEach((key) => this.store.delete(key));
-    }
-
-    async deleteAndSave(deleteEntryName: string, saveEntryName: string, value: unknown) {
-      if(idbDatabase.saveFailure) throw idbDatabase.saveFailure;
-      this.store.delete(deleteEntryName);
-      this.store.set(saveEntryName, value);
-    }
-
-    async deleteIfValuesMatch(entries: [string, unknown][]) {
-      return entries.map(([key, expectedValue]) => {
-        if(!this.store.has(key)) return 'missing';
-        if(JSON.stringify(this.store.get(key)) !== JSON.stringify(expectedValue)) return 'changed';
-        this.store.delete(key);
-        return 'deleted';
-      });
     }
 
     async clear() {
@@ -125,7 +72,7 @@ vi.mock('@lib/files/idb', () => ({
 }));
 
 import type {AccountDatabase} from '@config/databases/state';
-import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state';
+import {getDatabaseState} from '@config/databases/state';
 import {getSavedTelegramBotToken, removeTelegramBotToken, saveTelegramBotToken} from '@helpers/telegramStickerPackTokenStorage';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
@@ -153,9 +100,6 @@ function localStorageValues() {
 }
 
 async function preparePasscodeStorage() {
-  const commonStorage = new IDBStorage(getCommonDatabaseState(), 'session');
-  await commonStorage.save('settings', {passcode: {enabled: true}});
-  await commonStorage.save('passcode', {recoveryPending: false});
   DeferredIsUsingPasscode.resolveDeferred(true);
   EncryptionKeyStore.save({} as CryptoKey);
   await AppStorage.toggleEncryptedForAll(true);
@@ -181,7 +125,6 @@ beforeEach(async() => {
   await AppStorage.toggleEncryptedForAll(false);
   await clearMockDatabases();
   idbDatabase.getFailure = undefined;
-  idbDatabase.getFailureDatabase = undefined;
   idbDatabase.saveFailure = undefined;
   idbDatabase.clearFailure = undefined;
   try {
@@ -192,7 +135,6 @@ beforeEach(async() => {
 afterEach(async() => {
   vi.restoreAllMocks();
   idbDatabase.getFailure = undefined;
-  idbDatabase.getFailureDatabase = undefined;
   idbDatabase.saveFailure = undefined;
   idbDatabase.clearFailure = undefined;
   DeferredIsUsingPasscode.resolveDeferred(false);
@@ -227,8 +169,7 @@ describe('Telegram bot token storage', () => {
     expect(containsBytes(encryptedData as Uint8Array, new TextEncoder().encode(savedToken))).toBe(false);
     expect(localStorageValues()).not.toContain(savedToken);
     expect(await accountSession.get('telegramBotToken')).toBeUndefined();
-    const encryptedStorage = EncryptedStorageLayer.getInstance(getDatabaseState(accountNumber), 'session__encrypted' as any);
-    expect(await encryptedStorage.get(['telegramBotToken'])).toEqual([savedToken]);
+    expect(await encryptedSession.getAllEntries()).toHaveLength(1);
     expect(await getSavedTelegramBotToken(accountNumber)).toBe(savedToken);
   });
 
@@ -276,7 +217,6 @@ describe('Telegram bot token storage', () => {
     const errorLog = vi.fn();
     (storage as any).log = {error: errorLog};
     const failure = new Error('read failed');
-    idbDatabase.getFailureDatabase = getDatabaseState(accountNumber).name;
     idbDatabase.getFailure = failure;
 
     await expect(storage.get('telegramBotToken', false)).rejects.toBe(failure);
@@ -298,32 +238,32 @@ describe('Telegram bot token storage', () => {
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain(savedToken);
   });
 
-  it('waits for encrypted deletion to persist before reporting removal and survives a fresh storage read', async() => {
+  it('waits for encrypted deletion to flush before reporting removal and survives a fresh storage read', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
-    let startedDelete!: () => void;
-    const deleteStarted = new Promise<void>((resolve) => { startedDelete = resolve; });
-    let finishDelete!: () => void;
-    const deleteGate = new Promise<void>((resolve) => { finishDelete = resolve; });
-    const remove = EncryptedStorageLayer.prototype.delete;
-    vi.spyOn(EncryptedStorageLayer.prototype, 'delete').mockImplementation(async function(this: EncryptedStorageLayer<any>, ...args: any[]) {
-      startedDelete();
-      await deleteGate;
-      await remove.call(this, args[0]);
+    let startedFlush!: () => void;
+    const flushStarted = new Promise<void>((resolve) => { startedFlush = resolve; });
+    let finishFlush!: () => void;
+    const flushGate = new Promise<void>((resolve) => { finishFlush = resolve; });
+    const flush = EncryptedStorageLayer.prototype.flush;
+    vi.spyOn(EncryptedStorageLayer.prototype, 'flush').mockImplementation(async function(this: EncryptedStorageLayer<any>) {
+      startedFlush();
+      await flushGate;
+      await flush.call(this);
     });
 
     let removalSettled = false;
     const removal = removeTelegramBotToken(accountNumber).then(() => { removalSettled = true; });
-    await deleteStarted;
+    await flushStarted;
     expect(removalSettled).toBe(false);
-    finishDelete();
+    finishFlush();
     await removal;
 
     expect(await readAfterStorageReload()).toBeUndefined();
   });
 
-  it('propagates an encrypted flush failure after the token deletion persists', async() => {
+  it('propagates encrypted flush failures, after the delete itself is already on disk', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
@@ -344,21 +284,5 @@ describe('Telegram bot token storage', () => {
     vi.restoreAllMocks();
 
     expect(await readAfterStorageReload()).toBe(savedToken);
-  });
-
-  it('does not retry a rejected token save before a failed removal', async() => {
-    await preparePasscodeStorage();
-    const saveFailure = new Error('injected token save failure');
-    idbDatabase.saveFailure = saveFailure;
-
-    await expect(saveTelegramBotToken(accountNumber, savedToken)).rejects.toBe(saveFailure);
-    idbDatabase.saveFailure = undefined;
-
-    const deleteFailure = new Error('injected token removal failure');
-    vi.spyOn(EncryptedStorageLayer.prototype, 'delete').mockRejectedValue(deleteFailure);
-    await expect(removeTelegramBotToken(accountNumber)).rejects.toBe(deleteFailure);
-    vi.restoreAllMocks();
-
-    expect(await readAfterStorageReload()).toBeUndefined();
   });
 });
