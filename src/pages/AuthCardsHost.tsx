@@ -1,7 +1,6 @@
 import {ErrorBoundary, JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
 
 import Scrollable from '@components/scrollable2';
-import type {AppTheme} from '@config/state';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {IS_MOBILE_SAFARI} from '@environment/userAgent';
@@ -13,9 +12,6 @@ import themeController from '@helpers/themeController';
 import liteMode from '@helpers/liteMode';
 import Modes from '@config/modes';
 import useIsNightTheme from '@hooks/useIsNightTheme';
-import {changeAccount} from '@lib/accounts/changeAccount';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
-import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
 import I18n from '@lib/langPack';
 import appNavigationController from '@components/appNavigationController';
 
@@ -74,7 +70,6 @@ const SignImportCard = lazy(() => import('@/pages/cards/SignImportCard'));
  * no keep-alive: every card runs `onMount` / `onCleanup` on each visit.
  */
 export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: AuthFlowHost) => void}): JSX.Element {
-  const showBackButton = getCurrentAccount() !== 1;
   const isNightTheme = useIsNightTheme();
 
   let hostEl!: HTMLElement;
