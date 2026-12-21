@@ -335,7 +335,7 @@ export default class ChatInput {
     this.messageInput = this.inputField.input;
     this.chatInput.classList.add('rich-message-input');
     const scheduleRichMessageInput = () => {
-      if(this.restoringFocusAfterClear || this.richMessageInput || this.richMessageInputLoad) return;
+      if(this.richMessageInput || this.richMessageInputLoad) return;
       // Even an edit back to the submitted text belongs to the next message.
       ++this.editorLoadGeneration;
       if(this.richMessageInputFocusTimeout !== undefined) return;
@@ -347,7 +347,6 @@ export default class ChatInput {
     this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
     this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
     this.listenerSetter.add(this.messageInput)('input', (event) => {
-      this.pendingSentInputClear = undefined;
       if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
       this.onMessageInput(event);
     });
@@ -445,8 +444,6 @@ export default class ChatInput {
   private messageInputAccessoriesAfter: Node[] = [];
   private editorLoadGeneration = 0;
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
-  private restoringFocusAfterClear = false;
-  private pendingSentInputClear?: () => boolean;
 
   private mountMessageInputAccessories() {
     if(this.richMessageInput) {
@@ -4709,26 +4706,18 @@ export default class ChatInput {
     clearValue: Parameters<InputFieldAnimated['setValueSilently']>[0] = ''
   ) {
     this.appliedInputDraft = undefined;
-    const pendingSentInputClear = this.pendingSentInputClear;
-    const clearsCurrentSend = pendingSentInputClear?.() ?? false;
-    this.pendingSentInputClear = undefined;
     ++this.inputValueGeneration;
     if(document.activeElement === this.messageInput && IS_MOBILE_SAFARI) { // fix first char uppercase
       const i = document.createElement('input');
       document.body.append(i);
       fixSafariStickyInput(i);
       this.messageInputField.setValueSilently(clearValue);
-      this.restoringFocusAfterClear = true;
-      try {
-        fixSafariStickyInput(this.messageInput);
-      } finally {
-        this.restoringFocusAfterClear = false;
-      }
+      fixSafariStickyInput(this.messageInput);
       i.remove();
     } else {
       this.messageInputField.setValueSilently(clearValue);
     }
-    if(clearsCurrentSend && isInputEmpty(this.messageInput)) this.cancelEditorTimer();
+    if(isInputEmpty(this.messageInput)) this.cancelEditorTimer();
 
     this.setEffect();
 
@@ -5132,7 +5121,6 @@ export default class ChatInput {
     }
 
     const {peerId} = chat;
-    const focusGenerationAtSend = this.editorLoadGeneration;
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
     const messageInputContextIsCurrent = this.captureMessageInputContext();
     const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
@@ -5178,10 +5166,6 @@ export default class ChatInput {
 
       if(!result || !result.messageCount || !isCurrent()) {
         return;
-      }
-
-      if(result.value && focusGenerationAtSend === this.editorLoadGeneration) {
-        this.pendingSentInputClear = isCurrent;
       }
 
       if(isEphemeral) {
