@@ -175,9 +175,9 @@ export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: nu
           const container: HTMLElement = list.scrollable.container;
           const height = container.querySelector<HTMLElement>('.chatlist-chat')?.offsetHeight;
           if(index >= 0 && height) container.scrollTop = index * height;
-          return 'waiting';
+          return 'waiting for the virtual list to mount the fixture';
         }
-        if(reloaded) return 'waiting';
+        if(reloaded) return 'waiting for the reloaded dialog to enter the list';
         const managers = (window as any).rootScope.managers;
         // The seeded partner heads the dialog list but isn't a contact. A partial
         // restore can omit both its row and the user needed for a peer reload.
@@ -198,10 +198,18 @@ export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: nu
       if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
         throw new Error('chat-list history lazy-load queue is unavailable');
       }
-      if(!row || (includeQueued && !row.getClientRects().length)) return 'waiting';
-      // An in-flight item can outlive its row. Queued work cannot start under the lock.
-      const pending = [...(includeQueued ? queue.queue : []), ...queue.inProcess];
-      return pending.some((item) => item.div?.dataset.peerId === String(peerId)) ? 'waiting' : 'ready';
+      if(!row || (includeQueued && !row.getClientRects().length)) return 'waiting for the fixture row';
+      type Preview = {div: HTMLElement, wasSeen?: boolean};
+      const forPeer = (item: Preview) => item.div?.dataset.peerId === String(peerId);
+      // LazyLoadQueue can still run a replaced row once seen. An unseen,
+      // detached row cannot trigger its observer. The lock stops all queued work.
+      const queued = includeQueued && queue.queue.find((item: Preview) => forPeer(item) && (item.div.isConnected || item.wasSeen));
+      if(queued) {
+        // The virtual list mounts rows outside the visible scroll area.
+        if(queued.div === row) row.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+        return 'waiting for the queued fixture preview';
+      }
+      return [...queue.inProcess].some(forPeer) ? 'waiting for an in-flight fixture preview' : 'ready';
     }, {peerId, includeQueued, reloaded});
     if(status === 'reloaded') reloaded = true;
     return status;

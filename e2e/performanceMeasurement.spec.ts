@@ -305,6 +305,43 @@ test('scrolls a restored virtual chat list to the fixture for warm and cold open
   }, 42);
 });
 
+test('scrolls a mounted fixture into view so its queued preview can finish before locking', async({page}) => {
+  await page.setContent(`
+    <div id="chatlist-container" style="height:40px; overflow:auto">
+      <div style="height:400px"></div>
+      <button class="chatlist-chat" data-peer-id="42">Chat</button>
+    </div>
+  `);
+  const row = page.locator('.chatlist-chat');
+  await expect(row).not.toBeInViewport();
+  await row.evaluate((div) => {
+    const item = {div};
+    const events: string[] = (window as any).events = [];
+    const queue = {
+      queue: [item], inProcess: new Set(), lockPromise: null as Promise<void> | null,
+      lock() { events.push('lock'); this.lockPromise = Promise.resolve(); },
+      unlockAndRefresh() { events.push('unlock'); this.lockPromise = null; }
+    };
+    (window as any).appDialogsManager = {lazyLoadQueue: queue};
+    const observer = new IntersectionObserver(([entry]) => {
+      if(!entry.isIntersecting || queue.lockPromise) return;
+      observer.disconnect();
+      queue.queue.pop();
+      queue.inProcess.add(item);
+      requestAnimationFrame(() => {
+        queue.inProcess.delete(item);
+        events.push('finished');
+      });
+    });
+    observer.observe(div);
+  });
+
+  await withLockedDialogHistoryPrefetch(page, async() => {
+    await expect(row).toBeInViewport();
+  }, 42);
+  expect(await page.evaluate(() => (window as any).events)).toEqual(['finished', 'lock', 'unlock']);
+});
+
 test('loads a missing cold fixture dialog for a non-contact before pausing its preview', async({page}) => {
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="7">Other</button></div>');
   await page.evaluate(() => {
@@ -363,11 +400,12 @@ test('reports a fixture dialog reload failure before starting the cold measureme
   await expect(withLockedDialogHistoryPrefetch(page, async() => {}, 42)).rejects.toThrow('dialog reload failed');
 });
 
-test('lets the fixture preview finish before locking prefetch for a cold open', async({page}) => {
+test('drains runnable previews of replaced fixture rows and skips unseen ones before locking', async({page}) => {
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="42">Chat</button></div>');
   await page.evaluate(() => {
-    const item = {div: document.querySelector('.chatlist-chat')};
-    const pending = [item];
+    const row = document.querySelector('.chatlist-chat')!;
+    const item = {div: row.cloneNode(true), wasSeen: true};
+    const pending = [{div: row.cloneNode(true), wasSeen: false}, item];
     const events: string[] = (window as any).events = [];
     (window as any).appDialogsManager = {lazyLoadQueue: {
       get queue() {
