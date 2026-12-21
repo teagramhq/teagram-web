@@ -6,6 +6,11 @@ import deferredPromise from '@helpers/cancellablePromise';
 import rootScope from '@lib/rootScope';
 import {appSettings, setAppSettingsSilent} from '@stores/appSettings';
 
+vi.mock('@environment/userAgent', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@environment/userAgent')>(),
+  IS_MOBILE_SAFARI: true
+}));
+
 const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn()}));
 
 vi.mock('@components/richMessageInput', () => {
@@ -150,6 +155,38 @@ test('refocusing after a quick send starts a fresh one-second delay', async() =>
   await vi.advanceTimersByTimeAsync(999);
   expect(load).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a forced clear does not schedule a load for Safari internal refocus', async() => {
+  const {input, field, load} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+
+  await input.clearInput(false, false);
+  expect(field.textContent).toBe('');
+  expect(document.activeElement).toBe(field);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(load).not.toHaveBeenCalled();
+
+  field.blur();
+  field.focus();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(load).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a rejected send leaves the original focus delay active when the draft stays in the field', async() => {
+  const {input, field, load, sendText} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  const rejected = Promise.reject(new Error('offline'));
+  void rejected.catch(() => {});
+  sendText.mockReturnValueOnce(rejected);
+
+  await input.sendMessage();
+  expect(field.textContent).toBe('hello');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(field.textContent).toBe('hello');
   expect(load).toHaveBeenCalledTimes(1);
 });
 
