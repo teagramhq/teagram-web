@@ -156,6 +156,20 @@ test('overlapping account saves survive a fresh read through real IndexedDB tran
   expect(await fresh.get(['account1', 'account3'])).toEqual([account1, account3]);
 });
 
+test('a first __proto__ save survives an overlapping save to another key in IndexedDB', async() => {
+  const tabA = await openTab();
+  const tabB = await openTab();
+  const value = {label: 'first'};
+
+  await Promise.all([tabA.save('__proto__', value), tabB.save('other', 'second')]);
+
+  const fresh = await openTab();
+  expect(await fresh.get(['__proto__', 'other'])).toEqual([value, 'second']);
+  expect(await fresh.get(['constructor', 'toString'])).toEqual([undefined, undefined]);
+  await fresh.delete('__proto__');
+  expect(await fresh.get(['__proto__', 'other'], false)).toEqual([undefined, 'second']);
+});
+
 test('a concurrent account save does not restore a deleted account in IndexedDB', async() => {
   const tabA = await openTab();
   await tabA.save(['account2', 'account3'], [{userId: 2}, {userId: 3}]);

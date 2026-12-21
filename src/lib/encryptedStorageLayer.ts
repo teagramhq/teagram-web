@@ -68,6 +68,10 @@ export class EncryptedStorageWriteConflictError extends Error {
   }
 }
 
+// Entry names such as __proto__ must remain ordinary keys when we overlay changes.
+const copyStoredData = (...sources: (StoredData | null | undefined)[]): StoredData =>
+  Object.assign(Object.create(null), ...sources);
+
 const getEntrySnapshot = (data: StoredData | null, name: string): EntrySnapshot => {
   const present = !!data && Object.prototype.hasOwnProperty.call(data, name);
   return present ? {present: true, value: JSON.stringify(data[name])} : {present: false};
@@ -215,7 +219,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private getCachedData() {
-    const data = this.record.kind === 'present' ? {...this.record.data} : {};
+    const data = copyStoredData(this.record.kind === 'present' ? this.record.data : undefined);
     const changedEntries = new Set([...this.pendingChanges.keys(), ...this.failedEntries.keys()]);
     changedEntries.forEach((name) => {
       const pending = this.pendingChanges.get(name);
@@ -242,7 +246,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const failed = this.failedEntries.get(name);
     if(failed) return failed.entry.present && failed.entry.value !== undefined ? JSON.parse(failed.entry.value) : undefined;
 
-    return this.record.kind === 'present' ? this.record.data[name] : undefined;
+    if(this.record.kind !== 'present' || !Object.prototype.hasOwnProperty.call(this.record.data, name)) return;
+    return this.record.data[name];
   }
 
   private discardFailedEntries(action: string) {
@@ -297,7 +302,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       (key && this.record.key !== key)) return;
 
     const cachedRecord = {
-      data: {...this.record.data},
+      data: copyStoredData(this.record.data),
       key: this.record.key
     };
     this.cachedRecords.set(cachedRecord, {
@@ -433,7 +438,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const storedRecord = this.getCachedRecord(snapshot, activeKey) ??
           await this.decryptRecord(snapshot.ciphertext, false, activeKey);
 
-        const next = {...storedRecord.data};
+        const next = copyStoredData(storedRecord.data);
         const entriesToRemove = entriesToRestore.filter(({name, value}) =>
           Object.prototype.hasOwnProperty.call(next, name) && JSON.stringify(next[name]) === value
         );
@@ -693,7 +698,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         const stored = storedRecord?.data ?? null;
         failedBase = stored ?? {};
         failedBaseKnown = true;
-        const base = {...leftovers, ...stored};
+        const base = copyStoredData(leftovers, stored);
         const retriedEntries: string[] = [];
         const supersededEntries: string[] = [];
         if(retryFailed) {

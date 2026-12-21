@@ -401,6 +401,18 @@ describe('two tabs, one encrypted record (passcode on)', () => {
     });
   });
 
+  test('a failed __proto__ save stays in the cache and persists on flush', async() => {
+    seedRecord({other: 'original'}, KEY_OLD);
+    const tab = await openTab(KEY_OLD);
+    shared.failNextRecordWrite = true;
+    await expect(tab.save('__proto__', 'retry')).rejects.toThrow('injected IndexedDB record write failure');
+    expect(await tab.getAllEntries()).toContainEqual(['__proto__', 'retry']);
+
+    await tab.flush();
+    const fresh = await openTab(KEY_OLD);
+    expect(await fresh.get(['__proto__', 'other'])).toEqual(['retry', 'original']);
+  });
+
   test('a failed write does not advance the cached revision before a retry', async() => {
     seedRecord(seeded(), KEY_OLD);
     const tabA = await openTab(KEY_OLD);
