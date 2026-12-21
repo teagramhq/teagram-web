@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 4000,
-    "reason": "Persisted-mode checks and cross-tab passcode migration coordination prevent stale tabs from moving plaintext or losing recovery copies; limited to the 4,000 B startup cap",
+    "bytes": 2501,
+    "reason": "Web performance at scale run 50732491370 measured 2,501 B of chat-list bundle growth at c3be82d over ff726e2 (4,483,400 to 4,485,901 B) for persisted-mode checks and cross-tab passcode migration coordination",
     "issue": "MAIN-5169"
   }
 ]
