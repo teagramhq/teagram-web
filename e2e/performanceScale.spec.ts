@@ -1104,6 +1104,7 @@ async function reloadChatList(page: Page, requests: {value: number}, collectWalk
 
 async function openPartnerChat(page: Page, requests: {value: number}, fixture: Fixture, traceRpc = false, collectWalkDiagnostics = false, collectServerRpcTrace = false) {
   const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+  if(collectServerRpcTrace) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
   await expect(row).toBeVisible({timeout: 60_000});
   const measure = async() => {
     resetRequestBreakdown(page);
@@ -1122,7 +1123,6 @@ async function openPartnerChat(page: Page, requests: {value: number}, fixture: F
     return sample;
   };
   if(!collectServerRpcTrace) return measure();
-  await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
   // Keep older preview handlers outside the RPC window; resume queued work at mousedown.
   return withLockedDialogHistoryPrefetch(page, async() => {
     await waitForDialogHistoryPrefetches(page);
@@ -1615,6 +1615,7 @@ async function sendMessage(page: Page, requests: {value: number}, fixture: Fixtu
       await expect(activeSearch).toHaveCount(0);
     }
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+    if(!await row.count()) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
     await expect(row).toBeVisible({timeout: 60_000});
     try {
       await row.click({timeout: 15_000});
@@ -2071,7 +2072,10 @@ test('cold fixture chat can start its history RPC before click', async({browser}
       }, fixture.partner), {timeout: 30_000}).toBe(true);
       await page.mouse.up();
       const clickRetried = !await page.evaluate(() => Number.isFinite((window as any).__teagramPerf.clickAt));
-      if(clickRetried) await row.click();
+      if(clickRetried) {
+        await waitForPartnerDialogHistoryPrefetch(page, fixture.partner, false);
+        await row.click();
+      }
       const boundary = await waitForFirstVisibleBubble(page);
       const sample = {...await capture(page, requests, boundary, false, true, true, false, false, true, true), serverRpcFixturePeer: `user:${fixture.partner}`};
       const tracePath = test.info().outputPath('cold-chat-early-history-trace.json');
@@ -2325,6 +2329,7 @@ async function traceDateJump(browser: Browser, run: VariantRun, fixture: Fixture
     await page.reload({waitUntil: 'domcontentloaded'});
     await waitForChatList(page);
     const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
+    if(!await row.count()) await waitForPartnerDialogHistoryPrefetch(page, fixture.partner);
     await expect(row).toBeVisible({timeout: 60_000});
     await beginScenario(page, requests, true);
     await startMeasurementAtClick(row);
@@ -2388,9 +2393,9 @@ async function traceTargetScenarios(browser: Browser, runs: Partial<Record<Varia
         await addCachedDialogReconcileTarget(page, reconcileTargets, warmSample, 'warmChatList');
 
         const row = page.locator(`#chatlist-container .chatlist-chat[data-peer-id="${fixture.partner}"]`).first();
-        await expect(row).toBeVisible({timeout: 60_000});
         const chatOpenSample = await withLockedDialogHistoryPrefetch(page, async() => {
           await prepareColdChatOpenStartState(page, fixture);
+          await expect(row).toBeVisible({timeout: 60_000});
           await beginScenario(page, requests, true);
           await installPeerChangeTracing(page);
           const chatProfile = await startCpuProfile(page);
@@ -2417,7 +2422,7 @@ async function traceTargetScenarios(browser: Browser, runs: Partial<Record<Varia
           serverRpcTraceOffsetsBySample.set(chatOpenSample, serverTraceOffset);
           await finalizeServerRpcTrace(page, chatOpenSample, true);
           return chatOpenSample;
-        });
+        }, fixture.partner);
         traceSamples.chatOpen.push(chatOpenSample);
         await addCachedDialogReconcileTarget(page, reconcileTargets, chatOpenSample, 'chatOpen');
 

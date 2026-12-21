@@ -243,7 +243,7 @@ test('captures a restorable fixture after the dialog and its user commit separat
   }
 });
 
-test('scrolls a restored virtual chat list to the fixture before locking prefetch', async({page}) => {
+test('scrolls a restored virtual chat list to the fixture for warm and cold opens', async({page}) => {
   await page.setContent(`
     <div id="chatlist-container" style="height:40px; overflow:auto">
       <div style="height:800px">
@@ -277,6 +277,12 @@ test('scrolls a restored virtual chat list to the fixture before locking prefetc
     }};
   });
 
+  await waitForPartnerDialogHistoryPrefetch(page, 42);
+  await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).appDialogsManager.lazyLoadQueue.lockPromise)).toBeNull();
+
+  await page.locator('#chatlist-container').evaluate((container) => { container.scrollTop = 0; });
+  await expect(page.locator('.chatlist-chat[data-peer-id="7"]')).toBeVisible();
   await withLockedDialogHistoryPrefetch(page, async() => {
     await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
   }, 42);
@@ -375,16 +381,13 @@ test('lets the fixture preview finish before locking prefetch for a cold open', 
   expect(await page.evaluate(() => (window as any).events)).toEqual(['queued', 'finished', 'lock', 'prepare', 'unlock']);
 });
 
-test('restores a fixture row dropped during reconciliation after locking prefetch', async({page}) => {
+test('restores a fixture row dropped after mousedown without restarting the RPC window', async({page}) => {
   await page.setContent('<div id="chatlist-container"><button class="chatlist-chat" data-peer-id="42">Chat</button></div>');
   await page.evaluate(() => {
     const row = document.querySelector('.chatlist-chat')!;
     const queue = {
       queue: [] as {div: Element}[], inProcess: new Set(), lockPromise: null as Promise<void> | null,
-      lock() {
-        this.lockPromise = Promise.resolve();
-        row.remove();
-      },
+      lock() { this.lockPromise = Promise.resolve(); },
       unlockAndRefresh() { this.lockPromise = null; }
     };
     (window as any).appDialogsManager = {
@@ -405,8 +408,23 @@ test('restores a fixture row dropped during reconciliation after locking prefetc
     }};
   });
   await withLockedDialogHistoryPrefetch(page, async() => {
+    const row = page.locator('.chatlist-chat[data-peer-id="42"]');
+    await page.evaluate(() => {
+      (window as any).__teagramPerf = {started: performance.now()};
+      document.querySelector('.chatlist-chat')!.addEventListener('mousedown', (event) => (event.currentTarget as Element).remove());
+    });
+    await startMeasurementAtClick(row, true);
+    await row.hover();
+    await page.mouse.down();
+    await page.mouse.up();
+    const firstDown = await page.evaluate(() => (window as any).__teagramPerf.rpcStartedAtMs);
+    expect(Number.isFinite(firstDown)).toBe(true);
+    expect(await page.evaluate(() => (window as any).__teagramPerf.clickAt)).toBeUndefined();
     await waitForPartnerDialogHistoryPrefetch(page, 42, false);
-    await expect(page.locator('.chatlist-chat[data-peer-id="42"]')).toBeVisible();
+    await row.click();
+    const timing = await page.evaluate(() => (window as any).__teagramPerf);
+    expect(timing.rpcStartedAtMs).toBe(firstDown);
+    expect(timing.clickAt).toBeGreaterThan(firstDown);
     expect(await page.evaluate(() => (window as any).appDialogsManager.lazyLoadQueue.queue.length)).toBe(1);
   }, 42);
 });

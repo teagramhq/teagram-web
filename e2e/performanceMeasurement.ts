@@ -147,16 +147,16 @@ export async function beginMeasurement(page: Page, requests: {value: number}, re
   }, {recordSpans: recordRpcSpans, traceEnabled, captureWorkerMessages});
 }
 
-export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: number, includeQueued = true, restoreMissing = false) {
+export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: number, includeQueued = true) {
   let reloaded = false;
   await expect.poll(async() => {
-    const status = await page.evaluate(async({peerId, includeQueued, restoreMissing, reloaded}) => {
+    const status = await page.evaluate(async({peerId, includeQueued, reloaded}) => {
       const dialogsManager = (window as any).appDialogsManager;
       const queue = dialogsManager?.lazyLoadQueue;
       const row = document.querySelector<HTMLElement>(`#chatlist-container .chatlist-chat[data-peer-id="${peerId}"]`);
-      // Reconciliation can also drop the fixture after prefetch has been locked.
+      // Reconciliation can drop the fixture before or after prefetch is locked.
       // Keep following its position, but issue at most one reload per wait.
-      if(!row && (restoreMissing || queue?.lockPromise)) {
+      if(!row && (includeQueued || queue?.lockPromise)) {
         const list = dialogsManager?.xd;
         if(list?.sortedList.has(peerId)) {
           const index = list.sortedList.getSortedItems().findIndex((item: {id: number}) => item.id === peerId);
@@ -186,11 +186,11 @@ export async function waitForPartnerDialogHistoryPrefetch(page: Page, peerId: nu
       if(!Array.isArray(queue?.queue) || !(queue?.inProcess instanceof Set)) {
         throw new Error('chat-list history lazy-load queue is unavailable');
       }
-      if(!row || (restoreMissing && !row.getClientRects().length)) return 'waiting';
+      if(!row || (includeQueued && !row.getClientRects().length)) return 'waiting';
       // An in-flight item can outlive its row. Queued work cannot start under the lock.
       const pending = [...(includeQueued ? queue.queue : []), ...queue.inProcess];
       return pending.some((item) => item.div?.dataset.peerId === String(peerId)) ? 'waiting' : 'ready';
-    }, {peerId, includeQueued, restoreMissing, reloaded});
+    }, {peerId, includeQueued, reloaded});
     if(status === 'reloaded') reloaded = true;
     return status;
   }, {timeout: 60_000, intervals: [20], message: `Waiting for fixture peer ${peerId} and its history preview`}).toBe('ready');
@@ -208,7 +208,7 @@ export async function waitForDialogHistoryPrefetches(page: Page) {
 
 export async function withLockedDialogHistoryPrefetch<T>(page: Page, action: () => Promise<T>, waitForPeerId?: number): Promise<T> {
   if(waitForPeerId !== undefined) {
-    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId, true, true);
+    await waitForPartnerDialogHistoryPrefetch(page, waitForPeerId);
   }
   await page.evaluate(() => {
     const queue = (window as any).appDialogsManager?.lazyLoadQueue;

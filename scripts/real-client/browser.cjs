@@ -4144,7 +4144,12 @@ async function installWorkerPollSendObserver(scope = globalThis) {
     const managerRegistry = scope.appManagersManager;
     if(managerRegistry?.areManagersCreated === true) {
       Object.defineProperty(scope, observerKey, {value: state, configurable: true});
-      const managersByAccount = await managerRegistry.getManagersByAccount();
+      // Alice signs in to slot one in a fresh context. createManagers publishes
+      // that slot's managers before the other slots have necessarily finished.
+      const fixturePolls = scope.appPollsManager;
+      const managersByAccount = fixturePolls?.getAccountNumber?.() === 1 && typeof fixturePolls.apiManager?.invokeApi === 'function'
+        ? {1: {appPollsManager: fixturePolls}}
+        : await managerRegistry.getManagersByAccount();
       let installedManagers = 0;
       for(const managers of Object.values(managersByAccount || {})) {
         const apiManager = managers?.appPollsManager?.apiManager;

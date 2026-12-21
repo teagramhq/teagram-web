@@ -978,7 +978,8 @@ test('ordinary 100x chat-open drains active dialog prefetches before the gate', 
   const openPartnerChat = performanceScale.match(/async function openPartnerChat\([\s\S]*?(?=\nasync function scrollBackTwoThousand)/)?.[0];
 
   assert.ok(openPartnerChat, 'the measured chat-open helper must be present');
-  assert.match(openPartnerChat, /await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner\)/);
+  assert.match(openPartnerChat, /await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner\)[\s\S]*?await expect\(row\)\.toBeVisible/, 'restore the warm fixture before waiting on its row');
+  assert.match(performanceScale, /if\(clickRetried\) \{\s*await waitForPartnerDialogHistoryPrefetch\(page, fixture\.partner, false\);\s*await row\.click\(\);/, 'restore the locked fixture before retrying a lost click');
   assert.match(openPartnerChat, /withLockedDialogHistoryPrefetch\(page, async\(\) => \{\s*await waitForDialogHistoryPrefetches\(page\);\s*return measure\(\)/);
   assert.match(openPartnerChat, /startMeasurementAtClick\(row, collectServerRpcTrace, collectServerRpcTrace\)/);
   assert.doesNotMatch(openPartnerChat, /flushStoragesByPeerId/, 'preserve the warmed chat-open state');

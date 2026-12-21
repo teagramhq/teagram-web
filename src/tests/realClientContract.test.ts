@@ -8306,6 +8306,53 @@ describe('real client poll send diagnostics', () => {
     }
   });
 
+  it('observes a fixture poll in a SharedWorker while other account managers are starting', async() => {
+    const registry = createWorkerDiscovery();
+    await registry.launch(browser);
+    const page = await browser.newPage();
+    const observer = observation.createContextObserver('alice');
+    const network = createNetworkObserver(page, 'alice', observer);
+    try {
+      await network.start(registry);
+      await page.route(APP_ORIGIN + '/', (route: any) => route.fulfill({contentType: 'text/html', body: 'Fixture'}));
+      await page.goto(APP_ORIGIN);
+      await page.evaluate(() => new Promise<void>((resolve, reject) => {
+        const source = `
+          self.appManagersManager = {areManagersCreated: true, getManagersByAccount: () => new Promise(() => {})};
+          self.appPollsManager = {
+            getAccountNumber: () => 1,
+            apiManager: {invokeApi: async() => ({_: 'updateShortSentMessage', id: 77})}
+          };
+          self.onconnect = ({ports: [port]}) => {
+            port.onmessage = async({data}) => {
+              await self.appPollsManager.apiManager.invokeApi('messages.sendMedia', data);
+              port.postMessage('sent');
+            };
+            port.postMessage('ready');
+          };
+        `;
+        const worker = new SharedWorker(URL.createObjectURL(new Blob([source], {type: 'text/javascript'})), {type: 'module'});
+        (window as any).fixtureWorker = worker;
+        worker.onerror = reject;
+        worker.port.onmessage = () => resolve();
+      }));
+      const before = await registry.readPollSendObservation(observer, {prepare: true});
+      expect(before).toMatchObject({status: 'installed', attempts: []});
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        const port = (window as any).fixtureWorker.port;
+        port.onmessage = () => resolve();
+        port.postMessage({random_id: '123', media: {_: 'inputMediaPoll', poll: {question: 'browser-ci-poll-description-a1b2c3d4'}}});
+      }));
+      expect(await registry.readPollSendObservation(observer)).toMatchObject({
+        attempts: [{randomId: '123', status: 'accepted', responseMessageId: '77'}]
+      });
+    } finally {
+      await registry.stop();
+      await network.stop();
+      await page.close();
+    }
+  }, 15_000);
+
   it('installs and reads the poll observer in Alice SharedWorkers', async() => {
     const pollSendObservation = {
       status: 'installed',
