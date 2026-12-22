@@ -2,8 +2,8 @@ import {Database} from '@config/databases';
 import {getCommonDatabaseState} from '@config/databases/state';
 import DEBUG from '@config/debug';
 import toArray from '@helpers/array/toArray';
+import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import convertToUint8Array from '@helpers/bytes/convertToUint8Array';
-import isSameEncryptedRecord from '@helpers/bytes/isSameEncryptedRecord';
 import {IS_WORKER} from '@helpers/context';
 import formatBytesPure from '@helpers/formatBytesPure';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
@@ -59,7 +59,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private recordKey: CryptoKey;
   private seenRecord = false;
   /**
-   * The record as it was last read or written here. While the disk has the same bytes, a write has nothing to decrypt
+   * The record as it was last read or written here. While the disk has every byte the same, a write has nothing to decrypt
    */
   private lastRecord: {ciphertext: Uint8Array, key: CryptoKey, data: StoredData};
   /** What a passcode transition has found in the store, or has left there since */
@@ -127,7 +127,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     keys ??= [await EncryptionKeyStore.get()];
     const last = this.lastRecord;
-    if(reuse && last && keys.includes(last.key) && isSameEncryptedRecord(ciphertext, last.ciphertext)) {
+    if(reuse && last && keys.includes(last.key) && compareUint8Arrays(ciphertext, last.ciphertext)) {
       return {ciphertext, data: last.data};
     }
 

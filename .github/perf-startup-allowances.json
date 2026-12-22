@@ -36,7 +36,7 @@
   },
   {
     "bytes": 3450,
-    "reason": "Web performance at scale run 50972405050 measured 2,838 B of chat-list growth at c5f6fd0 (4,483,400 to 4,486,238 B): the cross-tab passcode storage lock, the re-read of the stored record before each write, rejecting failed passcode writes the compare-and-write restore after a failed migration, rejecting saves when the lock is refused and treating a pending passcode setup as on. A local private build adds 273 B for comparing the record before a passcode removal deletes it and rejecting a write when the passcode mode cannot be read, and 315 B for keeping the last record read or written so an unchanged one is not decrypted again",
+    "reason": "Web performance at scale run 50972405050 measured 2,838 B of chat-list growth at c5f6fd0 (4,483,400 to 4,486,238 B): the cross-tab passcode storage lock, the re-read of the stored record before each write, rejecting failed passcode writes the compare-and-write restore after a failed migration, rejecting saves when the lock is refused and treating a pending passcode setup as on. A local private build adds 273 B for comparing the record before a passcode removal deletes it and rejecting a write when the passcode mode cannot be read, and 322 B for keeping the last record read or written so an unchanged one is not decrypted again",
     "issue": "MAIN-5169"
   }
 ]

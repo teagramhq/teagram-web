@@ -238,6 +238,16 @@ describe('a write over the record this tab last read or wrote', () => {
     expect(await stored(a)).toEqual({account1: 'a1', account2: 'a2', account3: 'b3', account4: 'a4'});
   });
 
+  it('writes nothing once the record has changed past its first bytes', async() => {
+    const a = await openTab();
+    const damaged = (await storedCiphertext(a)).slice();
+    damaged[damaged.length - 1] ^= 1;
+    await a.record.save('data', damaged);
+
+    await expect(a.layer.save('account3', 'b3')).rejects.toThrow('passcode');
+    expect(Array.from(await storedCiphertext(a))).toEqual(Array.from(damaged));
+  });
+
   it('writes nothing with another key, even over the same record', async() => {
     const a = await openTab();
     const before = await storedCiphertext(a);
