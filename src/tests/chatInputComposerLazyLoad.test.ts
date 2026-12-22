@@ -1,8 +1,17 @@
 import '@/tests/mocks/chatInputIntegrationUi';
-import {vi} from 'vitest';
+import {onTestFinished, vi} from 'vitest';
 import ChatInput from '@components/chat/input';
+import {ChatType} from '@components/chat/chatType';
+import deferredPromise from '@helpers/cancellablePromise';
+import rootScope from '@lib/rootScope';
+import {appSettings, setAppSettingsSilent} from '@stores/appSettings';
 
-const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn()}));
+const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn(), isMobileSafari: false}));
+
+vi.mock('@environment/userAgent', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@environment/userAgent')>(),
+  get IS_MOBILE_SAFARI() {return mocks.isMobileSafari;}
+}));
 
 vi.mock('@components/richMessageInput', () => {
   mocks.richComposerLoaded();
@@ -58,6 +67,192 @@ test('loads the rich composer after input stays focused, not when a peer is open
     listeners.removeAll();
     (input as any).inputField?.destroy();
   }
+});
+
+function focusPlainComposer() {
+  vi.useFakeTimers();
+  const previousManagers = rootScope.managers;
+  const previousShortcut = appSettings.sendShortcut;
+  setAppSettingsSilent('sendShortcut', 'enter');
+  const sendText = vi.fn();
+  const readAllHistory = vi.fn();
+  rootScope.managers = {
+    apiManager: {getConfig: async() => ({message_length_max: 4096})},
+    appMessagesManager: {sendText, readAllHistory},
+    appDraftsManager: {getDraft: vi.fn().mockResolvedValue(undefined)}
+  } as unknown as typeof rootScope.managers;
+  const chat = {
+    type: ChatType.Chat,
+    peerId: 42,
+    appConfig: {},
+    container: document.createElement('div'),
+    bubbles: {getMiddleware: () => () => true},
+    getMessageSendingParams: () => ({peerId: chat.peerId})
+  };
+  const input = new ChatInput(chat as unknown as ChatInput['chat'], undefined, rootScope.managers, 'chat-input-main');
+  Object.assign(input, {
+    chatInput: document.createElement('div'),
+    onMessageInput: vi.fn(),
+    updateSendBtn: vi.fn(),
+    clearHelper: vi.fn(),
+    setEffect: vi.fn(),
+    paidMessageInterceptor: {prepareStarsForPayment: vi.fn().mockResolvedValue(undefined)},
+    autocompleteHelperController: {destroy: vi.fn()},
+    placeholderParamsMiddlewareHelper: {destroy: vi.fn()}
+  });
+  const slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+  const load = vi.spyOn(input as any, 'ensureRichMessageInput').mockResolvedValue(undefined);
+  (input as any).mountMessageInput();
+  document.body.append(input.newMessageWrapper);
+  const field = input.messageInput;
+  onTestFinished(() => {
+    input.destroy();
+    input.newMessageWrapper.remove();
+    slowMode.mockRestore();
+    rootScope.managers = previousManagers;
+    setAppSettingsSilent('sendShortcut', previousShortcut);
+    vi.useRealTimers();
+  });
+  const type = (text: string) => {
+    field.textContent = text;
+    field.dispatchEvent(new InputEvent('input'));
+  };
+  field.focus();
+  type('hello');
+  return {input, field, type, load, sendText, readAllHistory, slowMode, chat};
+}
+
+async function sendQuickly() {
+  const {input, field, type, load, sendText} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  field.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', cancelable: true}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sendText).toHaveBeenCalledWith(expect.objectContaining({text: 'hello'}));
+  // Normal chats clear the field on the forced draft update following the send.
+  await input.setDraft(undefined, true, true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(field.textContent).toBe('');
+  expect(document.activeElement).toBe(field);
+  expect(sendText).toHaveBeenCalledTimes(1);
+  expect(load).not.toHaveBeenCalled();
+  return {field, type, load};
+}
+
+test('a quick plain send defers loading until one second after the next edit', async() => {
+  const {type, load} = await sendQuickly();
+  type('n');
+  await vi.advanceTimersByTimeAsync(500);
+  type('next');
+  await vi.advanceTimersByTimeAsync(499);
+  expect(load).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('refocusing after a quick send starts a fresh one-second delay', async() => {
+  const {field, load} = await sendQuickly();
+  field.blur();
+  field.focus();
+  await vi.advanceTimersByTimeAsync(999);
+  expect(load).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a forced clear does not schedule a load for Safari internal refocus', async() => {
+  mocks.isMobileSafari = true;
+  try {
+    const {input, field, load} = focusPlainComposer();
+    await vi.advanceTimersByTimeAsync(500);
+
+    await input.clearInput(false, false);
+    expect(field.textContent).toBe('');
+    expect(document.activeElement).toBe(field);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(load).not.toHaveBeenCalled();
+
+    field.blur();
+    field.focus();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(load).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    mocks.isMobileSafari = false;
+  }
+});
+
+test('a rejected send leaves the original focus delay active when the draft stays in the field', async() => {
+  const {input, field, load, sendText} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  const rejected = Promise.reject(new Error('offline'));
+  void rejected.catch(() => {});
+  sendText.mockReturnValueOnce(rejected);
+
+  await input.sendMessage();
+  expect(field.textContent).toBe('hello');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(field.textContent).toBe('hello');
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('paste after a quick send requests the editor immediately', async() => {
+  const {field, load} = await sendQuickly();
+  field.dispatchEvent(new Event('paste'));
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test.each(['cancelled', 'failed'])('a %s send keeps the original focus delay', async(outcome) => {
+  const {input, load, slowMode, sendText} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  if(outcome === 'failed') {
+    slowMode.mockRejectedValueOnce(new Error('offline'));
+    await expect(input.sendMessage()).rejects.toThrow('offline');
+  } else {
+    slowMode.mockResolvedValueOnce(true);
+    await input.sendMessage();
+  }
+  expect(sendText).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test.each(['edit', 'refocus'])('a pending send cannot cancel loading after a new %s', async(change) => {
+  const {input, field, type, load, slowMode} = focusPlainComposer();
+  const pending = deferredPromise<boolean>();
+  slowMode.mockReturnValueOnce(pending);
+  const sending = input.sendMessage();
+  await vi.advanceTimersByTimeAsync(500);
+  if(change === 'edit') {
+    type('hello!');
+    type('hello');
+  } else {
+    field.blur();
+    field.focus();
+  }
+  pending.resolve(false);
+  await sending;
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a send completing after a peer switch still runs the existing completion handler', async() => {
+  const {input, slowMode, chat, readAllHistory} = focusPlainComposer();
+  const pending = deferredPromise<boolean>();
+  slowMode.mockReturnValueOnce(pending);
+  const sending = input.sendMessage();
+  await vi.advanceTimersByTimeAsync(500);
+  chat.peerId = 43;
+  pending.resolve(false);
+  await sending;
+  expect(readAllHistory).toHaveBeenCalledWith(43, undefined, true);
+});
+
+test('destroying a focused composer cancels its pending load', async() => {
+  const {input, load} = focusPlainComposer();
+  input.destroy();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(load).not.toHaveBeenCalled();
 });
 
 test('keeps chat input accessories mounted before the rich composer loads', () => {
