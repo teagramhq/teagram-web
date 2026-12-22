@@ -327,8 +327,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
 
   /**
    * Writes `value` (`undefined` removes the entry) only if the entry still holds the encrypted record `expected` (`undefined` when it should be
-   * absent), in one transaction. Every encryption starts with a fresh random IV, so the head of a record tells it
-   * apart from any other one
+   * absent), in one transaction. The whole record is compared: one changed anywhere is not the one that was read
    */
   public compareAndSave(entryName: string, expected: Uint8Array | undefined, value: Uint8Array | undefined): Promise<boolean> {
     let written = false;
@@ -336,9 +335,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
       const request = objectStore.get(entryName);
       request.onsuccess = () => {
         const current: Uint8Array = request.result;
-        const unchanged = current && expected ?
-          current.length === expected.length && compareUint8Arrays(current.subarray(0, 32), expected.subarray(0, 32)) :
-          current === expected;
+        const unchanged = current && expected ? compareUint8Arrays(current, expected) : current === expected;
         if(unchanged) {
           if(value) objectStore.put(value, entryName);
           else objectStore.delete(entryName);

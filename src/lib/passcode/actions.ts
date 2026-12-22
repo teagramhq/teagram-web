@@ -304,6 +304,46 @@ export function usePasscodeActions() {
     }, true);
   }
 
+  async function adoptEncryptionKey(encryptionKey: CryptoKey) {
+    EncryptionKeyStore.save(encryptionKey);
+    await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
+    // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
+    await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+  }
+
+  async function recoverPasscodeSetup(setup: PasscodeStorageValue, encryptionKey: CryptoKey) {
+    try {
+      await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
+      await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+
+      const settings = await commonStateStorage.getStrict('settings');
+      const currentSettings = settings === undefined ? SETTINGS_INIT : settings;
+      const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
+      await commonStateStorage.setDurably({settings: recoveredSettings});
+      setAppSettingsSilent(recoveredSettings);
+      if(apiManagerProxy.hasSentAllStates) {
+        const [, setAppSettings] = useAppSettings();
+        await setAppSettings('passcode', 'enabled', true);
+      }
+      EncryptionKeyStore.save(encryptionKey);
+      DeferredIsUsingPasscode.resolveDeferred(true);
+      await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+      await enableCacheStorages();
+      await finishPasscodeSetup(setup);
+    } catch(error) {
+      const lockErrors = await lockForPasscodeRecovery();
+
+      EncryptionKeyStore.save(encryptionKey);
+      DeferredIsUsingPasscode.resetDeferred();
+
+      const recoveryFailure = new Error('Passcode startup recovery did not finish');
+      (recoveryFailure as any).cause = error;
+      if(lockErrors.length) (recoveryFailure as any).lockErrors = lockErrors;
+      throw recoveryFailure;
+    }
+    rootScope.dispatchEvent('toggle_using_passcode', true);
+  }
+
   /**
    * Warning! don't call on an unverified password
    */
@@ -315,41 +355,19 @@ export function usePasscodeActions() {
     passcode = ''; // forget;
 
     if(passcodeData.recoveryPending) {
-      try {
-        await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: true, encryptionKey});
-        await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
-
-        const settings = await commonStateStorage.getStrict('settings');
-        const currentSettings = settings === undefined ? SETTINGS_INIT : settings;
-        const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
-        await commonStateStorage.setDurably({settings: recoveredSettings});
-        setAppSettingsSilent(recoveredSettings);
-        if(apiManagerProxy.hasSentAllStates) {
-          const [, setAppSettings] = useAppSettings();
-          await setAppSettings('passcode', 'enabled', true);
+      // * the passcode cannot be removed while its setup is being recovered
+      await withPasscodeSnapshotLock(async() => {
+        // * another tab might have ended this setup, and then removed the passcode, while the key was being derived
+        const stored = await withPasscodeStorageLock(() => commonStateStorage.get('passcode', false), 'shared');
+        if(!stored?.encryptionSalt || !bytesCmpConstTime(stored.encryptionSalt, passcodeData.encryptionSalt)) {
+          throw new PasscodeStorageError();
         }
-        EncryptionKeyStore.save(encryptionKey);
-        DeferredIsUsingPasscode.resolveDeferred(true);
-        await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
-        await enableCacheStorages();
-        await finishPasscodeSetup(passcodeData);
-      } catch(error) {
-        const lockErrors = await lockForPasscodeRecovery();
 
-        EncryptionKeyStore.save(encryptionKey);
-        DeferredIsUsingPasscode.resetDeferred();
-
-        const recoveryFailure = new Error('Passcode startup recovery did not finish');
-        (recoveryFailure as any).cause = error;
-        if(lockErrors.length) (recoveryFailure as any).lockErrors = lockErrors;
-        throw recoveryFailure;
-      }
-      rootScope.dispatchEvent('toggle_using_passcode', true);
+        if(stored.recoveryPending) await recoverPasscodeSetup(stored, encryptionKey);
+        else await adoptEncryptionKey(encryptionKey);
+      });
     } else {
-      EncryptionKeyStore.save(encryptionKey);
-      await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
-      // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
-      await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
+      await adoptEncryptionKey(encryptionKey);
     }
 
     apiManagerProxy.invokeVoid('toggleLockOthers', false);

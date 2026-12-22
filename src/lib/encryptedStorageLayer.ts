@@ -59,9 +59,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   private recordKey: CryptoKey;
   private seenRecord = false;
   /**
-   * The record as it was last read or written here. While the disk has every byte the same, a write has nothing to decrypt
+   * The record as it was last read or written here. While the disk has every byte the same, a write has nothing to decrypt. \
+   * Kept serialized: callers change the objects they have saved or read
    */
-  private lastRecord: {ciphertext: Uint8Array, key: CryptoKey, data: StoredData};
+  private lastRecord: {ciphertext: Uint8Array, key: CryptoKey, serialized: string};
   /** What a passcode transition has found in the store, or has left there since */
   private transitionRecord: Uint8Array;
   private clearCount = 0;
@@ -88,8 +89,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     return `${dbName}**${storeName}`;
   }
 
-  private static async encrypt(data: StoredData, key: CryptoKey): Promise<Uint8Array> {
-    const dataAsBuffer = convertToUint8Array(JSON.stringify(data));
+  private static async encrypt(serialized: string, key: CryptoKey): Promise<Uint8Array> {
+    const dataAsBuffer = convertToUint8Array(serialized);
 
     return cryptoMessagePort.invokeCryptoNew({
       method: 'aes-local-encrypt',
@@ -101,7 +102,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     });
   }
 
-  private static async decrypt(data: Uint8Array, key: CryptoKey): Promise<StoredData> {
+  private static async decrypt(data: Uint8Array, key: CryptoKey): Promise<string> {
     const result = await cryptoMessagePort.invokeCryptoNew({
       method: 'aes-local-decrypt',
       args: [{
@@ -111,14 +112,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       transfer: [data.buffer]
     });
 
-    const decoded = new TextDecoder().decode(result);
-    return JSON.parse(decoded);
+    return new TextDecoder().decode(result);
   }
 
   /**
    * The record as it is stored now. Never falls back to an empty one when it cannot be read. \
-   * `reuse` takes the values parsed last time when the record on disk is the same: their objects are shared with
-   * the callers of this instance, so it is only for writing them back
+   * `reuse` skips the decrypt when the record on disk is still the one read or written last, which is for writes
    */
   private async read(keys?: CryptoKey[], reuse?: boolean): Promise<{ciphertext?: Uint8Array, data: StoredData}> {
     const ciphertext = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
@@ -128,18 +127,18 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     keys ??= [await EncryptionKeyStore.get()];
     const last = this.lastRecord;
     if(reuse && last && keys.includes(last.key) && compareUint8Arrays(ciphertext, last.ciphertext)) {
-      return {ciphertext, data: last.data};
+      return {ciphertext, data: JSON.parse(last.serialized)};
     }
 
     let lastError: unknown;
     for(const key of keys) {
       try {
         // * the buffer is transferred to the crypto worker, the original is compared with on write
-        const data = await EncryptedStorageLayer.decrypt(ciphertext.slice(), key);
+        const serialized = await EncryptedStorageLayer.decrypt(ciphertext.slice(), key);
+        const data: StoredData = JSON.parse(serialized);
         this.recordKey = key;
         this.seenRecord = true;
-        // * a copy: pending changes are applied to what is returned
-        this.lastRecord = {ciphertext, key, data: {...data}};
+        this.lastRecord = {ciphertext, key, serialized};
         return {ciphertext, data};
       } catch(error) {
         lastError = error;
@@ -215,7 +214,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
       // * an empty record is written as well: it tells that the passcode is on, and which key it is on
       const key = rekeyTo ?? activeKey;
-      const encryptedData = await EncryptedStorageLayer.encrypt(data, key);
+      const serialized = JSON.stringify(data);
+      const encryptedData = await EncryptedStorageLayer.encrypt(serialized, key);
       const encryptionTime = performance.now();
 
       // * a tab of the previous build does not take the lock
@@ -226,8 +226,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.recordKey = key;
       this.seenRecord = true;
       this.transitionRecord = encryptedData;
-      this.lastRecord = {ciphertext: encryptedData, key, data};
-      this.setData({...data});
+      this.lastRecord = {ciphertext: encryptedData, key, serialized};
+      this.setData(data);
 
       if(DEBUG && IS_WORKER) {
         const f = (n: number) => n.toFixed(2);
@@ -238,8 +238,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           `-- (read and encrypted in ${f(encryptionTime - startTime)}ms, saved in ${f(endTime - encryptionTime)}ms)`);
       }
     } catch(error) {
-      // * a value shared with a caller may hold the refused change
-      this.lastRecord = undefined;
       saves.forEach((save) => save.reject(error));
       throw error;
     } finally {
