@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   mainToggleErrors: [] as (string | undefined)[],
   legacyCleanupErrors: [] as (string | undefined)[],
   waitForLegacyPasscode: false,
+  beforeCacheEnable: undefined as () => void,
+  beforeLegacyCleanup: undefined as () => void,
   passcodeData: undefined as any,
   settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
@@ -39,6 +41,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     serviceMessagePort: {invoke: async(type: string, payload?: any) => {
       state.events.push(`service:${type}`);
       if(type === 'toggleCacheStorage') state.events.push(`service-cache:${payload}`);
+      if(type === 'toggleCacheStorage' && payload) state.beforeCacheEnable?.();
       if(type === 'toggleUsingPasscode') {
         state.events.push(`service-toggle:${payload.isUsingPasscode}`);
         if(payload.isUsingPasscode === state.rejectServiceToggle) throw new Error('service migration failed');
@@ -92,6 +95,7 @@ vi.mock('@lib/accounts/accountController', async() => {
     get: async() => ({}),
     updateStorageForLegacy: async(value: any) => {
       state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`);
+      if(value === null) state.beforeLegacyCleanup?.();
       if(value === null && state.waitForLegacyPasscode) {
         await DeferredIsUsingPasscode.isUsingPasscode();
         state.events.push('legacy-cleanup-unblocked');
@@ -116,6 +120,8 @@ afterEach(() => {
   state.coldRestart = false;
   state.legacyCleanupErrors = [];
   state.waitForLegacyPasscode = false;
+  state.beforeCacheEnable = undefined;
+  state.beforeLegacyCleanup = undefined;
 });
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -461,4 +467,31 @@ it('keeps startup locked when the settings read fails during recovery', async() 
     DeferredIsUsingPasscode.resetDeferred();
     DeferredIsUsingPasscode.resolveDeferred(false);
   }
+});
+
+const setup = (salt: number, recoveryPending?: boolean) => ({
+  verificationHash: new Uint8Array([salt]),
+  verificationSalt: new Uint8Array([salt]),
+  encryptionSalt: new Uint8Array(salt ? [salt] : []),
+  recoveryPending
+});
+
+// * the artifacts of the mocked enable have empty salts, those of `setup(0)`
+it.each<[string, 'unlockWithPasscode' | 'enablePasscode', 'beforeCacheEnable' | 'beforeLegacyCleanup', ReturnType<typeof setup>]>([
+  ['startup recovery, having changed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2)],
+  ['startup recovery, having removed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', undefined],
+  ['startup recovery, setting up another passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2, true)],
+  ['enabling, having changed the passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2)]
+])('keeps what another tab has stored during %s', async(_name, action, pauseAt, otherTabs) => {
+  state.events.length = 0;
+  state.coldRestart = false;
+  state.settings = {passcode: {enabled: false}};
+  state.passcodeData = action === 'unlockWithPasscode' ? setup(0, true) : undefined;
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(action === 'unlockWithPasscode');
+  state[pauseAt] = () => { state.passcodeData = otherTabs; };
+
+  await usePasscodeActions()[action]('a passcode');
+
+  expect(state.passcodeData).toBe(otherTabs);
 });

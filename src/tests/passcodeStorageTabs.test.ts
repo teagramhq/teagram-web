@@ -322,34 +322,41 @@ describe('logging out of everything', () => {
   });
 });
 
-describe('a passcode removal that fails', () => {
-  it.each<[string, (tab: Tab) => Promise<unknown>]>([
-    ['of the accounts', (tab) => tab.sessionStorage.decryptEncryptable()],
-    ['of the other stores', (tab) => {
-      new tab.AppStorage(tab.getDatabaseState(1), 'webapp');
-      return tab.AppStorage.toggleEncryptedForAll(false);
-    }]
-  ])('keeps what a tab that takes no lock has written meanwhile, %s', async(name, remove) => {
+describe('a passcode removal while a tab that takes no lock saves', () => {
+  it('keeps the newer record of the accounts and takes the plaintext back', async() => {
     const a = await openTab();
-    const db = name === 'of the accounts' ? undefined : a.getDatabaseState(1);
-    const record: Tab['record'] = db ? new a.IDBStorage(db, 'webapp__encrypted') as any : a.record;
+    const newer = encryptForTest({...initial(), account4: 'newer'}, KEY);
+    const proxy = a.sessionStorage.localStorageProxy.bind(a.sessionStorage);
+    a.sessionStorage.localStorageProxy = async(type: string, ...args: any[]) => {
+      // * after the record has been read, before it is removed
+      if(type === 'set') await a.record.save('data', newer);
+      return proxy(type, ...args);
+    };
+
+    await expect(a.sessionStorage.decryptEncryptable()).rejects.toThrow('passcode');
+
+    expect(Array.from(await storedCiphertext(a))).toEqual(Array.from(newer));
+    expect(plainValues()).toEqual([]);
+  });
+
+  it('keeps the newer record of another store and takes the plaintext back', async() => {
+    const a = await openTab();
+    const db = a.getDatabaseState(1);
+    new a.AppStorage(db, 'webapp');
+    const record = new a.IDBStorage(db, 'webapp__encrypted');
     await record.save('data', encryptForTest({old: 1}, KEY));
     const newer = encryptForTest({old: 1, newer: 2}, KEY);
 
-    const clear = a.IDBStorage.prototype.clear;
-    let failed = false;
-    vi.spyOn(a.IDBStorage.prototype, 'clear').mockImplementation(async function(this: any, storeName?: string) {
-      if(this.storeName.endsWith('__encrypted') && !failed) {
-        failed = true;
-        await record.save('data', newer);
-        throw new Error('clear failed');
-      }
-
-      return clear.call(this, storeName);
+    const write = a.IDBStorage.prototype.save;
+    vi.spyOn(a.IDBStorage.prototype, 'save').mockImplementation(async function(this: any, ...args: Parameters<typeof write>) {
+      if(this.storeName === 'webapp') await record.save('data', newer);
+      return write.apply(this, args);
     });
 
-    await expect(remove(a)).rejects.toThrow('clear failed');
+    await expect(a.AppStorage.toggleEncryptedForAll(false)).rejects.toThrow('passcode');
+
     expect(Array.from(await record.get('data') as Uint8Array)).toEqual(Array.from(newer));
+    expect(await new a.IDBStorage(db, 'webapp').getAllEntries()).toEqual([]);
   });
 });
 
@@ -385,6 +392,22 @@ describe('a tab that still believes the passcode is off', () => {
 
     expect(plainValues()).toEqual([]);
     expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').getAllEntries()).toEqual([]);
+  });
+
+  it('rejects a save and a delete when the passcode mode cannot be read', async() => {
+    const b = await openTab({passcode: false});
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(2), 'webapp');
+    await storage.set({token: 'before'});
+
+    const get = b.IDBStorage.prototype.get;
+    vi.spyOn(b.IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+      if(args[0] === 'passcode') return Promise.reject(new Error('disk failure'));
+      return (get as any).apply(this, args);
+    } as any);
+
+    await expect(storage.set({token: 'after'})).rejects.toThrow('passcode');
+    await expect(storage.delete('token')).rejects.toThrow('passcode');
+    expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').get('token')).toBe('before');
   });
 
   it('moves a write made while this worker was enabling it to the encrypted store', async() => {

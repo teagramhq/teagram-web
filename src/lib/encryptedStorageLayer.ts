@@ -391,12 +391,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public async clearLocked() {
-    const saves = this.pendingSaves;
-    this.pendingSaves = [];
-    this.pendingChanges.clear();
-    this.clearCount++;
-    this.loadingDataPromise = undefined;
-    this.data = {};
+    const saves = this.forget();
 
     try {
       await this.storage.clear();
@@ -405,6 +400,33 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       throw error;
     }
 
+    this.forgetRecord(saves);
+  }
+
+  /**
+   * Removes the record a migration has moved out of this store, only if it is still the one `readForTransition` has
+   * read. A newer one, from a tab that takes no lock, stays and fails the migration
+   */
+  public async clearMigrated() {
+    if(!await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, this.transitionRecord, undefined)) {
+      throw new PasscodeStorageError();
+    }
+
+    this.forgetRecord(this.forget());
+  }
+
+  /** Drops what is in memory, and hands over the saves that now have nothing to wait for */
+  private forget() {
+    const saves = this.pendingSaves;
+    this.pendingSaves = [];
+    this.pendingChanges.clear();
+    this.clearCount++;
+    this.loadingDataPromise = undefined;
+    this.data = {};
+    return saves;
+  }
+
+  private forgetRecord(saves: EncryptedStorageLayer<T>['pendingSaves']) {
     this.recordKey = undefined;
     this.seenRecord = false;
     this.transitionRecord = undefined;

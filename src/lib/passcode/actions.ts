@@ -4,14 +4,14 @@ import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
 
 import AccountController from '@lib/accounts/accountController';
-import commonStateStorage from '@lib/commonStateStorage';
+import commonStateStorage, {type PasscodeStorageValue} from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController';
 import {useLockScreenHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
-import {isPasscodeStoragePersisted, PasscodeStorageError} from '@lib/passcode/storageLock';
+import {isPasscodeStoragePersisted, PasscodeStorageError, withPasscodeStorageLock} from '@lib/passcode/storageLock';
 import {createEncryptionArtifactsForPasscode, deriveEncryptionKey, hashPasscode} from '@lib/passcode/utils';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
@@ -58,6 +58,19 @@ export function usePasscodeActions() {
     }
 
     return errors;
+  }
+
+  /**
+   * Ends the recovery of this very setup. Another tab might have finished it meanwhile and then changed or removed
+   * the passcode: what it has stored stays
+   */
+  function finishPasscodeSetup(setup: PasscodeStorageValue) {
+    return withPasscodeStorageLock(async() => {
+      const stored = await commonStateStorage.get('passcode', false);
+      if(!stored?.recoveryPending || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) return;
+
+      await commonStateStorage.set({passcode: {...setup, recoveryPending: false}});
+    });
   }
 
   async function enablePasscode(passcode: string) {
@@ -194,7 +207,7 @@ export function usePasscodeActions() {
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
       await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
-      await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
+      await finishPasscodeSetup(passcodeData);
     } catch(error) {
       const lockErrors = await lockForPasscodeRecovery();
 
@@ -319,7 +332,7 @@ export function usePasscodeActions() {
         DeferredIsUsingPasscode.resolveDeferred(true);
         await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
         await enableCacheStorages();
-        await commonStateStorage.set({passcode: {...passcodeData, recoveryPending: false}});
+        await finishPasscodeSetup(passcodeData);
       } catch(error) {
         const lockErrors = await lockForPasscodeRecovery();
 

@@ -621,7 +621,7 @@ export default class AppStorage<
           await plainStorage.save(encryptedEntries.map((entry) => entry[0] as string), encryptedEntries.map((entry) => entry[1]));
         }
 
-        await encryptedStorage.clearLocked();
+        await encryptedStorage.clearMigrated();
 
         this.storage = plainStorage;
       }

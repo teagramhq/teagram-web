@@ -450,7 +450,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
       try {
         await this.localStorageProxy('set', data);
-        await encryptedStorage.clearLocked();
+        await encryptedStorage.clearMigrated();
       } catch(error) {
         const rollbackErrors: unknown[] = [];
 

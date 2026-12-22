@@ -43,11 +43,16 @@ export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: Loc
  */
 export async function isPasscodeStoragePersisted() {
   const db = getCommonDatabaseState();
-  const passcode = await new IDBStorage(db, 'session').get('passcode') as PasscodeStorageValue;
-  // * a setup that has not finished may have encrypted stores already, before the record of the accounts
-  if(passcode?.recoveryPending) return true;
-  // * a record left behind without the passcode itself is dead
-  return !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data');
+  try {
+    const passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
+    // * a setup that has not finished may have encrypted stores already, before the record of the accounts
+    if(passcode?.recoveryPending) return true;
+    // * a record left behind without the passcode itself is dead
+    return !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data');
+  } catch(error) {
+    // * without the mode nothing may be written, and the write must not pass for a stored one
+    throw new PasscodeStorageError(error);
+  }
 }
 
 /**

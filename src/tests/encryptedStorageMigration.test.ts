@@ -223,7 +223,7 @@ test('passcode disable restores existing plaintext if clearing the encrypted ses
   const storage = new LocalStorageController<Record<string, unknown>>(['secret']);
   (storage as any).warnAboutEncrypting = () => false;
   const failure = new Error('encrypted store clear failed');
-  vi.spyOn(encryptedStorage, 'clearLocked').mockRejectedValue(failure);
+  vi.spyOn(encryptedStorage, 'clearMigrated').mockRejectedValue(failure);
 
   await expect(storage.decryptEncryptable()).rejects.toBe(failure);
   expect(localStorage.getItem(plainKey)).toBe(JSON.stringify('existing plaintext'));
