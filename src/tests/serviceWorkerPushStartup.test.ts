@@ -39,7 +39,7 @@ vi.mock('@lib/files/idb', () => ({
   }
 }));
 
-async function startWorkerWithFailedRead(key: string, storage: Record<string, unknown>) {
+async function startWorkerWithFailedRead(key: string, storage: Record<string, unknown>, firefox = false) {
   const error = new Error('storage unavailable');
   // Both the startup preload and the first push encounter the outage.
   const read = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockResolvedValue(storage[key]);
@@ -51,6 +51,12 @@ async function startWorkerWithFailedRead(key: string, storage: Record<string, un
     addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback),
     registration: {showNotification}
   });
+  if(firefox) {
+    const firefoxNavigator = new Proxy(navigator, {
+      get: (target, property) => property === 'userAgent' ? 'Mozilla/5.0 Firefox/120.0' : Reflect.get(target, property, target)
+    });
+    vi.stubGlobal('navigator', firefoxNavigator);
+  }
   vi.stubGlobal('setInterval', vi.fn());
   await import('@lib/serviceWorker/push');
   await vi.waitFor(() => expect(mocks.error).toHaveBeenCalledWith('push storage read failed', key, error));
@@ -105,26 +111,40 @@ test('a plaintext push uses default language only until the next successful read
   expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({body: 'New message in the saved language'}));
 });
 
-test.each(['push_settings', 'push_mute_until'])(
-  'shows a plaintext push when the %s read fails and retries on the next push', async(key) => {
-    const {push, read, showNotification} = await startWorkerWithFailedRead(key, {
-      push_settings: {nopreview: true}
-    });
-    const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
+test('shows a plaintext push with safe defaults when the push_settings read fails', async() => {
+  const {push, read, showNotification} = await startWorkerWithFailedRead('push_settings', {
+    push_settings: {nopreview: true}
+  });
+  const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
 
-    await push({...message, custom: {msg_id: '1'}});
-    expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
-      body: 'You have a new message', tag: 'unknown_peer'
-    }));
+  await push({...message, custom: {msg_id: '1'}});
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
+    body: 'You have a new message', tag: 'unknown_peer'
+  }));
 
-    await push({...message, custom: {msg_id: '2'}});
-    expect(read).toHaveBeenCalledTimes(3);
-    expect(showNotification).toHaveBeenCalledTimes(2);
-    expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({
-      body: 'You have a new message', tag: 'unknown_peer'
-    }));
-  }
-);
+  await push({...message, custom: {msg_id: '2'}});
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(showNotification).toHaveBeenCalledTimes(2);
+  expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({
+    body: 'You have a new message', tag: 'unknown_peer'
+  }));
+});
+
+test('suppresses plaintext pushes while mute state is unreadable and honors the saved mute after recovery', async() => {
+  const {push, read, showNotification} = await startWorkerWithFailedRead('push_mute_until', {
+    push_mute_until: Date.now() + 86400e3,
+    push_settings: {nopreview: false}
+  }, true);
+  const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
+
+  await push({...message, custom: {msg_id: '1'}});
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(showNotification).not.toHaveBeenCalled();
+
+  await push({...message, custom: {msg_id: '2'}});
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(showNotification).not.toHaveBeenCalled();
+});
 
 test.each([false, true])('retries failed startup reads when routing a click (second read fails: %s)', async(failAgain) => {
   const error = new Error('account storage unavailable');

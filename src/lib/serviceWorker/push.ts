@@ -243,7 +243,7 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
     }
 
     const [muteUntil, settings, lang, windowClients] = await Promise.all([
-      Promise.resolve(getter.get('push_mute_until')).catch(() => defaults.push_mute_until),
+      getter.get('push_mute_until'),
       Promise.resolve(getter.get('push_settings')).catch(() => ({nopreview: true})),
       Promise.resolve(getter.get('push_lang')).catch(() => defaults.push_lang),
       getWindowClients()
