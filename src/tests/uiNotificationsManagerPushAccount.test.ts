@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   getAccountUserId: vi.fn(async(_accountNumber: number) => undefined as number | undefined),
   switchAccount: vi.fn(async(_accountNumber: number) => true),
   closeAddAccount: vi.fn(),
-  confirmationPopup: vi.fn(async() => undefined),
+  confirmationPopup: vi.fn(async(_options?: {onPopup?: (popup: unknown) => void}) => undefined),
   appNavigationFocus: vi.fn(),
   createNotificationImage: vi.fn(async() => 'avatar.png'),
   proxyInvoke: vi.fn((method: string, payload: any) => method === 'getAccountUserId' ?
@@ -160,7 +160,7 @@ beforeEach(() => {
     mocks.currentAccount = accountNumber;
     return true;
   });
-  mocks.confirmationPopup.mockReset().mockImplementation((options: any) => {
+  mocks.confirmationPopup.mockReset().mockImplementation((options) => {
     options?.onPopup?.({});
     return Promise.resolve(undefined);
   });
@@ -983,8 +983,8 @@ test('acknowledges a switch failure after its popup opens and before dismissal',
   const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
   let openPopup!: () => void;
   let rejectDismissal!: (error: Error) => void;
-  mocks.confirmationPopup.mockImplementationOnce((options: any) => {
-    openPopup = () => options.onPopup?.({});
+  mocks.confirmationPopup.mockImplementationOnce((options) => {
+    openPopup = () => options?.onPopup?.({});
     return new Promise<void>((_resolve, reject) => rejectDismissal = reject);
   });
   const logError = vi.fn();
