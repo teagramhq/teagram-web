@@ -1539,9 +1539,8 @@ export class AppDialogsManager {
     this.doNotRenderChatList = true;
     this.isFirstDialogsLoad = true;
 
-    const wrapPromiseWithMiddleware = middlewarePromise(middleware);
     try {
-      await wrapPromiseWithMiddleware(this.xd.preloadDialogs());
+      await this.xd.preloadDialogs();
     } catch(err) {
 
     }
@@ -1551,7 +1550,9 @@ export class AppDialogsManager {
       onClick(0, false);
     }
 
-    addFiltersPromise && await wrapPromiseWithMiddleware(addFiltersPromise);
+    addFiltersPromise && await addFiltersPromise;
+    // * the state was cleared meanwhile and is being loaded again: nobody would catch a thrown cancellation
+    if(!middleware()) return;
 
     this.renderStories();
     this.doNotRenderChatList = undefined;
@@ -1564,7 +1565,8 @@ export class AppDialogsManager {
       this.initedListeners = true;
     }
 
-    haveFilters && this.showFiltersPromise && await wrapPromiseWithMiddleware(this.showFiltersPromise);
+    haveFilters && this.showFiltersPromise && await this.showFiltersPromise;
+    if(!middleware()) return;
 
     this.managers.appNotificationsManager.getNotifyPeerTypeSettings();
 
