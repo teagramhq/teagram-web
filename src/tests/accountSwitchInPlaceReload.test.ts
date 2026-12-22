@@ -16,7 +16,7 @@ const mocks = vi.hoisted(() => ({
   accountHolds: vi.fn(),
   accountIsSignedIn: vi.fn(),
   accountIsForeign: vi.fn(),
-  confirmationPopup: vi.fn(async(_options: unknown) => {}),
+  confirmationPopup: vi.fn(async(options: any) => { options.onPopup?.({}); }),
   logWarn: vi.fn(),
   logError: vi.fn(),
   reload: vi.fn(),
@@ -127,7 +127,7 @@ test.each(['teardown', 'worker lookup', 'recovery'])('keeps account 1 visible wh
     appConfig: undefined as unknown
   };
   mocks.switchAccount.mockImplementationOnce(switchWorkerAccount.bind(null, proxy));
-  await expect(openNativeNotification({accountNumber: 2, keyIdBase64: 'locked'} as any, open)).resolves.toBe(false);
+  await expect(openNativeNotification({accountNumber: 2, keyIdBase64: 'locked'} as any, open, undefined, mocks.logError)).resolves.toBe(false);
   expect(owner).toBe(3);
   expect(mocks.closeChat).not.toHaveBeenCalled();
   expect(mocks.closeDialogs).not.toHaveBeenCalled();
@@ -205,7 +205,7 @@ test('explains when a locked notification key no longer belongs to the target ac
   hotReloadGuard.switchAccount = switchAccount;
   mocks.getKeysIdsWithAccounts.mockResolvedValue([['locked', 3]]);
 
-  await expect(openNativeNotification({accountNumber: 2, keyIdBase64: 'locked'} as any, vi.fn())).resolves.toBe(false);
+  await expect(openNativeNotification({accountNumber: 2, keyIdBase64: 'locked'} as any, vi.fn(), undefined, mocks.logError)).resolves.toBe(false);
 
   expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
     titleLangKey: 'MultiAccount.SwitchFailedTitle',

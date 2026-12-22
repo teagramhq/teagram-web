@@ -11,14 +11,32 @@ const STORY_REACTION_LOC_KEY = 'REACT_STORY';
 const handledPushClickIds = new Set<string>();
 const inFlightPushClickIds = new Set<string>();
 
-function showSwitchFailure(): boolean {
-  const dismissal = hotReloadGuard.confirmationPopup({
-    titleLangKey: 'MultiAccount.SwitchFailedTitle',
-    descriptionLangKey: 'MultiAccount.SwitchFailed',
-    button: {langKey: 'OK', isCancel: true}
+function showSwitchFailure(logError: (message: string, error: unknown) => void): Promise<boolean> {
+  return new Promise((resolve) => {
+    let popupOpened = false;
+    try {
+      const dismissal = hotReloadGuard.confirmationPopup({
+        titleLangKey: 'MultiAccount.SwitchFailedTitle',
+        descriptionLangKey: 'MultiAccount.SwitchFailed',
+        button: {langKey: 'OK', isCancel: true},
+        onPopup: () => {
+          popupOpened = true;
+          resolve(true);
+        }
+      });
+      void dismissal.catch((error: unknown): void => {
+        if(popupOpened) {
+          return;
+        }
+
+        logError('notification click switch failure popup creation failed', error);
+        resolve(false);
+      });
+    } catch(error) {
+      logError('notification click switch failure popup creation failed', error);
+      resolve(false);
+    }
   });
-  void dismissal.then((): void => undefined, (): void => undefined);
-  return true;
 }
 
 export function handlePushNotificationClick(
@@ -27,7 +45,11 @@ export function handlePushNotificationClick(
   logError: (message: string, error: unknown) => void
 ) {
   if(notificationData.switchFailed) {
-    return showSwitchFailure();
+    if(notificationData.deliveryExpiresAt !== undefined && notificationData.deliveryExpiresAt <= Date.now()) {
+      return false;
+    }
+
+    return showSwitchFailure(logError);
   }
 
   if(notificationData.p) { // * decrypt push notification
@@ -222,7 +244,12 @@ async function openMessage(peerId: PeerId, lastMsgId: number, threadId?: number)
   return !isSessionLeaving(session);
 }
 
-export async function openNativeNotification(data: PushNotificationObject, open?: () => void | Promise<unknown>, threadId?: number) {
+export async function openNativeNotification(
+  data: PushNotificationObject,
+  open: (() => void | Promise<unknown>) | undefined,
+  threadId: number | undefined,
+  logError: (message: string, error: unknown) => void
+) {
   const {accountNumber, custom} = data;
   if(!data.user_id && !data.keyIdBase64) return false;
   if(!open && !custom?.peerId) return false;
@@ -231,7 +258,7 @@ export async function openNativeNotification(data: PushNotificationObject, open?
   const switchToRecipient = async(): Promise<boolean> => {
     const verifyKey = data.user_id ? undefined : () => ownsNotificationKey(data);
     if(verifyKey && !await verifyKey()) {
-      await showSwitchFailure();
+      await showSwitchFailure(logError);
       return false;
     }
     let retry: (resume: () => Promise<boolean>) => Promise<boolean>;

@@ -112,6 +112,24 @@ test.each(['push_keys_ids_with_accounts', 'push_keys_ids_base64', 'push_accounts
   }
 );
 
+test('persists a cleared slot map when its startup preload fails', async() => {
+  await startWorkerWithFailedRead('push_keys_ids_with_accounts', {
+    push_keys_ids_with_accounts: [['old-key', 2]],
+    push_keys_ids_base64: [],
+    push_accounts: {}
+  });
+  const {onPing} = await import('@lib/serviceWorker/push');
+
+  await onPing({
+    localNotifications: true,
+    accounts: {},
+    keysIdsBase64: [],
+    keysIdsWithAccounts: []
+  } as any);
+
+  expect(mocks.save).toHaveBeenCalledWith('push_keys_ids_with_accounts', []);
+});
+
 test('a plaintext push uses default language only until the next successful read', async() => {
   const {push, read, showNotification} = await startWorkerWithFailedRead('push_lang', {
     push_lang: {push_message_nopreview: 'New message in the saved language'},

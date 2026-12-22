@@ -160,7 +160,10 @@ beforeEach(() => {
     mocks.currentAccount = accountNumber;
     return true;
   });
-  mocks.confirmationPopup.mockReset().mockResolvedValue(undefined);
+  mocks.confirmationPopup.mockReset().mockImplementation((options: any) => {
+    options?.onPopup?.({});
+    return Promise.resolve(undefined);
+  });
   mocks.appNavigationFocus.mockReset();
   mocks.createNotificationImage.mockReset().mockResolvedValue('avatar.png');
   mocks.proxyInvoke.mockReset().mockImplementation((method: string, payload: any) => method === 'getAccountUserId' ?
@@ -976,13 +979,18 @@ test('does not navigate a click id again after its first navigation completes', 
   expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
-test('acknowledges a switch failure while its popup is still open', async() => {
+test('acknowledges a switch failure after its popup opens and before dismissal', async() => {
   const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
-  let dismissPopup!: () => void;
-  mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((resolve) => dismissPopup = resolve));
+  let openPopup!: () => void;
+  let rejectDismissal!: (error: Error) => void;
+  mocks.confirmationPopup.mockImplementationOnce((options: any) => {
+    openPopup = () => options.onPopup?.({});
+    return new Promise<void>((_resolve, reject) => rejectDismissal = reject);
+  });
+  const logError = vi.fn();
 
-  const acknowledgement = handlePushNotificationClick({switchFailed: true} as any, Promise.resolve(), vi.fn());
-  await expect(Promise.race([acknowledgement, Promise.resolve('popup remains open')])).resolves.toBe(true);
+  const acknowledgement = handlePushNotificationClick({switchFailed: true} as any, Promise.resolve(), logError);
+  await expect(Promise.race([acknowledgement, Promise.resolve('popup not open yet')])).resolves.toBe('popup not open yet');
 
   expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
     titleLangKey: 'MultiAccount.SwitchFailedTitle',
@@ -990,9 +998,36 @@ test('acknowledges a switch failure while its popup is still open', async() => {
     button: {langKey: 'OK', isCancel: true}
   }));
 
-  expect(dismissPopup).toBeDefined();
-  expect(acknowledgement).toBe(true);
-  dismissPopup();
+  expect(openPopup).toBeDefined();
+  openPopup();
+  await expect(acknowledgement).resolves.toBe(true);
+
+  rejectDismissal(new Error('popup dismissed'));
+  await Promise.resolve();
+  expect(logError).not.toHaveBeenCalled();
+});
+
+test('does not show an expired switch failure popup', async() => {
+  const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+
+  await expect(Promise.resolve(handlePushNotificationClick({
+    switchFailed: true,
+    deliveryExpiresAt: Date.now() - 1
+  } as any, Promise.resolve(), vi.fn()))).resolves.toBe(false);
+
+  expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+});
+
+test('returns a failed acknowledgment and logs when switch failure popup creation rejects', async() => {
+  const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+  const creationError = new Error('popup creation failed');
+  const logError = vi.fn();
+  mocks.confirmationPopup.mockRejectedValueOnce(creationError);
+
+  await expect(Promise.resolve(handlePushNotificationClick({switchFailed: true} as any, Promise.resolve(), logError)))
+  .resolves.toBe(false);
+
+  expect(logError).toHaveBeenCalledExactlyOnceWith('notification click switch failure popup creation failed', creationError);
 });
 
 afterEach(() => {

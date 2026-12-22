@@ -122,8 +122,8 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
   }
 
   public async set<T extends keyof Storage>(key: T, value: Storage[T]) {
-    const cached = this.cache[key] ?? this.getDefault(key);
-    if(deepEqual(cached, value) && !this.dirty.has(key)) {
+    const hasCached = this.cache.hasOwnProperty(key);
+    if(hasCached && deepEqual(this.cache[key], value) && !this.dirty.has(key)) {
       return;
     }
 

@@ -120,7 +120,7 @@ it.each([200, 300])('keeps the click through a failed slot read and revalidates 
   });
   let accept!: () => void;
   mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((resolve) => accept = resolve));
-  const click = openNativeNotification({accountNumber: 2, user_id: 200} as any, open);
+  const click = openNativeNotification({accountNumber: 2, user_id: 200} as any, open, undefined, vi.fn());
   await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledOnce());
   expect(open).not.toHaveBeenCalled();
   accept();
@@ -144,7 +144,7 @@ it('rechecks the recipient after the switch before opening', async() => {
     mocks.userId = 200;
     return 'switched';
   });
-  await expect(openNativeNotification({accountNumber: 2, user_id: 200} as any, open)).resolves.toBe(false);
+  await expect(openNativeNotification({accountNumber: 2, user_id: 200} as any, open, undefined, vi.fn())).resolves.toBe(false);
   expect(mocks.proxySwitch).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
 });
