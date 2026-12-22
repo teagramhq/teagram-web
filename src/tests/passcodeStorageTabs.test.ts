@@ -360,6 +360,44 @@ describe('a passcode removal while a tab that takes no lock saves', () => {
   });
 });
 
+describe('ending a passcode setup on the real storage', () => {
+  const salts = {verificationHash: new Uint8Array([1]), verificationSalt: new Uint8Array([2]), encryptionSalt: new Uint8Array([3])};
+  const mocked = ['@lib/solidjs/hotReloadGuard', '@lib/passcode/utils', '@stores/appSettings', '@components/passcodeLock/passcodeLockScreenController'];
+
+  afterEach(() => mocked.forEach((path) => vi.doUnmock(path)));
+
+  it.each(['enablePasscode', 'unlockWithPasscode'] as const)('%s finishes without asking for the storage lock it holds', async(action) => {
+    const enabling = action === 'enablePasscode';
+    if(enabling) await (await openTab({passcode: false})).record.delete('data');
+    const a = await openTab({passcode: !enabling});
+    if(enabling) await a.metadata.delete('passcode');
+    else await a.metadata.save('passcode', {...salts, recoveryPending: true});
+
+    // * what the worker does with the request: the record of the accounts appears under the new key
+    const invoke = async(type: string) => {
+      if(type !== 'toggleUsingPasscode') return;
+      const {withPasscodeStorageLock} = await import('@lib/passcode/storageLock');
+      a.EncryptionKeyStore.save(KEY);
+      await withPasscodeStorageLock(() => a.layer.mergeDecrypted({}));
+    };
+    vi.doMock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
+      rootScope: {dispatchEvent: () => {}, managers: {appStateManager: {getState: async() => ({settings: {}})}}},
+      apiManagerProxy: {invoke, invokeVoid: () => {}, serviceMessagePort: {invoke: async() => {}}}
+    })}));
+    vi.doMock('@lib/passcode/utils', () => ({
+      createEncryptionArtifactsForPasscode: async() => ({...salts, encryptionKey: KEY}),
+      deriveEncryptionKey: async() => KEY
+    }));
+    vi.doMock('@stores/appSettings', () => ({useAppSettings: () => [{}, async() => {}], setAppSettingsSilent: () => {}}));
+    vi.doMock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {lock: async() => {}}}));
+    const {usePasscodeActions} = await import('@lib/passcode/actions');
+
+    await usePasscodeActions()[action]('a passcode');
+
+    expect((await a.metadata.get('passcode') as any).recoveryPending).toBe(false);
+  });
+});
+
 describe('a tab that still believes the passcode is off', () => {
   beforeEach(async() => {
     await (await openTab({passcode: false})).record.delete('data');
