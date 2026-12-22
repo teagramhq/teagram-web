@@ -346,7 +346,20 @@ export default class ChatInput {
     this.newMessageWrapper.append(this.inputMessageContainer);
     this.messageInput = this.inputField.input;
     this.chatInput.classList.add('rich-message-input');
-    this.listenerSetter.add(this.messageInput)('input', this.onMessageInput);
+    const scheduleRichMessageInput = () => {
+      if(this.richMessageInput || this.richMessageInputLoad) return;
+      if(this.richMessageInputFocusTimeout !== undefined) return;
+      this.richMessageInputFocusTimeout = setTimeout(() => {
+        this.richMessageInputFocusTimeout = undefined;
+        void this.ensureRichMessageInput();
+      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
+    };
+    this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
+    this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
+    this.listenerSetter.add(this.messageInput)('input', (event) => {
+      if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
+      this.onMessageInput(event);
+    });
     this.listenerSetter.add(this.messageInput)('keydown', (event: KeyboardEvent) => {
       if(event.defaultPrevented || event.key !== 'Enter') return;
       if(isUnderModalPopup(this.messageInput)) {
@@ -356,18 +369,6 @@ export default class ChatInput {
       if(!isSendShortcutPressed(event)) return;
       cancelEvent(event);
       void this.sendMessage();
-    });
-    this.listenerSetter.add(this.messageInput)('focusin', () => {
-      if(this.richMessageInput || this.richMessageInputLoad || this.richMessageInputFocusTimeout !== undefined) return;
-      this.richMessageInputFocusTimeout = setTimeout(() => {
-        this.richMessageInputFocusTimeout = undefined;
-        void this.ensureRichMessageInput();
-      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
-    });
-    this.listenerSetter.add(this.messageInput)('focusout', () => {
-      if(this.richMessageInputFocusTimeout === undefined) return;
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
     });
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
@@ -418,11 +419,14 @@ export default class ChatInput {
     };
   }
 
+  private cancelEditorTimer() {
+    if(this.richMessageInputFocusTimeout === undefined) return;
+    clearTimeout(this.richMessageInputFocusTimeout);
+    this.richMessageInputFocusTimeout = undefined;
+  }
+
   private ensureRichMessageInput() {
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelEditorTimer();
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
@@ -2796,10 +2800,7 @@ export default class ChatInput {
   public destroy() {
     // this.chat.log.error('Input destroying');
 
-    if(this.richMessageInputFocusTimeout !== undefined) {
-      clearTimeout(this.richMessageInputFocusTimeout);
-      this.richMessageInputFocusTimeout = undefined;
-    }
+    this.cancelEditorTimer();
     if(this.richMessageInput) this.richMessageInput.destroy();
     else this.inputField?.destroy();
     this.autocompleteHelperController.destroy();
@@ -4821,6 +4822,7 @@ export default class ChatInput {
     } else {
       this.messageInputField.setValueSilently(clearValue);
     }
+    if(isInputEmpty(this.messageInput)) this.cancelEditorTimer();
 
     // a folded field that held a rich message is a plain one again without Premium, the next chat's too
     this.richMessageInput?.syncEditorSchema();
