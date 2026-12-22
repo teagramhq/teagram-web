@@ -6,12 +6,12 @@ import deferredPromise from '@helpers/cancellablePromise';
 import rootScope from '@lib/rootScope';
 import {appSettings, setAppSettingsSilent} from '@stores/appSettings';
 
+const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn(), isMobileSafari: false}));
+
 vi.mock('@environment/userAgent', async(importOriginal) => ({
   ...await importOriginal<typeof import('@environment/userAgent')>(),
-  IS_MOBILE_SAFARI: true
+  get IS_MOBILE_SAFARI() {return mocks.isMobileSafari;}
 }));
-
-const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn()}));
 
 vi.mock('@components/richMessageInput', () => {
   mocks.richComposerLoaded();
@@ -160,21 +160,26 @@ test('refocusing after a quick send starts a fresh one-second delay', async() =>
 });
 
 test('a forced clear does not schedule a load for Safari internal refocus', async() => {
-  const {input, field, load} = focusPlainComposer();
-  await vi.advanceTimersByTimeAsync(500);
+  mocks.isMobileSafari = true;
+  try {
+    const {input, field, load} = focusPlainComposer();
+    await vi.advanceTimersByTimeAsync(500);
 
-  await input.clearInput(false, false);
-  expect(field.textContent).toBe('');
-  expect(document.activeElement).toBe(field);
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(load).not.toHaveBeenCalled();
+    await input.clearInput(false, false);
+    expect(field.textContent).toBe('');
+    expect(document.activeElement).toBe(field);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(load).not.toHaveBeenCalled();
 
-  field.blur();
-  field.focus();
-  await vi.advanceTimersByTimeAsync(999);
-  expect(load).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(load).toHaveBeenCalledTimes(1);
+    field.blur();
+    field.focus();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(load).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(load).toHaveBeenCalledTimes(1);
+  } finally {
+    mocks.isMobileSafari = false;
+  }
 });
 
 test('a rejected send leaves the original focus delay active when the draft stays in the field', async() => {
