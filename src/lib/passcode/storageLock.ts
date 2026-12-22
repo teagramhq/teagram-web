@@ -35,7 +35,7 @@ export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: Loc
   }
 
   if(!fallbackQueue) {
-    log.warn('Web Locks are unavailable, tabs are not coordinated');
+    log.warn('Web Locks are unavailable');
     fallbackQueue = Promise.resolve();
   }
 

@@ -908,6 +908,39 @@ describe('the settings and the persisted passcode mode', () => {
 
     expect((await storedSettings(setup)).passcode.enabled).toBe(true);
   });
+
+  it('locks at the deadline when the mode could not be read as the last tab went idle', async() => {
+    const setup = await openTab({passcode: false});
+    await setup.metadata.save('settings', settingsOf(true));
+    const {commonStateStorage} = await startTab();
+    const [{useAutoLock}, {default: IDBStorage}] = await Promise.all([import('@lib/mainWorker/useAutoLock'), import('@lib/files/idb')]);
+
+    const onLock = vi.fn();
+    const autoLock = useAutoLock({getPort: () => undefined, getIsLocked: () => false, onLock});
+    await commonStateStorage.get('settings', false);
+
+    const get = IDBStorage.prototype.get;
+    let failures = 0;
+    vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+      if(args[0] === 'passcode' && !failures++) return Promise.reject(new Error('disk failure'));
+      return (get as any).apply(this, args);
+    } as any);
+    vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
+    try {
+      autoLock.setAreAllIdle(true);
+      // * joins the read the auto-lock has just started
+      expect(await commonStateStorage.get('settings', false)).toEqual(settingsOf(true));
+      expect(failures).toBe(1);
+
+      vi.advanceTimersByTime(5 * 60 * 1000 - 1);
+      expect(onLock).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(onLock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      autoLock.dispose();
+    }
+  });
 });
 
 describe('a tab that still believes the passcode is off', () => {

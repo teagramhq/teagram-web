@@ -57,7 +57,9 @@ class CommonIDBStorage extends IDBStorage<CommonDatabase> {
   public async get(keys: any, ...args: any[]): Promise<any> {
     const values = await super.get<any>(keys, ...args);
     const index = keys.indexOf('settings');
-    if(values[index]) values[index] = setPasscodeMode(values[index], await isPasscodeStoragePersisted());
+    const settings: StateSettings = values[index];
+    // * without the mode the copy has to do: losing the settings would also turn the auto-lock off
+    if(settings) values[index] = setPasscodeMode(settings, await isPasscodeStoragePersisted().catch(() => settings.passcode?.enabled));
     return values;
   }
 
