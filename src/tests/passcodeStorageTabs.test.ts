@@ -431,6 +431,31 @@ describe('a tab that believes the passcode is off while another one logs out of 
     const after = await openTab({passcode: false});
     expect(await after.metadata.get('passcode')).toBeFalsy();
   });
+
+  it.each<[string, () => Promise<void>]>([
+    ['another clear is still running', async() => {
+      const [{AppStoragesManager}, {default: CacheStorageController}] = await Promise.all([
+        import('@appManagers/appStoragesManager'),
+        import('@lib/files/cacheStorage')
+      ]);
+      vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockReturnValue(new Promise<void>(() => {}));
+      vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
+    }],
+    ['the passcode could not be marked', async() => {
+      const {default: commonStateStorage} = await import('@lib/commonStateStorage');
+      vi.spyOn(commonStateStorage, 'set').mockRejectedValueOnce(new Error('disk failure'));
+    }]
+  ])('writes no keys after a logout that failed while %s', async(_name, fail) => {
+    const b = await openTab({passcode: false});
+    await openTab();
+    const {ApiManager} = await import('@appManagers/apiManager');
+    await fail();
+
+    await expect(ApiManager.forceLogOutAll()).rejects.toThrow('disk failure');
+
+    await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
+    expect(plainValues()).toEqual([]);
+  });
 });
 
 describe('a passcode removal while a tab that takes no lock saves', () => {

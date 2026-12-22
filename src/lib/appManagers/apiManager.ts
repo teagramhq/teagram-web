@@ -595,12 +595,10 @@ export class ApiManager extends ApiManagerMethods {
     // * first: from here on no tab can write to an encrypted store, so nothing comes back behind the other clears.
     // * Without that record the passcode would read as off, so it is marked to stay on until they are done
     const clearEncryptedAccounts = withPasscodeStorageLock(async() => {
-      try {
-        const passcode = await commonStateStorage.get('passcode', false);
-        if(passcode) await commonStateStorage.set({passcode: {...passcode, loggingOut: true}});
-      } finally {
-        await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clearLocked();
-      }
+      const passcode = await commonStateStorage.get('passcode', false);
+      // * unless it is marked, the record stays: it is what keeps the mode on then
+      if(passcode) await commonStateStorage.set({passcode: {...passcode, loggingOut: true}});
+      await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clearLocked();
     });
     await clearEncryptedAccounts.catch(noop); // * reported below, the rest is cleared either way
 
@@ -609,16 +607,13 @@ export class ApiManager extends ApiManagerMethods {
 
     try {
       await sessionStorage.localStorageProxy('clear');
-      try {
-        await Promise.all([
-          clearEncryptedAccounts,
-          ...clearAllStoresPromises,
-          CacheStorageController.deleteAllStorages()
-        ]);
-      } finally {
-        // * last: it takes the passcode mode with it
-        await commonStateStorage.clear();
-      }
+      await Promise.all([
+        clearEncryptedAccounts,
+        ...clearAllStoresPromises,
+        CacheStorageController.deleteAllStorages()
+      ]);
+      // * last, and only once all of the above is gone: it takes the passcode mode with it
+      await commonStateStorage.clear();
       // * the guest credentials went with both stores, deleting them again would need the passcode key
       notifyGuestCredentialInvalidation();
     } finally {
