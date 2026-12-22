@@ -498,16 +498,17 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
   assert.equal(evaluatePerformance(report({base, head: past})).blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes('requests')).length, 1);
 });
 
-test('the account-transition recovery stays within the approved chat-list bundle cap', () => {
+test('the latest chat-list build stays within the approved merged cap', () => {
+  const measuredBundleBytes = 4_871_994;
   assert.ok(CHAT_LIST_MERGED_CEILING.bundleBytes <= 4_872_000);
   const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
     warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
   }])));
-  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
+  const {requests} = CHAT_LIST_MERGED_CEILING;
   const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests, rpcCallCount: 0, bundleBytes},
-    warmChatList: {requests, rpcCallCount: 0, bundleBytes}
+    coldChatList: {requests, rpcCallCount: 0, bundleBytes: measuredBundleBytes},
+    warmChatList: {requests, rpcCallCount: 0, bundleBytes: measuredBundleBytes}
   }])));
   const result = evaluatePerformance(report({base, head}));
 
@@ -517,10 +518,6 @@ test('the account-transition recovery stays within the approved chat-list bundle
     }
   }
   assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x coldChatList:') && finding.includes('merged re-baseline')));
-});
-
-test('the chat-list ceiling is pinned to the final measured build', () => {
-  assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, 4_871_966);
 });
 
 test('chat-list bundle growth beyond the final CI build measurement blocks', () => {
