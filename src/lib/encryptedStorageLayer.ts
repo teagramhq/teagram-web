@@ -3,6 +3,7 @@ import {getCommonDatabaseState} from '@config/databases/state';
 import DEBUG from '@config/debug';
 import toArray from '@helpers/array/toArray';
 import convertToUint8Array from '@helpers/bytes/convertToUint8Array';
+import isSameEncryptedRecord from '@helpers/bytes/isSameEncryptedRecord';
 import {IS_WORKER} from '@helpers/context';
 import formatBytesPure from '@helpers/formatBytesPure';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
@@ -57,6 +58,10 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   /** The key the record was last read or written with */
   private recordKey: CryptoKey;
   private seenRecord = false;
+  /**
+   * The record as it was last read or written here. While the disk has the same bytes, a write has nothing to decrypt
+   */
+  private lastRecord: {ciphertext: Uint8Array, key: CryptoKey, data: StoredData};
   /** What a passcode transition has found in the store, or has left there since */
   private transitionRecord: Uint8Array;
   private clearCount = 0;
@@ -111,20 +116,30 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   /**
-   * The record as it is stored now. Never falls back to an empty one when it cannot be read
+   * The record as it is stored now. Never falls back to an empty one when it cannot be read. \
+   * `reuse` takes the values parsed last time when the record on disk is the same: their objects are shared with
+   * the callers of this instance, so it is only for writing them back
    */
-  private async read(keys?: CryptoKey[]): Promise<{ciphertext?: Uint8Array, data: StoredData}> {
+  private async read(keys?: CryptoKey[], reuse?: boolean): Promise<{ciphertext?: Uint8Array, data: StoredData}> {
     const ciphertext = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
     if(ciphertext === null || ciphertext === undefined) return {data: {}};
     if(!(ciphertext instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
 
+    keys ??= [await EncryptionKeyStore.get()];
+    const last = this.lastRecord;
+    if(reuse && last && keys.includes(last.key) && isSameEncryptedRecord(ciphertext, last.ciphertext)) {
+      return {ciphertext, data: last.data};
+    }
+
     let lastError: unknown;
-    for(const key of keys ?? [await EncryptionKeyStore.get()]) {
+    for(const key of keys) {
       try {
         // * the buffer is transferred to the crypto worker, the original is compared with on write
         const data = await EncryptedStorageLayer.decrypt(ciphertext.slice(), key);
         this.recordKey = key;
         this.seenRecord = true;
+        // * a copy: pending changes are applied to what is returned
+        this.lastRecord = {ciphertext, key, data: {...data}};
         return {ciphertext, data};
       } catch(error) {
         lastError = error;
@@ -188,7 +203,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const startTime = performance.now();
       const activeKey = await EncryptionKeyStore.get();
       // * a passcode change can find the record under the old or, when rolling back, under the new key
-      const stored = await this.read(rekeyTo && [activeKey, rekeyTo, this.recordKey].filter(Boolean));
+      const stored = await this.read(rekeyTo ? [activeKey, rekeyTo, this.recordKey].filter(Boolean) : [activeKey], true);
       if(!stored.ciphertext) {
         if(verify) await this.assertMayCreateRecord();
         if(rekeyTo && !changes.size) return;
@@ -211,7 +226,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       this.recordKey = key;
       this.seenRecord = true;
       this.transitionRecord = encryptedData;
-      this.setData(data);
+      this.lastRecord = {ciphertext: encryptedData, key, data};
+      this.setData({...data});
 
       if(DEBUG && IS_WORKER) {
         const f = (n: number) => n.toFixed(2);
@@ -222,6 +238,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           `-- (read and encrypted in ${f(encryptionTime - startTime)}ms, saved in ${f(endTime - encryptionTime)}ms)`);
       }
     } catch(error) {
+      // * a value shared with a caller may hold the refused change
+      this.lastRecord = undefined;
       saves.forEach((save) => save.reject(error));
       throw error;
     } finally {
@@ -243,6 +261,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     // * it was here, so another tab has cleared it: what waits to be saved belongs to what is gone
     if(this.seenRecord) {
       this.seenRecord = false;
+      this.lastRecord = undefined;
       this.data = {};
       throw new PasscodeStorageError();
     }
@@ -430,6 +449,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.recordKey = undefined;
     this.seenRecord = false;
     this.transitionRecord = undefined;
+    this.lastRecord = undefined;
     saves.forEach((save) => save.reject(new PasscodeStorageError()));
   }
 }

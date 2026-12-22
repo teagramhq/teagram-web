@@ -8,13 +8,14 @@ const crypt = (bytes: Uint8Array, key: CryptoKey) => new Uint8Array(Array.from(b
 const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => crypt(new TextEncoder().encode(JSON.stringify(data)), key);
 const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new TextDecoder().decode(crypt(bytes, key)));
 
-const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>}));
+const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>, decrypts: 0}));
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {
     invokeCryptoNew: async({method, args}: any) => {
       const {key, data, encryptedData} = args[0];
       if(method === 'aes-local-encrypt') await cryptoGate.beforeEncrypt?.();
+      else ++cryptoGate.decrypts;
       const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData);
       return bytes.map((byte) => byte ^ key.id);
     }
@@ -217,6 +218,47 @@ describe('writes of two tabs with a passcode', () => {
 
     await save(b, 'account4', 4);
     expect(await stored(a)).toEqual({account4: 4});
+  });
+});
+
+describe('a write over the record this tab last read or wrote', () => {
+  it('decrypts it again only once another tab has written', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    cryptoGate.decrypts = 0;
+    await save(a, 'account1', 'a1');
+    await save(a, 'account2', 'a2');
+    expect(cryptoGate.decrypts).toBe(0);
+
+    await save(b, 'account3', 'b3');
+    cryptoGate.decrypts = 0;
+    await save(a, 'account4', 'a4');
+
+    expect(cryptoGate.decrypts).toBe(1);
+    expect(await stored(a)).toEqual({account1: 'a1', account2: 'a2', account3: 'b3', account4: 'a4'});
+  });
+
+  it('writes nothing with another key, even over the same record', async() => {
+    const a = await openTab();
+    const before = await storedCiphertext(a);
+
+    a.EncryptionKeyStore.save(NEXT_KEY);
+
+    await expect(a.layer.save('account3', 'b3')).rejects.toThrow('passcode');
+    expect(Array.from(await storedCiphertext(a))).toEqual(Array.from(before));
+  });
+
+  it('does not bring back a refused change of a value it had written', async() => {
+    const a = await openTab();
+    const account = {dc2_auth_key: 'before'};
+    await save(a, 'account1', account);
+
+    account.dc2_auth_key = 'refused';
+    vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
+    await expect(a.layer.save('account1', account)).rejects.toThrow('disk failure');
+    await save(a, 'account3', 'b3');
+
+    expect((await stored(a)).account1).toEqual({dc2_auth_key: 'before'});
   });
 });
 

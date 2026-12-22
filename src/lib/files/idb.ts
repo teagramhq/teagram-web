@@ -7,7 +7,7 @@
 
 import {Database} from '@config/databases';
 import Modes from '@config/modes';
-import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
+import isSameEncryptedRecord from '@helpers/bytes/isSameEncryptedRecord';
 import makeError from '@helpers/makeError';
 import safeAssign from '@helpers/object/safeAssign';
 import {logger} from '@lib/logger';
@@ -327,8 +327,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
 
   /**
    * Writes `value` (`undefined` removes the entry) only if the entry still holds the encrypted record `expected` (`undefined` when it should be
-   * absent), in one transaction. Every encryption starts with a fresh random IV, so the head of a record tells it
-   * apart from any other one
+   * absent), in one transaction
    */
   public compareAndSave(entryName: string, expected: Uint8Array | undefined, value: Uint8Array | undefined): Promise<boolean> {
     let written = false;
@@ -337,7 +336,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
       request.onsuccess = () => {
         const current: Uint8Array = request.result;
         const unchanged = current && expected ?
-          current.length === expected.length && compareUint8Arrays(current.subarray(0, 32), expected.subarray(0, 32)) :
+          isSameEncryptedRecord(current, expected) :
           current === expected;
         if(unchanged) {
           if(value) objectStore.put(value, entryName);
