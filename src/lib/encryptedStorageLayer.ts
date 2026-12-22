@@ -55,17 +55,19 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * Saves waiting for the write that persists their changes
    */
   private pendingSaves: {resolve: () => void, reject: (error: unknown) => void}[] = [];
-  /** The key the record was last read or written with */
-  private recordKey: CryptoKey;
-  private seenRecord = false;
   /**
-   * The record as it was last read or written here. While the disk has every byte the same, a write has nothing to decrypt. \
-   * Kept serialized: callers change the objects they have saved or read
+   * The record as it was last read or written here, `undefined` until there was one and once it is known to be gone. \
+   * While the disk has every byte the same, a write has nothing to decrypt. Kept serialized: callers change the
+   * objects they have saved or read
    */
   private lastRecord: {ciphertext: Uint8Array, key: CryptoKey, serialized: string};
-  /** What a passcode transition has found in the store, or has left there since */
+  /**
+   * What a passcode transition has found in the store, or has left there since. Not `lastRecord`: a read made meanwhile
+   * can see a newer record, from a tab that takes no lock, and the transition must not replace that one
+   */
   private transitionRecord: Uint8Array;
-  private clearCount = 0;
+  /** Changes with every replacement of `data`, so a slower read does not put an older record over it */
+  private dataVersion = 0;
 
   private log: Logger;
 
@@ -136,8 +138,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         // * the buffer is transferred to the crypto worker, the original is compared with on write
         const serialized = await EncryptedStorageLayer.decrypt(ciphertext.slice(), key);
         const data: StoredData = JSON.parse(serialized);
-        this.recordKey = key;
-        this.seenRecord = true;
         this.lastRecord = {ciphertext, key, serialized};
         return {ciphertext, data};
       } catch(error) {
@@ -174,17 +174,26 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     await this.loadEncrypted();
   }
 
-  private async loadFromIDB() {
-    const clearCount = this.clearCount;
+  private async loadFromIDB(): Promise<StoredData> {
+    const version = this.dataVersion;
     const {data} = await this.read();
-    // * cleared while loading: what was read is gone
-    if(clearCount === this.clearCount) this.setData(data);
-    return this.data;
+    // * cleared or written while loading: what was read is gone
+    if(version !== this.dataVersion) return this.loadEncrypted();
+
+    this.setData(data);
+    return data;
   }
 
   private setData(data: StoredData) {
     this.pendingChanges.forEach((change, name) => applyChange(data, change, name));
+    this.replaceData(data);
+  }
+
+  /** `undefined` after a failed write: the disk does not have what was changed here, so the next read loads it again */
+  private replaceData(data?: StoredData) {
     this.data = data;
+    this.dataVersion++;
+    this.loadingDataPromise = undefined;
   }
 
   /**
@@ -202,7 +211,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       const startTime = performance.now();
       const activeKey = await EncryptionKeyStore.get();
       // * a passcode change can find the record under the old or, when rolling back, under the new key
-      const stored = await this.read(rekeyTo ? [activeKey, rekeyTo, this.recordKey].filter(Boolean) : [activeKey], true);
+      const stored = await this.read(rekeyTo ? [activeKey, rekeyTo, this.lastRecord?.key].filter(Boolean) : [activeKey], true);
       if(!stored.ciphertext) {
         if(verify) await this.assertMayCreateRecord();
         if(rekeyTo && !changes.size) return;
@@ -223,8 +232,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         throw new PasscodeStorageError();
       }
 
-      this.recordKey = key;
-      this.seenRecord = true;
       this.transitionRecord = encryptedData;
       this.lastRecord = {ciphertext: encryptedData, key, serialized};
       this.setData(data);
@@ -238,6 +245,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
           `-- (read and encrypted in ${f(encryptionTime - startTime)}ms, saved in ${f(endTime - encryptionTime)}ms)`);
       }
     } catch(error) {
+      this.replaceData();
       saves.forEach((save) => save.reject(error));
       throw error;
     } finally {
@@ -257,10 +265,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private async assertMayCreateRecord() {
     // * it was here, so another tab has cleared it: what waits to be saved belongs to what is gone
-    if(this.seenRecord) {
-      this.seenRecord = false;
+    if(this.lastRecord) {
       this.lastRecord = undefined;
-      this.data = {};
       throw new PasscodeStorageError();
     }
 
@@ -288,6 +294,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const saves = this.pendingSaves;
     this.pendingSaves = [];
     this.pendingChanges.clear();
+    this.replaceData();
     saves.forEach((save) => save.reject(error));
   }
 
@@ -317,7 +324,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     names.forEach((name, idx) => {
       const nameChange = change(idx);
       this.pendingChanges.set(name, nameChange);
-      applyChange(this.data, nameChange, name);
+      // * dropped just now by a failed write: the next load applies what is pending
+      if(this.data) applyChange(this.data, nameChange, name);
     });
 
     const persisted = new Promise<void>((resolve, reject) => this.pendingSaves.push({resolve, reject}));
@@ -338,28 +346,25 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public async get<T>(entryNames: string[], useCache = true): Promise<T[]> {
-    await this.ensureLoaded();
-    if(!useCache) await this.refreshFromIDB();
+    if(!useCache) {
+      await this.ensureLoaded();
+      await this.refreshFromIDB();
+    }
 
-    return entryNames.map((entryName) => this.data[entryName]);
+    const data = await this.loadEncrypted();
+    return entryNames.map((entryName) => data[entryName]);
   }
 
   public async getAllEntries(): Promise<IDBStorage.Entries> {
-    await this.ensureLoaded();
-
-    return Object.entries(this.data);
+    return Object.entries(await this.loadEncrypted());
   }
 
   public async getAll<T>(): Promise<T[]> {
-    await this.ensureLoaded();
-
-    return Object.values(this.data);
+    return Object.values(await this.loadEncrypted());
   }
 
   public async getAllKeys(): Promise<IDBValidKey[]> {
-    await this.ensureLoaded();
-
-    return Object.keys(this.data);
+    return Object.keys(await this.loadEncrypted());
   }
 
   public clear(): Promise<void> {
@@ -387,7 +392,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       entries: Object.entries(data) as IDBStorage.Entries,
       restore: async() => {
         if(await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, this.transitionRecord, ciphertext)) {
-          this.seenRecord = !!ciphertext;
+          if(!ciphertext) this.lastRecord = undefined;
         }
 
         this.setData((await this.read()).data);
@@ -413,6 +418,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     try {
       await this.storage.clear();
     } catch(error) {
+      this.replaceData();
       saves.forEach((save) => save.reject(error));
       throw error;
     }
@@ -437,15 +443,11 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     const saves = this.pendingSaves;
     this.pendingSaves = [];
     this.pendingChanges.clear();
-    this.clearCount++;
-    this.loadingDataPromise = undefined;
-    this.data = {};
+    this.replaceData({});
     return saves;
   }
 
   private forgetRecord(saves: EncryptedStorageLayer<T>['pendingSaves']) {
-    this.recordKey = undefined;
-    this.seenRecord = false;
     this.transitionRecord = undefined;
     this.lastRecord = undefined;
     saves.forEach((save) => save.reject(new PasscodeStorageError()));

@@ -11,6 +11,7 @@ import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {IS_WORKER} from '@helpers/context';
 import throttleWith from '@helpers/schedulers/throttleWith';
+import settleAll from '@helpers/settleAll';
 // import { WorkerTaskTemplate } from "@types";
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
@@ -190,8 +191,8 @@ export default class AppStorage<
     );
   }
 
-  /** With a passcode on no failed write may pass for a stored one, sensitive key or not */
-  private isPasscodeWriteError(error: unknown) {
+  /** With a passcode on no failed write may pass for a stored one, sensitive key or not, nor a failed read turn writes off */
+  private isPasscodeError(error: unknown) {
     return error instanceof PasscodeStorageError ||
       (this.isEncryptable && !!DeferredIsUsingPasscode.isUsingPasscodeUndeferred());
   }
@@ -237,7 +238,7 @@ export default class AppStorage<
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
-        } else if(this.isPasscodeWriteError(e)) {
+        } else if(this.isPasscodeError(e)) {
           this.log.error('set error in passcode storage', e, keys);
           this.rejectWrite(deferred, e);
         } else {
@@ -278,7 +279,7 @@ export default class AppStorage<
         this.log.error('delete error', e, keys);
         if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           deferred.reject(e);
-        } else if(this.isPasscodeWriteError(e)) {
+        } else if(this.isPasscodeError(e)) {
           this.rejectWrite(deferred, e);
         }
       }
@@ -300,7 +301,7 @@ export default class AppStorage<
       const hasSensitiveKey = keys.some((key) => this.sensitiveKeys.has(key));
       const isMigrationError = error instanceof AppStorageMigrationError;
       if(hasSensitiveKey || isMigrationError || !ignoreErrors.has(apiError?.type)) {
-        if(!hasSensitiveKey && !isMigrationError) this.useStorage = false;
+        if(!hasSensitiveKey && !isMigrationError && !this.isPasscodeError(error)) this.useStorage = false;
         this.log.error(hasSensitiveKey ? 'get error for sensitive storage values' : 'get error', error, keys, this.storeName);
       }
 
@@ -528,7 +529,7 @@ export default class AppStorage<
     // * both stores are wiped directly, without opening the storage: opening the encrypted one waits for
     // * the passcode key, and clearing has to work while locked (logging out from the lock screen)
     try {
-      await Promise.all([
+      await settleAll([
         this.getPlainStorage().clear(),
         this.isEncryptable && this.getEncryptedStorage().clear()
       ]);

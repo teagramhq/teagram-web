@@ -8,14 +8,17 @@ const crypt = (bytes: Uint8Array, key: CryptoKey) => new Uint8Array(Array.from(b
 const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => crypt(new TextEncoder().encode(JSON.stringify(data)), key);
 const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new TextDecoder().decode(crypt(bytes, key)));
 
-const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>, decrypts: 0}));
+const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>, beforeDecrypt: undefined as () => Promise<void>, decrypts: 0}));
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {
     invokeCryptoNew: async({method, args}: any) => {
       const {key, data, encryptedData} = args[0];
       if(method === 'aes-local-encrypt') await cryptoGate.beforeEncrypt?.();
-      else ++cryptoGate.decrypts;
+      else {
+        ++cryptoGate.decrypts;
+        await cryptoGate.beforeDecrypt?.();
+      }
       const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData);
       return bytes.map((byte) => byte ^ key.id);
     }
@@ -144,7 +147,7 @@ beforeEach(async() => {
 });
 
 afterEach(() => {
-  cryptoGate.beforeEncrypt = undefined;
+  cryptoGate.beforeEncrypt = cryptoGate.beforeDecrypt = undefined;
   Reflect.deleteProperty(navigator, 'locks');
   vi.restoreAllMocks();
 });
@@ -277,6 +280,7 @@ describe('a write over the record this tab last read or wrote', () => {
     account.dc2_auth_key = 'refused';
     refuse(a);
     await expect(a.layer.save('account1', account)).rejects.toThrow('refused');
+    await expect(a.layer.get(['account1'])).resolves.toEqual([{dc2_auth_key: 'before'}]);
     await save(a, 'account3', 'b3');
 
     expect((await stored(a)).account1).toEqual({dc2_auth_key: 'before'});
@@ -367,6 +371,75 @@ describe('a write the disk refuses with a passcode', () => {
   });
 });
 
+describe('what a tab reads after a write the disk refused', () => {
+  it('has the entry whose delete was refused', async() => {
+    const a = await openTab();
+    vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
+
+    await expect(a.layer.delete('account2')).rejects.toThrow('disk failure');
+
+    expect(await a.layer.get(['account2'])).toEqual([initial().account2]);
+  });
+
+  it('has the record that could not be cleared', async() => {
+    const a = await openTab();
+    vi.spyOn(a.IDBStorage.prototype, 'clear').mockRejectedValueOnce(new Error('disk failure'));
+
+    await expect(a.layer.clear()).rejects.toThrow('disk failure');
+
+    expect(Object.fromEntries(await a.layer.getAllEntries())).toEqual(initial());
+  });
+
+  it('has a change made while the refused one was being written', async() => {
+    const a = await openTab();
+    const encryption = createGate();
+    cryptoGate.beforeEncrypt = encryption.pass;
+    vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
+
+    const refused = expect(a.layer.save('account1', 'refused')).rejects.toThrow('disk failure');
+    await encryption.arrived;
+    const accepted = a.layer.save('account3', 'accepted');
+    encryption.open();
+    await Promise.all([refused, accepted]);
+
+    expect(await a.layer.get(['account1', 'account3'])).toEqual([initial().account1, 'accepted']);
+    expect(await stored(a)).toEqual({...initial(), account3: 'accepted'});
+  });
+
+  it('is not what the record held before a newer write', async() => {
+    const a = await openTab();
+    vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
+    await expect(a.layer.save('account1', 'refused')).rejects.toThrow('disk failure');
+
+    // * the read that follows the refusal is still decrypting when a transition writes
+    const decryption = createGate();
+    cryptoGate.beforeDecrypt = decryption.pass;
+    const read = a.layer.get(['account4']);
+    await decryption.arrived;
+    cryptoGate.beforeDecrypt = undefined;
+    await a.layer.mergeDecrypted({account4: 'newer'});
+    decryption.open();
+
+    expect(await read).toEqual(['newer']);
+    expect(await a.layer.get(['account4'])).toEqual(['newer']);
+  });
+
+  it('does not turn a store off when it cannot be read either', async() => {
+    const a = await openTab();
+    const storage = new a.AppStorage<{token: string, other: string}, any>(a.getDatabaseState(1), 'webapp');
+    await storage.set({token: 'before'});
+    vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
+    await expect(storage.set({token: 'refused'})).rejects.toThrow('disk failure');
+    vi.spyOn(a.IDBStorage.prototype, 'get').mockRejectedValueOnce(new Error('disk failure'));
+    await storage.get('other');
+
+    await storage.set({token: 'after'});
+
+    const record = await new a.IDBStorage(a.getDatabaseState(1), 'webapp__encrypted').get('data') as Uint8Array;
+    expect(decryptForTest(record, KEY)).toEqual({token: 'after'});
+  });
+});
+
 describe('a write that cannot take the lock', () => {
   it('is rejected, and is not replayed by the next one', async() => {
     const a = await openTab();
@@ -440,15 +513,47 @@ describe('a tab that believes the passcode is off while another one logs out of 
     expect(await after.metadata.get('passcode')).toBeFalsy();
   });
 
+  it('waits for every clear of a logout that fails, and writes no keys meanwhile or after', async() => {
+    const b = await openTab({passcode: false});
+    await openTab();
+    const [{ApiManager}, {AppStoragesManager}, {default: CacheStorageController}] = await Promise.all([
+      import('@appManagers/apiManager'),
+      import('@appManagers/appStoragesManager'),
+      import('@lib/files/cacheStorage')
+    ]);
+    const stores = createGate();
+    vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockImplementation(stores.pass);
+    vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
+    const write = () => b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}});
+
+    const logout = ApiManager.forceLogOutAll();
+    const failure = expect(logout).rejects.toThrow('disk failure');
+    await stores.arrived;
+    const early = await Promise.race([logout.catch(() => true), new Promise((resolve) => setTimeout(resolve, 100, false))]);
+    await expect(write()).rejects.toThrow('passcode');
+    stores.open();
+    await failure;
+
+    expect(early).toBe(false);
+    await expect(write()).rejects.toThrow('passcode');
+    expect(plainValues()).toEqual([]);
+  });
+
+  it('reports every clear that failed', async() => {
+    await openTab();
+    const [{ApiManager}, {default: commonStateStorage}, {default: CacheStorageController}] = await Promise.all([
+      import('@appManagers/apiManager'),
+      import('@lib/commonStateStorage'),
+      import('@lib/files/cacheStorage')
+    ]);
+    const mark = new Error('mark failure'), caches = new Error('cache failure');
+    vi.spyOn(commonStateStorage, 'set').mockRejectedValueOnce(mark);
+    vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(caches);
+
+    await expect(ApiManager.forceLogOutAll()).rejects.toMatchObject({errors: [mark, caches]});
+  });
+
   it.each<[string, () => Promise<void>]>([
-    ['another clear is still running', async() => {
-      const [{AppStoragesManager}, {default: CacheStorageController}] = await Promise.all([
-        import('@appManagers/appStoragesManager'),
-        import('@lib/files/cacheStorage')
-      ]);
-      vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockReturnValue(new Promise<void>(() => {}));
-      vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
-    }],
     ['the passcode could not be marked', async() => {
       const {default: IDBStorage} = await import('@lib/files/idb');
       const save = IDBStorage.prototype.save;

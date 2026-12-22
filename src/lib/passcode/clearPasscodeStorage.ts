@@ -1,5 +1,6 @@
 import {getCommonDatabaseState} from '@config/databases/state';
 import noop from '@helpers/noop';
+import settleAll from '@helpers/settleAll';
 import {withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 import commonStateStorage from '@lib/commonStateStorage';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
@@ -11,7 +12,7 @@ import {withPasscodeStorageLock} from '@lib/passcode/storageLock';
  * marked `loggingOut`, which keeps the passcode on for the unencrypted store, and it stays when a clear fails. \
  * Waits for a passcode being enabled, removed or recovered
  */
-export default function clearPasscodeStorage(clearRest: () => Promise<unknown>) {
+export default function clearPasscodeStorage(clearRest: () => Promise<unknown>[]) {
   return withPasscodeSnapshotLock(async() => {
     const clearRecord = withPasscodeStorageLock(async() => {
       const passcode = await commonStateStorage.get('passcode', false);
@@ -20,7 +21,7 @@ export default function clearPasscodeStorage(clearRest: () => Promise<unknown>) 
       await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clearLocked();
     });
     await clearRecord.catch(noop); // * reported below, the rest is cleared either way
-    await Promise.all([clearRecord, clearRest()]);
+    await settleAll([clearRecord, ...clearRest()]);
     await commonStateStorage.clear();
   });
 }

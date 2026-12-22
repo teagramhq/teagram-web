@@ -1,4 +1,5 @@
 import {getDatabaseState} from '@config/databases/state';
+import settleAll from '@helpers/settleAll';
 import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import AppStorage from '@lib/storage';
 import {ResetStoragesPromise} from '@appManagers/appStateManager';
@@ -82,7 +83,7 @@ export class AppStoragesManager extends AppManager {
       return storage.clear();
     });
 
-    await Promise.all(promises);
+    await settleAll(promises);
   }
 
   /**
@@ -96,7 +97,7 @@ export class AppStoragesManager extends AppManager {
       await storage.clear();
     });
 
-    await Promise.all(promises);
+    await settleAll(promises);
   }
 
   public static async shiftStorages(upTo: ActiveAccountNumber) {

@@ -590,11 +590,11 @@ export class ApiManager extends ApiManagerMethods {
   public static async forceLogOutAll() {
     const held = await beginChatPageSnapshotShift(1);
     try {
-      await clearPasscodeStorage(() => Promise.all([
+      await clearPasscodeStorage(() => [
         sessionStorage.localStorageProxy('clear'),
         ...([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => AppStoragesManager.clearAllStoresForAccount(accountNumber)),
         CacheStorageController.deleteAllStorages()
-      ]));
+      ]);
       // * the guest credentials went with both stores, deleting them again would need the passcode key
       notifyGuestCredentialInvalidation();
     } finally {
