@@ -290,14 +290,6 @@ export default class ChatInput {
       this.editMsgId === editMsgId && this.inputValueGeneration === inputGeneration;
   }
 
-  private shouldIgnoreSentInputClear(peerId: PeerId, threadId?: number) {
-    const pending = this.pendingSentInputClear;
-    if(!pending || pending.peerId !== peerId || pending.threadId !== threadId) return false;
-    if(pending.editorLoadGeneration === this.editorLoadGeneration && pending.isCurrent()) return false;
-    this.pendingSentInputClear = undefined;
-    return true;
-  }
-
   private createMediaServices(): RichMediaUploadServices {
     return {
       capture: () => {
@@ -451,7 +443,7 @@ export default class ChatInput {
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
   private editorLoadGeneration = 0;
-  private pendingSentInputClear?: {peerId: PeerId, threadId?: number, editorLoadGeneration: number, isCurrent: () => boolean};
+  private pendingSentInputClear?: {peerId: PeerId, threadId?: number, generation: number};
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
 
   private mountMessageInputAccessories() {
@@ -2018,20 +2010,17 @@ export default class ChatInput {
 
       // We don't have draft functionality when in the global monoforum chat, but we still need to clear the input right after sending the message
       if(!draft && force && this.chat.peerId === peerId && this.chat.isMonoforum) {
-        if(this.shouldIgnoreSentInputClear(peerId, threadId || monoforumThreadId)) return;
         this.setDraft(draft, true, force);
         return;
       }
 
       if(this.chat.threadId !== threadId || this.chat.monoforumThreadId !== monoforumThreadId || this.chat.peerId !== peerId || PEER_EXCEPTIONS.has(this.chat.type)) return;
       if(!draft) {
-        if(force && this.shouldIgnoreSentInputClear(peerId, threadId || monoforumThreadId)) return;
         // a pending local save means the user is actively typing newer content —
         // let it win and sync normally instead of clobbering it with the remote clear.
-        // but a forced clear is our OWN send completing (clearDraft: true), so always
-        // honour it — otherwise the input never clears after sending while typing.
+        // A forced clear completes a send; setDraft preserves any newer composer edits.
         if(!force && this.saveDraftDebounced.isDebounced()) return;
-        this.saveDraftDebounced.clearTimeout();
+        if(!force) this.saveDraftDebounced.clearTimeout();
       }
       this.setDraft(draft, true, force);
     });
@@ -2836,10 +2825,12 @@ export default class ChatInput {
     if(PEER_EXCEPTIONS.has(this.chat.type)) return false;
 
     if(force) {
-      const threadId = this.chat.threadId || this.chat.monoforumThreadId;
-      if(this.shouldIgnoreSentInputClear(this.chat.peerId, threadId)) return false;
       const pending = this.pendingSentInputClear;
-      if(pending?.peerId === this.chat.peerId && pending.threadId === threadId) this.pendingSentInputClear = undefined;
+      this.pendingSentInputClear = undefined;
+      if(pending?.peerId === this.chat.peerId &&
+        pending.threadId === (this.chat.threadId || this.chat.monoforumThreadId) &&
+        pending.generation !== this.editorLoadGeneration) return false;
+      this.saveDraftDebounced.clearTimeout();
     }
 
     const middleware = this.getMiddleware();
@@ -5144,8 +5135,7 @@ export default class ChatInput {
     const editorLoadGeneration = this.editorLoadGeneration;
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
     const messageInputContextIsCurrent = this.captureMessageInputContext();
-    const isCurrent = () => messageInputContextIsCurrent() &&
-      editorLoadGeneration === this.editorLoadGeneration && contentIsCurrent(this.messageInputEditor);
+    const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
     if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) {
       return;
     }
@@ -5164,8 +5154,7 @@ export default class ChatInput {
       const sentInputClear = {
         peerId,
         threadId: chat.threadId || chat.monoforumThreadId,
-        editorLoadGeneration,
-        isCurrent
+        generation: editorLoadGeneration
       };
       const clearSentInputClear = () => {
         if(this.pendingSentInputClear === sentInputClear) this.pendingSentInputClear = undefined;

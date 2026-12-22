@@ -91,6 +91,7 @@ function focusPlainComposer() {
   const input = new ChatInput(chat as unknown as ChatInput['chat'], undefined, rootScope.managers, 'chat-input-main');
   Object.assign(input, {
     chatInput: document.createElement('div'),
+    saveDraftDebounced: Object.assign(vi.fn(), {isDebounced: () => false, clearTimeout: vi.fn()}),
     onMessageInput: vi.fn(),
     updateSendBtn: vi.fn(),
     clearHelper: vi.fn(),
