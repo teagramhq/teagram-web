@@ -190,6 +190,12 @@ export default class AppStorage<
     );
   }
 
+  /** With a passcode on no failed write may pass for a stored one, sensitive key or not */
+  private isPasscodeWriteError(error: unknown) {
+    return error instanceof PasscodeStorageError ||
+      (this.isEncryptable && !!DeferredIsUsingPasscode.isUsingPasscodeUndeferred());
+  }
+
   private rejectWrite(deferred: CancellablePromise<void>, error: unknown) {
     deferred.catch(noop); // * not every caller waits for the write
     deferred.reject(error);
@@ -231,7 +237,7 @@ export default class AppStorage<
         if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           this.log.error('set error for sensitive storage values', e, keys);
           deferred.reject(e);
-        } else if(e instanceof PasscodeStorageError) {
+        } else if(this.isPasscodeWriteError(e)) {
           this.log.error('set error in passcode storage', e, keys);
           this.rejectWrite(deferred, e);
         } else {
@@ -272,7 +278,7 @@ export default class AppStorage<
         this.log.error('delete error', e, keys);
         if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
           deferred.reject(e);
-        } else if(e instanceof PasscodeStorageError) {
+        } else if(this.isPasscodeWriteError(e)) {
           this.rejectWrite(deferred, e);
         }
       }
@@ -602,7 +608,7 @@ export default class AppStorage<
 
     const previousStorage = this.storage;
     const plainEntries = await plainStorage.getAllEntries();
-    const encryptedEntries = await encryptedStorage.readEntries();
+    const {entries: encryptedEntries, restore} = await encryptedStorage.readForTransition();
 
     try {
       if(shouldEncrypt) {
@@ -638,7 +644,7 @@ export default class AppStorage<
       }
 
       try {
-        await encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+        await restore();
       } catch(rollbackError) {
         rollbackErrors.push(rollbackError);
       }

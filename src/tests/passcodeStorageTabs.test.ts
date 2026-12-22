@@ -268,6 +268,50 @@ describe('a tab that missed a passcode change', () => {
   });
 });
 
+describe('a write the disk refuses with a passcode', () => {
+  it.each(['get', 'compareAndSave'] as const)('rejects the save and the delete when %s fails', async(method) => {
+    const a = await openTab();
+    const storage = new a.AppStorage<{token: string}, any>(a.getDatabaseState(1), 'webapp');
+    await storage.set({token: 'before'});
+
+    vi.spyOn(a.IDBStorage.prototype, method as 'compareAndSave').mockRejectedValue(new Error('disk failure'));
+
+    await expect(storage.set({token: 'after'})).rejects.toThrow('disk failure');
+    await expect(storage.delete('token')).rejects.toThrow('disk failure');
+  });
+});
+
+describe('a passcode removal that fails', () => {
+  it.each<[string, (tab: Tab) => Promise<unknown>]>([
+    ['of the accounts', (tab) => tab.sessionStorage.decryptEncryptable()],
+    ['of the other stores', (tab) => {
+      new tab.AppStorage(tab.getDatabaseState(1), 'webapp');
+      return tab.AppStorage.toggleEncryptedForAll(false);
+    }]
+  ])('keeps what a tab that takes no lock has written meanwhile, %s', async(name, remove) => {
+    const a = await openTab();
+    const db = name === 'of the accounts' ? undefined : a.getDatabaseState(1);
+    const record: Tab['record'] = db ? new a.IDBStorage(db, 'webapp__encrypted') as any : a.record;
+    await record.save('data', encryptForTest({old: 1}, KEY));
+    const newer = encryptForTest({old: 1, newer: 2}, KEY);
+
+    const clear = a.IDBStorage.prototype.clear;
+    let failed = false;
+    vi.spyOn(a.IDBStorage.prototype, 'clear').mockImplementation(async function(this: any, storeName?: string) {
+      if(this.storeName.endsWith('__encrypted') && !failed) {
+        failed = true;
+        await record.save('data', newer);
+        throw new Error('clear failed');
+      }
+
+      return clear.call(this, storeName);
+    });
+
+    await expect(remove(a)).rejects.toThrow('clear failed');
+    expect(Array.from(await record.get('data') as Uint8Array)).toEqual(Array.from(newer));
+  });
+});
+
 describe('a tab that still believes the passcode is off', () => {
   beforeEach(async() => {
     await (await openTab({passcode: false})).record.delete('data');

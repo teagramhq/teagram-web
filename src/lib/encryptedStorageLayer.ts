@@ -57,6 +57,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   /** The key the record was last read or written with */
   private recordKey: CryptoKey;
   private seenRecord = false;
+  /** What a passcode transition has found in the store, or has left there since */
+  private transitionRecord: Uint8Array;
   private clearCount = 0;
 
   private log: Logger;
@@ -208,6 +210,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
       this.recordKey = key;
       this.seenRecord = true;
+      this.transitionRecord = encryptedData;
       this.setData(data);
 
       if(DEBUG && IS_WORKER) {
@@ -334,11 +337,30 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   // * The methods below are for passcode transitions and migrations. The caller holds the passcode storage lock
 
   public async readEntries(): Promise<IDBStorage.Entries> {
+    return (await this.readForTransition()).entries;
+  }
+
+  /**
+   * `restore` puts the record back the way it was found, after a failed migration. Only over what this instance
+   * has left there: what another tab has written since is newer, and stays
+   */
+  public async readForTransition() {
     if(this.pendingSaves.length) await this.commit({verify: true});
 
-    const {data} = await this.read();
+    const {ciphertext, data} = await this.read();
     this.setData(data);
-    return Object.entries(data);
+    this.transitionRecord = ciphertext;
+
+    return {
+      entries: Object.entries(data) as IDBStorage.Entries,
+      restore: async() => {
+        if(await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, this.transitionRecord, ciphertext)) {
+          this.seenRecord = !!ciphertext;
+        }
+
+        this.setData((await this.read()).data);
+      }
+    };
   }
 
   /**
@@ -347,20 +369,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    */
   public mergeDecrypted(data: StoredData) {
     return this.commit({leftovers: data});
-  }
-
-  /**
-   * Puts the record back the way it was before a failed migration
-   */
-  public async loadDecrypted(data: StoredData) {
-    if(!Object.keys(data).length) return this.clearLocked();
-
-    this.log('loading decrypted');
-    const key = await EncryptionKeyStore.get();
-    await this.storage.save(EncryptedStorageLayer.STORAGE_KEY, await EncryptedStorageLayer.encrypt(data, key));
-    this.recordKey = key;
-    this.seenRecord = true;
-    this.data = data;
   }
 
   public async reEncrypt(encryptionKey?: CryptoKey) {
@@ -384,6 +392,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     this.recordKey = undefined;
     this.seenRecord = false;
+    this.transitionRecord = undefined;
     saves.forEach((save) => save.reject(new PasscodeStorageError()));
   }
 }

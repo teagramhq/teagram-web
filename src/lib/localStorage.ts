@@ -365,7 +365,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       this.encryptedStorage = EncryptedStorageLayer.getInstance(
         LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
       );
-      const encryptedEntries = await this.encryptedStorage.readEntries();
+      const {restore} = await this.encryptedStorage.readForTransition();
 
       try {
         await this.encryptedStorage.mergeDecrypted(data);
@@ -391,7 +391,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         }
 
         try {
-          await this.encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+          await restore();
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -442,7 +442,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     try {
       const encryptedStorage = await this.getEncryptedStorage();
 
-      const entries = await encryptedStorage.readEntries();
+      const {entries, restore} = await encryptedStorage.readForTransition();
       const filteredEntries = entries.filter((entry) => this.encryptableKeys.has(entry[0] as any)); // just in case
       const keys = filteredEntries.map(([key]) => key as keyof Storage);
       const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key, false)));
@@ -464,7 +464,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         }
 
         try {
-          await encryptedStorage.loadDecrypted(Object.fromEntries(entries));
+          await restore();
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
