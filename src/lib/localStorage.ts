@@ -120,40 +120,37 @@ class LocalStorage<Storage extends Record<string, any>> {
   }
 
   public clear(preserveKeys: (keyof Storage)[] = []) {
-    try {
-      const obj: Partial<Storage> = {};
-      if(preserveKeys?.length) {
-        preserveKeys.forEach((key) => {
-          const value = this.get(key);
-          if(value !== undefined) {
-            obj[key] = value;
-          }
-        });
-      }
-
-      if(this.prefix) {
-        for(const key of Object.keys(localStorage)) {
-          if(key.startsWith(this.prefix)) localStorage.removeItem(key);
+    // * not swallowed: a logout must not pass for done with keys left behind
+    const obj: Partial<Storage> = {};
+    if(preserveKeys?.length) {
+      preserveKeys.forEach((key) => {
+        const value = this.get(key);
+        if(value !== undefined) {
+          obj[key] = value;
         }
-      } else {
-        const persistentServerKeys = Object.keys(localStorage)
-          .filter((key) => key.startsWith('teagram.') || /^teagram-custom-[0-9a-f]{64}:/.test(key))
-          .map((key) => [key, localStorage.getItem(key)] as const);
-        localStorage.clear();
-        persistentServerKeys.forEach(([key, value]) => {
-          if(value !== null) localStorage.setItem(key, value);
-        });
-      }
-
-      Object.keys(this.cache).forEach((key) => {
-        if(!preserveKeys.includes(key as keyof Storage)) delete this.cache[key as keyof Storage];
       });
+    }
 
-      if(preserveKeys?.length) {
-        this.set(obj);
+    if(this.prefix) {
+      for(const key of Object.keys(localStorage)) {
+        if(key.startsWith(this.prefix)) localStorage.removeItem(key);
       }
-    } catch(err) {
+    } else {
+      const persistentServerKeys = Object.keys(localStorage)
+        .filter((key) => key.startsWith('teagram.') || /^teagram-custom-[0-9a-f]{64}:/.test(key))
+        .map((key) => [key, localStorage.getItem(key)] as const);
+      localStorage.clear();
+      persistentServerKeys.forEach(([key, value]) => {
+        if(value !== null) localStorage.setItem(key, value);
+      });
+    }
 
+    Object.keys(this.cache).forEach((key) => {
+      if(!preserveKeys.includes(key as keyof Storage)) delete this.cache[key as keyof Storage];
+    });
+
+    if(preserveKeys?.length) {
+      this.set(obj);
     }
   }
 

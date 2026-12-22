@@ -25,8 +25,8 @@ vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
   clearSessionStores: mocks.clearSessionStores,
   shiftStorages: mocks.shiftStorages
 }}));
-vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}}));
-vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
+vi.mock('@lib/commonStateStorage', () => ({default: {get: async(): Promise<undefined> => undefined, clear: mocks.commonClear}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clearLocked: mocks.encryptedClear})}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
 vi.mock('@lib/files/idb', () => ({

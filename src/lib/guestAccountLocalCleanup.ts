@@ -1,11 +1,9 @@
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import AccountController from '@lib/accounts/accountController';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
-import commonStateStorage from '@lib/commonStateStorage';
-import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
-import {getCommonDatabaseState} from '@config/databases/state';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {IDB} from '@lib/files/idb';
+import clearPasscodeStorage from '@lib/passcode/clearPasscodeStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {saveEncryptionKeyForHandoff} from '@lib/passcode/keyHandoff';
 import sessionStorage from '@lib/sessionStorage';
@@ -37,13 +35,11 @@ export async function clearGuestAccountLocalState(
 
     await Promise.all(keys.map((key) => sessionStorage.delete(key)));
     await sessionStorage.flush();
-    await Promise.all([
+    await clearPasscodeStorage(() => Promise.all([
       AppStoragesManager.clearAllStoresForAccount(1),
       AppStoragesManager.clearSessionStores(),
-      commonStateStorage.clear(),
-      EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
       CacheStorageController.deleteAllStorages()
-    ]);
+    ]));
   } else {
     await AccountController.shiftAccounts(accountNumber);
     await AppStoragesManager.shiftStorages(accountNumber);

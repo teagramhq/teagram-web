@@ -116,6 +116,14 @@ type Tab = Awaited<ReturnType<typeof openTab>>;
 const storedCiphertext = async(tab: Tab) => await tab.record.get('data') as Uint8Array;
 const stored = async(tab: Tab, key = KEY) => decryptForTest(await storedCiphertext(tab), key);
 
+/** Holds whoever awaits `pass` until `open` is called */
+function createGate() {
+  let open: () => void, arrive: () => void;
+  const opened = new Promise<void>((resolve) => open = resolve);
+  const arrived = new Promise<void>((resolve) => arrive = resolve);
+  return {open, arrived, pass: () => (arrive(), opened)};
+}
+
 const initial = () => ({
   account1: {dc2_server_salt: 'a1-old'},
   account2: {dc4_auth_key: 'a2-old'},
@@ -442,8 +450,17 @@ describe('a tab that believes the passcode is off while another one logs out of 
       vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
     }],
     ['the passcode could not be marked', async() => {
-      const {default: commonStateStorage} = await import('@lib/commonStateStorage');
-      vi.spyOn(commonStateStorage, 'set').mockRejectedValueOnce(new Error('disk failure'));
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const save = IDBStorage.prototype.save;
+      vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
+        if(this.storeName === 'session') return Promise.reject(new Error('disk failure'));
+        return save.apply(this, args);
+      });
+    }],
+    ['the browser refused to clear the unencrypted store', async() => {
+      vi.spyOn(Storage.prototype, 'clear').mockImplementation(() => {
+        throw new Error('disk failure');
+      });
     }]
   ])('writes no keys after a logout that failed while %s', async(_name, fail) => {
     const b = await openTab({passcode: false});
@@ -455,6 +472,31 @@ describe('a tab that believes the passcode is off while another one logs out of 
 
     await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
     expect(plainValues()).toEqual([]);
+  });
+
+  it('writes no keys while the logout of the last account clears the rest', async() => {
+    const b = await openTab({passcode: false});
+    await openTab();
+    const [{clearGuestAccountLocalState}, {default: CacheStorageController}] = await Promise.all([
+      import('@lib/guestAccountLocalCleanup'),
+      import('@lib/files/cacheStorage')
+    ]);
+    const caches = createGate();
+    vi.spyOn(CacheStorageController, 'deleteAllStorages').mockImplementation(caches.pass as any);
+
+    const logout = clearGuestAccountLocalState(1, 1);
+    await caches.arrived;
+    // * everything that does not wait for the caches has been cleared by now
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
+    caches.open();
+    await logout;
+
+    expect(plainValues()).toEqual([]);
+    const after = await openTab({passcode: false});
+    expect(await storedCiphertext(after)).toBeUndefined();
+    expect(await after.metadata.get('passcode')).toBeFalsy();
   });
 });
 
@@ -536,14 +578,6 @@ describe('ending a passcode setup on the real storage', () => {
     return {...usePasscodeActions(), invoke};
   }
 
-  /** Holds whoever awaits `pass` until `open` is called */
-  function createGate() {
-    let open: () => void, arrive: () => void;
-    const opened = new Promise<void>((resolve) => open = resolve);
-    const arrived = new Promise<void>((resolve) => arrive = resolve);
-    return {open, arrived, pass: () => (arrive(), opened)};
-  }
-
   it.each(['enablePasscode', 'unlockWithPasscode'] as const)('%s finishes without asking for the storage lock it holds', async(action) => {
     const enabling = action === 'enablePasscode';
     if(enabling) await (await openTab({passcode: false})).record.delete('data');
@@ -600,6 +634,28 @@ describe('ending a passcode setup on the real storage', () => {
     expect(early).toBe(false);
     expect(await tabA.metadata.get('passcode')).toBeFalsy();
     expect(await storedCiphertext(tabA)).toBeUndefined();
+  });
+
+  it('logs out of everything only after the recovery in another tab has ended', async() => {
+    await openRecoveringTabs();
+    const [{ApiManager}, {default: rootScope}] = await Promise.all([import('@appManagers/apiManager'), import('@lib/rootScope')]);
+    vi.spyOn(rootScope, 'dispatchEvent').mockImplementation((): void => {});
+    const migration = createGate();
+    const b = await openActions(await openTab(), {beforeMigration: migration.pass});
+
+    const unlocking = b.unlockWithPasscode('a passcode');
+    await migration.arrived;
+    const logout = ApiManager.forceLogOutAll();
+    // * the logout is not to end while the other tab is in the middle of its recovery
+    const early = await Promise.race([logout.then(() => true), new Promise((resolve) => setTimeout(resolve, 100, false))]);
+    migration.open();
+    await Promise.all([unlocking, logout]);
+
+    expect(early).toBe(false);
+    // * logging out closes this tab's connections
+    const after = await openTab({passcode: false});
+    expect(await after.metadata.get('passcode')).toBeFalsy();
+    expect(await storedCiphertext(after)).toBeUndefined();
   });
 });
 
