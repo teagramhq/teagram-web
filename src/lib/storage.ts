@@ -299,16 +299,17 @@ export default class AppStorage<
       const apiError = error as ApiError;
       const ignoreErrors: Set<ErrorType> = new Set(['NO_ENTRY_FOUND', 'STORAGE_OFFLINE']);
       const hasSensitiveKey = keys.some((key) => this.sensitiveKeys.has(key));
-      const isMigrationError = error instanceof AppStorageMigrationError;
-      if(hasSensitiveKey || isMigrationError || !ignoreErrors.has(apiError?.type)) {
-        if(!hasSensitiveKey && !isMigrationError && !this.isPasscodeError(error)) this.useStorage = false;
+      // * with a passcode on, a store that cannot be read is not an empty one: the caller would save its defaults over it
+      const isPasscodeError = error instanceof AppStorageMigrationError || this.isPasscodeError(error);
+      if(hasSensitiveKey || isPasscodeError || !ignoreErrors.has(apiError?.type)) {
+        if(!hasSensitiveKey && !isPasscodeError) this.useStorage = false;
         this.log.error(hasSensitiveKey ? 'get error for sensitive storage values' : 'get error', error, keys, this.storeName);
       }
 
       for(const key of keys) {
         const deferred = this.getPromises.get(key);
         if(deferred) {
-          if(this.sensitiveKeys.has(key) || isMigrationError) deferred.reject(error);
+          if(this.sensitiveKeys.has(key) || isPasscodeError) deferred.reject(error);
           else deferred.resolve(undefined);
           this.getPromises.delete(key);
         }

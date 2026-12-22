@@ -87,7 +87,11 @@ export function usePasscodeActions() {
   function finishPasscodeSetup(setup: PasscodeStorageValue) {
     return withPasscodeStorageLock(async() => {
       const stored = await commonStateStorage.get('passcode', false);
-      if(!stored?.recoveryPending || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) return;
+      if(!stored?.recoveryPending || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) {
+        console.info('passcode setup left as it is:', !stored ? 'the passcode was removed' :
+          stored.recoveryPending ? 'another setup has replaced it' : 'another tab has ended it');
+        return;
+      }
 
       await commonStateStorage.set({passcode: {...stored, recoveryPending: false}});
     });

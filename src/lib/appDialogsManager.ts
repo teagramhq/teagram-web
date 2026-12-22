@@ -1542,7 +1542,7 @@ export class AppDialogsManager {
     try {
       await this.xd.preloadDialogs();
     } catch(err) {
-
+      this.log.error('preload dialogs', err);
     }
 
     // show the placeholder before the filters, and then will reset to the default tab again

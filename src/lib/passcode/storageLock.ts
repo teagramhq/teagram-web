@@ -8,7 +8,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 
 export class PasscodeStorageError extends Error {
   constructor(cause?: unknown) {
-    super('The passcode was changed or removed, possibly in another tab. Reload this tab.');
+    super(cause ? 'The passcode storage is unavailable' : 'The passcode was changed or removed, possibly in another tab. Reload this tab.');
     this.name = 'PasscodeStorageError';
     (this as any).cause = cause;
   }
@@ -61,6 +61,8 @@ export async function isPasscodeStoragePersisted() {
     const passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
     return getPasscodeMode(passcode, !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data'));
   } catch(error) {
+    // * not every caller fails with it
+    log.error('mode', error);
     // * without the mode nothing may be written, and the write must not pass for a stored one
     throw new PasscodeStorageError(error);
   }

@@ -9,6 +9,15 @@ const crypt = (bytes: Uint8Array, key: CryptoKey) => new Uint8Array(Array.from(b
 const encryptForTest = (data: Record<string, unknown>, key: CryptoKey) => crypt(new TextEncoder().encode(JSON.stringify(data)), key);
 const decryptForTest = (bytes: Uint8Array, key: CryptoKey) => JSON.parse(new TextDecoder().decode(crypt(bytes, key)));
 
+const isJSON = (bytes: Uint8Array) => {
+  try {
+    JSON.parse(new TextDecoder().decode(bytes));
+    return true;
+  } catch{
+    return false;
+  }
+};
+
 const cryptoGate = vi.hoisted(() => ({beforeEncrypt: undefined as () => Promise<void>, beforeDecrypt: undefined as () => Promise<void>, decrypts: 0}));
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
@@ -20,8 +29,10 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
         ++cryptoGate.decrypts;
         await cryptoGate.beforeDecrypt?.();
       }
-      const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData);
-      return bytes.map((byte) => byte ^ key.id);
+      const bytes = new Uint8Array(method === 'aes-local-encrypt' ? data : encryptedData).map((byte) => byte ^ key.id);
+      // * AES-GCM tells a wrong key or a damaged record by itself
+      if(method === 'aes-local-decrypt' && !isJSON(bytes)) throw new DOMException('', 'OperationError');
+      return bytes;
     }
   }
 }));
@@ -250,6 +261,76 @@ describe('a write over the record this tab last read or wrote', () => {
     expect(await stored(a)).toEqual({account1: 'a1', account2: 'a2', account3: 'b3', account4: 'a4'});
   });
 
+  it('reads the record on disk once, and serializes only what has changed', async() => {
+    const a = await openTab();
+    const untouched = {toJSON: vi.fn(() => 'untouched')};
+    await save(a, 'account2', untouched);
+    untouched.toJSON.mockClear();
+    const read = vi.spyOn(a.IDBStorage.prototype, 'get');
+    const write = vi.spyOn(a.IDBStorage.prototype, 'compareAndSave');
+
+    await save(a, 'account1', 'a1');
+
+    // * the write itself reads it, in its own transaction
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    expect(untouched.toJSON).not.toHaveBeenCalled();
+    expect(await stored(a)).toEqual({...initial(), account1: 'a1', account2: 'untouched'});
+  });
+
+  it('looks before encrypting while another tab writes as well, and stops once it is alone', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+    let encrypts = 0;
+    cryptoGate.beforeEncrypt = async() => void ++encrypts;
+    const encryptsOf = async(tab: Tab, value: string) => {
+      encrypts = 0;
+      await save(tab, 'account1', value);
+      return encrypts;
+    };
+
+    await save(b, 'account2', 'b');
+    // * the first time it could not know
+    expect(await encryptsOf(a, '1')).toBe(2);
+    await save(b, 'account2', 'b2');
+    expect(await encryptsOf(a, '2')).toBe(1);
+
+    const read = vi.spyOn(a.IDBStorage.prototype, 'get');
+    expect(await encryptsOf(a, '3')).toBe(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await encryptsOf(a, '4')).toBe(1);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(await stored(a)).toEqual({...initial(), account1: '4', account2: 'b2'});
+  });
+
+  it('stores what JSON would: no entry without a value, and any name', async() => {
+    const a = await openTab();
+    await a.layer.save(['account1', '"quoted", name', '__proto__', '7'], [undefined, 'a', {b: 1}, null]);
+    await save(a, 'account2', undefined);
+
+    const data = await stored(a);
+    expect(Object.keys(data).sort()).toEqual(['"quoted", name', '7', '__proto__', 'account3']);
+    expect(data['"quoted", name']).toBe('a');
+    expect(data['7']).toBeNull();
+    expect(Object.getOwnPropertyDescriptor(data, '__proto__').value).toEqual({b: 1});
+  });
+
+  it('shows the newest of two changes while the first is being written', async() => {
+    const a = await openTab();
+    const encryption = createGate();
+    cryptoGate.beforeEncrypt = encryption.pass;
+
+    const first = a.layer.save('account1', 'first');
+    await encryption.arrived;
+    const second = a.layer.save('account1', 'second');
+    await Promise.resolve();
+    expect(await a.layer.get(['account1'])).toEqual(['second']);
+    encryption.open();
+    await Promise.all([first, second]);
+
+    expect(await a.layer.get(['account1'])).toEqual(['second']);
+    expect((await stored(a)).account1).toBe('second');
+  });
+
   it('writes nothing once the record has changed past its first bytes', async() => {
     const a = await openTab();
     const damaged = (await storedCiphertext(a)).slice();
@@ -364,6 +445,8 @@ describe('a write the disk refuses with a passcode', () => {
     const a = await openTab();
     const storage = new a.AppStorage<{token: string}, any>(a.getDatabaseState(1), 'webapp');
     await storage.set({token: 'before'});
+    // * the record is only read separately once another tab has written it
+    await new a.IDBStorage(a.getDatabaseState(1), 'webapp__encrypted').save('data', encryptForTest({token: 'other'}, KEY));
 
     vi.spyOn(a.IDBStorage.prototype, method as 'compareAndSave').mockRejectedValue(new Error('disk failure'));
 
@@ -432,12 +515,44 @@ describe('what a tab reads after a write the disk refused', () => {
     vi.spyOn(a.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('disk failure'));
     await expect(storage.set({token: 'refused'})).rejects.toThrow('disk failure');
     vi.spyOn(a.IDBStorage.prototype, 'get').mockRejectedValueOnce(new Error('disk failure'));
-    await storage.get('other');
+    await expect(storage.get('other')).rejects.toThrow('disk failure');
 
     await storage.set({token: 'after'});
 
     const record = await new a.IDBStorage(a.getDatabaseState(1), 'webapp__encrypted').get('data') as Uint8Array;
     expect(decryptForTest(record, KEY)).toEqual({token: 'after'});
+  });
+});
+
+describe('a record that cannot be read', () => {
+  it('is not an empty store to a tab with another key', async() => {
+    const a = await openTab();
+    await new a.AppStorage<{token: string}, any>(a.getDatabaseState(1), 'webapp').set({token: 'stored'});
+
+    const b = await openTab();
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(1), 'webapp');
+    b.EncryptionKeyStore.save(NEXT_KEY);
+
+    await expect(storage.get('token')).rejects.toThrow('The passcode was changed');
+  });
+
+  it('keeps the error of a decrypt that failed for another reason than the key', async() => {
+    const a = await openTab({key: null});
+    a.EncryptionKeyStore.save(KEY);
+    cryptoGate.beforeDecrypt = () => Promise.reject(new Error('the crypto worker is gone'));
+
+    await expect(a.layer.get(['account1'])).rejects.toThrow('the crypto worker is gone');
+  });
+
+  it('is left as another tab has written it when a migration is rolled back', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+
+    const {restore} = await a.layer.readForTransition();
+    await save(b, 'account3', 'newer');
+
+    await expect(restore()).resolves.toBeUndefined();
+    expect(await stored(a)).toEqual({...initial(), account3: 'newer'});
+    expect(await a.layer.get(['account3'])).toEqual(['newer']);
   });
 });
 
