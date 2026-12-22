@@ -1,5 +1,5 @@
-import {mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import {expect, Page, type TestInfo} from '@playwright/test';
 import {zipSync} from 'fflate';
 import {trackBrowserErrors} from './accessibility.helpers';
@@ -167,6 +167,41 @@ function collectLayoutComplaints() {
   return complaints;
 }
 
+/**
+ * Puts the deployed Content-Security-Policy on the loaded sandbox. A policy added as a `<meta>`
+ * applies to every later request of the document; sent as a header from the start it would also
+ * block the dev server's own inline scripts.
+ */
+async function enforceDeploymentCsp(page: Page) {
+  const headers = readFileSync(resolve('deploy/teagram-web/security-headers.conf'), 'utf8');
+  const policy = headers.match(/add_header Content-Security-Policy "([^"]+)" always;/)?.[1];
+  expect(policy).toBeTruthy();
+
+  const blocksDataRequests = await page.evaluate(async(content) => {
+    const meta = document.createElement('meta');
+    meta.httpEquiv = 'Content-Security-Policy';
+    meta.content = content;
+    document.head.append(meta);
+    return fetch('data:,probe').then(() => false, () => true);
+  }, policy);
+  expect(blocksDataRequests).toBe(true);
+}
+
+/** Inked (not white) pixels in a centred square of `canvas`, `share` of its shorter side wide, `offsetY` down from the top. */
+function countInkPixels(canvas: HTMLCanvasElement, {share, offsetY}: {share: number, offsetY: number}) {
+  const side = Math.round(Math.min(canvas.width, canvas.height) * share);
+  if(!side) return 0;
+  const x = Math.round((canvas.width - side) / 2);
+  const y = Math.round(canvas.height * offsetY - side / 2);
+  const {data} = canvas.getContext('2d').getImageData(x, y, side, side);
+  let ink = 0;
+  for(let i = 0; i < data.length; i += 4) {
+    // the link QR tints its logo with the theme's accent, so ink is anything well short of white
+    if(data[i + 3] > 200 && data[i] + data[i + 1] + data[i + 2] < 600) ++ink;
+  }
+  return ink;
+}
+
 /** Complaints that survive a second look — content that settles late is not a violation. */
 async function layoutComplaints(page: Page): Promise<string[]> {
   const first = await page.evaluate(collectLayoutComplaints);
@@ -182,6 +217,29 @@ function reduceAnimations() {
   setAppSettings('liteMode', 'motion', true);
   document.body.classList.remove('animation-level-2');
 }
+
+// The profile QR is one card of a bigger canvas: its code is centred 270px down a 472px-tall one.
+const QR_CODE_STORIES = [
+  {id: 'myQrCode', canvas: 'canvas[class*="captureCanvas"]', code: {share: 0.4, offsetY: 270 / 472}, logo: {share: 0.08, offsetY: 270 / 472}},
+  {id: 'linkQrCode', canvas: 'canvas[class*="_qr_"]', code: {share: 0.9, offsetY: 0.5}, logo: {share: 0.14, offsetY: 0.5}}
+];
+
+for(const story of QR_CODE_STORIES) test(`draws the ${story.id} code and logo under the deployment CSP`, async({page}) => {
+  await preparePopupSandbox(page, false);
+  await enforceDeploymentCsp(page);
+  await page.evaluate(() => {
+    const blocked: string[] = (window as any).blockedRequests = [];
+    document.addEventListener('securitypolicyviolation', (event) => {
+      if(event.effectiveDirective === 'connect-src') blocked.push(event.blockedURI);
+    });
+  });
+
+  expect(await openStory(page, story.id)).toBeNull();
+  const canvas = page.locator('.popup.active').last().locator(story.canvas);
+  await expect.poll(() => canvas.evaluate(countInkPixels, story.code), {timeout: SHOWN_TIMEOUT}).toBeGreaterThan(1000);
+  expect(await canvas.evaluate(countInkPixels, story.logo)).toBeGreaterThan(50);
+  expect(await page.evaluate(() => (window as any).blockedRequests)).toEqual([]);
+});
 
 for(const reduced of [false, true]) for(let part = 0; part < PARTS; ++part) test(`every popup story opens and becomes visible (part ${part + 1}/${PARTS}${reduced ? ', reduced animations' : ''})`, async({page}) => {
   // A part still walks a slice of the registry, more than the config's per-test default allows.
