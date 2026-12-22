@@ -346,18 +346,10 @@ export default class ChatInput {
     this.newMessageWrapper.append(this.inputMessageContainer);
     this.messageInput = this.inputField.input;
     this.chatInput.classList.add('rich-message-input');
-    const scheduleRichMessageInput = () => {
-      if(this.richMessageInput || this.richMessageInputLoad) return;
-      if(this.richMessageInputFocusTimeout !== undefined) return;
-      this.richMessageInputFocusTimeout = setTimeout(() => {
-        this.richMessageInputFocusTimeout = undefined;
-        void this.ensureRichMessageInput();
-      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
-    };
-    this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
+    this.listenerSetter.add(this.messageInput)('focusin', () => this.scheduleRichMessageInput());
     this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
     this.listenerSetter.add(this.messageInput)('input', (event) => {
-      if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
+      if(this.messageInput.ownerDocument.activeElement === this.messageInput) this.scheduleRichMessageInput();
       this.onMessageInput(event);
     });
     this.listenerSetter.add(this.messageInput)('keydown', (event: KeyboardEvent) => {
@@ -419,6 +411,16 @@ export default class ChatInput {
     };
   }
 
+  private scheduleRichMessageInput(at = Date.now() + RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY) {
+    if(this.richMessageInput || this.richMessageInputLoad) return;
+    if(this.richMessageInputFocusTimeout !== undefined) return;
+    this.richMessageInputFocusAt = at;
+    this.richMessageInputFocusTimeout = setTimeout(() => {
+      this.richMessageInputFocusTimeout = undefined;
+      void this.ensureRichMessageInput();
+    }, at - Date.now());
+  }
+
   private cancelEditorTimer() {
     if(this.richMessageInputFocusTimeout === undefined) return;
     clearTimeout(this.richMessageInputFocusTimeout);
@@ -455,6 +457,7 @@ export default class ChatInput {
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
+  private richMessageInputFocusAt: number;
 
   private mountMessageInputAccessories() {
     if(this.richMessageInput) {
@@ -5057,7 +5060,8 @@ export default class ChatInput {
     ephemeral,
     text,
     collapseInputField,
-    onSending
+    onSending,
+    onUnsent
   }: {
     sendingParams: MessageSendingParams,
     inputField?: InputFieldAnimated,
@@ -5065,6 +5069,8 @@ export default class ChatInput {
     collapseInputField?: () => void,
     /** once the checks are through, right before anything goes: its text as `textMessages` messages */
     onSending?: (textMessages: number) => void,
+    /** the text failed before its message was queued, so nothing in the chat holds it */
+    onUnsent?: (text: string, entities: MessageEntity[], richMessage?: RichMessage) => void,
     chatType?: ChatType,
     forwarding?: ChatInput['forwarding'],
     /** media of its own, one message sent after the text: a story shared with a comment */
@@ -5217,7 +5223,7 @@ export default class ChatInput {
           return;
         }
 
-        managers.appMessagesManager.sendText({
+        Promise.resolve(managers.appMessagesManager.sendText({
           ...sendTextParams,
           ...sendingParams,
           text: part,
@@ -5227,7 +5233,7 @@ export default class ChatInput {
           webPage: richMessage || index ? undefined : sendTextParams.webPage,
           webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
           invertMedia: richMessage ? undefined : sendTextParams.invertMedia
-        });
+        })).catch((error: ApiError) => error?.queued || onUnsent?.(value, entities, richMessage?.output));
       });
     }
 
@@ -5353,6 +5359,7 @@ export default class ChatInput {
     // what goes, as it is read right below
     const {totalEntities} = this.getValueAndEntities(this.messageInput);
     let left = false;
+    let restoreUnsent: ReturnType<ChatInput['keepUnsentText']>;
     const result = await ChatInput.sendMessageWithForward({
       inputField: this.messageInputField,
       collapseInputField: () => this.setMessageInputExpanded(false, true),
@@ -5395,9 +5402,12 @@ export default class ChatInput {
         // the next press has a field of its own now, while the rest of this one goes
         this.sendingMessage = undefined;
         // the draft clears its text asks for come back after the field moved on to the next message
-        if(textMessages && clearDraft && !ephemeral && !PEER_EXCEPTIONS.has(chat.type)) {
-          this.ownSends.push({clears: textMessages, until: Date.now() + OWN_DRAFT_CLEAR_TIMEOUT});
-        }
+        const keepsDraft = clearDraft && !PEER_EXCEPTIONS.has(chat.type);
+        const ownSend = textMessages && keepsDraft && !ephemeral ?
+          {clears: textMessages, until: Date.now() + OWN_DRAFT_CLEAR_TIMEOUT} :
+          undefined;
+        if(ownSend) this.ownSends.push(ownSend);
+        if(textMessages) restoreUnsent = this.keepUnsentText(keepsDraft, ownSend, sendingParams.effect);
 
         this.forgetWebPage();
         this.clearInput(false);
@@ -5407,7 +5417,8 @@ export default class ChatInput {
         }
         this.setMessageInputExpanded(false, true);
         this.updateSendBtn();
-      }
+      },
+      onUnsent: (text, entities, richMessage) => restoreUnsent?.(text, entities, richMessage)
     });
 
     if(!result || !result.messageCount || !left || !middleware()) {
@@ -5426,6 +5437,34 @@ export default class ChatInput {
 
     this.updateSendBtn();
     this.onMessageSent2?.();
+  }
+
+  /** Puts back the text of a send that failed before its message was queued, unless something newer is there */
+  private keepUnsentText(keepsDraft: boolean, ownSend: OwnSend, effect: DocId) {
+    const {managers, noWebPage} = this;
+    const {peerId, threadId, monoforumThreadId} = this.chat;
+    const replyTo = this.helperType === 'reply' && this.getReplyTo();
+    const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
+
+    return async(text: string, entities: MessageEntity[], richMessage?: RichMessage) => {
+      this.forgetOwnSend(ownSend);
+      const {chat, messageInput} = this;
+      if(chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
+        // a draft written there since is newer
+        const draftThreadId = threadId || monoforumThreadId as number;
+        if(keepsDraft && !await managers.appDraftsManager.getDraft(peerId, draftThreadId)) {
+          managers.appDraftsManager.setDraft(peerId, draftThreadId, text, entities);
+        }
+      } else if(!this.editMsgId && this.isInputEmpty()) {
+        this.noWebPage = noWebPage;
+        if(replyTo && !this.helperType) this.initMessageReply(replyTo);
+        const focused = messageInput.ownerDocument.activeElement === messageInput;
+        const value = draftTextWithEntities({message: text, entities} as DraftMessage.draftMessage);
+        this.setInputValue(value, false, focused, undefined, richMessage);
+        this.setEffect(effect);
+        if(focused && loadAt) this.scheduleRichMessageInput(loadAt);
+      }
+    };
   }
 
   private forgetOwnSend(ownSend: OwnSend) {

@@ -259,6 +259,26 @@ test('a mobile notification waits for the selected chat to open and the queued m
   }
 });
 
+test('a mobile notification jumps in a loaded chat that has no render pending', async() => {
+  const {manager, render, setPeer, waitForRender} = messageNavigation(false);
+  Object.assign(manager.chat, {peerId, type: 'chat'});
+  vi.spyOn(manager, 'isSamePeer').mockReturnValue(true);
+  mediaSizes.activeScreen = ScreenSize.mobile;
+  document.body.classList.add(LEFT_COLUMN_ACTIVE_CLASSNAME);
+  try {
+    const {click, clear} = await nativeClick();
+    await waitForRender();
+    expect(setPeer).toHaveBeenCalledWith(expect.objectContaining({peerId, lastMsgId: 9}));
+    expect(clear).not.toHaveBeenCalled();
+    render.resolve();
+    await click;
+    expect(manager.selectTab).toHaveBeenCalledWith(APP_TABS.CHAT, undefined);
+    expect(clear).toHaveBeenCalledExactlyOnceWith(1);
+  } finally {
+    document.body.classList.remove(LEFT_COLUMN_ACTIVE_CLASSNAME);
+  }
+});
+
 test.each(['message', 'story'])('a dropped native %s lookup never prompts or switches back', async(kind) => {
   const {manager} = navigation();
   const lookup = deferredPromise<any>();

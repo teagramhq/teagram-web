@@ -320,6 +320,8 @@ declare global {
     handled?: boolean,
     authKeyRecoveryId?: number,
     originalError?: any,
+    /** a send that failed with its message already in the chat, or offered for a retry */
+    queued?: boolean,
   };
 
   // read it through getElectronHelpers() from @helpers/electronHelpers — a bare `typeof` check also

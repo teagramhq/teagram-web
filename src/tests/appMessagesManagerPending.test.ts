@@ -1,5 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import '@helpers/peerIdPolyfill';
+import deferredPromise from '@helpers/cancellablePromise';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
 
 describe('AppMessagesManager pending message reconciliation', () => {
@@ -79,5 +80,31 @@ describe('AppMessagesManager pending message reconciliation', () => {
       message: serverMessage,
       tempId
     }));
+  });
+
+  it('marks a failure of a queued message, so the composer does not restore its text', async() => {
+    const manager = new AppMessagesManager() as any;
+    Object.assign(manager, {
+      getMessagePeer: () => -777,
+      getHistoryMessagesStorage: () => ({key: '-777_history'}),
+      getMonoforumThreadId: (): undefined => undefined
+    });
+    const message = {id: 3.0001, promise: deferredPromise<void>(), send: vi.fn()};
+
+    manager.beforeMessageSending(message, {noOutgoingMessage: true});
+    const failed = expect(message.promise).rejects.toMatchObject({queued: true});
+    message.promise.reject({type: 'CHAT_WRITE_FORBIDDEN'});
+    await failed;
+  });
+
+  it('marks a failed ephemeral send, which is offered for a retry', async() => {
+    const manager = new AppMessagesManager() as any;
+    Object.assign(manager, {
+      invokeWithRichMessageReferenceRetry: () => Promise.reject({type: 'CHAT_WRITE_FORBIDDEN'}),
+      registerEphemeralRetry: vi.fn()
+    });
+
+    await expect(manager.sendEphemeralMessage({peerId: -777, receiverId: 5, message: 'x'}))
+    .rejects.toMatchObject({queued: true});
   });
 });

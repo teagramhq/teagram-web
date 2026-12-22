@@ -185,23 +185,68 @@ test('a forced clear does not schedule a load for Safari internal refocus', asyn
   }
 });
 
-test('a rejected send has left the field already, and the next edit starts a fresh delay', async() => {
-  const {input, field, type, load, sendText} = focusPlainComposer();
+test('a rejected send leaves the original focus delay active when the draft stays in the field', async() => {
+  const {input, field, load, sendText} = focusPlainComposer();
   await vi.advanceTimersByTimeAsync(500);
   const rejected = Promise.reject(new Error('offline'));
   void rejected.catch(() => {});
   sendText.mockReturnValueOnce(rejected);
 
   await input.sendMessage();
-  expect(field.textContent).toBe('');
-  await vi.advanceTimersByTimeAsync(1000);
-  expect(load).not.toHaveBeenCalled();
-  type('next');
-  await vi.advanceTimersByTimeAsync(999);
-  expect(load).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(field.textContent).toBe('next');
+  expect(field.textContent).toBe('hello');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(field.textContent).toBe('hello');
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+function sendThatFailsLater(sendText: ReturnType<typeof vi.fn>) {
+  const pending = deferredPromise<void>();
+  sendText.mockReturnValueOnce(pending);
+  return async(error: unknown) => {
+    pending.reject(error);
+    await vi.advanceTimersByTimeAsync(0);
+  };
+}
+
+test('a send that fails after its message was queued leaves the field empty', async() => {
+  const {input, field, sendText} = focusPlainComposer();
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  await fail({type: 'CHAT_WRITE_FORBIDDEN', queued: true});
+  expect(field.textContent).toBe('');
+});
+
+test('a send that fails before queuing keeps what was typed after it', async() => {
+  const {input, field, type, sendText} = focusPlainComposer();
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  type('next');
+  await fail(new Error('offline'));
+  expect(field.textContent).toBe('next');
+});
+
+test('a send that fails before queuing saves the draft of a chat that was left', async() => {
+  const {input, field, chat, sendText} = focusPlainComposer();
+  const setDraft = vi.fn();
+  Object.assign(rootScope.managers.appDraftsManager, {setDraft});
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  chat.peerId = 43;
+  await fail(new Error('offline'));
+  expect(field.textContent).toBe('');
+  expect(setDraft).toHaveBeenCalledExactlyOnceWith(42, undefined, 'hello', []);
+});
+
+test('a send that fails before queuing stops waiting for its draft clear', async() => {
+  const {input, sendText} = focusPlainComposer();
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  await fail(new Error('offline'));
+  expect((input as any).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(false);
 });
 
 test('paste after a quick send requests the editor immediately', async() => {

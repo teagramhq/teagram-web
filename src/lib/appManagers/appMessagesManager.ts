@@ -1417,6 +1417,7 @@ export class AppMessagesManager extends AppManager {
         type: 'message',
         params
       }, retryId);
+      if(error) error.queued = true;
       throw error;
     });
   }
@@ -5023,6 +5024,11 @@ export class AppMessagesManager extends AppManager {
     const monoforumThreadId = this.getMonoforumThreadId(peerId, message.saved_peer_id);
 
     message.storageKey = storage.key;
+    // * a failure from here on shows on the message, so the composer keeps the text of an earlier one only.
+    // * attached before the caller's handlers, for the mark to cross the worker with the rejection
+    message.promise?.catch((error: ApiError) => {
+      if(error) error.queued = true;
+    });
 
     const callbacks: Array<() => void> = [];
     if(options.isWelcome && !options.noOutgoingMessage) {

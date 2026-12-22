@@ -3777,8 +3777,8 @@ export class AppImManager extends EventListenerBase<{
       // return ret;
     }
 
-    // An opening chat still needs to queue the notification's message jump.
-    if(isSamePeer && !chat.peerChangeFailed && !(waitForRender && chat.setPeerPromise) &&
+    // A notification click jumps to its message, in a chat already loaded or still opening.
+    if(isSamePeer && !chat.peerChangeFailed && !waitForRender &&
       mediaSizes.activeScreen <= ScreenSize.medium && document.body.classList.contains(LEFT_COLUMN_ACTIVE_CLASSNAME)) {
       this.selectTab(APP_TABS.CHAT, animate);
       return false;
