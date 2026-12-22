@@ -29,6 +29,8 @@ export type PasscodeStorageValue = {
    * Startup must require the passcode and retry encryption until a cross-worker transition commits
    */
   recoveryPending?: boolean;
+  /** A logout of everything has not finished: the mode stays on with the record of the accounts gone already */
+  loggingOut?: boolean;
 };
 
 type AppStorageValue = {

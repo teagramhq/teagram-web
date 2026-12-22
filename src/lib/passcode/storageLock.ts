@@ -46,7 +46,7 @@ export async function isPasscodeStoragePersisted() {
   try {
     const passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
     // * a setup that has not finished may have encrypted stores already, before the record of the accounts
-    if(passcode?.recoveryPending) return true;
+    if(passcode?.recoveryPending || passcode?.loggingOut) return true;
     // * a record left behind without the passcode itself is dead
     return !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data');
   } catch(error) {

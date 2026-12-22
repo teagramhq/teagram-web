@@ -69,7 +69,7 @@ export function usePasscodeActions() {
       const stored = await commonStateStorage.get('passcode', false);
       if(!stored?.recoveryPending || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) return;
 
-      await commonStateStorage.set({passcode: {...setup, recoveryPending: false}});
+      await commonStateStorage.set({passcode: {...stored, recoveryPending: false}});
     });
   }
 
@@ -357,9 +357,9 @@ export function usePasscodeActions() {
     if(passcodeData.recoveryPending) {
       // * the passcode cannot be removed while its setup is being recovered
       await withPasscodeSnapshotLock(async() => {
-        // * another tab might have ended this setup, and then removed the passcode, while the key was being derived
+        // * another tab might have ended this setup, and then removed the passcode or logged out, while the key was derived
         const stored = await withPasscodeStorageLock(() => commonStateStorage.get('passcode', false), 'shared');
-        if(!stored?.encryptionSalt || !bytesCmpConstTime(stored.encryptionSalt, passcodeData.encryptionSalt)) {
+        if(!stored?.encryptionSalt || stored.loggingOut || !bytesCmpConstTime(stored.encryptionSalt, passcodeData.encryptionSalt)) {
           throw new PasscodeStorageError();
         }
 

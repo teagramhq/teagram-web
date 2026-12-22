@@ -35,6 +35,7 @@ import CacheStorageController from '@lib/files/cacheStorage';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import {withPasscodeStorageLock} from '@lib/passcode/storageLock';
 import {getCommonDatabaseState} from '@config/databases/state';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
@@ -591,8 +592,16 @@ export class ApiManager extends ApiManagerMethods {
 
   public static async forceLogOutAll() {
     const held = await beginChatPageSnapshotShift(1);
-    // * first: from here on no tab can write to an encrypted store, so nothing comes back behind the other clears
-    const clearEncryptedAccounts = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear();
+    // * first: from here on no tab can write to an encrypted store, so nothing comes back behind the other clears.
+    // * Without that record the passcode would read as off, so it is marked to stay on until they are done
+    const clearEncryptedAccounts = withPasscodeStorageLock(async() => {
+      try {
+        const passcode = await commonStateStorage.get('passcode', false);
+        if(passcode) await commonStateStorage.set({passcode: {...passcode, loggingOut: true}});
+      } finally {
+        await EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clearLocked();
+      }
+    });
     await clearEncryptedAccounts.catch(noop); // * reported below, the rest is cleared either way
 
     const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
@@ -600,12 +609,16 @@ export class ApiManager extends ApiManagerMethods {
 
     try {
       await sessionStorage.localStorageProxy('clear');
-      await Promise.all([
-        commonStateStorage.clear(),
-        clearEncryptedAccounts,
-        ...clearAllStoresPromises,
-        CacheStorageController.deleteAllStorages()
-      ]);
+      try {
+        await Promise.all([
+          clearEncryptedAccounts,
+          ...clearAllStoresPromises,
+          CacheStorageController.deleteAllStorages()
+        ]);
+      } finally {
+        // * last: it takes the passcode mode with it
+        await commonStateStorage.clear();
+      }
       // * the guest credentials went with both stores, deleting them again would need the passcode key
       notifyGuestCredentialInvalidation();
     } finally {

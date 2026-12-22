@@ -399,6 +399,40 @@ describe('logging out of everything', () => {
   });
 });
 
+describe('a tab that believes the passcode is off while another one logs out of everything', () => {
+  it('writes no keys to the unencrypted store while the logout clears it', async() => {
+    const b = await openTab({passcode: false});
+    const a = await openTab();
+    const [{ApiManager}, {default: rootScope}] = await Promise.all([import('@appManagers/apiManager'), import('@lib/rootScope')]);
+    vi.spyOn(rootScope, 'dispatchEvent').mockImplementation((): void => {});
+
+    const written: string[] = [];
+    const write = async() => {
+      for(const attempt of [
+        () => b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}}),
+        () => b.AccountController.updateStorageForLegacy({dc2_auth_key: 'secret', userId: 1 as any})
+      ]) {
+        written.push(await attempt().then(() => 'written', (error: Error) => error.name));
+      }
+    };
+    const proxy = a.sessionStorage.localStorageProxy.bind(a.sessionStorage);
+    a.sessionStorage.localStorageProxy = async(type: string, ...args: any[]) => {
+      if(type !== 'clear') return proxy(type, ...args);
+      // * the record of the accounts is gone already, the rest is not
+      await write();
+      await proxy(type, ...args);
+      await write();
+    };
+
+    await ApiManager.forceLogOutAll();
+
+    expect(written).toEqual(Array(4).fill('PasscodeStorageError'));
+    expect(plainValues()).toEqual([]);
+    const after = await openTab({passcode: false});
+    expect(await after.metadata.get('passcode')).toBeFalsy();
+  });
+});
+
 describe('a passcode removal while a tab that takes no lock saves', () => {
   it('keeps the newer record of the accounts and takes the plaintext back', async() => {
     const a = await openTab();
