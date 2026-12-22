@@ -148,6 +148,45 @@ test('a quick plain send defers loading until one second after the next edit', a
   expect(load).toHaveBeenCalledTimes(1);
 });
 
+test('a delayed send clear preserves a draft retyped to the same text', async() => {
+  const {input, field, type, load} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  const pendingSend = deferredPromise<{value: string, messageCount: number}>();
+  const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockReturnValueOnce(pendingSend);
+  onTestFinished(() => send.mockRestore());
+  const sending = input.sendMessage();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(ChatInput.sendMessageWithForward).toHaveBeenCalledOnce();
+
+  type('hello!');
+  type('hello');
+  pendingSend.resolve({value: 'hello', messageCount: 1});
+  await sending;
+  await input.setDraft(undefined, true, true);
+  await vi.advanceTimersByTimeAsync(1000);
+
+  expect(field.textContent).toBe('hello');
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a delayed draft lookup preserves text retyped to the same value', async() => {
+  const {input, field, type, load} = focusPlainComposer();
+  await vi.advanceTimersByTimeAsync(500);
+  const pendingDraft = deferredPromise<undefined>();
+  vi.mocked(rootScope.managers.appDraftsManager.getDraft).mockReturnValueOnce(pendingDraft);
+  const clearing = input.setDraft(undefined, true, true);
+
+  type('hello!');
+  type('hello');
+  pendingDraft.resolve(undefined);
+  await clearing;
+  await vi.advanceTimersByTimeAsync(1000);
+
+  expect(field.textContent).toBe('hello');
+  expect(load).toHaveBeenCalledTimes(1);
+});
+
 test('refocusing after a quick send starts a fresh one-second delay', async() => {
   const {field, load} = await sendQuickly();
   field.blur();

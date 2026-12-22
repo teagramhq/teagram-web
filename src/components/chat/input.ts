@@ -290,6 +290,14 @@ export default class ChatInput {
       this.editMsgId === editMsgId && this.inputValueGeneration === inputGeneration;
   }
 
+  private shouldIgnoreSentInputClear(peerId: PeerId, threadId?: number) {
+    const pending = this.pendingSentInputClear;
+    if(!pending || pending.peerId !== peerId || pending.threadId !== threadId) return false;
+    if(pending.editorLoadGeneration === this.editorLoadGeneration && pending.isCurrent()) return false;
+    this.pendingSentInputClear = undefined;
+    return true;
+  }
+
   private createMediaServices(): RichMediaUploadServices {
     return {
       capture: () => {
@@ -336,8 +344,6 @@ export default class ChatInput {
     this.chatInput.classList.add('rich-message-input');
     const scheduleRichMessageInput = () => {
       if(this.richMessageInput || this.richMessageInputLoad) return;
-      // Even an edit back to the submitted text belongs to the next message.
-      ++this.editorLoadGeneration;
       if(this.richMessageInputFocusTimeout !== undefined) return;
       this.richMessageInputFocusTimeout = setTimeout(() => {
         this.richMessageInputFocusTimeout = undefined;
@@ -347,6 +353,8 @@ export default class ChatInput {
     this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
     this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
     this.listenerSetter.add(this.messageInput)('input', (event) => {
+      // Even an edit back to the submitted text belongs to the next message.
+      ++this.editorLoadGeneration;
       if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
       this.onMessageInput(event);
     });
@@ -443,6 +451,7 @@ export default class ChatInput {
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
   private editorLoadGeneration = 0;
+  private pendingSentInputClear?: {peerId: PeerId, threadId?: number, editorLoadGeneration: number, isCurrent: () => boolean};
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
 
   private mountMessageInputAccessories() {
@@ -2009,12 +2018,14 @@ export default class ChatInput {
 
       // We don't have draft functionality when in the global monoforum chat, but we still need to clear the input right after sending the message
       if(!draft && force && this.chat.peerId === peerId && this.chat.isMonoforum) {
+        if(this.shouldIgnoreSentInputClear(peerId, threadId || monoforumThreadId)) return;
         this.setDraft(draft, true, force);
         return;
       }
 
       if(this.chat.threadId !== threadId || this.chat.monoforumThreadId !== monoforumThreadId || this.chat.peerId !== peerId || PEER_EXCEPTIONS.has(this.chat.type)) return;
       if(!draft) {
+        if(force && this.shouldIgnoreSentInputClear(peerId, threadId || monoforumThreadId)) return;
         // a pending local save means the user is actively typing newer content —
         // let it win and sync normally instead of clobbering it with the remote clear.
         // but a forced clear is our OWN send completing (clearDraft: true), so always
@@ -2824,14 +2835,23 @@ export default class ChatInput {
   public async setDraft(draft?: MyDraftMessage, fromUpdate = true, force = false) {
     if(PEER_EXCEPTIONS.has(this.chat.type)) return false;
 
+    if(force) {
+      const threadId = this.chat.threadId || this.chat.monoforumThreadId;
+      if(this.shouldIgnoreSentInputClear(this.chat.peerId, threadId)) return false;
+      const pending = this.pendingSentInputClear;
+      if(pending?.peerId === this.chat.peerId && pending.threadId === threadId) this.pendingSentInputClear = undefined;
+    }
+
     const middleware = this.getMiddleware();
     const generation = this.inputValueGeneration;
+    const editorLoadGeneration = this.editorLoadGeneration;
     // If the editor is already loading, let its schema settle before fetching or applying a draft.
     if(this.richMessageInputLoad) await this.richMessageInputLoad;
     if(this.richMessageInput) await this.richMessageInput.richReady;
     if(!middleware() || generation !== this.inputValueGeneration) return false;
     const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
-    const isCurrent = () => middleware() && generation === this.inputValueGeneration && contentIsCurrent(this.messageInputEditor);
+    const isCurrent = () => middleware() && generation === this.inputValueGeneration &&
+      editorLoadGeneration === this.editorLoadGeneration && contentIsCurrent(this.messageInputEditor);
 
     if(!draft) {
       const isMonoforumParent = this.chat.isMonoforum && !this.chat.monoforumThreadId;
@@ -5121,9 +5141,11 @@ export default class ChatInput {
     }
 
     const {peerId} = chat;
+    const editorLoadGeneration = this.editorLoadGeneration;
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
     const messageInputContextIsCurrent = this.captureMessageInputContext();
-    const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
+    const isCurrent = () => messageInputContextIsCurrent() &&
+      editorLoadGeneration === this.editorLoadGeneration && contentIsCurrent(this.messageInputEditor);
     if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) {
       return;
     }
@@ -5139,38 +5161,57 @@ export default class ChatInput {
 
     if(!editMsgId) {
       const isEphemeral = !!sendingParams.ephemeral;
-      const result = await ChatInput.sendMessageWithForward({
-        inputField: this.messageInputField,
-        collapseInputField: () => this.setMessageInputExpanded(false, true),
-        sendingParams,
-        chatType: chat.type,
-        forwarding: this.forwarding,
-        forwardParams: this.forwarding ? {
-          dropAuthor: !this.forwardingHasProtectedRichMessages &&
-            this.forwardElements &&
-            this.forwardElements.hideSender.checkboxField.checked,
-          dropCaptions: !this.forwardingHasProtectedRichMessages && this.isDroppingCaptions()
-        } : undefined,
-        sendTextParams: {
-          noWebPage,
-          webPage: this.getWebPagePromise ? undefined : this.willSendWebPage,
-          webPageOptions: this.webPageOptions,
-          invertMedia: this.willSendWebPage ? this.invertMedia : undefined,
-          // the welcome composer keeps no draft, and the one it would clear is the group's own
-          clearDraft: !this.isWelcomeComposer
-        },
-        slowModeParams: this.getDefaultParamsForSlowModeTooltip(),
-        paidMessageInterceptor: this.paidMessageInterceptor,
-        ephemeral: isEphemeral
-      });
+      const sentInputClear = {
+        peerId,
+        threadId: chat.threadId || chat.monoforumThreadId,
+        editorLoadGeneration,
+        isCurrent
+      };
+      const clearSentInputClear = () => {
+        if(this.pendingSentInputClear === sentInputClear) this.pendingSentInputClear = undefined;
+      };
+      this.pendingSentInputClear = sentInputClear;
+      let result: Awaited<ReturnType<typeof ChatInput.sendMessageWithForward>>;
+      try {
+        result = await ChatInput.sendMessageWithForward({
+          inputField: this.messageInputField,
+          collapseInputField: () => this.setMessageInputExpanded(false, true),
+          sendingParams,
+          chatType: chat.type,
+          forwarding: this.forwarding,
+          forwardParams: this.forwarding ? {
+            dropAuthor: !this.forwardingHasProtectedRichMessages &&
+              this.forwardElements &&
+              this.forwardElements.hideSender.checkboxField.checked,
+            dropCaptions: !this.forwardingHasProtectedRichMessages && this.isDroppingCaptions()
+          } : undefined,
+          sendTextParams: {
+            noWebPage,
+            webPage: this.getWebPagePromise ? undefined : this.willSendWebPage,
+            webPageOptions: this.webPageOptions,
+            invertMedia: this.willSendWebPage ? this.invertMedia : undefined,
+            // the welcome composer keeps no draft, and the one it would clear is the group's own
+            clearDraft: !this.isWelcomeComposer
+          },
+          slowModeParams: this.getDefaultParamsForSlowModeTooltip(),
+          paidMessageInterceptor: this.paidMessageInterceptor,
+          ephemeral: isEphemeral
+        });
+      } catch(error) {
+        clearSentInputClear();
+        throw error;
+      }
 
       if(!result || !result.messageCount || !isCurrent()) {
+        if(!result || !result.messageCount || !messageInputContextIsCurrent()) clearSentInputClear();
         return;
       }
 
       if(isEphemeral) {
+        clearSentInputClear();
         this.onMessageSent(true, true, true);
       } else if(PEER_EXCEPTIONS.has(this.chat.type)) {
+        clearSentInputClear();
         this.onMessageSent(true);
       } else {
         this.onMessageSent(false, false);
@@ -5179,6 +5220,7 @@ export default class ChatInput {
       // this.onMessageSent();
 
       if(!result.value) {
+        clearSentInputClear();
         this.onMessageSent();
       }
 
