@@ -11,12 +11,14 @@ const STORY_REACTION_LOC_KEY = 'REACT_STORY';
 const handledPushClickIds = new Set<string>();
 const inFlightPushClickIds = new Set<string>();
 
-function showSwitchFailure(): Promise<boolean> {
-  return hotReloadGuard.confirmationPopup({
+function showSwitchFailure(): boolean {
+  const dismissal = hotReloadGuard.confirmationPopup({
     titleLangKey: 'MultiAccount.SwitchFailedTitle',
     descriptionLangKey: 'MultiAccount.SwitchFailed',
     button: {langKey: 'OK', isCancel: true}
-  }).then(() => true, () => true);
+  });
+  void dismissal.then((): void => undefined, (): void => undefined);
+  return true;
 }
 
 export function handlePushNotificationClick(

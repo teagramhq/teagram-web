@@ -155,6 +155,28 @@ test('opens the default app when push_settings cannot be read for a notification
   expect(new URL(openWindow.mock.calls[0][0]).searchParams.has('account')).toBe(false);
 });
 
+test('opens the configured base URL for a generic notification clicked during a routing outage', async() => {
+  const {push, click, read, showNotification, openWindow} = await startWorkerWithFailedRead('push_keys_ids_with_accounts', {
+    push_keys_ids_with_accounts: [],
+    push_keys_ids_base64: ['third-key'],
+    push_accounts: {3: 300},
+    push_settings: {baseUrl: 'https://custom.teagram.test/base/?account=9'}
+  });
+
+  await push({p: 'third-key.encrypted'});
+  expect(showNotification).toHaveBeenCalledOnce();
+  const genericNotification = showNotification.mock.calls[0][1].data;
+  read.mockRejectedValueOnce(new Error('storage unavailable'));
+
+  await click(genericNotification);
+
+  expect(openWindow).toHaveBeenCalledOnce();
+  const openedUrl = new URL(openWindow.mock.calls[0][0]);
+  expect(openedUrl.origin + openedUrl.pathname).toBe('https://custom.teagram.test/base/');
+  expect(openedUrl.searchParams.has('account')).toBe(false);
+  expect(mocks.invoke.mock.calls.some(([method]) => method === 'pushClick')).toBe(false);
+});
+
 test('suppresses plaintext pushes while mute state is unreadable and honors the saved mute after recovery', async() => {
   const {push, read, showNotification} = await startWorkerWithFailedRead('push_mute_until', {
     push_mute_until: Date.now() + 86400e3,
@@ -222,7 +244,7 @@ test.each([false, true])('retries failed startup reads when routing a click (sec
     expect.objectContaining({accountNumber: 3, user_id: 300}), false, tab, undefined, 10_000);
 });
 
-test('shows a switch failure after a notification recipient conflict', async() => {
+test('does not redeliver an acknowledged recipient conflict on a ping while its popup is open', async() => {
   mocks.read.mockImplementation(async(key) => {
     if(key === 'push_accounts') return {3: 300};
     if(key === 'push_keys_ids_base64') return ['slot-three-key'];
@@ -238,6 +260,14 @@ test('shows a switch failure after a notification recipient conflict', async() =
   vi.stubGlobal('setInterval', vi.fn());
 
   const {onPing} = await import('@lib/serviceWorker/push');
+  let popupOpen = true;
+  mocks.invoke.mockImplementation((method) => {
+    if(method === 'pushClick') {
+      expect(popupOpen).toBe(true);
+      return true;
+    }
+    return undefined;
+  });
 
   let handled!: Promise<unknown>;
   listeners.get('notificationclick')!({
@@ -256,11 +286,17 @@ test('shows a switch failure after a notification recipient conflict', async() =
   await onPing({localNotifications: true, accounts: {3: 300}} as any, tab as any);
   expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('pushClick',
     expect.objectContaining({switchFailed: true}), false, tab, undefined, 10_000);
+
+  await onPing({localNotifications: true, accounts: {3: 300}} as any, tab as any);
+  expect(mocks.invoke).toHaveBeenCalledOnce();
+  expect(popupOpen).toBe(true);
+  popupOpen = false;
 });
 
 test('retries a failed one-day mute write from the next ping', async() => {
   mocks.read.mockImplementation(async() => undefined);
-  mocks.save.mockRejectedValueOnce(new Error('storage unavailable'));
+  let rejectSave!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(() => new Promise((_resolve, reject) => rejectSave = reject));
   const listeners = new Map<string, EventListener>();
   vi.stubGlobal('self', {
     addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback)
@@ -272,14 +308,22 @@ test('retries a failed one-day mute write from the next ping', async() => {
   vi.stubGlobal('setInterval', vi.fn());
 
   const {onPing} = await import('@lib/serviceWorker/push');
-  let handled!: Promise<unknown>;
+  let handled: Promise<unknown> | undefined;
   listeners.get('notificationclick')!({
     notification: {close: vi.fn(), data: {}},
     action: 'mute1d',
     waitUntil: (promise: Promise<unknown>) => handled = promise
   } as unknown as NotificationEvent);
-  await handled;
+
+  expect(handled).toBeDefined();
+  let eventFinished = false;
+  void handled!.then(() => eventFinished = true);
   await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledWith('push_mute_until', expect.any(Number)));
+  await Promise.resolve();
+  expect(eventFinished).toBe(false);
+  rejectSave(new Error('storage unavailable'));
+  await handled;
+
   const muteWrites = () => mocks.save.mock.calls.filter(([key]) => key === 'push_mute_until');
   const muteUntil = muteWrites()[0][1];
 

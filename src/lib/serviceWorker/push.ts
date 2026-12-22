@@ -393,7 +393,7 @@ function onNotificationClick(event: NotificationEvent) {
   const action = event.action as PushNotificationObject['action'];
   if(action === 'mute1d' && userInvisibleIsSupported()) {
     log('[SW] mute for 1d');
-    void setPushStorage('push_mute_until', Date.now() + 86400e3);
+    event.waitUntil(setPushStorage('push_mute_until', Date.now() + 86400e3));
     return;
   }
 
@@ -422,6 +422,11 @@ function onNotificationClick(event: NotificationEvent) {
     if(data.user_id || data.keyIdBase64) {
       setPendingNotification(data, clickId);
       await openPendingNotification(data, clickId, (await settingsPromise).baseUrl);
+    } else if(ctx.clients.openWindow) {
+      const settings = await settingsPromise;
+      const url = new URL(settings.baseUrl || defaultBaseUrl);
+      url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+      await ctx.clients.openWindow(url);
     }
     throw error;
   }).then(async([clientList, settings, accounts, keysIdsBase64, keysIdsWithAccounts, isLocked]) => {
