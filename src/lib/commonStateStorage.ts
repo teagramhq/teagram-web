@@ -5,8 +5,10 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 import {StateSettings} from '@config/state';
 
 import AppStorage from '@lib/storage';
+import IDBStorage from '@lib/files/idb';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {getPasscodeMode, isPasscodeStoragePersisted} from '@lib/passcode/storageLock';
 
 export type PasscodeStorageValue = {
   /**
@@ -44,19 +46,49 @@ type AppStorageValue = {
   passcode: PasscodeStorageValue;
 };
 
+const setPasscodeMode = (settings: StateSettings, enabled: boolean): StateSettings =>
+  ({...settings, passcode: {...settings.passcode, enabled}});
+
+/**
+ * `settings.passcode.enabled` only repeats the persisted passcode mode. A tab that has not heard of a change saves
+ * its settings with the old value, so it is taken from the mode on every read and write
+ */
+class CommonIDBStorage extends IDBStorage<CommonDatabase> {
+  public async get(keys: any, ...args: any[]): Promise<any> {
+    const values = await super.get<any>(keys, ...args);
+    const index = keys.indexOf('settings');
+    if(values[index]) values[index] = setPasscodeMode(values[index], await isPasscodeStoragePersisted());
+    return values;
+  }
+
+  public save(keys: string[], values: any[]) {
+    const settings: StateSettings = values[keys.indexOf('settings')];
+    // * one transaction, so no change of the mode gets between reading it and writing the settings
+    return super.save(keys, values, settings && ['session', 'localStorage__encrypted'] as any, settings && ((store) => {
+      const passcode = store.get('passcode');
+      const record = store.transaction.objectStore('localStorage__encrypted').count('data');
+      record.onsuccess = () => {
+        store.put(setPasscodeMode(settings, getPasscodeMode(passcode.result, !!record.result)), 'settings');
+      };
+    }));
+  }
+}
+
 class CommonStateStorage extends AppStorage<AppStorageValue, CommonDatabase> {
   constructor() {
     super(getCommonDatabaseState(), 'session', ['passcode']);
+  }
+
+  protected getPlainStorage() {
+    return new CommonIDBStorage(getCommonDatabaseState(), 'session');
   }
 }
 
 const commonStateStorage = new CommonStateStorage();
 
-Promise.all([
-  commonStateStorage.get('settings', false),
-  commonStateStorage.get('passcode', false)
-]).then(([settings, passcode]) => {
-  DeferredIsUsingPasscode.resolveDeferred(!!settings?.passcode?.enabled || !!passcode?.recoveryPending);
+// * the same mode every write is checked against
+isPasscodeStoragePersisted().then((isUsingPasscode) => {
+  DeferredIsUsingPasscode.resolveDeferred(isUsingPasscode);
 }).catch((error) => {
   console.error('failed to load passcode state; storage access remains blocked', error);
 });

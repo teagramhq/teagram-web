@@ -115,7 +115,7 @@ export default class AppStorage<
   }
 
 
-  private getPlainStorage() {
+  protected getPlainStorage(): IDBStorage<T> {
     return new IDBStorage(this.db, this.storeName);
   }
 

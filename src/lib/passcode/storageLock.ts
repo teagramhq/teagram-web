@@ -8,7 +8,7 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 
 export class PasscodeStorageError extends Error {
   constructor(cause?: unknown) {
-    super('Could not use the passcode storage: the passcode was changed or removed, possibly in another tab. Reload this tab.');
+    super('The passcode was changed or removed, possibly in another tab. Reload this tab.');
     this.name = 'PasscodeStorageError';
     (this as any).cause = cause;
   }
@@ -35,7 +35,7 @@ export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: Loc
   }
 
   if(!fallbackQueue) {
-    log.warn('Web Locks are unavailable, passcode storage writes are not coordinated between tabs');
+    log.warn('Web Locks are unavailable, tabs are not coordinated');
     fallbackQueue = Promise.resolve();
   }
 
@@ -45,17 +45,21 @@ export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: Loc
 }
 
 /**
- * Whether the passcode is on, or being set up, according to the disk: this tab might not have heard of a change. \
- * The encrypted record of the accounts is written when the passcode is enabled and removed with it
+ * The passcode mode of what is on disk. The encrypted record of the accounts is written when the passcode is enabled
+ * and removed with it
  */
+export function getPasscodeMode(passcode: PasscodeStorageValue, hasRecord: boolean) {
+  // * a setup that has not finished may have encrypted stores already, before the record of the accounts
+  // * a record left behind without the passcode itself is dead
+  return !!(passcode?.recoveryPending || passcode?.loggingOut || (passcode && hasRecord));
+}
+
+/** Whether the passcode is on, or being set up, according to the disk: this tab might not have heard of a change */
 export async function isPasscodeStoragePersisted() {
   const db = getCommonDatabaseState();
   try {
     const passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
-    // * a setup that has not finished may have encrypted stores already, before the record of the accounts
-    if(passcode?.recoveryPending || passcode?.loggingOut) return true;
-    // * a record left behind without the passcode itself is dead
-    return !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data');
+    return getPasscodeMode(passcode, !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data'));
   } catch(error) {
     // * without the mode nothing may be written, and the write must not pass for a stored one
     throw new PasscodeStorageError(error);

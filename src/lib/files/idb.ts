@@ -301,7 +301,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }
 
-  public save(entryName: string | string[], value: any | any[], storeName?: StoreName) {
+  /** `afterPut` can go on in the same transaction */
+  public save(entryName: string | string[], value: any | any[], storeName?: StoreName | StoreName[], afterPut?: (objectStore: IDBObjectStore) => void) {
     // const handleError = (error: Error) => {
     //   this.log.error('save: transaction error:', entryName, value, db, error, error && error.name);
     //   if((!error || error.name === 'InvalidStateError')/*  && false */) {
@@ -321,6 +322,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
 
     return this.getObjectStore('readwrite', (objectStore) => {
       const promises = (entryName as string[]).map((entryName, idx) => objectStore.put(value[idx], entryName));
+      afterPut?.(objectStore);
       return isArray ? promises : promises[0];
     }, DEBUG ? 'save: ' + (entryName as string[]).join(', ') : '', storeName);
   }
@@ -441,11 +443,12 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'get: ' + (entryName as string[]).join(', ') : '', storeName, suppressValueLogging);
   }
 
+  /** Several stores can share the transaction: the callback gets the first one, the others are in its `transaction` */
   private async getObjectStore<T>(
     mode: IDBTransactionMode,
     callback: (objectStore: IDBObjectStore, onComplete: () => void, onError: () => void) => IDBRequest | IDBRequest[],
     log?: string,
-    storeName = this.storeName,
+    storeName: string | string[] = this.storeName,
     suppressValueLogging = false
   ) {
     let perf: number;
@@ -462,7 +465,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     const promise = new Promise<T>((a, b) => [resolve, reject] = [a, b]);
 
     // * https://developer.chrome.com/blog/indexeddb-durability-mode-now-defaults-to-relaxed
-    const transaction = db.transaction([storeName], mode, {durability: 'relaxed'});
+    const storeNames = ([] as string[]).concat(storeName);
+    const transaction = db.transaction(storeNames, mode, {durability: 'relaxed'});
 
     // the watchdog starts only once there is a transaction to watch: it used to
     // be armed before the database was even awaited, and its callback reads
@@ -501,7 +505,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
       transaction.oncomplete = () => onComplete(/* 'transaction' */);
     }
 
-    const callbackResult = callback(transaction.objectStore(storeName), onComplete, onError);
+    const callbackResult = callback(transaction.objectStore(storeNames[0]), onComplete, onError);
     const isArray = Array.isArray(callbackResult);
     const requests: IDBRequest[] = isArray ? callbackResult : [].concat(callbackResult) as any;
 

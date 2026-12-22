@@ -1,4 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+import {joinDeepPath} from '@helpers/object/setDeepProperty';
 
 // * fake keys that simply xor the payload, so reading with another key gives garbage, just like the real thing
 const KEY = {id: 0x2b} as any as CryptoKey;
@@ -808,6 +809,104 @@ describe('ending a passcode setup on the real storage', () => {
     const after = await openTab({passcode: false});
     expect(await after.metadata.get('passcode')).toBeFalsy();
     expect(await storedCiphertext(after)).toBeUndefined();
+  });
+});
+
+describe('the settings and the persisted passcode mode', () => {
+  /** A tab that finds out the mode from the disk, the way a reloaded one does */
+  async function startTab() {
+    vi.resetModules();
+    const [{default: commonStateStorage}, {default: AppStateManager}, {default: DeferredIsUsingPasscode}, {default: MTProtoMessagePort}] = await Promise.all([
+      import('@lib/commonStateStorage'),
+      import('@appManagers/appStateManager'),
+      import('@lib/passcode/deferredIsUsingPasscode'),
+      import('@lib/mainWorker/mainMessagePort')
+    ]);
+    vi.spyOn(MTProtoMessagePort, 'getInstance').mockReturnValue({invokeVoid: () => {}} as any);
+    const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
+    const settings = await commonStateStorage.get('settings');
+    const stateManager = new AppStateManager(1);
+    (await stateManager.getState()).settings = settings;
+    return {commonStateStorage, stateManager, settings, isUsingPasscode};
+  }
+
+  const settingsOf = (enabled: boolean) => ({messagesTextSize: 16, passcode: {enabled, autoLockTimeoutMins: 5}});
+  const storedSettings = (tab: Tab) => tab.metadata.get('settings') as Promise<any>;
+
+  it('starts locked and writes the accounts after a stale tab has saved its settings', async() => {
+    const setup = await openTab({passcode: false});
+    await setup.record.delete('data');
+    await setup.metadata.delete('passcode');
+    await setup.metadata.save('settings', settingsOf(false));
+
+    const b = await startTab();
+    expect(b.isUsingPasscode).toBe(false);
+
+    // * another tab enables the passcode
+    await setup.metadata.save('passcode', {});
+    await setup.record.save('data', encryptForTest(initial(), KEY));
+    await setup.metadata.save('settings', settingsOf(true));
+
+    await b.stateManager.setByKey(joinDeepPath('settings', 'messagesTextSize'), 20);
+    expect(await storedSettings(setup)).toEqual({...settingsOf(true), messagesTextSize: 20});
+
+    const reloaded = await startTab();
+    expect(reloaded.isUsingPasscode).toBe(true);
+    expect(reloaded.settings.passcode.enabled).toBe(true);
+
+    // * the same worker, once unlocked, makes the account write of the startup
+    const [{default: EncryptionKeyStore}, {default: sessionStorage}, {default: AccountController}, {default: EncryptedStorageLayer}, {getCommonDatabaseState}] = await Promise.all([
+      import('@lib/passcode/keyStore'),
+      import('@lib/sessionStorage'),
+      import('@lib/accounts/accountController'),
+      import('@lib/encryptedStorageLayer'),
+      import('@config/databases/state')
+    ]);
+    EncryptionKeyStore.save(KEY);
+    const layer = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted') as any;
+    (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => layer[type](...args);
+    (sessionStorage as any).warnAboutEncrypting = () => false;
+    await AccountController.update(1, {dc2_server_salt: 'a1'}, true);
+
+    expect((await stored(setup)).account1.dc2_server_salt).toBe('a1');
+    expect(plainValues()).toEqual([]);
+  });
+
+  it('starts locked over settings that already have the old value', async() => {
+    const setup = await openTab({passcode: false});
+    await setup.metadata.save('settings', settingsOf(false));
+
+    const {isUsingPasscode, settings} = await startTab();
+
+    expect(isUsingPasscode).toBe(true);
+    expect(settings).toEqual(settingsOf(true));
+  });
+
+  it('starts unlocked after a stale tab has saved its settings over a removed passcode', async() => {
+    const setup = await openTab({passcode: false});
+    await setup.metadata.save('settings', settingsOf(true));
+    const b = await startTab();
+    expect(b.isUsingPasscode).toBe(true);
+
+    // * another tab removes the passcode
+    await setup.record.delete('data');
+    await setup.metadata.save('settings', settingsOf(false));
+    await setup.metadata.delete('passcode');
+
+    await b.stateManager.setByKey(joinDeepPath('settings', 'messagesTextSize'), 20);
+    expect(await storedSettings(setup)).toEqual({...settingsOf(false), messagesTextSize: 20});
+    expect((await startTab()).isUsingPasscode).toBe(false);
+  });
+
+  it('takes the mode from a passcode saved together with the settings', async() => {
+    const setup = await openTab({passcode: false});
+    await setup.record.delete('data');
+    await setup.metadata.delete('passcode');
+    const {commonStateStorage} = await startTab();
+
+    await commonStateStorage.set({settings: settingsOf(false), passcode: {recoveryPending: true}} as any);
+
+    expect((await storedSettings(setup)).passcode.enabled).toBe(true);
   });
 });
 
