@@ -969,8 +969,7 @@ export class UiNotificationsManager {
         appNavigationController.focus();
         const opened = await openWithRetry(async() => {
           const {openNativeNotification} = await loadNotificationClicks();
-          return openNativeNotification(pushData, data.onclick, data.threadId,
-            (message, error) => this.log.error(message, error));
+          return openNativeNotification(pushData, data.onclick, data.threadId);
         }, (error) => this.log.error('notification click failed', error));
         if(!opened) return;
 

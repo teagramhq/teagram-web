@@ -6,16 +6,23 @@ import AccountController from '@lib/accounts/accountController';
 import rootScope from '@lib/rootScope';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {logger} from '@lib/logger';
 
 const STORY_REACTION_LOC_KEY = 'REACT_STORY';
+const notificationLog = logger('NOTIFICATIONS');
 const handledPushClickIds = new Set<string>();
 const inFlightPushClickIds = new Set<string>();
 
 function showSwitchFailure(logError: (message: string, error: unknown) => void): Promise<boolean> {
   return new Promise((resolve) => {
     let popupOpened = false;
+    const creationFailed = (error: unknown) => {
+      if(!popupOpened) logError('notification click switch failure popup creation failed', error);
+      resolve(popupOpened);
+    };
+
     try {
-      const dismissal = hotReloadGuard.confirmationPopup({
+      void hotReloadGuard.confirmationPopup({
         titleLangKey: 'MultiAccount.SwitchFailedTitle',
         descriptionLangKey: 'MultiAccount.SwitchFailed',
         button: {langKey: 'OK', isCancel: true},
@@ -23,18 +30,9 @@ function showSwitchFailure(logError: (message: string, error: unknown) => void):
           popupOpened = true;
           resolve(true);
         }
-      });
-      void dismissal.catch((error: unknown): void => {
-        if(popupOpened) {
-          return;
-        }
-
-        logError('notification click switch failure popup creation failed', error);
-        resolve(false);
-      });
+      }).catch(creationFailed);
     } catch(error) {
-      logError('notification click switch failure popup creation failed', error);
-      resolve(false);
+      creationFailed(error);
     }
   });
 }
@@ -248,7 +246,7 @@ export async function openNativeNotification(
   data: PushNotificationObject,
   open: (() => void | Promise<unknown>) | undefined,
   threadId: number | undefined,
-  logError: (message: string, error: unknown) => void
+  logError: (message: string, error: unknown) => void = notificationLog.error
 ) {
   const {accountNumber, custom} = data;
   if(!data.user_id && !data.keyIdBase64) return false;
