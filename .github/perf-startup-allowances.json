@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 2456,
-    "reason": "Web performance at scale run 50930542910 measured 2,456 B of chat-list growth at 7e1830f (4,483,400 to 4,485,856 B): the cross-tab passcode storage lock and the re-read of the stored record before each write",
+    "bytes": 2632,
+    "reason": "Web performance at scale run 50958413929 measured 2,632 B of chat-list growth at 9182d4e (4,483,400 to 4,486,032 B): the cross-tab passcode storage lock, the re-read of the stored record before each write, rejecting failed passcode writes and the compare-and-write restore after a failed migration",
     "issue": "MAIN-5169"
   }
 ]
