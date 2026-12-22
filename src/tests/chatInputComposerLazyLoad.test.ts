@@ -75,9 +75,10 @@ function focusPlainComposer() {
   const previousShortcut = appSettings.sendShortcut;
   setAppSettingsSilent('sendShortcut', 'enter');
   const sendText = vi.fn();
+  const readAllHistory = vi.fn();
   rootScope.managers = {
     apiManager: {getConfig: async() => ({message_length_max: 4096})},
-    appMessagesManager: {sendText, readAllHistory: vi.fn()},
+    appMessagesManager: {sendText, readAllHistory},
     appDraftsManager: {getDraft: vi.fn().mockResolvedValue(undefined)}
   } as unknown as typeof rootScope.managers;
   const chat = {
@@ -118,7 +119,7 @@ function focusPlainComposer() {
   };
   field.focus();
   type('hello');
-  return {input, field, type, load, sendText, slowMode, chat};
+  return {input, field, type, load, sendText, readAllHistory, slowMode, chat};
 }
 
 async function sendQuickly() {
@@ -211,8 +212,8 @@ test.each(['cancelled', 'failed'])('a %s send keeps the original focus delay', a
   expect(load).toHaveBeenCalledTimes(1);
 });
 
-test.each(['edit', 'peer', 'refocus'])('a pending send cannot cancel loading after a new %s', async(change) => {
-  const {input, field, type, load, slowMode, chat} = focusPlainComposer();
+test.each(['edit', 'refocus'])('a pending send cannot cancel loading after a new %s', async(change) => {
+  const {input, field, type, load, slowMode} = focusPlainComposer();
   const pending = deferredPromise<boolean>();
   slowMode.mockReturnValueOnce(pending);
   const sending = input.sendMessage();
@@ -220,8 +221,6 @@ test.each(['edit', 'peer', 'refocus'])('a pending send cannot cancel loading aft
   if(change === 'edit') {
     type('hello!');
     type('hello');
-  } else if(change === 'peer') {
-    chat.peerId = 43;
   } else {
     field.blur();
     field.focus();
@@ -230,6 +229,18 @@ test.each(['edit', 'peer', 'refocus'])('a pending send cannot cancel loading aft
   await sending;
   await vi.advanceTimersByTimeAsync(1000);
   expect(load).toHaveBeenCalledTimes(1);
+});
+
+test('a send completing after a peer switch still runs the existing completion handler', async() => {
+  const {input, slowMode, chat, readAllHistory} = focusPlainComposer();
+  const pending = deferredPromise<boolean>();
+  slowMode.mockReturnValueOnce(pending);
+  const sending = input.sendMessage();
+  await vi.advanceTimersByTimeAsync(500);
+  chat.peerId = 43;
+  pending.resolve(false);
+  await sending;
+  expect(readAllHistory).toHaveBeenCalledWith(43, undefined, true);
 });
 
 test('destroying a focused composer cancels its pending load', async() => {

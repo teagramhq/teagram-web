@@ -5118,9 +5118,11 @@ export default class ChatInput {
     }
 
     const {peerId} = chat;
+    const middleware = this.getMiddleware();
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
-    const messageInputContextIsCurrent = this.captureMessageInputContext();
-    const isCurrent = () => messageInputContextIsCurrent() && contentIsCurrent(this.messageInputEditor);
+    const inputGeneration = this.inputValueGeneration;
+    const isCurrent = () => middleware() && this.editMsgId === editMsgId &&
+      this.inputValueGeneration === inputGeneration && contentIsCurrent(this.messageInputEditor);
     if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) {
       return;
     }
