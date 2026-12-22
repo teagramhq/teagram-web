@@ -254,9 +254,24 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     if(!this.pendingSaves.length && !evenIfNothingPending) return;
 
     await EncryptionKeyStore.get(); // * never wait for the key while holding the lock
-    await withPasscodeStorageLock(async() => {
-      if(this.pendingSaves.length) await this.commit({verify: true});
-    });
+    let granted = false;
+    try {
+      await withPasscodeStorageLock(async() => {
+        granted = true;
+        if(this.pendingSaves.length) await this.commit({verify: true});
+      });
+    } catch(error) {
+      // * a commit settles its own saves, but without the lock there was none
+      if(!granted) this.dropPending(error);
+      throw error;
+    }
+  }
+
+  private dropPending(error: unknown) {
+    const saves = this.pendingSaves;
+    this.pendingSaves = [];
+    this.pendingChanges.clear();
+    saves.forEach((save) => save.reject(error));
   }
 
   private saveToIDBThrottled = asyncThrottle(

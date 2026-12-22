@@ -61,7 +61,7 @@ const PLAIN_KEYS = ['account1', 'account2', 'account3', 'account4', 'guestCreden
 const plainValues = () => Object.keys(localStorage).filter((key) => PLAIN_KEYS.some((name) => key.endsWith(name)));
 
 /** A tab of the published build: its own worker, so its own copy of every module */
-async function openTab({passcode = true, key = KEY} = {}) {
+async function openTab({passcode = true, key = KEY}: {passcode?: boolean, key?: CryptoKey} = {}) {
   vi.resetModules();
   const [
     {getCommonDatabaseState, getDatabaseState},
@@ -84,11 +84,12 @@ async function openTab({passcode = true, key = KEY} = {}) {
   ]);
 
   DeferredIsUsingPasscode.resolveDeferred(passcode);
-  EncryptionKeyStore.save(passcode ? key : undefined);
+  // * a `null` key is a tab that is still locked
+  if(key) EncryptionKeyStore.save(passcode ? key : undefined);
 
   const db = getCommonDatabaseState();
   const layer = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-  if(passcode) await layer.ensureLoaded();
+  if(passcode && key) await layer.ensureLoaded();
 
   // * run here what a window would ask its worker to do
   const controller = sessionStorage as any;
@@ -281,6 +282,46 @@ describe('a write the disk refuses with a passcode', () => {
   });
 });
 
+describe('a write that cannot take the lock', () => {
+  it('is rejected, and is not replayed by the next one', async() => {
+    const a = await openTab();
+    vi.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new Error('lock refused'));
+
+    await expect(a.layer.save('account1', 'lost')).rejects.toThrow('lock refused');
+    await a.layer.save('account3', 'b3');
+
+    expect(await stored(a)).toEqual({...initial(), account3: 'b3'});
+  });
+});
+
+describe('logging out of everything', () => {
+  it.each<[string, CryptoKey]>([
+    ['a loaded key', KEY],
+    ['no key, from the lock screen', null]
+  ])('reaches `logging_out` and tells guest listeners with %s', async(_name, key) => {
+    const a = await openTab({key});
+    const [{ApiManager}, {default: rootScope}, {listenForGuestCredentialInvalidation}] = await Promise.all([
+      import('@appManagers/apiManager'),
+      import('@lib/rootScope'),
+      import('@lib/guestCredentialBroadcast')
+    ]);
+    // * there is no worker port here to mirror the event to
+    const dispatch = vi.spyOn(rootScope, 'dispatchEvent').mockImplementation((): void => {});
+    const invalidated = vi.fn();
+    const unlisten = listenForGuestCredentialInvalidation('default', invalidated, true);
+
+    await ApiManager.forceLogOutAll();
+    unlisten();
+
+    // * logging out closes this tab's connections
+    const after = await openTab({passcode: false});
+    expect(await storedCiphertext(after)).toBeUndefined();
+    expect(await after.metadata.get('passcode')).toBeFalsy();
+    expect(dispatch).toHaveBeenCalledWith('logging_out', {});
+    expect(invalidated).toHaveBeenCalled();
+  });
+});
+
 describe('a passcode removal that fails', () => {
   it.each<[string, (tab: Tab) => Promise<unknown>]>([
     ['of the accounts', (tab) => tab.sessionStorage.decryptEncryptable()],
@@ -324,6 +365,19 @@ describe('a tab that still believes the passcode is off', () => {
     await new b.IDBStorage(b.getDatabaseState(2), 'webapp').clear();
 
     await b.record.save('data', encryptForTest({}, KEY));
+
+    await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
+    await expect(b.AccountController.updateStorageForLegacy({dc2_auth_key: 'secret', userId: 1 as any})).rejects.toThrow('passcode');
+    await expect(storage.set({token: 'secret'})).rejects.toThrow('passcode');
+
+    expect(plainValues()).toEqual([]);
+    expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').getAllEntries()).toEqual([]);
+  });
+
+  it('writes no keys once a setup has stopped before writing the record of the accounts', async() => {
+    const b = await openTab({passcode: false});
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(2), 'webapp');
+    await b.metadata.save('passcode', {recoveryPending: true});
 
     await expect(b.sessionStorage.set({account1: {dc2_auth_key: 'secret'}})).rejects.toThrow('passcode');
     await expect(b.AccountController.updateStorageForLegacy({dc2_auth_key: 'secret', userId: 1 as any})).rejects.toThrow('passcode');

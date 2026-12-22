@@ -40,6 +40,7 @@ import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
+import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
@@ -600,12 +601,13 @@ export class ApiManager extends ApiManagerMethods {
     try {
       await sessionStorage.localStorageProxy('clear');
       await Promise.all([
-        clearAllGuestCredentials(),
         commonStateStorage.clear(),
         clearEncryptedAccounts,
         ...clearAllStoresPromises,
         CacheStorageController.deleteAllStorages()
       ]);
+      // * the guest credentials went with both stores, deleting them again would need the passcode key
+      notifyGuestCredentialInvalidation();
     } finally {
       await finishChatPageSnapshotShift(held);
     }

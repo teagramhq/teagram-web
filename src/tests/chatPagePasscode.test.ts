@@ -132,13 +132,16 @@ it('unblocks snapshots if preparation fails before passcode persistence', async(
   }
 });
 
-it('does not replace the salts of a passcode another tab has enabled', async() => {
+it.each<[string, Uint8Array, object]>([
+  ['another tab has enabled', new Uint8Array([1]), {}],
+  ['a setup stopped before writing the record of the accounts', undefined, {recoveryPending: true}]
+])('does not replace the salts of a passcode %s', async(_name, data, passcode) => {
   state.events.length = 0;
   const db = getCommonDatabaseState();
   const record = new IDBStorage(db, 'localStorage__encrypted');
   const metadata = new IDBStorage(db, 'session');
-  await record.save('data', new Uint8Array([1]));
-  await metadata.save('passcode', {});
+  if(data) await record.save('data', data);
+  await metadata.save('passcode', passcode);
 
   await expect(usePasscodeActions().enablePasscode('a passcode')).rejects.toThrow('passcode');
 

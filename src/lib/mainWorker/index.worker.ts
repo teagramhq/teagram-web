@@ -23,6 +23,7 @@ import commonStateStorage from '@lib/commonStateStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
+import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {isPasscodeStoragePersisted, PasscodeStorageError, withPasscodeStorageLock} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
@@ -378,6 +379,8 @@ port.addMultipleEventsListeners({
     await withPasscodeStorageLock(async() => {
       // * another tab might have removed or changed the passcode, then nothing may be written
       if(!await isPasscodeStoragePersisted()) throw new PasscodeStorageError();
+      // * a setup that has not finished counts as on, but has no record this key opens
+      await EncryptedStorageLayer.assertCurrentKey();
       await sessionStorage.loadEncryptable();
 
       const previousKey = EncryptionKeyStore.getUndeferred();

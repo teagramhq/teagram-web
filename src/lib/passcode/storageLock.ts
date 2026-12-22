@@ -1,5 +1,6 @@
 import {getCommonDatabaseState} from '@config/databases/state';
 import {getServerStoragePrefix} from '@config/serverContext';
+import type {PasscodeStorageValue} from '@lib/commonStateStorage';
 import noop from '@helpers/noop';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
@@ -37,14 +38,16 @@ export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: Loc
 }
 
 /**
- * Whether the passcode is on according to the disk, this tab might not have heard of a change. \
+ * Whether the passcode is on, or being set up, according to the disk: this tab might not have heard of a change. \
  * The encrypted record of the accounts is written when the passcode is enabled and removed with it
  */
 export async function isPasscodeStoragePersisted() {
   const db = getCommonDatabaseState();
-  if(!await new IDBStorage(db, 'localStorage__encrypted').get('data')) return false;
+  const passcode = await new IDBStorage(db, 'session').get('passcode') as PasscodeStorageValue;
+  // * a setup that has not finished may have encrypted stores already, before the record of the accounts
+  if(passcode?.recoveryPending) return true;
   // * a record left behind without the passcode itself is dead
-  return !!await new IDBStorage(db, 'session').get('passcode');
+  return !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data');
 }
 
 /**
