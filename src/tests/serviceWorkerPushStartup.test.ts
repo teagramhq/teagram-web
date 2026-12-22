@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   error: vi.fn(),
   getWindowClients: vi.fn(async(): Promise<unknown[]> => [{}]),
   read: vi.fn<(key: string) => Promise<unknown>>(),
+  save: vi.fn(async(_key: string, _value: unknown) => {}),
   readAccounts: vi.fn(),
   resolveSlotMap: undefined as ((value: [string, number][]) => void) | undefined
 }));
@@ -35,7 +36,9 @@ vi.mock('@lib/files/idb', () => ({
       return Promise.resolve(undefined);
     }
 
-    save() {}
+    save(key: string, value: unknown) {
+      return mocks.save(key, value);
+    }
   }
 }));
 
@@ -47,9 +50,11 @@ async function startWorkerWithFailedRead(key: string, storage: Record<string, un
   mocks.getWindowClients.mockResolvedValue([]);
   const listeners = new Map<string, EventListener>();
   const showNotification = vi.fn().mockResolvedValue(undefined);
+  const openWindow = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal('self', {
     addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback),
-    registration: {showNotification}
+    registration: {showNotification},
+    clients: {matchAll: async(): Promise<WindowClient[]> => [], openWindow}
   });
   if(firefox) {
     const firefoxNavigator = new Proxy(navigator, {
@@ -67,7 +72,16 @@ async function startWorkerWithFailedRead(key: string, storage: Record<string, un
     expect(waitUntil).toHaveBeenCalledOnce();
     await waitUntil.mock.calls[0][0];
   };
-  return {push, read, showNotification};
+  const click = async(data: object, action = '') => {
+    let handled!: Promise<unknown>;
+    listeners.get('notificationclick')!({
+      notification: {close: vi.fn(), data},
+      action,
+      waitUntil: (promise: Promise<unknown>) => handled = promise
+    } as unknown as NotificationEvent);
+    await handled;
+  };
+  return {push, click, read, showNotification, openWindow};
 }
 
 test.each(['push_keys_ids_with_accounts', 'push_keys_ids_base64', 'push_accounts'])(
@@ -130,6 +144,17 @@ test('shows a plaintext push with safe defaults when the push_settings read fail
   }));
 });
 
+test('opens the default app when push_settings cannot be read for a notification click', async() => {
+  const {click, openWindow} = await startWorkerWithFailedRead('push_settings', {
+    push_settings: {baseUrl: 'https://web.teagram.io/?account=3'}
+  });
+
+  await click({custom: {msg_id: 'settings-unavailable'}});
+
+  expect(openWindow).toHaveBeenCalledOnce();
+  expect(new URL(openWindow.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+});
+
 test('suppresses plaintext pushes while mute state is unreadable and honors the saved mute after recovery', async() => {
   const {push, read, showNotification} = await startWorkerWithFailedRead('push_mute_until', {
     push_mute_until: Date.now() + 86400e3,
@@ -151,6 +176,14 @@ test.each([false, true])('retries failed startup reads when routing a click (sec
   mocks.readAccounts.mockRejectedValueOnce(error);
   if(failAgain) mocks.readAccounts.mockRejectedValueOnce(error);
   else mocks.readAccounts.mockResolvedValueOnce({3: 300});
+  mocks.read.mockImplementation((key) => {
+    if(key === 'push_accounts') return mocks.readAccounts();
+    if(key === 'push_settings') return Promise.resolve({baseUrl: 'https://custom.teagram.test/base/?account=9'});
+    if(key === 'push_keys_ids_with_accounts') {
+      return new Promise<[string, number][]>((resolve) => mocks.resolveSlotMap = resolve);
+    }
+    return Promise.resolve(undefined);
+  });
   const listeners = new Map<string, EventListener>();
   const openWindow = vi.fn();
   vi.stubGlobal('self', {
@@ -174,7 +207,10 @@ test.each([false, true])('retries failed startup reads when routing a click (sec
     return;
   }
 
-  expect(openWindow).not.toHaveBeenCalled();
+  expect(openWindow).toHaveBeenCalledOnce();
+  const fallbackUrl = new URL(openWindow.mock.calls[0][0]);
+  expect(fallbackUrl.origin).toBe('https://custom.teagram.test');
+  expect(fallbackUrl.searchParams.has('account')).toBe(false);
   const {connectedServerIds} = await import('@lib/serviceWorker/connectedServers');
   const {getActiveServerId} = await import('@config/serverContext');
   const {setClientAccount} = await import('@lib/serviceWorker/clientAccounts');
@@ -184,6 +220,73 @@ test.each([false, true])('retries failed startup reads when routing a click (sec
   await onPing({localNotifications: true, accounts: {3: 300}} as any, tab as any);
   expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('pushClick',
     expect.objectContaining({accountNumber: 3, user_id: 300}), false, tab, undefined, 10_000);
+});
+
+test('shows a switch failure after a notification recipient conflict', async() => {
+  mocks.read.mockImplementation(async(key) => {
+    if(key === 'push_accounts') return {3: 300};
+    if(key === 'push_keys_ids_base64') return ['slot-three-key'];
+    if(key === 'push_keys_ids_with_accounts') return [['slot-three-key', 2]];
+    return undefined;
+  });
+  const listeners = new Map<string, EventListener>();
+  const openWindow = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('self', {
+    addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback),
+    clients: {matchAll: async(): Promise<WindowClient[]> => [], openWindow}
+  });
+  vi.stubGlobal('setInterval', vi.fn());
+
+  const {onPing} = await import('@lib/serviceWorker/push');
+
+  let handled!: Promise<unknown>;
+  listeners.get('notificationclick')!({
+    notification: {close: vi.fn(), data: {user_id: 300, keyIdBase64: 'slot-three-key', custom: {msg_id: 'conflict'}}},
+    action: '',
+    waitUntil: (promise: Promise<unknown>) => handled = promise
+  } as unknown as NotificationEvent);
+  await handled;
+
+  expect(openWindow).toHaveBeenCalledOnce();
+  expect(new URL(openWindow.mock.calls[0][0]).searchParams.has('account')).toBe(false);
+  const {connectedServerIds} = await import('@lib/serviceWorker/connectedServers');
+  const {getActiveServerId} = await import('@config/serverContext');
+  const tab = {id: 'recipient'};
+  connectedServerIds.set(tab.id, getActiveServerId());
+  await onPing({localNotifications: true, accounts: {3: 300}} as any, tab as any);
+  expect(mocks.invoke).toHaveBeenCalledExactlyOnceWith('pushClick',
+    expect.objectContaining({switchFailed: true}), false, tab, undefined, 10_000);
+});
+
+test('retries a failed one-day mute write from the next ping', async() => {
+  mocks.read.mockImplementation(async() => undefined);
+  mocks.save.mockRejectedValueOnce(new Error('storage unavailable'));
+  const listeners = new Map<string, EventListener>();
+  vi.stubGlobal('self', {
+    addEventListener: (type: string, callback: EventListener) => listeners.set(type, callback)
+  });
+  const firefoxNavigator = new Proxy(navigator, {
+    get: (target, property) => property === 'userAgent' ? 'Mozilla/5.0 Firefox/120.0' : Reflect.get(target, property, target)
+  });
+  vi.stubGlobal('navigator', firefoxNavigator);
+  vi.stubGlobal('setInterval', vi.fn());
+
+  const {onPing} = await import('@lib/serviceWorker/push');
+  let handled!: Promise<unknown>;
+  listeners.get('notificationclick')!({
+    notification: {close: vi.fn(), data: {}},
+    action: 'mute1d',
+    waitUntil: (promise: Promise<unknown>) => handled = promise
+  } as unknown as NotificationEvent);
+  await handled;
+  await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledWith('push_mute_until', expect.any(Number)));
+  const muteWrites = () => mocks.save.mock.calls.filter(([key]) => key === 'push_mute_until');
+  const muteUntil = muteWrites()[0][1];
+
+  await onPing({localNotifications: true} as any);
+
+  expect(muteWrites()).toHaveLength(2);
+  expect(muteWrites()[1][1]).toBe(muteUntil);
 });
 
 test('keeps an encrypted push alive while the account slot map loads after worker startup', async() => {

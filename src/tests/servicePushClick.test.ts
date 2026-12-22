@@ -123,8 +123,8 @@ describe('a notification click', () => {
     await handled;
     if(phase === 'ping') await ping(tab, {}, accounts, [], [['third-key', 3]]);
     await ping(tab, {}, accounts);
-    expectNoPushClick(tab);
-    expect(tab.focus).not.toHaveBeenCalled();
+    expectPushClick({switchFailed: true}, tab);
+    expect(tab.focus).toHaveBeenCalledTimes(phase === 'click' ? 1 : 0);
     expect(openWindow).toHaveBeenCalledTimes(phase === 'click' ? 0 : 1);
     expect(mocks.warn).toHaveBeenCalledWith(expect.stringContaining('conflict'), 1, 3);
   });

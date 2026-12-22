@@ -85,6 +85,10 @@ vi.mock('@lib/logger', () => ({logger: () => ({warn: mocks.logWarn, error: mocks
 vi.mock('@helpers/liteMode', () => ({default: {isAvailable: () => false}}));
 vi.mock('@helpers/schedulers/pause', () => ({default: () => Promise.resolve()}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: () => Promise.resolve()}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {
+  switchAccount: mocks.switchAccount,
+  confirmationPopup: mocks.confirmationPopup
+}}));
 
 import switchAccount, {switchInPlace} from '@lib/accounts/switchAccount';
 import {switchAccount as switchWorkerAccount} from '@lib/apiManagerProxyAccountEvents';
@@ -132,9 +136,18 @@ test.each(['teardown', 'worker lookup', 'recovery'])('keeps account 1 visible wh
   expect(mocks.changeAccount).not.toHaveBeenCalledWith(2);
   if(phase === 'recovery') {
     expect(mocks.logWarn).toHaveBeenCalledWith(expect.stringContaining('key'), 2);
+    expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+      titleLangKey: 'MultiAccount.SwitchFailedTitle',
+      descriptionLangKey: 'MultiAccount.SwitchFailed'
+    }));
     expect(mocks.confirmationPopup).toHaveBeenCalledBefore(mocks.changeAccount);
     expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
   } else {
+    expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+      titleLangKey: 'MultiAccount.SwitchFailedTitle',
+      descriptionLangKey: 'MultiAccount.SwitchFailed',
+      button: {langKey: 'OK', isCancel: true}
+    }));
     expect(mocks.changeAccount).not.toHaveBeenCalled();
   }
   expect(proxy.invokeVoid).not.toHaveBeenCalled();
@@ -180,6 +193,26 @@ test.each(['teardown', 'worker lookup'])('keeps the current chat when the notifi
   expect(proxy.updateTabState).not.toHaveBeenCalled();
   expect(proxy.invokeVoid).not.toHaveBeenCalled();
   expect(mocks.resetNavigation).not.toHaveBeenCalled();
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button: {langKey: 'OK', isCancel: true}
+  }));
+});
+
+test('explains when a locked notification key no longer belongs to the target account', async() => {
+  vi.clearAllMocks();
+  hotReloadGuard.switchAccount = switchAccount;
+  mocks.getKeysIdsWithAccounts.mockResolvedValue([['locked', 3]]);
+
+  await expect(openNativeNotification({accountNumber: 2, keyIdBase64: 'locked'} as any, vi.fn())).resolves.toBe(false);
+
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button: {langKey: 'OK', isCancel: true}
+  }));
+  expect(mocks.switchAccount).not.toHaveBeenCalled();
 });
 
 test('a failed key check explains the fallback before reloading the source account', async() => {

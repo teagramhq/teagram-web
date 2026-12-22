@@ -976,6 +976,18 @@ test('does not navigate a click id again after its first navigation completes', 
   expect(mocks.setInnerPeer).toHaveBeenCalledOnce();
 });
 
+test('shows a switch failure when the service worker cannot resolve a notification recipient', async() => {
+  const {handlePushNotificationClick} = await import('@lib/uiNotificationsPushClick');
+
+  expect(await handlePushNotificationClick({switchFailed: true} as any, Promise.resolve(), vi.fn())).toBe(true);
+
+  expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button: {langKey: 'OK', isCancel: true}
+  }));
+});
+
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();

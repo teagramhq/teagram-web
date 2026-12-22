@@ -11,11 +11,23 @@ const STORY_REACTION_LOC_KEY = 'REACT_STORY';
 const handledPushClickIds = new Set<string>();
 const inFlightPushClickIds = new Set<string>();
 
+function showSwitchFailure(): Promise<boolean> {
+  return hotReloadGuard.confirmationPopup({
+    titleLangKey: 'MultiAccount.SwitchFailedTitle',
+    descriptionLangKey: 'MultiAccount.SwitchFailed',
+    button: {langKey: 'OK', isCancel: true}
+  }).then(() => true, () => true);
+}
+
 export function handlePushNotificationClick(
   notificationData: PushNotificationObject,
   topMessagesReady: Promise<void>,
   logError: (message: string, error: unknown) => void
 ) {
+  if(notificationData.switchFailed) {
+    return showSwitchFailure();
+  }
+
   if(notificationData.p) { // * decrypt push notification
     const {accountNumber, clickId, clickOrder, deliveryExpiresAt, keyIdBase64, user_id} = notificationData;
     return apiManagerProxy.pushSingleManager.decryptPush(notificationData.p, notificationData.keyIdBase64)
@@ -216,7 +228,10 @@ export async function openNativeNotification(data: PushNotificationObject, open?
   // Let the failed switch settle before asking again, so a retry never joins its own promise.
   const switchToRecipient = async(): Promise<boolean> => {
     const verifyKey = data.user_id ? undefined : () => ownsNotificationKey(data);
-    if(verifyKey && !await verifyKey()) return false;
+    if(verifyKey && !await verifyKey()) {
+      await showSwitchFailure();
+      return false;
+    }
     let retry: (resume: () => Promise<boolean>) => Promise<boolean>;
     const switched = await hotReloadGuard.switchAccount(accountNumber, {
       expectedUserId: data.user_id,

@@ -19,7 +19,7 @@ import {hasCallInTab} from '@lib/calls/callAccount';
 import PopupElement from '@components/popups/indexTsx';
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
 import {closeInAppBrowser} from '@components/browser';
-import {hideToast, toastNew} from '@components/toast';
+import {hideToast} from '@components/toast';
 import confirmationPopup, {type PopupConfirmationOptions} from '@components/confirmationPopup';
 import {closeAllMediaEditors} from '@components/mediaEditor/openEditors';
 import {whenTabsDestroyed} from '@components/slider';
@@ -115,6 +115,10 @@ function showSwitchFailure(button: PopupConfirmationOptions['button']) {
   });
 }
 
+function dismissSwitchFailure() {
+  void showSwitchFailure({langKey: 'OK', isCancel: true}).catch(noop);
+}
+
 async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOptions = {}): Promise<boolean> {
   const from = getCurrentAccount();
   if(to === from) {
@@ -148,12 +152,13 @@ async function _switchAccount(to: ActiveAccountNumber, options: SwitchAccountOpt
   // * a stale menu entry: Web A has taken the slot since, and its account is not this tab's to switch to
   if(AccountController.isForeign(accountData)) {
     log.warn('account switch target was replaced by a foreign account', to);
-    toastNew({langPackKey: 'MultiAccount.SwitchFailedTitle'});
+    dismissSwitchFailure();
     return false;
   }
 
   if((expectedUserId && accountData.userId !== expectedUserId) || (verifyKey && !accountData.userId)) {
     log.warn('recipient mismatch', to, expectedUserId, accountData.userId);
+    dismissSwitchFailure();
     return false;
   }
 
@@ -213,6 +218,7 @@ export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccount
     await apiManagerProxy.switchAccount(to);
   if(result === 'stale') {
     if(!underCover) await toggleChatListShown(true);
+    if(expectedUserId || verifyKey) dismissSwitchFailure();
     return false;
   }
   if(result === 'reload') return false;
