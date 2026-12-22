@@ -36,8 +36,7 @@ export async function clearGuestAccountLocalState(
     await Promise.all(keys.map((key) => sessionStorage.delete(key)));
     await sessionStorage.flush();
     await clearPasscodeStorage(() => [
-      AppStoragesManager.clearAllStoresForAccount(1),
-      AppStoragesManager.clearSessionStores(),
+      AppStoragesManager.clearAllStores(),
       CacheStorageController.deleteAllStorages()
     ]);
   } else {

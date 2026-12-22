@@ -1,5 +1,6 @@
 import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
+import settleAll from '@helpers/settleAll';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
 
@@ -29,8 +30,10 @@ export function usePasscodeActions() {
 
   async function enableCacheStorages() {
     CacheStorageController.temporarilyToggle(true);
-    await apiManagerProxy.invoke('toggleCacheStorage', true);
-    await apiManagerProxy.serviceMessagePort.invoke('toggleCacheStorage', true);
+    await settleAll([
+      apiManagerProxy.invoke('toggleCacheStorage', true),
+      apiManagerProxy.serviceMessagePort.invoke('toggleCacheStorage', true)
+    ]);
   }
 
   async function clearCacheStorages() {
@@ -41,6 +44,23 @@ export function usePasscodeActions() {
       apiManagerProxy.invoke('resetEncryptableCacheStorages', void 0),
       apiManagerProxy.serviceMessagePort.invoke('resetEncryptableCacheStorages', void 0)
     ]);
+  }
+
+  /**
+   * The caches are given back however the callback ends: the service worker is shared, so left off they would hang
+   * the reads and the saves of every tab. A change or a removal can be refused because another tab has made one first
+   */
+  async function withCacheStoragesDisabled(callback: () => Promise<void>) {
+    try {
+      await disableCacheStorages();
+      await clearCacheStorages();
+      await callback();
+    } catch(error) {
+      await enableCacheStorages().catch((enableError) => console.error('failed to enable cache storages', enableError));
+      throw error;
+    }
+
+    await enableCacheStorages();
   }
 
   async function lockForPasscodeRecovery() {
@@ -243,20 +263,17 @@ export function usePasscodeActions() {
     const snapshotGuard = snapshotReadGuard();
     if(snapshotGuard === undefined) throw new Error('Chat page snapshot guard is unavailable');
 
-    await disableCacheStorages();
-    await clearCacheStorages();
+    await withCacheStoragesDisabled(async() => {
+      await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
+      await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
 
-    await apiManagerProxy.invoke('toggleUsingPasscode', {isUsingPasscode: false});
-    await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: false});
+      const [, setAppSettings] = useAppSettings();
+      await setAppSettings('passcode', 'enabled', false);
+      rootScope.dispatchEvent('toggle_using_passcode', false);
 
-    const [, setAppSettings] = useAppSettings();
-    await setAppSettings('passcode', 'enabled', false);
-    rootScope.dispatchEvent('toggle_using_passcode', false);
-
-    EncryptionKeyStore.save(null);
-    DeferredIsUsingPasscode.resolveDeferred(false);
-
-    await enableCacheStorages();
+      EncryptionKeyStore.save(null);
+      DeferredIsUsingPasscode.resolveDeferred(false);
+    });
 
     try {
       await commonStateStorage.delete('passcode');
@@ -286,18 +303,16 @@ export function usePasscodeActions() {
       encryptionSalt
     }
 
-    await disableCacheStorages();
-    await clearCacheStorages();
+    // * one transition at a time: a refused one gives back the caches another may have turned off
+    await withPasscodeSnapshotLock(() => withCacheStoragesDisabled(async() => {
+      await apiManagerProxy.invoke('changePasscode', {
+        toStore,
+        encryptionKey
+      });
+      await apiManagerProxy.serviceMessagePort.invoke('saveEncryptionKey', encryptionKey);
 
-    await apiManagerProxy.invoke('changePasscode', {
-      toStore,
-      encryptionKey
-    });
-    await apiManagerProxy.serviceMessagePort.invoke('saveEncryptionKey', encryptionKey);
-
-    EncryptionKeyStore.save(encryptionKey);
-
-    await enableCacheStorages();
+      EncryptionKeyStore.save(encryptionKey);
+    }));
     // Just to set local cache, not really needed)
     await commonStateStorage.set({
       passcode: toStore

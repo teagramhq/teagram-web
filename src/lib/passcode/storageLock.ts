@@ -20,11 +20,18 @@ let fallbackQueue: Promise<unknown>;
 /**
  * The one cross-tab lock over everything the passcode protects: every write to the encrypted or the unencrypted
  * store, and every passcode transition. Writes to the unencrypted store share it, everything else is exclusive. \
- * It is the innermost lock and is not reentrant: never wait for an account slot lock or for the key while holding it
+ * It is the innermost lock and is not reentrant: never wait for an account slot lock or for the key while holding it. \
+ * Rejects with `PasscodeStorageError` when the lock is refused, so a write that was not made does not pass for a stored one
  */
 export function withPasscodeStorageLock<T>(callback: () => Promise<T>, mode: LockMode = 'exclusive'): Promise<T> {
   if(typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(`${getServerStoragePrefix()}passcode-storage`, {mode}, callback);
+    let granted = false;
+    return navigator.locks.request(`${getServerStoragePrefix()}passcode-storage`, {mode}, () => {
+      granted = true;
+      return callback();
+    }).catch((error) => {
+      throw granted ? error : new PasscodeStorageError(error);
+    });
   }
 
   if(!fallbackQueue) {

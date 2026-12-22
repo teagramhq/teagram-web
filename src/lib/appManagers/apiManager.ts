@@ -592,7 +592,7 @@ export class ApiManager extends ApiManagerMethods {
     try {
       await clearPasscodeStorage(() => [
         sessionStorage.localStorageProxy('clear'),
-        ...([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => AppStoragesManager.clearAllStoresForAccount(accountNumber)),
+        AppStoragesManager.clearAllStores(),
         CacheStorageController.deleteAllStorages()
       ]);
       // * the guest credentials went with both stores, deleting them again would need the passcode key

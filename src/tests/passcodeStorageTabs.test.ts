@@ -269,17 +269,17 @@ describe('a write over the record this tab last read or wrote', () => {
     expect(Array.from(await storedCiphertext(a))).toEqual(Array.from(before));
   });
 
-  it.each<[string, (tab: Tab) => unknown]>([
-    ['the disk', (tab) => vi.spyOn(tab.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('refused'))],
-    ['the lock', () => vi.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new Error('refused'))]
-  ])('does not bring back a change of a written value that %s refused', async(_name, refuse) => {
+  it.each<[string, string, (tab: Tab) => unknown]>([
+    ['the disk', 'refused', (tab) => vi.spyOn(tab.IDBStorage.prototype, 'compareAndSave').mockRejectedValueOnce(new Error('refused'))],
+    ['the lock', 'passcode', () => vi.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new Error('refused'))]
+  ])('does not bring back a change of a written value that %s refused', async(_name, message, refuse) => {
     const a = await openTab();
     const account = {dc2_auth_key: 'before'};
     await save(a, 'account1', account);
 
     account.dc2_auth_key = 'refused';
     refuse(a);
-    await expect(a.layer.save('account1', account)).rejects.toThrow('refused');
+    await expect(a.layer.save('account1', account)).rejects.toThrow(message);
     await expect(a.layer.get(['account1'])).resolves.toEqual([{dc2_auth_key: 'before'}]);
     await save(a, 'account3', 'b3');
 
@@ -445,7 +445,7 @@ describe('a write that cannot take the lock', () => {
     const a = await openTab();
     vi.spyOn(navigator.locks, 'request').mockRejectedValueOnce(new Error('lock refused'));
 
-    await expect(a.layer.save('account1', 'lost')).rejects.toThrow('lock refused');
+    await expect(a.layer.save('account1', 'lost')).rejects.toThrow('passcode');
     await a.layer.save('account3', 'b3');
 
     expect(await stored(a)).toEqual({...initial(), account3: 'b3'});
@@ -650,12 +650,27 @@ describe('ending a passcode setup on the real storage', () => {
   afterEach(() => mocked.forEach((path) => vi.doUnmock(path)));
 
   /** The passcode actions of a tab, over a stand-in for its worker */
-  async function openActions(tab: Tab, {beforeDerived, beforeMigration}: {beforeDerived?: () => Promise<void>, beforeMigration?: () => Promise<void>} = {}) {
-    const {withPasscodeStorageLock} = await import('@lib/passcode/storageLock');
+  async function openActions(tab: Tab, {beforeDerived, beforeMigration, serviceInvoke = async() => {}}: {
+    beforeDerived?: () => Promise<void>,
+    beforeMigration?: () => Promise<void>,
+    serviceInvoke?: (type: string, payload?: any) => Promise<void>
+  } = {}) {
+    const [{withPasscodeStorageLock}, {default: EncryptedStorageLayer}] = await Promise.all([
+      import('@lib/passcode/storageLock'),
+      import('@lib/encryptedStorageLayer')
+    ]);
     // * what the worker does with the request: the record of the accounts appears under the new key, or goes away
-    const invoke = vi.fn(async(type: string, payload?: {isUsingPasscode: boolean}) => {
-      if(type !== 'toggleUsingPasscode') return;
+    const invoke = vi.fn(async(type: string, payload?: any) => {
+      if(type !== 'toggleUsingPasscode' && type !== 'changePasscode') return;
       await beforeMigration?.();
+      if(type === 'changePasscode') {
+        return withPasscodeStorageLock(async() => {
+          await EncryptedStorageLayer.assertCurrentKey();
+          await tab.layer.reEncrypt(payload.encryptionKey);
+          tab.EncryptionKeyStore.save(payload.encryptionKey);
+        });
+      }
+
       await withPasscodeStorageLock(async() => {
         if(payload.isUsingPasscode) {
           tab.EncryptionKeyStore.save(KEY);
@@ -667,10 +682,10 @@ describe('ending a passcode setup on the real storage', () => {
     });
     vi.doMock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
       rootScope: {dispatchEvent: () => {}, managers: {appStateManager: {getState: async() => ({settings: {}})}}},
-      apiManagerProxy: {invoke, invokeVoid: () => {}, serviceMessagePort: {invoke: async() => {}}}
+      apiManagerProxy: {invoke, invokeVoid: () => {}, serviceMessagePort: {invoke: serviceInvoke}}
     })}));
     vi.doMock('@lib/passcode/utils', () => ({
-      createEncryptionArtifactsForPasscode: async() => ({...salts, encryptionKey: KEY}),
+      createEncryptionArtifactsForPasscode: async(passcode: string) => ({...salts, encryptionKey: passcode === 'next' ? NEXT_KEY : KEY}),
       deriveEncryptionKey: async() => {
         await beforeDerived?.();
         return KEY;
@@ -704,6 +719,38 @@ describe('ending a passcode setup on the real storage', () => {
     blockSnapshotReads();
     return {tabA, a};
   }
+
+  it.each(['changePasscode', 'disablePasscode'] as const)('%s gives the caches back when another tab has changed the passcode', async(action) => {
+    // * the service worker is one for all the tabs
+    const service: boolean[] = [];
+    const serviceInvoke = async(type: string, payload?: any) => {
+      if(type === 'toggleCacheStorage') service.push(payload);
+    };
+    const migration = createGate();
+    const a = await openActions(await openTab(), {serviceInvoke, beforeMigration: migration.pass});
+    const tabB = await openTab();
+    const b = await openActions(tabB, {serviceInvoke});
+    const [{default: CacheStorageController}, {blockSnapshotReads}] = await Promise.all([
+      import('@lib/files/cacheStorage'),
+      import('@lib/chatPageSnapshot')
+    ]);
+    blockSnapshotReads();
+    const page = vi.spyOn(CacheStorageController, 'temporarilyToggle');
+
+    const change = a.changePasscode('next');
+    await migration.arrived;
+    const stale = expect(b[action]('next')).rejects.toThrow('passcode');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // * the refusal is not to bring them back in the middle of the change
+    expect(service).toEqual([false]);
+    migration.open();
+    await Promise.all([change, stale]);
+
+    expect(service).toEqual([false, true, false, true]);
+    expect(page.mock.calls).toEqual([[false], [true]]);
+    expect(b.invoke.mock.calls.filter(([type]) => type === 'toggleCacheStorage')).toEqual([['toggleCacheStorage', false], ['toggleCacheStorage', true]]);
+    expect(await stored(tabB, NEXT_KEY)).toEqual(initial());
+  });
 
   it('does not turn the passcode on again in a tab that was deriving the key while another removed it', async() => {
     const {tabA, a} = await openRecoveringTabs();
@@ -812,6 +859,42 @@ describe('a tab that still believes the passcode is off', () => {
     await expect(storage.set({token: 'after'})).rejects.toThrow('passcode');
     await expect(storage.delete('token')).rejects.toThrow('passcode');
     expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').get('token')).toBe('before');
+  });
+
+  it('rejects a save and a delete when the lock is refused', async() => {
+    const b = await openTab({passcode: false});
+    const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(2), 'webapp');
+    await storage.set({token: 'before'});
+    const request = vi.spyOn(navigator.locks, 'request').mockRejectedValue(new Error('lock refused'));
+
+    await expect(storage.set({token: 'after'})).rejects.toThrow('passcode');
+    await expect(storage.delete('token')).rejects.toThrow('passcode');
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').get('token')).toBe('before');
+  });
+
+  it('can be enabled with another key after the last account has logged out', async() => {
+    const enable = async(key: CryptoKey) => {
+      const tab = await openTab({passcode: false});
+      const {withPasscodeStorageLock} = await import('@lib/passcode/storageLock');
+      // * empty, and encrypted all the same
+      new tab.AppStorage(tab.getDatabaseState(3), 'webapp');
+      tab.EncryptionKeyStore.save(key);
+      await withPasscodeStorageLock(async() => {
+        await tab.AppStorage.toggleEncryptedForAll(true);
+        await tab.sessionStorage.encryptEncryptable();
+        await tab.metadata.save('passcode', {});
+        tab.DeferredIsUsingPasscode.resolveDeferred(true);
+      });
+      return new tab.IDBStorage(tab.getDatabaseState(3), 'webapp__encrypted').get('data') as Promise<Uint8Array>;
+    };
+
+    expect(decryptForTest(await enable(KEY), KEY)).toEqual({});
+    const {clearGuestAccountLocalState} = await import('@lib/guestAccountLocalCleanup');
+    await clearGuestAccountLocalState(1, 1);
+
+    expect(decryptForTest(await enable(NEXT_KEY), NEXT_KEY)).toEqual({});
   });
 
   it('moves a write made while this worker was enabling it to the encrypted store', async() => {

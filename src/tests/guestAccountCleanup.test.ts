@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
   hasUserIdInOtherAccounts: vi.fn(async() => false),
   shiftAccounts: vi.fn(async() => {}),
   clearAccountStores: vi.fn(async() => {}),
-  clearSessionStores: vi.fn(async() => {}),
   shiftStorages: vi.fn(async() => {}),
   commonClear: vi.fn(async() => {}),
   encryptedClear: vi.fn(async() => {}),
@@ -21,8 +20,7 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   shiftAccounts: mocks.shiftAccounts
 }}));
 vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
-  clearAllStoresForAccount: mocks.clearAccountStores,
-  clearSessionStores: mocks.clearSessionStores,
+  clearAllStores: mocks.clearAccountStores,
   shiftStorages: mocks.shiftStorages
 }}));
 vi.mock('@lib/commonStateStorage', () => ({default: {get: async(): Promise<undefined> => undefined, clear: mocks.commonClear}}));
@@ -117,7 +115,7 @@ describe('invalidated guest account cleanup', () => {
 
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
     expect(await sessionStorage.get('account1', false)).toBeUndefined();
-    expect(mocks.clearAccountStores).toHaveBeenCalledWith(1);
+    expect(mocks.clearAccountStores).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
     expect((invokeApi as any).mock.calls.map(([method]: [string]) => method)).toEqual(['auth.sendCode']);
   });
@@ -131,7 +129,7 @@ describe('invalidated guest account cleanup', () => {
     expect(dependencies.setUser).not.toHaveBeenCalled();
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
     expect(await sessionStorage.get('account1', false)).toBeUndefined();
-    expect(mocks.clearAccountStores).toHaveBeenCalledWith(1);
+    expect(mocks.clearAccountStores).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
   });
 
