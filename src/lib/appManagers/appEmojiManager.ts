@@ -344,15 +344,31 @@ export class AppEmojiManager extends AppManager {
 
   public getCustomEmojiDocuments(docIds: DocId[]): Promise<MyDocument[]> {
     if(!docIds.length) return Promise.resolve([]);
+    return this.requestCustomEmojiDocuments(docIds).catch(() => {
+      return new Array(docIds.length).fill(undefined);
+    });
+  }
+
+  // * rejects when the request fails, unlike an id the server does not have
+  private requestCustomEmojiDocuments(docIds: DocId[]): Promise<MyDocument[]> {
     return this.apiManager.invokeApi('messages.getCustomEmojiDocuments', {document_id: docIds}).then((documents) => {
-      return documents.map((doc) => {
+      const docs = documents.map((doc) => {
         return this.appDocsManager.saveDoc(doc, {
           type: 'customEmoji',
           docId: doc.id
         });
       });
-    }, () => {
-      return new Array(docIds.length).fill(undefined);
+
+      const answered = new Set(docs.filter(Boolean).map((doc) => String(doc.id)));
+      const absent = docIds.filter((docId) => !answered.has(String(docId)));
+      if(absent.length) {
+        this.log.warn('no such custom emoji on the server', absent);
+      }
+
+      return docs;
+    }, (error) => {
+      this.log.error('custom emoji request failed', docIds, error);
+      throw error;
     });
   }
 
@@ -437,10 +453,20 @@ export class AppEmojiManager extends AppManager {
           pushPremiumGroup(messagesEmojiGroups.groups);
         }
 
-        const documents = await Promise.all(messagesEmojiGroups.groups.map((emojiGroup) => this.getCustomEmojiDocument(emojiGroup.icon_emoji_id)));
-        // * a category is its icon: without one there is nothing to show
-        return this.emojiGroups[type] = messagesEmojiGroups.groups.map((group, idx) => {
-          return {group, document: documents[idx]};
+        const {groups} = messagesEmojiGroups;
+        let documents: MyDocument[];
+        try {
+          documents = await this.requestCustomEmojiDocuments(groups.map((group) => group.icon_emoji_id));
+        } catch(error) {
+          // * keep the categories, and ask for their icons again next time
+          delete this.emojiGroups[type];
+          return groups.map((group) => ({group, document: undefined as MyDocument}));
+        }
+
+        // * a category is its icon: one the server does not have leaves nothing to show
+        const docsById = new Map(documents.filter(Boolean).map((doc) => [String(doc.id), doc]));
+        return this.emojiGroups[type] = groups.map((group) => {
+          return {group, document: docsById.get(String(group.icon_emoji_id))};
         }).filter(({document}) => document);
       }
     });

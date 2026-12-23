@@ -7,6 +7,7 @@ const makeManager = (invokeApi: (...args: any[]) => any) => {
   manager.appDocsManager = {getDoc: (): undefined => undefined, saveDoc: (doc: any) => doc};
   manager.getCustomEmojiDocumentPromises = new Map();
   manager.emojiGroups = {};
+  manager.log = {warn: vi.fn(), error: vi.fn()};
   return manager as AppEmojiManager;
 };
 
@@ -30,6 +31,8 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
 
     expect(invokeApi).toHaveBeenCalledTimes(1);
     expect(results).toEqual([['1', undefined], ['2', '2']]);
+    expect((manager as any).log.warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), ['1']);
+    expect((manager as any).log.error).not.toHaveBeenCalled();
   });
 
   it('settles every id empty when the request fails', async() => {
@@ -43,6 +46,8 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
 
     expect(invokeApi).toHaveBeenCalledTimes(1);
     expect(results).toEqual([undefined, undefined]);
+    expect((manager as any).log.error).toHaveBeenCalledTimes(1);
+    expect((manager as any).log.warn).not.toHaveBeenCalled();
   });
 });
 
@@ -57,5 +62,21 @@ describe('AppEmojiManager.getEmojiGroups', () => {
     const groups = await manager.getEmojiGroups('stickers');
 
     expect(groups.map(({group}: any) => group.title)).toEqual(['Smileys']);
+  });
+
+  it('keeps every category when the icons cannot be fetched, and asks again next time', async() => {
+    const invokeApi = vi.fn()
+    .mockRejectedValueOnce({type: 'INTERNAL'})
+    .mockResolvedValue([{_: 'document', id: '2'}]);
+    const manager: any = makeManager(invokeApi);
+    manager.apiManager.invokeApiSingleProcess = ({processResult}: any) => processResult({
+      groups: [{_: 'emojiGroup', title: 'Smileys', icon_emoji_id: '2', emoticons: []}]
+    });
+    const titles = async() => (await manager.getEmojiGroups('stickers')).map(({group}: any) => group.title);
+
+    expect(await titles()).toEqual(['Smileys', 'Premium']);
+    expect(await titles()).toEqual(['Smileys']);
+    expect(await titles()).toEqual(['Smileys']);
+    expect(invokeApi).toHaveBeenCalledTimes(2);
   });
 });
