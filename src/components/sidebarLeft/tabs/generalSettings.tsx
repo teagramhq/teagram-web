@@ -26,7 +26,7 @@ import fastSmoothScroll from '@helpers/fastSmoothScroll';
 import ChatThemesPicker from '@components/chatThemesPicker';
 import ChatBackgroundStore from '@lib/chatBackgroundStore';
 import appDownloadManager from '@lib/appDownloadManager';
-import {SERVER_CHOICE_KEY} from '@config/serverSelection';
+import {getServerSelectionAction} from '@config/serverSelection';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — text size, chat background, animations toggle, lite mode entry
@@ -106,19 +106,18 @@ const SettingsSection = () => {
 const ServerSettingsSection = () => {
   const host = (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ as string | undefined;
   if(!host) return null;
+  // only web.teagram.io lets a visitor use another server
+  const server = getServerSelectionAction();
 
   return (
     <Section name={<span>Server</span>}>
       <Row>
         <Row.Title>{host}</Row.Title>
       </Row>
-      <Show when={location.hostname.toLowerCase().replace(/\.+$/, '') === 'web.teagram.io'}>
-        <Row clickable={() => {
-          localStorage.removeItem(SERVER_CHOICE_KEY);
-          location.reload();
-        }}>
+      <Show when={server && !server.locked}>
+        <Row clickable={() => server.change()}>
           <Row.Icon icon="devices_filled" />
-          <Row.Title>Choose another server</Row.Title>
+          <Row.Title>{i18n('Teagram.Server.UseAnother')}</Row.Title>
         </Row>
       </Show>
     </Section>

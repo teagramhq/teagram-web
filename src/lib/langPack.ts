@@ -425,8 +425,8 @@ namespace I18n {
     });
 
     const bootShellStrings = {} as Parameters<typeof saveBootShellStrings>[0];
-    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = format(key, true);
-    saveBootShellStrings(bootShellStrings);
+    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = (strings.get(key) as LangPackString.langPackString)?.value;
+    saveBootShellStrings(bootShellStrings, getIsRTL());
     rootScope.dispatchEventSingle('language_apply');
   }
 

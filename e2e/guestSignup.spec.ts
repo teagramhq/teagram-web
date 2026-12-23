@@ -257,6 +257,7 @@ async function openSelectedServer(page: Page, testInfo: TestInfo, accountNumber 
   const account = accountNumber === 1 ? '' : `account=${accountNumber}&`;
   await page.goto(`${appOrigin.origin}/?${account}noWorker=1&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
 
+  await page.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
   const hostInput = page.getByRole('textbox', {name: 'Server address'});
   await expect(hostInput).toHaveValue('', {timeout: 30_000});
   await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');

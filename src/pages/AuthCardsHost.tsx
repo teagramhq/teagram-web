@@ -1,7 +1,6 @@
 import {JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
 
 import Scrollable from '@components/scrollable2';
-import type {AppTheme} from '@config/state';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {IS_MOBILE_SAFARI} from '@environment/userAgent';
@@ -69,7 +68,7 @@ const SignImportCard = lazy(() => import('@/pages/cards/SignImportCard'));
  * for the leaving card's exit animation before the new card enters. There's
  * no keep-alive: every card runs `onMount` / `onCleanup` on each visit.
  */
-export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['name']) => Promise<void>}): JSX.Element {
+export default function AuthCardsHost(): JSX.Element {
   const showBackButton = getCurrentAccount() !== 1;
   const isNightTheme = useIsNightTheme();
 
@@ -124,7 +123,7 @@ export default function AuthCardsHost(props: {persistTheme?: (name: AppTheme['na
     themeController.switchTheme(undefined, {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2
-    }, props.persistTheme).catch((error) => {
+    }).catch((error) => {
       console.error('Could not save authentication theme', error);
     });
   }

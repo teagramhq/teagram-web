@@ -642,6 +642,8 @@ export class Authorizer {
       }
     }
 
+    // the server's key exchange budget for this address is used up
+    if((error as {originalError?: unknown})?.originalError === -429) throw {code: -429, type: 'AUTH_KEY_RATE_LIMIT'} as ApiError;
     throw error;
   }
 

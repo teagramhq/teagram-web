@@ -22,11 +22,14 @@ import {
   resolveServerProfile,
   shouldPromptForServerSelection,
   storeSavedServerTarget,
-  validateDiscoveryDocument,
-  websocketConnectionFailureMessage
+  validateDiscoveryDocument
 } from '@config/serverSelection';
 
 vi.stubGlobal('crypto', webcrypto);
+
+// the generated key below stands in for the one Teagram's server holds
+const ownServerKeys = vi.hoisted((): string[] => []);
+vi.mock('@config/ownServerKeys', () => ({OWN_SERVER_KEYS: ownServerKeys}));
 
 let document: any;
 
@@ -38,6 +41,8 @@ beforeAll(async() => {
     hash: 'SHA-256'
   }, true, ['encrypt', 'decrypt']);
   const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pair.publicKey));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', spki));
+  ownServerKeys.push([...digest].map((byte) => byte.toString(16).padStart(2, '0')).join(''));
   document = {
     version: 1,
     mtproto: {
@@ -251,9 +256,14 @@ describe('custom server discovery', () => {
       localStorage.removeItem(SERVER_TARGET_KEY);
       localStorage.removeItem(SERVER_PINS_KEY);
 
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {request: (_name: string, run: () => unknown) => Promise.resolve(run())}
+      });
       const freshProfile = await resolveServerProfile('web.teagram.io', fetcher as any);
       expect(freshProfile.id).toBe('default');
-      expect(freshProfile.pinState).toBe('first-use');
+      // Teagram's own server is pinned without a question
+      expect(freshProfile.pinState).toBe('match');
       expect(fetcher).toHaveBeenNthCalledWith(
         1,
         'https://server.teagram.io/.well-known/teagramd/client',
@@ -295,7 +305,8 @@ describe('custom server discovery', () => {
       localStorage.setItem(SERVER_PINS_KEY, JSON.stringify({
         'web.teagram.io': {...profile.server.pin, endpoint: 'wss://old.server.teagram.io/apiws'}
       }));
-      await expect(resolveServerProfile('web.teagram.io', fetcher as any)).resolves.toMatchObject({pinState: 'mismatch'});
+      await expect(resolveServerProfile('web.teagram.io', fetcher as any)).resolves.toMatchObject({pinState: 'match'});
+      expect(localStorage.getItem(SERVER_PINS_KEY)).toBe(savedPins);
       expect(fetcher.mock.calls.map(([url]) => url)).toEqual(Array(3).fill('https://server.teagram.io/.well-known/teagramd/client'));
 
       const tailnetDocument = {
@@ -305,6 +316,7 @@ describe('custom server discovery', () => {
       await expect(resolveServerProfile('web.teagram.io', vi.fn(async() => new Response(JSON.stringify(tailnetDocument))) as any))
       .rejects.toThrow(/WebSocket endpoint host does not match/);
     } finally {
+      delete (navigator as any).locks;
       const restore = (key: string, value: string | null) => {
         if(value === null) localStorage.removeItem(key);
         else localStorage.setItem(key, value);
@@ -356,6 +368,5 @@ describe('custom server discovery', () => {
     expect(getServerPinState(discovered, mismatch)).toBe('mismatch');
     expect(pinMatches(discovered, {...discovered.pin, endpoint: 'wss://demo.example/new'})).toBe(false);
     expect(pinMatches(discovered, {...discovered.pin, dc_id: 3})).toBe(false);
-    expect(websocketConnectionFailureMessage('demo.example')).toContain('unreachable or does not allow https://web.teagram.io');
   });
 });

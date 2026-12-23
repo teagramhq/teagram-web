@@ -1,4 +1,4 @@
-import {createSignal, onCleanup, onMount, Show} from 'solid-js';
+import {createEffect, createSignal, onCleanup, onMount, Show} from 'solid-js';
 
 import Button from '@components/buttonTsx';
 import InputField from '@components/inputField';
@@ -7,15 +7,9 @@ import MediaHeader from '@components/mediaHeader';
 import PasswordInputField from '@components/passwordInputField';
 import {toastNew} from '@components/toast';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
-import {
-  getServerSelectionAction,
-  getServerPin,
-  normalizeServerHost,
-  SERVER_LOGIN_USERNAME_KEY,
-  SERVER_REGISTER_AFTER_SELECTION_KEY,
-  SERVER_USERNAME_DRAFT_KEY
-} from '@config/serverSelection';
-import type {ServerSelectionState} from '@config/serverSelection';
+import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
+import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
+import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
@@ -35,6 +29,7 @@ import {clearAutoGuestResetNotice, hasAutoGuestAttempted, hasAutoGuestResetNotic
 import AuthCard from '@/pages/AuthCard';
 import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import ServerSelectionField from '@/pages/ServerSelectionField';
+import {createServerFoot} from '@/pages/serverFoot';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {
   authenticatePrivateUsername,
@@ -50,7 +45,6 @@ import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
   takePrivateUsernameV1InviteFragment,
   subscribeToPrivateUsernameV1InviteFragment,
-  storePrivateUsernameInviteSecretForAccountSwitch,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
 import {storePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
@@ -98,10 +92,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const guestSignUpAvailable = isActiveGuestSignUpEnabled();
   const autoGuest = isAutoGuestEnabled();
   const showDemoGuestNotice = autoGuest && guestSignUpAvailable && getActiveServerHost() === DEMO_SERVER_HOST;
-  const serverSelectionAction = getServerSelectionAction();
-  const [serverSelectionState, setServerSelectionState] = createSignal<ServerSelectionState | undefined>(serverSelectionAction?.getState());
-  const serverSelectionPending = () => !!serverSelectionAction &&
-    (serverSelectionState()?.phase !== 'connected' || !!serverSelectionState()?.changing);
+  const server = getServerSelectionAction();
   let termsDialogReturnFocusTarget: HTMLElement | undefined;
   let acceptedTermsId: string | undefined;
   let v1InviteLoadFailed = false;
@@ -157,59 +148,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   usernameInput.autocapitalize = 'none';
   usernameInput.autocomplete = 'off';
   usernameInput.spellcheck = false;
-  let accountFieldsLocked = false;
-  let pendingServerLoginUsername = '';
-  let serverUsernameDraft = '';
-  try {
-    pendingServerLoginUsername = window.sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY) || '';
-    serverUsernameDraft = window.sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY) || '';
-    window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-  } catch{}
-  const resumeServerLogin = !!pendingServerLoginUsername && !serverSelectionPending();
-  const initiallyWaitingForServerSelection = serverSelectionPending();
+  const pendingServerLoginUsername = server ? takeUsernameToSubmit(server.host) : '';
+  const serverUsernameDraft = server ? takeUsernameDraft(server.host) : '';
   let resumeRegistration = false;
   try {
-    resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1' && !serverSelectionPending();
+    resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
     if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
   } catch{}
-  let serverSelectionMounted = false;
-  let serverSessionInitialized = false;
-  if(pendingServerLoginUsername) {
-    usernameField.setValueSilently(pendingServerLoginUsername);
-    if(resumeServerLogin) {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-      } catch{}
-    }
-  } else if(serverUsernameDraft) {
-    usernameField.setValueSilently(serverUsernameDraft);
+  const resumeServerLogin = !!pendingServerLoginUsername;
+  if(pendingServerLoginUsername || serverUsernameDraft) {
+    usernameField.setValueSilently(pendingServerLoginUsername || serverUsernameDraft);
   }
-
-  function syncServerSelectionFields(state = serverSelectionAction?.getState()) {
-    if(state) setServerSelectionState(state);
-    const disabled = accountFieldsLocked;
-    usernameInput.disabled = disabled;
-    if(disabled) {
-      usernameInput.setAttribute('aria-disabled', 'true');
-      usernameInput.tabIndex = -1;
-      usernameInput.setAttribute('aria-describedby', 'server-selection-subtitle');
-    } else {
-      usernameInput.removeAttribute('aria-disabled');
-      usernameInput.removeAttribute('tabindex');
-      usernameInput.removeAttribute('aria-describedby');
-    }
-    usernameField.container.classList.toggle(styles.serverSelectionDisabledField, disabled);
-    if(serverSelectionMounted && state?.phase === 'connected' && !state.changing) {
-      initializeConnectedServer();
-      if(pendingV1InviteFragment && getRuntimeServerId() === 'default') {
-        v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
-      }
-    }
-  }
-
-  const unsubscribeServerSelection = serverSelectionAction?.subscribe(syncServerSelectionFields);
-  syncServerSelectionFields();
-  if(unsubscribeServerSelection) onCleanup(unsubscribeServerSelection);
 
   const displayNameField = new InputField({label: 'Teagram.Registration.DisplayName', plainText: true, autocomplete: 'name'});
   const displayNameInput = displayNameField.input as HTMLInputElement;
@@ -264,10 +213,19 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
   const [error, setError] = createSignal<PrivateUsernameUiError>();
   const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
+  const [refusedLink, setRefusedLink] = createSignal(getRefusedServerLink(true));
+  onCleanup(subscribeToRefusedServerLink(() => setRefusedLink(getRefusedServerLink(true))));
+
+  // The other choice, last on the card. A linked server's tab and a second account keep theirs.
+  const foot = server && !server.locked && getCurrentAccount() === 1 ?
+    createServerFoot(() => server.change(usernameField.value)) : undefined;
+  foot?.button.append(i18n('Teagram.Server.UseAnother'));
+  createEffect(() => {
+    if(foot) foot.button.disabled = submitting() || guestSubmitting();
+  });
 
   let cancelled = false;
   let activeIdentifier = '';
-  let serverSelectionAbortController: AbortController | undefined;
   let registrationCreateButton: HTMLElement;
   let guestSignUpButton: HTMLElement;
   let cancelFocus: (() => void) | undefined;
@@ -331,6 +289,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     setError(undefined);
     setGuestFloodWait(undefined);
     setTermsDeclined(false);
+    setRefusedLink(undefined);
     usernameInput.classList.remove('error');
     usernameInput.removeAttribute('aria-invalid');
     updateRegistrationValidity();
@@ -364,7 +323,6 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   });
 
   function lockAccountFields() {
-    accountFieldsLocked = true;
     usernameInput.disabled = true;
     displayNameInput.disabled = true;
     inviteSecretInput.disabled = true;
@@ -467,120 +425,11 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
   }
 
-  async function continueWithServer() {
-    if(cancelled || !serverSelectionAction || !serverSelectionPending()) return;
-    const state = serverSelectionAction.getState();
-    if(state.phase === 'checking' || state.phase === 'connecting') return;
-    const knownServer = isPinnedServer(state.host);
-    if(!state.changing && !state.errorKey && !knownServer && !isPrivateUsername(usernameField.value, usernameAppConfig())) return;
-
-    const serverInput = document.querySelector<HTMLInputElement>('#server-address');
-    if(!serverInput) return;
-    if(state.changing) persistServerUsernameDraft();
-    if(usernameField.value) {
-      try {
-        window.sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, usernameField.value);
-      } catch{
-        showError('network');
-        return;
-      }
-    } else {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-      } catch{}
-    }
-
-    serverSelectionAbortController?.abort();
-    const controller = serverSelectionAbortController = new AbortController();
-    try {
-      if(state.errorKey === 'Teagram.Server.KeyMismatch') await serverSelectionAction.continueBlocked();
-      else await serverSelectionAction.select(serverInput.value, controller.signal, serverInput);
-    } finally {
-      if(serverSelectionAbortController === controller) serverSelectionAbortController = undefined;
-    }
-
-    if(serverSelectionAction.getState().phase === 'selecting') {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-        window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-      } catch{}
-    }
-  }
-
-  function isPinnedServer(host: string) {
-    try {
-      return !!getServerPin(normalizeServerHost(host));
-    } catch{
-      return false;
-    }
-  }
-
-  function persistServerUsernameDraft() {
-    try {
-      if(usernameField.value) window.sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, usernameField.value);
-      else window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-    } catch{}
-  }
-
-  async function createAccountAfterServerSelection() {
-    if(!serverSelectionAction || !serverSelectionPending()) {
-      startRegistration();
-      return;
-    }
-    const state = serverSelectionAction.getState();
-    if(state.phase === 'checking' || state.phase === 'connecting' || state.locked) return;
-
-    const serverInput = document.querySelector<HTMLInputElement>('#server-address');
-    if(!serverInput?.value.trim()) return;
-    const v1InviteSecret = v1InviteSecretFromLink();
-    if(v1InviteSecret) {
-      let restored = false;
-      try {
-        const fragmentLinks = await loadFragmentLinks();
-        restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
-      } catch(error) {
-        log.error('keeping v1 invite for default-server retry failed', error);
-      }
-      toastNew({langPackKey: restored ? 'Teagram.Invite.DefaultRetry' : 'Teagram.Invite.DefaultRetryUnavailable'});
-      return;
-    }
-    if(inviteSecretFromLink() && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecretFromLink())) {
-      toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
-      return;
-    }
-    persistServerUsernameDraft();
-    try {
-      window.sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-    } catch{
-      showError('network');
-      return;
-    }
-
-    serverSelectionAbortController?.abort();
-    const controller = serverSelectionAbortController = new AbortController();
-    try {
-      if(state.errorKey === 'Teagram.Server.KeyMismatch') await serverSelectionAction.continueBlocked();
-      else await serverSelectionAction.select(serverInput.value, controller.signal, serverInput);
-    } finally {
-      if(serverSelectionAbortController === controller) serverSelectionAbortController = undefined;
-    }
-
-    if(serverSelectionAction.getState().phase === 'selecting') {
-      try {
-        window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
-        window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-      } catch{}
-    }
-  }
-
   async function onSubmit(event?: Event): Promise<void> {
     if(event) cancelEvent(event);
     if(cancelled || submitting() || guestSubmitting() || guestActionWaiting) return;
-    if(serverSelectionPending()) {
-      await continueWithServer();
-      return;
-    }
     setTermsDeclined(false);
+    setRefusedLink(undefined);
     guestActionWaiting = true;
     await guestRestorePromise;
     guestActionWaiting = false;
@@ -646,7 +495,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
     termsDialogReturnFocusTarget = isCreatingAccount ? registrationCreateButton : undefined;
     activeIdentifier = username;
-    if(!isCreatingAccount) usernameField.setValueSilently('');
+    // the name stays on the card, read-only, until the next card or an error
+    usernameInput.readOnly = true;
     setHasValidInput(false);
     setError(undefined);
     setGuestFloodWait(undefined);
@@ -740,7 +590,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         case 'password':
           const v1InviteSecret = v1InviteSecretFromLink();
           if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret, v1InviteHostFromLink())) {
-            toastNew({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'});
+            toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
           }
           markPrivateUsernameLogin();
           navigate({name: 'password'});
@@ -770,10 +620,6 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           }
           break;
         case 'error':
-          if(!isCreatingAccount && (result.authKeyRecoveryFailed || result.errorType === 'AUTH_KEY_UNKNOWN' || isPrivateUsernameRateLimitError(result.errorType))) {
-            if(!usernameField.value) usernameField.setValueSilently(username);
-            updateSignInValidity();
-          }
           showError(!isCreatingAccount && isPrivateUsernameRateLimitError(result.errorType) ? 'tooManyAttempts' : 'network');
           break;
       }
@@ -781,7 +627,12 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       if(!cancelled) showError('network');
     } finally {
       activeIdentifier = '';
-      if(!cancelled) setSubmitting(false);
+      if(!cancelled) {
+        setSubmitting(false);
+        usernameInput.readOnly = false;
+        updateSignInValidity();
+        if(appConfigRefused) loadAppConfig();
+      }
     }
   }
 
@@ -1074,16 +925,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }
   }
 
-  function initializeConnectedServer() {
-    if(serverSessionInitialized || serverSelectionPending()) return;
-    serverSessionInitialized = true;
-    if(initiallyWaitingForServerSelection) {
-      try {
-        resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
-        if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
-      } catch{}
-    }
-
+  function initializeSession() {
     managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
     if(resumeServerLogin || resumeRegistration) {
       guestRestorePromise = Promise.resolve(false);
@@ -1103,6 +945,12 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       });
     }
+    loadAppConfig();
+  }
+
+  let appConfigRefused = false;
+  function loadAppConfig() {
+    appConfigRefused = false;
     usernameInput.dataset.privateAuthAppConfigState = 'pending';
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
@@ -1134,31 +982,36 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           });
         }
       }
-    }).catch(() => {
+    }).catch((error: {type?: string}) => {
       if(!cancelled) {
         usernameInput.dataset.privateAuthAppConfigState = 'rejected';
         usernameInput.dataset.privateAuthRegistrationMode = 'closed';
         setRegistrationMode('closed');
-        setRegistrationConfigUnavailable(true);
+        // At the server's limit the card stays as it is; "Next" says why, and asks again.
+        appConfigRefused = isPrivateUsernameRateLimitError(error?.type);
+        setRegistrationConfigUnavailable(!appConfigRefused);
       }
     });
   }
 
   onMount(() => {
-    serverSelectionMounted = true;
-    if(serverSelectionPending()) setRestoringGuest(false);
-    initializeConnectedServer();
-    if(!IS_TOUCH_SUPPORTED) {
-      const serverInput = serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : undefined;
-      cancelFocus = focusWhenSettled(serverInput ?? usernameInput, () => !cancelled);
+    initializeSession();
+    // back from the server field, focus returns to the link that opened it
+    let restoreFocus = false;
+    try {
+      restoreFocus = window.sessionStorage.getItem(SERVER_RESTORE_FOCUS_KEY) === '1';
+      window.sessionStorage.removeItem(SERVER_RESTORE_FOCUS_KEY);
+    } catch{}
+    if(restoreFocus && foot) {
+      cancelFocus = focusWhenSettled(foot.button, () => !cancelled);
+    } else if(!IS_TOUCH_SUPPORTED) {
+      cancelFocus = focusWhenSettled(usernameInput, () => !cancelled);
     }
   });
 
   onCleanup(() => {
-    if(serverSelectionPending()) persistServerUsernameDraft();
     cancelled = true;
     ++v1InviteDecodeRequest;
-    serverSelectionAbortController?.abort();
     turnstile.cancel();
     activeIdentifier = '';
     setPendingPasswordUser(undefined);
@@ -1170,10 +1023,16 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     cancelFocus?.();
   });
 
+  function serverName() {
+    const name = document.createElement('strong');
+    name.textContent = server?.host;
+    return name;
+  }
+
   return (
     <AuthCard
       class={styles.pageSignIn}
-      hideActiveServer={!!serverSelectionAction}
+      hideActiveServer={!!server}
       header={
         <MediaHeader>
           <MediaHeader.Sticker
@@ -1184,37 +1043,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
             }
           />
           <MediaHeader.Title>Teagram</MediaHeader.Title>
-          <MediaHeader.Subtitle class="secondary" id={serverSelectionAction ? 'server-selection-subtitle' : undefined}>
+          <MediaHeader.Subtitle class="secondary">
             {creatingAccount() ? i18n('Teagram.Registration.Subtitle') : 'Sign in with your username'}
           </MediaHeader.Subtitle>
         </MediaHeader>
       }
     >
-      <ServerSelectionField
-        readOnly={creatingAccount()}
-        continueLabel="Next"
-        canContinue={() => {
-          const state = serverSelectionAction?.getState();
-          return (!!state?.changing || !!state?.errorKey || (state?.host ? isPinnedServer(state.host) : false) || hasValidInput()) &&
-            !submitting() && !guestSubmitting();
-        }}
-        onContinue={continueWithServer}
-        beforeChange={persistServerUsernameDraft}
-        beforeCancelChange={persistServerUsernameDraft}
-        pendingActions={
-          <Show when={serverSelectionPending() && !creatingAccount()}>
-            <Button
-              class="btn-secondary"
-              disabled={!serverSelectionState()?.host.trim() || !!serverSelectionState()?.locked ||
-                serverSelectionState()?.phase === 'checking' || serverSelectionState()?.phase === 'connecting' ||
-                submitting() || guestSubmitting()}
-              onClick={createAccountAfterServerSelection}
-            >
-              {i18n('Teagram.Registration.CreateAccount')}
-            </Button>
-          </Show>
-        }
-      >
+      <ServerSelectionField>
         {!autoGuestPending() && (
           <>
             {usernameField.container}
@@ -1260,89 +1095,93 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
             )}
           </>
         )}
-        <Show when={!serverSelectionPending()}>
-          <Show when={turnstile.challenge()} keyed>
-            {(challenge) => <TurnstileChallenge {...challenge}/>}
-          </Show>
-          {autoGuestPending() && (
-            <div class={styles.guestLoading} role="status" aria-live="polite">
-              {i18n(restoringGuest() ? 'Teagram.Guest.Restoring' : 'Teagram.Guest.Creating')}
-            </div>
-          )}
-          {error() && !(creatingAccount() && isInlineRegistrationError()) && <div class={styles.errorLabel} role="alert">{errorContent()}</div>}
-          {registrationConfigUnavailable() && !creatingAccount() && (
-            <div class={styles.registrationConfigError} role="status">
-              {i18n('Teagram.Registration.ConfigNetwork')}
-            </div>
-          )}
-          {termsDeclined() && (
-            <div class={styles.registrationConfigError} role="status">
-              {i18n('Teagram.Terms.Declined')}
-            </div>
-          )}
-          {restoringGuest() && !creatingAccount() && !autoGuestPending() && (
-            <div class={styles.guestLoading} role="status" aria-live="polite">
-              {i18n('Teagram.Guest.Restoring')}
-            </div>
-          )}
-          {guestSignUpAvailable && (
-            <p class={styles.guestDisclosure}>{i18n('Teagram.Guest.Disclosure')}</p>
-          )}
-          {!autoGuestPending() && showDemoGuestNotice && (
-            <p class={styles.guestDisclosure}>
-              {i18n('Teagram.Demo.Banner.Title')}{' '}
-              {i18n('Teagram.Demo.Banner.Description')}{' '}
-              <a href="https://web.teagram.io" target="_blank" rel="noopener noreferrer">web.teagram.io</a>
-            </p>
-          )}
-          {!autoGuestPending() && <div class={styles.registrationActions}>
-            {!creatingAccount() ? (
-              <>
-                <Button
-                  class={guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary'}
-                  disabled={!hasValidInput() || submitting() || guestSubmitting()}
-                  onClick={onSubmit}
-                >
-                  {submitting() ? 'Please wait…' : 'Next'}
-                </Button>
-                {guestSignUpAvailable && (
-                  <Button
-                    class="btn-primary btn-color-primary"
-                    aria-label={(guestSubmitting() ? i18n('Teagram.Guest.Creating') :
-                      i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')).textContent || 'Try it as a guest'}
-                    disabled={submitting() || guestSubmitting() || restoringGuest()}
-                    ref={(element) => guestSignUpButton = element}
-                    onClick={tryAsGuest}
-                  >
-                    {guestSubmitting() ? i18n('Teagram.Guest.Creating') : i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')}
-                  </Button>
-                )}
-                {registrationMode() !== 'closed' && (
-                  <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={startRegistration}>
-                    {i18n('Teagram.Registration.CreateAccount')}
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
+        <Show when={turnstile.challenge()} keyed>
+          {(challenge) => <TurnstileChallenge {...challenge}/>}
+        </Show>
+        {autoGuestPending() && (
+          <div class={styles.guestLoading} role="status" aria-live="polite">
+            {i18n(restoringGuest() ? 'Teagram.Guest.Restoring' : 'Teagram.Guest.Creating')}
+          </div>
+        )}
+        {error() && !(creatingAccount() && isInlineRegistrationError()) && <div class={styles.errorLabel} role="alert">{errorContent()}</div>}
+        {registrationConfigUnavailable() && !creatingAccount() && (
+          <div class={styles.registrationConfigError} role="status">
+            {i18n('Teagram.Registration.ConfigNetwork')}
+          </div>
+        )}
+        {termsDeclined() && (
+          <div class={styles.registrationConfigError} role="status">
+            {i18n('Teagram.Terms.Declined')}
+          </div>
+        )}
+        {refusedLink() && !creatingAccount() && (
+          <div class={styles.registrationConfigError} role="status">
+            {i18n(refusedLink(), [serverName()])}
+          </div>
+        )}
+        {restoringGuest() && !creatingAccount() && !autoGuestPending() && (
+          <div class={styles.guestLoading} role="status" aria-live="polite">
+            {i18n('Teagram.Guest.Restoring')}
+          </div>
+        )}
+        {guestSignUpAvailable && (
+          <p class={styles.guestDisclosure}>{i18n('Teagram.Guest.Disclosure')}</p>
+        )}
+        {!autoGuestPending() && showDemoGuestNotice && (
+          <p class={styles.guestDisclosure}>
+            {i18n('Teagram.Demo.Banner.Title')}{' '}
+            {i18n('Teagram.Demo.Banner.Description')}{' '}
+            <a href="https://web.teagram.io" target="_blank" rel="noopener noreferrer">web.teagram.io</a>
+          </p>
+        )}
+        {!autoGuestPending() && <div class={styles.registrationActions}>
+          {!creatingAccount() ? (
+            <>
+              <Button
+                class={guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary'}
+                disabled={!hasValidInput() || submitting() || guestSubmitting()}
+                onClick={onSubmit}
+              >
+                {submitting() ? 'Please wait…' : 'Next'}
+              </Button>
+              {guestSignUpAvailable && (
                 <Button
                   class="btn-primary btn-color-primary"
-                  disabled={!hasValidRegistrationInput() || submitting() || guestSubmitting()}
-                  ref={(element) => registrationCreateButton = element}
-                  onClick={onSubmit}
+                  aria-label={(guestSubmitting() ? i18n('Teagram.Guest.Creating') :
+                    i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')).textContent || 'Try it as a guest'}
+                  disabled={submitting() || guestSubmitting() || restoringGuest()}
+                  ref={(element) => guestSignUpButton = element}
+                  onClick={tryAsGuest}
                 >
-                  {submitting() ? 'Please wait…' : i18n('Teagram.Registration.CreateAccount')}
+                  {guestSubmitting() ? i18n('Teagram.Guest.Creating') : i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')}
                 </Button>
-                {!pendingPasswordUser() && (
-                  <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={returnToSignIn}>
-                    {i18n('Teagram.Registration.SignIn')}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>}
-          {!autoGuestPending() && !creatingAccount() && getCurrentAccount() === 1 && <LanguageChangeButton />}
-        </Show>
+              )}
+              {registrationMode() !== 'closed' && (
+                <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={startRegistration}>
+                  {i18n('Teagram.Registration.CreateAccount')}
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <Button
+                class="btn-primary btn-color-primary"
+                disabled={!hasValidRegistrationInput() || submitting() || guestSubmitting()}
+                ref={(element) => registrationCreateButton = element}
+                onClick={onSubmit}
+              >
+                {submitting() ? 'Please wait…' : i18n('Teagram.Registration.CreateAccount')}
+              </Button>
+              {!pendingPasswordUser() && (
+                <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={returnToSignIn}>
+                  {i18n('Teagram.Registration.SignIn')}
+                </Button>
+              )}
+            </>
+          )}
+        </div>}
+        {!autoGuestPending() && !creatingAccount() && getCurrentAccount() === 1 && <LanguageChangeButton />}
+        {!autoGuestPending() && !creatingAccount() && foot?.element}
       </ServerSelectionField>
     </AuthCard>
   );

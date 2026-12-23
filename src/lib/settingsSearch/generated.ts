@@ -205,6 +205,7 @@ const generated: GeneratedSettingsSearchData = {
     {id: 'AppGeneralSettingsTab:GeneralSettings.IncreaseContrast', sectionId: 'AppGeneralSettingsTab', kind: 'toggle', titleLangKey: 'GeneralSettings.IncreaseContrast'},
     {id: 'AppGeneralSettingsTab:LiteMode.EnableText', sectionId: 'AppGeneralSettingsTab', kind: 'row', titleLangKey: 'LiteMode.EnableText'},
     {id: 'AppGeneralSettingsTab:Settings', sectionId: 'AppGeneralSettingsTab', kind: 'subsection', titleLangKey: 'Settings'},
+    {id: 'AppGeneralSettingsTab:Teagram.Server.UseAnother', sectionId: 'AppGeneralSettingsTab', kind: 'row', titleLangKey: 'Teagram.Server.UseAnother'},
     {id: 'AppGeneralSettingsTab:TextSize', sectionId: 'AppGeneralSettingsTab', kind: 'row', titleLangKey: 'TextSize'},
     {id: 'AppGeneralSettingsTab:ThemeDay', sectionId: 'AppGeneralSettingsTab', kind: 'option', titleLangKey: 'ThemeDay'},
     {id: 'AppGeneralSettingsTab:ThemeLight', sectionId: 'AppGeneralSettingsTab', kind: 'option', titleLangKey: 'ThemeLight'},

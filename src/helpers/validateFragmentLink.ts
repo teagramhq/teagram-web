@@ -9,12 +9,12 @@ export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z
 const log = logger('BOOT');
 const loadDecoder = () => import('@lib/fragmentLink');
 
-export async function isDefaultServerV1Invite(fragment: string) {
-  if(!/^#~R[Q-Za-f]/.test(fragment)) return false;
-
-  const {decodeV1InviteSecret, FragmentLinkError} = await loadDecoder().catch(loadDecoder);
+// Whether a refused code can be read at all; which line the refusal shows depends on it.
+export async function isReadableFragment(fragment: string) {
+  const {decodeFragmentLink, FragmentLinkError} = await loadDecoder().catch(loadDecoder);
   try {
-    return !!decodeV1InviteSecret(fragment);
+    decodeFragmentLink(fragment);
+    return true;
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;

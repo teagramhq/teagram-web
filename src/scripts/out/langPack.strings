@@ -4076,8 +4076,6 @@
 "Teagram.Invite.Retry" = "Couldn't add this account. Your invite is still available in this tab.";
 "Teagram.Invite.PopupBlocked" = "Your browser blocked the new account tab. Confirm again to retry without losing this invite.";
 "Teagram.Invite.RetryUnavailable" = "Invite storage is unavailable. Open the original invite link again to try again.";
-"Teagram.Invite.DefaultRetry" = "Invite needs the default server. Switch back to retry.";
-"Teagram.Invite.DefaultRetryUnavailable" = "Invite needs the default server. Reopen its link there.";
 "Teagram.Import.Pack" = "Import pack";
 "Teagram.Import.Title" = "Import a sticker pack";
 "Teagram.Import.Type" = "Pack type";
@@ -4160,10 +4158,13 @@
 "Teagram.Registration.ConfigNetwork" = "Unable to check whether account creation is available.";
 "Teagram.Server.Address" = "Server address";
 "Teagram.Server.Placeholder" = "your.server.host";
-"Teagram.Server.Subtitle" = "Choose your server, then sign in";
-"Teagram.Server.Change" = "Change";
-"Teagram.Server.ChangeA11y" = "Change server";
-"Teagram.Server.Continue" = "Continue";
+"Teagram.Server.UseAnother" = "Use another server";
+"Teagram.Server.UseTeagram" = "Use Teagram's server";
+"Teagram.Server.OwnUnreachable" = "Could not connect to Teagram's server. Check your connection, then try again.";
+"Teagram.Server.OwnKeyMismatch" = "The identity of Teagram's server doesn't match the one this page expects. The client cannot distinguish a legitimate key rotation from an interception, so the connection is blocked.";
+"Teagram.Server.LockedUnreachable" = "Could not connect to this server. Check your connection, then try again.";
+"Teagram.Server.LinkRefused" = "This link is for Teagram's server, so it wasn't opened on %s. To open it, use Teagram's server, then open the link again.";
+"Teagram.Server.LinkUnopened" = "This link couldn't be opened in this browser.";
 "Teagram.Server.TryAgain" = "Try again";
 "Teagram.Server.Checking" = "Checking…";
 "Teagram.Server.Connecting" = "Connecting…";

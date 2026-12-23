@@ -10,6 +10,9 @@ const INVITE_SECRET = 'b'.repeat(64);
 const PASSWORD = 'Teagram-Test-Password-123!';
 const TEXT_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
 
+// the app loads only once a server is connected, and the dev server compiles it then
+test.describe.configure({timeout: 240_000});
+
 function encodeHostedInviteFragment(host: string, secret: string) {
   let hostValue = BigInt(0);
   for(const character of host) hostValue = hostValue * BigInt(40) + BigInt(TEXT_ALPHABET.indexOf(character) + 1);
@@ -161,6 +164,8 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
   };
   expect(await page.evaluate(() => isSecureContext && !!crypto.subtle)).toBe(true);
 
+  // a first visit is on Teagram's server, which this fixture leaves unreachable
+  await page.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
   const hostInput = page.getByRole('textbox', {name: 'Server address'});
   await expect(hostInput).toHaveValue('', {timeout: 30_000});
   await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');
@@ -215,15 +220,15 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
   await confirm.getByRole('button', {name: 'Confirm', exact: true}).click();
 
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}')))
+  // the choice reloads the page, so wait in a way that outlives the navigation
+  await page.waitForFunction((host) => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ === host, SERVER_HOST, {timeout: 30_000});
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}')))
     .toMatchObject({[SERVER_HOST]: expect.any(Object)});
   expect(await page.evaluate(() => localStorage.getItem('teagram.active-server-id.v1')))
     .toMatch(/^custom-[0-9a-f]{64}$/);
-  await expect.poll(() => page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || ''), {timeout: 10_000})
-    .toBe(SERVER_HOST);
 
   const auth = page.locator('#auth-pages');
-  await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
+  await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 90_000});
   await expect(auth.getByRole('textbox', {name: 'Server address'})).toHaveValue(SERVER_HOST);
   await expect(auth.getByRole('button', {name: 'Create account'})).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}')))
@@ -237,6 +242,8 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
 }
 
 test('registers on a second server after a failed host selection', async({page}, testInfo) => {
+  // six cold loads of the app
+  test.setTimeout(480_000);
   const {pageErrors, getDiscovery, setDiscovery} = await setupCustomRegistrationPage(page, testInfo);
   const auth = page.locator('#auth-pages');
 
@@ -246,7 +253,7 @@ test('registers on a second server after a failed host selection', async({page},
   await auth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
   await auth.locator('input[aria-label="Invite link or code"]').fill(INVITE_SECRET);
   await auth.getByRole('button', {name: 'Create account'}).click();
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
 
   const self = await page.evaluate(() => (window as any).apiManagerProxy.getUser(8282));
   expect(self).toMatchObject({_: 'user', id: 8282, username: 'second_server_user'});
@@ -273,7 +280,7 @@ test('registers on a second server after a failed host selection', async({page},
   expect(await page.evaluate(() => Number(localStorage.getItem('__customAuthLogOuts') || 0))).toBe(0);
 
   await page.reload({waitUntil: 'domcontentloaded'});
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
   const reloadedSelf = await page.evaluate(() => (window as any).apiManagerProxy.getUser(8282));
   expect(reloadedSelf).toMatchObject({_: 'user', id: 8282, username: 'second_server_user'});
   expect(await page.evaluate(() => Number(localStorage.getItem('__customAuthLogOuts') || 0))).toBe(0);
@@ -284,17 +291,17 @@ test('registers on a second server after a failed host selection', async({page},
   ).toBe(true);
   expect(pageErrors).toEqual([]);
   const settingsMenuItem = page.getByRole('menuitem', {name: 'Settings', exact: true});
-  await expect(settingsMenuItem).toBeVisible();
+  await expect(settingsMenuItem).toBeVisible({timeout: 90_000});
   await page.screenshot({path: testInfo.outputPath('main-menu.png')});
 
   await settingsMenuItem.click();
 
   const generalSettings = page.getByRole('button', {name: 'General Settings', exact: true});
-  await expect(generalSettings).toBeVisible();
+  await expect(generalSettings).toBeVisible({timeout: 90_000});
   await page.screenshot({path: testInfo.outputPath('settings-home.png')});
   await generalSettings.click({force: true});
-  const chooseAnotherServer = page.getByText('Choose another server', {exact: true});
-  await expect(chooseAnotherServer).toBeVisible();
+  const chooseAnotherServer = page.getByText('Use another server', {exact: true});
+  await expect(chooseAnotherServer).toBeVisible({timeout: 90_000});
   await page.setViewportSize({width: 375, height: 812});
   await chooseAnotherServer.scrollIntoViewIfNeeded();
   await expect(chooseAnotherServer).toBeVisible();
@@ -302,17 +309,18 @@ test('registers on a second server after a failed host selection', async({page},
   const switchReload = page.waitForNavigation({waitUntil: 'domcontentloaded'});
   await chooseAnotherServer.click({force: true});
   await switchReload;
+  // the saved server is kept, and its accounts, until another one is connected
   const switchHost = page.getByRole('textbox', {name: 'Server address'});
-  await expect(switchHost).toHaveValue('');
+  await expect(switchHost).toHaveValue(SERVER_HOST, {timeout: 90_000});
   await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');
-  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(SERVER_HOST);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}')))
     .toMatchObject({[SERVER_HOST]: expect.any(Object)});
   await page.screenshot({path: testInfo.outputPath('server-sign-in-after-switch.png')});
   await switchHost.fill(SERVER_HOST);
   await page.getByRole('button', {name: 'Next', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
 
   const activeId = await page.evaluate(() => localStorage.getItem('teagram.active-server-id.v1'));
   expect(activeId).toMatch(/^custom-[0-9a-f]{64}$/);
@@ -325,7 +333,7 @@ test('registers on a second server after a failed host selection', async({page},
 
   await page.reload({waitUntil: 'domcontentloaded'});
   const mismatch = page.getByRole('dialog');
-  await expect(mismatch.getByText('Server identity changed')).toBeVisible();
+  await expect(mismatch.getByText('Server identity changed')).toBeVisible({timeout: 90_000});
   await expect(mismatch.getByRole('button', {name: 'Continue to confirmation'})).toBeVisible();
   await expect(mismatch.getByRole('button', {name: 'Cancel', exact: true})).toBeVisible();
   await expect(mismatch.getByRole('button', {name: 'Delete server data'})).toHaveCount(0);
@@ -352,11 +360,10 @@ test('registers on a second server after a failed host selection', async({page},
   const forgottenHost = page.getByRole('textbox', {name: 'Server address'});
   await expect(forgottenHost).toHaveValue(SERVER_HOST);
   await expect(forgottenHost).not.toHaveAttribute('readonly', '');
-  const usernameInput = page.getByRole('textbox', {name: 'Username'});
   const nextButton = page.getByRole('button', {name: 'Next', exact: true});
-  await expect(nextButton).toBeDisabled();
-  await usernameInput.fill('second_server_user');
   await expect(nextButton).toBeEnabled();
+  await forgottenHost.fill('');
+  await expect(nextButton).toBeDisabled();
   await page.context().unrouteAll({behavior: 'ignoreErrors'});
 });
 
@@ -372,7 +379,7 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   });
   const {pageErrors} = await setupCustomRegistrationPage(page, testInfo, 1, false, fragment);
   const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
-  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 90_000});
   expect(await page.evaluate(() => location.hash)).toBe('');
   expect(requestsToServer).toEqual([]);
 
@@ -401,7 +408,7 @@ test('opens a hosted v1 invite on its named server and keeps the secret in memor
   await auth.locator('input[aria-label="Password"]').fill(PASSWORD);
   await auth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
   await auth.getByRole('button', {name: 'Create account'}).click();
-  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 90_000});
 
   const calls = await target.evaluate(() => (window as any).__customRegistrationCalls as Array<{
     method: string,
@@ -435,11 +442,11 @@ test('keeps a hosted invite account on its verified server after reload', async(
   await sourceAuth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
   await sourceAuth.locator('input[aria-label="Invite link or code"]').fill(INVITE_SECRET);
   await sourceAuth.getByRole('button', {name: 'Create account'}).click();
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
   await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username))
     .toBe('second_server_user');
   await page.reload({waitUntil: 'domcontentloaded'});
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
   await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username), {timeout: 30_000})
     .toBe('second_server_user');
 
@@ -447,7 +454,7 @@ test('keeps a hosted invite account on its verified server after reload', async(
   await page.evaluate((inviteFragment) => {
     history.pushState(history.state, '', `${location.pathname}${location.search}${inviteFragment}`);
   }, fragment);
-  await expect(page.getByText(`This invite link creates a new account on ${SERVER_HOST}.`, {exact: false})).toBeVisible({timeout: 30_000});
+  await expect(page.getByText(`This invite link creates a new account on ${SERVER_HOST}.`, {exact: false})).toBeVisible({timeout: 90_000});
   const targetPagePromise = page.context().waitForEvent('page');
   await page.getByRole('button', {name: 'Add account'}).click();
   const target = await targetPagePromise;
@@ -463,14 +470,14 @@ test('keeps a hosted invite account on its verified server after reload', async(
   await registration.locator('input[aria-label="Password"]').fill(PASSWORD);
   await registration.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
   await registration.getByRole('button', {name: 'Create account'}).click();
-  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 90_000});
   const accountProfile = await target.evaluate(() => sessionStorage.getItem('teagram.private-invite-account-profile-context.v1'));
   expect(accountProfile).toContain(SERVER_HOST);
   expect(accountProfile).not.toContain(INVITE_SECRET);
 
   await page.evaluate(() => localStorage.setItem('teagram.server-choice.v1', 'different-server.example.test'));
   await target.reload({waitUntil: 'domcontentloaded'});
-  await expect(target.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(target.locator('#page-chats')).toBeVisible({timeout: 90_000});
   await expect.poll(() => target.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(SERVER_HOST);
   expect(new URL(target.url()).searchParams.get('account')).toBe('2');
   expect(await target.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username)).toBe('second_server_user');
@@ -482,7 +489,7 @@ test('shows a retryable transfer error for a hosted invite handoff failure', asy
   const fragment = encodeHostedInviteFragment(SERVER_HOST, INVITE_SECRET);
   const {pageErrors} = await setupCustomRegistrationPage(page, testInfo, 1, false, fragment);
   const sourceConfirmation = page.getByRole('dialog', {name: 'Open link on another server'});
-  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 30_000});
+  await expect(sourceConfirmation.getByText(SERVER_HOST, {exact: true})).toBeVisible({timeout: 90_000});
   expect(await page.evaluate(() => location.hash)).toBe('');
 
   await page.evaluate(() => {
@@ -529,7 +536,7 @@ test('keeps a new account signed in on a pinned server when the server reuses a 
   await auth.locator('input[aria-label="Confirm password"]').fill(PASSWORD);
   await auth.locator('input[aria-label="Invite link or code"]').fill(INVITE_SECRET);
   await auth.getByRole('button', {name: 'Create account'}).click();
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
   await captureState(page, testInfo, 'custom-registration-reused-id-chats');
   expect(new URL(page.url()).searchParams.get('account')).toBe('2');
 
@@ -545,7 +552,7 @@ test('keeps a new account signed in on a pinned server when the server reuses a 
   expect(username).toBe('second_server_user');
 
   await page.reload({waitUntil: 'domcontentloaded'});
-  await expect(page.locator('#page-chats')).toBeVisible({timeout: 30_000});
+  await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
   await captureState(page, testInfo, 'custom-registration-reused-id-reloaded-chats');
   await expect.poll(() => page.evaluate(() => (window as any).apiManagerProxy.getUser(8282)?.username)).toBe(username);
   expect(new URL(page.url()).searchParams.get('account')).toBe('2');

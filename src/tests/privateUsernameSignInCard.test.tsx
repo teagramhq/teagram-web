@@ -111,10 +111,7 @@ vi.mock('@lib/langPack', async(importOriginal) => {
       'Teagram.Invite.RetryUnavailable': 'Invite storage is unavailable. Open the original invite link again to try again.',
       'Teagram.Server.Address': 'Server address',
       'Teagram.Server.Placeholder': 'your.server.host',
-      'Teagram.Server.Subtitle': 'Sign in with your username',
-      'Teagram.Server.Change': 'Change',
-      'Teagram.Server.ChangeA11y': 'Change server',
-      'Teagram.Server.Continue': 'Continue',
+      'Teagram.Server.UseAnother': 'Use another server',
       'Teagram.Server.TryAgain': 'Try again',
       'Teagram.Server.Checking': 'Checking…',
       'Teagram.Server.Connecting': 'Connecting…',
@@ -195,7 +192,7 @@ import {
   SERVER_USERNAME_DRAFT_KEY,
   setServerSelectionAction
 } from '@config/serverSelection';
-import type {ServerSelectionAction, ServerSelectionState} from '@config/serverSelection';
+import type {ServerSelectionAction} from '@config/serverSelection';
 
 const SENT_CODE = {
   _: 'auth.sentCode',
@@ -205,27 +202,12 @@ const SENT_CODE = {
 };
 const USERNAME = 'Alice_123';
 
-function createSelectionAction(select: ServerSelectionAction['select'], initial: ServerSelectionState = {phase: 'selecting', host: ''}) {
-  let state = initial;
-  const listeners = new Set<(state: ServerSelectionState) => void>();
-  const publish = (next: ServerSelectionState) => {
-    state = next;
-    listeners.forEach((listener) => listener(state));
-  };
-  return {
-    getState: () => state,
-    subscribe(listener: (state: ServerSelectionState) => void) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    publishState(next: ServerSelectionState) { publish(next); },
-    setHost(host: string) { publish({...state, phase: state.changing ? 'selecting' : state.phase, host, errorKey: undefined}); },
-    select,
-    change() { publish({phase: 'selecting', host: state.host, changing: true}); },
-    cancelChange() { publish({phase: 'connected', host: state.host, changing: false}); },
-    async continueBlocked() {}
-  } satisfies ServerSelectionAction & {publishState(next: ServerSelectionState): void};
+function serverAction(host: string) {
+  return {host, change: vi.fn()} satisfies ServerSelectionAction;
 }
+
+const button = (label: string) => [...document.querySelectorAll('button')].find((element) => element.textContent === label);
+const footLink = () => button('Use another server');
 
 describe('private username sign-in card', () => {
   let dispose: VoidFunction;
@@ -365,7 +347,7 @@ describe('private username sign-in card', () => {
     });
   });
 
-  it('clears the exposed validity when sign-in submits', async() => {
+  it('keeps the submitted username visible and read-only while the card works', async() => {
     mocks.getAppConfig.mockResolvedValue({
       registration_mode: 'closed',
       username_min_length: 2,
@@ -384,7 +366,10 @@ describe('private username sign-in card', () => {
     expect(next.disabled).toBe(false);
     next.click();
 
-    await vi.waitFor(() => expect(input.value).toBe(''));
+    await vi.waitFor(() => expect(next.textContent).toBe('Please wait…'));
+    expect(input.value).toBe(USERNAME);
+    expect(input.readOnly).toBe(true);
+    expect(input.disabled).toBe(false);
     expect(input.dataset.privateAuthHasValidInput).toBe('false');
   });
 
@@ -581,274 +566,122 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toEqual(['auth.sendCode', 'auth.signIn', 'auth.signUp']);
   });
 
-  it('lets the visitor enter a username before confirming a server and continue in one step', async() => {
-    const selectServer = vi.fn(async(_host: string, _signal: AbortSignal, _focus?: HTMLElement) => {});
-    setServerSelectionAction(createSelectionAction(selectServer));
-    mount();
+  it('sends a username carried across the reload only to the server it was typed for', async() => {
+    sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, JSON.stringify({host: 'second-server.example', username: USERNAME}));
+    setServerSelectionAction(serverAction('second-server.example'));
+    mocks.invokeApi.mockResolvedValueOnce(SENT_CODE).mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
 
-    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]');
-    const usernameInput = document.querySelector<HTMLInputElement>('input[aria-label="Username"]');
-    expect(serverInput).toBeInstanceOf(HTMLInputElement);
-    expect(serverInput.value).toBe('');
-    const serverPlaceholder = serverInput.parentElement!.querySelector<HTMLElement>('.input-field-placeholder')!;
-    expect(serverPlaceholder.textContent).toBe('your.server.host');
-    expect(serverInput.compareDocumentPosition(usernameInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(usernameInput.disabled).toBe(false);
-    expect(usernameInput.getAttribute('aria-disabled')).toBeNull();
-    expect(document.body.textContent).toContain('Sign in with your username');
-
-    usernameInput.value = USERNAME;
-    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
-
-    serverInput.value = 'second-server.example';
-    serverInput.dispatchEvent(new Event('input', {bubbles: true}));
-    const continueButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
-    expect(continueButton.disabled).toBe(false);
-    expect(Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account')?.disabled).toBe(false);
-    continueButton.click();
-    await vi.waitFor(() => expect(selectServer).toHaveBeenCalledWith('second-server.example', expect.any(AbortSignal), serverInput));
-  });
-
-  it('exposes the rejected username gate on the initial server selection screen', async() => {
-    const action = createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'old-server.example'});
-    setServerSelectionAction(action);
-    mocks.getAppConfig.mockResolvedValue({
-      registration_mode: 'open',
-      username_min_length: 2,
-      username_max_length: 32,
-      username_pattern: '^[a-zA-Z][a-zA-Z0-9_]{1,31}$'
-    });
-    mount();
-    await vi.waitFor(() => expect(mocks.getAppConfig).toHaveBeenCalledOnce());
-    action.publishState({phase: 'selecting', host: 'new-server.example'});
-
-    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
-    const usernameInput = document.querySelector<HTMLInputElement>('input[aria-label="Username"]')!;
-    usernameInput.value = '1bad';
-    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
-
-    const nextButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
-    await vi.waitFor(() => expect(nextButton.disabled).toBe(true));
-    expect(usernameInput.getAttribute('aria-invalid')).toBeNull();
-    expect(usernameInput.dataset.privateAuthHasValidInput).toBe('false');
-  });
-
-  it('lets the visitor reconnect to a previously pinned server without re-entering a username', async() => {
-    const selectServer = vi.fn(async(_host: string, _signal: AbortSignal, _focus?: HTMLElement) => {});
-    localStorage.setItem(SERVER_PINS_KEY, JSON.stringify({
-      'second-server.example': {
-        host: 'second-server.example',
-        endpoint: 'wss://second-server.example/apiws',
-        dc_id: 2,
-        key_fingerprint: 'a'.repeat(64)
-      }
-    }));
-    setServerSelectionAction(createSelectionAction(selectServer));
-    mount();
-
-    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
-    const nextButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
-    serverInput.value = 'second-server.example';
-    serverInput.dispatchEvent(new Event('input', {bubbles: true}));
-
-    expect(nextButton.disabled).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="Username"]')?.value).toBe('');
-    nextButton.click();
-    await vi.waitFor(() => expect(selectServer).toHaveBeenCalledWith('second-server.example', expect.any(AbortSignal), serverInput));
-    expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBeNull();
-  });
-
-  it('keeps the submitted username pending when changing servers', async() => {
-    const selectServer = vi.fn(async() => {
-      expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBe(USERNAME);
-    });
-    setServerSelectionAction(createSelectionAction(selectServer, {
-      phase: 'selecting',
-      host: 'old-server.example',
-      changing: true
-    }));
-    mount();
-
-    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
-    const usernameInput = document.querySelector<HTMLInputElement>('input[aria-label="Username"]')!;
-    usernameInput.value = USERNAME;
-    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
-    serverInput.value = 'second-server.example';
-    serverInput.dispatchEvent(new Event('input', {bubbles: true}));
-    const nextButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
-
-    nextButton.click();
-
-    await vi.waitFor(() => expect(selectServer).toHaveBeenCalledWith('second-server.example', expect.any(AbortSignal), serverInput));
-  });
-
-  it('restores a username draft after the sign-in card rebuilds during server selection', async() => {
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {})));
-    const usernameInput = mount();
-    const serverAddress = document.querySelector<HTMLInputElement>('#server-address')!;
-    serverAddress.value = 'second-server.example';
-    serverAddress.dispatchEvent(new Event('input', {bubbles: true}));
-    usernameInput.value = USERNAME;
-    usernameInput.dispatchEvent(new Event('input', {bubbles: true}));
-
-    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
-
-    dispose?.();
-    dispose = undefined;
-    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBe(USERNAME);
-    const rebuiltUsernameInput = mount();
-
-    expect(rebuiltUsernameInput.value).toBe(USERNAME);
-    expect(rebuiltUsernameInput.dataset.privateAuthHasValidInput).toBe('true');
-    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
-    await vi.waitFor(() => expect(Array.from(document.querySelectorAll('button'))
-    .find((button) => button.textContent === 'Next')?.disabled).toBe(false));
-  });
-
-  it('resumes the submitted username after the first server is confirmed', async() => {
-    sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, USERNAME);
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'second-server.example'}));
-    mocks.invokeApi
-    .mockResolvedValueOnce(SENT_CODE)
-    .mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
-
-    mount();
+    const input = mount();
 
     await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'}));
-    expect(mocks.invokeApi).toHaveBeenNthCalledWith(1, 'auth.sendCode', expect.objectContaining({phone_number: USERNAME}), {
-      authKeyRecovery: true
-    });
+    expect(input.value).toBe(USERNAME);
     expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBeNull();
-    expect(mocks.reauthenticateGuest).not.toHaveBeenCalled();
   });
 
-  it('keeps a restored linked server read-only', () => {
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {
-      phase: 'connected',
-      host: 'cross-server.example',
-      locked: true
-    }));
+  it('empties a username typed for another server and sends nothing', async() => {
+    sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, JSON.stringify({host: 'example.org', username: USERNAME}));
+    setServerSelectionAction(serverAction('web.teagram.io'));
+
+    const input = mount();
+    await flushAuthFlow();
+
+    expect(input.value).toBe('');
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it.each(['web.teagram.io', 'server.teagram.io'])('shows no server field on Teagram\'s server as %s', (host) => {
+    setServerSelectionAction(serverAction(host));
+
+    mount();
+
+    expect(document.querySelector('input[aria-label="Server address"]')).toBeNull();
+    expect(footLink()?.textContent).toBe('Use another server');
+    const controls = [...document.querySelectorAll('input, button')];
+    expect(controls[controls.length - 1]).toBe(footLink());
+  });
+
+  it('keeps another server\'s name on the card, read-only, on every step of the form', async() => {
+    const action = serverAction('second-server.example');
+    setServerSelectionAction(action);
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    mount();
+
+    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
+    expect(serverInput.readOnly).toBe(true);
+    expect(serverInput.value).toBe('second-server.example');
+    footLink().click();
+    expect(action.change).toHaveBeenCalledOnce();
+
+    await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+    button('Create account').click();
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')?.readOnly).toBe(true);
+    expect(footLink()).toBeUndefined();
+  });
+
+  it('disables the other choice while the card works', async() => {
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+
+    await vi.waitFor(() => expect((footLink() as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it.each([
+    ['Teagram.Server.LinkRefused', 'Teagram.Server.LinkRefused'],
+    ['Teagram.Server.LinkUnopened', 'Teagram.Server.LinkUnopened']
+  ])('says once that a link was refused (%s) until the next edit', (key, copy) => {
+    sessionStorage.setItem('teagram.server-link-refused.v1', key);
+    setServerSelectionAction(serverAction('second-server.example'));
+
+    const input = mount();
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe(copy);
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+    input.value = 'a';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(document.body.textContent).not.toContain(copy);
+  });
+
+  it('keeps the card as it is when the server refuses the key exchange, and asks again after "Next"', async() => {
+    mocks.getAppConfig.mockRejectedValueOnce({code: -429, type: 'AUTH_KEY_RATE_LIMIT'}).mockResolvedValue({registration_mode: 'open'});
+    mocks.invokeApi.mockRejectedValueOnce({code: -429, type: 'AUTH_KEY_RATE_LIMIT'});
+    const input = mount();
+    await vi.waitFor(() => expect(input.dataset.privateAuthAppConfigState).toBe('rejected'));
+    expect(document.body.textContent).not.toContain('Unable to check whether account creation is available.');
+
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('PasscodeLock.TooManyAttempts'));
+    expect(input.value).toBe(USERNAME);
+    await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+  });
+
+  it('keeps a restored linked server read-only, with no other choice', () => {
+    setServerSelectionAction({...serverAction('cross-server.example'), locked: true});
 
     mount();
 
     const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')!;
     expect(serverInput.readOnly).toBe(true);
-    expect(document.querySelector('button[aria-label="Change server"]')).toBeNull();
-
-    serverInput.click();
-
-    expect(serverInput.readOnly).toBe(true);
+    expect(footLink()).toBeUndefined();
   });
 
-  it('opens account creation after the first server is confirmed', async() => {
+  it('opens account creation when "Create account" chose the server, with the typed username', async() => {
     sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-    sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, USERNAME);
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'second-server.example'}));
-    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', username_max_length: 32, username_min_length: 2});
+    sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, JSON.stringify({host: 'second-server.example', username: USERNAME}));
+    setServerSelectionAction(serverAction('second-server.example'));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
 
-    mount();
+    const input = mount();
 
-    await vi.waitFor(() => expect(document.querySelector('input[aria-label="Display name"]')).not.toBeNull());
-    expect(document.querySelector<HTMLInputElement>('input[aria-label="Username"]')?.value).toBe(USERNAME);
-    expect(document.body.textContent).toContain('Create your account');
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
-    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
-    expect(mocks.reauthenticateGuest).not.toHaveBeenCalled();
-  });
-
-  it('preserves an invite across initial server selection and consumes it when registration resumes', async() => {
-    const secret = 'f'.repeat(64);
-    window.history.replaceState(window.history.state, '', `/invite#${secret}`);
-    capturePrivateUsernameInviteSecretFromFragment();
-    let finishSelection!: () => void;
-    const selectServer = vi.fn(() => new Promise<void>((resolve) => { finishSelection = resolve; }));
-    setServerSelectionAction(createSelectionAction(selectServer, {phase: 'selecting', host: 'second-server.example'}));
-    mount();
-
-    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
-    createAccount.click();
-    await vi.waitFor(() => expect(selectServer).toHaveBeenCalledOnce());
-    expect(sessionStorage.getItem('teagram-invite-secret')).toBe(secret);
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
-
-    dispose();
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'connected', host: 'second-server.example'}));
-    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
-    mount();
-
-    const inviteInput = await vi.waitFor(() => {
-      const input = document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
-      expect(input?.value).toBe(secret);
-      return input;
-    });
-    expect(inviteInput.value).toBe(secret);
-    expect(sessionStorage.getItem('teagram-invite-secret')).toBeNull();
-    expect(document.getElementById('registration-invite-secret-status')?.textContent).toBe('Filled in from your invite link.');
-    finishSelection();
-  });
-
-  it('keeps the username the invite flow focuses once the server connects, not the deferred server focus', async() => {
-    // the deferred initial focus only runs on a non-touch device
-    touchEnv.supported = false;
-    const focused: Element[] = [];
-    const recordFocus = (event: FocusEvent) => focused.push(event.target as Element);
-    document.addEventListener('focusin', recordFocus, true);
-    try {
-      const secret = 'f'.repeat(64);
-      window.history.replaceState(window.history.state, '', `/invite#${secret}`);
-      capturePrivateUsernameInviteSecretFromFragment();
-      const selection = createSelectionAction(vi.fn(async() => {}), {phase: 'selecting', host: ''});
-      setServerSelectionAction(selection);
-      mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
-      const usernameInput = mount();
-      const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]');
-      expect(serverInput).toBeInstanceOf(HTMLInputElement);
-
-      // the server connects while the card's deferred focus on Server address is still waiting
-      focused.length = 0;
-      selection.publishState({phase: 'connected', host: 'second-server.example'});
-
-      await vi.waitFor(() => expect(document.activeElement).toBe(usernameInput));
-      await new Promise((resolve) => setTimeout(resolve, 100));
-
-      expect(document.activeElement).toBe(usernameInput);
-      expect(focused).not.toContain(serverInput);
-    } finally {
-      document.removeEventListener('focusin', recordFocus, true);
-      touchEnv.supported = true;
-    }
-  });
-
-  it('keeps the invite flow on the current screen and explains how to retry when storage is unavailable', async() => {
-    const secret = 'e'.repeat(64);
-    window.history.replaceState(window.history.state, '', `/invite#${secret}`);
-    capturePrivateUsernameInviteSecretFromFragment();
-    const selectServer = vi.fn(async() => {});
-    setServerSelectionAction(createSelectionAction(selectServer, {phase: 'selecting', host: 'second-server.example'}));
-    const sessionStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'sessionStorage');
-    Object.defineProperty(window, 'sessionStorage', {
-      configurable: true,
-      get() {
-        throw new DOMException('Storage unavailable', 'SecurityError');
-      }
-    });
-    let createAccount: HTMLButtonElement | undefined;
-
-    try {
-      mount();
-      createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
-      createAccount.click();
-      await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.RetryUnavailable'}));
-      expect(selectServer).not.toHaveBeenCalled();
-      expect(window.location.hash).toBe('');
-    } finally {
-      if(sessionStorageDescriptor) Object.defineProperty(window, 'sessionStorage', sessionStorageDescriptor);
-      else delete (window as any).sessionStorage;
-    }
-
-    createAccount!.click();
-    await vi.waitFor(() => expect(selectServer).toHaveBeenCalledOnce());
-    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBe(secret);
+    await vi.waitFor(() => expect(document.querySelector('input[aria-label="Display name"]')).toBeTruthy());
+    expect(input.value).toBe(USERNAME);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
   });
 
   it.each([undefined, false, 'true', 1, null])('hides guest creation unless validated discovery is literal true (%s)', async(guestSignUp) => {
@@ -1055,7 +888,7 @@ describe('private username sign-in card', () => {
     }, {ignoreErrors: true, authKeyRecovery: true});
     expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'});
     expect(isPrivateUsernameLogin()).toBe(true);
-    expect(input.value).toBe('');
+    expect(input.value).toBe(USERNAME);
     expect(document.querySelector('script[src*="challenges.cloudflare.com"]')).toBeNull();
     expect(document.querySelector('[data-testid="turnstile-challenge"]')).toBeNull();
     expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toEqual(['auth.sendCode', 'auth.signIn']);
@@ -1088,41 +921,6 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(mocks.handleSignedInInviteLink).toHaveBeenCalledWith(secret, 'v1'));
     expect(mocks.setUser).toHaveBeenCalledWith({_ : 'user', id: 42, first_name: 'Alice'}, false);
     expect(mocks.toIm).toHaveBeenCalledOnce();
-    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
-  });
-
-  it('keeps a handed-off v1 invite out of session storage during server selection', async() => {
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
-    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    expect(restorePrivateUsernameV1InviteFragment(fragment)).toBe(true);
-    const selectServer = vi.fn(async() => {});
-    setServerSelectionAction(createSelectionAction(selectServer, {phase: 'selecting', host: 'second-server.example'}));
-
-    mount();
-    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
-
-    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
-    createAccount.click();
-    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.DefaultRetry'}));
-
-    expect(selectServer).not.toHaveBeenCalled();
-    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
-    expect(mocks.restorePrivateUsernameV1InviteSecretForRetry).toHaveBeenCalledWith(secret);
-  });
-
-  it('explains that a v1 invite needs the default server when it cannot be retained', async() => {
-    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
-    const fragment = encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
-    expect(restorePrivateUsernameV1InviteFragment(fragment)).toBe(true);
-    mocks.restorePrivateUsernameV1InviteSecretForRetry.mockReturnValue(false);
-    setServerSelectionAction(createSelectionAction(vi.fn(async() => {}), {phase: 'selecting', host: 'second-server.example'}));
-
-    mount();
-    await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
-    const createAccount = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Create account') as HTMLButtonElement;
-    createAccount.click();
-
-    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'}));
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   });
 

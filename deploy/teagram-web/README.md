@@ -53,5 +53,35 @@ publication.
 test. CI uses the production k3s version and disable flags, and injects an
 unavailable image to prove the automatic rollback before the change can merge.
 
+## The key of Teagram's own server
+
+On `web.teagram.io` and `server.teagram.io` the page connects only to a key it
+carries, and offers no way to accept another one. The list comes from
+`ci/private-mtproto-server-public.pem` and, during a change only, from
+`ci/private-mtproto-server-public.next.pem`. The artifact audit fails a build
+whose list differs from those files. It is separate from the build target.
+
+Each listed key can fully impersonate the server, so list two only while a
+change is running.
+
+Planned change:
+
+1. Add the next public key as `ci/private-mtproto-server-public.next.pem`,
+   release, and confirm that the release is live. Tabs opened before it need a
+   reload.
+2. Switch the server to the next key. Pins in browsers follow without a
+   question, and accounts and saved data stay.
+3. The same day, move the next key into
+   `ci/private-mtproto-server-public.pem`, update `publicKeySha256` and
+   `fingerprint` in `ci/private-mtproto-target.json`, delete the `.next.pem`
+   file, and release.
+
+Emergency change, after the private key leaked: put only the new key in
+`ci/private-mtproto-server-public.pem`, update `ci/private-mtproto-target.json`,
+and release at the same time as the server is switched. Sign-in is blocked in
+between, which is intended.
+
+Never roll the site back past a release that changed the list. Fix forward.
+
 The legacy `compose.yaml` and `deploy-main.sh` remain for the stopped LXC's
 rollback window. The current `Deploy.` workflow does not use them.

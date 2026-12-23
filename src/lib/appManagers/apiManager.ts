@@ -88,6 +88,7 @@ export class ApiManager extends ApiManagerMethods {
   private loggingOut: boolean;
 
   private authLogRedactor?: AuthLogRedactor;
+  private failedKeyExchange?: ApiError;
 
   private performanceRpcTrace?: PerformanceRpcTrace;
 
@@ -114,7 +115,7 @@ export class ApiManager extends ApiManagerMethods {
     // * https://core.telegram.org/api/url-authorization
     const REFRESH_CONFIG_INTERVAL = (10000 - 30) * 1000;
     setInterval(() => {
-      this.getConfig(true);
+      if(this.config) this.getConfig(true);
     }, REFRESH_CONFIG_INTERVAL);
   }
 
@@ -715,12 +716,16 @@ export class ApiManager extends ApiManagerMethods {
         };
       } else {
         try { // if no saved state
+          if(this.failedKeyExchange) throw this.failedKeyExchange;
           permanent = await this.getOrCreatePermanentAuthKey(this.getAccountNumber(), dcId);
 
           authKeyHex = bytesToHex(permanent.authKey.key);
           serverSaltHex = bytesToHex(permanent.serverSalt);
         } catch(_error) {
           error = _error;
+          // Signed out, a failed exchange has had its three tries: the server counts each one it
+          // admits, so only something the visitor presses starts another.
+          if(!this.rootScope.myId && isPrivateMtprotoTarget()) this.failedKeyExchange = _error as ApiError;
         }
       }
 
@@ -905,6 +910,8 @@ export class ApiManager extends ApiManagerMethods {
         traceSearch ? this.performanceRpcTrace?.trackWait(methodName, request) ?? request : request;
     }
 
+    // only a press sends an auth method
+    this.failedKeyExchange = undefined;
     const redactor = this.authLogRedactor ??= new AuthLogRedactor(this.log);
     redactor.begin();
     try {

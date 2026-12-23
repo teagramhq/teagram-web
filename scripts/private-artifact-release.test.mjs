@@ -45,8 +45,12 @@ import {
   privateContentSecurityPolicy,
   verifyPrivateArtifactCsp,
   verifyPrivateArtifactManifest,
-  writePrivateArtifactManifest
+  writePrivateArtifactManifest,
+  ownServerKeysDefinition,
+  readOwnServerKeys
 } from './private-artifact.mjs';
+
+const OWN_SERVER_KEYS_LINE = `const ownServerKeys = '${ownServerKeysDefinition(readOwnServerKeys())}';`;
 
 const temporaryDirectories = [];
 const repositoryRoot = resolve('.');
@@ -518,7 +522,8 @@ function temporaryArtifact(indexDocument) {
   ].join(''));
   writeFileSync(join(directory, 'client.js'), [
     `const endpoint = ${JSON.stringify(target.endpoint)};`,
-    `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+    `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
   ].join('\n'));
   writePrivateArtifactManifest(directory, target, repositoryRoot);
   return directory;
@@ -573,6 +578,7 @@ describe('private artifact runtime public assets', () => {
     writeFileSync(join(directory, 'client.js'), [
       `const endpoint = ${JSON.stringify(privateTarget.endpoint)};`,
       `const fingerprint = ${JSON.stringify(privateTarget.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE,
       `fetch('assets/tgs/UtyanSearch.json');`
     ].join('\n'));
 
@@ -833,7 +839,8 @@ function createArtifactShell(directory, target = privateTarget) {
   ].join(''));
   writeFileSync(join(directory, 'client.js'), [
     `const endpoint = ${JSON.stringify(target.endpoint)};`,
-    `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+    `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
   ].join('\n'));
 }
 
@@ -1636,7 +1643,8 @@ describe('private artifact publication attestation', () => {
 
     writeFileSync(join(directory, 'client.js'), [
       `const endpoint = ${JSON.stringify(environment.MTPROTO_PRIVATE_ENDPOINT)};`,
-      `const fingerprint = ${JSON.stringify(manifest.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(manifest.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     manifest.sourceCommit = '0'.repeat(40);
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

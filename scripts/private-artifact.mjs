@@ -1,5 +1,5 @@
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash, createPublicKey} from 'node:crypto';
 import {
   accessSync,
   constants,
@@ -1082,6 +1082,40 @@ export function verifyPrivateArtifactCsp(directory, endpoint) {
   }
 }
 
+// The keys the released page accepts for Teagram's own server. They come from the reviewed
+// key files, never from the build target, and the audit holds the built list to those files.
+// The second file exists only while a planned key change is running.
+export const OWN_SERVER_KEY_FILES = Object.freeze([
+  'ci/private-mtproto-server-public.pem',
+  'ci/private-mtproto-server-public.next.pem'
+]);
+const OWN_SERVER_KEYS_PREFIX = 'teagram-own-server-keys:';
+const OWN_SERVER_KEYS_PATTERN = new RegExp(OWN_SERVER_KEYS_PREFIX + '([0-9a-f,]*)', 'g');
+
+export function readOwnServerKeys(rootDirectory = PRIVATE_ARTIFACT_REPOSITORY_ROOT, files = OWN_SERVER_KEY_FILES) {
+  return files
+  .map((file) => resolve(rootDirectory, file))
+  .filter((file, index) => !index || existsSync(file))
+  .map((file) => {
+    const pem = readFileSync(file, 'utf8');
+    if(PRIVATE_KEY_BLOCK.test(pem)) throw new Error('[MT] own server key file contains private key material');
+    const der = createPublicKey(pem).export({type: 'spki', format: 'der'});
+    return createHash('sha256').update(der).digest('hex');
+  });
+}
+
+export function ownServerKeysDefinition(keys) {
+  return OWN_SERVER_KEYS_PREFIX + keys.join(',');
+}
+
+export function auditOwnServerKeys(executableTexts, rootDirectory = PRIVATE_ARTIFACT_REPOSITORY_ROOT) {
+  const expected = readOwnServerKeys(rootDirectory).sort().join(',');
+  const lists = executableTexts.flatMap((text) => [...text.matchAll(OWN_SERVER_KEYS_PATTERN)].map((match) => match[1]));
+  if(!lists.length || lists.some((list) => list.split(',').sort().join(',') !== expected)) {
+    invalidArtifact('own server key list does not match the reviewed key files');
+  }
+}
+
 export function auditPrivateArtifact(directory, target) {
   if(!target || target.mode !== 'private' || typeof target.endpoint !== 'string' ||
     !/^[0-9a-f]{16}$/.test(target.fingerprint)) {
@@ -1098,6 +1132,7 @@ export function auditPrivateArtifact(directory, target) {
   const privateUrls = new Set();
   const executablePrivateUrls = new Set();
   const mapFiles = [];
+  const executableTexts = [];
   for(const file of files) {
     const relativePath = relative(directory, file).split(sep).join('/');
     const extension = file.slice(file.lastIndexOf('.')).toLowerCase();
@@ -1134,6 +1169,8 @@ export function auditPrivateArtifact(directory, target) {
       invalidArtifact(`contains an HTTP MTProto transport in ${relativePath}`);
     }
 
+    if(isExecutable) executableTexts.push(scanText);
+
     const lower = scanText.toLowerCase();
     for(const fingerprint of TRUSTED_MT_PROTO_FINGERPRINTS) {
       if(lower.includes(fingerprint)) {
@@ -1164,6 +1201,7 @@ export function auditPrivateArtifact(directory, target) {
   if(lowercaseFiles(files, directory).includes(target.fingerprint.toLowerCase()) === false) {
     invalidArtifact('does not contain its configured RSA fingerprint');
   }
+  auditOwnServerKeys(executableTexts);
   auditPrivateArtifactFonts(directory);
   auditPrivateArtifactBackground(directory);
   auditPrivateArtifactRuntimeAssets(directory);

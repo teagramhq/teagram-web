@@ -5,7 +5,9 @@ import {
   V1_INVITE_PREFIX,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRuntimeServerId} from '@config/serverContext';
+import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
+import {getServerSelectionAction} from '@config/serverSelection';
+import {getRefusedServerLinkKey, refuseServerLink} from '@helpers/refusedServerLink';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -84,6 +86,11 @@ subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
+  } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') &&
+    getServerSelectionAction() && !getServerSelectionAction().locked) {
+    // a link for Teagram's server, opened while another one is in use
+    getCapturedPrivateUsernameInvite(true);
+    refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()));
   }
 });
 

@@ -1,0 +1,30 @@
+@use "../scss/shared" as *;
+
+.foot {
+  margin: 1rem 0 -.5rem;
+  border-top: 1px solid var(--border-color);
+  padding-top: .5rem;
+  text-align: center;
+}
+
+.link {
+  height: 2.5rem;
+  border: 0;
+  border-radius: $border-radius;
+  padding: 0 .75rem;
+  background: transparent;
+  color: var(--primary-color);
+  font: inherit;
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background-color: var(--light-primary-color);
+  }
+
+  &:disabled {
+    opacity: var(--disabled-opacity);
+    cursor: default;
+  }
+}

@@ -1,0 +1,334 @@
+import {putPreloader} from '@components/putPreloader';
+import {getBootShell, type BootShellString} from '@config/bootShell';
+import themeController from '@helpers/themeController';
+import {setAppSettingsSilent} from '@stores/appSettings';
+import {SETTINGS_INIT} from '@config/state';
+import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
+import {isPrivateUsername} from '@/pages/privateUsernameAuth';
+import {createServerFoot} from '@/pages/serverFoot';
+import styles from '@/pages/authFlow.module.scss';
+
+export type BootText = (key: BootShellString, ...args: (string | Node)[]) => (string | Node)[];
+
+export type BootCardLine = {key: BootShellString, args?: (string | Node)[]};
+
+export type BootCardState = {
+  // no server field on Teagram's server
+  field?: 'entry' | 'readOnly',
+  hideUsername?: boolean,
+  usernameReadOnly?: boolean,
+  busy?: 'Teagram.Server.Checking' | 'Teagram.Server.Connecting' | 'pleaseWait',
+  // the server field, the buttons and the foot link all wait
+  locked?: boolean,
+  retry?: boolean,
+  error?: BootCardLine,
+  fieldError?: BootCardLine,
+  createAccount?: boolean,
+  cancel?: boolean,
+  foot?: 'Teagram.Server.UseAnother' | 'Teagram.Server.UseTeagram',
+  serverLine?: string,
+  refused?: BootCardLine
+};
+
+export type BootCardHandlers = {
+  submit: () => void,
+  createAccount?: () => void,
+  cancel?: () => void,
+  foot?: () => void,
+  hostInput?: () => void
+};
+
+// The saved strings of the language the app last used, else the built-in English ones.
+export async function loadBootText(): Promise<BootText> {
+  const english = (await import('@/lang')).default as Record<string, unknown>;
+  const saved = getBootShell().strings;
+  return (key, ...args) => {
+    const template = saved?.[key] ?? english[key] as string;
+    return template.split(/%(?:\d+\$)?s/).flatMap((part, index) => index && args.length ? [args.shift(), part] : [part]);
+  };
+}
+
+function applyBootTheme() {
+  const {cssText, night, rtl} = getBootShell();
+  const root = document.documentElement;
+  if(rtl) {
+    root.dir = 'rtl';
+    root.classList.add('is-rtl');
+  }
+
+  if(cssText) {
+    root.style.cssText = cssText;
+    root.classList.toggle('night', !!night);
+  } else {
+    // nothing saved: the default settings, which follow the system's colour scheme
+    setAppSettingsSilent(SETTINGS_INIT);
+    themeController.setThemeListener();
+  }
+}
+
+function createInput(label: (string | Node)[] | string, attributes: Record<string, string>) {
+  const container = document.createElement('div');
+  container.className = 'input-field';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'input-field-input is-empty';
+  input.autocomplete = 'off';
+  input.spellcheck = false;
+  input.required = true;
+  Object.entries(attributes).forEach(([name, value]) => input.setAttribute(name, value));
+  const border = document.createElement('div');
+  border.className = 'input-field-border';
+  const labelElement = document.createElement('label');
+  labelElement.append(...(typeof label === 'string' ? [label] : label));
+  input.addEventListener('input', () => input.classList.toggle('is-empty', !input.value));
+  container.append(input, border, labelElement);
+  return {container, input};
+}
+
+function createElement<T extends keyof HTMLElementTagNameMap>(tag: T, className: string) {
+  const element = document.createElement(tag);
+  element.className = className;
+  return element;
+}
+
+// The sign-in card as the app draws it, without the app: its workers are bound to a server, so
+// nothing of it loads until one is verified and connected.
+export function createBootSignInCard(text: BootText, handlers: BootCardHandlers) {
+  applyBootTheme();
+  let state: BootCardState = {};
+
+  const shell = document.createElement('div');
+  shell.id = 'auth-pages';
+  shell.className = `whole ${styles.host}`;
+  shell.innerHTML = `<div class="scrollable scrollable-y no-scrollbar ${styles.scrollable}">
+  <div class="${styles.placeholder} ${styles.placeholderTop}"></div>
+  <div class="${styles.cardsContainer}"><div class="${styles.card}">
+    <div>
+      <div class="media-header__sticker ${styles.logoContainer}" style="--sticker-size: 120px;"><img class="${styles.logo}" src="/assets/img/logo.svg" alt="" aria-hidden="true"></div>
+      <div class="media-header__title text-center text-overflow-wrap">Teagram</div>
+      <div class="media-header__subtitle text-center secondary">Sign in with your username</div>
+    </div>
+    <div class="input-wrapper"></div>
+  </div></div>
+  <div class="${styles.placeholder}"></div>
+</div>`;
+  const card = shell.querySelector<HTMLElement>(`.${styles.card}`);
+  const wrapper = shell.querySelector<HTMLElement>('.input-wrapper');
+
+  const serverLine = createElement('div', styles.activeServer);
+  card.prepend(serverLine);
+
+  const body = createElement('div', styles.serverSelection);
+  const fieldBlock = createElement('div', styles.serverSelectionHostRow);
+  const server = createInput(text('Teagram.Server.Address'), {
+    'id': 'server-address',
+    'dir': 'ltr',
+    'inputmode': 'url',
+    'autocapitalize': 'none',
+    'maxlength': '253',
+    'aria-label': text('Teagram.Server.Address').join('')
+  });
+  // as the app's field draws it: inside the box while the label rests on the border
+  const placeholder = createElement('span', 'input-field-placeholder');
+  placeholder.append(...text('Teagram.Server.Placeholder'));
+  server.input.after(placeholder);
+  fieldBlock.append(server.container);
+  const fieldError = createElement('div', styles.serverSelectionError);
+  fieldError.id = 'server-selection-error';
+  fieldError.setAttribute('role', 'alert');
+
+  const username = createInput('Username', {'dir': 'auto', 'aria-label': 'Username', 'autocapitalize': 'none'});
+
+  const error = createElement('div', styles.errorLabel);
+  error.setAttribute('role', 'alert');
+  const refused = createElement('div', styles.registrationConfigError);
+  refused.setAttribute('role', 'status');
+
+  const actions = createElement('div', styles.registrationActions);
+  const button = (className: string, onClick: () => void) => {
+    const element = createElement('button', className);
+    element.type = 'button';
+    element.addEventListener('click', onClick);
+    return element;
+  };
+  const primary = button('btn-primary btn-color-primary', () => {
+    if(!state.busy) handlers.submit();
+  });
+  const createAccount = button('btn-secondary', () => handlers.createAccount?.());
+  createAccount.append(...text('Teagram.Registration.CreateAccount'));
+  const cancel = button('btn-primary btn-secondary btn-primary-transparent primary', () => handlers.cancel?.());
+  cancel.append(...text('Cancel'));
+  actions.append(primary, createAccount, cancel);
+
+  const live = createElement('span', styles.serverSelectionVisuallyHidden);
+  live.setAttribute('aria-live', 'polite');
+
+  const foot = createServerFoot(() => handlers.foot?.());
+  body.append(fieldBlock, fieldError, username.container, error, refused, actions, live, foot.element);
+  wrapper.append(body);
+
+  function renderPrimary() {
+    const label = state.busy === 'pleaseWait' ? ['Please wait…'] : state.busy ? text(state.busy) :
+      state.retry ? text('Teagram.Server.TryAgain') : ['Next'];
+    primary.replaceChildren(...label);
+    primary.classList.toggle(styles.serverSelectionProgress, !!state.busy);
+    if(state.busy) {
+      primary.setAttribute('aria-disabled', 'true');
+      putPreloader(primary);
+      primary.prepend(primary.lastElementChild);
+      primary.firstElementChild.setAttribute('aria-hidden', 'true');
+    } else {
+      primary.removeAttribute('aria-disabled');
+    }
+    primary.disabled = !state.busy && (!!state.locked || !state.retry &&
+      (state.field === 'entry' ? !server.input.value.trim() : !!state.hideUsername || !isPrivateUsername(username.input.value)));
+    live.textContent = state.busy ? label.join('') : '';
+  }
+
+  function render() {
+    const line = (element: HTMLElement, content?: BootCardLine) => {
+      element.hidden = !content;
+      element.replaceChildren(...(content ? text(content.key, ...content.args?.slice() || []) : []));
+    };
+
+    serverLine.hidden = !state.serverLine;
+    serverLine.textContent = state.serverLine ? 'Server: ' + state.serverLine : '';
+    fieldBlock.hidden = !state.field;
+    fieldBlock.className = state.field === 'readOnly' ? styles.serverSelectionReadOnly : styles.serverSelectionHostRow;
+    server.input.readOnly = state.field === 'readOnly' || !!state.locked;
+    server.input.title = server.input.value;
+    server.input.classList.toggle('error', !!state.fieldError);
+    if(state.fieldError) {
+      server.input.setAttribute('aria-invalid', 'true');
+      server.input.setAttribute('aria-describedby', fieldError.id);
+    } else {
+      server.input.removeAttribute('aria-invalid');
+      server.input.removeAttribute('aria-describedby');
+    }
+    line(fieldError, state.fieldError);
+    line(error, state.error);
+    line(refused, state.refused);
+    username.container.hidden = !!state.hideUsername;
+    username.input.readOnly = !!state.usernameReadOnly;
+    actions.hidden = false;
+    createAccount.hidden = state.createAccount === undefined;
+    createAccount.disabled = !state.createAccount || !!state.locked || !!state.busy;
+    cancel.hidden = !state.cancel;
+    cancel.disabled = !!state.locked;
+    foot.element.hidden = !state.foot;
+    foot.button.disabled = !!state.locked;
+    if(state.foot) foot.button.replaceChildren(...text(state.foot));
+    renderPrimary();
+  }
+
+  username.input.addEventListener('input', renderPrimary);
+  server.input.addEventListener('input', () => {
+    handlers.hostInput?.();
+    renderPrimary();
+  });
+  [username.input, server.input].forEach((input) => input.addEventListener('keydown', (event) => {
+    if(event.key === 'Enter') {
+      event.preventDefault();
+      if(!primary.disabled && !state.busy) handlers.submit();
+    }
+  }));
+  server.input.addEventListener('keydown', (event) => {
+    if(event.key !== 'Escape') return;
+    event.preventDefault();
+    if(state.locked) return;
+    if(state.cancel) handlers.cancel?.();
+    else handlers.foot?.();
+  });
+
+  // The app's own card takes over in the task it becomes visible: same pixels, the typed
+  // text and the focus kept. A name submitted here is submitted there.
+  let observer: MutationObserver;
+  let showTimeout: number;
+  let removed = false;
+  function remove() {
+    // a delayed card must not appear over what already replaced it
+    removed = true;
+    clearTimeout(showTimeout);
+    observer?.disconnect();
+    shell.remove();
+  }
+
+  function handOver(submit: () => boolean) {
+    observer?.disconnect();
+    const takeOver = () => {
+      if(!document.body.classList.contains('has-auth-pages')) return remove();
+      const app = [...document.querySelectorAll<HTMLElement>('#auth-pages')].find((host) => host !== shell);
+      if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
+      const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
+      const focused = document.activeElement === username.input;
+      const {selectionStart, selectionEnd} = username.input;
+      remove();
+      if(!input || input.disabled || input.readOnly) return;
+      if(input.value !== username.input.value) {
+        input.value = username.input.value;
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+      if(focused) {
+        input.focus();
+        input.setSelectionRange(selectionStart, selectionEnd);
+      }
+      if(submit()) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    };
+    observer = new MutationObserver(takeOver);
+    observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style']});
+    takeOver();
+  }
+
+  function show(delay = 0) {
+    clearTimeout(showTimeout);
+    if(removed || shell.isConnected) return;
+    if(delay) {
+      showTimeout = window.setTimeout(show, delay);
+      return;
+    }
+    document.body.prepend(shell);
+    if(!IS_TOUCH_SUPPORTED) (state.field === 'entry' ? server.input : username.input).focus();
+  }
+
+  return {
+    show,
+    update(next: BootCardState) {
+      state = next;
+      render();
+    },
+    patch(changes: Partial<BootCardState>) {
+      state = {...state, ...changes};
+      render();
+    },
+    get state() {
+      return state;
+    },
+    get username() {
+      return username.input.value;
+    },
+    set username(value: string) {
+      username.input.value = value;
+      username.input.classList.toggle('is-empty', !value);
+      renderPrimary();
+    },
+    get host() {
+      return server.input.value;
+    },
+    set host(value: string) {
+      server.input.value = value;
+      server.input.classList.toggle('is-empty', !value);
+      renderPrimary();
+    },
+    hostInput: server.input,
+    focusHost(select?: boolean) {
+      server.input.focus();
+      if(select) server.input.select();
+    },
+    focusFoot() {
+      foot.button.focus();
+    },
+    handOver
+  };
+}
+
+export type BootSignInCard = ReturnType<typeof createBootSignInCard>;

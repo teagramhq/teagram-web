@@ -198,11 +198,6 @@ $corner-button-size: 2.5rem;
   }
 }
 
-.serverSelectionActions {
-  display: grid;
-  gap: .5rem;
-}
-
 .serverSelectionHostRow {
   position: relative;
   min-width: 0;
@@ -232,7 +227,6 @@ $corner-button-size: 2.5rem;
 
 .serverSelectionReadOnly :global(.input-field-input) {
   min-width: 0;
-  padding-inline-end: 5.5rem;
   text-overflow: ellipsis;
 }
 
@@ -260,31 +254,6 @@ $corner-button-size: 2.5rem;
   border: 0;
 }
 
-.serverSelectionChange {
-  grid-area: 1 / 1;
-  align-self: center;
-  justify-self: end;
-  z-index: 1;
-  height: 40px;
-  min-width: 40px;
-  max-width: 50%;
-  padding: 0 .75rem;
-  overflow: hidden;
-  border: 0;
-  border-radius: $border-radius;
-  background: transparent;
-  color: var(--primary-color);
-  font-size: 16px;
-  font-weight: var(--font-weight-bold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-
-  @include hover() {
-    background-color: var(--light-primary-color);
-  }
-}
-
 .serverSelectionError {
   margin: 8px 16px 0;
   text-align: start;
@@ -293,19 +262,8 @@ $corner-button-size: 2.5rem;
   color: var(--danger-color);
 }
 
-.serverSelectionPopupContent {
-  display: grid;
-  gap: 12px;
-  margin-top: 12px;
-  padding-inline: 1rem;
-}
-
 .serverSelectionPopupParagraph {
   margin: 0;
-}
-
-:global(.popup-key-confirmation .popup-description:focus) {
-  outline: none;
 }
 
 .serverSelectionFingerprintLabel {
@@ -333,29 +291,6 @@ $corner-button-size: 2.5rem;
 
 .serverSelectionFingerprintGroup {
   white-space: nowrap;
-}
-
-.serverSelectionDisabledField {
-  opacity: .5;
-}
-
-.serverSelectionSubmit {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  margin-top: 1rem;
-}
-
-.serverSelectionSpinner {
-  flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
-  animation: serverSelectionSpin .9s linear infinite;
-}
-
-@keyframes serverSelectionSpin {
-  to { transform: rotate(360deg); }
 }
 
 .registrationConfigError {

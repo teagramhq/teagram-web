@@ -474,8 +474,7 @@ export class ThemeController {
 
   public async switchTheme(
     name?: AppTheme['name'],
-    coordinates?: {x: number, y: number},
-    persistTheme?: (name: AppTheme['name']) => Promise<void>
+    coordinates?: {x: number, y: number}
   ) {
     const [appSettings, setAppSettings] = useAppSettings();
     if(name === undefined) {
@@ -488,11 +487,7 @@ export class ThemeController {
         (last?.light ?? 'day') :
         (last?.dark ?? 'night');
     }
-    if(persistTheme) {
-      await persistTheme(name);
-    } else {
-      await setAppSettings('theme', name);
-    }
+    await setAppSettings('theme', name);
     rootScope.dispatchEvent('theme_change', coordinates);
   }
 

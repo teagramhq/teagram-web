@@ -21,28 +21,16 @@ vi.mock('@config/serverHost', () => ({
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY: 'private-invite-account-profile',
   hasPrivateUsernameInviteAccountProfileContext: () => !!sessionStorage.getItem('private-invite-account-profile-context'),
   normalizeServerHost: (host: string) => host,
+  isOwnServerHost: (host: string) => host === 'web.teagram.io' || host === 'server.teagram.io',
   hasCrossServerProfileContext: () => false
 }));
-vi.mock('@config/serverSelection', () => ({
-  ACTIVE_SERVER_ID_KEY: 'active-server-id',
-  DEFAULT_SERVER_HOST: 'web.teagram.io',
-  SERVER_CHOICE_KEY: 'server-choice',
-  SERVER_TARGET_KEY: 'server-target',
-  cleanServerHost: vi.fn(),
-  forgetServer: vi.fn(),
-  formatServerKeyId: vi.fn(),
-  formatSPKIFingerprint: vi.fn(),
+vi.mock('@config/serverSelection', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/serverSelection')>(),
   getServerConnectSources: () => ['https:', 'wss:'],
-  getServerPin: vi.fn(),
   getSavedServerTarget: handoffMocks.getSavedServerTarget,
-  getServerProfileId: vi.fn(),
   isServerSelectionOrigin: handoffMocks.isServerSelectionOrigin,
-  normalizeServerHost: vi.fn(),
   pinMatches: handoffMocks.pinMatches,
   resolveServerProfile: handoffMocks.resolveProfile,
-  setServerSelectionAction: vi.fn(),
-  storeSavedServerTarget: vi.fn(),
-  websocketConnectionFailureMessage: vi.fn((host: string) => `${host} is unreachable`),
   writeServerPin: vi.fn()
 }));
 vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
@@ -237,7 +225,8 @@ describe('bootstrap private username invite account handoff', () => {
 
     expect(handoffMocks.reject).not.toHaveBeenCalled();
     expect(handoffMocks.capture).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('Could not reach chat.example');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not connect to this server. Check your connection, then try again.'));
+    expect(document.body.textContent).toContain('Server: chat.example');
   });
 
   it('does not terminally reject the invite when the confirmed server WebSocket is unavailable', async() => {
@@ -286,7 +275,7 @@ describe('bootstrap private username invite account handoff', () => {
 
     expect(handoffMocks.reject).not.toHaveBeenCalled();
     expect(handoffMocks.capture).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('chat.example is unreachable');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not connect to this server. Check your connection, then try again.'));
   });
 
   it('rejects a reserved invite opened on a different configured build host as for another server', async() => {

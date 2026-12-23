@@ -215,8 +215,8 @@ export type CrossServerProfileBootDeps = CrossServerBootPanel & {
   setPolicy: () => void,
   restore: (host: string) => Promise<boolean>,
   startSelection: (
-    onSelected: (host: string, id: string, server: unknown, signal: AbortSignal) => Promise<void>
-  ) => Promise<(host: string, signal: AbortSignal) => Promise<unknown>>
+    onSelected: (host: string) => Promise<void>
+  ) => Promise<() => Promise<unknown>>
 };
 
 // A tab opened for a linked server either restores that server's own profile or asks the user to confirm the server.
@@ -225,8 +225,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
   deps.setPolicy();
   if(context.ready && await deps.restore(host)) return;
 
-  const select = await deps.startSelection(async(selectedHost, _id, _discovered, signal) => {
-    if(signal.aborted) return;
+  const select = await deps.startSelection(async(selectedHost) => {
     const savedContext = readCrossServerProfileContext();
     const pendingFragment = savedContext?.host === selectedHost && savedContext.pendingFragment === location.hash ?
       savedContext.pendingFragment : undefined;
@@ -239,7 +238,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
     }
     location.reload();
   });
-  void select(host, new AbortController().signal).then(() => {
+  void select().then(() => {
     if(!readCrossServerProfileContext()?.ready && isPrivateUsernameInviteAccountHandoffPending()) {
       rejectPrivateUsernameInviteAccountHandoff();
     }

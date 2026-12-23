@@ -87,6 +87,7 @@ test('shows the rate-limit text after server selection, keeps the username, then
   const auth = page.locator('#auth-pages');
   const username = auth.getByRole('textbox', {name: 'Username'});
   const server = auth.getByRole('textbox', {name: 'Server address'});
+  await auth.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
   await expect(server).toBeVisible({timeout: 30_000});
   await username.fill(USERNAME);
   await server.fill(SERVER_HOST);

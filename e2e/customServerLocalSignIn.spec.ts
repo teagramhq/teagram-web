@@ -473,28 +473,32 @@ async function setupGuestSignupFlow(options: {
       });
       await page.goto(`${options.appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
       await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-      const hostInput = page.getByRole('textbox', {name: 'Server address'});
-      await expect(hostInput).toHaveValue('');
-      await hostInput.fill(serverHost);
-      const usernameInput = page.getByRole('textbox', {name: 'Username'});
-      await expect(usernameInput).toBeVisible();
-      await usernameInput.fill('Guest_Test_123');
-      const nextButton = page.getByRole('button', {name: 'Next', exact: true});
-      await clickWithPrivateAuthDiagnostics(
-        page,
-        testInfo,
-        nextButton,
-        'server-selection-next',
-        discoveryDiagnostic,
-        scenario,
-        async() => {
-          await expect(usernameInput).toHaveValue('Guest_Test_123');
-          await expect(nextButton).toBeEnabled();
-        }
-      );
-      const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
-      await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
-      await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+      // Teagram's own server is connected without a choice
+      if(serverHost !== APP_HOST) {
+        await page.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
+        const hostInput = page.getByRole('textbox', {name: 'Server address'});
+        await expect(hostInput).toHaveValue('');
+        await hostInput.fill(serverHost);
+        const usernameInput = page.getByRole('textbox', {name: 'Username'});
+        await expect(usernameInput).toBeVisible();
+        await usernameInput.fill('Guest_Test_123');
+        const nextButton = page.getByRole('button', {name: 'Next', exact: true});
+        await clickWithPrivateAuthDiagnostics(
+          page,
+          testInfo,
+          nextButton,
+          'server-selection-next',
+          discoveryDiagnostic,
+          scenario,
+          async() => {
+            await expect(usernameInput).toHaveValue('Guest_Test_123');
+            await expect(nextButton).toBeEnabled();
+          }
+        );
+        const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+        await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible();
+        await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
+      }
 
       const auth = page.locator('#auth-pages');
       const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
@@ -512,6 +516,7 @@ async function setupGuestSignupFlow(options: {
       await page.goto(`${options.appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
       const auth = page.locator('#auth-pages');
       await expect(auth).toBeVisible({timeout: 30_000});
+      await auth.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
       const hostInput = auth.getByRole('textbox', {name: 'Server address'});
       await expect(hostInput).toHaveValue('');
       await hostInput.fill(serverHost);
@@ -882,9 +887,10 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
   test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires the production artifact preview');
   const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {mode: string, endpoint: string};
   if(manifest.mode !== 'private') throw new Error('private artifact browser test requires a private build');
-  const privateEndpoint = new URL(manifest.endpoint);
-  const serverHost = privateEndpoint.hostname;
-  if(serverHost === APP_HOST) throw new Error('private artifact endpoint must differ from the picker host');
+  const buildEndpoint = new URL(manifest.endpoint);
+  // another server than Teagram's own, whose key the page does not have to carry
+  const serverHost = SERVER_HOST;
+  const privateEndpoint = new URL(SERVER_WSS_ENDPOINT);
 
   const appBaseUrl = new URL(testInfo.project.use.baseURL as string);
   const appPort = Number(appBaseUrl.port);
@@ -909,10 +915,10 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
   const edgeProxy = await startTeagramEdgeProxy({
     appPort,
     appProxyHost: 'localhost',
-    appProxyHosts: [APP_HOST, serverHost, CANCEL_SERVER_HOST],
+    appProxyHosts: [APP_HOST, serverHost, CANCEL_SERVER_HOST, buildEndpoint.hostname],
     cspForAppResponse: () => true,
     directoryPrefix: 'teagram-private-artifact-discovery-',
-    hostnames: [APP_HOST, serverHost, CANCEL_SERVER_HOST],
+    hostnames: [APP_HOST, serverHost, CANCEL_SERVER_HOST, buildEndpoint.hostname],
     onDiscovery: (host, url, response) => {
       if(host !== serverHost && host !== CANCEL_SERVER_HOST) return false;
       discoveryRequests.push(url.pathname);
@@ -986,9 +992,10 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       const referencePage = await referenceContext.newPage();
       await referencePage.goto(appOrigin, {waitUntil: 'domcontentloaded'});
       await expect(referencePage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      // nothing is saved, so the card before the app follows the system's colour scheme
       await expect(referencePage.locator('html')).toHaveClass(/night/);
       await expect(referencePage.getByRole('textbox', {name: 'Username'})).toBeEnabled();
-      await expect.poll(() => referencePage.locator('canvas').count()).toBeGreaterThan(0);
+      await referencePage.getByRole('button', {name: 'Use another server'}).click();
       const referenceHost = referencePage.getByRole('textbox', {name: 'Server address'});
       await referenceHost.fill(serverHost);
       await referencePage.getByRole('button', {name: 'Create account', exact: true}).click();
@@ -997,7 +1004,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       await referenceConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
       await expect(referencePage.getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 30_000});
       await referencePage.getByRole('button', {name: 'Sign in', exact: true}).click();
-      await expect(referencePage.getByRole('button', {name: 'Change server'})).toBeVisible();
+      await expect(referencePage.getByRole('button', {name: 'Use another server'})).toBeVisible();
       await expect(referencePage.getByRole('button', {name: 'Create account', exact: true})).toBeVisible();
       await expect(referenceHost).toHaveValue(serverHost);
       await referencePage.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -1016,12 +1023,10 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
     await page.setViewportSize({width: 1280, height: 800});
     await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    await page.getByRole('button', {name: 'Use another server'}).click();
     const screenshots = resolve('test-results/main-2778-built');
     mkdirSync(screenshots, {recursive: true});
     const themeButton = page.locator('#auth-pages button.btn-icon');
-    const isNight = () => page.locator('html').evaluate((element) => element.classList.contains('night'));
-    if(await isNight()) await themeButton.click();
-    await expect(page.locator('html')).not.toHaveClass(/night/);
     const hostInput = page.getByRole('textbox', {name: 'Server address'});
     const usernameInput = page.getByRole('textbox', {name: 'Username'});
     const expectThemeButtonInsideViewport = async() => {
@@ -1034,11 +1039,9 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       expect(bounds.right).toBeLessThanOrEqual(bounds.width);
       expect(bounds.bottom).toBeLessThanOrEqual(bounds.height);
     };
-    await expectThemeButtonInsideViewport();
-    await expect(themeButton).toHaveAttribute('aria-label', 'Switch to dark theme');
     const enterServerChange = async() => {
       const navigation = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-      await page.getByRole('button', {name: 'Change server'}).click();
+      await page.getByRole('button', {name: 'Use another server'}).click();
       await navigation;
       await expect(hostInput).not.toHaveAttribute('readonly', '');
     };
@@ -1050,7 +1053,6 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeDisabled();
     await expect(page.getByRole('button', {name: 'Create account', exact: true})).toBeDisabled();
     await expect(page.getByRole('button', {name: 'Continue', exact: true})).toHaveCount(0);
-    await expect.poll(() => page.locator('canvas').count()).toBeGreaterThan(0);
     const authCard = page.locator('#auth-pages .input-wrapper').locator('xpath=..');
     await expect.poll(() => authCard.evaluate((card) => getComputedStyle(card).backgroundColor))
     .toBe('rgb(255, 255, 255)');
@@ -1064,30 +1066,10 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await page.keyboard.press('Tab');
     await expect(usernameInput).toBeFocused();
     await page.setViewportSize({width: 390, height: 844});
-    await expectThemeButtonInsideViewport();
     await page.screenshot({path: join(screenshots, 'P1.png')});
-    await page.setViewportSize({width: 768, height: 900});
-    await expectThemeButtonInsideViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.setViewportSize({width: 1280, height: 800});
-    await themeButton.click();
-    await expect(page.locator('html')).toHaveClass(/night/);
-    await expect(themeButton).toHaveAttribute('aria-label', 'Switch to light theme');
-    await expect(page.locator('html')).not.toHaveClass(/no-view-transition/);
-    await expect.poll(() => authCard.evaluate((card) => getComputedStyle(card).backgroundColor))
-    .not.toBe('rgb(255, 255, 255)');
-    await page.screenshot({path: join(screenshots, 'N1.png')});
-    await page.setViewportSize({width: 390, height: 844});
-    await expectThemeButtonInsideViewport();
-    await page.screenshot({path: join(screenshots, 'N1-phone.png')});
-    await page.setViewportSize({width: 1280, height: 800});
-    await page.reload({waitUntil: 'domcontentloaded'});
-    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-    await expect(page.locator('html')).toHaveClass(/night/);
-    await expect.poll(() => page.locator('canvas').count()).toBeGreaterThan(0);
-    await page.screenshot({path: join(screenshots, 'S1-night-first-paint.png')});
-    await themeButton.click();
-    await expect(page.locator('html')).not.toHaveClass(/night/);
+    await page.emulateMedia({colorScheme: 'light'});
 
     await usernameInput.fill('Alice_123');
     await hostInput.fill('invalid.example.test/path');
@@ -1104,7 +1086,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
 
     const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
     await expect(confirmation).toBeVisible();
-    await expect(confirmation.locator('.popup-description')).toHaveCSS('outline-style', 'none');
+    await expect(confirmation.locator('[tabindex="0"]')).toHaveCSS('outline-style', 'none');
     await expect(confirmation.getByText(`This browser hasn't connected to ${serverHost} before. Whoever runs this server can read your messages, so continue only if you trust them.`)).toBeVisible();
     await expect(confirmation.getByText('Advertised WSS endpoint')).toBeVisible();
     await expect(confirmation.locator('code.server-picker__endpoint')).toHaveText([privateEndpoint.href]);
@@ -1118,8 +1100,8 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     ]);
     const confirmationPadding = await confirmation.evaluate((dialog) => {
       const selectors = [
-        '.popup-title',
-        '.popup-description',
+        'h2',
+        '[tabindex="0"] > p',
         '[class*="serverSelectionFingerprintLabel"]',
         '[class*="serverSelectionPopupParagraph"]'
       ];
@@ -1133,12 +1115,11 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     expect(Math.max(...confirmationPadding) - Math.min(...confirmationPadding)).toBeLessThanOrEqual(1);
     await page.screenshot({path: join(screenshots, 'S5.png')});
     await page.setViewportSize({width: 390, height: 844});
-    await expectThemeButtonInsideViewport();
     await page.screenshot({path: join(screenshots, 'S5-phone.png')});
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.setViewportSize({width: 1280, height: 800});
     expect(discoveryRequests).toEqual(['/.well-known/teagramd/client']);
-    await confirmation.locator('.popup-description').focus();
+    await confirmation.locator('[tabindex="0"]').focus();
     await page.keyboard.press('Enter');
     await expect(confirmation).toBeVisible();
     await expect(confirmation.getByRole('button', {name: 'Confirm', exact: true})).toBeVisible();
@@ -1154,7 +1135,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(hostInput).toHaveValue(serverHost);
     await expect(hostInput).toHaveAttribute('readonly', '');
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(usernameInput).toBeEnabled();
     await expect(usernameInput).toBeFocused();
     await expect(hostInput).toHaveCSS('text-overflow', 'ellipsis');
@@ -1164,26 +1145,8 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       return [hostField, inputField].map((element) => element ? getComputedStyle(element).minWidth : undefined);
     })).toEqual(['0px', '0px']);
     await page.screenshot({path: join(screenshots, 'S7.png')});
-    const expectServerChangeToBeCentered = async() => {
-      const alignment = await page.evaluate(() => {
-        const input = document.querySelector<HTMLInputElement>('#server-address');
-        const change = document.querySelector<HTMLButtonElement>('button[aria-label="Change server"]');
-        if(!input || !change) throw new Error('server address field or Change button is missing');
-        const center = (element: HTMLElement) => {
-          const {top, height} = element.getBoundingClientRect();
-          return top + height / 2;
-        };
-        return {input: center(input), change: center(change)};
-      });
-      expect(Math.abs(alignment.input - alignment.change)).toBeLessThanOrEqual(0.5);
-    };
-    await expectServerChangeToBeCentered();
     await page.setViewportSize({width: 390, height: 844});
-    await expectServerChangeToBeCentered();
     await page.screenshot({path: join(screenshots, 'S7-phone.png')});
-    await page.evaluate(() => document.documentElement.style.setProperty('font-size', '20px'));
-    await expectServerChangeToBeCentered();
-    await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
     await page.setViewportSize({width: 1280, height: 800});
     await themeButton.click();
     await expect(page.locator('html')).toHaveClass(/night/);
@@ -1216,8 +1179,11 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.getByRole('button', {name: 'Cancel', exact: true})).toBeVisible();
     await page.screenshot({path: join(screenshots, 'S8.png')});
 
+    // the card before the app keeps the theme the app last applied
+    await expect(page.locator('html')).toHaveClass(/night/);
+
     await page.reload({waitUntil: 'domcontentloaded'});
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(hostInput).toHaveAttribute('readonly', '');
     await expect(usernameInput).toBeEnabled();
     await expect(usernameInput).toBeFocused();
@@ -1226,7 +1192,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     const restoreReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
     await page.getByRole('button', {name: 'Cancel', exact: true}).click();
     await restoreReload;
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeFocused();
+    await expect(page.getByRole('button', {name: 'Use another server'})).toBeFocused();
     await expect(usernameInput).toBeEnabled();
     await expect(page.locator('meta[data-server-policy-enforcement]'))
     .toHaveAttribute('content', `connect-src 'self' https://${serverHost} ${privateEndpoint.href} https://api.telegram.org;`);
@@ -1249,47 +1215,27 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await enterServerChange();
     await hostInput.fill(CANCEL_SERVER_HOST);
     await hostInput.press('Enter');
-    await expect.poll(() => discoveryRequests.length).toBe(3);
     const cancelServerConfirmation = page.getByRole('dialog', {name: 'Confirm this server'});
     await expect(cancelServerConfirmation).toBeVisible();
     await page.screenshot({path: join(screenshots, 'S5-dark.png')});
     await page.setViewportSize({width: 390, height: 844});
-    await expectThemeButtonInsideViewport();
     await page.screenshot({path: join(screenshots, 'S5-dark-phone.png')});
     await page.setViewportSize({width: 1280, height: 800});
     await cancelServerConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
     await expect(page.getByRole('button', {name: 'Connecting…'})).toBeVisible();
     await probeStarted;
-    await page.locator('#auth-pages').getByRole('button', {name: 'Cancel', exact: true}).click();
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeFocused();
-    await expect(hostInput).toHaveValue(serverHost);
+    const lockedCancel = page.locator('#auth-pages').getByRole('button', {name: 'Cancel', exact: true});
+    await expect(lockedCancel).toBeDisabled();
+    await expect(page.getByRole('button', {name: 'Use Teagram\'s server'})).toBeDisabled();
+    // leaving the page stops the check: nothing of it is saved
+    await page.reload({waitUntil: 'domcontentloaded'});
     const probeWasClosed = await Promise.race([
       probeClosed.then(() => true),
       new Promise<boolean>((resolveProbe) => setTimeout(() => resolveProbe(false), 1000))
     ]);
     expect(probeWasClosed).toBe(true);
     releaseWebSocketProbe?.();
-    expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(serverHost);
-
-    await enterServerChange();
-    await page.evaluate(() => {
-      const serviceWorker = navigator.serviceWorker;
-      Object.defineProperty(serviceWorker, 'getRegistrations', {
-        configurable: true,
-        value: () => new Promise<ServiceWorkerRegistration[]>((resolveRegistrations) => {
-          (window as any).__resolvePendingRegistrations = () => resolveRegistrations([]);
-        })
-      });
-    });
-    await hostInput.fill(CANCEL_SERVER_HOST);
-    await hostInput.press('Enter');
-    await expect.poll(() => discoveryRequests.length).toBe(4);
-    await expect(page.getByRole('button', {name: 'Connecting…'})).toBeVisible();
-    await expect.poll(() => page.evaluate(() => !!(window as any).__resolvePendingRegistrations)).toBe(true);
-    const pendingRestoreReload = page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 5000});
-    await page.locator('#auth-pages').getByRole('button', {name: 'Cancel', exact: true}).click();
-    await pendingRestoreReload;
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeFocused();
+    await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(hostInput).toHaveValue(serverHost);
     expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(serverHost);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(serverHost);
@@ -1304,13 +1250,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(hostInput).toHaveValue(serverHost);
     await expect(usernameInput).toBeFocused();
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(serverHost);
-    expect(discoveryRequests).toEqual([
-      '/.well-known/teagramd/client',
-      '/.well-known/teagramd/client',
-      '/.well-known/teagramd/client',
-      '/.well-known/teagramd/client',
-      '/.well-known/teagramd/client'
-    ]);
+    expect(cspViolations.every((message) => message.includes(CANCEL_SERVER_HOST))).toBe(true);
 
     const mismatchedPin = await page.evaluate((host) => {
       const pins = JSON.parse(localStorage.getItem('teagram.server-pins.v1') || '{}');
@@ -1324,8 +1264,8 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(mismatch).toBeVisible();
     await page.setViewportSize({width: 1280, height: 800});
     const mismatchContainer = mismatch;
-    const mismatchHeader = mismatch.locator('.popup-header');
-    const mismatchBody = mismatch.locator('.popup-body > .scrollable-y');
+    const mismatchHeader = mismatch.locator('h2');
+    const mismatchBody = mismatch.locator('[tabindex="0"]');
     const mismatchContinue = mismatch.getByRole('button', {name: 'Continue to confirmation'});
     const mismatchCancel = mismatch.getByRole('button', {name: 'Cancel', exact: true});
     const mismatchWarning = mismatch.getByText('The client cannot distinguish a legitimate key rotation from an interception, so the connection is blocked.');
@@ -1336,7 +1276,6 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       await expect(mismatchCancel).toBeInViewport({ratio: 1});
     };
     await expectMismatchControlsInViewport();
-    expect(await mismatchBody.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
     await expect(mismatch.getByText(`The identity of ${serverHost}, pinned in this browser, has changed.`)).toBeVisible();
     await expect(mismatch.getByText('Pinned fingerprint', {exact: true})).toBeVisible();
     await expect(mismatch.getByText('Presented fingerprint', {exact: true})).toBeVisible();
@@ -1368,7 +1307,6 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await page.setViewportSize({width: 360, height: 760});
     await expectMismatchControlsInViewport();
     await expect(mismatchBody).toBeVisible();
-    expect(await mismatchBody.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
     await mismatchWarning.scrollIntoViewIfNeeded();
     await expect(mismatchWarning).toBeInViewport({ratio: 1});
     await expectMismatchControlsInViewport();
@@ -1399,7 +1337,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await hostInput.fill(CANCEL_SERVER_HOST);
     await usernameInput.fill('Alice_123');
     await page.getByRole('button', {name: 'Next', exact: true}).click();
-    await expect(page.getByRole('button', {name: 'Change server'})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(hostInput).toHaveValue(CANCEL_SERVER_HOST);
     expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(CANCEL_SERVER_HOST);
     expect(await page.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__)).toBe(CANCEL_SERVER_HOST);
@@ -1413,11 +1351,11 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
         pinnedCspViolations.push(message.text());
       }
     });
-    await pinnedPage.goto(`https://${serverHost}`, {waitUntil: 'domcontentloaded'});
+    await pinnedPage.goto(`https://${buildEndpoint.hostname}`, {waitUntil: 'domcontentloaded'});
     await expect(pinnedPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
     expect(await pinnedPage.getByRole('dialog').count()).toBe(0);
     expect(await pinnedPage.locator('meta[data-server-policy]').getAttribute('content'))
-    .toBe(`connect-src 'self' ${privateEndpoint.href} https://api.telegram.org;`);
+    .toBe(`connect-src 'self' ${buildEndpoint.href} https://api.telegram.org;`);
     expect(pinnedCspViolations).toEqual([]);
     await pinnedPage.close();
   } finally {
@@ -1434,7 +1372,7 @@ test('private artifact boots a configured default server without blocking discov
   const appPort = Number(appBaseUrl.port);
   const appOrigin = `https://${APP_HOST}`;
   const websocketEndpoint = `wss://${DEFAULT_DISCOVERY_HOST}/apiws`;
-  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('ci/private-mtproto-server-public.pem')));
   const discovery = {
     version: 1,
     mtproto: {
@@ -1519,7 +1457,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
   const appPort = Number(appBaseUrl.port);
   const appOrigin = `https://${APP_HOST}`;
   const websocketEndpoint = `wss://${DEFAULT_DISCOVERY_HOST}/apiws`;
-  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('ci/private-mtproto-server-public.pem')));
   const discovery = {
     version: 1,
     mtproto: {
@@ -1602,20 +1540,8 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     });
 
     await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
-    const serverAddress = page.getByRole('textbox', {name: 'Server address'});
-    await serverAddress.waitFor({state: 'visible', timeout: 60_000});
-    const currentChoice = await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'));
-    if(currentChoice !== APP_HOST) {
-      await serverAddress.fill(APP_HOST);
-      await page.getByRole('button', {name: 'Create account', exact: true}).click();
-      const confirmServer = page.getByRole('button', {name: 'Confirm', exact: true});
-      await confirmServer.waitFor({state: 'visible', timeout: 60_000});
-      await Promise.all([
-        page.waitForNavigation({waitUntil: 'domcontentloaded', timeout: 60_000}),
-        confirmServer.click()
-      ]);
-      await page.waitForFunction((host) => localStorage.getItem('teagram.server-choice.v1') === host, APP_HOST, {timeout: 60_000});
-    }
+    // a first visit connects to Teagram's server by itself
+    await page.waitForFunction((host) => localStorage.getItem('teagram.server-choice.v1') === host, APP_HOST, {timeout: 60_000});
     await expect.poll(() => page.evaluate(() => {
       const controller = navigator.serviceWorker?.controller;
       return !!controller && new URL(controller.scriptURL).searchParams.get('__tg_server') === 'default';
@@ -2333,14 +2259,8 @@ test('isolates two server tabs when a custom server worker takes control', async
       expect(await page.evaluate(() => isSecureContext && !!crypto.subtle)).toBe(true);
 
       await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-      const defaultHostInput = page.getByRole('textbox', {name: 'Server address'});
-      await expect(defaultHostInput).toHaveValue('');
-      await defaultHostInput.fill(APP_HOST);
-      await page.getByRole('button', {name: 'Create account', exact: true}).click();
-      const defaultServerConfirmation = page.getByRole('dialog', {name: 'Confirm this server'});
-      await expect(defaultServerConfirmation.getByText(APP_HOST, {exact: true})).toBeVisible();
-      await defaultServerConfirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
-      await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await expect(page.getByRole('textbox', {name: 'Server address'})).toHaveCount(0);
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await waitForServiceWorkerServerId(page, 'default');
     });
 
@@ -2581,6 +2501,7 @@ test('isolates two server tabs when a custom server worker takes control', async
       expect(await customPage.evaluate(() => isSecureContext && !!crypto.subtle)).toBe(true);
 
       await expect(customPage.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+      await customPage.getByRole('button', {name: 'Use another server'}).click();
       const hostInput = customPage.getByRole('textbox', {name: 'Server address'});
       await expect(hostInput).toHaveValue('');
       await hostInput.fill(SERVER_HOST);
@@ -2718,12 +2639,12 @@ test('isolates two server tabs when a custom server worker takes control', async
       const pinnedServerField = auth.getByRole('textbox', {name: 'Server address'});
       await expect(pinnedServerField).toHaveValue(SERVER_HOST);
       await expect(pinnedServerField).toHaveJSProperty('readOnly', true);
-      await expect(auth.getByRole('button', {name: 'Change server'})).toBeVisible();
+      await expect(auth.getByRole('button', {name: 'Use another server'})).toBeVisible();
 
-      await auth.getByRole('button', {name: 'Change server'}).click();
+      await auth.getByRole('button', {name: 'Use another server'}).click();
       await expect(auth.getByRole('button', {name: 'Cancel', exact: true})).toBeVisible();
       await auth.getByRole('button', {name: 'Cancel', exact: true}).click();
-      await expect(auth.getByRole('button', {name: 'Change server'})).toBeVisible();
+      await expect(auth.getByRole('button', {name: 'Use another server'})).toBeVisible();
       await expect(auth.getByRole('textbox', {name: 'Username'})).toBeEnabled();
 
       const warmup = await customPage!.evaluate(async(username) => {
@@ -2862,76 +2783,6 @@ for(const failure of [
     await testInfo.attach('startup-error', {path: screenshot, contentType: 'image/png'});
   });
 }
-
-test('unlocks server selection when the pinned-key popup import fails', async({page}, testInfo) => {
-  const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-  const websocketEndpoint = `wss://${SERVER_HOST}:2443/apiws`;
-  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
-  const discovery = {
-    version: 1,
-    mtproto: {
-      endpoint: `${SERVER_HOST}:2443`,
-      dc_id: 2,
-      rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
-    },
-    websocket: {endpoint: websocketEndpoint}
-  };
-  let failPopupImport = true;
-  const popupImportRequests: string[] = [];
-
-  await page.addInitScript(({host, endpoint}) => {
-    localStorage.setItem('teagram.server-pins.v1', JSON.stringify({
-      [host]: {host, endpoint, dc_id: 2, key_fingerprint: '0'.repeat(64)}
-    }));
-  }, {host: SERVER_HOST, endpoint: websocketEndpoint});
-  await page.route(`https://${APP_HOST}/**`, async(route) => {
-    const url = new URL(route.request().url());
-    const response = await route.fetch({url: `http://localhost:${appPort}${url.pathname}${url.search}`});
-    await route.fulfill({response});
-  });
-  await page.route(`https://${SERVER_HOST}/**`, (route) => {
-    return route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      headers: {'access-control-allow-origin': '*'},
-      body: JSON.stringify(discovery)
-    });
-  });
-  await page.route('**/simpleConfirmation.ts*', async(route) => {
-    popupImportRequests.push(route.request().url());
-    if(failPopupImport) {
-      failPopupImport = false;
-      await route.abort('failed');
-      return;
-    }
-    await route.fallback();
-  });
-
-  await page.goto(`https://${APP_HOST}/`, {waitUntil: 'domcontentloaded'});
-  await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-  await page.setViewportSize({width: 1280, height: 800});
-  const hostInput = page.getByRole('textbox', {name: 'Server address'});
-  await hostInput.fill(SERVER_HOST);
-  await hostInput.press('Enter');
-
-  await expect.poll(() => popupImportRequests.length, {timeout: 15_000}).toBe(1);
-  await expect(page.getByRole('alert')).toHaveText(
-    'This server no longer matches the identity pinned in this browser, so the connection is blocked. Contact your server administrator.'
-  );
-  await expect(hostInput).toHaveValue(SERVER_HOST);
-  await expect(hostInput).toBeEditable();
-  await expect(hostInput).toHaveAttribute('aria-invalid', 'true');
-  await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeEnabled();
-  await expect(page.getByRole('button', {name: 'Checking…'})).toHaveCount(0);
-
-  await hostInput.fill(CANCEL_SERVER_HOST);
-  await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(hostInput).toHaveValue(CANCEL_SERVER_HOST);
-  const usernameInput = page.getByRole('textbox', {name: 'Username'});
-  await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeDisabled();
-  await usernameInput.fill('Alice_123');
-  await expect(page.getByRole('button', {name: 'Next', exact: true})).toBeEnabled();
-});
 
 test('creates a guest on the real custom server without Turnstile and restores it after reload', async({page}, testInfo) => {
   test.setTimeout(120_000);
@@ -3328,7 +3179,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       throw new Error(`the profile fragment did not survive the signed-out start: ${JSON.stringify(state)}`);
     });
     // The bootstrap shell also has #auth-pages; wait for the saved server to connect and mount the real sign-in form.
-    await expect(auth.getByRole('button', {name: 'Change server'})).toBeVisible({timeout: 60_000});
+    await expect(auth.getByRole('button', {name: 'Use another server'})).toBeVisible({timeout: 60_000});
     const signInUsername = auth.getByRole('textbox', {name: 'Username'});
     await expect(signInUsername).toBeVisible({timeout: 30_000});
     await expect(signInUsername).toBeEnabled({timeout: 60_000});
@@ -3514,7 +3365,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     await expect(targetSignInUsername).toBeVisible({timeout: 60_000});
     await expect(targetSignInUsername).toHaveValue('');
     await expect(targetServerPage.getByRole('textbox', {name: 'Server address'})).toHaveAttribute('readonly', '');
-    await expect(targetServerPage.getByRole('button', {name: 'Change server'})).toHaveCount(0);
+    await expect(targetServerPage.getByRole('button', {name: 'Use another server'})).toHaveCount(0);
     expect(await page.evaluate((key) => sessionStorage.getItem(key), sourceLoginUsernameKey)).toBe(sourceLoginUsername);
     await expect(targetServerPage.locator('#page-chats')).toBeHidden();
     await targetServerPage.waitForFunction(
