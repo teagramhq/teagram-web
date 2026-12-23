@@ -1,6 +1,6 @@
 import {getCommonDatabaseState} from '@config/databases/state';
 import {getServerStoragePrefix} from '@config/serverContext';
-import {SETTINGS_INIT, type StateSettings} from '@config/state';
+import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import IDBStorage from '@lib/files/idb';
 import {log} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
@@ -11,8 +11,8 @@ async function flagCustomServerPasscode() {
   await new IDBStorage(getCommonDatabaseState(), 'session').save([], [], undefined, (store) => {
     const request: IDBRequest<StateSettings> = store.get('settings');
     request.onsuccess = () => {
-      const settings = request.result ?? SETTINGS_INIT;
-      store.put({...settings, passcode: {...settings.passcode, enabled: true}}, 'settings');
+      const settings = request.result;
+      store.put({...settings, passcode: {...settings?.passcode, enabled: true}}, 'settings');
     };
   });
 }

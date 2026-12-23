@@ -208,6 +208,18 @@ describe('the passcode of a custom server', () => {
     expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
   });
 
+  it('keeps the other settings when it turns on, and needs none', async() => {
+    const {encryptAccounts, sessionStorage} = await openWorker();
+    vi.spyOn(sessionStorage, 'encryptEncryptable').mockResolvedValue(undefined);
+
+    await encryptAccounts();
+    expect(await read(OWN, 'settings')).toEqual({passcode: {enabled: true}});
+
+    await write(OWN, 'settings', {messagesTextSize: 20, passcode: {enabled: false, autoLockTimeoutMins: 5}});
+    await encryptAccounts();
+    expect(await read(OWN, 'settings')).toEqual({messagesTextSize: 20, passcode: {enabled: true, autoLockTimeoutMins: 5}});
+  });
+
   it('stays on when a tab saves its settings while the accounts are being encrypted', async() => {
     const worker = await openWorker();
     vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementation(async() => {
