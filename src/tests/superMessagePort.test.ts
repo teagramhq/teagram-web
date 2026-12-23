@@ -1,4 +1,5 @@
 import SuperMessagePort from '@lib/superMessagePort';
+import {decryptLocalData, encryptLocalData} from '@lib/crypto/utils/aesLocal';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import deferredPromise from '@helpers/cancellablePromise';
 import handleMediaSendFailure from '@components/popups/mediaSendError';
@@ -141,6 +142,17 @@ describe('SuperMessagePort structured-clone failures', () => {
       expect(ackPromise).rejects.toMatchObject({type: 'DATA_CLONE_ERROR'})
     ]);
     expect(client.awaitingCount).toBe(0);
+  });
+
+  test('keeps the name of the error a wrong key gives, which the encrypted storage tells it by', async() => {
+    const {client, worker} = createPair();
+    const [key, otherKey] = await Promise.all([0, 1].map(() =>
+      crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, true, ['encrypt', 'decrypt'])
+    ));
+    const {value: encryptedData} = await encryptLocalData({key, data: new TextEncoder().encode('{}')});
+    worker.addEventListener('call', () => decryptLocalData({key: otherKey, encryptedData}));
+
+    await expect(client.invoke('call', {kind: 'value'})).rejects.toMatchObject({name: 'OperationError'});
   });
 
   test('preserves transferable results and drops only an uncloneable void invoke', async() => {
