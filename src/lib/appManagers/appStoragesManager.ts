@@ -1,4 +1,5 @@
 import {getDatabaseState} from '@config/databases/state';
+import settleAll from '@helpers/settleAll';
 import {MAX_ACCOUNTS} from '@lib/accounts/constants';
 import AppStorage from '@lib/storage';
 import {ResetStoragesPromise} from '@appManagers/appStateManager';
@@ -82,21 +83,15 @@ export class AppStoragesManager extends AppManager {
       return storage.clear();
     });
 
-    await Promise.all(promises);
+    await settleAll(promises);
   }
 
   /**
-   * The session storage is populated by default for all accounts even if there is no user logged for them
-   *
-   * It's more for the case when there was a passcode activated so we don't leave the encrypted data there
+   * For a logout that leaves no account. Every account, signed in or not: enabling a passcode encrypts their empty stores
+   * as well, and a record left under the old key would fail the next setup
    */
-  public static async clearSessionStores() {
-    const promises = ([/* 1, */2, 3, 4] as ActiveAccountNumber[]).map(async(accountNumber) => {
-      const storage = new AppStorage(getDatabaseState(accountNumber), 'session');
-      await storage.clear();
-    });
-
-    await Promise.all(promises);
+  public static clearAllStores() {
+    return settleAll(([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => this.clearAllStoresForAccount(accountNumber)));
   }
 
   public static async shiftStorages(upTo: ActiveAccountNumber) {

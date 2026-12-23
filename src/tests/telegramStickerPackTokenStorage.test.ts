@@ -43,6 +43,11 @@ vi.mock('@lib/files/idb', () => ({
       });
     }
 
+    async compareAndSave(key: string, _expected: unknown, value: unknown) {
+      await this.save(key, value);
+      return true;
+    }
+
     async delete(keys: string | string[]) {
       (Array.isArray(keys) ? keys : [keys]).forEach((key) => this.store.delete(key));
     }
@@ -258,7 +263,7 @@ describe('Telegram bot token storage', () => {
     expect(await readAfterStorageReload()).toBeUndefined();
   });
 
-  it('propagates encrypted flush failures and leaves the token available after reload', async() => {
+  it('propagates encrypted flush failures, after the delete itself is already on disk', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
@@ -267,7 +272,7 @@ describe('Telegram bot token storage', () => {
     await expect(removeTelegramBotToken(accountNumber)).rejects.toThrow('encrypted session storage flush failed');
     vi.restoreAllMocks();
 
-    expect(await readAfterStorageReload()).toBe(savedToken);
+    expect(await readAfterStorageReload()).toBeUndefined();
   });
 
   it('propagates encrypted delete failures and preserves the token after reload', async() => {

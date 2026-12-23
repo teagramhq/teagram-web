@@ -7,6 +7,7 @@ export type AccountSeed = {
   userId: number;
   dcId: number;
   authKeys: Partial<Record<TrueDcSeed, {key: string; salt: string; fingerprint?: string}>>;
+  pushKey?: string;
   timeOffset?: number;
   /** the account lives on the test DCs (1), or the production ones (0) - the keys mean nothing to the others */
   isTest?: boolean | 0 | 1;
@@ -16,6 +17,8 @@ export type CreateTestClientOpts = {
   accountNumber?: 1 | 2 | 3 | 4;
   seed: AccountSeed;
   testDc?: boolean;
+  /** the test fills the dialogs itself and makes no requests: the client does not sign in, so nothing runs behind it */
+  localDialogs?: boolean;
 };
 
 export async function createTestClient(opts: CreateTestClientOpts) {
@@ -88,12 +91,28 @@ export async function createTestClient(opts: CreateTestClientOpts) {
   await appStoragesManager.loadStorages();
 
   step('createManagers');
+  // * AppMessagesManager asks for the config before the persisted state is ready
+  const config = opts.localDialogs ?
+    vi.spyOn((await import('@appManagers/apiManager')).ApiManager.prototype, 'getAppConfig').mockReturnValue(STATE_INIT.appConfig) :
+    undefined;
   const managers = await createManagers(
     appStoragesManager,
     stateManager,
     accountNumber,
-    opts.seed.userId as UserId
-  );
+    opts.localDialogs ? undefined : opts.seed.userId as UserId
+  ).finally(() => config?.mockRestore());
+  // * the dialogs need to know who is signed in, but signing in starts requests and account writes
+  // * that outlive the client
+  if(opts.localDialogs) {
+    managers.rootScope.myId = opts.seed.userId.toPeerId();
+    // * a cached first page still reconciles membership and acknowledges messages
+    managers.apiManager.invokeApi = ((method: string) => {
+      if(method === 'messages.getDialogs') return Promise.resolve({_: 'messages.dialogsNotModified', count: 0});
+      if(method === 'messages.receivedMessages') return Promise.resolve([]);
+      if(method === 'communities.getJoinedCommunities') return Promise.resolve({_: 'messages.chats', chats: []});
+      throw new Error(`Unexpected request in local dialog fixture: ${method}`);
+    }) as typeof managers.apiManager.invokeApi;
+  }
 
   step('createTestClient done');
 
@@ -102,6 +121,16 @@ export async function createTestClient(opts: CreateTestClientOpts) {
     apiManager: managers.apiManager,
     dispose() {
       // best-effort cleanup; networker timers will clear when the process exits
+    },
+    /** For a test that must not leave a storage write to run after its environment is gone */
+    async disposeAndWaitForStorage() {
+      managers.networkerFactory.stopAll();
+      await vi.dynamicImportSettled();
+      const {AccountController} = await import('@lib/accounts/accountController');
+      const {withPasscodeStorageLock} = await import('@lib/passcode/storageLock');
+      // * an account update queues its storage writes while it holds its slot lock
+      await AccountController.withAccountWriteLock(accountNumber, async() => {});
+      await withPasscodeStorageLock(async() => {});
     }
   };
 }
@@ -152,6 +181,7 @@ async function seedLocalStorage(accountNumber: 1 | 2 | 3 | 4, seed: AccountSeed)
     userId: seed.userId,
     dcId: seed.dcId
   };
+  if(seed.pushKey) accountData.push_key = seed.pushKey;
 
   for(const dcIdStr in seed.authKeys) {
     const dcId = Number(dcIdStr) as TrueDcSeed;

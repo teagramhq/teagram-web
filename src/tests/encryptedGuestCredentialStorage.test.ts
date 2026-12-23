@@ -30,6 +30,11 @@ vi.mock('@lib/files/idb', () => ({
       encryptedStore.values.set(this.key, new Uint8Array(value));
     }
 
+    async compareAndSave(entryName: string, _expected: Uint8Array | undefined, value: Uint8Array) {
+      await this.save(entryName, value);
+      return true;
+    }
+
     async delete() {
       encryptedStore.values.delete(this.key);
     }
@@ -44,10 +49,16 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {invokeCryptoNew: async({args}: any) => args[0].data || args[0].encryptedData}
 }));
 
-vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
+vi.mock('@lib/passcode/keyStore', () => {
+  const key = {};
+  return {default: {get: async() => key, getUndeferred: () => key}};
+});
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
 vi.mock('@lib/logger', () => ({
-  logger: () => (...args: unknown[]) => encryptedStore.logs.push(args)
+  logger: () => {
+    const log = (...args: unknown[]) => encryptedStore.logs.push(args);
+    return Object.assign(log, {warn: log, error: log});
+  }
 }));
 
 import type EncryptedStorageLayer from '@lib/encryptedStorageLayer';
@@ -97,6 +108,8 @@ beforeEach(() => {
   encryptedStore.readStarted = 0;
   encryptedStore.logs.length = 0;
   delete (globalThis as any).__TEAGRAM_ACTIVE_SERVER_ID__;
+  // * the record of the accounts is there for as long as the passcode is on
+  encryptedStore.values.set('tweb-common:localStorage__encrypted:data', new TextEncoder().encode('{}'));
 });
 
 describe('passcode guest credential persistence', () => {
@@ -104,7 +117,7 @@ describe('passcode guest credential persistence', () => {
     const secret = 'guest-password-secret';
     const tab = createPasscodeStorage();
 
-    await tab.encrypted.loadDecrypted({
+    await tab.encrypted.mergeDecrypted({
       guestCredentials: [{username: 'guest_saved', password: secret}]
     });
 
@@ -134,8 +147,10 @@ describe('passcode guest credential persistence', () => {
 
     vi.useFakeTimers();
     try {
-      await tab.encrypted.save('account2', {state_id: 2});
+      // * the save resolves once written, the read writes it without waiting for the throttle
+      const saved = tab.encrypted.save('account2', {state_id: 2});
       await tab.encrypted.get(['guestCredentials'], false);
+      await saved;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.encrypted.get(['account2'])).resolves.toEqual([{state_id: 2}]);
@@ -153,8 +168,9 @@ describe('passcode guest credential persistence', () => {
     vi.useFakeTimers();
     try {
       const updated = [{username: 'guest_updated', password: 'new-secret'}];
-      await tab.storage.set({guestCredentials: updated});
+      const saved = tab.storage.set({guestCredentials: updated});
       await expect(tab.storage.get('guestCredentials', false)).resolves.toEqual(updated);
+      await saved;
 
       const reopenedTab = createPasscodeStorage(dbName);
       await expect(reopenedTab.storage.get('guestCredentials')).resolves.toEqual(updated);
@@ -219,7 +235,7 @@ describe('passcode guest credential persistence', () => {
     encryptedStore.writeGate = new Promise<void>((resolve) => { releaseWrite = resolve; });
     const tab = createPasscodeStorage();
 
-    await tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
+    const saved = tab.storage.set({guestCredentials: [{username: 'guest_saved', password: 'secret'}]});
     await vi.waitFor(() => expect(encryptedStore.writeStarted).toBeGreaterThan(0));
 
     let flushed = false;
@@ -228,11 +244,12 @@ describe('passcode guest credential persistence', () => {
     expect(flushed).toBe(false);
 
     releaseWrite();
-    await flushPromise;
+    await Promise.all([saved, flushPromise]);
     expect(encryptedStore.values.has(`${tab.db.name}:encrypted:data`)).toBe(true);
 
     await tab.storage.delete('guestCredentials');
     await tab.storage.flush();
-    expect(encryptedStore.values.has(`${tab.db.name}:encrypted:data`)).toBe(false);
+    // * an empty record stays: it tells that the passcode is on
+    expect(new TextDecoder().decode(encryptedStore.values.get(`${tab.db.name}:encrypted:data`))).toBe('{}');
   });
 });

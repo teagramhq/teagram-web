@@ -30,16 +30,15 @@ import transportController from '@lib/mtproto/transports/controller';
 import MTTransport from '@lib/mtproto/transports/transport';
 import AccountController from '@lib/accounts/accountController';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
-import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';
-import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
-import {getCommonDatabaseState} from '@config/databases/state';
+import clearPasscodeStorage from '@lib/passcode/clearPasscodeStorage';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
+import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
 import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
@@ -588,20 +587,17 @@ export class ApiManager extends ApiManagerMethods {
     this.rootScope.dispatchEvent('logging_out', {accountNumber});
   }
 
-  public static async forceLogOutAll() {
+  /** With `onlyUnfinished`, clears nothing unless there is such a logout to finish. The tabs reload either way */
+  public static async forceLogOutAll(onlyUnfinished?: boolean) {
     const held = await beginChatPageSnapshotShift(1);
-    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
-    .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
-
     try {
-      await sessionStorage.localStorageProxy('clear');
-      await Promise.all([
-        clearAllGuestCredentials(),
-        commonStateStorage.clear(),
-        EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
-        ...clearAllStoresPromises,
+      const cleared = await clearPasscodeStorage(() => [
+        sessionStorage.localStorageProxy('clear'),
+        AppStoragesManager.clearAllStores(),
         CacheStorageController.deleteAllStorages()
-      ]);
+      ], onlyUnfinished);
+      // * the guest credentials went with both stores, deleting them again would need the passcode key
+      if(cleared) notifyGuestCredentialInvalidation();
     } finally {
       await finishChatPageSnapshotShift(held);
     }

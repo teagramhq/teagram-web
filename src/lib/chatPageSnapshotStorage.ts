@@ -107,10 +107,9 @@ export async function unblockSnapshots(token?: string) {
   let allowed = false;
   await transaction('readwrite', (store) => {
     const blocked = store.get(blockedKey);
-    const settings = store.get('settings');
     const passcode = store.get('passcode');
     passcode.onsuccess = () => {
-      if(!settings.result?.passcode?.enabled && !passcode.result &&
+      if(!passcode.result &&
         (!blocked.result || blocked.result === 'legacy' || blocked.result === token)) {
         store.delete(blockedKey);
         allowed = true;

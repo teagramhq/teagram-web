@@ -3,6 +3,7 @@ import blobConstruct from '@helpers/blob/blobConstruct';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import makeError from '@helpers/makeError';
 import readBlobAsUint8Array from '@helpers/blob/readBlobAsUint8Array';
+import settleAll from '@helpers/settleAll';
 
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import cryptoMessagePort from '@lib/crypto/cryptoMessagePort';
@@ -371,7 +372,7 @@ export default class CacheStorageController implements FileStorage {
   public static async deleteAllStorages() {
     const storageNames = Object.keys(cacheStorageDbConfig) as CacheStorageDbName[];
 
-    await Promise.all(storageNames.map(async(storageName) => {
+    await settleAll(storageNames.map(async(storageName) => {
       const storage = new CacheStorageController(storageName);
       await storage.deleteAll();
     }));

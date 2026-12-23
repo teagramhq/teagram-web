@@ -7,6 +7,8 @@ const state = vi.hoisted(() => ({
   mainToggleErrors: [] as (string | undefined)[],
   legacyCleanupErrors: [] as (string | undefined)[],
   waitForLegacyPasscode: false,
+  beforeCacheEnable: undefined as () => void,
+  beforeLegacyCleanup: undefined as () => void,
   passcodeData: undefined as any,
   settingsReadError: undefined as unknown,
   settings: {passcode: {enabled: false}} as any,
@@ -39,6 +41,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () =
     serviceMessagePort: {invoke: async(type: string, payload?: any) => {
       state.events.push(`service:${type}`);
       if(type === 'toggleCacheStorage') state.events.push(`service-cache:${payload}`);
+      if(type === 'toggleCacheStorage' && payload) state.beforeCacheEnable?.();
       if(type === 'toggleUsingPasscode') {
         state.events.push(`service-toggle:${payload.isUsingPasscode}`);
         if(payload.isUsingPasscode === state.rejectServiceToggle) throw new Error('service migration failed');
@@ -92,6 +95,7 @@ vi.mock('@lib/accounts/accountController', async() => {
     get: async() => ({}),
     updateStorageForLegacy: async(value: any) => {
       state.events.push(`legacy-cleanup:${value === null ? 'null' : 'account'}`);
+      if(value === null) state.beforeLegacyCleanup?.();
       if(value === null && state.waitForLegacyPasscode) {
         await DeferredIsUsingPasscode.isUsingPasscode();
         state.events.push('legacy-cleanup-unblocked');
@@ -106,6 +110,8 @@ vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default
   lock: async() => { state.events.push('lock-screen'); }
 }}));
 
+import {getCommonDatabaseState} from '@config/databases/state';
+import IDBStorage from '@lib/files/idb';
 import {usePasscodeActions} from '@lib/passcode/actions';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {blockSnapshotReads, snapshotReadGuard, unblockSnapshotReads} from '@lib/chatPageSnapshot';
@@ -114,6 +120,8 @@ afterEach(() => {
   state.coldRestart = false;
   state.legacyCleanupErrors = [];
   state.waitForLegacyPasscode = false;
+  state.beforeCacheEnable = undefined;
+  state.beforeLegacyCleanup = undefined;
 });
 
 it('unblocks snapshots if preparation fails before passcode persistence', async() => {
@@ -128,6 +136,24 @@ it('unblocks snapshots if preparation fails before passcode persistence', async(
   } finally {
     state.rejectPrepare = false;
   }
+});
+
+it.each<[string, Uint8Array, object]>([
+  ['another tab has enabled', new Uint8Array([1]), {}],
+  ['a setup stopped before writing the record of the accounts', undefined, {recoveryPending: true}]
+])('does not replace the salts of a passcode %s', async(_name, data, passcode) => {
+  state.events.length = 0;
+  const db = getCommonDatabaseState();
+  const record = new IDBStorage(db, 'localStorage__encrypted');
+  const metadata = new IDBStorage(db, 'session');
+  if(data) await record.save('data', data);
+  await metadata.save('passcode', passcode);
+
+  await expect(usePasscodeActions().enablePasscode('a passcode')).rejects.toThrow('passcode');
+
+  expect(state.events).toEqual([]);
+  await record.clear();
+  await metadata.clear();
 });
 
 it('clears snapshots before making a local passcode persistent', async() => {
@@ -441,4 +467,65 @@ it('keeps startup locked when the settings read fails during recovery', async() 
     DeferredIsUsingPasscode.resetDeferred();
     DeferredIsUsingPasscode.resolveDeferred(false);
   }
+});
+
+const setup = (salt: number, recoveryPending?: boolean) => ({
+  verificationHash: new Uint8Array([salt]),
+  verificationSalt: new Uint8Array([salt]),
+  encryptionSalt: new Uint8Array(salt ? [salt] : []),
+  recoveryPending
+});
+
+type OtherTabCase = [string, 'unlockWithPasscode' | 'enablePasscode', 'beforeCacheEnable' | 'beforeLegacyCleanup', ReturnType<typeof setup>];
+
+/** Another tab stores its own passcode entry while this one is about to end its setup */
+async function endSetupAfterAnotherTab([, action, pauseAt, otherTabs]: OtherTabCase) {
+  state.events.length = 0;
+  state.coldRestart = false;
+  state.settings = {passcode: {enabled: false}};
+  state.passcodeData = action === 'unlockWithPasscode' ? setup(0, true) : undefined;
+  DeferredIsUsingPasscode.resetDeferred();
+  DeferredIsUsingPasscode.resolveDeferred(action === 'unlockWithPasscode');
+  state[pauseAt] = () => { state.passcodeData = otherTabs; };
+  await usePasscodeActions()[action]('a passcode');
+}
+
+// * the artifacts of the mocked enable have empty salts, those of `setup(0)`
+it.each<OtherTabCase>([
+  ['startup recovery, having changed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2)],
+  ['startup recovery, having removed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', undefined],
+  ['startup recovery, setting up another passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2, true)],
+  ['enabling, having changed the passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2)],
+  ['enabling, having removed the passcode', 'enablePasscode', 'beforeLegacyCleanup', undefined],
+  ['enabling, setting up another passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2, true)]
+])('locks and keeps what another tab has stored during %s', async(...args) => {
+  const failure = await endSetupAfterAnotherTab(args).catch((error) => error);
+
+  expect(failure?.cause).toMatchObject({name: 'PasscodeStorageError'});
+  expect(state.passcodeData).toBe(args[3]);
+  expect(state.events).toContain('lock-screen');
+  expect(state.events).not.toContain('event:true');
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+  // * the service worker is one for all the tabs, and with no setup left to recover nothing else would turn it on
+  expect(state.events.filter((event) => event.startsWith('service-cache')).pop()).toBe('service-cache:true');
+});
+
+it.each<OtherTabCase>([
+  ['startup recovery', 'unlockWithPasscode', 'beforeCacheEnable', setup(0)],
+  ['enabling', 'enablePasscode', 'beforeLegacyCleanup', setup(0)]
+])('succeeds when another tab has ended the same setup during %s', async(...args) => {
+  await endSetupAfterAnotherTab(args);
+
+  expect(state.passcodeData).toBe(args[3]);
+  expect(state.events).toContain('event:true');
+  expect(state.events).not.toContain('lock-screen');
+});
+
+it('unlocks with the passcode another tab has set during the setup', async() => {
+  await expect(endSetupAfterAnotherTab(['', 'enablePasscode', 'beforeLegacyCleanup', setup(2)])).rejects.toThrow();
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+
+  await usePasscodeActions().unlockWithPasscode('another passcode');
+
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
 });

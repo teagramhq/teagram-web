@@ -7,6 +7,7 @@
 
 import {Database} from '@config/databases';
 import Modes from '@config/modes';
+import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import makeError from '@helpers/makeError';
 import safeAssign from '@helpers/object/safeAssign';
 import {logger} from '@lib/logger';
@@ -266,6 +267,11 @@ export class IDB {
 
 namespace IDBStorage {
   export type Entries = Array<[IDBValidKey, any]>
+  /**
+   * What is written to another store of the same database in one transaction with an entry: both are stored, or none. \
+   * `storeNames` starts with the store of the entry, `write` gets that one and has the other in its `transaction`
+   */
+  export type Companion = {storeNames: string[], write: (objectStore: IDBObjectStore) => void}
 }
 
 class IDBStorage<T extends Database<any>, StoreName extends string = T['stores'][number]['name']> {
@@ -300,7 +306,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }
 
-  public save(entryName: string | string[], value: any | any[], storeName?: StoreName) {
+  /** `beforePut` can go on in the same transaction */
+  public save(entryName: string | string[], value: any | any[], storeName?: StoreName | StoreName[], beforePut?: (objectStore: IDBObjectStore) => void) {
     // const handleError = (error: Error) => {
     //   this.log.error('save: transaction error:', entryName, value, db, error, error && error.name);
     //   if((!error || error.name === 'InvalidStateError')/*  && false */) {
@@ -319,9 +326,32 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }
 
     return this.getObjectStore('readwrite', (objectStore) => {
+      beforePut?.(objectStore);
       const promises = (entryName as string[]).map((entryName, idx) => objectStore.put(value[idx], entryName));
       return isArray ? promises : promises[0];
     }, DEBUG ? 'save: ' + (entryName as string[]).join(', ') : '', storeName);
+  }
+
+  /**
+   * Writes `value` (`undefined` removes the entry) only if the entry still holds the encrypted record `expected` (`undefined` when it should be
+   * absent), in one transaction, together with the `companion`. The whole record is compared: one changed anywhere is not the one that was read
+   */
+  public compareAndSave(entryName: string, expected: Uint8Array | undefined, value: Uint8Array | undefined, companion?: IDBStorage.Companion): Promise<boolean> {
+    let written = false;
+    return this.getObjectStore('readwrite', (objectStore) => {
+      const request = objectStore.get(entryName);
+      request.onsuccess = () => {
+        const current: Uint8Array = request.result;
+        const unchanged = current && expected ? compareUint8Arrays(current, expected) : current === expected;
+        if(unchanged) {
+          if(value) objectStore.put(value, entryName);
+          else objectStore.delete(entryName);
+          companion?.write(objectStore);
+          written = true;
+        }
+      };
+      return request;
+    }, DEBUG ? 'compareAndSave: ' + entryName : '', companion?.storeNames as StoreName[], true).then(() => written);
   }
 
   // public saveFile(fileName: string, blob: Blob | Uint8Array) {
@@ -419,11 +449,12 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }, DEBUG ? 'get: ' + (entryName as string[]).join(', ') : '', storeName, suppressValueLogging);
   }
 
+  /** Several stores can share the transaction: the callback gets the first one, the others are in its `transaction` */
   private async getObjectStore<T>(
     mode: IDBTransactionMode,
     callback: (objectStore: IDBObjectStore, onComplete: () => void, onError: () => void) => IDBRequest | IDBRequest[],
     log?: string,
-    storeName = this.storeName,
+    storeName: string | string[] = this.storeName,
     suppressValueLogging = false
   ) {
     let perf: number;
@@ -440,7 +471,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     const promise = new Promise<T>((a, b) => [resolve, reject] = [a, b]);
 
     // * https://developer.chrome.com/blog/indexeddb-durability-mode-now-defaults-to-relaxed
-    const transaction = db.transaction([storeName], mode, {durability: 'relaxed'});
+    const storeNames = ([] as string[]).concat(storeName);
+    const transaction = db.transaction(storeNames, mode, {durability: 'relaxed'});
 
     // the watchdog starts only once there is a transaction to watch: it used to
     // be armed before the database was even awaited, and its callback reads
@@ -479,7 +511,7 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
       transaction.oncomplete = () => onComplete(/* 'transaction' */);
     }
 
-    const callbackResult = callback(transaction.objectStore(storeName), onComplete, onError);
+    const callbackResult = callback(transaction.objectStore(storeNames[0]), onComplete, onError);
     const isArray = Array.isArray(callbackResult);
     const requests: IDBRequest[] = isArray ? callbackResult : [].concat(callbackResult) as any;
 

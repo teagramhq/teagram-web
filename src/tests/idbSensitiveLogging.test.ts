@@ -1,6 +1,7 @@
 import {describe, expect, it, vi} from 'vitest';
 import type {Database} from '@config/databases';
 import IDBStorage from '@lib/files/idb';
+import {isPasscodeStoragePersisted} from '@lib/passcode/storageLock';
 
 const database: Database<'session'> = {
   name: `telegram-sensitive-logging-${Date.now()}`,
@@ -32,5 +33,14 @@ describe('IndexedDB sensitive-value logging', () => {
       await storage.clear();
       await storage.close();
     }
+  });
+
+  it('asks for redaction of the passcode hash and salts read for the passcode mode', async() => {
+    const get = vi.spyOn(IDBStorage.prototype, 'get');
+
+    await isPasscodeStoragePersisted();
+
+    expect(get).toHaveBeenCalledWith('passcode', undefined, true);
+    get.mockRestore();
   });
 });
