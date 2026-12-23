@@ -74,9 +74,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * that fails before its message is queued, within the 4,875,000 cap Tech Lead approved
 // * It is re-pinned to 4,873,546 bytes CI measured at ab1352f02 (run 51214644870), for restoring only the unsent parts
 // * of a split send, within the same cap
-// * It is re-pinned to 4,874,010 bytes, the 4,873,546 above plus the 464 a local build adds for handing back an unsent
-// * part without waiting for the queued ones, within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_010});
+// * It is re-pinned to 4,873,680 bytes CI measured at 53334371 (run 51238354258), for handing back an unsent part
+// * without waiting for the queued ones, within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_873_680});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
