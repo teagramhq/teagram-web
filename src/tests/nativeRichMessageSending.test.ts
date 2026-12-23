@@ -841,11 +841,13 @@ describe('native rich-message manager plumbing', () => {
       {_: 'pageBlockPhoto', pFlags: {}, photo_id: 200, caption: {_: 'pageCaption', text: {_: 'textEmpty'}, credit: {_: 'textEmpty'}}}
     ]} as any;
     const set = vi.fn();
+    const warn = vi.fn();
     Object.assign(manager as any, {
       appDocsManager: {saveDoc: (value: any) => value},
       appPhotosManager: {savePhoto: (value: any) => value},
       appStateManager: {storage: {set}},
       rootScope: {dispatchEvent: vi.fn(), myId: 7},
+      log: {warn},
       drafts: {}
     });
 
@@ -854,6 +856,8 @@ describe('native rich-message manager plumbing', () => {
     manager.restoreDraft(peerId, undefined, '', [], richMessage, 7 as PeerId);
     manager.restoreDraft(peerId, undefined, 'unsent later', [], undefined, 7 as PeerId);
 
+    // the dropped one is logged by its chat and why, never by its text
+    expect(warn).toHaveBeenCalledExactlyOnceWith('unsent text dropped: the slot holds another account', peerId);
     const reopened = structuredClone(set.mock.calls[0][0].drafts);
     expect(set).toHaveBeenCalledTimes(1);
     expect(Object.values(reopened)).toEqual([expect.objectContaining({message: '', entities: undefined, rich_message: richMessage})]);

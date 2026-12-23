@@ -736,7 +736,7 @@ test('keeps the rich blocks of a send that fails after the chat moved to another
 
 test.each([
   {name: 'queued', fails: false, toasts: [] as unknown[]},
-  {name: 'rejected before it is queued', fails: true, toasts: [[{langPackKey: 'Error.AnError'}]]}
+  {name: 'rejected before it is queued', fails: true, toasts: [[{langPackKey: 'Teagram.Story.ReactionNotSent'}]]}
 ])('confirms a story reaction only once its message is queued ($name)', async({fails, toasts}) => {
   const sending = setupSending();
   sending.sendText.mockImplementationOnce(() => fails ? Promise.reject({type: 'OFFLINE'}) : Promise.resolve());

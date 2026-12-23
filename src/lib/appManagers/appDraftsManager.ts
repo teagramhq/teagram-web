@@ -595,7 +595,12 @@ export class AppDraftsManager extends AppManager {
    * another account by now: checked and written in one turn
    */
   public restoreDraft(peerId: PeerId, threadId: number, message: string, entities: MessageEntity[], richMessage: RichMessage, userId: PeerId) {
-    if(this.rootScope.myId === userId && !this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
+    if(this.rootScope.myId !== userId) {
+      this.log.warn('unsent text dropped: the slot holds another account', peerId);
+      return;
+    }
+
+    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
   }
 
   public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
