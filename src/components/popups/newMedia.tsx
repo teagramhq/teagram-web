@@ -46,7 +46,7 @@ import wrapMediaSpoiler, {
 import {MiddlewareHelper} from '@helpers/middleware';
 import animationIntersector, {AnimationItemGroup} from '@components/animationIntersector';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
-import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES} from '@helpers/canvas/photoUploadLimits';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT} from '@helpers/canvas/photoUploadLimits';
 import {doubleRaf, fastRafPromise} from '@helpers/schedulers';
 import defineNotNumerableProperties from '@helpers/object/defineNotNumerableProperties';
 import {DocumentAttribute, DraftMessage, MessageEntity, Photo, PhotoSize} from '@layer';
@@ -990,8 +990,9 @@ export default function showNewMediaPopup(
       return;
     }
 
-    if(willAttach.sendFileDetails.some((params) => failedPhotos.has(params))) {
-      toastNew({langPackKey: 'Error.AnError'});
+    const failedPhoto = willAttach.sendFileDetails.find((params) => failedPhotos.has(params));
+    if(failedPhoto) {
+      toastFailedPhoto(failedPhoto);
       attachFiles(); // * tries again
       return;
     }
@@ -1036,8 +1037,12 @@ export default function showNewMediaPopup(
 
     // * a paste during the waits below makes the items anew, their photos not encoded yet
     const selection = [...willAttach.sendFileDetails];
-    const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
-      selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
+    const dropChangedSelection = () => {
+      const changed = selection.length !== willAttach.sendFileDetails.length ||
+        selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
+      if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
+      return changed;
+    };
 
     if(!richMessageInsert && !isEditing() && !isEphemeral && await isSlowModeActive()) {
       return;
@@ -1096,7 +1101,7 @@ export default function showNewMediaPopup(
       foundBad ||= !!key;
     });
 
-    if(foundBad || selectionChanged()) {
+    if(foundBad || dropChangedSelection()) {
       return;
     }
 
@@ -1127,7 +1132,7 @@ export default function showNewMediaPopup(
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
       await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages()) :
       undefined;
-    if(preparedPaymentResult === PAYMENT_REJECTED || selectionChanged()) return;
+    if(preparedPaymentResult === PAYMENT_REJECTED || dropChangedSelection()) return;
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
     let effect = effectAccessor?.();
@@ -1217,6 +1222,13 @@ export default function showNewMediaPopup(
     // * on demand: the popup is part of the startup bundle, the encoding need not be
     const reencodePhoto = await import('@helpers/canvas/reencodePhoto').then((module) => module.default);
     return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
+  }
+
+  function toastFailedPhoto(params: SendFileParams) {
+    toastNew({
+      langPackKey: 'Teagram.Media.PhotoPreparationFailed',
+      langPackArguments: [(params.file as File).name]
+    });
   }
 
   // * the confirm button is locked while anything is still producing the file
@@ -1531,11 +1543,12 @@ export default function showNewMediaPopup(
       } catch(err) {
         console.error('photo preparation error', err);
 
-        // * a JPEG or a GIF can still go out as it is
+        // * a GIF, or a JPEG within the size limit, can still go out as it is
         const mimeType = getFileMimeType(file);
-        if(mimeType !== 'image/jpeg' && mimeType !== 'image/gif') {
+        const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT;
+        if(mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
           failedPhotos.add(params);
-          if(!context.destroyed) toastNew({langPackKey: 'Error.AnError'});
+          if(!context.destroyed) toastFailedPhoto(params);
         }
       } finally {
         preparingPhotos.delete(params);
@@ -1815,7 +1828,9 @@ export default function showNewMediaPopup(
       img.alt = '';
       await renderImageFromUrlPromise(img, params.objectURL);
       // * only the preview: a file goes out as it is
-      const scaled = await scaleImageForTelegram(img, file.type as MTMimeType, file.size, params.objectURLs).catch(noop);
+      const scaled = await scaleImageForTelegram(img, file.type as MTMimeType, file.size, params.objectURLs).catch((err) => {
+        console.error('file preview error', err);
+      });
       if(scaled) {
         params.objectURL = scaled.url;
       }

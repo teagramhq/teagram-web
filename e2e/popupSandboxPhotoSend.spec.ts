@@ -12,10 +12,10 @@ async function openSandbox(page: Page) {
   await page.evaluate(() => window.popupSandbox.ready());
 }
 
-async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = false} = {}) {
+async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = false, width = 800, height = 600} = {}) {
   await openSandbox(page);
 
-  await page.evaluate(async({pictures, failEncoding}) => {
+  await page.evaluate(async({pictures, failEncoding, width, height}) => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
     const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
@@ -23,13 +23,13 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
     chatStub.input.verifyEphemeralCommand = () => true;
     chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
 
-    // 800x600: the left half transparent, the right half red
+    // the left half transparent, the right half red
     const canvas = document.createElement('canvas');
-    canvas.width = 800;
-    canvas.height = 600;
+    canvas.width = width;
+    canvas.height = height;
     const context = canvas.getContext('2d');
     context.fillStyle = '#f00';
-    context.fillRect(400, 0, 400, 600);
+    context.fillRect(width / 2, 0, width / 2, height);
 
     const files = await Promise.all(pictures.map(async({name, type}) => {
       const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, type));
@@ -44,7 +44,7 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
     (window as any).pickedFiles = files;
     (window as any).chatStub = chatStub;
     (window as any).sendPopup = showNewMediaPopup(chatStub, files, 'media');
-  }, {pictures, failEncoding});
+  }, {pictures, failEncoding, width, height});
 
   const popup = page.locator('.popup-new-media.active');
   await expect(popup.locator('.popup-item-media img')).toHaveCount(pictures.length, {timeout: 30_000});
@@ -101,7 +101,7 @@ test('a PNG that cannot be encoded is held back, and Send tries it again', async
   // the next click anywhere only puts a toast away
   const toast = page.locator('.toast.is-visible');
   const dismissToast = async() => {
-    await expect(toast).toBeVisible();
+    await expect(toast).toHaveText('screenshot.png couldn\'t be prepared. Remove it or press Send to try again.');
     await popup.locator('.popup-title').click();
     await expect(toast).toHaveCount(0);
   };
@@ -153,6 +153,8 @@ test('a PNG pasted while Send is still checking is not sent as it was', async({p
   });
   await page.waitForFunction(() => !!(window as any).sendSettled);
   expect(await hasSent(page)).toBe(false);
+  await expect(page.locator('.toast.is-visible')).toHaveText('Attachments changed, so nothing was sent. Send again.');
+  await popup.locator('.popup-title').click(); // puts the toast away
 
   await page.evaluate(() => (window as any).chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false));
   await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
@@ -160,6 +162,24 @@ test('a PNG pasted while Send is still checking is not sent as it was', async({p
 
   const sent = await sentPictures(page);
   expect(sent.map(({type}) => type)).toEqual(['image/jpeg', 'image/jpeg']);
+});
+
+test('a JPEG over the size limit that cannot be resized is held back, one within it goes as it is', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'wide.jpg', type: 'image/jpeg'}], {failEncoding: true, width: 3000, height: 200});
+
+  const toast = page.locator('.toast.is-visible');
+  await expect(toast).toHaveText('wide.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.popup-title').click();
+  await popup.locator('.btn-primary').first().click();
+  await expect(toast).toBeVisible();
+  expect(await hasSent(page)).toBe(false);
+
+  // within the limit there is nothing to encode, so a failing encoder changes nothing
+  const small = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  await page.evaluate(() => HTMLCanvasElement.prototype.toBlob = (callback) => callback(null));
+  await small.locator('.btn-primary').first().click();
+  const [photo] = await sentPictures(page);
+  expect(photo).toMatchObject({type: 'image/jpeg', width: 800, unchanged: true});
 });
 
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas

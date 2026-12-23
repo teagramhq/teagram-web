@@ -1,7 +1,5 @@
 import {makeMediaSize} from '@helpers/mediaSize';
-import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES} from '@helpers/canvas/photoUploadLimits';
-
-const PHOTO_SIDE_LIMIT = 2560;
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT} from '@helpers/canvas/photoUploadLimits';
 
 /**
  * What to re-encode to JPEG: oversized images are resized and heavy lossless ones
