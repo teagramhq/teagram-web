@@ -3493,13 +3493,22 @@ async function sendPhotos(page, names, caption, stage) {
   await popup.waitFor({state: 'hidden', timeout: 30_000}).catch(() => failStage(`${stage}_popup_close`));
 }
 
+// The blurred preview is an image too, and the chat opens no viewer while a picture is still coming in
+async function waitForLoadedPhotos(page, selector, count, stage) {
+  await page.waitForFunction(({selector, count}) => {
+    const bubble = document.querySelector(selector);
+    if(!bubble || bubble.querySelector('.preloader-container, .fade-in')) return false;
+    return [...bubble.querySelectorAll('img.media-photo')]
+    .filter((image) => image.complete && image.naturalWidth === 800).length === count;
+  }, {selector, count}, {timeout: 45_000}).catch(() => failStage(stage));
+}
+
 async function runPhotoDeliveryFlow(alice, bob) {
   const bubbles = bob.page.locator('#column-center .chat.active .bubble.photo');
 
   await sendPhotos(alice.page, ['photo.png'], undefined, 'alice_photo');
   const photo = bubbles.and(bob.page.locator(':not(.is-album)'));
-  await photo.locator('img.media-photo:not(.thumbnail)')
-  .waitFor({state: 'visible', timeout: 45_000}).catch(() => failStage('bob_photo_visible'));
+  await waitForLoadedPhotos(bob.page, '#column-center .chat.active .bubble.photo:not(.is-album)', 1, 'bob_photo_visible');
 
   currentStage = 'bob_photo_viewer';
   await photo.locator('.attachment').click();
@@ -3523,8 +3532,7 @@ async function runPhotoDeliveryFlow(alice, bob) {
 
   await sendPhotos(alice.page, ['first.png', 'second.png'], PHOTO_ALBUM_CAPTION, 'alice_album');
   const album = bubbles.and(bob.page.locator('.is-album'));
-  await album.locator('.album-item img.media-photo:not(.thumbnail)').nth(1)
-  .waitFor({state: 'visible', timeout: 45_000}).catch(() => failStage('bob_album_visible'));
+  await waitForLoadedPhotos(bob.page, '#column-center .chat.active .bubble.photo.is-album', 2, 'bob_album_visible');
   if(await album.count() !== 1 || await album.locator('.album-item').count() !== 2) failStage('bob_album_items');
   if(await bubbles.count() !== 2) failStage('bob_photo_bubble_count');
   if(await getSingleExactMessageTextFailure(album.locator('.message'), PHOTO_ALBUM_CAPTION)) {
