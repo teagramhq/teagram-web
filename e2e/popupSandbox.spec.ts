@@ -3,9 +3,12 @@ import {join, resolve} from 'node:path';
 import {expect, Page, type TestInfo} from '@playwright/test';
 import {
   BinaryBitmap,
+  ChecksumException,
   DecodeHintType,
+  FormatException,
   GlobalHistogramBinarizer,
   HybridBinarizer,
+  NotFoundException,
   QRCodeReader,
   RGBLuminanceSource
 } from '@zxing/library';
@@ -229,7 +232,11 @@ function decodesTo(png: {width: number, height: number, data: Buffer}, want: str
         const bitmap = new BinaryBitmap(new Binarizer(new RGBLuminanceSource(luminances, width, height)));
         const result = new QRCodeReader().decode(bitmap, new Map([[DecodeHintType.TRY_HARDER, true]]));
         if(result.getText() === want) return true;
-      } catch{} // the reader throws when it finds no code
+      } catch(err) {
+        // no code found, or found and not readable at this scale
+        const unreadable = err instanceof NotFoundException || err instanceof ChecksumException || err instanceof FormatException;
+        if(!unreadable) throw err;
+      }
     }
   }
   return false;
