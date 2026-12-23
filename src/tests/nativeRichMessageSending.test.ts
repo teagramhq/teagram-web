@@ -834,7 +834,7 @@ describe('native rich-message manager plumbing', () => {
     expect(manager.getDraft(peerId).rich_message.photos).toEqual([savedPhoto]);
   });
 
-  test('keeps an unsent media-only message as a draft, unless one was written since', () => {
+  test('keeps an unsent media-only message as a draft of its account, unless one was written since', () => {
     const manager = new AppDraftsManager();
     const photo = {_: 'photo', id: 200} as any;
     const richMessage = {_: 'richMessage', pFlags: {}, documents: [] as any[], photos: [photo], blocks: [
@@ -845,12 +845,14 @@ describe('native rich-message manager plumbing', () => {
       appDocsManager: {saveDoc: (value: any) => value},
       appPhotosManager: {savePhoto: (value: any) => value},
       appStateManager: {storage: {set}},
-      rootScope: {dispatchEvent: vi.fn()},
+      rootScope: {dispatchEvent: vi.fn(), myId: 7},
       drafts: {}
     });
 
-    manager.restoreDraft(peerId, undefined, '', [], richMessage);
-    manager.restoreDraft(peerId, undefined, 'unsent later');
+    // the slot holds another account by now
+    manager.restoreDraft(peerId, undefined, 'not theirs', [], undefined, 8 as PeerId);
+    manager.restoreDraft(peerId, undefined, '', [], richMessage, 7 as PeerId);
+    manager.restoreDraft(peerId, undefined, 'unsent later', [], undefined, 7 as PeerId);
 
     const reopened = structuredClone(set.mock.calls[0][0].drafts);
     expect(set).toHaveBeenCalledTimes(1);

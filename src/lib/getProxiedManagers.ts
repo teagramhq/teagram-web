@@ -118,7 +118,9 @@ type ProxyOwner = {
   // * once they are gone is dropped
   isAlive?: () => boolean,
   // * and nothing more is sent through them then
-  refuseWhenGone?: boolean
+  refuseWhenGone?: boolean,
+  // * what was sent keeps its result even then (see getLastingManagers)
+  keepsResults?: boolean
 };
 
 function createProxy(
@@ -162,6 +164,10 @@ function createProxy(
         }
 
         // collectStats(name, p as string, args, promise);
+
+        if(owner.keepsResults) {
+          return promise;
+        }
 
         if(isGone && ack) {
           promise = promise.then((acked: AckedResult<any>) => {
@@ -240,14 +246,14 @@ function createProxyProxy(proxied: any, owner: ProxyOwner, ack?: boolean) {
   });
 }
 
-// * the account of managers bound to one (see getLastingManagers)
-const managerAccounts: WeakMap<object, ActiveAccountNumber> = new WeakMap();
+// * what managers bound to an account were made of (see getLastingManagers)
+const boundOwners: WeakMap<object, ProxyOwner> = new WeakMap();
 
 function createCombinedManagers(owner: ProxyOwner): CombinedManagers {
   const managers: CombinedManagers = createProxyProxy({}, owner, false);
   managers.acknowledged = createProxyProxy({}, owner, true);
   managers.all = createProxyProxy({}, {...owner, account: undefined}, false);
-  typeof(owner.account) === 'number' && managerAccounts.set(managers, owner.account);
+  typeof(owner.account) === 'number' && boundOwners.set(managers, owner);
   return managers;
 }
 
@@ -273,11 +279,12 @@ export function getAccountManagers(accountNumber: ActiveAccountNumber) {
 
 /**
  * For what has to hear how a send went even once the screen or account session `managers` are of is gone:
- * their account's managers, which drop no result. Any others are kept as they are.
+ * the same managers, refusing to send as before, but keeping the result of what was sent. Managers not
+ * bound to an account are kept as they are.
  */
 export function getLastingManagers<T extends object>(managers: T): T {
-  const accountNumber = managerAccounts.get(managers);
-  return accountNumber ? getAccountManagers(accountNumber) as T : managers;
+  const owner = boundOwners.get(managers);
+  return owner ? createCombinedManagers({...owner, keepsResults: true}) as T : managers;
 }
 
 /**

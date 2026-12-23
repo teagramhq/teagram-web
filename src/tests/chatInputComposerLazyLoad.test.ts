@@ -237,7 +237,7 @@ test('a send that fails before queuing saves the draft of a chat that was left',
   chat.peerId = 43;
   await fail(new Error('offline'));
   expect(field.textContent).toBe('');
-  expect(restoreDraft).toHaveBeenCalledExactlyOnceWith(42, undefined, 'hello', [], undefined);
+  expect(restoreDraft).toHaveBeenCalledExactlyOnceWith(42, undefined, 'hello', [], undefined, rootScope.myId);
 });
 
 test('a send that fails before queuing stops waiting for its draft clear', async() => {

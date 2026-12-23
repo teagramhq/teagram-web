@@ -5458,6 +5458,8 @@ export default class ChatInput {
   private keepUnsentText(keepsDraft: boolean, ownSend: OwnSend, effect: DocId) {
     const {noWebPage} = this;
     const managers = getLastingManagers(this.managers);
+    // * the account shown as the text left the field is the one that wrote it
+    const {myId} = rootScope;
     const {peerId, threadId, monoforumThreadId} = this.chat;
     const replyTo = this.helperType === 'reply' && this.getReplyTo();
     const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
@@ -5469,7 +5471,7 @@ export default class ChatInput {
       // a chat on its way out keeps its field on screen a while
       if(chat.destroyPromise || chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
         // a draft written there since is newer
-        if(keepsDraft) managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage);
+        if(keepsDraft) managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage, myId);
       } else if(!this.editMsgId && this.isInputEmpty()) {
         this.noWebPage = noWebPage;
         if(replyTo && !this.helperType) this.initMessageReply(replyTo);

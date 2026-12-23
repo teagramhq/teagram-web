@@ -646,8 +646,9 @@ test.each([
   } finally {sending.restore();}
 });
 
-// * a chat's own managers drop every result once it is closed (appImManager.createNewChat)
-function setupClosingChat() {
+// * a chat's own managers drop every result once it is closed (appImManager.createNewChat); an account
+// * session's refuse to send as well
+function setupClosingChat(refuseWhenGone?: boolean) {
   let open = true;
   const sent = deferredPromise<void>();
   const calls: {name: string, method: string, args: unknown[], accountNumber: number}[] = [];
@@ -657,7 +658,7 @@ function setupClosingChat() {
     return task.method === 'sendText' ? sent : Promise.resolve(answers[task.method] ?? {valid: true});
   }) as never);
   const slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
-  const managers = createProxiedManagersForAccount(2, () => open) as unknown as AppManagers;
+  const managers = createProxiedManagersForAccount(2, () => open, refuseWhenGone) as unknown as AppManagers;
   const chat = {peerId: 42 as PeerId, destroyPromise: undefined as Promise<void>};
   const messageInput = document.body.appendChild(document.createElement('div'));
   const restore = (ChatInput.prototype as any).keepUnsentText.call({managers, chat, messageInput}, true);
@@ -666,6 +667,7 @@ function setupClosingChat() {
     sent,
     chat,
     onUnsent,
+    sends: () => calls.filter(({method}) => method === 'sendText'),
     drafts: () => calls.filter(({name}) => name === 'appDraftsManager'),
     send: (params: Partial<Parameters<typeof ChatInput.sendMessageWithForward>[0]>) => ChatInput.sendMessageWithForward({
       sendingParams: {peerId: 42 as PeerId},
@@ -690,13 +692,28 @@ test('keeps a failed send of a chat closed meanwhile as the draft of its account
     closing.close();
     closing.sent.reject({type: 'OFFLINE'});
     await vi.waitFor(() => expect(closing.drafts()).toEqual([
-      {name: 'appDraftsManager', method: 'restoreDraft', args: [42, undefined, 'abc', [], undefined], accountNumber: 2}
+      {name: 'appDraftsManager', method: 'restoreDraft', args: [42, undefined, 'abc', [], undefined, rootScope.myId], accountNumber: 2}
     ]));
   } finally {closing.restoreSpies();}
 });
 
-test('takes nothing back from a send that went out after its chat was closed', async() => {
-  const closing = setupClosingChat();
+test('sends nothing once the account session ends while the send is still being checked', async() => {
+  const closing = setupClosingChat(true);
+  const payment = deferredPromise<undefined>();
+  const prepareStarsForPayment = vi.fn(() => payment);
+  try {
+    // no recovery is armed: a chat gone by now never lets its field go (`onSending`)
+    const sending = closing.send({text: {text: 'abc'}, paidMessageInterceptor: {prepareStarsForPayment} as any, onUnsent: undefined});
+    await vi.waitFor(() => expect(prepareStarsForPayment).toHaveBeenCalled());
+    closing.close();
+    payment.resolve(undefined);
+    await sending;
+    expect(closing.sends()).toEqual([]);
+  } finally {closing.restoreSpies();}
+});
+
+test.each([false, true])('takes nothing back from a send that went out before its chat or session was gone (refusing=%s)', async(refuseWhenGone) => {
+  const closing = setupClosingChat(refuseWhenGone);
   try {
     const result = await closing.send({text: {text: 'abc'}});
     closing.close();
@@ -713,7 +730,7 @@ test('keeps the rich blocks of a send that fails after the chat moved to another
     await closing.send({sendTextParams: {richMessage}});
     closing.chat.peerId = 43 as PeerId;
     closing.sent.reject({type: 'OFFLINE'});
-    await vi.waitFor(() => expect(closing.drafts().map(({args}) => args)).toEqual([[42, undefined, '', [], completeRichMessage]]));
+    await vi.waitFor(() => expect(closing.drafts().map(({args}) => args)).toEqual([[42, undefined, '', [], completeRichMessage, rootScope.myId]]));
   } finally {closing.restoreSpies();}
 });
 

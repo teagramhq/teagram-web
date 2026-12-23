@@ -590,9 +590,12 @@ export class AppDraftsManager extends AppManager {
     }
   }
 
-  /** Keeps a send that reached no message as the draft, unless one is there: checked and written in one turn */
-  public restoreDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
-    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
+  /**
+   * Keeps a send of `userId` that reached no message as the draft, unless one is there or the slot holds
+   * another account by now: checked and written in one turn
+   */
+  public restoreDraft(peerId: PeerId, threadId: number, message: string, entities: MessageEntity[], richMessage: RichMessage, userId: PeerId) {
+    if(this.rootScope.myId === userId && !this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
   }
 
   public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
