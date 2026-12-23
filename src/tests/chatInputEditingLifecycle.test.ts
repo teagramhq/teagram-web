@@ -481,7 +481,7 @@ for(const interruption of ['none', 'peer', 'typed', 'rewritten', 'new-edit'] as 
   const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockImplementationOnce(async({onSending}) => {
     await pending;
     onSending(1);
-    return {value: 'Submitted', messageCount: 1, queued: Promise.resolve(true), mediaQueued: Promise.resolve(true)};
+    return {value: 'Submitted', messageCount: 1, queued: Promise.resolve(true), unqueued: Promise.resolve(undefined)};
   });
   let current = true;
   let revision = 1;

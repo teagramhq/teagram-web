@@ -324,6 +324,8 @@ declare global {
     queued?: boolean,
     /** what of a text reached no message, when it failed to send */
     unsent?: UnsentText,
+    /** which messages of a forward settled once queued got none */
+    unsentMids?: number[],
   };
 
   type UnsentText = {

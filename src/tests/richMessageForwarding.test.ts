@@ -206,3 +206,12 @@ describe('rich-message forward author privacy', () => {
     expect(outgoingMessages[0].fwd_from).toBeUndefined();
   });
 });
+
+test('settles a forward once its message is queued, keeping the server answer for the message', async() => {
+  const {invokeApiAfter, manager} = makeManager({premium: true, rich: false});
+  invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+  await manager.forwardMessages({peerId: targetPeerId, fromPeerId: sourcePeerId, mids: [mid], settleOnQueued: true});
+
+  expect(invokeApiAfter).toHaveBeenCalledOnce();
+});

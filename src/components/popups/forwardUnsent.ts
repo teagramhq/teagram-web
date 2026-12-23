@@ -3,6 +3,7 @@
  * such failure: the popup is part of the app's startup bytes. It imports types alone, so that loading it
  * adds no preload list to them.
  */
+import type {InputMedia} from '@layer';
 import type {LocalTextWithOptionalEntities} from '@types';
 import type InputFieldAnimated from '@components/inputFieldAnimated';
 import type AppSelectPeers from '@components/appSelectPeers';
@@ -10,8 +11,8 @@ import type AppSelectPeers from '@components/appSelectPeers';
 type Unsent = {
   /** none once the field was edited: it is what goes then */
   text: LocalTextWithOptionalEntities,
-  /** the story, or the forwarded messages */
-  attachment: boolean
+  /** the story and the forwarded messages */
+  attached: {media?: InputMedia, forwarding?: {[fromPeerId: PeerId]: number[]}}
 };
 
 export default class ForwardUnsent {
@@ -28,22 +29,25 @@ export default class ForwardUnsent {
     return this.getField()?.input.innerHTML;
   }
 
-  /** what a chat still waiting is sent instead of the field and all of the attachment */
+  /** what a chat still waiting is sent instead of the field and all that was forwarded or shared */
   public retryOptions(key: string) {
     const unsent = this.chats.get(key);
     return unsent && {
       ...(unsent.text && {inputField: undefined as InputFieldAnimated, text: unsent.text}),
-      ...(!unsent.attachment && {forwarding: undefined as undefined, media: undefined as undefined})
+      forwarding: undefined as undefined,
+      media: undefined as undefined,
+      ...unsent.attached
     };
   }
 
-  public set(key: string, text: LocalTextWithOptionalEntities, attachment: boolean) {
-    this.failed = true;
-    this.chats.set(key, {text: text ?? {text: '', entities: []}, attachment});
-  }
-
-  public delete(key: string) {
-    this.chats.delete(key);
+  /** how a try to a chat went: one that failed keeps what of it reached no message */
+  public set(key: string, failed: boolean, text: LocalTextWithOptionalEntities, attached: Unsent['attached']) {
+    if(failed) {
+      this.failed = true;
+      this.chats.set(key, {text: text ?? {text: '', entities: []}, attached});
+    } else {
+      this.chats.delete(key);
+    }
   }
 
   /** called as a try starts. An edited field is what every chat gets: the leftovers are of what it held before */

@@ -412,7 +412,9 @@ export type MessageForwardParams = MessageSendingParams & {
   dropCaptions: boolean,
   /** layer 229: `mids` are ephemeral messages, forwarded by their ephemeral ids. INNER USE ONLY */
   fromEphemeral: boolean,
-  allowDropRichAuthor: boolean
+  allowDropRichAuthor: boolean,
+  /** as sendText's; a rejection then names in `unsentMids` what reached no message */
+  settleOnQueued: boolean
 }>;
 
 export type RequestHistoryOptions = {
@@ -6446,17 +6448,20 @@ export class AppMessagesManager extends AppManager {
         cancel
       });
 
-      if(overflowMids.length) this.forwardMessages({
+      const overflow = overflowMids.length ? this.forwardMessages({
         ...options,
         peerId,
         fromPeerId,
         mids: overflowMids
-      });
+      }) : undefined;
 
-      return;
+      return options.settleOnQueued ? overflow : undefined;
     }
 
-    const promises: Promise<any>[] = [send()];
+    const sent = send();
+    // * the messages are in the chat by now, and show a failure themselves
+    if(options.settleOnQueued) sent.catch(noop);
+    const promises: Promise<any>[] = options.settleOnQueued ? [] : [sent];
     if(overflowMids.length) {
       promises.push(this.forwardMessages({
         ...options,
@@ -6508,9 +6513,10 @@ export class AppMessagesManager extends AppManager {
     const allowDropRichAuthor = !!this.rootScope.premium;
 
     const {peerId, fromPeerId} = options;
-    const promises: Promise<any>[] = [];
+    const promises: Promise<any>[] = [], partMids: number[][] = [];
 
     if(ephemeralMids.length) {
+      partMids.push(ephemeralMids);
       promises.push(this.forwardMessagesInner({
         ...options,
         allowDropRichAuthor,
@@ -6525,6 +6531,7 @@ export class AppMessagesManager extends AppManager {
       const channelId = this.appPeersManager.isChannel(fromPeerId) ? fromPeerId.toChatId() : undefined;
       const splitted = this.appMessagesIdsManager.splitMessageIdsByChannels(regularMids, channelId);
       promises.push(...splitted.map(([_channelId, {mids}]) => {
+        partMids.push(mids);
         return this.forwardMessagesInner({
           ...options,
           allowDropRichAuthor,
@@ -6536,7 +6543,21 @@ export class AppMessagesManager extends AppManager {
       }));
     }
 
-    return Promise.all(promises).then(noop);
+    if(!options.settleOnQueued) {
+      return Promise.all(promises).then(noop);
+    }
+
+    let error: ApiError;
+    const unsentMids: number[] = [];
+    (await Promise.allSettled(promises)).forEach((result, index) => {
+      if(result.status === 'rejected') {
+        error = result.reason;
+        unsentMids.push(...(error?.unsentMids || partMids[index]));
+      }
+    });
+
+    // * a plain object: the fields of an Error do not cross the worker
+    if(unsentMids.length) throw {type: error?.type, unsentMids} as ApiError;
   }
 
   public generateEmptyMessage(mid: number): Message.message | Message.messageService {

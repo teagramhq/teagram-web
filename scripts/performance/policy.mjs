@@ -86,7 +86,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * queued dice before handing back unsent text, within the same cap
 // * It is re-pinned to 4,874,873 bytes, the 592 that a local build before and after adds to that, for keeping what a
 // * shared story or forward comment did not queue, within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_873});
+// * It is re-pinned to 4,874,967 bytes, the 94 that a local build before and after adds to the 4,874,873 CI measured at
+// * 3f462651e (run 51448500808), for keeping the forwards that were not queued, within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_967});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to

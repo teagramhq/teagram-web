@@ -194,14 +194,7 @@ export default async function showForwardPopup(
   let unsent: ForwardUnsent;
 
   const handleCopyLink = async() => {
-    if(story) {
-      copyTextToClipboard(story.link);
-      toastNew({langPackKey: 'LinkCopied'});
-      handle.hide();
-      return;
-    }
-
-    const url = await buildFragmentLinkURLOrReport(async() => {
+    const url = story ? story.link : await buildFragmentLinkURLOrReport(async() => {
       const fromPeerIdStr = Object.keys(peerIdMids)[0];
       const fromPeerId = fromPeerIdStr.toPeerId();
       const mid = peerIdMids[fromPeerIdStr as any as number][0];
@@ -268,14 +261,13 @@ export default async function showForwardPopup(
       });
 
       if(result) {
-        const textQueued = await result.queued, mediaQueued = await result.mediaQueued;
-        success = textQueued && mediaQueued;
-        if(success) {
-          unsent?.delete(key);
-        } else {
+        const textQueued = await result.queued, unqueued = await result.unqueued;
+        success = textQueued && !unqueued;
+        if(!success) {
           unsent ??= new (await import('@components/popups/forwardUnsent')).default(() => inputField);
-          unsent.set(key, unsentText, !mediaQueued);
         }
+
+        unsent?.set(key, !success, unsentText, unqueued);
       }
     }
 

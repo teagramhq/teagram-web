@@ -5253,47 +5253,52 @@ export default class ChatInput {
       });
     }
 
-    // * false once the media got no message
-    let mediaQueued = Promise.resolve(true);
+    // * what of the media and the forwarding reached no message, to be sent again; each settles once queued, a
+    // * failure from there on showing on the message
+    let unqueued: {media?: InputMedia, forwarding?: ChatInput['forwarding']};
+    const attached: Promise<void>[] = [];
     if(media) {
       const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: media, settleOnQueued: true});
-      mediaQueued = Promise.resolve(sent).then(() => true, (error: ApiError) => !!error?.queued);
+      attached.push(Promise.resolve(sent).catch((error: ApiError) => {
+        if(!error?.queued) (unqueued ??= {}).media = media;
+      }));
     }
 
     for(const fromPeerId in forwarding) {
       const mids = forwarding[fromPeerId];
       const msg = forwardedAlone.get(fromPeerId);
+      const failed = (error: ApiError) => {
+        ((unqueued ??= {}).forwarding ??= {})[fromPeerId as any as PeerId] = error?.unsentMids || mids;
+      };
       if(msg) {
         if(msg.pFlags?.fakeForSavedMusic) {
           const doc = (msg.media as MessageMedia.messageMediaDocument).document as MyDocument;
-          managers.appMessagesManager.sendOther({
+          const sent = appMessagesManager.sendOther({
             ...sendingParams,
-            inputMedia: {_: 'inputMediaDocument', id: getDocumentInput(doc), pFlags: {}}
+            inputMedia: {_: 'inputMediaDocument', id: getDocumentInput(doc), pFlags: {}},
+            settleOnQueued: true
           });
-          managers.appMessagesManager.deleteMessageFromHistoryStorage(
-            fromPeerId.toPeerId(),
-            mids[0]
-          );
+          // * kept until it has its message, to be sent again otherwise
+          attached.push(Promise.resolve(sent).then(() => {
+            managers.appMessagesManager.deleteMessageFromHistoryStorage(
+              fromPeerId.toPeerId(),
+              mids[0]
+            );
+          }, failed));
           continue;
         }
       }
 
-      managers.appMessagesManager.forwardMessages({
+      attached.push(appMessagesManager.forwardMessages({
         ...forwardParams,
         ...sendingParams,
         fromPeerId: fromPeerId.toPeerId(),
-        mids
-      }).catch(async(err: ApiError) => {
-        if(err.type === 'VOICE_MESSAGES_FORBIDDEN') {
-          toastNew({
-            langPackKey: 'Chat.SendVoice.PrivacyError',
-            langPackArguments: [await wrapPeerTitle({peerId: sendingParams.peerId})]
-          });
-        }
-      });
+        mids,
+        settleOnQueued: true
+      }).catch(failed));
     }
 
-    return {value, messageCount, queued, mediaQueued};
+    return {value, messageCount, queued, unqueued: Promise.all(attached).then(() => unqueued)};
   }
 
   /**

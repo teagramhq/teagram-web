@@ -632,8 +632,13 @@ export class AppImManager extends EventListenerBase<{
       }
     });
 
-    rootScope.addEventListener('message_error', ({peerId, error}) => {
-      if(error.type.includes('SLOWMODE_WAIT')) {
+    rootScope.addEventListener('message_error', async({peerId, error}) => {
+      if(error.type === 'VOICE_MESSAGES_FORBIDDEN') {
+        toastNew({
+          langPackKey: 'Chat.SendVoice.PrivacyError',
+          langPackArguments: [await wrapPeerTitle({peerId})]
+        });
+      } else if(error.type.includes('SLOWMODE_WAIT')) {
         const time = +error.type.split('_').pop();
         confirmationPopup({
           titleLangKey: 'Slowmode',

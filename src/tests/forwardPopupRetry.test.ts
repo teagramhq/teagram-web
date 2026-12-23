@@ -68,10 +68,12 @@ afterEach(() => {
 
 type Sent = {peerId: PeerId, text?: string, emoticon?: string, inputMedia?: any, settleOnQueued?: boolean};
 
-async function openPopup({story = true, link, maxLength = 4096}: {story?: boolean, link?: string, maxLength?: number} = {}) {
+async function openPopup({story = true, link, maxLength = 4096, forwarding = {[51 as PeerId]: [11]}}: {
+  story?: boolean, link?: string, maxLength?: number, forwarding?: {[fromPeerId: PeerId]: number[]}
+} = {}) {
   const sendText = vi.fn(async(_options: Sent): Promise<void> => {});
   const sendOther = vi.fn(async(_options: Sent): Promise<void> => {});
-  const forwardMessages = vi.fn(async(_options: {peerId: PeerId}): Promise<void> => {});
+  const forwardMessages = vi.fn(async(_options: {peerId: PeerId, fromPeerId: PeerId, mids: number[], settleOnQueued?: boolean}): Promise<void> => {});
   rootScope.managers = {
     appMessagesManager: {sendText, sendOther, forwardMessages, getMessageByPeer: async() => ({pFlags: {}})},
     appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'}), getStarsAmount: async(): Promise<undefined> => undefined},
@@ -99,7 +101,7 @@ async function openPopup({story = true, link, maxLength = 4096}: {story?: boolea
   };
 
   await showForwardPopup(
-    story ? undefined : {[51 as PeerId]: [11]},
+    story ? undefined : forwarding,
     undefined,
     undefined,
     undefined,
@@ -232,4 +234,37 @@ test('does not forward messages again with a comment that was rejected', async()
 
   expect(popup.forwardMessages).toHaveBeenCalledOnce();
   expect(popup.texts()).toEqual([[42, 'look'], [42, 'look']]);
+});
+
+/** the send button, which sends from here even to one chat */
+const pressSend = () => document.querySelector<HTMLElement>('.send').click();
+
+test('keeps a forward that was not queued to be sent again, without waiting for the server', async() => {
+  const popup = await openPopup({story: false, forwarding: {[51 as PeerId]: [11], [52 as PeerId]: [12]}});
+  popup.type('look');
+  pressSend();
+  // a forward stays on its way: it answers only when asked to settle once queued
+  popup.forwardMessages.mockImplementation(({settleOnQueued}) => settleOnQueued ? Promise.resolve() : new Promise(() => {}));
+  popup.forwardMessages.mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(popup.send(42)).rejects.toThrow();
+  expect(popup.toasts()).toEqual(['Error.AnError']);
+  expect(popup.field().textContent).toBe('');
+
+  popup.forwardMessages.mockClear();
+  await popup.send(42);
+  expect(popup.texts()).toEqual([[42, 'look']]);
+  expect(popup.forwardMessages.mock.calls.map(([{fromPeerId, mids}]) => [fromPeerId, mids])).toEqual([[51, [11]]]);
+  expect(popup.toasts()).toEqual(['Error.AnError', 'FwdMessagesTo']);
+});
+
+test('sends again only the messages of a forward that reached none', async() => {
+  const popup = await openPopup({story: false, forwarding: {[51 as PeerId]: [11, 12]}});
+  pressSend();
+  popup.forwardMessages.mockRejectedValueOnce({type: 'OFFLINE', unsentMids: [12]});
+
+  await expect(popup.send(42)).rejects.toThrow();
+  await popup.send(42);
+
+  expect(popup.forwardMessages.mock.calls.map(([{mids}]) => mids)).toEqual([[11, 12], [12]]);
 });

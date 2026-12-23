@@ -499,7 +499,7 @@ test('the merged chat-list values pass and growth past them fails, until MAIN-51
 });
 
 test('the latest chat-list build stays within the approved merged cap', () => {
-  const measuredBundleBytes = 4_874_873;
+  const measuredBundleBytes = 4_874_967;
   assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, measuredBundleBytes);
   const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
     coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},

@@ -117,4 +117,15 @@ describe('layer 229 forwarding of ephemeral messages', () => {
 
     expect(innerCalls).toEqual([]);
   });
+
+  it('names only the messages of a part that was not queued', async() => {
+    const {manager, addRegular, addEphemeral} = makeManager();
+    const regular = addRegular(1_000_050), ephemeral = addEphemeral(13);
+    manager.forwardMessagesInner = ({fromEphemeral}: InnerCall) => fromEphemeral ?
+      Promise.reject({type: 'OFFLINE'}) :
+      Promise.resolve();
+
+    await expect(manager.forwardMessages({...base, mids: [regular, ephemeral], settleOnQueued: true}))
+    .rejects.toEqual({type: 'OFFLINE', unsentMids: [ephemeral]});
+  });
 });
