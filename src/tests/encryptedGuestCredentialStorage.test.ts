@@ -49,7 +49,10 @@ vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {invokeCryptoNew: async({args}: any) => args[0].data || args[0].encryptedData}
 }));
 
-vi.mock('@lib/passcode/keyStore', () => ({default: {get: async(): Promise<undefined> => undefined}}));
+vi.mock('@lib/passcode/keyStore', () => {
+  const key = {};
+  return {default: {get: async() => key, getUndeferred: () => key}};
+});
 vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => true}}));
 vi.mock('@lib/logger', () => ({
   logger: () => {

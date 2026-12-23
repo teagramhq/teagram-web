@@ -88,16 +88,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public static getInstance<T extends Database<any>>(db: T, encryptedStoreName: T['stores'][number]['encryptedName']): EncryptedStorageLayer<T> {
-    const key = this.getStorageKey(db.name, encryptedStoreName);
+    const key = `${db.name}**${encryptedStoreName}`;
     if(this.instances.has(key)) return this.instances.get(key) as EncryptedStorageLayer<T>;
 
     const instance = new EncryptedStorageLayer(db, encryptedStoreName);
     this.instances.set(key, instance);
     return instance;
-  }
-
-  private static getStorageKey(dbName: string, storeName: string) {
-    return `${dbName}**${storeName}`;
   }
 
   private static async encrypt(serialized: string, key: CryptoKey): Promise<Uint8Array> {
@@ -131,14 +127,16 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * There is no `data` when it is still `last`, which is not decrypted again
    */
   private async read(keys?: CryptoKey[], last?: StoredRecord): Promise<{record?: StoredRecord, data?: StoredData}> {
+    // * without a record nothing waits for the key: a setup that has failed early is undone without one
+    if(!keys && !EncryptionKeyStore.getUndeferred() && !(await this.storage.getAllKeys()).length) return {data: {}};
+    // * before the record is read: another tab can change the passcode while this one is locked
+    keys ??= [await EncryptionKeyStore.get()];
+
     const ciphertext = await this.storage.get(EncryptedStorageLayer.STORAGE_KEY);
     if(ciphertext === null || ciphertext === undefined) return {data: {}};
     if(!(ciphertext instanceof Uint8Array)) throw new Error('Stored data in encrypted store is not a Uint8Array');
 
     if(last && compareUint8Arrays(ciphertext, last.ciphertext)) return {record: last};
-
-    // * read again after the wait: another tab can have changed the passcode while this one was locked
-    if(!keys) return this.read([await EncryptionKeyStore.get()], last);
 
     let lastError: unknown;
     for(const key of keys) {

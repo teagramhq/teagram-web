@@ -244,6 +244,32 @@ describe('writes of two tabs with a passcode', () => {
   });
 });
 
+describe('loading the record', () => {
+  it.each([['unlocked', true], ['locked', false]])('fetches it once, with the tab %s', async(_name, isUnlocked) => {
+    const tab = await openTab({key: null});
+    const fetch = vi.spyOn(tab.IDBStorage.prototype, 'get');
+    if(isUnlocked) tab.EncryptionKeyStore.save(KEY);
+
+    const loading = tab.layer.loadEncrypted();
+    if(!isUnlocked) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(fetch).not.toHaveBeenCalled();
+      tab.EncryptionKeyStore.save(KEY);
+    }
+
+    expect(await loading).toEqual(initial());
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  // * a setup that fails before the worker has its key is undone without one, under the lock
+  it('needs no key when there is none', async() => {
+    const tab = await openTab({key: null});
+    await tab.record.clear();
+
+    expect((await tab.layer.readForTransition()).entries).toEqual([]);
+  });
+});
+
 describe('a write over the record this tab last read or wrote', () => {
   it('decrypts it again only once another tab has written', async() => {
     const [a, b] = [await openTab(), await openTab()];

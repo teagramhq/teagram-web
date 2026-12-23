@@ -589,6 +589,8 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
       const {changePasscode} = handlers;
       const page = await openPage(serverId);
       await openWorker(serverId);
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const fetch = vi.spyOn(IDBStorage.prototype, 'get');
       const users = (await openUsers()).getAll();
       expect(await settled(users)).toBeUndefined();
 
@@ -597,6 +599,7 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
       await page.unlockWithPasscode(NEW_PASSCODE);
 
       expect(await users).toEqual([{id: 7}]);
+      expect(fetch.mock.contexts.filter((storage: any) => storage.storeName === 'users__encrypted')).toHaveLength(1);
     });
 
     it('takes no key once it has begun, marked or not', async() => {
