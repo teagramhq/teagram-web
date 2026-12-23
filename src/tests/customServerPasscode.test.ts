@@ -4,21 +4,29 @@ import {SETTINGS_INIT} from '@config/state';
 
 // * a fake key that simply xors the payload
 const KEY = {id: 0x2b} as any as CryptoKey;
+const NEW_KEY = {id: 0x2c} as any as CryptoKey;
 const crypt = (bytes: Uint8Array) => new Uint8Array(Array.from(bytes, (byte) => byte ^ (KEY as any).id));
 const encryptForTest = (data: unknown) => crypt(new TextEncoder().encode(JSON.stringify(data)));
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {
-    invokeCryptoNew: async({args: [{key, data, encryptedData}]}: any) => new Uint8Array(data ?? encryptedData).map((byte) => byte ^ key.id)
+    invokeCryptoNew: async({args: [{key, data, encryptedData}]}: any) => {
+      const result = new Uint8Array(data ?? encryptedData).map((byte) => byte ^ key.id);
+      // * what AES-GCM fails with when the key is another one. Every record is a JSON object
+      if(encryptedData && result[0] !== '{'.charCodeAt(0)) throw Object.assign(new Error('wrong key'), {name: 'OperationError'});
+      return result;
+    }
   }
 }));
 
 const PASSCODE = 'right';
+const NEW_PASSCODE = 'new';
 const hash = (passcode: string) => new TextEncoder().encode(passcode);
 const entry = () => ({verificationHash: hash(PASSCODE), verificationSalt: new Uint8Array([2]), encryptionSalt: new Uint8Array([3])});
+const newEntry = () => ({...entry(), verificationHash: hash(NEW_PASSCODE), encryptionSalt: new Uint8Array([4])});
 vi.mock('@lib/passcode/utils', () => ({
   hashPasscode: async(passcode: string) => hash(passcode),
-  deriveEncryptionKey: async() => KEY,
+  deriveEncryptionKey: async(_passcode: string, salt: Uint8Array) => salt[0] === newEntry().encryptionSalt[0] ? NEW_KEY : KEY,
   createEncryptionArtifactsForPasscode: async() => ({...entry(), encryptionKey: KEY})
 }));
 
@@ -366,7 +374,7 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
     vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValueOnce(new Error('disk failure'));
 
-    expect(await askIsLocked()).toBe(true);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
     expect(await askIsLocked()).toBeUndefined();
   });
 
@@ -399,7 +407,7 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
     const page = await openPage(serverId);
     await openWorker(serverId);
-    expect(await askIsLocked()).toBe(true);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
     await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
 
     await expectReload(() => unlock(page));
@@ -414,12 +422,12 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     const worker = await openWorker(serverId);
     const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
     const deletion = vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
-    expect(await askIsLocked()).toBe(true);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
 
-    await expect(unlock(page)).rejects.toThrow();
+    await expect(page.unlockWithPasscode(PASSCODE)).rejects.toThrow();
 
     expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
-    expect(await askIsLocked()).toBe(true);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
     expect(await read(database, 'data', 'localStorage__encrypted')).toBeUndefined();
     if(recoveryPending) return;
     expect(page.EncryptionKeyStore.getUndeferred()).toBeNull();
@@ -430,13 +438,13 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
   it('keeps a new tab locked while it cannot be finished, though the worker is unlocked', async() => {
     await openWorker(serverId);
     await handlers.saveEncryptionKey(KEY, {});
-    expect(await askIsLocked()).toBe(false);
+    expect(await handlers.isLocked(undefined, {})).toBe(false);
     const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
     const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
     vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
     await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
 
-    expect(await askIsLocked()).toBe(true);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
   });
 
   describe('with the locks tabs share', () => {
@@ -495,6 +503,42 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
       expect(order).toEqual(['key', 'cleared']);
     });
 
+    it('refuses the key of a passcode that another tab changes while the unlock waits, and takes the new one', async() => {
+      const other = await openWorker(serverId);
+      other.EncryptionKeyStore.save(KEY);
+      const {changePasscode} = handlers;
+      const page = await openPage(serverId);
+      const worker = await openWorker(serverId);
+      const {saveEncryptionKey} = handlers;
+      const waiting = new Promise<void>((resolve) => {
+        handlers.saveEncryptionKey = (...args) => {
+          const saved = saveEncryptionKey(...args);
+          resolve(); // * it has asked for the lock by now
+          return saved;
+        };
+      });
+
+      // * the page of the other tab holds the lock around the whole change
+      const change = other.snapshots.withPasscodeSnapshotLock(async() => {
+        await waiting;
+        await changePasscode({toStore: newEntry(), encryptionKey: NEW_KEY}, {});
+      });
+      await expect(page.unlockWithPasscode(PASSCODE)).rejects.toThrow('passcode');
+      await change;
+
+      expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
+      expect(page.EncryptionKeyStore.getUndeferred()).toBeNull();
+      expect(await handlers.isLocked(undefined, {})).toBe(true);
+
+      // * the page of a custom server does not hear of the change yet: it keeps the passcode elsewhere
+      await write(COMMON, 'passcode', newEntry());
+      expect(await page.isMyPasscode(PASSCODE)).toBe(false);
+      expect(await page.isMyPasscode(NEW_PASSCODE)).toBe(true);
+      await page.unlockWithPasscode(NEW_PASSCODE);
+      expect(await handlers.isLocked(undefined, {})).toBe(false);
+      expect((await worker.AccountController.get(1)).userId).toBe(7);
+    });
+
     it('takes no key once it has begun, marked or not', async() => {
       await openWorker(serverId);
       const [{default: clearPasscodeStorage}, {default: storage}] = await Promise.all([
@@ -527,7 +571,7 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     const worker = await openWorker(serverId);
     vi.spyOn(worker.commonStateStorage, 'get').mockResolvedValueOnce({...entry(), loggingOut: true} as any);
 
-    await expect(unlock(page)).rejects.toThrow('passcode');
+    await expect(page.unlockWithPasscode(PASSCODE)).rejects.toThrow('passcode');
     expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
     expect(await read(database, 'data', 'localStorage__encrypted')).toBeDefined();
   });

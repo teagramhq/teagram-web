@@ -1,0 +1,59 @@
+import {beforeEach, expect, it, vi} from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  saveKey: vi.fn(),
+  lockScreen: vi.fn((): null => null)
+}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {invoke: mocks.invoke}}));
+vi.mock('@lib/passcode/keyHandoff', () => ({takeEncryptionKeyHandoff: () => btoa('k'.repeat(32))}));
+vi.mock('@lib/passcode/keyStore', () => ({default: {save: mocks.saveKey}}));
+vi.mock('@lib/solidjs/lockScreenHotReloadGuardProvider', () => ({default: (props: any) => props.children}));
+vi.mock('@components/appNavigationController', () => ({default: {}}));
+vi.mock('@components/passcodeLock/passcodeLockScreen', () => ({default: mocks.lockScreen}));
+
+/** The start of a page that an account switch has handed the key to */
+async function start(answers: {saveEncryptionKey: () => Promise<void>, isLocked: () => Promise<boolean>}) {
+  mocks.invoke.mockImplementation((type: keyof typeof answers) => answers[type]());
+  const {default: controller} = await import('@components/passcodeLock/passcodeLockScreenController');
+  const onLocked = vi.fn(async() => {});
+  const onStarted = vi.fn();
+  controller.waitForUnlock(onLocked).then(onStarted);
+  return {controller, onLocked, onStarted};
+}
+
+const refuse = () => Promise.reject(new Error('the logout could not be finished'));
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.clearAllMocks();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+});
+
+it('starts with a key the worker takes', async() => {
+  const {onStarted, onLocked} = await start({saveEncryptionKey: async() => {}, isLocked: async() => true});
+
+  await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+  expect(onLocked).not.toHaveBeenCalled();
+  expect(mocks.saveKey).toHaveBeenCalledOnce();
+});
+
+it('shows the lock screen when the worker refuses the key and is locked', async() => {
+  const {controller, onLocked, onStarted} = await start({saveEncryptionKey: refuse, isLocked: async() => true});
+
+  await vi.waitFor(() => expect(mocks.lockScreen).toHaveBeenCalled());
+  expect(onLocked).toHaveBeenCalledOnce();
+  expect(onStarted).not.toHaveBeenCalled();
+  expect(mocks.saveKey).not.toHaveBeenCalled();
+  expect(console.error).toHaveBeenCalled();
+
+  controller.unlock();
+  await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+});
+
+it('starts when the worker refuses the key but is not locked', async() => {
+  const {onLocked, onStarted} = await start({saveEncryptionKey: refuse, isLocked: async() => false});
+
+  await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+  expect(onLocked).not.toHaveBeenCalled();
+});

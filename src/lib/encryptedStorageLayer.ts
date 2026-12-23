@@ -272,12 +272,12 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   /**
-   * Throws unless this tab's key opens the record of the accounts, which lives as long as the passcode does. \
-   * For the writes that have no record of their own to try the key on
+   * Throws unless the key, by default this tab's one, opens the record of the accounts, which lives as long as the
+   * passcode does. For the writes that have no record of their own to try the key on, and for a key not taken yet
    */
-  public static async assertCurrentKey() {
+  public static async assertCurrentKey(key?: CryptoKey) {
     const accounts = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
-    if(!(await accounts.read()).record) throw new PasscodeStorageError();
+    if(!(await accounts.read(key && [key])).record) throw new PasscodeStorageError();
   }
 
   private async assertMayCreateRecord() {

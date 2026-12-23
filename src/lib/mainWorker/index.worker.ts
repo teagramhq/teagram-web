@@ -61,7 +61,7 @@ const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelE
 
 let isLocked = true;
 
-let finishingLogOut: Promise<boolean>;
+let finishingLogOut: Promise<void>;
 
 async function hasLogOutToFinish() {
   // * no mark and no passcode either: another tab has finished it since this one has read the mode
@@ -70,22 +70,20 @@ async function hasLogOutToFinish() {
 
 /**
  * A logout that leaves no account and has failed, or was cut off, has marked the passcode. No key opens what it has
- * left, so the app could not start with it. Resolves with `true` when the tabs are about to reload, and rejects when
- * it cannot be finished: nothing may be unlocked then. \
+ * left, so the app could not start with it. Resolves only when there was none: once it is finished the tabs are about
+ * to reload, and nothing may start before that. Rejects when it cannot be finished: nothing may be unlocked then. \
  * Takes the lock of the passcode snapshots, so a page must not wait for it while holding that one
  */
 function finishLogOut() {
   return finishingLogOut ??= (async() => {
-    if(!await hasLogOutToFinish()) return false;
+    if(!await hasLogOutToFinish()) return;
     await ApiManager.forceLogOutAll(true);
-    return true;
-  })().then((finished) => {
-    if(!finished) finishingLogOut = undefined;
-    return finished;
-  }, (error) => {
-    finishingLogOut = undefined;
+    await new Promise(noop);
+  })().catch((error) => {
     log.error('failed to finish a logout', error);
     throw error;
+  }).finally(() => {
+    finishingLogOut = undefined;
   });
 }
 
@@ -513,9 +511,11 @@ port.addMultipleEventsListeners({
   isLocked: async(_, source) => {
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
-      const isReloading = await finishLogOut().catch((): undefined => undefined);
-      if(isReloading === undefined) return true;
-      if(isReloading) return new Promise<boolean>(noop); // * nothing may start before the reload
+      try {
+        await finishLogOut();
+      } catch{
+        return true;
+      }
 
       if(!isLocked) {
         await port.invoke('saveEncryptionKey', await EncryptionKeyStore.get(), undefined, source);
@@ -532,17 +532,18 @@ port.addMultipleEventsListeners({
   },
 
   saveEncryptionKey: async(payload, source) => {
-    // * another tab might have begun to log out since this one was locked. Under the lock none can between the check
-    // * and the key
+    // * another tab might have begun to log out, or changed the passcode, since this one was locked. Under the lock none
+    // * can between the checks and the key
     const isTaken = await withPasscodeSnapshotLock(async() => {
       if(await hasLogOutToFinish()) return false;
+      await EncryptedStorageLayer.assertCurrentKey(payload);
       EncryptionKeyStore.save(payload);
       isLocked = false;
       return true;
     });
 
     if(!isTaken) {
-      if(await finishLogOut()) return new Promise<void>(noop);
+      await finishLogOut();
       throw new PasscodeStorageError(); // * finished by another tab, and there is a newer passcode
     }
 
