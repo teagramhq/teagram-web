@@ -49,6 +49,8 @@ it('shows the lock screen when the worker refuses the key and is locked', async(
 
   controller.unlock();
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+  // * it leaves with an animation, which must not outlive the document of the test
+  await vi.waitFor(() => expect(document.querySelector('.passcode-lock-screen')).toBeNull(), {timeout: 5000});
 });
 
 it('starts when the worker refuses the key but is not locked', async() => {
