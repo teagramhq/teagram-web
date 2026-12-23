@@ -1,7 +1,16 @@
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {expect, Page, type TestInfo} from '@playwright/test';
+import {
+  BinaryBitmap,
+  DecodeHintType,
+  GlobalHistogramBinarizer,
+  HybridBinarizer,
+  QRCodeReader,
+  RGBLuminanceSource
+} from '@zxing/library';
 import {zipSync} from 'fflate';
+import {PNG} from 'pngjs';
 import {trackBrowserErrors} from './accessibility.helpers';
 import {closeStory, openStory, preparePopupSandbox, takeStoryPart} from './popupSandbox.helpers';
 import {test} from './workerContext';
@@ -202,6 +211,30 @@ function countInkPixels(canvas: HTMLCanvasElement, {share, offsetY}: {share: num
   return ink;
 }
 
+/** Whether a QR reader gets `want` out of `png`, tried at several downscales the way a camera would see it. */
+function decodesTo(png: {width: number, height: number, data: Buffer}, want: string) {
+  for(const scale of [1, 2, 3, 4, 5, 6, 8]) {
+    const width = Math.floor(png.width / scale), height = Math.floor(png.height / scale);
+    const luminances = new Uint8ClampedArray(width * height);
+    for(let y = 0; y < height; y++) for(let x = 0; x < width; x++) {
+      let sum = 0;
+      for(let a = 0; a < scale; a++) for(let b = 0; b < scale; b++) {
+        const i = ((y * scale + a) * png.width + x * scale + b) * 4;
+        sum += .299 * png.data[i] + .587 * png.data[i + 1] + .114 * png.data[i + 2];
+      }
+      luminances[y * width + x] = sum / (scale * scale);
+    }
+    for(const Binarizer of [HybridBinarizer, GlobalHistogramBinarizer]) {
+      try {
+        const bitmap = new BinaryBitmap(new Binarizer(new RGBLuminanceSource(luminances, width, height)));
+        const result = new QRCodeReader().decode(bitmap, new Map([[DecodeHintType.TRY_HARDER, true]]));
+        if(result.getText() === want) return true;
+      } catch{} // the reader throws when it finds no code
+    }
+  }
+  return false;
+}
+
 /** Complaints that survive a second look — content that settles late is not a violation. */
 async function layoutComplaints(page: Page): Promise<string[]> {
   const first = await page.evaluate(collectLayoutComplaints);
@@ -239,6 +272,44 @@ for(const story of QR_CODE_STORIES) test(`draws the ${story.id} code and logo un
   await expect.poll(() => canvas.evaluate(countInkPixels, story.code), {timeout: SHOWN_TIMEOUT}).toBeGreaterThan(1000);
   expect(await canvas.evaluate(countInkPixels, story.logo)).toBeGreaterThan(50);
   expect(await page.evaluate(() => (window as any).blockedRequests)).toEqual([]);
+});
+
+// Short links make the smallest codes, where the logo hides the largest part of what a reader needs.
+const SHORT_PROFILE_LINKS = ['QQHDpNc', 'QQHtdwM', 'QQSjP_I', 'QQSjP_M', 'QQPS2Ca9hA', 'QRxpWyS-', 'QRz5hHrP', 'QVkIvgM']
+.map((code) => 'https://web.teagram.io/#~' + code);
+
+test('draws profile link codes that still decode under the logo', async({page}) => {
+  await preparePopupSandbox(page, false);
+  await page.addScriptTag({path: resolve('node_modules/qr-code-styling/lib/qr-code-styling.js')});
+
+  const unreadable: string[] = [];
+  for(const link of SHORT_PROFILE_LINKS) {
+    const url = await page.evaluate(async(data) => {
+      const moduleUrl = '/src/helpers/qrCode/paintQrCode.ts';
+      const {paintQrCode} = await import(/* @vite-ignore */ moduleUrl);
+      const {canvas} = await paintQrCode({
+        data,
+        size: 660,
+        pixelRatio: 1,
+        host: document.createElement('div'),
+        background: '#ffffff',
+        foreground: '#54806b',
+        logoColor: '#54806b',
+        QRCodeStylingCtor: (window as any).QRCodeStyling
+      });
+      // the white margin a reader needs around the code
+      const card = document.createElement('canvas');
+      card.width = card.height = 760;
+      const context = card.getContext('2d');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, card.width, card.height);
+      context.drawImage(canvas, 50, 50);
+      return card.toDataURL();
+    }, link);
+    if(!decodesTo(PNG.sync.read(Buffer.from(url.split(',')[1], 'base64')), link)) unreadable.push(link);
+  }
+
+  expect(unreadable).toEqual([]);
 });
 
 for(const reduced of [false, true]) for(let part = 0; part < PARTS; ++part) test(`every popup story opens and becomes visible (part ${part + 1}/${PARTS}${reduced ? ', reduced animations' : ''})`, async({page}) => {

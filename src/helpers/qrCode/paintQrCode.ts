@@ -76,7 +76,9 @@ export async function paintQrCode(options: PaintQrOptions) {
     cornersSquareOptions: {type: 'extra-rounded', color: foreground},
     // `saveAsBlob` re-reads the logo with XHR, which the deployed `connect-src` blocks for a
     // `data:` URL, and then the code is never drawn. The URL is already self-contained.
-    imageOptions: {imageSize: 1, margin: 0, saveAsBlob: false},
+    // The library hides `imageSize` times the error correction share of the modules under the logo.
+    // At 1 that is more than a short link's code can recover, and it no longer decodes.
+    imageOptions: {imageSize: 0.5, margin: 0, saveAsBlob: false},
     backgroundOptions: {color: background},
     qrOptions: {errorCorrectionLevel: 'L'}
   });
