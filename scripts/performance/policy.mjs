@@ -76,14 +76,17 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * of a split send, within the same cap
 // * It is re-pinned to 4,873,680 bytes CI measured at 53334371 (run 51238354258), for handing back an unsent part
 // * without waiting for the queued ones, within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_873_680});
+// * It is re-pinned to 4,874,136 bytes CI measured at 23eadc5c1 (run 51320438455), for keeping the text of failed sends
+// * safe, within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_136});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
 // * 37,000 bytes. Growth above it is trimmed, and a later push re-pins it to its own CI measurement within that cap
 // * It is re-pinned to 36,171 bytes CI measured at 7cb9ea717 (run 50104083334), within the same cap
 // * It is re-pinned to 36,181 bytes CI measured at 1144783 (run 50160219673), within the same 37,000-byte cap
-export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_181});
+// * It is re-pinned to 36,250 bytes CI measured at 23eadc5c1 (run 51320438455), within the same 37,000-byte cap
+export const SCROLL_BACK_MERGED_BUNDLE_CEILING = Object.freeze({bundleBytes: 36_250});
 const isChatListScenario = (key) => key === 'coldChatList' || key === 'warmChatList';
 export const COLD_CHAT_LIST_REPEATS = PERFORMANCE_REPEATS;
 export const PAIRED_CONFIDENCE_LEVEL = 0.95;
