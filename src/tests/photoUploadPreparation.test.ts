@@ -1,4 +1,5 @@
-import prepare, {PHOTO_HEAVY_BYTES, PHOTO_COMPRESSED_QUALITY} from '@helpers/canvas/photoUploadPreparation';
+import prepare from '@helpers/canvas/photoUploadPreparation';
+import {PHOTO_HEAVY_BYTES, PHOTO_COMPRESSED_QUALITY} from '@helpers/canvas/photoUploadLimits';
 
 describe('shared photo upload preparation', () => {
   test('preserves a small lossless photo and the size threshold itself', () => {

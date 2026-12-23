@@ -46,7 +46,7 @@ import wrapMediaSpoiler, {
 import {MiddlewareHelper} from '@helpers/middleware';
 import animationIntersector, {AnimationItemGroup} from '@components/animationIntersector';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
-import photoUploadPreparation, {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES} from '@helpers/canvas/photoUploadPreparation';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES} from '@helpers/canvas/photoUploadLimits';
 import {doubleRaf, fastRafPromise} from '@helpers/schedulers';
 import defineNotNumerableProperties from '@helpers/object/defineNotNumerableProperties';
 import {DocumentAttribute, DraftMessage, MessageEntity, Photo, PhotoSize} from '@layer';
@@ -1201,12 +1201,9 @@ export default function showNewMediaPopup(
     objectURLs: ObjectURLScope,
     asPhoto?: boolean
   ) {
-    const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, fileSize, asPhoto);
-    if(!preparation) return;
-
     // * on demand: the popup is part of the startup bundle, the encoding need not be
     const reencodePhoto = await import('@helpers/canvas/reencodePhoto').then((module) => module.default);
-    return reencodePhoto(image, preparation, PHOTO_COMPRESSED_QUALITY, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
+    return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
   }
 
   // * the confirm button is locked while anything is still producing the file

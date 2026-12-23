@@ -1,4 +1,5 @@
-import type photoUploadPreparation from '@helpers/canvas/photoUploadPreparation';
+import photoUploadPreparation from '@helpers/canvas/photoUploadPreparation';
+import {PHOTO_COMPRESSED_QUALITY} from '@helpers/canvas/photoUploadLimits';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import type {ObjectURLScope} from '@helpers/objectUrl';
@@ -8,20 +9,25 @@ import type {ObjectURLScope} from '@helpers/objectUrl';
 const PHOTO_MAX_BYTES = 6 * 1024 * 1024;
 
 /**
- * Encodes `image` as `preparation` asks and points it at the result.
+ * Encodes `image` as `photoUploadPreparation` asks and points it at the result.
+ * Returns nothing when the file can go out as it is.
  *
- * Loaded on demand, to stay out of the startup bundle. Keep the imports type-only:
- * a value import makes the bundler move that helper into another startup chunk,
- * which costs more startup bytes than loading this file on demand saves.
+ * Loaded on demand, to stay out of the startup bundle. The helpers that startup
+ * code also uses are passed in: importing them here makes the bundler move them
+ * into another startup chunk, which costs more bytes than this file saves.
  */
 export default async function reencodePhoto(
   image: HTMLImageElement,
-  preparation: ReturnType<typeof photoUploadPreparation>,
-  compressedQuality: number,
+  mimeType: MTMimeType,
+  fileSize: number,
+  asPhoto: boolean,
   objectURLs: ObjectURLScope,
   scale: typeof scaleMediaElement,
   render: typeof renderImageFromUrlPromise
 ) {
+  const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, fileSize, asPhoto);
+  if(!preparation) return;
+
   const encode = (quality?: number) => scale({
     ...preparation,
     media: image,
@@ -37,7 +43,7 @@ export default async function reencodePhoto(
   // a format conversion keeps the default (near-lossless) quality.
   let {blob} = await encode(preparation.quality);
   if(preparation.quality === undefined && blob.size > PHOTO_MAX_BYTES) {
-    ({blob} = await encode(compressedQuality));
+    ({blob} = await encode(PHOTO_COMPRESSED_QUALITY));
   }
 
   objectURLs.release(image.src);
