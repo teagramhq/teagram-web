@@ -302,17 +302,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       });
     } catch(error) {
       // * a commit settles its own saves, but without the lock there was none
-      if(!granted) this.dropPending(error);
+      if(!granted) this.forget().forEach((save) => save.reject(error));
       throw error;
     }
-  }
-
-  private dropPending(error: unknown) {
-    const saves = this.pendingSaves;
-    this.pendingSaves = [];
-    this.pendingChanges.clear();
-    this.replaceData();
-    saves.forEach((save) => save.reject(error));
   }
 
   private saveToIDBThrottled = asyncThrottle(
@@ -428,7 +420,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   public async clearLocked() {
-    const saves = this.forget();
+    const saves = this.forget({});
 
     try {
       await this.storage.clear();
@@ -450,15 +442,15 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       throw new PasscodeStorageError();
     }
 
-    this.forgetRecord(this.forget());
+    this.forgetRecord(this.forget({}));
   }
 
-  /** Drops what is in memory, and hands over the saves that now have nothing to wait for */
-  private forget() {
+  /** Leaves `data` in memory, see `replaceData`, and hands over the saves that now have nothing to wait for */
+  private forget(data?: StoredData) {
     const saves = this.pendingSaves;
     this.pendingSaves = [];
     this.pendingChanges.clear();
-    this.replaceData({});
+    this.replaceData(data);
     return saves;
   }
 
