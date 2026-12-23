@@ -46,9 +46,9 @@ describe('server strings missing from a stored language pack', () => {
     expect(langPack.strings.map(({key}) => key)).toContain('Teagram.Server.UseAnother');
   });
 
-  test('leave the stored pack applied when the local one cannot be loaded', async() => {
+  test('leave the stored pack applied when the filled one cannot be stored', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(I18n, 'loadLocalLangPack').mockRejectedValue(new Error('chunk'));
+    vi.spyOn(commonStateStorage, 'set').mockRejectedValue(new Error('quota'));
 
     await I18n.getCacheLangPackAndApply();
 
