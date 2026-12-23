@@ -167,7 +167,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     onSubmit = () => {
       if(view.state.retry) {
-        void own(host, {pressed: true});
+        // a failed connection does not take back "Next" or "Create account"
+        void own(host, {pressed: true, register: options.register, submit: submit && !!view.username});
         return;
       }
       submit = true;

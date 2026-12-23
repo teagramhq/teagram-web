@@ -249,6 +249,26 @@ test('a name submitted before the connection waits, stays visible and is sent on
   await expectNoFullScreenPages(page);
 });
 
+test('a name submitted before a failed connection is sent after "Try again"', async({page}, testInfo) => {
+  const options: MockOptions = {ownUnreachable: true, discoveryDelay: 4000, api: {registrationMode: 'closed'}};
+  await openWeb(page, testInfo, options);
+
+  await username(page).fill(USERNAME);
+  await next(page).click();
+  await expect(card(page).getByRole('alert')).toContainText('Could not connect to Teagram\'s server', {timeout: 30_000});
+  await expect(username(page)).toHaveValue(USERNAME);
+  await expect(username(page)).toBeEditable();
+  await expect(useAnother(page)).toBeEnabled();
+
+  options.ownUnreachable = false;
+  await card(page).getByRole('button', {name: 'Try again'}).click();
+  await expect(username(page)).not.toBeEditable();
+  await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 90_000});
+  expect(await page.evaluate(() => (window as any).__calls)).toEqual([`auth.sendCode:${USERNAME}`, `auth.signIn:${USERNAME}`]);
+  // the app is still loading through the mock
+  await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
 test('the username stays visible while the human check is open', async({page}, testInfo) => {
   await openWeb(page, testInfo, {api: {registrationMode: 'closed', humanCheck: true}});
   await appTookOver(page);
