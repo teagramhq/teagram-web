@@ -366,7 +366,7 @@ export class AppEmojiManager extends AppManager {
       }
 
       return docs;
-    }, (error) => {
+    }).catch((error) => {
       this.log.error('custom emoji request failed', docIds, error);
       throw error;
     });
@@ -431,6 +431,9 @@ export class AppEmojiManager extends AppManager {
   }
 
   public getEmojiGroups(type: EmojiGroupType) {
+    // * the same request and the same list, so one cache entry: whoever drops it drops it for both
+    if(type === 'stickers') type = 'esg';
+
     const pushPremiumGroup = (groups: EmojiGroup[]) => {
       if(groups.some((group) => group._ === 'emojiGroupPremium')) {
         return;
@@ -444,12 +447,12 @@ export class AppEmojiManager extends AppManager {
     };
 
     return this.emojiGroups[type] ??= this.apiManager.invokeApiSingleProcess({
-      method: type === 'esg' || type === 'stickers' ? 'messages.getEmojiGroups' : (type === 'status' ? 'messages.getEmojiStatusGroups' : 'messages.getEmojiProfilePhotoGroups'),
+      method: type === 'esg' ? 'messages.getEmojiGroups' : (type === 'status' ? 'messages.getEmojiStatusGroups' : 'messages.getEmojiProfilePhotoGroups'),
       params: {hash: 0},
       processResult: async(messagesEmojiGroups) => {
         assumeType<MessagesEmojiGroups.messagesEmojiGroups>(messagesEmojiGroups);
 
-        if(type === 'esg' || type === 'stickers') {
+        if(type === 'esg') {
           pushPremiumGroup(messagesEmojiGroups.groups);
         }
 

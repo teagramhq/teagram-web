@@ -51,6 +51,24 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
   });
 });
 
+describe('AppEmojiManager.getCustomEmojiDocuments', () => {
+  it('logs a batch that cannot be saved and settles every id empty', async() => {
+    const manager: any = makeManager(answerThrice(() => Promise.resolve([{_: 'document', id: '1'}, {_: 'document', id: '2'}])));
+    const error = new Error('cannot save');
+    manager.appDocsManager.saveDoc = () => {
+      throw error;
+    };
+    const results: any[] = [];
+
+    Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(doc));
+    Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(doc));
+    await settled();
+
+    expect(results).toEqual([undefined, undefined]);
+    expect(manager.log.error).toHaveBeenCalledExactlyOnceWith(expect.any(String), ['1', '2'], error);
+  });
+});
+
 describe('AppEmojiManager.getEmojiGroups', () => {
   it('leaves out a category whose icon the server does not have', async() => {
     const manager: any = makeManager(answerThrice(() => Promise.resolve([{_: 'document', id: '2'}])));
@@ -77,6 +95,29 @@ describe('AppEmojiManager.getEmojiGroups', () => {
     expect(await titles()).toEqual(['Smileys', 'Premium']);
     expect(await titles()).toEqual(['Smileys']);
     expect(await titles()).toEqual(['Smileys']);
+    expect(invokeApi).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks again from either tab after both shared a failed request', async() => {
+    const invokeApi = vi.fn()
+    .mockRejectedValueOnce({type: 'INTERNAL'})
+    .mockResolvedValue([{_: 'document', id: '2'}]);
+    const manager: any = makeManager(invokeApi);
+    // as the real one: whoever asks while a request is running gets that request
+    const running = new Map<string, Promise<any>>();
+    manager.apiManager.invokeApiSingleProcess = ({method, processResult}: any) => {
+      if(!running.has(method)) {
+        const groups = [{_: 'emojiGroup', title: 'Smileys', icon_emoji_id: '2', emoticons: [] as string[]}];
+        running.set(method, processResult({groups}).finally(() => running.delete(method)));
+      }
+
+      return running.get(method);
+    };
+    const titles = async(type: string) => (await manager.getEmojiGroups(type)).map(({group}: any) => group.title);
+
+    expect(await Promise.all([titles('esg'), titles('stickers')])).toEqual([['Smileys', 'Premium'], ['Smileys', 'Premium']]);
+    expect(await titles('stickers')).toEqual(['Smileys']);
+    expect(await titles('esg')).toEqual(['Smileys']);
     expect(invokeApi).toHaveBeenCalledTimes(2);
   });
 });
