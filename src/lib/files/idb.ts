@@ -267,6 +267,11 @@ export class IDB {
 
 namespace IDBStorage {
   export type Entries = Array<[IDBValidKey, any]>
+  /**
+   * What is written to another store of the same database in one transaction with an entry: both are stored, or none. \
+   * `storeNames` starts with the store of the entry, `write` gets that one and has the other in its `transaction`
+   */
+  export type Companion = {storeNames: string[], write: (objectStore: IDBObjectStore) => void}
 }
 
 class IDBStorage<T extends Database<any>, StoreName extends string = T['stores'][number]['name']> {
@@ -329,9 +334,9 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
 
   /**
    * Writes `value` (`undefined` removes the entry) only if the entry still holds the encrypted record `expected` (`undefined` when it should be
-   * absent), in one transaction. The whole record is compared: one changed anywhere is not the one that was read
+   * absent), in one transaction, together with the `companion`. The whole record is compared: one changed anywhere is not the one that was read
    */
-  public compareAndSave(entryName: string, expected: Uint8Array | undefined, value: Uint8Array | undefined): Promise<boolean> {
+  public compareAndSave(entryName: string, expected: Uint8Array | undefined, value: Uint8Array | undefined, companion?: IDBStorage.Companion): Promise<boolean> {
     let written = false;
     return this.getObjectStore('readwrite', (objectStore) => {
       const request = objectStore.get(entryName);
@@ -341,11 +346,12 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
         if(unchanged) {
           if(value) objectStore.put(value, entryName);
           else objectStore.delete(entryName);
+          companion?.write(objectStore);
           written = true;
         }
       };
       return request;
-    }, DEBUG ? 'compareAndSave: ' + entryName : '', undefined, true).then(() => written);
+    }, DEBUG ? 'compareAndSave: ' + entryName : '', companion?.storeNames as StoreName[], true).then(() => written);
   }
 
   // public saveFile(fileName: string, blob: Blob | Uint8Array) {

@@ -207,7 +207,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * that one decrypted and the write made over it. \
    * The caller holds the passcode storage lock
    */
-  private async commit({leftovers, rekeyTo, verify}: {leftovers?: StoredData, rekeyTo?: CryptoKey, verify?: boolean} = {}) {
+  private async commit({leftovers, companion, rekeyTo, verify}: {leftovers?: StoredData, companion?: IDBStorage.Companion, rekeyTo?: CryptoKey, verify?: boolean} = {}) {
     const changes = this.pendingChanges;
     const saves = this.pendingSaves;
     // * the changes are in `data` already
@@ -252,7 +252,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
         // * an empty record is written as well: it tells that the passcode is on, and which key it is on
         const ciphertext = await EncryptedStorageLayer.encrypt(serialized ?? `{${[...entries.values()]}}`, key);
-        if(await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, last?.ciphertext, ciphertext)) {
+        if(await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, last?.ciphertext, ciphertext, companion)) {
           this.transitionRecord = ciphertext;
           this.setData({record: {ciphertext, key, serialized, entries}, data});
           break;
@@ -411,8 +411,8 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
    * Folds data that was left in the unencrypted store into this one. \
    * The already encrypted values win, they are the newer ones
    */
-  public mergeDecrypted(data: StoredData) {
-    return this.commit({leftovers: data});
+  public mergeDecrypted(leftovers: StoredData, companion?: IDBStorage.Companion) {
+    return this.commit({leftovers, companion});
   }
 
   public async reEncrypt(encryptionKey?: CryptoKey) {

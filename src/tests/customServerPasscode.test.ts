@@ -205,18 +205,40 @@ describe('the passcode of a custom server', () => {
 
   it.each([
     ['before the accounts are encrypted', false], ['right after', true]
-  ])('is on exactly when the accounts are encrypted, with a setup that stops %s', async(_name, isEncrypted) => {
+  ])('is on exactly when the accounts are encrypted, with another tab saving its settings and a setup that stops %s', async(_name, isEncrypted) => {
+    const tab = await openWorker();
     const worker = await openWorker();
+    await worker.sessionStorage.set({account1: {userId: 7}} as any);
     worker.EncryptionKeyStore.save(KEY);
-    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementation(async() => {
-      if(isEncrypted) await write(OWN, 'data', encryptForTest({}), 'localStorage__encrypted');
+    // * what the page stores first
+    await write(COMMON, 'passcode', {...entry(), recoveryPending: true});
+
+    const {default: IDBStorage} = await import('@lib/files/idb');
+    const compareAndSave = IDBStorage.prototype.compareAndSave;
+    vi.spyOn(IDBStorage.prototype, 'compareAndSave').mockImplementationOnce(async function(this: any, ...args) {
+      await tab.commonStateStorage.set({settings: settingsOf(false) as any});
+      if(!isEncrypted) throw new Error('stopped');
+      return compareAndSave.apply(this, args);
+    });
+    const encryptEncryptable = worker.sessionStorage.encryptEncryptable.bind(worker.sessionStorage);
+    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementationOnce(async(...args) => {
+      await encryptEncryptable(...args);
       throw new Error('stopped');
     });
 
     await expect(worker.encryptAccounts()).rejects.toThrow('stopped');
 
-    expect(await (await openPage()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
-    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
+    vi.restoreAllMocks();
+    expect(!!await read(OWN, 'data', 'localStorage__encrypted')).toBe(isEncrypted);
+    const reloadedPage = await openPage();
+    const reloaded = await openWorker();
+    expect(await reloadedPage.DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
+    expect(await reloaded.DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
+    if(isEncrypted) {
+      await reloadedPage.unlockWithPasscode(PASSCODE);
+      expect(await read(COMMON, 'passcode')).toMatchObject({recoveryPending: false});
+    }
+    expect((await reloaded.AccountController.get(1)).userId).toBe(7);
   });
 
   it('keeps the other settings when it turns on, and needs none', async() => {
@@ -253,8 +275,8 @@ describe('the passcode of a custom server', () => {
     const {default: IDBStorage} = await import('@lib/files/idb');
     const save = IDBStorage.prototype.save;
     const encryptEncryptable = worker.sessionStorage.encryptEncryptable.bind(worker.sessionStorage);
-    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementationOnce(async() => {
-      await encryptEncryptable();
+    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementationOnce(async(...args) => {
+      await encryptEncryptable(...args);
       await write(OWN, 'settings', settingsOf(false));
       vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
         // * only the flag is written without any keys

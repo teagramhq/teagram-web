@@ -12,6 +12,7 @@ import {IS_WORKER} from '@helpers/context';
 import makeError from '@helpers/makeError';
 import {StringKey, WorkerTaskTemplate} from '@types';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import type IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
@@ -345,7 +346,8 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return true;
   }
 
-  public async encryptEncryptable() {
+  /** The `companion` is stored together with the encrypted record */
+  public async encryptEncryptable(companion?: IDBStorage.Companion) {
     if(this.warnAboutEncrypting('encryptEncryptable')) return;
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
@@ -365,7 +367,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       const {restore} = await this.encryptedStorage.readForTransition();
 
       try {
-        await this.encryptedStorage.mergeDecrypted(data);
+        await this.encryptedStorage.mergeDecrypted(data, companion);
 
         // Let window clients have the values in cache while we delete them, they might not have the values yet tho
         for(const [key] of filteredEntries) {
