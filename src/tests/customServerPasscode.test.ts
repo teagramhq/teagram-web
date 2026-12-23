@@ -516,11 +516,11 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
       });
       let logout: Promise<unknown>;
       const {default: IDBStorage} = await import('@lib/files/idb');
-      const get = IDBStorage.prototype.get as any;
-      vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(async function(this: any, ...args: any[]) {
-        const value = await get.apply(this, args);
+      const getAllKeys = IDBStorage.prototype.getAllKeys;
+      vi.spyOn(IDBStorage.prototype, 'getAllKeys').mockImplementation(async function(this: any, ...args: any[]) {
+        const value = await (getAllKeys as any).apply(this, args);
         // * the last thing the check reads
-        if(args[0] === 'data' && !logout) {
+        if(!logout) {
           logout = clearPasscodeStorage(() => [Promise.resolve(order.push('cleared'))]);
           // * enough for it to end, if nothing holds it back
           await settled(logout);

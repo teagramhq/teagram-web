@@ -161,13 +161,12 @@ export default class AppStorage<
 
     await EncryptionKeyStore.get(); // * never wait for the key while holding the lock
     await withPasscodeStorageLock(async() => {
-      // * another tab might have removed the passcode, its data has to stay where it put it
-      if(!await isPasscodeStoragePersisted()) return;
-
       const entries = await plainStorage.getAllEntries();
       if(!entries.length) return;
 
-      this.log.warn('found unencrypted entries, encrypting them', entries.length);
+      this.log.warn('found unencrypted entries', entries.length);
+      // * another tab might have removed the passcode, its data has to stay where it put it
+      if(!await isPasscodeStoragePersisted()) return;
 
       await EncryptedStorageLayer.assertCurrentKey();
       await encryptedStorage.mergeDecrypted(Object.fromEntries(entries));

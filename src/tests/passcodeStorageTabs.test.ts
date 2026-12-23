@@ -413,6 +413,30 @@ describe('a tab that missed a passcode change', () => {
     expect(await stored(a, NEXT_KEY)).toEqual(initial());
   });
 
+  it('names the cause when a tab that takes no lock replaces the record on every attempt', async() => {
+    const [a, b] = [await openTab(), await openTab()];
+    let saves = 0;
+    cryptoGate.beforeEncrypt = async() => {
+      await a.record.save('data', encryptForTest({...initial(), saves: ++saves}, KEY));
+    };
+
+    await expect(b.layer.save('account3', {dc4_auth_key: 'b3'})).rejects.toMatchObject({name: 'PasscodeStorageError', message: 'Replaced by another tab'});
+    expect(await stored(a)).toEqual({...initial(), saves});
+  });
+
+  it('tells the mode without reading the accounts', async() => {
+    const tab = await openTab();
+    await tab.metadata.save('passcode', {encryptionSalt: new Uint8Array([1])});
+    const {isPasscodeStoragePersisted} = await import('@lib/passcode/storageLock');
+    const get = vi.spyOn(tab.IDBStorage.prototype, 'get');
+
+    expect(await isPasscodeStoragePersisted()).toBe(true);
+    expect(get).not.toHaveBeenCalledWith('data');
+    get.mockRestore();
+    await tab.layer.clear();
+    expect(await isPasscodeStoragePersisted()).toBe(false);
+  });
+
   it('does not create a record of another store with the old key', async() => {
     const [a, b] = [await openTab(), await openTab()];
     const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(1), 'webapp');
@@ -1028,7 +1052,7 @@ describe('the settings and the persisted passcode mode', () => {
   });
 
   it.each([
-    ['passcode', true], ['passcode', false], ['data', true], ['data', false]
+    ['passcode', true], ['passcode', false], ['accounts', true], ['accounts', false]
   ])('keeps the settings, and logs why, when the read of %s fails with %s in them', async(failing, enabled) => {
     const setup = await openTab({passcode: false});
     const {commonStateStorage} = await startTab();
@@ -1036,7 +1060,8 @@ describe('the settings and the persisted passcode mode', () => {
     const {default: IDBStorage} = await import('@lib/files/idb');
     const error = new Error('disk failure');
     const get = IDBStorage.prototype.get;
-    vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+    if(failing === 'accounts') vi.spyOn(IDBStorage.prototype, 'getAllKeys').mockRejectedValue(error);
+    else vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
       return args[0] === failing ? Promise.reject(error) : (get as any).apply(this, args);
     } as any);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -1044,7 +1069,7 @@ describe('the settings and the persisted passcode mode', () => {
     expect(await commonStateStorage.get('settings', false)).toEqual(settingsOf(enabled));
 
     const logged = log.mock.calls.map((args) => args.filter((arg) => typeof(arg) === 'string').join(' '));
-    expect(logged).toContainEqual(expect.stringContaining(failing === 'passcode' ? 'mode passcode' : 'mode accounts'));
+    expect(logged).toContainEqual(expect.stringContaining(`mode ${failing}`));
     expect(logged).toContainEqual(expect.stringContaining('using the stored copy'));
   });
 

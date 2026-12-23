@@ -65,7 +65,7 @@ export async function isPasscodeStoragePersisted() {
     const session = new IDBStorage(db, 'session');
     passcode = await session.get('passcode', undefined, true) as PasscodeStorageValue;
     const isFlagged = getServerStoragePrefix() && (await session.get('settings') as StateSettings)?.passcode?.enabled;
-    return getPasscodeMode(passcode, (!!passcode || isFlagged) && !!await new IDBStorage(db, 'localStorage__encrypted').get('data'), isFlagged);
+    return getPasscodeMode(passcode, (!!passcode || isFlagged) && !!(await new IDBStorage(db, 'localStorage__encrypted').getAllKeys()).length, isFlagged);
   } catch(error) {
     // * not every caller fails with it. The record of the accounts is read only once there is a passcode
     log.error('mode', passcode ? 'accounts' : 'passcode', error);

@@ -259,7 +259,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         }
 
         // * replaced since it was read, by a tab of the previous build: that one does not take the lock
-        if(!unread) throw new PasscodeStorageError();
+        if(!unread) throw new PasscodeStorageError(null, 'Replaced by another tab');
       }
     } catch(error) {
       this.replaceData();

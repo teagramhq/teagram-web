@@ -79,7 +79,7 @@ function finishLogOut() {
   return finishingLogOut ??= (async() => {
     if(!await hasLogOutToFinish()) return;
     await ApiManager.forceLogOutAll(true);
-    await new Promise(noop);
+    await new Promise(noop); // * the pages reload on the `logging_out` it has sent, see `apiManagerProxy`
   })().catch((error) => {
     log.error('failed to finish a logout', error);
     throw error;
