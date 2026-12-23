@@ -24,6 +24,10 @@ const isStartupSupportModule = (id: string) => {
   if(path.includes('/node_modules/big-integer/')) return true;
   return [
     'src/config/modes.ts',
+    'src/config/serverHost.ts',
+    'src/config/telegramBotApi.ts',
+    'src/components/putPreloader.ts',
+    'src/helpers/dom/focusWhenSettled.ts',
     'src/config/debug.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',

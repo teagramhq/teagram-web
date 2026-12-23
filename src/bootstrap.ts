@@ -30,6 +30,11 @@ import {getRefusedServerLinkKey, refuseServerLink} from '@helpers/refusedServerL
 import {storeUsernameDraft} from '@helpers/serverUsername';
 import type {ServerCard} from './bootstrapServerCard';
 
+// Never called, and nothing here may call it: this popup starts the app's workers. A lazy import of it
+// from the entry is what lets the bundler keep the modules it shares with the app in one chunk.
+// Without one each is a request of its own on the way to the chat list, which the performance gate counts.
+(globalThis as any).__TEAGRAM_CHUNK_ANCHOR__ = () => import('@components/popups/simpleConfirmation');
+
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
 const runtime = window as any;

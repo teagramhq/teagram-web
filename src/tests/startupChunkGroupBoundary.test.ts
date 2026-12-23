@@ -17,6 +17,11 @@ test('startup support group keeps the selected shared modules and their dependen
 
   for(const moduleId of [
     'src/config/modes.ts',
+    // shared by the card drawn before the app and the app: a chunk each on the way to the chat list otherwise
+    'src/config/serverHost.ts',
+    'src/config/telegramBotApi.ts',
+    'src/components/putPreloader.ts',
+    'src/helpers/dom/focusWhenSettled.ts',
     'src/config/debug.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',
