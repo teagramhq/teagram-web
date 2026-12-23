@@ -1138,4 +1138,12 @@ describe('text split into several messages', () => {
     await manager.sendText({peerId, text: 'abc', settleOnQueued: true});
     expect(invokeApiAfter).toHaveBeenCalledTimes(1);
   });
+
+  test('queues every part of an over-limit text before settling once queued', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+    await manager.sendText({peerId, text: 'abc def ghi', settleOnQueued: true});
+    expect(invokeApiAfter.mock.calls.map(([, {message}]) => message.trim())).toEqual(['abc', 'def', 'ghi']);
+  });
 });

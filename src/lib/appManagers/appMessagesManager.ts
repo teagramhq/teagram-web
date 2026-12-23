@@ -3498,15 +3498,12 @@ export class AppMessagesManager extends AppManager {
     });
 
     options.onQueued?.();
-    if(options.settleOnQueued) {
-      return;
-    }
-
+    const sent = options.settleOnQueued ? undefined : message.promise;
     if(splitted.length === 1) {
-      return message.promise.then(noop);
+      return sent?.then(noop);
     }
 
-    const sends: TextSend[] = [{sent: message.promise, part: {text: splitted[0], messages: 1}, queued: Promise.resolve()}];
+    const sends: TextSend[] = [{sent, part: {text: splitted[0], messages: 1}, queued: Promise.resolve()}];
     let partOffset = splitted[0].length;
     for(let i = 1; i < splitted.length; ++i) {
       const part: UnsentText = {
