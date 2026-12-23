@@ -240,6 +240,7 @@ test('a name submitted before the connection waits, stays visible and is sent on
   await expect(card(page).getByRole('button', {name: 'Connecting…'})).toBeVisible();
   await expect(username(page)).toHaveValue(USERNAME);
   await expect(username(page)).not.toBeEditable();
+  await expect(useAnother(page)).toBeDisabled();
 
   // first visit to the password page on Teagram's server
   await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 90_000});

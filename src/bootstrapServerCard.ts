@@ -163,7 +163,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let submit = !!options.submit;
     let connected = false;
     const base: BootCardState = {createAccount: false, foot: 'Teagram.Server.UseAnother'};
-    const waiting = () => view.update({...base, busy: 'Teagram.Server.Connecting', usernameReadOnly: submit});
+    const waiting = () => view.update({...base, busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
 
     onSubmit = () => {
       if(view.state.retry) {
