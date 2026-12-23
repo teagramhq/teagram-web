@@ -249,6 +249,20 @@ test('a send that fails before queuing stops waiting for its draft clear', async
   expect((input as any).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(false);
 });
 
+test('a send that fails in part restores only the unsent text, which the clear of the sent part leaves', async() => {
+  const {input, field, sendText} = focusPlainComposer();
+  vi.spyOn(rootScope.managers.apiManager, 'getConfig').mockResolvedValue({message_length_max: 3} as any);
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  await fail({type: 'OFFLINE', unsent: {text: 'lo', entities: [], messages: 1}});
+  expect(field.textContent).toBe('lo');
+
+  // the draft clear of the sent part is taken, and is the only one still waited for
+  expect((input as any).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(true);
+  expect((input as any).ownSends).toEqual([]);
+});
+
 test('paste after a quick send requests the editor immediately', async() => {
   const {field, load} = await sendQuickly();
   field.dispatchEvent(new Event('paste'));

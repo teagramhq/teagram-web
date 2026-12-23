@@ -614,6 +614,33 @@ test('looks the forwarded messages up before the field goes, so that everything 
   } finally {sending.restore();}
 });
 
+test.each([
+  {name: 'the part after a queued one', fails: [false, true], unsent: {text: 'def', offset: 0, messages: 1}},
+  {name: 'the part before a queued one', fails: [true, false], unsent: {text: 'abc ', offset: 0, messages: 1}},
+  {name: 'every part', fails: [true, true], unsent: {text: 'abc def', offset: 4, messages: 2}}
+])('hands back only the text that reached no message when it goes in parts ($name fails)', async({fails, unsent}) => {
+  const sending = setupSending();
+  const managers = rootScope.managers as any;
+  managers.appMessagesManager.sendOther = vi.fn();
+  managers.apiManager.getAppConfig = vi.fn(async() => ({}));
+  for(const failed of fails) {
+    sending.sendText.mockImplementationOnce(() => Promise.reject(failed ? {type: 'OFFLINE'} : {type: 'CHAT_WRITE_FORBIDDEN', queued: true}));
+  }
+  const onUnsent = vi.fn();
+  try {
+    await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      slowModeParams: {...sending.options.slowModeParams, messageMaxLength: 4},
+      text: {text: 'abc def', entities: [{_: 'messageEntityBold', offset: 4, length: 3}]},
+      media: {_: 'inputMediaEmpty'},
+      onUnsent
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalled());
+    const entities = unsent.text.includes('def') ? [{_: 'messageEntityBold', offset: unsent.offset, length: 3}] : [];
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: unsent.text, entities, messages: unsent.messages}, undefined);
+  } finally {sending.restore();}
+});
+
 // Enter typed outside the field sends from it and puts the focus back on keyup. A send that opened a
 // popup meanwhile (the rich-message Premium confirmation) keeps it: focus pulled back under the popup
 // took the popup's next Enter and sent again.

@@ -163,6 +163,7 @@ import windowSize from '@helpers/windowSize';
 import {numberThousandSplitterForStars} from '@helpers/number/numberThousandSplitter';
 import accumulate from '@helpers/array/accumulate';
 import splitStringByLength from '@helpers/string/splitStringByLength';
+import settleTextSends, {TextSend} from '@appManagers/utils/messages/settleTextSends';
 import PaidMessagesInterceptor, {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
 import focusInput from '@helpers/dom/focusInput';
@@ -5069,8 +5070,8 @@ export default class ChatInput {
     collapseInputField?: () => void,
     /** once the checks are through, right before anything goes: its text as `textMessages` messages */
     onSending?: (textMessages: number) => void,
-    /** the text failed before its message was queued, so nothing in the chat holds it */
-    onUnsent?: (text: string, entities: MessageEntity[], richMessage?: RichMessage) => void,
+    /** text that failed before its message was queued, so nothing in the chat holds it */
+    onUnsent?: (unsent: UnsentText, richMessage?: RichMessage) => void,
     chatType?: ChatType,
     forwarding?: ChatInput['forwarding'],
     /** media of its own, one message sent after the text: a story shared with a comment */
@@ -5214,27 +5215,31 @@ export default class ChatInput {
       // * alongside came between them
       const parts = media && !richMessage ? splitStringByLength(value, MAX_LENGTH) : [value];
       let offset = 0;
-      parts.forEach((part, index) => {
+      const sends = parts.map((part, index): TextSend => {
         const start = offset;
         offset += part.length;
+        const partEntities = parts.length > 1 ? sliceMessageEntities(entities, start, part.length) : entities;
+        const unsent: UnsentText = {text: part, entities: partEntities, messages: parts.length > 1 ? 1 : textMessageCount || 1};
         const dice = diceEmojis?.includes(part.trim()) && part.trim();
         if(dice) {
-          managers.appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}});
-          return;
+          const sent = managers.appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}});
+          return {sent, part: unsent};
         }
 
-        Promise.resolve(managers.appMessagesManager.sendText({
+        const sent = managers.appMessagesManager.sendText({
           ...sendTextParams,
           ...sendingParams,
           text: part,
-          entities: parts.length > 1 ? sliceMessageEntities(entities, start, part.length) : entities,
+          entities: partEntities,
           richMessage,
           noWebPage: richMessage ? true : sendTextParams.noWebPage,
           webPage: richMessage || index ? undefined : sendTextParams.webPage,
           webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
           invertMedia: richMessage ? undefined : sendTextParams.invertMedia
-        })).catch((error: ApiError) => error?.queued || onUnsent?.(value, entities, richMessage?.output));
+        });
+        return {sent, part: unsent};
       });
+      settleTextSends(sends).catch((error: ApiError) => error.unsent && onUnsent?.(error.unsent, richMessage?.output));
     }
 
     if(media) {
@@ -5418,7 +5423,7 @@ export default class ChatInput {
         this.setMessageInputExpanded(false, true);
         this.updateSendBtn();
       },
-      onUnsent: (text, entities, richMessage) => restoreUnsent?.(text, entities, richMessage)
+      onUnsent: (unsent, richMessage) => restoreUnsent?.(unsent, richMessage)
     });
 
     if(!result || !result.messageCount || !left || !middleware()) {
@@ -5446,8 +5451,9 @@ export default class ChatInput {
     const replyTo = this.helperType === 'reply' && this.getReplyTo();
     const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
 
-    return async(text: string, entities: MessageEntity[], richMessage?: RichMessage) => {
-      this.forgetOwnSend(ownSend);
+    return async({text, entities, messages}: UnsentText, richMessage?: RichMessage) => {
+      // the parts that were queued still clear the draft, which is not to take this text away
+      if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
       const {chat, messageInput} = this;
       if(chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
         // a draft written there since is newer

@@ -322,6 +322,15 @@ declare global {
     originalError?: any,
     /** a send that failed with its message already in the chat, or offered for a retry */
     queued?: boolean,
+    /** what of a text reached no message, when it failed to send */
+    unsent?: UnsentText,
+  };
+
+  type UnsentText = {
+    text: string,
+    entities?: import('@layer').MessageEntity[],
+    /** how many messages it would have been */
+    messages: number
   };
 
   // read it through getElectronHelpers() from @helpers/electronHelpers — a bare `typeof` check also

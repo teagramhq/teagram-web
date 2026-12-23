@@ -1098,3 +1098,23 @@ describe('native rich-message manager plumbing', () => {
     expect(Array.from(restoredPhoto.file_reference)).toEqual([2]);
   });
 });
+
+describe('text split into several messages', () => {
+  test.each([
+    {name: 'one later part', failures: [false, true, false], unsent: {text: 'def ', messages: 1}},
+    {name: 'two later parts', failures: [false, true, true], unsent: {text: 'def ghi', messages: 2}}
+  ])('names only the text that reached no message when $name fails', async({failures, unsent}) => {
+    const {manager} = makeMessagesManager();
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    for(const failed of failures) {
+      if(failed) check.mockRejectedValueOnce({type: 'OFFLINE'});
+      else check.mockResolvedValueOnce(options);
+    }
+
+    await expect(manager.sendText({peerId, text: 'abc def ghi'})).rejects.toEqual({
+      type: 'OFFLINE',
+      unsent: {...unsent, entities: []}
+    });
+  });
+});

@@ -33,6 +33,7 @@ import getObjectKeysAndSort from '@helpers/object/getObjectKeysAndSort';
 import forEachReverse from '@helpers/array/forEachReverse';
 import deepEqual from '@helpers/object/deepEqual';
 import splitStringByLength from '@helpers/string/splitStringByLength';
+import settleTextSends, {TextSend} from '@appManagers/utils/messages/settleTextSends';
 import sliceMessageEntities from '@helpers/sliceMessageEntities';
 import debounce from '@helpers/schedulers/debounce';
 import {AppManager} from '@appManagers/manager';
@@ -3492,19 +3493,23 @@ export class AppMessagesManager extends AppManager {
       confirmedPaymentResult: options.confirmedPaymentResult
     });
 
-    const promises: ReturnType<AppMessagesManager['sendText']>[] = [message.promise];
+    if(splitted.length === 1) {
+      return message.promise.then(noop);
+    }
+
+    const sends: TextSend[] = [{sent: message.promise, part: {text: splitted[0], messages: 1}}];
     let partOffset = splitted[0].length;
     for(let i = 1; i < splitted.length; ++i) {
-      promises.push(this.sendText({
-        ...options,
-        peerId,
+      const part: UnsentText = {
         text: splitted[i],
-        entities: originalEntities?.length ? sliceMessageEntities(originalEntities, partOffset, splitted[i].length) : undefined
-      }));
+        entities: originalEntities?.length ? sliceMessageEntities(originalEntities, partOffset, splitted[i].length) : undefined,
+        messages: 1
+      };
+      sends.push({sent: this.sendText({...options, peerId, text: part.text, entities: part.entities}), part});
       partOffset += splitted[i].length;
     }
 
-    return Promise.all(promises).then(noop);
+    return settleTextSends(sends);
   }
 
   public async sendFile(options: SendFileArgs) {
