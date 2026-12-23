@@ -84,12 +84,12 @@ jobs:
           MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE: ${{ steps.target.outputs.key_file }}
         run: pnpm exec vite build && pnpm run check-bundle
 
-      - name: Test sticker install and import flows in the popup sandbox
+      - name: Test sticker flows and QR codes in the popup sandbox
         run: >-
           pnpm exec playwright test
           e2e/popupSandbox.spec.ts
           --project=chromium
-          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled"
+          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled|code and logo under the deployment CSP"
 
       - name: Test custom-server discovery in the private build
         run: >-

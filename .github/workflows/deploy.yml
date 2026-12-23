@@ -59,11 +59,24 @@ jobs:
             exit 1
           }
 
+          # Reads only. A passing GitHub 5xx must not fail the deploy.
+          gh_read() {
+            local attempt response
+            for attempt in 1 2 3; do
+              if response=$(gh api "$@"); then
+                printf '%s\n' "$response"
+                return 0
+              fi
+              [[ "$attempt" == 3 ]] || sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+
           pin_prefix='teagram-web-image-pin-'
 
           artifact_for_run() {
             local candidate_run_id="$1" candidate_sha="$2" artifacts matches match_count match
-            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/artifacts?per_page=100") || return 2
+            artifacts=$(gh_read "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/artifacts?per_page=100") || return 2
             matches=$(jq -cer --arg sha "$candidate_sha" --arg prefix "$pin_prefix" '
               if (.artifacts | type) != "array" then error("artifacts must be an array")
               elif any(.artifacts[]; (.name | type) != "string" or (.expired | type) != "boolean") then
@@ -82,7 +95,7 @@ jobs:
 
           publication_job_conclusion() {
             local candidate_run_id="$1" jobs conclusion
-            jobs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/jobs?per_page=100") || return 2
+            jobs=$(gh_read "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/jobs?per_page=100") || return 2
             conclusion=$(jq -er '
               [.jobs[]? | select(.name == "publish: teagram-web-image") | .conclusion] | unique |
               if length == 1 and (.[0] | type == "string" and length > 0) then .[0]
@@ -93,7 +106,7 @@ jobs:
 
           latest_publication() {
             local runs candidate_run_id candidate_sha artifact artifact_name image_digest result
-            runs=$(gh api --paginate \
+            runs=$(gh_read --paginate \
               "repos/$GITHUB_REPOSITORY/actions/workflows/private-artifact.yml/runs?branch=master&event=push&status=success&per_page=100" \
               --jq 'if (.workflow_runs | type) != "array" then error("workflow_runs must be an array") elif any(.workflow_runs[]; (.id | type) != "number" or (.head_sha | type) != "string") then error("workflow run metadata is malformed") else .workflow_runs[] | [.id, .head_sha] | @tsv end') || return 2
             while IFS=$'\t' read -r candidate_run_id candidate_sha; do
@@ -166,7 +179,7 @@ jobs:
             run_id="$RUN_ID"
             artifact_name="$event_artifact_name"
             image_digest="$event_image_digest"
-            comparison=$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...$latest_sha" --jq '.status') || {
+            comparison=$(gh_read "repos/$GITHUB_REPOSITORY/compare/$sha...$latest_sha" --jq '.status') || {
               echo "::error::could not compare publication commits"
               exit 1
             }
@@ -238,11 +251,24 @@ jobs:
           BASE_ARTIFACT_NAME: ${{ needs.check-published-image-pin.outputs.artifact_name }}
           BASE_IMAGE_DIGEST: ${{ needs.check-published-image-pin.outputs.image_digest }}
         run: |
+          # Reads only. A passing GitHub 5xx must not fail the deploy.
+          gh_read() {
+            local attempt response
+            for attempt in 1 2 3; do
+              if response=$(gh api "$@"); then
+                printf '%s\n' "$response"
+                return 0
+              fi
+              [[ "$attempt" == 3 ]] || sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+
           pin_prefix='teagram-web-image-pin-'
 
           artifact_for_run() {
             local candidate_run_id="$1" candidate_sha="$2" artifacts matches match_count match
-            artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/artifacts?per_page=100") || return 2
+            artifacts=$(gh_read "repos/$GITHUB_REPOSITORY/actions/runs/$candidate_run_id/artifacts?per_page=100") || return 2
             matches=$(jq -cer --arg sha "$candidate_sha" --arg prefix "$pin_prefix" '
               if (.artifacts | type) != "array" then error("artifacts must be an array")
               elif any(.artifacts[]; (.name | type) != "string" or (.expired | type) != "boolean") then
@@ -261,7 +287,7 @@ jobs:
 
           latest_publication() {
             local runs candidate_run_id candidate_sha artifact artifact_name image_digest result
-            runs=$(gh api --paginate \
+            runs=$(gh_read --paginate \
               "repos/$GITHUB_REPOSITORY/actions/workflows/private-artifact.yml/runs?branch=master&event=push&status=success&per_page=100" \
               --jq 'if (.workflow_runs | type) != "array" then error("workflow_runs must be an array") elif any(.workflow_runs[]; (.id | type) != "number" or (.head_sha | type) != "string") then error("workflow run metadata is malformed") else .workflow_runs[] | [.id, .head_sha] | @tsv end') || return 2
             while IFS=$'\t' read -r candidate_run_id candidate_sha; do
@@ -300,7 +326,7 @@ jobs:
             exit 1
           fi
           IFS=$'\t' read -r latest_run_id latest_sha latest_artifact_name latest_image_digest <<<"$latest"
-          comparison=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$latest_sha" --jq '.status') || {
+          comparison=$(gh_read "repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$latest_sha" --jq '.status') || {
             echo "::error::could not compare publication commits after acquiring deployment slot"
             exit 1
           }
@@ -692,8 +718,21 @@ jobs:
             exit 1
           }
 
+          # Reads only. A passing GitHub 5xx must not fail the deploy.
+          gh_read() {
+            local attempt response
+            for attempt in 1 2 3; do
+              if response=$(gh api "$@"); then
+                printf '%s\n' "$response"
+                return 0
+              fi
+              [[ "$attempt" == 3 ]] || sleep "$((attempt * 10))"
+            done
+            return 1
+          }
+
           pages_config="$RUNNER_TEMP/pages-config.json"
-          gh api "repos/$GITHUB_REPOSITORY/pages" > "$pages_config"
+          gh_read "repos/$GITHUB_REPOSITORY/pages" > "$pages_config"
           jq -e '.build_type == "workflow" and .cname == "web.teagram.io"' \
             "$pages_config" >/dev/null || {
               echo '::error::Pages must use Actions publishing with the configured web.teagram.io custom domain'
@@ -701,7 +740,7 @@ jobs:
             }
 
           environment="$RUNNER_TEMP/pages-environment.json"
-          gh api "repos/$GITHUB_REPOSITORY/environments/github-pages" > "$environment"
+          gh_read "repos/$GITHUB_REPOSITORY/environments/github-pages" > "$environment"
           jq -e '
             .deployment_branch_policy.custom_branch_policies == true and
             .deployment_branch_policy.protected_branches == false
@@ -710,7 +749,7 @@ jobs:
             exit 1
           }
           policies="$RUNNER_TEMP/pages-branch-policies.json"
-          gh api "repos/$GITHUB_REPOSITORY/environments/github-pages/deployment-branch-policies" > "$policies"
+          gh_read "repos/$GITHUB_REPOSITORY/environments/github-pages/deployment-branch-policies" > "$policies"
           jq -e '
             (.branch_policies | length) == 1 and
             .branch_policies[0].name == "master" and
