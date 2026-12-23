@@ -229,15 +229,15 @@ test('a send that fails before queuing keeps what was typed after it', async() =
 
 test('a send that fails before queuing saves the draft of a chat that was left', async() => {
   const {input, field, chat, sendText} = focusPlainComposer();
-  const setDraft = vi.fn();
-  Object.assign(rootScope.managers.appDraftsManager, {setDraft});
+  const restoreDraft = vi.fn();
+  Object.assign(rootScope.managers.appDraftsManager, {restoreDraft});
   const fail = sendThatFailsLater(sendText);
 
   await input.sendMessage();
   chat.peerId = 43;
   await fail(new Error('offline'));
   expect(field.textContent).toBe('');
-  expect(setDraft).toHaveBeenCalledExactlyOnceWith(42, undefined, 'hello', []);
+  expect(restoreDraft).toHaveBeenCalledExactlyOnceWith(42, undefined, 'hello', [], undefined);
 });
 
 test('a send that fails before queuing stops waiting for its draft clear', async() => {

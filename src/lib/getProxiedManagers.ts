@@ -240,10 +240,14 @@ function createProxyProxy(proxied: any, owner: ProxyOwner, ack?: boolean) {
   });
 }
 
+// * the account of managers bound to one (see getLastingManagers)
+const managerAccounts: WeakMap<object, ActiveAccountNumber> = new WeakMap();
+
 function createCombinedManagers(owner: ProxyOwner): CombinedManagers {
   const managers: CombinedManagers = createProxyProxy({}, owner, false);
   managers.acknowledged = createProxyProxy({}, owner, true);
   managers.all = createProxyProxy({}, {...owner, account: undefined}, false);
+  typeof(owner.account) === 'number' && managerAccounts.set(managers, owner.account);
   return managers;
 }
 
@@ -265,6 +269,15 @@ const accountManagers: {[accountNumber in ActiveAccountNumber]?: BoundManagers} 
 /** The managers of `accountNumber` for good, whichever account the tab shows. */
 export function getAccountManagers(accountNumber: ActiveAccountNumber) {
   return accountManagers[accountNumber] ??= createProxiedManagersForAccount(accountNumber);
+}
+
+/**
+ * For what has to hear how a send went even once the screen or account session `managers` are of is gone:
+ * their account's managers, which drop no result. Any others are kept as they are.
+ */
+export function getLastingManagers<T extends object>(managers: T): T {
+  const accountNumber = managerAccounts.get(managers);
+  return accountNumber ? getAccountManagers(accountNumber) as T : managers;
 }
 
 /**

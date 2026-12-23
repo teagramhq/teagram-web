@@ -5,7 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
-import {MessageEntity, DraftMessage, MessagesSaveDraft, InputReplyTo, InputRichMessage, Update} from '@layer';
+import {MessageEntity, DraftMessage, MessagesSaveDraft, InputReplyTo, InputRichMessage, Update, RichMessage} from '@layer';
 import type {ReferenceContext} from '@lib/storages/references';
 import tsNow from '@helpers/tsNow';
 import assumeType from '@helpers/assumeType';
@@ -590,13 +590,19 @@ export class AppDraftsManager extends AppManager {
     }
   }
 
-  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[]) {
+  /** Keeps a send that reached no message as the draft, unless one is there: checked and written in one turn */
+  public restoreDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
+    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
+  }
+
+  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
     const draft: DraftMessage.draftMessage = {
       _: 'draftMessage',
       date: tsNow(true),
-      message,
+      message: richMessage ? '' : message,
       pFlags: {},
-      entities
+      entities: richMessage ? undefined : entities,
+      ...(richMessage && {rich_message: richMessage})
     };
 
     if(threadId) {

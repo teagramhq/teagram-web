@@ -46,6 +46,7 @@ import {copyTextToClipboard} from '@helpers/clipboard';
 import type {openPeerStories} from '@components/stories/openPeerStories';
 import openWithRetry from '@components/openWithRetry';
 import {hideToast, toastNew} from '@components/toast';
+import confirmReactionQueued from '@components/stories/confirmReactionQueued';
 import debounce from '@helpers/schedulers/debounce';
 import appDownloadManager from '@lib/appDownloadManager';
 import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
@@ -1287,11 +1288,12 @@ const Stories = (props: {
     const result = await ChatInput.sendMessageWithForward({
       sendingParams: {...input.chat.getMessageSendingParams(), replyToStoryId: storyId},
       text: {text, entities},
+      sendTextParams: {settleOnQueued: true},
       chatType: ChatType.Stories,
       slowModeParams: input.getDefaultParamsForSlowModeTooltip(),
       paidMessageInterceptor: input.paidMessageInterceptor
     });
-    if(!result || !result.messageCount) {
+    if(!result || !result.messageCount || !await confirmReactionQueued(result.queued)) {
       return;
     }
 

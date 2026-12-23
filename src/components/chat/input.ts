@@ -164,6 +164,7 @@ import {numberThousandSplitterForStars} from '@helpers/number/numberThousandSpli
 import accumulate from '@helpers/array/accumulate';
 import splitStringByLength from '@helpers/string/splitStringByLength';
 import settleTextSends, {TextSend} from '@appManagers/utils/messages/settleTextSends';
+import {getLastingManagers} from '@lib/getProxiedManagers';
 import PaidMessagesInterceptor, {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
 import focusInput from '@helpers/dom/focusInput';
@@ -5209,7 +5210,11 @@ export default class ChatInput {
       onSending?.(sendsText ? textMessageCount || 1 : 0);
     }
 
+    // * false once some of the text reached no message; with `settleOnQueued` it does not wait for the server
+    let queued = Promise.resolve(true);
     if(sendsText) {
+      // * a chat closed meanwhile drops what its own managers get back, how the send went included
+      const {appMessagesManager} = getLastingManagers(managers);
       // * with media after it, the text is sent part by part from here, and a part that is a dice emoji as
       // * the dice: sendText queues the parts after the first, and a dice, a step later, and the media sent
       // * alongside came between them
@@ -5222,11 +5227,11 @@ export default class ChatInput {
         const unsent: UnsentText = {text: part, entities: partEntities, messages: parts.length > 1 ? 1 : textMessageCount || 1};
         const dice = diceEmojis?.includes(part.trim()) && part.trim();
         if(dice) {
-          const sent = managers.appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}});
+          const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}});
           return {sent, part: unsent};
         }
 
-        const sent = managers.appMessagesManager.sendText({
+        const sent = appMessagesManager.sendText({
           ...sendTextParams,
           ...sendingParams,
           text: part,
@@ -5237,11 +5242,14 @@ export default class ChatInput {
           webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
           invertMedia: richMessage ? undefined : sendTextParams.invertMedia,
           // * a queued part is not to keep back the text of one that failed
-          settleOnQueued: parts.length > 1
+          settleOnQueued: sendTextParams.settleOnQueued || parts.length > 1
         });
         return {sent, part: unsent};
       });
-      settleTextSends(sends).catch((error: ApiError) => error.unsent && onUnsent?.(error.unsent, richMessage?.output));
+      queued = settleTextSends(sends).then(() => true, (error: ApiError) => {
+        if(error.unsent) onUnsent?.(error.unsent, richMessage?.output);
+        return !error.unsent;
+      });
     }
 
     if(media) {
@@ -5281,7 +5289,7 @@ export default class ChatInput {
       });
     }
 
-    return {value, messageCount};
+    return {value, messageCount, queued};
   }
 
   /**
@@ -5448,7 +5456,8 @@ export default class ChatInput {
 
   /** Puts back the text of a send that failed before its message was queued, unless something newer is there */
   private keepUnsentText(keepsDraft: boolean, ownSend: OwnSend, effect: DocId) {
-    const {managers, noWebPage} = this;
+    const {noWebPage} = this;
+    const managers = getLastingManagers(this.managers);
     const {peerId, threadId, monoforumThreadId} = this.chat;
     const replyTo = this.helperType === 'reply' && this.getReplyTo();
     const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
@@ -5457,12 +5466,10 @@ export default class ChatInput {
       // the parts that were queued still clear the draft, which is not to take this text away
       if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
       const {chat, messageInput} = this;
-      if(chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
+      // a chat on its way out keeps its field on screen a while
+      if(chat.destroyPromise || chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
         // a draft written there since is newer
-        const draftThreadId = threadId || monoforumThreadId as number;
-        if(keepsDraft && !await managers.appDraftsManager.getDraft(peerId, draftThreadId)) {
-          managers.appDraftsManager.setDraft(peerId, draftThreadId, text, entities);
-        }
+        if(keepsDraft) managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage);
       } else if(!this.editMsgId && this.isInputEmpty()) {
         this.noWebPage = noWebPage;
         if(replyTo && !this.helperType) this.initMessageReply(replyTo);

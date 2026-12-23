@@ -9,6 +9,9 @@ import deferredPromise from '@helpers/cancellablePromise';
 import {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import type {DraftMessage, Message, MessageEntity, RichMessage} from '@layer';
 import type {AppManagers} from '@lib/managers';
+import apiManagerProxy from '@lib/apiManagerProxy';
+import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
+import confirmReactionQueued from '@components/stories/confirmReactionQueued';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 
@@ -478,7 +481,7 @@ for(const interruption of ['none', 'peer', 'typed', 'rewritten', 'new-edit'] as 
   const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockImplementationOnce(async({onSending}) => {
     await pending;
     onSending(1);
-    return {value: 'Submitted', messageCount: 1};
+    return {value: 'Submitted', messageCount: 1, queued: Promise.resolve(true)};
   });
   let current = true;
   let revision = 1;
@@ -640,6 +643,95 @@ test.each([
     expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: unsent.text, entities, messages: unsent.messages}, undefined);
     // a queued part is not waited for: it could keep the unsent text back for as long as its request takes
     expect(sending.sendText.mock.calls.map(([{settleOnQueued}]) => settleOnQueued)).toEqual([true, true]);
+  } finally {sending.restore();}
+});
+
+// * a chat's own managers drop every result once it is closed (appImManager.createNewChat)
+function setupClosingChat() {
+  let open = true;
+  const sent = deferredPromise<void>();
+  const calls: {name: string, method: string, args: unknown[], accountNumber: number}[] = [];
+  const answers: Record<string, unknown> = {getConfig: {message_length_max: 4096}, getRichMessagePostingState: {allowed: true}};
+  const invoke = vi.spyOn(apiManagerProxy, 'invoke').mockImplementation(((_type: string, task: typeof calls[number]) => {
+    calls.push(task);
+    return task.method === 'sendText' ? sent : Promise.resolve(answers[task.method] ?? {valid: true});
+  }) as never);
+  const slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+  const managers = createProxiedManagersForAccount(2, () => open) as unknown as AppManagers;
+  const chat = {peerId: 42 as PeerId, destroyPromise: undefined as Promise<void>};
+  const messageInput = document.body.appendChild(document.createElement('div'));
+  const restore = (ChatInput.prototype as any).keepUnsentText.call({managers, chat, messageInput}, true);
+  const onUnsent = vi.fn((...args: unknown[]) => restore(...args));
+  return {
+    sent,
+    chat,
+    onUnsent,
+    drafts: () => calls.filter(({name}) => name === 'appDraftsManager'),
+    send: (params: Partial<Parameters<typeof ChatInput.sendMessageWithForward>[0]>) => ChatInput.sendMessageWithForward({
+      sendingParams: {peerId: 42 as PeerId},
+      chatType: ChatType.Chat,
+      slowModeParams: {peerId: 42 as PeerId, managers, element: document.createElement('div')},
+      paidMessageInterceptor: {prepareStarsForPayment: async(): Promise<undefined> => undefined} as any,
+      onUnsent,
+      ...params
+    }),
+    close: () => {
+      open = false;
+      chat.destroyPromise = Promise.resolve();
+    },
+    restoreSpies: () => {invoke.mockRestore(); slowMode.mockRestore(); messageInput.remove();}
+  };
+}
+
+test('keeps a failed send of a chat closed meanwhile as the draft of its account', async() => {
+  const closing = setupClosingChat();
+  try {
+    await closing.send({text: {text: 'abc'}});
+    closing.close();
+    closing.sent.reject({type: 'OFFLINE'});
+    await vi.waitFor(() => expect(closing.drafts()).toEqual([
+      {name: 'appDraftsManager', method: 'restoreDraft', args: [42, undefined, 'abc', [], undefined], accountNumber: 2}
+    ]));
+  } finally {closing.restoreSpies();}
+});
+
+test('takes nothing back from a send that went out after its chat was closed', async() => {
+  const closing = setupClosingChat();
+  try {
+    const result = await closing.send({text: {text: 'abc'}});
+    closing.close();
+    closing.sent.resolve();
+    expect(result && await result.queued).toBe(true);
+    expect(closing.onUnsent).not.toHaveBeenCalled();
+  } finally {closing.restoreSpies();}
+});
+
+test('keeps the rich blocks of a send that fails after the chat moved to another peer', async() => {
+  const closing = setupClosingChat();
+  const richMessage = {input: {_: 'inputRichMessage', pFlags: {}, blocks: []}, output: completeRichMessage} as any;
+  try {
+    await closing.send({sendTextParams: {richMessage}});
+    closing.chat.peerId = 43 as PeerId;
+    closing.sent.reject({type: 'OFFLINE'});
+    await vi.waitFor(() => expect(closing.drafts().map(({args}) => args)).toEqual([[42, undefined, '', [], completeRichMessage]]));
+  } finally {closing.restoreSpies();}
+});
+
+test.each([
+  {name: 'queued', fails: false, toasts: [] as unknown[]},
+  {name: 'rejected before it is queued', fails: true, toasts: [[{langPackKey: 'Error.AnError'}]]}
+])('confirms a story reaction only once its message is queued ($name)', async({fails, toasts}) => {
+  const sending = setupSending();
+  sending.sendText.mockImplementationOnce(() => fails ? Promise.reject({type: 'OFFLINE'}) : Promise.resolve());
+  try {
+    const result = await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      text: {text: '❤'},
+      sendTextParams: {settleOnQueued: true}
+    });
+    expect(result && await confirmReactionQueued(result.queued)).toBe(!fails);
+    expect(sending.sendText.mock.calls[0][0].settleOnQueued).toBe(true);
+    expect(mocks.toast.mock.calls).toEqual(toasts);
   } finally {sending.restore();}
 });
 

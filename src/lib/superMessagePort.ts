@@ -119,6 +119,11 @@ function describeTask(task: Task) {
   };
 }
 
+// * the text of a send that failed is for the composer alone, not for the logs, which can be exported
+function withoutUnsentText(error: any) {
+  return error?.unsent ? {...error, unsent: '[redacted]'} : error;
+}
+
 // The parts a pending invoke is identified by, kept apart so the readable name is only
 // built where it is actually printed.
 type AwaitingTaskName = {
@@ -588,7 +593,7 @@ class SuperMessagePort<
       return;
     }
 
-    this.debug && this.log.debug('done', formatAwaitingName(deferred), result, error);
+    this.debug && this.log.debug('done', formatAwaitingName(deferred), result, withoutUnsentText(error));
     'error' in task.payload ? deferred.reject(error) : deferred.resolve(result);
     delete this.awaiting[taskId];
   };
@@ -745,7 +750,7 @@ class SuperMessagePort<
 
       resultTaskPayload.result = result;
     } catch(error) {
-      this.log.error('worker task error:', error, describeTask(task));
+      this.log.error('worker task error:', withoutUnsentText(error), describeTask(task));
       if(innerTask.void) {
         return;
       }

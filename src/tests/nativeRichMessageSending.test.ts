@@ -834,6 +834,30 @@ describe('native rich-message manager plumbing', () => {
     expect(manager.getDraft(peerId).rich_message.photos).toEqual([savedPhoto]);
   });
 
+  test('keeps an unsent media-only message as a draft, unless one was written since', () => {
+    const manager = new AppDraftsManager();
+    const photo = {_: 'photo', id: 200} as any;
+    const richMessage = {_: 'richMessage', pFlags: {}, documents: [] as any[], photos: [photo], blocks: [
+      {_: 'pageBlockPhoto', pFlags: {}, photo_id: 200, caption: {_: 'pageCaption', text: {_: 'textEmpty'}, credit: {_: 'textEmpty'}}}
+    ]} as any;
+    const set = vi.fn();
+    Object.assign(manager as any, {
+      appDocsManager: {saveDoc: (value: any) => value},
+      appPhotosManager: {savePhoto: (value: any) => value},
+      appStateManager: {storage: {set}},
+      rootScope: {dispatchEvent: vi.fn()},
+      drafts: {}
+    });
+
+    manager.restoreDraft(peerId, undefined, '', [], richMessage);
+    manager.restoreDraft(peerId, undefined, 'unsent later');
+
+    const reopened = structuredClone(set.mock.calls[0][0].drafts);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(Object.values(reopened)).toEqual([expect.objectContaining({message: '', entities: undefined, rich_message: richMessage})]);
+    expect(manager.getDraft(peerId).rich_message.photos).toEqual([photo]);
+  });
+
   test('retries an equal locally-persisted draft after a failed cloud save', async() => {
     const manager = new AppDraftsManager();
     const richMessage = makeRichMessage();

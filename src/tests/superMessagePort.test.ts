@@ -354,3 +354,23 @@ describe('media uploads across the manager worker port', () => {
     expect(mediaMocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   });
 });
+
+describe('the text of a failed send across the manager worker port', () => {
+  test('reaches the caller and stays out of the logs of both ends', async() => {
+    const {client, worker} = createPair();
+    const unsent = {text: 'private words', messages: 1};
+    worker.addEventListener('call', (): Promise<never> => Promise.reject({type: 'OFFLINE', unsent}));
+    const logged: unknown[][] = [];
+    const record = (...args: unknown[]): void => void logged.push(args);
+    (worker as any).log.error = record;
+    (client as any).log.debug = record;
+
+    const promise = client.invoke('call', {kind: 'value'});
+    (client as any).debug = true;
+    await expect(promise).rejects.toEqual({type: 'OFFLINE', unsent});
+
+    const output = JSON.stringify(logged);
+    expect(output.match(/OFFLINE/g)).toHaveLength(2);
+    expect(output).not.toContain('private words');
+  });
+});
