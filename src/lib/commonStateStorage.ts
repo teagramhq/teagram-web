@@ -2,6 +2,7 @@ import type {BroadcastEvents} from '@lib/rootScope';
 import {LangPackDifference} from '@layer';
 import {CommonDatabase, getCommonDatabaseState} from '@config/databases/state';
 import {MOUNT_CLASS_TO} from '@config/debug';
+import {getServerStoragePrefix} from '@config/serverContext';
 import {StateSettings} from '@config/state';
 
 import AppStorage from '@lib/storage';
@@ -46,6 +47,13 @@ type AppStorageValue = {
   passcode: PasscodeStorageValue;
 };
 
+/**
+ * Chosen when the module loads. A page loads it before it learns that it is for a custom server, so it keeps these
+ * values in the database of the default one, while the workers of that server have them in its own
+ */
+const db = getCommonDatabaseState();
+const isCustomServer = !!getServerStoragePrefix();
+
 const setPasscodeMode = (settings: StateSettings, enabled: boolean): StateSettings =>
   ({...settings, passcode: {...settings.passcode, enabled}});
 
@@ -72,10 +80,16 @@ class CommonIDBStorage extends IDBStorage<CommonDatabase> {
     const settings: StateSettings = values[keys.indexOf('settings')];
     // * one transaction, so no change of the mode gets between reading it and writing the settings
     return super.save(keys, values, settings && ['session', 'localStorage__encrypted'] as any, settings && ((store) => {
-      const passcode = store.get('passcode');
-      const record = store.transaction.objectStore('localStorage__encrypted').count('data');
-      record.onsuccess = () => {
-        store.put(setPasscodeMode(settings, getPasscodeMode(passcode.result, !!record.result)), 'settings');
+      const previous: IDBRequest<StateSettings> = store.get('settings');
+      // * after the values have been put
+      previous.onsuccess = () => {
+        const passcode = store.get('passcode');
+        const record = store.transaction.objectStore('localStorage__encrypted').count('data');
+        record.onsuccess = () => {
+          store.put(setPasscodeMode(settings, getPasscodeMode(
+            passcode.result, !!record.result, isCustomServer && previous.result?.passcode?.enabled
+          )), 'settings');
+        };
       };
     }));
   }
@@ -83,22 +97,25 @@ class CommonIDBStorage extends IDBStorage<CommonDatabase> {
 
 class CommonStateStorage extends AppStorage<AppStorageValue, CommonDatabase> {
   constructor() {
-    super(getCommonDatabaseState(), 'session', ['passcode']);
+    super(db, 'session', ['passcode']);
   }
 
   protected getPlainStorage() {
-    return new CommonIDBStorage(getCommonDatabaseState(), 'session');
+    return new CommonIDBStorage(db, 'session');
   }
 }
 
 const commonStateStorage = new CommonStateStorage();
 
 // * the same mode every write is checked against
-isPasscodeStoragePersisted().then((isUsingPasscode) => {
-  DeferredIsUsingPasscode.resolveDeferred(isUsingPasscode);
-}).catch((error) => {
-  console.error('failed to load passcode state; storage access remains blocked', error);
-});
+DeferredIsUsingPasscode.load = () => {
+  DeferredIsUsingPasscode.load = undefined;
+  isPasscodeStoragePersisted().then((isUsingPasscode) => {
+    DeferredIsUsingPasscode.resolveDeferred(isUsingPasscode);
+  }).catch((error) => {
+    console.error('failed to load passcode state; storage access remains blocked', error);
+  });
+};
 
 MOUNT_CLASS_TO.commonStateStorage = commonStateStorage;
 export default commonStateStorage;

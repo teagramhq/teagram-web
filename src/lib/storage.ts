@@ -197,9 +197,18 @@ export default class AppStorage<
       (this.isEncryptable && !!DeferredIsUsingPasscode.isUsingPasscodeUndeferred());
   }
 
-  private rejectWrite(deferred: CancellablePromise<void>, error: unknown) {
-    deferred.catch(noop); // * not every caller waits for the write
+  /** Whether the caller is told: a failed write of the other values passes for a stored one */
+  private rejectWrite(deferred: CancellablePromise<void>, error: unknown, keys: string[], force?: boolean) {
+    if(!(
+      force ||
+      keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) ||
+      error instanceof AppStorageMigrationError ||
+      this.isPasscodeError(error)
+    )) return false;
+
+    deferred.catch(noop); // * logged already, and not every caller waits for the write
     deferred.reject(error);
+    return true;
   }
 
   private _save = async() => {
@@ -235,12 +244,8 @@ export default class AppStorage<
         // console.log('setItem: have set', key/* , value */);
       } catch(e) {
         // this.useCS = false;
-        if(shouldRejectOnSaveError || keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
+        if(this.rejectWrite(deferred, e, keys, shouldRejectOnSaveError)) {
           this.log.error('set error for sensitive storage values', e, keys);
-          deferred.reject(e);
-        } else if(this.isPasscodeError(e)) {
-          this.log.error('set error in passcode storage', e, keys);
-          this.rejectWrite(deferred, e);
         } else {
           this.log.error('set error', e, keys, values);
         }
@@ -277,11 +282,7 @@ export default class AppStorage<
         await this.write((storage) => storage.delete(keys));
       } catch(e) {
         this.log.error('delete error', e, keys);
-        if(keys.some((key) => this.sensitiveKeys.has(key as keyof Storage)) || e instanceof AppStorageMigrationError) {
-          deferred.reject(e);
-        } else if(this.isPasscodeError(e)) {
-          this.rejectWrite(deferred, e);
-        }
+        this.rejectWrite(deferred, e, keys);
       }
     }
 

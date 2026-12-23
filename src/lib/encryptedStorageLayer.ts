@@ -1,16 +1,13 @@
 import {Database} from '@config/databases';
 import {getCommonDatabaseState} from '@config/databases/state';
-import DEBUG from '@config/debug';
 import toArray from '@helpers/array/toArray';
 import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import convertToUint8Array from '@helpers/bytes/convertToUint8Array';
-import {IS_WORKER} from '@helpers/context';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
 
 import cryptoMessagePort from '@lib/crypto/cryptoMessagePort';
 import IDBStorage from '@lib/files/idb';
 import {logger, Logger} from '@lib/logger';
-import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import {PasscodeStorageError, withPasscodeStorageLock} from '@lib/passcode/storageLock';
 
@@ -219,7 +216,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     this.pendingSaves = [];
 
     try {
-      const startTime = performance.now();
       const activeKey = await EncryptionKeyStore.get();
       const key = rekeyTo ?? activeKey;
       // * a passcode change can find the record under the old or, when rolling back, under the new key
@@ -264,11 +260,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
         // * replaced since it was read, by a tab of the previous build: that one does not take the lock
         if(!unread) throw new PasscodeStorageError();
-      }
-
-      if(DEBUG && IS_WORKER) {
-        MTProtoMessagePort.getInstance<false>().invokeVoid('log', `[${this.db.name}-${this.encryptedStoreName}] saved ` +
-          `${this.transitionRecord.length} bytes in ${performance.now() - startTime | 0}ms`);
       }
     } catch(error) {
       this.replaceData();
@@ -326,7 +317,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   private saveToIDBThrottled = asyncThrottle(
     () => this.writePending().catch((error) => {
-      this.log.error('could not save encrypted data', error); // * the saves have been rejected with it
+      this.log.error('save', error); // * the saves have been rejected with it
     }),
     EncryptedStorageLayer.STORAGE_THROTTLE_TIME_MS
   );
@@ -399,10 +390,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   // * The methods below are for passcode transitions and migrations. The caller holds the passcode storage lock
 
-  public async readEntries(): Promise<IDBStorage.Entries> {
-    return (await this.readForTransition()).entries;
-  }
-
   /**
    * `restore` puts the record back the way it was found, after a failed migration. Only over what this instance
    * has left there: what another tab has written since is newer, and stays
@@ -420,7 +407,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
         if(await this.storage.compareAndSave(EncryptedStorageLayer.STORAGE_KEY, this.transitionRecord, ciphertext)) {
           if(!ciphertext) this.lastRecord = undefined;
         } else {
-          this.log.warn('not restored, there is a newer record');
+          this.log.warn('a newer record stays');
         }
 
         this.setData(await this.read());

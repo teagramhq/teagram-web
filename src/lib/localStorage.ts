@@ -416,7 +416,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     if(this.warnAboutEncrypting('loadEncryptable')) return;
 
     const encryptedStorage = await this.getEncryptedStorage();
-    await encryptedStorage.readEntries();
+    await encryptedStorage.readForTransition();
   }
 
   public async reEncryptEncryptable(encryptionKey?: CryptoKey) {

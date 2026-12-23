@@ -1,6 +1,7 @@
 import type {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import type {ChatPhoto, UserProfilePhoto} from '@layer';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {isPasscodeStoragePersisted, PasscodeStorageError} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
 import bytesFromHex from '@helpers/bytes/bytesFromHex';
 import bytesToHex from '@helpers/bytes/bytesToHex';
@@ -259,6 +260,8 @@ export async function disableChatPageSnapshots(token?: string) {
 }
 
 export async function enableChatPageSnapshots(token?: string) {
+  // * a custom server can have the passcode on without the entry the storage looks for
+  if(await isPasscodeStoragePersisted()) throw new PasscodeStorageError();
   await snapshotStorage.unblockSnapshots(token);
   disabled = false;
 }

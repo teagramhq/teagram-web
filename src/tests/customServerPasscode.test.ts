@@ -1,0 +1,239 @@
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
+
+import {SETTINGS_INIT} from '@config/state';
+
+// * a fake key that simply xors the payload
+const KEY = {id: 0x2b} as any as CryptoKey;
+const crypt = (bytes: Uint8Array) => new Uint8Array(Array.from(bytes, (byte) => byte ^ (KEY as any).id));
+const encryptForTest = (data: unknown) => crypt(new TextEncoder().encode(JSON.stringify(data)));
+
+vi.mock('@lib/crypto/cryptoMessagePort', () => ({
+  default: {
+    invokeCryptoNew: async({args: [{key, data, encryptedData}]}: any) => new Uint8Array(data ?? encryptedData).map((byte) => byte ^ key.id)
+  }
+}));
+
+const PASSCODE = 'right';
+const hash = (passcode: string) => new TextEncoder().encode(passcode);
+const entry = () => ({verificationHash: hash(PASSCODE), verificationSalt: new Uint8Array([2]), encryptionSalt: new Uint8Array([3])});
+vi.mock('@lib/passcode/utils', () => ({
+  hashPasscode: async(passcode: string) => hash(passcode),
+  deriveEncryptionKey: async() => KEY,
+  createEncryptionArtifactsForPasscode: async() => ({...entry(), encryptionKey: KEY})
+}));
+
+const invoke = vi.hoisted(() => ({worker: undefined as (type: string, payload?: any) => Promise<any>, saveSettings: undefined as (settings: any) => Promise<any>}));
+vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
+  rootScope: {dispatchEvent: () => {}, managers: {appStateManager: {getState: async() => ({settings: SETTINGS_INIT})}}},
+  apiManagerProxy: {invoke: (type: string, payload?: any) => invoke.worker(type, payload), invokeVoid: () => {}, serviceMessagePort: {invoke: async() => {}}}
+})}));
+vi.mock('@stores/appSettings', () => ({
+  useAppSettings: () => [{}, (_: string, __: string, enabled: boolean) => invoke.saveSettings({...SETTINGS_INIT, passcode: {enabled}})],
+  setAppSettingsSilent: () => {}
+}));
+vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {lock: async() => {}}}));
+
+const SERVER_ID = `custom-${'a'.repeat(64)}`;
+const runtime = globalThis as any;
+const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
+
+const load = async() => {
+  const [{default: commonStateStorage}, {default: DeferredIsUsingPasscode}, {default: EncryptionKeyStore}] = await Promise.all([
+    import('@lib/commonStateStorage'), import('@lib/passcode/deferredIsUsingPasscode'), import('@lib/passcode/keyStore')
+  ]);
+  return {commonStateStorage, DeferredIsUsingPasscode, EncryptionKeyStore};
+};
+
+/** The storage of a page loads before the page knows its server, see `bootstrap.ts` */
+async function openPage(serverId = SERVER_ID) {
+  vi.resetModules();
+  setServer();
+  const page = await load();
+  setServer(serverId);
+  const [{usePasscodeActions}, {default: sessionStorage}] = await Promise.all([import('@lib/passcode/actions'), import('@lib/sessionStorage')]);
+  // * a page has its worker do this
+  (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => invoke.worker('localStorageEncryptedProxy', {type, args});
+  return {...page, ...usePasscodeActions()};
+}
+
+/** A worker is started for its server */
+async function openWorker(serverId = SERVER_ID) {
+  vi.resetModules();
+  setServer(serverId);
+  const worker = await load();
+  const [{default: EncryptedStorageLayer}, {default: sessionStorage}, {default: AccountController}, {default: encryptAccounts}, {withPasscodeStorageLock}, {getCommonDatabaseState}, snapshots] = await Promise.all([
+    import('@lib/encryptedStorageLayer'), import('@lib/sessionStorage'), import('@lib/accounts/accountController'),
+    import('@lib/passcode/encryptAccounts'), import('@lib/passcode/storageLock'), import('@config/databases/state'),
+    import('@lib/chatPageSnapshot')
+  ]);
+  const layer = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
+  (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => (layer as any)[type](...args);
+  (sessionStorage as any).warnAboutEncrypting = () => false;
+  invoke.saveSettings = (settings) => worker.commonStateStorage.set({settings});
+  invoke.worker = async(type, payload) => {
+    if(type === 'localStorageEncryptedProxy') return (layer as any)[payload.type](...payload.args);
+    if(type === 'saveEncryptionKey') worker.EncryptionKeyStore.save(payload);
+    // * what `index.worker.ts` does with the accounts
+    if(type === 'toggleUsingPasscode') await withPasscodeStorageLock(async() => {
+      worker.EncryptionKeyStore.save(payload.encryptionKey);
+      await encryptAccounts();
+      worker.DeferredIsUsingPasscode.resolveDeferred(true);
+    });
+  };
+  return {...worker, AccountController, snapshots, sessionStorage, encryptAccounts};
+}
+
+const COMMON = 'tweb-common';
+const OWN = `tweb-${SERVER_ID}-common`;
+
+async function access(name: string, storeName: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest) {
+  const [{default: IDBStorage}, {getCommonDatabaseState}] = await Promise.all([import('@lib/files/idb'), import('@config/databases/state')]);
+  const storage = new IDBStorage({...getCommonDatabaseState(), name}, storeName as any) as any;
+  return storage.getObjectStore(mode, run);
+}
+const read = (name: string, key: string, storeName = 'session') => access(name, storeName, 'readonly', (store) => store.get(key));
+const write = (name: string, key: string, value: unknown, storeName = 'session') => access(name, storeName, 'readwrite', (store) => store.put(value, key));
+
+const settingsOf = (enabled: boolean) => ({...SETTINGS_INIT, passcode: {enabled}});
+
+beforeAll(() => {
+  runtime.Uint8Array = new TextEncoder().encode('').constructor;
+});
+
+beforeEach(async() => {
+  setServer();
+  for(const name of [COMMON, OWN]) {
+    for(const storeName of ['session', 'localStorage__encrypted']) await access(name, storeName, 'readwrite', (store) => store.clear());
+  }
+});
+
+afterEach(() => {
+  setServer();
+  vi.restoreAllMocks();
+});
+
+/** Turned on in the previous build: the page wrote the passcode to its database, the worker the flag and the accounts */
+async function turnOnInPreviousBuild() {
+  await write(COMMON, 'passcode', entry());
+  await write(COMMON, 'settings', settingsOf(true));
+  await write(OWN, 'settings', settingsOf(true));
+  await write(OWN, 'data', encryptForTest({account1: {userId: 7}}), 'localStorage__encrypted');
+}
+
+describe('a passcode turned on for a custom server in the previous build', () => {
+  beforeEach(turnOnInPreviousBuild);
+
+  it.each([false, true])('locks the first start and unlocks with the account signed in, default server started before: %s', async(startDefault) => {
+    if(startDefault) {
+      const page = await openPage('default');
+      expect(await page.DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+      await page.commonStateStorage.set({settings: await page.commonStateStorage.get('settings')});
+      expect((await read(COMMON, 'settings')).passcode.enabled).toBe(false);
+    }
+
+    const page = await openPage();
+    const worker = await openWorker();
+    expect(await page.DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+    expect(await worker.DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+    expect((await page.commonStateStorage.get('settings')).passcode.enabled).toBe(true);
+
+    expect(await page.isMyPasscode('wrong')).toBe(false);
+    expect(await page.isMyPasscode(PASSCODE)).toBe(true);
+    await page.unlockWithPasscode(PASSCODE);
+    expect((await worker.AccountController.get(1)).userId).toBe(7);
+  });
+
+  it('stays on whatever a tab saves in the settings', async() => {
+    const worker = await openWorker();
+
+    await worker.commonStateStorage.set({settings: {...settingsOf(false), messagesTextSize: 20} as any});
+
+    expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 20, passcode: {enabled: true}});
+    expect(await (await openPage()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  });
+
+  it('refuses what a tab that believes it is off writes', async() => {
+    const worker = await openWorker();
+    worker.DeferredIsUsingPasscode.resolveDeferred(false);
+
+    await expect(worker.AccountController.updateStorageForLegacy({dc2_auth_key: 'secret', userId: 1 as any})).rejects.toThrow('passcode');
+  });
+
+  it('keeps the chat page snapshots blocked', async() => {
+    const {snapshots} = await openWorker();
+    await expect(snapshots.enableChatPageSnapshots()).rejects.toThrow('passcode');
+  });
+
+  it('stays on until a logout of everything has finished', async() => {
+    await openWorker();
+    const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
+
+    await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+
+    const {default: clearAgain} = await import('@lib/passcode/clearPasscodeStorage');
+    await clearAgain(() => []);
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+  });
+});
+
+describe('the passcode of a custom server', () => {
+  it('turns on, and is asked for after a reload', async() => {
+    const page = await openPage();
+    await openWorker();
+
+    await page.enablePasscode(PASSCODE);
+
+    // * the page keeps it where the previous build does
+    expect(await read(COMMON, 'passcode')).toMatchObject({recoveryPending: false});
+    expect(await read(OWN, 'passcode')).toBeUndefined();
+    expect(await (await openPage()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  });
+
+  it.each([
+    ['before the accounts are encrypted', false], ['right after', true]
+  ])('is on exactly when the accounts are encrypted, with a setup that stops %s', async(_name, isEncrypted) => {
+    const worker = await openWorker();
+    worker.EncryptionKeyStore.save(KEY);
+    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementation(async() => {
+      if(isEncrypted) await write(OWN, 'data', encryptForTest({}), 'localStorage__encrypted');
+      throw new Error('stopped');
+    });
+
+    await expect(worker.encryptAccounts()).rejects.toThrow('stopped');
+
+    expect(await (await openPage()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(isEncrypted);
+  });
+
+  it('stays on when a tab saves its settings while the accounts are being encrypted', async() => {
+    const worker = await openWorker();
+    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementation(async() => {
+      await worker.commonStateStorage.set({settings: settingsOf(false) as any});
+      await write(OWN, 'data', encryptForTest({}), 'localStorage__encrypted');
+    });
+
+    await worker.encryptAccounts();
+
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  });
+
+  it('is not the one of the default server', async() => {
+    await write(COMMON, 'passcode', entry());
+    await write(COMMON, 'settings', settingsOf(true));
+    await write(COMMON, 'data', encryptForTest({account1: {userId: 1}}), 'localStorage__encrypted');
+
+    expect(await (await openPage()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+    expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+    expect(await (await openPage('default')).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  });
+});
+
+it('takes a record left behind without the passcode for a dead one on the default server', async() => {
+  await write(COMMON, 'settings', settingsOf(true));
+  await write(COMMON, 'data', encryptForTest({}), 'localStorage__encrypted');
+
+  expect(await (await openPage('default')).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+});

@@ -301,8 +301,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     return this.getObjectStore('readwrite', (objectStore) => objectStore.clear(), DEBUG ? 'clear' : '', storeName);
   }
 
-  /** `afterPut` can go on in the same transaction */
-  public save(entryName: string | string[], value: any | any[], storeName?: StoreName | StoreName[], afterPut?: (objectStore: IDBObjectStore) => void) {
+  /** `beforePut` can go on in the same transaction */
+  public save(entryName: string | string[], value: any | any[], storeName?: StoreName | StoreName[], beforePut?: (objectStore: IDBObjectStore) => void) {
     // const handleError = (error: Error) => {
     //   this.log.error('save: transaction error:', entryName, value, db, error, error && error.name);
     //   if((!error || error.name === 'InvalidStateError')/*  && false */) {
@@ -321,8 +321,8 @@ class IDBStorage<T extends Database<any>, StoreName extends string = T['stores']
     }
 
     return this.getObjectStore('readwrite', (objectStore) => {
+      beforePut?.(objectStore);
       const promises = (entryName as string[]).map((entryName, idx) => objectStore.put(value[idx], entryName));
-      afterPut?.(objectStore);
       return isArray ? promises : promises[0];
     }, DEBUG ? 'save: ' + (entryName as string[]).join(', ') : '', storeName);
   }

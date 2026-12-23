@@ -1139,6 +1139,52 @@ describe('a tab that still believes the passcode is off', () => {
     expect(await new b.IDBStorage(b.getDatabaseState(2), 'webapp').get('token')).toBe('before');
   });
 
+  /** The stores a batch of messages is saved to at the same moment */
+  const openStores = (b: Tab) => (['users', 'chats', 'dialogs'] as const)
+  .map((name) => new b.AppStorage<{key: string}, any>(b.getDatabaseState(2), name));
+
+  it('checks the passcode mode once for saves made together, and again for the next ones', async() => {
+    const b = await openTab({passcode: false});
+    const stores = openStores(b);
+    const get = vi.spyOn(b.IDBStorage.prototype, 'get');
+
+    await Promise.all(stores.map((storage) => storage.set({key: 'first'})));
+    expect(get.mock.calls.filter(([key]) => key === 'passcode')).toHaveLength(1);
+
+    // * another tab enables the passcode
+    await b.record.save('data', encryptForTest({}, KEY));
+    await Promise.all(stores.map((storage) => expect(storage.set({key: 'secret'})).rejects.toThrow('passcode')));
+    for(const name of ['users', 'chats', 'dialogs']) {
+      expect(await new b.IDBStorage(b.getDatabaseState(2), name as any).get('key')).toBe('first');
+    }
+  });
+
+  it('fails only the save the disk refuses among those made together', async() => {
+    const b = await openTab({passcode: false});
+    const {writePasscodeStorage} = await import('@lib/passcode/storageLock');
+    const encrypted = vi.fn();
+
+    const results = await Promise.allSettled([
+      writePasscodeStorage(() => Promise.reject(new Error('disk failure')), encrypted),
+      writePasscodeStorage(async() => 'stored', encrypted)
+    ]);
+
+    expect(results).toEqual([{status: 'rejected', reason: new Error('disk failure')}, {status: 'fulfilled', value: 'stored'}]);
+    expect(encrypted).not.toHaveBeenCalled();
+    expect(b.DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(false);
+  });
+
+  it('checks again after the lock was refused to saves made together', async() => {
+    const b = await openTab({passcode: false});
+    const stores = openStores(b);
+    const request = vi.spyOn(navigator.locks, 'request').mockRejectedValue(new Error('lock refused'));
+    await Promise.all(stores.map((storage) => expect(storage.set({key: 'refused'})).rejects.toThrow('passcode')));
+    request.mockRestore();
+    await Promise.all(stores.map((storage) => storage.set({key: 'stored'})));
+
+    expect(await new b.IDBStorage(b.getDatabaseState(2), 'users').get('key')).toBe('stored');
+  });
+
   it('rejects a save and a delete when the lock is refused', async() => {
     const b = await openTab({passcode: false});
     const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(2), 'webapp');

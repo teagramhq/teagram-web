@@ -22,6 +22,7 @@ import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
+import encryptAccounts from '@lib/passcode/encryptAccounts';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
 import {isPasscodeStoragePersisted, PasscodeStorageError, withPasscodeStorageLock} from '@lib/passcode/storageLock';
@@ -287,7 +288,7 @@ port.addMultipleEventsListeners({
         await AppStorage.toggleEncryptedForAll(payload.isUsingPasscode);
         appStorageMigrated = true;
 
-        if(payload.isUsingPasscode) await sessionStorage.encryptEncryptable();
+        if(payload.isUsingPasscode) await encryptAccounts();
         else await sessionStorage.decryptEncryptable();
       } catch(error) {
         const rollbackErrors: unknown[] = [];
@@ -313,7 +314,7 @@ port.addMultipleEventsListeners({
             }
 
             try {
-              await sessionStorage.encryptEncryptable();
+              await encryptAccounts();
             } catch(recoveryError) {
               recoveryErrors.push(recoveryError);
             }
