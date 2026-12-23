@@ -5,6 +5,8 @@ const REFUSED_LINK_KEY = 'teagram.server-link-refused.v1';
 export type RefusedServerLink = 'Teagram.Server.LinkRefused' | 'Teagram.Server.LinkUnopened';
 
 const listeners = new Set<() => void>();
+// keeps the line in this document when storage refuses the write
+let refused: RefusedServerLink | undefined;
 
 export function getRefusedServerLinkKey(server: string): RefusedServerLink {
   // the first line would not be true there: server.teagram.io is Teagram's server too
@@ -12,6 +14,7 @@ export function getRefusedServerLinkKey(server: string): RefusedServerLink {
 }
 
 export function refuseServerLink(key: RefusedServerLink) {
+  refused = key;
   try {
     sessionStorage.setItem(REFUSED_LINK_KEY, key);
   } catch{}
@@ -19,13 +22,14 @@ export function refuseServerLink(key: RefusedServerLink) {
 }
 
 export function getRefusedServerLink(consume?: boolean) {
+  let key = refused;
+  if(consume) refused = undefined;
   try {
-    const key = sessionStorage.getItem(REFUSED_LINK_KEY) as RefusedServerLink | null;
+    key ||= sessionStorage.getItem(REFUSED_LINK_KEY) as RefusedServerLink;
     if(consume) sessionStorage.removeItem(REFUSED_LINK_KEY);
-    return key || undefined;
-  } catch{
-    return undefined;
-  }
+  } catch{}
+
+  return key || undefined;
 }
 
 export function subscribeToRefusedServerLink(listener: () => void) {

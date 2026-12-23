@@ -188,6 +188,29 @@ namespace I18n {
     ]).then(([langPack]) => langPack);
   }
 
+  const SERVER_STRINGS = BOOT_SHELL_STRINGS.filter((key) => key.startsWith('Teagram.Server.'));
+
+  // * a pack stored by an earlier release lacks the server strings added since, and nothing else
+  // * brings them before the next language change. Stored too, so a later difference keeps them
+  async function addMissingServerStrings(langPack: LangPackDifference) {
+    const usable = new Set(langPack.strings.filter((string) => {
+      return string._ !== 'langPackString' || (string.value && string.value !== string.key);
+    }).map((string) => string.key));
+    if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
+
+    try {
+      const local = await loadLocalLangPack();
+      const missing = local.strings.filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
+      missing.forEach((string) => (string as LocalLangPackString).local = true);
+      langPack = {...langPack, strings: langPack.strings.concat(missing)};
+      await commonStateStorage.set({langPack});
+    } catch(error) {
+      console.error('Could not add missing server strings', error);
+    }
+
+    return langPack;
+  }
+
   export function getCacheLangPackAndApply() {
     return cacheLangPackPromise ||= getCacheLangPack(true).then(async(langPack) => {
       if(!langPack) {
@@ -195,6 +218,7 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
+      langPack = await addMissingServerStrings(langPack);
       setLangCode(langPack.lang_code);
       applyLangPack(langPack);
       return langPack;
