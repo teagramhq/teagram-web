@@ -1,6 +1,9 @@
 import renderToImage from '@components/mediaEditor/finalRender/renderToImage';
 import {loadTexture} from '@components/mediaEditor/webgl/loadTexture';
 
+// the video loader brings the whole app with it, which starts its workers on import and fetches their scripts
+vi.mock('@components/mediaEditor/canvas/createVideoForDrawing', () => ({default: vi.fn()}));
+
 async function render(isEditingForAvatar: boolean) {
   const paints: string[] = [];
   const ctx = {
