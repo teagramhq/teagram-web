@@ -4599,6 +4599,7 @@ const lang = {
   'Teagram.Chat.PeerChangeFailed': '%@ couldn\'t be opened. Reopen it to try again.',
   'Teagram.Chat.PeerChangeFailedUnnamed': 'This chat couldn\'t be opened. Reopen it to try again.',
   'Teagram.Media.PhotoPreparationFailed': '%@ couldn\'t be prepared. Remove it or press Send to try again.',
+  'Teagram.Media.PhotoUnreadable': '%@ couldn\'t be opened. Close this and attach your files again without it.',
   'Teagram.Media.SelectionChanged': 'Attachments changed, so nothing was sent. Send again.',
   'Teagram.Invite.Title': 'Invite friends',
   'Teagram.Invite.Title.SearchKeywords': 'invite, link, friends, sign up',

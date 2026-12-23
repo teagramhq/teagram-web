@@ -4,7 +4,7 @@ import {test} from './workerContext';
 // The server takes a photo as JPEG only. What the send popup hands to the app is checked here, in a
 // real browser: jsdom neither decodes nor encodes images.
 
-type Picture = {name: string, type: string};
+type Picture = {name: string, type: string, broken?: boolean};
 
 async function openSandbox(page: Page) {
   await page.goto('/?popups=1');
@@ -31,8 +31,10 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
     context.fillStyle = '#f00';
     context.fillRect(width / 2, 0, width / 2, height);
 
-    const files = await Promise.all(pictures.map(async({name, type}) => {
-      const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, type));
+    const files = await Promise.all(pictures.map(async({name, type, broken}) => {
+      const blob = broken ?
+        new Blob(['not a picture'], {type}) :
+        await new Promise<Blob>((resolve) => canvas.toBlob(resolve, type));
       return new File([blob], name, {type: blob.type});
     }));
     if(failEncoding) {
@@ -181,6 +183,18 @@ test('a JPEG within the size limit goes as it is with no encoder', async({page})
   await popup.locator('.btn-primary').first().click();
   const [photo] = await sentPictures(page);
   expect(photo).toMatchObject({type: 'image/jpeg', width: 800, unchanged: true});
+});
+
+test('a JPEG that cannot be decoded is held back', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'broken.jpg', type: 'image/jpeg', broken: true}]);
+
+  const toast = page.locator('.toast.is-visible');
+  const told = 'broken.jpg couldn\'t be opened. Close this and attach your files again without it.';
+  await expect(toast).toHaveText(told);
+  await popup.locator('.popup-title').click();
+  await popup.locator('.btn-primary').first().click();
+  await expect(toast).toHaveText(told);
+  expect(await hasSent(page)).toBe(false);
 });
 
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas

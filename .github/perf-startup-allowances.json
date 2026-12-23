@@ -35,8 +35,8 @@
     "issue": "MAIN-5153"
   },
   {
-    "bytes": 1070,
-    "reason": "A local production build measures 1,070 B of chat-list growth over master 8691e5f: the send popup holds back a photo that could not be prepared and a send whose attachments changed while it waited, and says so in two new strings",
+    "bytes": 1419,
+    "reason": "A local production build measures 1,419 B of chat-list growth over master 8691e5f: the send popup holds back a photo that could not be prepared or decoded and a send whose attachments changed while it waited, and says so in three new strings",
     "issue": "MAIN-5624"
   }
 ]

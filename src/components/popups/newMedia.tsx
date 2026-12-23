@@ -992,7 +992,7 @@ export default function showNewMediaPopup(
 
     const failedPhoto = willAttach.sendFileDetails.find((params) => failedPhotos.has(params));
     if(failedPhoto) {
-      toastFailedPhoto(failedPhoto);
+      toastFailedPhoto(failedPhoto, failedPhoto.width);
       attachFiles(); // * tries again
       return;
     }
@@ -1224,9 +1224,10 @@ export default function showNewMediaPopup(
     return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
   }
 
-  function toastFailedPhoto(params: SendFileParams) {
+  function toastFailedPhoto(params: SendFileParams, width: number) {
     toastNew({
-      langPackKey: 'Teagram.Media.PhotoPreparationFailed',
+      // * a photo that didn't decode has no size on screen, so there's nothing to remove it by
+      langPackKey: width ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
       langPackArguments: [(params.file as File).name]
     });
   }
@@ -1533,6 +1534,8 @@ export default function showNewMediaPopup(
       updateConfirmLock();
       try {
         await renderImageFromUrlPromise(img, url);
+        // * it settles for a file the browser can't decode too
+        if(!img.naturalWidth) throw new Error('image did not decode');
 
         const mimeType = getFileMimeType(params.file) as MTMimeType;
         const scaled = await scaleImageForTelegram(img, mimeType, file.size, params.objectURLs, true);
@@ -1543,12 +1546,12 @@ export default function showNewMediaPopup(
       } catch(err) {
         console.error('photo preparation error', err);
 
-        // * a GIF, or a JPEG within the size limit, can still go out as it is
+        // * a GIF, or a JPEG within the size limit, can still go out as it is, if it decoded
         const mimeType = getFileMimeType(file);
         const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT;
-        if(mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
+        if(!img.naturalWidth || mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
           failedPhotos.add(params);
-          if(!context.destroyed) toastFailedPhoto(params);
+          if(!context.destroyed) toastFailedPhoto(params, img.naturalWidth);
         }
       } finally {
         preparingPhotos.delete(params);
