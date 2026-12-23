@@ -638,6 +638,8 @@ test.each([
     await vi.waitFor(() => expect(onUnsent).toHaveBeenCalled());
     const entities = unsent.text.includes('def') ? [{_: 'messageEntityBold', offset: unsent.offset, length: 3}] : [];
     expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: unsent.text, entities, messages: unsent.messages}, undefined);
+    // a queued part is not waited for: it could keep the unsent text back for as long as its request takes
+    expect(sending.sendText.mock.calls.map(([{settleOnQueued}]) => settleOnQueued)).toEqual([true, true]);
   } finally {sending.restore();}
 });
 

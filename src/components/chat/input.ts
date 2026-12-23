@@ -5235,7 +5235,9 @@ export default class ChatInput {
           noWebPage: richMessage ? true : sendTextParams.noWebPage,
           webPage: richMessage || index ? undefined : sendTextParams.webPage,
           webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
-          invertMedia: richMessage ? undefined : sendTextParams.invertMedia
+          invertMedia: richMessage ? undefined : sendTextParams.invertMedia,
+          // * a queued part is not to keep back the text of one that failed
+          settleOnQueued: parts.length > 1
         });
         return {sent, part: unsent};
       });

@@ -1117,4 +1117,25 @@ describe('text split into several messages', () => {
       unsent: {...unsent, entities: []}
     });
   });
+
+  test('names the unsent part while the queued ones are still on their way', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    check.mockResolvedValueOnce(options).mockRejectedValueOnce({type: 'OFFLINE'});
+
+    let failure: unknown;
+    void manager.sendText({peerId, text: 'abc def ghi'}).catch((error) => failure = error);
+    await vi.waitFor(() => expect(failure).toEqual({type: 'OFFLINE', unsent: {text: 'def ', entities: [], messages: 1}}));
+    expect(invokeApiAfter).toHaveBeenCalledTimes(2);
+  });
+
+  test('settles once queued when asked to, without waiting for the server', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+    await manager.sendText({peerId, text: 'abc', settleOnQueued: true});
+    expect(invokeApiAfter).toHaveBeenCalledTimes(1);
+  });
 });

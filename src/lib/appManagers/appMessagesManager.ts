@@ -3172,7 +3172,11 @@ export class AppMessagesManager extends AppManager {
         largeMedia: boolean,
         smallMedia: boolean,
         optional: boolean
-      }>
+      }>,
+      /** called once the message is queued */
+      onQueued: () => void,
+      /** resolves once the message is queued, a failure from there on showing on the message only */
+      settleOnQueued: boolean
     }>
   ): Promise<void> {
     let {peerId, text} = options;
@@ -3493,11 +3497,16 @@ export class AppMessagesManager extends AppManager {
       confirmedPaymentResult: options.confirmedPaymentResult
     });
 
+    options.onQueued?.();
+    if(options.settleOnQueued) {
+      return;
+    }
+
     if(splitted.length === 1) {
       return message.promise.then(noop);
     }
 
-    const sends: TextSend[] = [{sent: message.promise, part: {text: splitted[0], messages: 1}}];
+    const sends: TextSend[] = [{sent: message.promise, part: {text: splitted[0], messages: 1}, queued: Promise.resolve()}];
     let partOffset = splitted[0].length;
     for(let i = 1; i < splitted.length; ++i) {
       const part: UnsentText = {
@@ -3505,7 +3514,9 @@ export class AppMessagesManager extends AppManager {
         entities: originalEntities?.length ? sliceMessageEntities(originalEntities, partOffset, splitted[i].length) : undefined,
         messages: 1
       };
-      sends.push({sent: this.sendText({...options, peerId, text: part.text, entities: part.entities}), part});
+      const queued = deferredPromise<void>();
+      const sent = this.sendText({...options, peerId, text: part.text, entities: part.entities, onQueued: () => queued.resolve()});
+      sends.push({sent, part, queued});
       partOffset += splitted[i].length;
     }
 
