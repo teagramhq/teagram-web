@@ -67,6 +67,8 @@ type MockOptions = {
   refuseExchanges?: boolean,
   discoveryDelay?: number,
   ownUnreachable?: boolean,
+  // the app's own entry module, loaded once the server passed
+  appFails?: boolean,
   // the site's own `/teagram-config.json`: a site locked to one server
   config?: {server: string},
   // answer the app's calls, so sign-in can be walked without a key exchange
@@ -91,6 +93,8 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     seen.requests.push(request.url());
     if(url.origin === APP && url.pathname === '/teagram-config.json' && options.config) {
       await route.fulfill({json: options.config});
+    } else if(url.origin === APP && url.pathname === '/src/index.ts' && options.appFails) {
+      await route.abort();
     } else if(url.origin === APP) {
       if(request.isNavigationRequest()) ++seen.documents;
       url.protocol = dev.protocol;
@@ -265,6 +269,36 @@ test('a name submitted before a failed connection is sent after "Try again"', as
   await expect(username(page)).not.toBeEditable();
   await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 90_000});
   expect(await page.evaluate(() => (window as any).__calls)).toEqual([`auth.sendCode:${USERNAME}`, `auth.signIn:${USERNAME}`]);
+  // the app is still loading through the mock
+  await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
+test('an app that fails to load after "Try again" is said on the card', async({page}, testInfo) => {
+  const options: MockOptions = {ownUnreachable: true, discoveryDelay: 1000, api: {registrationMode: 'closed'}};
+  const seen = await openWeb(page, testInfo, options);
+  const alert = card(page).getByRole('alert');
+  const tryAgain = card(page).getByRole('button', {name: 'Try again'});
+
+  await username(page).fill(USERNAME);
+  await next(page).click();
+  await expect(alert).toContainText('Could not connect to Teagram\'s server', {timeout: 30_000});
+
+  options.ownUnreachable = false;
+  options.appFails = true;
+  await tryAgain.click();
+  await expect.poll(() => seen.requests.some((url) => new URL(url).pathname === '/src/index.ts'), {timeout: 30_000}).toBe(true);
+  await expect(tryAgain).toBeVisible();
+  await expect(alert).toContainText('Could not connect to Teagram\'s server');
+  await expect(username(page)).toHaveValue(USERNAME);
+  await expect(username(page)).toBeEditable();
+  await expect(useAnother(page)).toBeEnabled();
+
+  // the reload gets the app, and the name is still sent
+  options.appFails = false;
+  await tryAgain.click();
+  await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 90_000});
+  expect(await page.evaluate(() => (window as any).__calls)).toEqual([`auth.sendCode:${USERNAME}`, `auth.signIn:${USERNAME}`]);
+  expect(seen.documents).toBe(2);
   // the app is still loading through the mock
   await page.context().unrouteAll({behavior: 'ignoreErrors'});
 });

@@ -153,6 +153,33 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     return key && {key, args: [bold(host)]};
   }
 
+  // The server passed and the app did not load, say after a release replaced its files. A failed
+  // import is not fetched again, so "Try again" reloads, straight into the app.
+  async function startApp(host: string, id: string, discovered: DiscoveredServer, submitted: () => boolean) {
+    try {
+      await dependencies.startApp(host, id, discovered);
+    } catch(error) {
+      console.error('Could not load the app', error);
+      const {view} = card;
+      const own = isOwnServerHost(host);
+      onSubmit = () => {
+        (submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username);
+        sessionStorage.setItem(SERVER_READY_KEY, host);
+        location.reload();
+      };
+      onFoot = () => leaveForServerField(host, view.username);
+      onCreateAccount = onCancel = onHostInput = () => {};
+      view.update({
+        createAccount: false,
+        foot: 'Teagram.Server.UseAnother',
+        serverLine: own ? undefined : host,
+        retry: true,
+        error: {key: own ? 'Teagram.Server.OwnUnreachable' : 'Teagram.Server.Unreachable'}
+      });
+      view.show();
+    }
+  }
+
   /* ---------- Teagram's own server ---------- */
 
   // T1, T4, T5 and T6: the page connects by itself, and says so only in answer to a press.
@@ -237,7 +264,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       connected = true;
       view.handOver(() => submit);
-      await dependencies.startApp(host, profile.id, profile.server);
+      await startApp(host, profile.id, profile.server, () => submit);
     } catch(error) {
       if(!attempt.current()) return;
       if(connected) throw error;
@@ -443,7 +470,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(saved === host && pinState === 'match' && !options.cancel && read(ACTIVE_SERVER_ID_KEY) === profile.id) {
         storeSavedServerTarget(server);
         view.handOver(() => false);
-        await dependencies.startApp(host, profile.id, server);
+        await startApp(host, profile.id, server, () => false);
         return;
       }
       if(onSelected) {
