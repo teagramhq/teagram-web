@@ -164,7 +164,7 @@ test('a PNG pasted while Send is still checking is not sent as it was', async({p
   expect(sent.map(({type}) => type)).toEqual(['image/jpeg', 'image/jpeg']);
 });
 
-test('a JPEG over the size limit that cannot be resized is held back, one within it goes as it is', async({page}) => {
+test('a JPEG over the size limit that cannot be resized is held back', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'wide.jpg', type: 'image/jpeg'}], {failEncoding: true, width: 3000, height: 200});
 
   const toast = page.locator('.toast.is-visible');
@@ -173,11 +173,12 @@ test('a JPEG over the size limit that cannot be resized is held back, one within
   await popup.locator('.btn-primary').first().click();
   await expect(toast).toBeVisible();
   expect(await hasSent(page)).toBe(false);
+});
 
-  // within the limit there is nothing to encode, so a failing encoder changes nothing
-  const small = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
-  await page.evaluate(() => HTMLCanvasElement.prototype.toBlob = (callback) => callback(null));
-  await small.locator('.btn-primary').first().click();
+// within the limit there is nothing to encode, so a failing encoder changes nothing
+test('a JPEG within the size limit goes as it is with no encoder', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}], {failEncoding: true});
+  await popup.locator('.btn-primary').first().click();
   const [photo] = await sentPictures(page);
   expect(photo).toMatchObject({type: 'image/jpeg', width: 800, unchanged: true});
 });
