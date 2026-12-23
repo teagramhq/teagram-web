@@ -35,15 +35,15 @@ vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default
 
 // * what `index.worker.ts` starts besides its message handlers
 const handlers = vi.hoisted(() => ({}) as Record<string, (payload?: any, source?: any) => any>);
+const port = vi.hoisted(() => ({invokeVoid: vi.fn()}));
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
-  public static getInstance() {}
+  public static getInstance() { return port; }
   public static getMasterInstance() {}
   public addMultipleEventsListeners(listeners: any) { Object.assign(handlers, listeners); }
   public async invokeExceptSourceAsync() {}
 }}));
 vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}}}));
 vi.mock('@appManagers/appTabsManager', () => ({default: {start() {}}}));
-vi.mock('@appManagers/apiManager', () => ({ApiManager: {}}));
 vi.mock('@appManagers/pushSingleManager', () => ({default: {name: 'pushSingleManager', registerAgain() {}}}));
 vi.mock('@lib/mainWorker/telegramStickerPackTokenStorageManager', () => ({default: {name: 'telegramStickerPackTokenStorageManager'}}));
 vi.mock('@lib/mainWorker/useAutoLock', () => ({useAutoLock: () => ({})}));
@@ -111,6 +111,7 @@ beforeAll(() => {
 });
 
 beforeEach(async() => {
+  vi.resetModules(); // * a logout closes the connections of its tab
   setServer();
   localStorage.clear();
   for(const name of [COMMON, OWN]) {
@@ -315,4 +316,76 @@ it('takes a record left behind without the passcode for a dead one on the defaul
   await write(COMMON, 'data', encryptForTest({}), 'localStorage__encrypted');
 
   expect(await (await openPage('default')).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+});
+
+describe.each([['the default server', 'default', COMMON], ['a custom server', SERVER_ID, OWN]])('a logout of everything on %s that has not finished', (_name, serverId, database) => {
+  beforeEach(async() => {
+    await write(COMMON, 'passcode', entry());
+    await write(database, 'settings', settingsOf(true));
+    await write(database, 'data', encryptForTest({account1: {userId: 7}}), 'localStorage__encrypted');
+  });
+
+  const logOutHalfway = async() => {
+    await openWorker(serverId);
+    const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
+    await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
+    expect(await read(database, 'data', 'localStorage__encrypted')).toBeUndefined();
+  };
+
+  /** `undefined` while the worker does not answer */
+  const askIsLocked = () => Promise.race([handlers.isLocked(undefined, {}), new Promise<void>((resolve) => setTimeout(resolve, 300))]);
+  /** Over the port of the page: a custom server's page listens to the broadcasts of the default one */
+  const expectReload = async() => {
+    port.invokeVoid.mockClear();
+    expect(await askIsLocked()).toBeUndefined();
+    expect(port.invokeVoid).toHaveBeenCalledWith('event', expect.objectContaining({name: 'logging_out'}));
+  };
+
+  it('is finished by the next start, which then is a signed-out one', async() => {
+    await logOutHalfway();
+    await openPage(serverId);
+    await openWorker(serverId);
+
+    await expectReload();
+
+    const page = await openPage(serverId);
+    const worker = await openWorker(serverId);
+    expect(await page.DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+    expect(await handlers.isLocked(undefined, {})).toBe(false);
+    expect((await worker.AccountController.get(1)).userId).toBeUndefined();
+    await worker.AccountController.update(1, {userId: 9 as any});
+    expect((await (await openWorker(serverId)).AccountController.get(1)).userId).toBe(9);
+  });
+
+  it('is asked to be finished again when that fails too', async() => {
+    await logOutHalfway();
+    await openWorker(serverId);
+    const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
+    vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValueOnce(new Error('disk failure'));
+
+    expect(await askIsLocked()).toBe(true);
+    expect(await askIsLocked()).toBeUndefined();
+  });
+
+  it('reloads a tab that has started before another one finishes it', async() => {
+    const worker = await openWorker(serverId);
+    expect(await worker.DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+    for(const storeName of ['session', 'localStorage__encrypted']) await access(database, storeName, 'readwrite', (store) => store.clear());
+
+    await expectReload();
+    await openWorker(serverId);
+    expect(await handlers.isLocked(undefined, {})).toBe(false);
+  });
+
+  it('does not take a newer sign-in with it when another tab finishes it first', async() => {
+    const worker = await openWorker(serverId);
+    // * what this tab has read before it got the lock
+    vi.spyOn(worker.commonStateStorage, 'get').mockResolvedValueOnce({...entry(), loggingOut: true} as any);
+
+    await expectReload();
+    const reloaded = await openWorker(serverId);
+    expect(await handlers.isLocked(undefined, {})).toBe(true);
+    reloaded.EncryptionKeyStore.save(KEY);
+    expect((await reloaded.AccountController.get(1)).userId).toBe(7);
+  });
 });

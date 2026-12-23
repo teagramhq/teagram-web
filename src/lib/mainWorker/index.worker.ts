@@ -15,6 +15,7 @@ import {getMemoryWriterStats} from '@lib/files/memoryWriter';
 import toggleStorages from '@helpers/toggleStorages';
 import appTabsManager from '@appManagers/appTabsManager';
 import callbackify from '@helpers/callbackify';
+import noop from '@helpers/noop';
 import Modes from '@config/modes';
 import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
@@ -59,6 +60,28 @@ const backgroundObjectURLCache = new SharedObjectUrlCache<string>({
 const mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
 
 let isLocked = true;
+
+let finishingLogOut: Promise<boolean>;
+
+/**
+ * A logout that leaves no account and has failed, or was cut off, has marked the passcode. No key opens what it has
+ * left, so the app could not start with it. Resolves with `true` when the tabs are about to reload
+ */
+function finishLogOut() {
+  return finishingLogOut ??= (async() => {
+    const isMarked = (await commonStateStorage.get('passcode', false))?.loggingOut;
+    // * no mark and no passcode either: another tab has finished it since this one has read the mode
+    if(!isMarked && await isPasscodeStoragePersisted()) return false;
+    await ApiManager.forceLogOutAll(true);
+    return true;
+  })().catch((error) => {
+    log.error('failed to finish a logout', error);
+    return false;
+  }).then((finished) => {
+    if(!finished) finishingLogOut = undefined;
+    return finished;
+  });
+}
 
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
@@ -480,6 +503,7 @@ port.addMultipleEventsListeners({
   isLocked: async(_, source) => {
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
+      if(await finishLogOut()) return new Promise<boolean>(noop); // * nothing may start before the reload
       if(!isLocked) {
         await port.invoke('saveEncryptionKey', await EncryptionKeyStore.get(), undefined, source);
       }

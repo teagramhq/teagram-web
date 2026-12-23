@@ -587,16 +587,17 @@ export class ApiManager extends ApiManagerMethods {
     this.rootScope.dispatchEvent('logging_out', {accountNumber});
   }
 
-  public static async forceLogOutAll() {
+  /** With `onlyUnfinished`, clears nothing unless there is such a logout to finish. The tabs reload either way */
+  public static async forceLogOutAll(onlyUnfinished?: boolean) {
     const held = await beginChatPageSnapshotShift(1);
     try {
-      await clearPasscodeStorage(() => [
+      const cleared = await clearPasscodeStorage(() => [
         sessionStorage.localStorageProxy('clear'),
         AppStoragesManager.clearAllStores(),
         CacheStorageController.deleteAllStorages()
-      ]);
+      ], onlyUnfinished);
       // * the guest credentials went with both stores, deleting them again would need the passcode key
-      notifyGuestCredentialInvalidation();
+      if(cleared) notifyGuestCredentialInvalidation();
     } finally {
       await finishChatPageSnapshotShift(held);
     }
