@@ -771,7 +771,7 @@ export default class PeerProfileAvatars {
           }
         }
       }).then((_canvas) => {
-        if(!middleware()) return;
+        if(!_canvas || !middleware()) return;
 
         ctx.drawImage(_canvas, 0, 0);
       });

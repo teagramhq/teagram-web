@@ -31,6 +31,22 @@ describe('wrapEmojiStatus', () => {
     });
   });
 
+  it('draws nothing for an emoji the server does not have', async() => {
+    mocks.rootScope.managers.acknowledged.appEmojiManager.getCustomEmojiDocument.mockResolvedValue({
+      cached: true,
+      result: Promise.resolve(undefined)
+    });
+
+    const result = await wrapEmojiStatus({
+      emojiStatus: status,
+      wrapOptions: {middleware: () => true} as any,
+      size: {width: 24, height: 24} as any
+    });
+
+    expect(result.classList.contains('emoji-status')).toBe(true);
+    expect(mocks.wrapSticker).not.toHaveBeenCalled();
+  });
+
   it('treats a cancelled custom emoji render as a normal teardown', async() => {
     let active = true;
     const middleware = () => active;

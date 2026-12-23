@@ -570,6 +570,7 @@ const renderStoryReaction = async(props: {
     }
 
     doc = await result.result;
+    if(!doc || !middleware()) return;
     availableReaction = apiManagerProxy.getReaction(doc.stickerEmojiRaw);
   } else {
     const availableReactionsResult = apiManagerProxy.getAvailableReactions();

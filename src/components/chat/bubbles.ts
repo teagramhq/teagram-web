@@ -3248,7 +3248,7 @@ export default class ChatBubbles {
 
       const availableReaction = reaction._ === 'reactionEmoji' ? availableReactions.find((r) => r.reaction === reaction.emoticon) : undefined;
       const doc = availableReaction?.select_animation ?? await this.managers.appEmojiManager.getCustomEmojiDocument((reaction as Reaction.reactionCustomEmoji).document_id);
-      if(!middleware()) {
+      if(!middleware() || !doc) {
         return;
       }
       hoverReaction.setAttribute('aria-label', availableReaction?.title || doc?.stickerEmojiRaw || I18n.format('DoubleTapSetting', true));
@@ -4115,7 +4115,7 @@ export default class ChatBubbles {
 
   private openEmojiPackByTarget(stickerEmojiEl: HTMLElement) {
     this.managers.appEmojiManager.getCustomEmojiDocument(stickerEmojiEl.dataset.docId).then((doc) => {
-      const attribute = doc.attributes.find((attribute) => attribute._ === 'documentAttributeCustomEmoji') as DocumentAttribute.documentAttributeCustomEmoji;
+      const attribute = doc?.attributes.find((attribute) => attribute._ === 'documentAttributeCustomEmoji') as DocumentAttribute.documentAttributeCustomEmoji;
       if(!attribute) {
         return;
       }

@@ -37,6 +37,8 @@ export default async function wrapEmojiPattern({
     doc = await result.result;
   }
 
+  if(!doc) return;
+
   const d = document.createElement('div');
   return wrapSticker({
     doc,

@@ -6,24 +6,56 @@ const makeManager = (invokeApi: (...args: any[]) => any) => {
   manager.apiManager = {invokeApi};
   manager.appDocsManager = {getDoc: (): undefined => undefined, saveDoc: (doc: any) => doc};
   manager.getCustomEmojiDocumentPromises = new Map();
+  manager.emojiGroups = {};
   return manager as AppEmojiManager;
 };
 
-// the server leaves out the ids it does not have
-describe('AppEmojiManager.getCustomEmojiDocument', () => {
-  it('asks once for an unknown id and gives each id its own document', async() => {
-    // answers a few times only, so that a repeated request cannot spin for ever
-    let requests = 0;
-    const invokeApi = vi.fn(() => ++requests > 3 ?
-      new Promise(() => {}) :
-      Promise.resolve([{_: 'document', id: '2'}]));
-    const manager = makeManager(invokeApi);
+// answers a few times only, so that a repeated request cannot spin for ever
+const answerThrice = (answer: () => Promise<any>) => {
+  let requests = 0;
+  return vi.fn(() => ++requests > 3 ? new Promise(() => {}) : answer());
+};
 
-    manager.getCustomEmojiDocument('1');
-    const known = manager.getCustomEmojiDocument('2');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+describe('AppEmojiManager.getCustomEmojiDocument', () => {
+  it('asks once for an id the server leaves out and settles it empty', async() => {
+    const invokeApi = answerThrice(() => Promise.resolve([{_: 'document', id: '2'}]));
+    const manager = makeManager(invokeApi);
+    const results: any[] = [];
+
+    Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(['1', doc?.id]));
+    Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(['2', doc?.id]));
+    await settled();
 
     expect(invokeApi).toHaveBeenCalledTimes(1);
-    await expect(known).resolves.toMatchObject({id: '2'});
+    expect(results).toEqual([['1', undefined], ['2', '2']]);
+  });
+
+  it('settles every id empty when the request fails', async() => {
+    const invokeApi = answerThrice(() => Promise.reject({type: 'INTERNAL'}));
+    const manager = makeManager(invokeApi);
+    const results: any[] = [];
+
+    Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(doc));
+    Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(doc));
+    await settled();
+
+    expect(invokeApi).toHaveBeenCalledTimes(1);
+    expect(results).toEqual([undefined, undefined]);
+  });
+});
+
+describe('AppEmojiManager.getEmojiGroups', () => {
+  it('leaves out a category whose icon the server does not have', async() => {
+    const manager: any = makeManager(answerThrice(() => Promise.resolve([{_: 'document', id: '2'}])));
+    manager.apiManager.invokeApiSingleProcess = ({processResult}: any) => processResult({
+      groups: [{_: 'emojiGroup', title: 'Smileys', icon_emoji_id: '2', emoticons: []}]
+    });
+
+    // the client adds a premium category of its own, with an icon unknown here
+    const groups = await manager.getEmojiGroups('stickers');
+
+    expect(groups.map(({group}: any) => group.title)).toEqual(['Smileys']);
   });
 });

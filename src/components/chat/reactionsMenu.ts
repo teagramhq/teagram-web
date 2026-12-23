@@ -623,7 +623,8 @@ export class ChatReactionsMenu {
       delete options.withThumb;
 
       const wrap = () => {
-        if(doc?.stickerEmojiRaw) reactionDiv.setAttribute('aria-label', doc.stickerEmojiRaw);
+        if(!doc) return;
+        if(doc.stickerEmojiRaw) reactionDiv.setAttribute('aria-label', doc.stickerEmojiRaw);
         void wrapSticker({
           doc,
           div: appearWrapper,

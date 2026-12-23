@@ -1541,7 +1541,7 @@ export default class ReactionElement extends HTMLElement {
       })
     } else {
       promise = callbackify(options.managers.appEmojiManager.getCustomEmojiDocument(reaction.document_id), (doc) => {
-        return onEmoticon(doc);
+        return doc && onEmoticon(doc);
       });
     }
 

@@ -162,7 +162,7 @@ function HeaderImage(props: {data: PremiumPromoData}) {
       class="popup-premium-header-image-container is-emoji-status"
       ref={(div) => {
         rootScope.managers.appEmojiManager.getCustomEmojiDocument(emojiStatusId).then((doc) => {
-          if(!props.data.middleware()) return;
+          if(!doc || !props.data.middleware()) return;
 
           wrapSticker({
             doc,
@@ -250,7 +250,7 @@ function Heading(props: {
         rootScope.managers.appEmojiManager.getCustomEmojiDocument(props.data.emojiStatusId)
       ]);
 
-      if(doc.stickerSetInput) {
+      if(doc?.stickerSetInput) {
         const stickerset = await rootScope.managers.appStickersManager.getStickerSet(doc.stickerSetInput);
         setTitle(i18n('TelegramPremiumPeerTitleEmojiStatus', [
           peerTitle,
