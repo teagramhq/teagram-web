@@ -2,7 +2,6 @@ import {getCommonDatabaseState} from '@config/databases/state';
 import {getServerStoragePrefix} from '@config/serverContext';
 import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import IDBStorage from '@lib/files/idb';
-import {log} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
 
 async function flagCustomServerPasscode() {
@@ -26,6 +25,9 @@ async function flagCustomServerPasscode() {
 export default async function encryptAccounts() {
   await flagCustomServerPasscode();
   await sessionStorage.encryptEncryptable();
-  // * a tab that has saved its settings meanwhile took it off. Not a reason to fail: the accounts are encrypted
-  await flagCustomServerPasscode().catch((error) => log.error('flag', error));
+  // * a tab of the previous build that has saved its settings meanwhile took it off
+  await flagCustomServerPasscode().catch((cause) => {
+    // * the accounts stay encrypted. `rollbackErrors` tells the worker so: it tries again and keeps the key until then
+    throw Object.assign(new Error('Could not flag the passcode of a custom server'), {cause, rollbackErrors: [cause]});
+  });
 }

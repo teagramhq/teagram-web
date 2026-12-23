@@ -33,6 +33,22 @@ vi.mock('@stores/appSettings', () => ({
 }));
 vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {lock: async() => {}}}));
 
+// * what `index.worker.ts` starts besides its message handlers
+const handlers = vi.hoisted(() => ({}) as Record<string, (payload?: any, source?: any) => any>);
+vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
+  public static getInstance() {}
+  public static getMasterInstance() {}
+  public addMultipleEventsListeners(listeners: any) { Object.assign(handlers, listeners); }
+  public async invokeExceptSourceAsync() {}
+}}));
+vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}}}));
+vi.mock('@appManagers/appTabsManager', () => ({default: {start() {}}}));
+vi.mock('@appManagers/apiManager', () => ({ApiManager: {}}));
+vi.mock('@appManagers/pushSingleManager', () => ({default: {name: 'pushSingleManager', registerAgain() {}}}));
+vi.mock('@lib/mainWorker/telegramStickerPackTokenStorageManager', () => ({default: {name: 'telegramStickerPackTokenStorageManager'}}));
+vi.mock('@lib/mainWorker/useAutoLock', () => ({useAutoLock: () => ({})}));
+vi.mock('@lib/mtproto/transports/controller', () => ({default: {}}));
+
 const SERVER_ID = `custom-${'a'.repeat(64)}`;
 const runtime = globalThis as any;
 const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
@@ -61,10 +77,10 @@ async function openWorker(serverId = SERVER_ID) {
   vi.resetModules();
   setServer(serverId);
   const worker = await load();
-  const [{default: EncryptedStorageLayer}, {default: sessionStorage}, {default: AccountController}, {default: encryptAccounts}, {withPasscodeStorageLock}, {getCommonDatabaseState}, snapshots] = await Promise.all([
+  const [{default: EncryptedStorageLayer}, {default: sessionStorage}, {default: AccountController}, {default: encryptAccounts}, {getCommonDatabaseState}, snapshots] = await Promise.all([
     import('@lib/encryptedStorageLayer'), import('@lib/sessionStorage'), import('@lib/accounts/accountController'),
-    import('@lib/passcode/encryptAccounts'), import('@lib/passcode/storageLock'), import('@config/databases/state'),
-    import('@lib/chatPageSnapshot')
+    import('@lib/passcode/encryptAccounts'), import('@config/databases/state'), import('@lib/chatPageSnapshot'),
+    import('@lib/mainWorker/index.worker')
   ]);
   const layer = EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted');
   (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => (layer as any)[type](...args);
@@ -72,13 +88,7 @@ async function openWorker(serverId = SERVER_ID) {
   invoke.saveSettings = (settings) => worker.commonStateStorage.set({settings});
   invoke.worker = async(type, payload) => {
     if(type === 'localStorageEncryptedProxy') return (layer as any)[payload.type](...payload.args);
-    if(type === 'saveEncryptionKey') worker.EncryptionKeyStore.save(payload);
-    // * what `index.worker.ts` does with the accounts
-    if(type === 'toggleUsingPasscode') await withPasscodeStorageLock(async() => {
-      worker.EncryptionKeyStore.save(payload.encryptionKey);
-      await encryptAccounts();
-      worker.DeferredIsUsingPasscode.resolveDeferred(true);
-    });
+    return handlers[type]?.(payload);
   };
   return {...worker, AccountController, snapshots, sessionStorage, encryptAccounts};
 }
@@ -102,6 +112,7 @@ beforeAll(() => {
 
 beforeEach(async() => {
   setServer();
+  localStorage.clear();
   for(const name of [COMMON, OWN]) {
     for(const storeName of ['session', 'localStorage__encrypted']) await access(name, storeName, 'readwrite', (store) => store.clear());
   }
@@ -230,6 +241,40 @@ describe('the passcode of a custom server', () => {
     await worker.encryptAccounts();
 
     expect(await (await openWorker()).DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  });
+
+  it.each([
+    ['once: turns on', 1], ['every time: is undone', Infinity]
+  ])('keeps the account when a tab of the previous build takes the flag off meanwhile, and putting it back fails %s', async(_name, failures) => {
+    const page = await openPage();
+    const worker = await openWorker();
+    await worker.sessionStorage.set({account1: {userId: 7}} as any);
+
+    const {default: IDBStorage} = await import('@lib/files/idb');
+    const save = IDBStorage.prototype.save;
+    const encryptEncryptable = worker.sessionStorage.encryptEncryptable.bind(worker.sessionStorage);
+    vi.spyOn(worker.sessionStorage, 'encryptEncryptable').mockImplementationOnce(async() => {
+      await encryptEncryptable();
+      await write(OWN, 'settings', settingsOf(false));
+      vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
+        // * only the flag is written without any keys
+        return !args[0].length && failures-- > 0 ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
+      });
+    });
+
+    const enabled = failures === 1;
+    if(enabled) await page.enablePasscode(PASSCODE);
+    else await expect(page.enablePasscode(PASSCODE)).rejects.toThrow();
+
+    vi.restoreAllMocks();
+    expect(!!await read(OWN, 'data', 'localStorage__encrypted')).toBe(enabled);
+    expect(!!await read(COMMON, 'passcode')).toBe(enabled);
+    const reloadedPage = await openPage();
+    const reloaded = await openWorker();
+    expect(await reloadedPage.DeferredIsUsingPasscode.isUsingPasscode()).toBe(enabled);
+    expect(await reloaded.DeferredIsUsingPasscode.isUsingPasscode()).toBe(enabled);
+    if(enabled) await reloadedPage.unlockWithPasscode(PASSCODE);
+    expect((await reloaded.AccountController.get(1)).userId).toBe(7);
   });
 
   it('is not the one of the default server', async() => {
