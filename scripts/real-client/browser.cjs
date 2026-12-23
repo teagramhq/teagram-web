@@ -13,6 +13,7 @@ const PROBE_PATH = '/_fixture_probe/';
 const MESSAGE = 'browser-ci-hello';
 const FIRST_MESSAGE = 'browser-ci-first-inbound-hello';
 const GROUP_MESSAGE = 'browser-ci-group-hello';
+const PHOTO_ALBUM_CAPTION = 'browser-ci-album-caption';
 const CHANNEL_MESSAGE = 'browser-channel-post';
 const POLL_DESCRIPTION = 'Description stuff';
 const POLL_ANSWER_ONE = 'browser-ci-poll-answer-one';
@@ -3463,6 +3464,73 @@ async function setCustomEmojiStatus(page, otherPage, docId) {
   if(await page.locator('.popup-premium:visible').count()) failStage('alice_custom_emoji_status_premium_prompt');
 }
 
+
+// The server takes a photo as JPEG only, so a PNG has to arrive re-encoded, on white where it was clear.
+async function sendPhotos(page, names, caption, stage) {
+  currentStage = `${stage}_attach`;
+  // 800x600: the left half transparent, the right half red
+  const dataUrl = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#f00';
+    context.fillRect(400, 0, 400, 600);
+    return canvas.toDataURL('image/png');
+  });
+  const buffer = Buffer.from(dataUrl.split(',')[1], 'base64');
+  const fileChooser = page.waitForEvent('filechooser', {timeout: 15_000}).catch(() => failStage(`${stage}_file_chooser`));
+  await page.locator('#column-center .chat.active .attach-file').click();
+  await page.getByRole('menuitem', {name: 'Photo or Video', exact: true}).click();
+  await (await fileChooser).setFiles(names.map((name) => ({name, mimeType: 'image/png', buffer})));
+
+  const popup = page.locator('.popup-new-media.active');
+  await popup.locator('.popup-item-media img').nth(names.length - 1)
+  .waitFor({state: 'visible', timeout: 30_000}).catch(() => failStage(`${stage}_popup`));
+  if(caption) await popup.locator(COMPOSER_INPUT_SELECTOR).fill(caption);
+  currentStage = `${stage}_send`;
+  await popup.locator('.btn-primary').first().click();
+  await popup.waitFor({state: 'hidden', timeout: 30_000}).catch(() => failStage(`${stage}_popup_close`));
+}
+
+async function runPhotoDeliveryFlow(alice, bob) {
+  const bubbles = bob.page.locator('#column-center .chat.active .bubble.photo');
+
+  await sendPhotos(alice.page, ['photo.png'], undefined, 'alice_photo');
+  const photo = bubbles.and(bob.page.locator(':not(.is-album)'));
+  await photo.locator('img.media-photo:not(.thumbnail)')
+  .waitFor({state: 'visible', timeout: 45_000}).catch(() => failStage('bob_photo_visible'));
+
+  currentStage = 'bob_photo_viewer';
+  await photo.locator('.attachment').click();
+  const pixels = await bob.page.waitForFunction(() => {
+    const image = [...document.querySelectorAll('.media-viewer-whole.active .media-viewer-mover.center img')]
+    .find((img) => img.complete && img.naturalWidth === 800 && img.naturalHeight === 600);
+    if(!image) return false;
+    const canvas = document.createElement('canvas');
+    canvas.width = 800;
+    canvas.height = 600;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return [100, 700].map((x) => Array.from(context.getImageData(x, 300, 1, 1).data.slice(0, 3)));
+  }, null, {timeout: 30_000}).then((handle) => handle.jsonValue()).catch(() => failStage('bob_photo_viewer_image'));
+  const [[red, green, blue], right] = pixels;
+  if(Math.min(red, green, blue) < 250) failStage('bob_photo_white_background');
+  if(right[0] < 240 || right[1] > 15 || right[2] > 15) failStage('bob_photo_content');
+  await bob.page.keyboard.press('Escape');
+  await bob.page.locator('.media-viewer-whole').waitFor({state: 'detached', timeout: 15_000})
+  .catch(() => failStage('bob_photo_viewer_close'));
+
+  await sendPhotos(alice.page, ['first.png', 'second.png'], PHOTO_ALBUM_CAPTION, 'alice_album');
+  const album = bubbles.and(bob.page.locator('.is-album'));
+  await album.locator('.album-item img.media-photo:not(.thumbnail)').nth(1)
+  .waitFor({state: 'visible', timeout: 45_000}).catch(() => failStage('bob_album_visible'));
+  if(await album.count() !== 1 || await album.locator('.album-item').count() !== 2) failStage('bob_album_items');
+  if(await bubbles.count() !== 2) failStage('bob_photo_bubble_count');
+  if(await getSingleExactMessageTextFailure(album.locator('.message'), PHOTO_ALBUM_CAPTION)) {
+    failStage('bob_album_caption');
+  }
+}
 
 async function runCustomEmojiFeatureFlow(alice, bob) {
   currentStage = 'alice_custom_emoji_set_install';
@@ -7220,6 +7288,7 @@ async function main(dependencies = {}) {
     await captureState(bob.page, runtime.screenshotDirectory, 'bob-direct-message', capturedScreenshots);
     await toggleMessageReaction(bob.page, alice.page, MESSAGE, 'bob_direct_reaction_set', 1);
     await toggleMessageReaction(bob.page, alice.page, MESSAGE, 'bob_direct_reaction_clear', 0);
+    await runPhotoDeliveryFlow(alice, bob);
     report.push({name: 'message', status: 'passed'});
 
     currentScenario = 'custom-emoji';
