@@ -22,6 +22,7 @@ import {
 } from '@config/serverSelection';
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import type {BootShellString} from '@config/bootShell';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
@@ -162,6 +163,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       console.error('Could not load the app', error);
       const {view} = card;
       const own = isOwnServerHost(host);
+      // an invite from a link lives only in this document, so the reload drops it
+      const invite = getCapturedPrivateUsernameInvite() !== undefined;
       onSubmit = () => {
         (submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username);
         sessionStorage.setItem(SERVER_READY_KEY, host);
@@ -174,7 +177,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         foot: 'Teagram.Server.UseAnother',
         serverLine: own ? undefined : host,
         retry: true,
-        error: {key: own ? 'Teagram.Server.OwnUnreachable' : 'Teagram.Server.Unreachable'}
+        error: {key: invite ? 'Teagram.Server.LoadFailedInvite' :
+          own ? 'Teagram.Server.OwnUnreachable' : 'Teagram.Server.Unreachable'}
       });
       view.show();
     }

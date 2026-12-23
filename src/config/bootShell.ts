@@ -28,6 +28,7 @@ export const BOOT_SHELL_STRINGS = [
   'Teagram.Server.KeyMismatch',
   'Teagram.Server.LinkRefused',
   'Teagram.Server.LinkUnopened',
+  'Teagram.Server.LoadFailedInvite',
   'Teagram.Server.LockedUnreachable',
   'Teagram.Server.OwnKeyMismatch',
   'Teagram.Server.OwnUnreachable',

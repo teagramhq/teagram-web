@@ -482,6 +482,20 @@ for(const [kind, code] of [['an invite', INVITE_CODE], ['a chat link', CHAT_CODE
   });
 }
 
+test('an invite waiting when the app fails to load asks for the link again', async({page}, testInfo) => {
+  const options: MockOptions = {hash: `#~${INVITE_CODE}`, appFails: true, api: {registrationMode: 'invite'}};
+  await openWeb(page, testInfo, options);
+  await expect(card(page).getByRole('alert')).toHaveText('Teagram couldn\'t load. Try again, then open your invite link again.', {timeout: 60_000});
+
+  options.appFails = false;
+  await card(page).getByRole('button', {name: 'Try again'}).click();
+  await appTookOver(page);
+  await page.evaluate((fragment) => { location.hash = fragment; }, `#~${INVITE_CODE}`);
+  await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 90_000});
+  // the app is still loading through the mock
+  await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
 test('an invite opened in an already open sign-in tab opens "Create account" on Teagram\'s server', async({page}, testInfo) => {
   const messages: string[] = [];
   page.on('console', (message) => messages.push(message.text()));
