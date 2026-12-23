@@ -1161,6 +1161,20 @@ describe('text split into several messages', () => {
     expect(invokeApiAfter).toHaveBeenCalledTimes(2);
   });
 
+  test('hands back only the unsent text while a queued dice part is still on its way', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    // the parts are checked in turn, the die once more as the dice it is sent as: only 'def' fails
+    check.mockResolvedValueOnce(options).mockResolvedValueOnce(options).mockRejectedValueOnce({type: 'OFFLINE'});
+
+    let failure: unknown;
+    void manager.sendText({peerId, text: 'abc 🎲 def'}).catch((error) => failure = error);
+    await vi.waitFor(() => expect(failure).toEqual({type: 'OFFLINE', unsent: {text: 'def', entities: [], messages: 1}}));
+    expect(invokeApiAfter.mock.calls.map(([method]) => method)).toEqual(['messages.sendMessage', 'messages.sendMedia']);
+  });
+
   test('settles once queued when asked to, without waiting for the server', async() => {
     const {invokeApiAfter, manager} = makeMessagesManager();
     invokeApiAfter.mockReturnValue(new Promise(() => {}));

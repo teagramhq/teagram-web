@@ -5220,6 +5220,8 @@ export default class ChatInput {
       // * alongside came between them
       const parts = media && !richMessage ? splitStringByLength(value, MAX_LENGTH) : [value];
       let offset = 0;
+      // * a queued part is not to keep back the text of one that failed
+      const settleOnQueued = sendTextParams.settleOnQueued || parts.length > 1;
       const sends = parts.map((part, index): TextSend => {
         const start = offset;
         offset += part.length;
@@ -5227,7 +5229,7 @@ export default class ChatInput {
         const unsent: UnsentText = {text: part, entities: partEntities, messages: parts.length > 1 ? 1 : textMessageCount || 1};
         const dice = diceEmojis?.includes(part.trim()) && part.trim();
         if(dice) {
-          const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}});
+          const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}, settleOnQueued});
           return {sent, part: unsent};
         }
 
@@ -5241,8 +5243,7 @@ export default class ChatInput {
           webPage: richMessage || index ? undefined : sendTextParams.webPage,
           webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
           invertMedia: richMessage ? undefined : sendTextParams.invertMedia,
-          // * a queued part is not to keep back the text of one that failed
-          settleOnQueued: sendTextParams.settleOnQueued || parts.length > 1
+          settleOnQueued
         });
         return {sent, part: unsent};
       });

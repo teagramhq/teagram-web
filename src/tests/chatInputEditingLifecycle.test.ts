@@ -646,6 +646,27 @@ test.each([
   } finally {sending.restore();}
 });
 
+test('does not wait for a queued dice part before handing back the unsent text', async() => {
+  const sending = setupSending();
+  const managers = rootScope.managers as any;
+  // * the dice stays on its way: it answers only when asked to settle once queued
+  const sendOther = managers.appMessagesManager.sendOther = vi.fn(({settleOnQueued}) => settleOnQueued ? Promise.resolve() : new Promise(() => {}));
+  managers.apiManager.getAppConfig = vi.fn(async() => ({emojies_send_dice: ['🎲']}));
+  sending.sendText.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
+  const onUnsent = vi.fn();
+  try {
+    await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      slowModeParams: {...sending.options.slowModeParams, messageMaxLength: 4},
+      text: {text: 'abc 🎲 def'},
+      media: {_: 'inputMediaEmpty'},
+      onUnsent
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: 'def', entities: [], messages: 1}, undefined));
+    expect(sendOther.mock.calls[0][0]).toMatchObject({inputMedia: {_: 'inputMediaDice', emoticon: '🎲'}, settleOnQueued: true});
+  } finally {sending.restore();}
+});
+
 // * a chat's own managers drop every result once it is closed (appImManager.createNewChat); an account
 // * session's refuse to send as well
 function setupClosingChat(refuseWhenGone?: boolean) {

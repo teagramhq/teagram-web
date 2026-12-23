@@ -592,7 +592,8 @@ export class AppDraftsManager extends AppManager {
 
   /**
    * Keeps a send of `userId` that reached no message as the draft, unless one is there or the slot holds
-   * another account by now: checked and written in one turn
+   * another account by now: checked and written in one turn. Not forced on an open field: another tab may
+   * be typing there, ahead of its own save
    */
   public restoreDraft(peerId: PeerId, threadId: number, message: string, entities: MessageEntity[], richMessage: RichMessage, userId: PeerId) {
     if(this.rootScope.myId !== userId) {
@@ -600,10 +601,10 @@ export class AppDraftsManager extends AppManager {
       return;
     }
 
-    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage);
+    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage, false);
   }
 
-  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage) {
+  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage, force = true) {
     const draft: DraftMessage.draftMessage = {
       _: 'draftMessage',
       date: tsNow(true),
@@ -614,14 +615,14 @@ export class AppDraftsManager extends AppManager {
     };
 
     if(threadId) {
-      this.syncDraft({peerId, threadId, localDraft: draft, saveOnServer: false, force: true});
+      this.syncDraft({peerId, threadId, localDraft: draft, saveOnServer: false, force});
     } else {
       this.saveDraft({
         peerId,
         threadId,
         draft,
         notify: true,
-        force: true
+        force
       });
     }
   }

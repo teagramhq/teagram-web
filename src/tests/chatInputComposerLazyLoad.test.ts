@@ -1,6 +1,8 @@
 import '@/tests/mocks/chatInputIntegrationUi';
 import {onTestFinished, vi} from 'vitest';
 import ChatInput from '@components/chat/input';
+import {AppDraftsManager} from '@appManagers/appDraftsManager';
+import debounce from '@helpers/schedulers/debounce';
 import {ChatType} from '@components/chat/chatType';
 import deferredPromise from '@helpers/cancellablePromise';
 import rootScope from '@lib/rootScope';
@@ -261,6 +263,33 @@ test('a send that fails in part restores only the unsent text, which the clear o
   // the draft clear of the sent part is taken, and is the only one still waited for
   expect((input as any).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(true);
   expect((input as any).ownSends).toEqual([]);
+});
+
+test('a failed send recovered in another tab leaves what is being typed, which is saved', async() => {
+  const {input, field, type} = focusPlainComposer();
+  // the tabs share the worker's drafts, which hold none yet: this one saves 2.5 s after the last edit
+  const drafts = new AppDraftsManager();
+  Object.assign(drafts as any, {
+    appStateManager: {storage: {set: vi.fn()}},
+    rootScope: {myId: rootScope.myId, dispatchEvent: rootScope.dispatchEventSingle.bind(rootScope)},
+    drafts: {}
+  });
+  const syncDraft = vi.fn();
+  Object.assign(rootScope.managers.appDraftsManager, {getDraft: (peerId: PeerId) => drafts.getDraft(peerId), syncDraft});
+  Object.assign(input, {appImManager: new EventTarget(), effect: (): undefined => undefined, saveDraftDebounced: debounce(() => input.saveDraft(), 2500, false, true)});
+  (input as any).setChatListeners();
+  type('typed here');
+  (input as any).saveDraftDebounced();
+
+  drafts.restoreDraft(42 as PeerId, undefined, 'unsent', [], undefined, rootScope.myId);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(field.textContent).toBe('typed here');
+
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(syncDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    peerId: 42,
+    localDraft: expect.objectContaining({message: 'typed here'})
+  }));
 });
 
 test('paste after a quick send requests the editor immediately', async() => {

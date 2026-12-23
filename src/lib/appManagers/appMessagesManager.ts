@@ -4598,7 +4598,10 @@ export class AppMessagesManager extends AppManager {
       queryId: string
       resultId: string,
       geoPoint: GeoPoint,
-      webDocument?: WebDocument
+      webDocument?: WebDocument,
+      /** as sendText's: a die typed as text is sent from here */
+      onQueued: () => void,
+      settleOnQueued: boolean
     }>
   ) {
     let {peerId, inputMedia} = options;
@@ -4880,8 +4883,9 @@ export class AppMessagesManager extends AppManager {
       confirmedPaymentResult: options.confirmedPaymentResult
     });
 
+    options.onQueued?.();
     const promise = message.promise;
-    return promise;
+    return options.settleOnQueued ? undefined : promise;
   }
 
   public getMediaTempId() {

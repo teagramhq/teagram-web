@@ -80,9 +80,11 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * safe, within the same cap
 // * It is re-pinned to 4,874,180 bytes CI measured at e88ea3d6b (run 51337928620), for refusing the sends of an ended
 // * session, within the same cap
-// * It is re-pinned to 4,874,260 bytes, the 80 that a local build before and after adds to the 4,874,180 CI measured at
-// * e88ea3d6b, for saying a story reaction was not sent, within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_260});
+// * It is re-pinned to 4,874,260 bytes CI measured at 0d8d47ba6 (run 51394745796), for saying a story reaction was not
+// * sent, within the same cap
+// * It is re-pinned to 4,874,281 bytes, the 21 that a local build before and after adds to that, for not waiting on a
+// * queued dice before handing back unsent text, within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_874_281});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
