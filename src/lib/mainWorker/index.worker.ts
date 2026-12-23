@@ -38,7 +38,7 @@ import {notifyMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import objectUrlRegistry from '@lib/mainWorker/objectUrlRegistry';
 import SharedObjectUrlCache, {getSharedObjectURLCacheStats, resetSharedObjectURLCaches} from '@lib/mainWorker/sharedObjectUrlCache';
-import {disableChatPageSnapshots, enableChatPageSnapshots} from '@lib/chatPageSnapshot';
+import {disableChatPageSnapshots, enableChatPageSnapshots, withPasscodeSnapshotLock} from '@lib/chatPageSnapshot';
 
 
 const log = logger('MTPROTO');
@@ -63,6 +63,11 @@ let isLocked = true;
 
 let finishingLogOut: Promise<boolean>;
 
+async function hasLogOutToFinish() {
+  // * no mark and no passcode either: another tab has finished it since this one has read the mode
+  return !!(await commonStateStorage.get('passcode', false))?.loggingOut || !await isPasscodeStoragePersisted();
+}
+
 /**
  * A logout that leaves no account and has failed, or was cut off, has marked the passcode. No key opens what it has
  * left, so the app could not start with it. Resolves with `true` when the tabs are about to reload, and rejects when
@@ -71,9 +76,7 @@ let finishingLogOut: Promise<boolean>;
  */
 function finishLogOut() {
   return finishingLogOut ??= (async() => {
-    const isMarked = (await commonStateStorage.get('passcode', false))?.loggingOut;
-    // * no mark and no passcode either: another tab has finished it since this one has read the mode
-    if(!isMarked && await isPasscodeStoragePersisted()) return false;
+    if(!await hasLogOutToFinish()) return false;
     await ApiManager.forceLogOutAll(true);
     return true;
   })().then((finished) => {
@@ -529,10 +532,20 @@ port.addMultipleEventsListeners({
   },
 
   saveEncryptionKey: async(payload, source) => {
-    // * another tab might have begun to log out since this one was locked
-    if(await finishLogOut()) return new Promise<void>(noop);
-    EncryptionKeyStore.save(payload);
-    isLocked = false;
+    // * another tab might have begun to log out since this one was locked. Under the lock none can between the check
+    // * and the key
+    const isTaken = await withPasscodeSnapshotLock(async() => {
+      if(await hasLogOutToFinish()) return false;
+      EncryptionKeyStore.save(payload);
+      isLocked = false;
+      return true;
+    });
+
+    if(!isTaken) {
+      if(await finishLogOut()) return new Promise<void>(noop);
+      throw new PasscodeStorageError(); // * finished by another tab, and there is a newer passcode
+    }
+
     await port.invokeExceptSourceAsync('saveEncryptionKey', payload, source);
   },
 
