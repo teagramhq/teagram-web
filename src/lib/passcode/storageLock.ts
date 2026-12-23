@@ -7,8 +7,8 @@ import {logger} from '@lib/logger';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 
 export class PasscodeStorageError extends Error {
-  constructor(cause?: unknown) {
-    super(cause ? 'The passcode storage is unavailable' : 'The passcode was changed or removed. Reload this tab.');
+  constructor(cause?: unknown, message = cause ? 'The passcode storage is unavailable' : 'The passcode was changed or removed') {
+    super(message);
     this.name = 'PasscodeStorageError';
     (this as any).cause = cause;
   }

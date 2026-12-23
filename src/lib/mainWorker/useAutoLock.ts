@@ -5,7 +5,7 @@ import accumulate from '@helpers/array/accumulate';
 import DEBUG from '@config/debug';
 
 import commonStateStorage from '@lib/commonStateStorage';
-import {isPasscodeStoragePersisted} from '@lib/passcode/storageLock';
+import {isPasscodeStoragePersisted, log} from '@lib/passcode/storageLock';
 
 import type MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 
@@ -38,7 +38,10 @@ export const useAutoLock = ({getPort, getIsLocked, onLock}: UseAutoLockArgs) => 
       const [settings, passcodeEnabled] = await Promise.all([
         commonStateStorage.get('settings', false),
         // * not from the settings, their copy can be old when the mode cannot be read: lock then
-        isPasscodeStoragePersisted().catch(() => true)
+        isPasscodeStoragePersisted().catch(() => {
+          log.error('auto-lock takes the passcode for on'); // * follows the error itself
+          return true;
+        })
       ]);
       if(cleaned) return;
 

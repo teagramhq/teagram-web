@@ -533,7 +533,10 @@ describe('a record that cannot be read', () => {
     const storage = new b.AppStorage<{token: string}, any>(b.getDatabaseState(1), 'webapp');
     b.EncryptionKeyStore.save(NEXT_KEY);
 
-    await expect(storage.get('token')).rejects.toThrow('The passcode was changed');
+    const error = await storage.get('token').catch((error) => error);
+    // * AES-GCM fails the same way for both, so neither may be left out
+    expect(error.cause).toMatchObject({name: 'PasscodeStorageError', message: expect.stringMatching(/passcode.*damaged/)});
+    expect(error.cause.cause).toMatchObject({name: 'OperationError'});
   });
 
   it('keeps the error of a decrypt that failed for another reason than the key', async() => {
@@ -1064,6 +1067,7 @@ describe('the settings and the persisted passcode mode', () => {
       if(args[0] === 'passcode' && (++reads === {'first read': 1, 'second read': 2}[failing] || failing === 'every read')) return Promise.reject(new Error('disk failure'));
       return (get as any).apply(this, args);
     } as any);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout']});
     try {
       autoLock.setAreAllIdle(true);
@@ -1071,6 +1075,8 @@ describe('the settings and the persisted passcode mode', () => {
       expect((await commonStateStorage.get('settings', false)).passcode.autoLockTimeoutMins).toBe(5);
       await new Promise((resolve) => setImmediate(resolve));
       expect(reads).toBeGreaterThan(0);
+      // * which of the two reads fails first is the settings' or the auto-lock's
+      if(failing === 'every read') expect(log.mock.calls.flat()).toContain('auto-lock takes the passcode for on');
 
       vi.advanceTimersByTime(5 * 60 * 1000 - 1);
       expect(onLock).not.toHaveBeenCalled();

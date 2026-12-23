@@ -58,7 +58,9 @@ class CommonIDBStorage extends IDBStorage<CommonDatabase> {
     const values = await super.get<any>(keys, ...args);
     const index = keys.indexOf('settings');
     const settings: StateSettings = values[index];
-    // * without the mode the copy has to do: losing the settings would also turn the auto-lock off
+    // * without the mode the copy has to do: the startup, the notifications and the auto-lock timeout need the rest of
+    // * the settings. The copy can be old, and is only shown then: the lock button and shortcut, and the passcode
+    // * settings. Whether to ask for the passcode, to auto-lock, to write or to enable it is up to the mode itself
     if(settings) values[index] = setPasscodeMode(settings, await isPasscodeStoragePersisted().catch(() => {
       log.error('using the stored copy'); // * follows the error itself
       return settings.passcode?.enabled;

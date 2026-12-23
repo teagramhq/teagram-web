@@ -154,8 +154,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
       }
     }
 
-    this.log.error('could not decrypt', lastError);
-    throw new PasscodeStorageError();
+    this.log.error('decrypt', lastError);
+    // * AES-GCM does not tell a wrong key from a damaged record
+    throw new PasscodeStorageError(lastError, 'The passcode was changed or the data is damaged');
   }
 
   public loadEncrypted(): Promise<StoredData> {
