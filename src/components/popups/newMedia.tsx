@@ -36,7 +36,7 @@ import prepareAlbum from '@components/prepareAlbum';
 import {makeMediaSize} from '@helpers/mediaSize';
 import {ThumbCache} from '@lib/storages/thumbs';
 import onMediaLoad from '@helpers/onMediaLoad';
-import {SEND_WHEN_ONLINE_TIMESTAMP, SERVER_IMAGE_MIME_TYPES, STARS_CURRENCY, THUMB_TYPE_FULL} from '@appManagers/constants';
+import {SEND_WHEN_ONLINE_TIMESTAMP, STARS_CURRENCY, THUMB_TYPE_FULL} from '@appManagers/constants';
 import wrapDocument from '@components/wrappers/document';
 import wrapVideo from '@components/wrappers/video';
 import wrapMediaSpoiler, {
@@ -248,6 +248,8 @@ export default function showNewMediaPopup(
   const convertedFiles = new WeakMap<File, {file: File, width: number, height: number, duration: number}>;
   const failedConversions = new WeakSet<File>;
   const fileConversions = new Map<File, {promise: Promise<void>, progress: Signal<number>, info: Promise<{width: number, height: number} | undefined>}>;
+  // * items whose photo is still being re-encoded — `scaledBlob` isn't there yet
+  const preparingPhotos = new Set<SendFileParams>;
   // * heavy work (conversions) waits for this so it doesn't jank the open animation
   const openAnimationDeferred = deferredPromise<void>();
 
@@ -982,7 +984,7 @@ export default function showNewMediaPopup(
   }
 
   async function performSend(force = false) {
-    if(fileConversions.size) { // * the file to send doesn't exist yet
+    if(fileConversions.size || preparingPhotos.size) { // * the file to send doesn't exist yet
       return;
     }
 
@@ -1197,9 +1199,9 @@ export default function showNewMediaPopup(
     mimeType: MTMimeType,
     fileSize: number,
     objectURLs: ObjectURLScope,
-    convertIncompatible?: boolean
+    asPhoto?: boolean
   ) {
-    const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, fileSize, convertIncompatible);
+    const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, fileSize, asPhoto);
     let url = image.src, scaledBlob: Blob;
     if(preparation) {
       const encode = (quality?: number) => scaleMediaElement({
@@ -1207,7 +1209,7 @@ export default function showNewMediaPopup(
         media: image,
         // Whatever came in, what leaves is JPEG: it is the only encoding every
         // re-encode reason wants (a resized photo, a flattened heavy PNG, a
-        // format the server has no use for) and the only one every browser can
+        // photo in a format the server does not take) and the only one every browser can
         // produce — canvas encoding to e.g. image/heic yields nothing at all.
         mimeType: 'image/jpeg',
         quality
@@ -1230,11 +1232,12 @@ export default function showNewMediaPopup(
   }
 
   // * the confirm button is locked while anything is still producing the file
-  // * to send — gif/mov conversions and media-editor renders share it
+  // * to send — photo re-encodes, gif/mov conversions and media-editor renders share it
   function updateConfirmLock() {
     const pendingEdit = willAttach.sendFileDetails.some((params) => params.editResult?.getResult() instanceof Promise);
     btnConfirm.disabled = isMediaEditorOpen ||
       pendingEdit ||
+      preparingPhotos.size > 0 ||
       fileConversions.size > 0;
   }
 
@@ -1526,13 +1529,20 @@ export default function showNewMediaPopup(
       itemDiv.append(img);
 
       const url = params.objectURL = params.objectURLs.create(file);
-      await renderImageFromUrlPromise(img, url);
+      preparingPhotos.add(params);
+      updateConfirmLock();
+      try {
+        await renderImageFromUrlPromise(img, url);
 
-      const mimeType = getFileMimeType(params.file) as MTMimeType;
-      const scaled = await scaleImageForTelegram(img, mimeType, file.size, params.objectURLs, true);
-      if(scaled) {
-        params.objectURL = scaled.url;
-        params.scaledBlob = scaled.blob;
+        const mimeType = getFileMimeType(params.file) as MTMimeType;
+        const scaled = await scaleImageForTelegram(img, mimeType, file.size, params.objectURLs, true);
+        if(scaled) {
+          params.objectURL = scaled.url;
+          params.scaledBlob = scaled.blob;
+        }
+      } finally {
+        preparingPhotos.delete(params);
+        if(!context.destroyed) updateConfirmLock();
       }
 
       params.width = img.naturalWidth;

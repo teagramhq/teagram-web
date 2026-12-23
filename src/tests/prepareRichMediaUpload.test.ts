@@ -76,3 +76,56 @@ describe('rich-message media preparation', () => {
     expect(createObjectURL).not.toHaveBeenCalled();
   });
 });
+
+describe('rich-message photo preparation', () => {
+  let paints: string[];
+
+  beforeEach(() => {
+    paints = [];
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:photo');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    // jsdom loads no images, so it has no decode() either
+    HTMLImageElement.prototype.decode = () => Promise.resolve();
+    vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(800);
+    vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(600);
+
+    const context = {
+      fillStyle: '',
+      fillRect: (...rect: number[]) => paints.push(`fill ${context.fillStyle} ${rect.join(' ')}`),
+      drawImage: () => paints.push('draw')
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as any);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback, type) => {
+      callback(new Blob(['encoded'], {type}));
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).decode;
+  });
+
+  test.each([
+    ['photo.png', 'image/png'],
+    ['photo.bmp', 'image/bmp']
+  ])('sends a small %s as a JPEG flattened onto white', async(name, type) => {
+    const prepared = await prepareRichMediaUpload(new File(['image'], name, {type}));
+
+    expect((prepared.file as Blob).type).toBe('image/jpeg');
+    expect(prepared).toMatchObject({width: 800, height: 600});
+    expect(paints).toEqual(['fill #fff 0 0 800 600', 'draw']);
+  });
+
+  test('sends a JPEG within the limits unchanged', async() => {
+    const file = new File(['image'], 'photo.jpg', {type: 'image/jpeg'});
+
+    await expect(prepareRichMediaUpload(file)).resolves.toMatchObject({file});
+    expect(paints).toEqual([]);
+  });
+
+  test('keeps a PNG sent as a file as it is', async() => {
+    const file = new File(['image'], 'photo.png', {type: 'image/png'});
+
+    await expect(prepareRichMediaUpload(file, 'document')).resolves.toEqual({file});
+  });
+});

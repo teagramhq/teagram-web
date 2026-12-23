@@ -33,7 +33,7 @@ function drawAdjustedImage(gl: WebGLRenderingContext, payload: RenderingPayload)
 }
 
 export default function BrushCanvas() {
-  const {editorState, mediaState, actions, mediaSrc, mediaType} = useMediaEditorContext();
+  const {editorState, mediaState, actions, mediaSrc, mediaType, isEditingForAvatar} = useMediaEditorContext();
 
   const [fullImageGLPayload, setFullImageGLPayload] = createSignal<RenderingPayload>();
 
@@ -96,7 +96,14 @@ export default function BrushCanvas() {
   onMount(async() => {
     if(mediaType !== 'image') return;
     const middleware = createMiddleware().get();
-    const payload = await initWebGL({gl, mediaSrc, mediaType, videoTime: 0, middleware});
+    const payload = await initWebGL({
+      gl,
+      mediaSrc,
+      mediaType,
+      videoTime: 0,
+      premultiplyAlpha: !isEditingForAvatar,
+      middleware
+    });
     if(middleware() && payload) setFullImageGLPayload(payload);
   });
 
