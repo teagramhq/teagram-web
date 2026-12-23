@@ -137,7 +137,9 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
     if(last && compareUint8Arrays(ciphertext, last.ciphertext)) return {record: last};
 
-    keys ??= [await EncryptionKeyStore.get()];
+    // * read again after the wait: another tab can have changed the passcode while this one was locked
+    if(!keys) return this.read([await EncryptionKeyStore.get()], last);
+
     let lastError: unknown;
     for(const key of keys) {
       try {
@@ -168,13 +170,6 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
     loadingDataPromise.then(onEnd, onEnd);
 
     return loadingDataPromise;
-  }
-
-  /**
-   * Unlike `loadEncrypted`, will not re-read the store when the data is already in memory
-   */
-  public async ensureLoaded() {
-    await this.loadEncrypted();
   }
 
   private async loadFromIDB(): Promise<StoredData> {
@@ -328,7 +323,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
   }
 
   private async queueChanges(names: string[], change: (index: number) => Change) {
-    await this.ensureLoaded();
+    await this.loadEncrypted();
 
     names.forEach((name, idx) => {
       const nameChange = change(idx);
@@ -356,7 +351,7 @@ export default class EncryptedStorageLayer<T extends Database<any>> implements S
 
   public async get<T>(entryNames: string[], useCache = true): Promise<T[]> {
     if(!useCache) {
-      await this.ensureLoaded();
+      await this.loadEncrypted();
       await this.refreshFromIDB();
     }
 

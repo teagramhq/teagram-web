@@ -105,7 +105,7 @@ async function openTab({passcode = true, key = KEY}: {passcode?: boolean, key?: 
 
   const db = getCommonDatabaseState();
   const layer = EncryptedStorageLayer.getInstance(db, 'localStorage__encrypted');
-  if(passcode && key) await layer.ensureLoaded();
+  if(passcode && key) await layer.loadEncrypted();
 
   // * run here what a window would ask its worker to do
   const controller = sessionStorage as any;

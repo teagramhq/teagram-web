@@ -142,7 +142,7 @@ export default class AppStorage<
 
     const storage = this.getEncryptedStorage();
     try {
-      await storage.ensureLoaded();
+      await storage.loadEncrypted();
       await this.encryptLeftovers(storage);
     } catch(error) {
       throw new AppStorageMigrationError(this.db.name, this.storeName, error);

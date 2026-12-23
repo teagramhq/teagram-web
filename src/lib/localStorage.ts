@@ -228,7 +228,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
     );
 
-    await this.encryptedStorage.ensureLoaded();
+    await this.encryptedStorage.loadEncrypted();
 
     return this.encryptedStorage;
   }

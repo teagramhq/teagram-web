@@ -115,6 +115,12 @@ const read = (name: string, key: string, storeName = 'session', db?: Database<an
 const write = (name: string, key: string, value: unknown, storeName = 'session', db?: Database<any>) =>
   access(name, storeName, 'readwrite', (store) => store.put(value, key), db);
 
+/** The database the managers of the first account open, the server's one whatever server is set */
+async function getAccountDatabase(commonName: string): Promise<Database<any>> {
+  const {getDatabaseState} = await import('@config/databases/state');
+  return {...getDatabaseState(1), name: commonName.replace('common', 'account-1')};
+}
+
 const settingsOf = (enabled: boolean) => ({...SETTINGS_INIT, passcode: {enabled}});
 
 beforeAll(() => {
@@ -332,9 +338,8 @@ it('takes a record left behind without the passcode for a dead one on the defaul
 it.each([
   ['the default server', 'default', COMMON], ['a custom server', SERVER_ID, OWN]
 ])('turns on over what a removed passcode has left behind on %s, and does not bring it back', async(_name, serverId, database) => {
-  const users = database.replace('common', 'account-1');
-  const {getDatabaseState} = await import('@config/databases/state');
-  const accountDatabase = {...getDatabaseState(1), name: users};
+  const accountDatabase = await getAccountDatabase(database);
+  const users = accountDatabase.name;
   await write(database, 'settings', settingsOf(false));
   await write(database, 'data', encryptForTest({account1: {userId: 1}, account2: {userId: 2}}, NEW_KEY), 'localStorage__encrypted');
   await write(users, 'data', encryptForTest({1: {id: 1}}, NEW_KEY), 'users__encrypted', accountDatabase);
@@ -568,6 +573,30 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
       await page.unlockWithPasscode(NEW_PASSCODE);
       expect(await handlers.isLocked(undefined, {})).toBe(false);
       expect((await worker.AccountController.get(1)).userId).toBe(7);
+    });
+
+    it('gives a locked tab the users it has asked for before another tab changes the passcode', async() => {
+      const accountDatabase = await getAccountDatabase(database);
+      await write(accountDatabase.name, 'data', encryptForTest({7: {id: 7}}), 'users__encrypted', accountDatabase);
+      /** The managers open the stores of every account as the worker starts */
+      const openUsers = async() => {
+        const {default: AppStorage} = await import('@lib/storage');
+        return new AppStorage(accountDatabase, 'users');
+      };
+      const other = await openWorker(serverId);
+      other.EncryptionKeyStore.save(KEY);
+      await openUsers();
+      const {changePasscode} = handlers;
+      const page = await openPage(serverId);
+      await openWorker(serverId);
+      const users = (await openUsers()).getAll();
+      expect(await settled(users)).toBeUndefined();
+
+      await changePasscode({toStore: newEntry(), encryptionKey: NEW_KEY}, {});
+      await write(COMMON, 'passcode', newEntry());
+      await page.unlockWithPasscode(NEW_PASSCODE);
+
+      expect(await users).toEqual([{id: 7}]);
     });
 
     it('takes no key once it has begun, marked or not', async() => {
