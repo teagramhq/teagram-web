@@ -371,11 +371,14 @@ export class AppEmojiManager extends AppManager {
       do {
         const ids = allIds.splice(0, 100);
         const promise = this.getCustomEmojiDocuments(ids).then((docs) => {
-          docs.forEach((doc, idx) => {
-            const docId = ids[idx];
+          // * the server leaves out ids it does not have. Such an id gets no answer,
+          // * but it must not stay queued, or it is asked for again without end
+          const docsById = new Map(docs.filter(Boolean).map((doc) => [String(doc.id), doc]));
+          ids.forEach((docId) => {
             const deferred = this.getCustomEmojiDocumentPromises.get(docId);
             this.getCustomEmojiDocumentPromises.delete(docId);
-            deferred.resolve(doc);
+            const doc = docsById.get(String(docId));
+            if(doc) deferred.resolve(doc);
           });
         });
 
