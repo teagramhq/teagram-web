@@ -250,6 +250,8 @@ export default function showNewMediaPopup(
   const fileConversions = new Map<File, {promise: Promise<void>, progress: Signal<number>, info: Promise<{width: number, height: number} | undefined>}>;
   // * items whose photo is still being re-encoded — `scaledBlob` isn't there yet
   const preparingPhotos = new Set<SendFileParams>;
+  // * items whose photo could not be turned into a JPEG, which the server would refuse
+  const failedPhotos = new WeakSet<SendFileParams>;
   // * heavy work (conversions) waits for this so it doesn't jank the open animation
   const openAnimationDeferred = deferredPromise<void>();
 
@@ -988,6 +990,12 @@ export default function showNewMediaPopup(
       return;
     }
 
+    if(willAttach.sendFileDetails.some((params) => failedPhotos.has(params))) {
+      toastNew({langPackKey: 'Error.AnError'});
+      attachFiles(); // * tries again
+      return;
+    }
+
     let {value: caption, entities} = getRichValueWithCaret(messageInputField.input, true, false);
     if(caption.length > captionLengthMax) {
       toastNew({langPackKey: 'Error.PreviewSender.CaptionTooLong'});
@@ -1025,6 +1033,11 @@ export default function showNewMediaPopup(
       container: btnConfirm.parentElement,
       element: btnConfirm
     });
+
+    // * a paste during the waits below makes the items anew, their photos not encoded yet
+    const selection = [...willAttach.sendFileDetails];
+    const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
+      selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
 
     if(!richMessageInsert && !isEditing() && !isEphemeral && await isSlowModeActive()) {
       return;
@@ -1083,7 +1096,7 @@ export default function showNewMediaPopup(
       foundBad ||= !!key;
     });
 
-    if(foundBad) {
+    if(foundBad || selectionChanged()) {
       return;
     }
 
@@ -1114,7 +1127,7 @@ export default function showNewMediaPopup(
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
       await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages()) :
       undefined;
-    if(preparedPaymentResult === PAYMENT_REJECTED) return;
+    if(preparedPaymentResult === PAYMENT_REJECTED || selectionChanged()) return;
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
     let effect = effectAccessor?.();
@@ -1515,6 +1528,15 @@ export default function showNewMediaPopup(
           params.objectURL = scaled.url;
           params.scaledBlob = scaled.blob;
         }
+      } catch(err) {
+        console.error('photo preparation error', err);
+
+        // * a JPEG or a GIF can still go out as it is
+        const mimeType = getFileMimeType(file);
+        if(mimeType !== 'image/jpeg' && mimeType !== 'image/gif') {
+          failedPhotos.add(params);
+          if(!context.destroyed) toastNew({langPackKey: 'Error.AnError'});
+        }
       } finally {
         preparingPhotos.delete(params);
         if(!context.destroyed) updateConfirmLock();
@@ -1792,7 +1814,8 @@ export default function showNewMediaPopup(
       img = new Image();
       img.alt = '';
       await renderImageFromUrlPromise(img, params.objectURL);
-      const scaled = await scaleImageForTelegram(img, file.type as MTMimeType, file.size, params.objectURLs);
+      // * only the preview: a file goes out as it is
+      const scaled = await scaleImageForTelegram(img, file.type as MTMimeType, file.size, params.objectURLs).catch(noop);
       if(scaled) {
         params.objectURL = scaled.url;
       }

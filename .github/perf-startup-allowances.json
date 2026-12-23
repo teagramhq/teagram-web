@@ -33,5 +33,10 @@
     "bytes": 264,
     "reason": "Performance CI at 375d3f4 measured 264 B chat-list growth over base a2eff94 (4,484,106 to 4,484,370 B): the focus helper that keeps a field the user focused during the entrance from being taken over, shared by the sign-in cards",
     "issue": "MAIN-5153"
+  },
+  {
+    "bytes": 359,
+    "reason": "A local production build measures 359 B of chat-list growth over master 8691e5f: the send popup holds back a photo that could not be encoded and a send whose attachments changed while it waited",
+    "issue": "MAIN-5624"
   }
 ]

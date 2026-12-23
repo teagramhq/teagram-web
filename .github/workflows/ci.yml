@@ -90,7 +90,7 @@ jobs:
           e2e/popupSandbox.spec.ts
           e2e/popupSandboxPhotoSend.spec.ts
           --project=chromium
-          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled|code and logo under the deployment CSP|codes that still decode under the logo|sent as photos leave as JPEG on white|half-transparent colours of a PNG on white"
+          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled|code and logo under the deployment CSP|codes that still decode under the logo|sent as photos leave as JPEG on white|half-transparent colours of a PNG on white|held back, and Send tries it again|pasted while Send is still checking"
 
       - name: Test custom-server discovery in the private build
         run: >-
