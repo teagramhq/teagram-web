@@ -281,13 +281,25 @@ for(const story of QR_CODE_STORIES) test(`draws the ${story.id} code and logo un
   expect(await page.evaluate(() => (window as any).blockedRequests)).toEqual([]);
 });
 
+// The default server's profile link among the shared v1 vectors.
+const PROFILE_VECTOR = JSON.parse(readFileSync(resolve('src/tests/fixtures/fragment-link-v1-vectors.json'), 'utf8'))
+.valid.find((vector: {name: string}) => vector.name === 'profile-default');
+const PROFILE_VECTOR_LINK = 'https://web.teagram.io/' + PROFILE_VECTOR.code;
+
 // Short links make the smallest codes, where the logo hides the largest part of what a reader needs.
-const SHORT_PROFILE_LINKS = ['QQHDpNc', 'QQHtdwM', 'QQSjP_I', 'QQSjP_M', 'QQPS2Ca9hA', 'QRxpWyS-', 'QRz5hHrP', 'QVkIvgM']
-.map((code) => 'https://web.teagram.io/#~' + code);
+const SHORT_PROFILE_LINKS = [PROFILE_VECTOR_LINK, ...['QQHtdwM', 'QQSjP_I', 'QQSjP_M', 'QQPS2Ca9hA', 'QRxpWyS-', 'QRz5hHrP', 'QVkIvgM']
+.map((code) => 'https://web.teagram.io/#~' + code)];
 
 test('draws profile link codes that still decode under the logo', async({page}) => {
   await preparePopupSandbox(page, false);
   await page.addScriptTag({path: resolve('node_modules/qr-code-styling/lib/qr-code-styling.js')});
+
+  // what the popup shows for that username, from the real encoder
+  expect(await page.evaluate(async(username) => {
+    const moduleUrl = '/src/helpers/qrCode/paintQrCode.ts';
+    const {buildTelegramUserQrUrl} = await import(/* @vite-ignore */ moduleUrl);
+    return await buildTelegramUserQrUrl(username);
+  }, PROFILE_VECTOR.input.username)).toBe(PROFILE_VECTOR_LINK);
 
   const unreadable: string[] = [];
   for(const link of SHORT_PROFILE_LINKS) {
