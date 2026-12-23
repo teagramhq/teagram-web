@@ -140,6 +140,17 @@ for arg in "$@"; do
   [[ "$arg" == repos/test/web/* ]] && api_path="$arg"
 done
 
+# Like gh on a 5xx: the error body goes to stdout and the exit status is non-zero.
+if [[ -n "${TEST_TRANSIENT_PATH:-}" && "$api_path" == *"$TEST_TRANSIENT_PATH"* ]]; then
+  failures=$(<"$TEST_TRANSIENT_COUNTER")
+  if ((failures > 0)); then
+    printf '%s\n' "$((failures - 1))" >"$TEST_TRANSIENT_COUNTER"
+    printf '{"message":"Server Error"}\n'
+    echo 'gh: Server Error (HTTP 502)' >&2
+    exit 1
+  fi
+fi
+
 if [[ "$api_path" == *'/actions/workflows/private-artifact.yml/runs?'* ]]; then
   printf '%s\n' "$TEST_RUNS"
 elif [[ "$api_path" =~ /actions/runs/([0-9]+)/artifacts ]]; then
@@ -180,6 +191,8 @@ else
 fi
 SH
   chmod +x "$tmp/gh"
+  printf '#!/bin/sh\n' >"$tmp/sleep"
+  chmod +x "$tmp/sleep"
   export PATH="$tmp:$PATH" GITHUB_REPOSITORY=test/web
   printf -v TEST_EVENT_SHA '%040d' 1
   printf -v TEST_OTHER_SHA '%040d' 2
@@ -452,6 +465,36 @@ SH
   grep -Fq '::error::could not query or validate successful web image publications' "$tmp/refresh-api.out" ||
     fail 'a post-slot artifacts API failure must have a distinct diagnostic'
   unset TEST_ARTIFACT_API_FAILURE_RUN_ID
+
+  # A passing server error on any read is retried; a lasting one still fails closed.
+  local api_read script
+  export TEST_TRANSIENT_PATH TEST_TRANSIENT_COUNTER="$tmp/transient-failures"
+  for script in target refresh; do
+    for api_read in /actions/workflows/private-artifact.yml/runs /artifacts /compare/; do
+      TEST_TRANSIENT_PATH="$api_read"
+      echo 2 >"$TEST_TRANSIENT_COUNTER"
+      : >"$GITHUB_OUTPUT"
+      bash -euo pipefail "$tmp/$script.sh" >"$tmp/transient.out" 2>&1 ||
+        fail "$script must retry a passing server error on $api_read"
+      grep -Fxq "sha=$TEST_OTHER_SHA" "$GITHUB_OUTPUT" || fail "$script selected the wrong SHA after retrying $api_read"
+      echo 3 >"$TEST_TRANSIENT_COUNTER"
+      if bash -euo pipefail "$tmp/$script.sh" >"$tmp/transient.out" 2>&1; then
+        fail "$script must fail after three server errors on $api_read"
+      fi
+    done
+  done
+
+  RUN_ID="$TEST_UNPUBLISHED_RUN_ID"
+  RUN_HEAD_SHA="$TEST_OTHER_SHA"
+  TEST_EVENT_RUN_ID="$TEST_UNPUBLISHED_RUN_ID"
+  TEST_EVENT_JOB_CONCLUSION=skipped
+  TEST_TRANSIENT_PATH=/jobs
+  echo 2 >"$TEST_TRANSIENT_COUNTER"
+  : >"$GITHUB_OUTPUT"
+  bash -euo pipefail "$tmp/target.sh" >"$tmp/transient.out" 2>&1 ||
+    fail 'target must retry a passing server error on the publication job query'
+  grep -Fxq 'skip=true' "$GITHUB_OUTPUT" || fail 'a retried publication job query must still skip an unpublished run'
+  unset TEST_TRANSIENT_PATH
 
   RUN_HEAD_SHA=null
   if bash -euo pipefail "$tmp/target.sh" >/dev/null; then
