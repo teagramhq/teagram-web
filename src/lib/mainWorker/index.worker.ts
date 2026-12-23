@@ -23,6 +23,7 @@ import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
+import clearLeftoverRecords from '@lib/passcode/clearLeftoverRecords';
 import encryptAccounts from '@lib/passcode/encryptAccounts';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
@@ -293,6 +294,7 @@ port.addMultipleEventsListeners({
   },
 
   preparePasscodeSnapshots: async(token, source) => {
+    await clearLeftoverRecords();
     await disableChatPageSnapshots(token);
     await port.invokeExceptSourceAsync('forgetChatPageSnapshot', undefined, source);
   },

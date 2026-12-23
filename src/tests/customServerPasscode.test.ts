@@ -1,12 +1,13 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 
+import type {Database} from '@config/databases';
 import {SETTINGS_INIT} from '@config/state';
 
 // * a fake key that simply xors the payload
 const KEY = {id: 0x2b} as any as CryptoKey;
 const NEW_KEY = {id: 0x2c} as any as CryptoKey;
-const crypt = (bytes: Uint8Array) => new Uint8Array(Array.from(bytes, (byte) => byte ^ (KEY as any).id));
-const encryptForTest = (data: unknown) => crypt(new TextEncoder().encode(JSON.stringify(data)));
+const crypt = (bytes: Uint8Array, key = KEY) => new Uint8Array(Array.from(bytes, (byte) => byte ^ (key as any).id));
+const encryptForTest = (data: unknown, key = KEY) => crypt(new TextEncoder().encode(JSON.stringify(data)), key);
 
 vi.mock('@lib/crypto/cryptoMessagePort', () => ({
   default: {
@@ -105,13 +106,14 @@ async function openWorker(serverId = SERVER_ID) {
 const COMMON = 'tweb-common';
 const OWN = `tweb-${SERVER_ID}-common`;
 
-async function access(name: string, storeName: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest) {
+async function access(name: string, storeName: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest, db?: Database<any>) {
   const [{default: IDBStorage}, {getCommonDatabaseState}] = await Promise.all([import('@lib/files/idb'), import('@config/databases/state')]);
-  const storage = new IDBStorage({...getCommonDatabaseState(), name}, storeName as any) as any;
+  const storage = new IDBStorage(db ?? {...getCommonDatabaseState(), name}, storeName as any) as any;
   return storage.getObjectStore(mode, run);
 }
-const read = (name: string, key: string, storeName = 'session') => access(name, storeName, 'readonly', (store) => store.get(key));
-const write = (name: string, key: string, value: unknown, storeName = 'session') => access(name, storeName, 'readwrite', (store) => store.put(value, key));
+const read = (name: string, key: string, storeName = 'session', db?: Database<any>) => access(name, storeName, 'readonly', (store) => store.get(key), db);
+const write = (name: string, key: string, value: unknown, storeName = 'session', db?: Database<any>) =>
+  access(name, storeName, 'readwrite', (store) => store.put(value, key), db);
 
 const settingsOf = (enabled: boolean) => ({...SETTINGS_INIT, passcode: {enabled}});
 
@@ -325,6 +327,35 @@ it('takes a record left behind without the passcode for a dead one on the defaul
   await write(COMMON, 'data', encryptForTest({}), 'localStorage__encrypted');
 
   expect(await (await openPage('default')).DeferredIsUsingPasscode.isUsingPasscode()).toBe(false);
+});
+
+it.each([
+  ['the default server', 'default', COMMON], ['a custom server', SERVER_ID, OWN]
+])('turns on over what a removed passcode has left behind on %s, and does not bring it back', async(_name, serverId, database) => {
+  const users = database.replace('common', 'account-1');
+  const {getDatabaseState} = await import('@config/databases/state');
+  const accountDatabase = {...getDatabaseState(1), name: users};
+  await write(database, 'settings', settingsOf(false));
+  await write(database, 'data', encryptForTest({account1: {userId: 1}, account2: {userId: 2}}, NEW_KEY), 'localStorage__encrypted');
+  await write(users, 'data', encryptForTest({1: {id: 1}}, NEW_KEY), 'users__encrypted', accountDatabase);
+
+  const page = await openPage(serverId);
+  const worker = await openWorker(serverId);
+  const {default: AppStorage} = await import('@lib/storage');
+  new AppStorage(accountDatabase, 'users'); // * the managers open the stores of every account
+  await write(users, '7', {id: 7}, 'users', accountDatabase);
+  await worker.sessionStorage.set({account1: {userId: 7}} as any);
+
+  await page.enablePasscode(PASSCODE);
+
+  const reloadedPage = await openPage(serverId);
+  const reloaded = await openWorker(serverId);
+  expect(await reloaded.DeferredIsUsingPasscode.isUsingPasscode()).toBe(true);
+  await reloadedPage.unlockWithPasscode(PASSCODE);
+  expect((await reloaded.AccountController.get(1)).userId).toBe(7);
+  expect((await reloaded.AccountController.get(2)).userId).toBeUndefined();
+  const record = await read(users, 'data', 'users__encrypted', accountDatabase);
+  expect(JSON.parse(new TextDecoder().decode(crypt(record)))).toEqual({7: {id: 7}});
 });
 
 describe.each([['the default server', 'default', COMMON], ['a custom server', SERVER_ID, OWN]])('a logout of everything on %s that has not finished', (_name, serverId, database) => {
