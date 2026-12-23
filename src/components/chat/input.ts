@@ -5212,9 +5212,9 @@ export default class ChatInput {
 
     // * false once some of the text reached no message; with `settleOnQueued` it does not wait for the server
     let queued = Promise.resolve(true);
+    // * a chat closed meanwhile drops what its own managers get back, how the send went included
+    const {appMessagesManager} = getLastingManagers(managers);
     if(sendsText) {
-      // * a chat closed meanwhile drops what its own managers get back, how the send went included
-      const {appMessagesManager} = getLastingManagers(managers);
       // * with media after it, the text is sent part by part from here, and a part that is a dice emoji as
       // * the dice: sendText queues the parts after the first, and a dice, a step later, and the media sent
       // * alongside came between them
@@ -5253,8 +5253,11 @@ export default class ChatInput {
       });
     }
 
+    // * false once the media got no message
+    let mediaQueued = Promise.resolve(true);
     if(media) {
-      managers.appMessagesManager.sendOther({...sendingParams, inputMedia: media});
+      const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: media, settleOnQueued: true});
+      mediaQueued = Promise.resolve(sent).then(() => true, (error: ApiError) => !!error?.queued);
     }
 
     for(const fromPeerId in forwarding) {
@@ -5290,7 +5293,7 @@ export default class ChatInput {
       });
     }
 
-    return {value, messageCount, queued};
+    return {value, messageCount, queued, mediaQueued};
   }
 
   /**

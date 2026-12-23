@@ -1,0 +1,235 @@
+import '@/tests/mocks/chatInputIntegrationUi';
+import '@helpers/peerIdPolyfill';
+import rootScope from '@lib/rootScope';
+import showForwardPopup from '@components/popups/forward';
+import ChatInput from '@components/chat/input';
+import {createSignal} from 'solid-js';
+import {render} from 'solid-js/web';
+import type AppSelectPeers from '@components/appSelectPeers';
+
+const mocks = vi.hoisted(() => ({
+  toast: vi.fn(),
+  copy: vi.fn(),
+  picker: undefined as any
+}));
+vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
+vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
+vi.mock('@helpers/clipboard', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@helpers/clipboard')>(),
+  copyTextToClipboard: mocks.copy
+}));
+vi.mock('@components/popups/pickUser', () => ({default: (options: any) => mocks.picker(options)}));
+vi.mock('@components/wrappers/peerTitle', () => ({default: async({peerId}: {peerId: PeerId}) => document.createTextNode('' + peerId)}));
+vi.mock('@components/chat/sendContextMenu', () => ({default: class {
+  public setPeerParams() {}
+}}));
+// its transition list runs on a second copy of Solid here, and never shows what replaced the button
+vi.mock('@helpers/solid/animations', () => ({default: (props: any) => props.children}));
+vi.mock('@stores/appState', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/appState')>(),
+  useIsFrozen: () => false
+}));
+vi.mock('@components/popups/indexTsx', () => {
+  const FooterButton = (props: {ref: (el: HTMLElement) => void, callback: () => void}) => {
+    const button = document.createElement('button');
+    button.className = 'copy-link';
+    button.addEventListener('click', () => props.callback());
+    props.ref?.(button);
+    return button;
+  };
+  return {default: {FooterButton}};
+});
+// the comment field, without its editor: a plain element with the one method the popup writes it with
+vi.mock('@components/inputFieldMessage', () => ({default: (props: any) => {
+  const input = document.createElement('div');
+  input.className = 'comment';
+  input.addEventListener('input', () => props.onInput(!!input.textContent, input.textContent.length));
+  props.ref({input, setValueSilently: ({text}: {text: string}) => input.textContent = text});
+  const button = document.createElement('button');
+  button.className = 'send';
+  button.addEventListener('click', () => props.btnProps.onClick());
+  return [input, button];
+}}));
+
+const originalManagers = rootScope.managers;
+let dispose: () => void;
+let slowMode: ReturnType<typeof vi.spyOn>;
+beforeEach(() => {
+  vi.clearAllMocks();
+  slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+});
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  document.body.replaceChildren();
+  rootScope.managers = originalManagers;
+  slowMode.mockRestore();
+});
+
+type Sent = {peerId: PeerId, text?: string, emoticon?: string, inputMedia?: any, settleOnQueued?: boolean};
+
+async function openPopup({story = true, link, maxLength = 4096}: {story?: boolean, link?: string, maxLength?: number} = {}) {
+  const sendText = vi.fn(async(_options: Sent): Promise<void> => {});
+  const sendOther = vi.fn(async(_options: Sent): Promise<void> => {});
+  const forwardMessages = vi.fn(async(_options: {peerId: PeerId}): Promise<void> => {});
+  rootScope.managers = {
+    appMessagesManager: {sendText, sendOther, forwardMessages, getMessageByPeer: async() => ({pFlags: {}})},
+    appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'}), getStarsAmount: async(): Promise<undefined> => undefined},
+    apiManager: {getConfig: async() => ({message_length_max: maxLength}), getAppConfig: async() => ({emojies_send_dice: ['🎲']})}
+  } as any;
+
+  const [multiSelect, setMultiSelect] = createSignal<AppSelectPeers['multiSelect']>('hidden');
+  const popup = {
+    selector: {
+      getSelected: (): PeerId[] => [],
+      removeBatch: vi.fn(),
+      setMultiSelectMode: setMultiSelect
+    },
+    finalize: vi.fn(),
+    hide: vi.fn()
+  };
+  let onSelect: (chosen: {key: string, peerId: PeerId}[]) => Promise<void>;
+  mocks.picker = (options: any) => {
+    onSelect = options.onSelect;
+    queueMicrotask(() => {
+      const root = document.body.appendChild(document.createElement('div'));
+      dispose = render(() => options.footer({multiSelect}), root);
+    });
+    return popup;
+  };
+
+  await showForwardPopup(
+    story ? undefined : {[51 as PeerId]: [11]},
+    undefined,
+    undefined,
+    undefined,
+    story ? {peerId: 7 as PeerId, id: 9, link} : undefined
+  );
+  await Promise.resolve();
+
+  const field = () => document.querySelector<HTMLElement>('.comment');
+  return {
+    sendText, sendOther, forwardMessages, popup, field, multiSelect,
+    type(text: string) {
+      field().textContent = text;
+      field().dispatchEvent(new Event('input'));
+    },
+    send: (...peerIds: number[]) => onSelect(peerIds.map((peerId) => ({key: '' + peerId, peerId: peerId as PeerId}))),
+    texts: () => sendText.mock.calls.map(([{peerId, text}]) => [peerId, text]),
+    stories: () => sendOther.mock.calls.filter(([{inputMedia}]) => inputMedia._ === 'inputMediaStory').map(([{peerId}]) => peerId),
+    toasts: () => mocks.toast.mock.calls.map(([{langPackKey}]) => langPackKey)
+  };
+}
+
+test('copies the link of a shared story', async() => {
+  const popup = await openPopup({link: 'https://t.me/someone/s/9'});
+
+  document.querySelector<HTMLElement>('.copy-link').click();
+
+  expect(mocks.copy).toHaveBeenCalledExactlyOnceWith('https://t.me/someone/s/9');
+  expect(popup.toasts()).toEqual(['LinkCopied']);
+  expect(popup.popup.hide).toHaveBeenCalledOnce();
+});
+
+test('keeps a story that was not queued to be sent again', async() => {
+  const popup = await openPopup({link: 'https://t.me/someone/s/9'});
+  popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(popup.send(42)).rejects.toThrow();
+
+  expect(popup.toasts()).toEqual(['Error.AnError']);
+  // a single pick has no button of its own
+  expect(popup.multiSelect()).toBe('enabled');
+  expect(popup.field()).not.toBeNull();
+
+  await popup.send(42);
+  expect(popup.stories()).toEqual([42, 42]);
+  expect(popup.toasts()).toEqual(['Error.AnError', 'StorySharedTo']);
+});
+
+test('sends a rejected story again without the comment that was queued', async() => {
+  const popup = await openPopup();
+  popup.type('look');
+  popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(popup.send(42)).rejects.toThrow();
+  expect(popup.field().textContent).toBe('');
+
+  await popup.send(42);
+  expect(popup.texts()).toEqual([[42, 'look']]);
+  expect(popup.stories()).toEqual([42, 42]);
+});
+
+test('takes a story that failed once it was queued as sent', async() => {
+  const popup = await openPopup();
+  popup.sendOther.mockRejectedValueOnce({type: 'CHAT_WRITE_FORBIDDEN', queued: true});
+
+  await popup.send(42);
+
+  expect(popup.toasts()).toEqual(['StorySharedTo']);
+});
+
+test('hands back only the rejected last part of a comment, without waiting for a queued die', async() => {
+  const popup = await openPopup({maxLength: 4});
+  // the die stays on its way: it answers only when asked to settle once queued
+  popup.sendOther.mockImplementation(({settleOnQueued}) => settleOnQueued ? Promise.resolve() : new Promise(() => {}));
+  popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
+  popup.type('🎲  def');
+
+  await expect(popup.send(42)).rejects.toThrow();
+  const [[, rejected]] = popup.texts() as [PeerId, string][];
+  expect(popup.field().textContent).toBe(rejected);
+
+  await popup.send(42);
+  expect(popup.texts()).toEqual([[42, rejected], [42, rejected]]);
+  expect(popup.sendOther.mock.calls.map(([{inputMedia}]) => inputMedia._)).toEqual(['inputMediaDice', 'inputMediaStory']);
+});
+
+test('sends each chat only what it did not get', async() => {
+  const popup = await openPopup();
+  popup.type('look');
+  // 42 gets the story alone, 43 the comment alone, 44 both
+  popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
+  popup.sendOther.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(popup.send(42, 43, 44)).rejects.toThrow();
+
+  expect(popup.popup.selector.removeBatch).toHaveBeenCalledExactlyOnceWith(['44']);
+  expect(popup.toasts()).toEqual(['StorySharedTo']);
+  expect(popup.field().textContent).toBe('look');
+
+  popup.sendText.mockClear();
+  popup.sendOther.mockClear();
+  await popup.send(42, 43);
+  expect(popup.texts()).toEqual([[42, 'look']]);
+  expect(popup.stories()).toEqual([43]);
+});
+
+test('sends an edited comment to every chat still waiting', async() => {
+  const popup = await openPopup();
+  popup.type('look');
+  popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
+  popup.sendOther.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
+  await expect(popup.send(42, 43)).rejects.toThrow();
+
+  popup.sendText.mockClear();
+  popup.sendOther.mockClear();
+  popup.type('look here');
+  await popup.send(42, 43);
+  expect(popup.texts()).toEqual([[42, 'look here'], [43, 'look here']]);
+  expect(popup.stories()).toEqual([43]);
+});
+
+test('does not forward messages again with a comment that was rejected', async() => {
+  const popup = await openPopup({story: false});
+  popup.type('look');
+  // the send button, which sends from here even to one chat
+  document.querySelector<HTMLElement>('.send').click();
+  popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(popup.send(42)).rejects.toThrow();
+  await popup.send(42);
+
+  expect(popup.forwardMessages).toHaveBeenCalledOnce();
+  expect(popup.texts()).toEqual([[42, 'look'], [42, 'look']]);
+});

@@ -10,6 +10,8 @@ import {copyTextToClipboard} from '@helpers/clipboard';
 import {FormatterArguments, i18n, join, LangPackKey} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
 import {InputMedia, Message, User} from '@layer';
+import type {LocalTextWithOptionalEntities} from '@types';
+import type ForwardUnsent from '@components/popups/forwardUnsent';
 import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
@@ -189,7 +191,16 @@ export default async function showForwardPopup(
     return {store, set, totalStars};
   });
 
+  let unsent: ForwardUnsent;
+
   const handleCopyLink = async() => {
+    if(story) {
+      copyTextToClipboard(story.link);
+      toastNew({langPackKey: 'LinkCopied'});
+      handle.hide();
+      return;
+    }
+
     const url = await buildFragmentLinkURLOrReport(async() => {
       const fromPeerIdStr = Object.keys(peerIdMids)[0];
       const fromPeerId = fromPeerIdStr.toPeerId();
@@ -208,10 +219,12 @@ export default async function showForwardPopup(
   };
 
   const processSingle = async({
+    key,
     peerId,
     threadId,
     monoforumThreadId
   }: {
+    key: string,
     peerId: number,
     threadId?: number,
     monoforumThreadId?: number
@@ -228,8 +241,11 @@ export default async function showForwardPopup(
       await hotReloadGuard.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
       hotReloadGuard.appImManager.chat.input.initMessagesForward(peerIdMids);
     } else {
+      let unsentText: LocalTextWithOptionalEntities;
       const result = await ChatInput.sendMessageWithForward({
         inputField,
+        sendTextParams: {settleOnQueued: true},
+        onUnsent: (text) => unsentText = text,
         sendingParams: {
           peerId,
           threadId,
@@ -247,10 +263,20 @@ export default async function showForwardPopup(
           // * a story picked with one click while "Copy Link" stands in for the field: the hint goes over that
           element: btnRef?.isConnected ? btnRef : copyLinkRef,
           managers
-        }
+        },
+        ...unsent?.retryOptions(key)
       });
 
-      success = !!result;
+      if(result) {
+        const textQueued = await result.queued, mediaQueued = await result.mediaQueued;
+        success = textQueued && mediaQueued;
+        if(success) {
+          unsent?.delete(key);
+        } else {
+          unsent ??= new (await import('@components/popups/forwardUnsent')).default(() => inputField);
+          unsent.set(key, unsentText, !mediaQueued);
+        }
+      }
     }
 
     return success;
@@ -338,6 +364,7 @@ export default async function showForwardPopup(
         !starsState.store.messageLength;
       // * a story has no composer to wait in: it goes at once, as it did from a single pick
       const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
+      unsent?.startTry();
       for(const item of chosen) {
         const success = await processSingle(
           item,
@@ -376,6 +403,11 @@ export default async function showForwardPopup(
       // * deselect failed
       if(!openChat && succeeded.length !== chosen.length) {
         handle.selector.removeBatch(succeeded.map(({key}) => key));
+        if(unsent?.failed) {
+          starsState.set('messageLength', unsent.restore(chosen, handle.selector));
+          if(!sentToPeerIds.size) toastNew({langPackKey: 'Error.AnError'});
+        }
+
         throw new Error();
       }
     };

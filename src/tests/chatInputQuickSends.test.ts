@@ -44,7 +44,7 @@ function setup() {
       sent.push({text: value, replyToMsgId, silent, scheduleDate});
       await afterSending();
     }
-    return {value, messageCount, queued: Promise.resolve(true)};
+    return {value, messageCount, queued: Promise.resolve(true), mediaQueued: Promise.resolve(true)};
   });
 
   let chatGeneration = 0;
@@ -328,7 +328,7 @@ describe('the draft of a chat while a message that left its field is on its way'
     const {host, type} = setup();
     vi.mocked(ChatInput.sendMessageWithForward).mockImplementationOnce(async({onSending}) => {
       onSending(2);
-      return {value: 'long', messageCount: 2, queued: Promise.resolve(true)};
+      return {value: 'long', messageCount: 2, queued: Promise.resolve(true), mediaQueued: Promise.resolve(true)};
     });
     type('long');
     await host.sendMessage();
