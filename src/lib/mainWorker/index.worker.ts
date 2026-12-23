@@ -65,7 +65,9 @@ let finishingLogOut: Promise<boolean>;
 
 /**
  * A logout that leaves no account and has failed, or was cut off, has marked the passcode. No key opens what it has
- * left, so the app could not start with it. Resolves with `true` when the tabs are about to reload
+ * left, so the app could not start with it. Resolves with `true` when the tabs are about to reload, and rejects when
+ * it cannot be finished: nothing may be unlocked then. \
+ * Takes the lock of the passcode snapshots, so a page must not wait for it while holding that one
  */
 function finishLogOut() {
   return finishingLogOut ??= (async() => {
@@ -74,12 +76,13 @@ function finishLogOut() {
     if(!isMarked && await isPasscodeStoragePersisted()) return false;
     await ApiManager.forceLogOutAll(true);
     return true;
-  })().catch((error) => {
-    log.error('failed to finish a logout', error);
-    return false;
-  }).then((finished) => {
+  })().then((finished) => {
     if(!finished) finishingLogOut = undefined;
     return finished;
+  }, (error) => {
+    finishingLogOut = undefined;
+    log.error('failed to finish a logout', error);
+    throw error;
   });
 }
 
@@ -299,6 +302,10 @@ port.addMultipleEventsListeners({
     if(payload.isUsingPasscode) await disableChatPageSnapshots();
     // * no tab writes to either store until the data is where the new mode expects it
     await withPasscodeStorageLock(async() => {
+      // * the page of a custom server cannot see the mark when it recovers a setup. Encrypting would bring back the
+      // * accounts' record, and the end of the logout would then take a newer sign-in with it
+      if(payload.isUsingPasscode && (await commonStateStorage.get('passcode', false))?.loggingOut) throw new PasscodeStorageError();
+
       // * when disabling, the old key stays until everything is decrypted - a store nobody has opened
       // * yet still has to be read with it
       const previousKey = EncryptionKeyStore.getUndeferred();
@@ -503,7 +510,10 @@ port.addMultipleEventsListeners({
   isLocked: async(_, source) => {
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
-      if(await finishLogOut()) return new Promise<boolean>(noop); // * nothing may start before the reload
+      const isReloading = await finishLogOut().catch((): undefined => undefined);
+      if(isReloading === undefined) return true;
+      if(isReloading) return new Promise<boolean>(noop); // * nothing may start before the reload
+
       if(!isLocked) {
         await port.invoke('saveEncryptionKey', await EncryptionKeyStore.get(), undefined, source);
       }
@@ -519,6 +529,8 @@ port.addMultipleEventsListeners({
   },
 
   saveEncryptionKey: async(payload, source) => {
+    // * another tab might have begun to log out since this one was locked
+    if(await finishLogOut()) return new Promise<void>(noop);
     EncryptionKeyStore.save(payload);
     isLocked = false;
     await port.invokeExceptSourceAsync('saveEncryptionKey', payload, source);

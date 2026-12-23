@@ -40,6 +40,7 @@ vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
   public static getInstance() { return port; }
   public static getMasterInstance() {}
   public addMultipleEventsListeners(listeners: any) { Object.assign(handlers, listeners); }
+  public async invoke() {}
   public async invokeExceptSourceAsync() {}
 }}));
 vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}}}));
@@ -332,13 +333,15 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     expect(await read(database, 'data', 'localStorage__encrypted')).toBeUndefined();
   };
 
-  /** `undefined` while the worker does not answer */
-  const askIsLocked = () => Promise.race([handlers.isLocked(undefined, {}), new Promise<void>((resolve) => setTimeout(resolve, 300))]);
+  /** `undefined` while there is no answer */
+  const settled = (promise: Promise<unknown>) => Promise.race([promise, new Promise<void>((resolve) => setTimeout(resolve, 300))]);
+  const askIsLocked = () => settled(handlers.isLocked(undefined, {}));
   /** Over the port of the page: a custom server's page listens to the broadcasts of the default one */
-  const expectReload = async() => {
+  const expectReload = async(ask: () => Promise<unknown> = askIsLocked) => {
     port.invokeVoid.mockClear();
-    expect(await askIsLocked()).toBeUndefined();
-    expect(port.invokeVoid).toHaveBeenCalledWith('event', expect.objectContaining({name: 'logging_out'}));
+    const answer = ask();
+    await vi.waitFor(() => expect(port.invokeVoid).toHaveBeenCalledWith('event', expect.objectContaining({name: 'logging_out'})), {timeout: 4000});
+    expect(await answer).toBeUndefined();
   };
 
   it('is finished by the next start, which then is a signed-out one', async() => {
@@ -387,5 +390,73 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     expect(await handlers.isLocked(undefined, {})).toBe(true);
     reloaded.EncryptionKeyStore.save(KEY);
     expect((await reloaded.AccountController.get(1)).userId).toBe(7);
+  });
+
+  const unlock = (page: Awaited<ReturnType<typeof openPage>>) => settled(page.unlockWithPasscode(PASSCODE).then(() => 'unlocked'));
+
+  it('is finished by the passcode when a tab on the lock screen outlives the one logging out', async() => {
+    await openWorker(serverId);
+    const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
+    const page = await openPage(serverId);
+    await openWorker(serverId);
+    expect(await askIsLocked()).toBe(true);
+    await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
+
+    await expectReload(() => unlock(page));
+    await openWorker(serverId);
+    expect(await handlers.isLocked(undefined, {})).toBe(false);
+  });
+
+  it.each([false, true])('stays locked with the right passcode while it cannot be finished, with a setup to recover: %s', async(recoveryPending) => {
+    await write(COMMON, 'passcode', {...entry(), recoveryPending});
+    await logOutHalfway();
+    const page = await openPage(serverId);
+    const worker = await openWorker(serverId);
+    const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
+    const deletion = vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
+    expect(await askIsLocked()).toBe(true);
+
+    await expect(unlock(page)).rejects.toThrow();
+
+    expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
+    expect(await askIsLocked()).toBe(true);
+    expect(await read(database, 'data', 'localStorage__encrypted')).toBeUndefined();
+    if(recoveryPending) return;
+    expect(page.EncryptionKeyStore.getUndeferred()).toBeNull();
+    deletion.mockRestore();
+    await expectReload(() => unlock(page));
+  });
+
+  it('keeps a new tab locked while it cannot be finished, though the worker is unlocked', async() => {
+    await openWorker(serverId);
+    await handlers.saveEncryptionKey(KEY, {});
+    expect(await askIsLocked()).toBe(false);
+    const {default: clearPasscodeStorage} = await import('@lib/passcode/clearPasscodeStorage');
+    const {default: CacheStorageController} = await import('@lib/files/cacheStorage');
+    vi.spyOn(CacheStorageController, 'deleteAllStorages').mockRejectedValue(new Error('disk failure'));
+    await expect(clearPasscodeStorage(() => [Promise.reject(new Error('disk failure'))])).rejects.toThrow('disk failure');
+
+    expect(await askIsLocked()).toBe(true);
+  });
+
+  it('is finished without waiting for itself when another tab has ended a setup', async() => {
+    const queues = new Map<string, Promise<unknown>>();
+    Object.defineProperty(navigator, 'locks', {configurable: true, value: {request: (name: string, ...args: any[]) => {
+      const result = (queues.get(name) ?? Promise.resolve()).then(() => args[args.length - 1]());
+      queues.set(name, result.catch(() => {}));
+      return result;
+    }}});
+    try {
+      const page = await openPage(serverId);
+      const worker = await openWorker(serverId);
+      await write(database, 'passcode', {...entry(), loggingOut: true});
+      // * read by the page before the other tab ended it
+      vi.spyOn(page.commonStateStorage, 'get').mockResolvedValueOnce({...entry(), recoveryPending: true} as any).mockResolvedValueOnce(entry() as any);
+
+      await expectReload(() => unlock(page));
+      expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
+    } finally {
+      delete (navigator as any).locks;
+    }
   });
 });

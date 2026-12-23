@@ -324,9 +324,9 @@ export function usePasscodeActions() {
   }
 
   async function adoptEncryptionKey(encryptionKey: CryptoKey) {
+    await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey); // * refuses it when there is a logout to finish
     EncryptionKeyStore.save(encryptionKey);
     DeferredIsUsingPasscode.resolveDeferred(true); // * a setup that has failed in this tab has reset it
-    await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
     // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
   }
@@ -374,6 +374,7 @@ export function usePasscodeActions() {
     const encryptionKey = await deriveEncryptionKey(passcode, passcodeData.encryptionSalt);
     passcode = ''; // forget;
 
+    let recovered = false;
     if(passcodeData.recoveryPending) {
       // * the passcode cannot be removed while its setup is being recovered
       await withPasscodeSnapshotLock(async() => {
@@ -383,12 +384,14 @@ export function usePasscodeActions() {
           throw new PasscodeStorageError();
         }
 
-        if(stored.recoveryPending) await recoverPasscodeSetup(stored, encryptionKey);
-        else await adoptEncryptionKey(encryptionKey);
+        if(!stored.recoveryPending) return;
+        await recoverPasscodeSetup(stored, encryptionKey);
+        recovered = true;
       });
-    } else {
-      await adoptEncryptionKey(encryptionKey);
     }
+
+    // * not under the lock: the worker takes it when there is a logout to finish
+    if(!recovered) await adoptEncryptionKey(encryptionKey);
 
     apiManagerProxy.invokeVoid('toggleLockOthers', false);
   }
