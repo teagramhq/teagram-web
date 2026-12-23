@@ -8,6 +8,7 @@ import type {Duplex} from 'node:stream';
 import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
+import {waitForAppSignInCard} from './appSignInCard';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
 import {
   clickWithPrivateAuthDiagnostics,
@@ -502,7 +503,8 @@ async function setupGuestSignupFlow(options: {
 
       const auth = page.locator('#auth-pages');
       const guestButton = auth.getByRole('button', {name: 'Try it as a guest'});
-      await expect(guestButton).toBeVisible({timeout: 30_000});
+      // the app loads only once a server is chosen, so this includes its first load
+      await expect(guestButton).toBeVisible({timeout: 90_000});
       await expect(auth.getByTestId('turnstile-challenge')).toHaveCount(0);
       await guestButton.click();
       const terms = page.getByRole('dialog', {name: 'Terms of service'});
@@ -541,10 +543,8 @@ async function setupGuestSignupFlow(options: {
       await expect(confirmation.getByText(serverHost, {exact: true})).toBeVisible({timeout: 90_000});
       await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-      await expect(username).toBeVisible({timeout: 30_000});
-      await expect(username).toBeEnabled({timeout: 60_000});
-      await username.fill(SERVER_USER);
-      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      // that one "Next" is enough: the app's card sends the username on the chosen server itself
+      await waitForAppSignInCard(page, serverHost);
       const password = auth.locator('input[name="notsearch_password"]');
       await expect(password).toBeVisible({timeout: 30_000});
       await password.fill(SERVER_PASSWORD);
@@ -3178,8 +3178,8 @@ test('creates a guest on the default server and opens a v1 profile link', async(
       })).catch(() => 'page state unavailable');
       throw new Error(`the profile fragment did not survive the signed-out start: ${JSON.stringify(state)}`);
     });
-    // The bootstrap shell also has #auth-pages; wait for the saved server to connect and mount the real sign-in form.
-    await expect(auth.getByRole('button', {name: 'Use another server'})).toBeVisible({timeout: 60_000});
+    // wait for the saved server to connect and mount the real sign-in form
+    await waitForAppSignInCard(signedOutPage);
     const signInUsername = auth.getByRole('textbox', {name: 'Username'});
     await expect(signInUsername).toBeVisible({timeout: 30_000});
     await expect(signInUsername).toBeEnabled({timeout: 60_000});

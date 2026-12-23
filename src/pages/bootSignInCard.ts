@@ -254,6 +254,8 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   }
 
   function handOver(submit: () => boolean) {
+    // the check passed: a card still waiting out its delay has nothing left to say
+    clearTimeout(showTimeout);
     observer?.disconnect();
     const takeOver = () => {
       if(!document.body.classList.contains('has-auth-pages')) return remove();

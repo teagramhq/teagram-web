@@ -66,6 +66,18 @@ describe('the card drawn before the app', () => {
     expect(bootCard()).toBeNull();
   });
 
+  it('does not appear while the app loads when the server check passed before its delay', async() => {
+    vi.useFakeTimers();
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({});
+    // a signed-in reload: the card is only for a check that takes over a second
+    card.show(1000);
+    card.handOver(() => false);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(bootCard()).toBeNull();
+  });
+
   it('keeps "Next" disabled for an invalid name and never offers an empty one beside progress', () => {
     const card = createBootSignInCard(text, {submit: vi.fn()});
     card.update({});

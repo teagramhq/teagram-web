@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {expect, request, test} from '@playwright/test';
 import type {APIRequestContext, Page, TestInfo} from '@playwright/test';
 import type {MyDialogFilter} from '@lib/storages/filters';
+import {waitForAppSignInCard} from './appSignInCard';
 import {captureState, seedPriorAccountUserId} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
@@ -270,8 +271,8 @@ async function openSelectedServer(page: Page, testInfo: TestInfo, accountNumber 
   await expect(confirmation.getByText(/Whoever runs this server can read your messages/)).toBeVisible();
   await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#auth-pages')).toBeAttached({timeout: 30_000});
+  // the choice reloads the page
+  await waitForAppSignInCard(page, SERVER_HOST);
   await expect(page.locator('#auth-pages').getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
 }
 
