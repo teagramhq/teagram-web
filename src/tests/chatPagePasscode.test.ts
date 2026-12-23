@@ -476,13 +476,10 @@ const setup = (salt: number, recoveryPending?: boolean) => ({
   recoveryPending
 });
 
-// * the artifacts of the mocked enable have empty salts, those of `setup(0)`
-it.each<[string, 'unlockWithPasscode' | 'enablePasscode', 'beforeCacheEnable' | 'beforeLegacyCleanup', ReturnType<typeof setup>]>([
-  ['startup recovery, having changed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2)],
-  ['startup recovery, having removed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', undefined],
-  ['startup recovery, setting up another passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2, true)],
-  ['enabling, having changed the passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2)]
-])('keeps what another tab has stored during %s', async(_name, action, pauseAt, otherTabs) => {
+type OtherTabCase = [string, 'unlockWithPasscode' | 'enablePasscode', 'beforeCacheEnable' | 'beforeLegacyCleanup', ReturnType<typeof setup>];
+
+/** Another tab stores its own passcode entry while this one is about to end its setup */
+async function endSetupAfterAnotherTab([, action, pauseAt, otherTabs]: OtherTabCase) {
   state.events.length = 0;
   state.coldRestart = false;
   state.settings = {passcode: {enabled: false}};
@@ -490,8 +487,45 @@ it.each<[string, 'unlockWithPasscode' | 'enablePasscode', 'beforeCacheEnable' | 
   DeferredIsUsingPasscode.resetDeferred();
   DeferredIsUsingPasscode.resolveDeferred(action === 'unlockWithPasscode');
   state[pauseAt] = () => { state.passcodeData = otherTabs; };
-
   await usePasscodeActions()[action]('a passcode');
+}
 
-  expect(state.passcodeData).toBe(otherTabs);
+// * the artifacts of the mocked enable have empty salts, those of `setup(0)`
+it.each<OtherTabCase>([
+  ['startup recovery, having changed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2)],
+  ['startup recovery, having removed the passcode', 'unlockWithPasscode', 'beforeCacheEnable', undefined],
+  ['startup recovery, setting up another passcode', 'unlockWithPasscode', 'beforeCacheEnable', setup(2, true)],
+  ['enabling, having changed the passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2)],
+  ['enabling, having removed the passcode', 'enablePasscode', 'beforeLegacyCleanup', undefined],
+  ['enabling, setting up another passcode', 'enablePasscode', 'beforeLegacyCleanup', setup(2, true)]
+])('locks and keeps what another tab has stored during %s', async(...args) => {
+  const failure = await endSetupAfterAnotherTab(args).catch((error) => error);
+
+  expect(failure?.cause).toMatchObject({name: 'PasscodeStorageError'});
+  expect(state.passcodeData).toBe(args[3]);
+  expect(state.events).toContain('lock-screen');
+  expect(state.events).not.toContain('event:true');
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+  // * the service worker is one for all the tabs, and with no setup left to recover nothing else would turn it on
+  expect(state.events.filter((event) => event.startsWith('service-cache')).pop()).toBe('service-cache:true');
+});
+
+it.each<OtherTabCase>([
+  ['startup recovery', 'unlockWithPasscode', 'beforeCacheEnable', setup(0)],
+  ['enabling', 'enablePasscode', 'beforeLegacyCleanup', setup(0)]
+])('succeeds when another tab has ended the same setup during %s', async(...args) => {
+  await endSetupAfterAnotherTab(args);
+
+  expect(state.passcodeData).toBe(args[3]);
+  expect(state.events).toContain('event:true');
+  expect(state.events).not.toContain('lock-screen');
+});
+
+it('unlocks with the passcode another tab has set during the setup', async() => {
+  await expect(endSetupAfterAnotherTab(['', 'enablePasscode', 'beforeLegacyCleanup', setup(2)])).rejects.toThrow();
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBeUndefined();
+
+  await usePasscodeActions().unlockWithPasscode('another passcode');
+
+  expect(DeferredIsUsingPasscode.isUsingPasscodeUndeferred()).toBe(true);
 });

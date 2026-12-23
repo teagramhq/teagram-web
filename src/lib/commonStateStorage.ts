@@ -8,7 +8,7 @@ import AppStorage from '@lib/storage';
 import IDBStorage from '@lib/files/idb';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
-import {getPasscodeMode, isPasscodeStoragePersisted} from '@lib/passcode/storageLock';
+import {getPasscodeMode, isPasscodeStoragePersisted, log} from '@lib/passcode/storageLock';
 
 export type PasscodeStorageValue = {
   /**
@@ -59,7 +59,10 @@ class CommonIDBStorage extends IDBStorage<CommonDatabase> {
     const index = keys.indexOf('settings');
     const settings: StateSettings = values[index];
     // * without the mode the copy has to do: losing the settings would also turn the auto-lock off
-    if(settings) values[index] = setPasscodeMode(settings, await isPasscodeStoragePersisted().catch(() => settings.passcode?.enabled));
+    if(settings) values[index] = setPasscodeMode(settings, await isPasscodeStoragePersisted().catch(() => {
+      log.error('using the stored copy'); // * follows the error itself
+      return settings.passcode?.enabled;
+    }));
     return values;
   }
 

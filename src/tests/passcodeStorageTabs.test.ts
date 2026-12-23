@@ -1025,6 +1025,27 @@ describe('the settings and the persisted passcode mode', () => {
   });
 
   it.each([
+    ['passcode', true], ['passcode', false], ['data', true], ['data', false]
+  ])('keeps the settings, and logs why, when the read of %s fails with %s in them', async(failing, enabled) => {
+    const setup = await openTab({passcode: false});
+    const {commonStateStorage} = await startTab();
+    await setup.metadata.save('settings', settingsOf(enabled));
+    const {default: IDBStorage} = await import('@lib/files/idb');
+    const error = new Error('disk failure');
+    const get = IDBStorage.prototype.get;
+    vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+      return args[0] === failing ? Promise.reject(error) : (get as any).apply(this, args);
+    } as any);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(await commonStateStorage.get('settings', false)).toEqual(settingsOf(enabled));
+
+    const logged = log.mock.calls.map((args) => args.filter((arg) => typeof(arg) === 'string').join(' '));
+    expect(logged).toContainEqual(expect.stringContaining(failing === 'passcode' ? 'mode passcode' : 'mode accounts'));
+    expect(logged).toContainEqual(expect.stringContaining('using the stored copy'));
+  });
+
+  it.each([
     [true, 'first read'], [false, 'first read'], [false, 'second read'], [false, 'every read']
   ])('locks at the deadline with %s in the settings when the mode fails to load as the last tab goes idle, %s', async(enabled, failing) => {
     const setup = await openTab({passcode: false});

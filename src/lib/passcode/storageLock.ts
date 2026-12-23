@@ -8,13 +8,13 @@ import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 
 export class PasscodeStorageError extends Error {
   constructor(cause?: unknown) {
-    super(cause ? 'The passcode storage is unavailable' : 'The passcode was changed or removed, possibly in another tab. Reload this tab.');
+    super(cause ? 'The passcode storage is unavailable' : 'The passcode was changed or removed. Reload this tab.');
     this.name = 'PasscodeStorageError';
     (this as any).cause = cause;
   }
 }
 
-const log = logger('passcode-storage');
+export const log = logger('passcode-storage');
 let fallbackQueue: Promise<unknown>;
 
 /**
@@ -57,12 +57,13 @@ export function getPasscodeMode(passcode: PasscodeStorageValue, hasRecord: boole
 /** Whether the passcode is on, or being set up, according to the disk: this tab might not have heard of a change */
 export async function isPasscodeStoragePersisted() {
   const db = getCommonDatabaseState();
+  let passcode: PasscodeStorageValue;
   try {
-    const passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
+    passcode = await new IDBStorage(db, 'session').get('passcode', undefined, true) as PasscodeStorageValue;
     return getPasscodeMode(passcode, !!passcode && !!await new IDBStorage(db, 'localStorage__encrypted').get('data'));
   } catch(error) {
-    // * not every caller fails with it
-    log.error('mode', error);
+    // * not every caller fails with it. The record of the accounts is read only once there is a passcode
+    log.error('mode', passcode ? 'accounts' : 'passcode', error);
     // * without the mode nothing may be written, and the write must not pass for a stored one
     throw new PasscodeStorageError(error);
   }

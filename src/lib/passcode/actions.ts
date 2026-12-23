@@ -81,15 +81,15 @@ export function usePasscodeActions() {
   }
 
   /**
-   * Ends the recovery of this very setup. Another tab might have finished it meanwhile and then changed or removed
-   * the passcode: what it has stored stays
+   * Ends the recovery of this very setup. Another tab might have removed or replaced the passcode meanwhile: what it
+   * has stored stays, and this tab, left with a key that opens nothing, must not pass for one that has set it up
    */
   function finishPasscodeSetup(setup: PasscodeStorageValue) {
     return withPasscodeStorageLock(async() => {
       const stored = await commonStateStorage.get('passcode', false);
-      if(!stored?.recoveryPending || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) {
-        console.info('passcode setup left as it is:', !stored ? 'the passcode was removed' :
-          stored.recoveryPending ? 'another setup has replaced it' : 'another tab has ended it');
+      if(!stored || !bytesCmpConstTime(stored.encryptionSalt, setup.encryptionSalt)) throw new PasscodeStorageError();
+      if(!stored.recoveryPending) {
+        console.info('another tab has ended the passcode setup');
         return;
       }
 
@@ -231,6 +231,8 @@ export function usePasscodeActions() {
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
       await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
+      // * before the end: with no setup left to recover nothing would give them back
+      await enableCacheStorages();
       await finishPasscodeSetup(passcodeData);
     } catch(error) {
       const lockErrors = await lockForPasscodeRecovery();
@@ -245,8 +247,6 @@ export function usePasscodeActions() {
     }
 
     rootScope.dispatchEvent('toggle_using_passcode', true);
-
-    await enableCacheStorages();
   }
 
   async function isMyPasscode(passcode: string) {
@@ -325,6 +325,7 @@ export function usePasscodeActions() {
 
   async function adoptEncryptionKey(encryptionKey: CryptoKey) {
     EncryptionKeyStore.save(encryptionKey);
+    DeferredIsUsingPasscode.resolveDeferred(true); // * a setup that has failed in this tab has reset it
     await apiManagerProxy.invoke('saveEncryptionKey', encryptionKey);
     // Make sure we resolve the DeferredIsUsingPasscode as there is no storage available in SW to get the value
     await apiManagerProxy.serviceMessagePort.invoke('toggleUsingPasscode', {type: 'full', isUsingPasscode: true, encryptionKey});
