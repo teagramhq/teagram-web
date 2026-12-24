@@ -2519,8 +2519,8 @@ test('isolates two server tabs when a custom server worker takes control', async
       await confirm.getByRole('button', {name: 'Confirm', exact: true}).click();
 
       await expect(customPage.getByRole('dialog')).toHaveCount(0);
-      await expect.poll(() => customPage!.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ || ''), {timeout: 20_000})
-        .toBe(SERVER_HOST);
+      // the choice reloads the page, so wait in a way that outlives the navigation
+      await customPage.waitForFunction((host) => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ === host, SERVER_HOST, {timeout: 20_000});
       customServerId = await customPage.evaluate(() => (window as any).__TEAGRAM_ACTIVE_SERVER_ID__ as string);
       await waitForServiceWorkerServerId(page, customServerId, 'default');
       await waitForServiceWorkerServerId(customPage, customServerId);

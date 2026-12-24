@@ -256,7 +256,19 @@ async function openSelectedServer(page: Page, testInfo: TestInfo, accountNumber 
   appOrigin.hostname = 'web.teagram.io';
   appOrigin.protocol = 'https:';
   const account = accountNumber === 1 ? '' : `account=${accountNumber}&`;
+  // a second account uses the server the browser has saved: the card offers no other one
+  if(accountNumber !== 1) {
+    await page.addInitScript((host) => {
+      if(!localStorage.getItem('teagram.server-choice.v1')) localStorage.setItem('teagram.server-choice.v1', host);
+    }, SERVER_HOST);
+  }
   await page.goto(`${appOrigin.origin}/?${account}noWorker=1&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+  if(accountNumber !== 1) {
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click({timeout: 30_000});
+    await waitForAppSignInCard(page, SERVER_HOST);
+    await expect(page.getByRole('button', {name: 'Use another server'})).toHaveCount(0);
+    return;
+  }
 
   await page.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
   const hostInput = page.getByRole('textbox', {name: 'Server address'});

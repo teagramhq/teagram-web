@@ -1,6 +1,7 @@
 import {createPublicKey, generateKeyPairSync} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {waitForAppSignInCard} from './appSignInCard';
 import {expect, test} from '@playwright/test';
 import type {Page, TestInfo} from '@playwright/test';
 import {captureState, seedPriorAccountUserId} from './registrationMocks';
@@ -23,6 +24,12 @@ function encodeHostedInviteFragment(host: string, secret: string) {
   }
   const payload = Buffer.from([0x65, hostBytes.length, ...hostBytes, ...Buffer.from(secret, 'hex')]);
   return `#~${payload.toString('base64url')}`;
+}
+
+async function saveServerChoice(page: Page) {
+  await page.addInitScript((host) => {
+    if(!localStorage.getItem('teagram.server-choice.v1')) localStorage.setItem('teagram.server-choice.v1', host);
+  }, SERVER_HOST);
 }
 
 async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accountNumber = 1, seedPriorAccount = false, startupFragment?: string) {
@@ -156,8 +163,17 @@ async function setupCustomRegistrationPage(page: Page, testInfo: TestInfo, accou
   if(seedPriorAccount) await seedPriorAccountUserId(page, 8282);
   const accountQuery = accountNumber === 1 ? '' : `account=${accountNumber}&`;
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  // a second account uses the server the browser has saved: the card offers no other one
+  if(accountNumber !== 1) await saveServerChoice(page);
   await page.goto(`${appOriginString}/?${accountQuery}noWorker=1&noServiceWorker=1${startupFragment || ''}`, {waitUntil: 'domcontentloaded'});
-  if(startupFragment) return {
+  if(accountNumber !== 1) {
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click({timeout: 30_000});
+    await waitForAppSignInCard(page, SERVER_HOST);
+    const auth = page.locator('#auth-pages');
+    await expect(auth.getByRole('button', {name: 'Use another server'})).toHaveCount(0);
+    await auth.getByRole('button', {name: 'Create account'}).click({timeout: 90_000});
+  }
+  if(accountNumber !== 1 || startupFragment) return {
     pageErrors,
     getDiscovery: () => discovery,
     setDiscovery: (value: string) => { discovery = value; }
