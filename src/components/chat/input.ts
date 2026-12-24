@@ -6096,6 +6096,7 @@ export default class ChatInput {
     }
 
     const request = ++this.seq;
+    const {peerId, threadId, monoforumThreadId} = this.chat;
     let {replyToMsgId, replyToQuote, replyToPeerId, replyToPollOption} = replyTo;
     replyToPeerId ??= this.chat.peerId;
     let message = await (
@@ -6103,7 +6104,8 @@ export default class ChatInput {
         this.managers.appMessagesManager.getMessageByPeer(replyToPeerId, replyToMsgId) :
         this.chat.getMessage(replyToMsgId)
     );
-    if(request !== this.seq || isEphemeralMessage(message) && message.pFlags.out) {
+    // * in another chat by now, it would quote this one's message there
+    if(request !== this.seq || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isEphemeralMessage(message) && message.pFlags.out) {
       return;
     }
     this.replyIsEphemeral = isEphemeralMessage(message);
@@ -6259,6 +6261,8 @@ export default class ChatInput {
 
   public clearHelper(type?: ChatInputHelperType, willHaveHelper?: boolean) {
     if(type !== 'edit' || !willHaveHelper) ++this.messageEditingGeneration;
+    // * taking off the helper shown cancels what was still loading to replace it
+    if(!type && this.helperType) ++this.seq;
     // the field takes its plain schema back before it is cleared and the draft is restored: a
     // restore begun in the editor that is about to be replaced would be dropped as stale
     this.richMessageInput?.requireRich(false);

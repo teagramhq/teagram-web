@@ -11,7 +11,6 @@ import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
-import {InputMedia, Message} from '@layer';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import {getChatInputEditor} from '@components/chat/inputEditor/registry';
 import {createMemo, createRoot, Show} from 'solid-js';
@@ -75,37 +74,13 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, canWaitForOnline, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, canWaitForOnline, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
   }
 
-  let canCopyLink = false, messageCount = 0, storyMedia: InputMedia.inputMediaStory, dropSource: () => unknown;
-  if(story) {
-    messageCount = 1;
-    canCopyLink = !!story.link;
-    storyMedia = {
-      _: 'inputMediaStory',
-      id: story.id,
-      peer: await managers.appPeersManager.getInputPeerById(story.peerId)
-    };
-  } else if(peerIdMids) {
-    for(const fromPeerId in peerIdMids) {
-      const mids = peerIdMids[fromPeerId];
-      messageCount += mids.length;
-    }
-
-    const fromPeerIdStr = Object.keys(peerIdMids)[0];
-    const fromPeerId = fromPeerIdStr.toPeerId();
-    const mid = peerIdMids[fromPeerIdStr as any as number][0];
-    const firstMessage = await managers.appMessagesManager.getMessageByPeer(fromPeerId, mid) as Message.message;
-    canCopyLink = !!firstMessage?.pFlags?.post;
-    // * a saved track goes from a message made up for it, which every chat picked for it reads
-    if(firstMessage?.pFlags?.fakeForSavedMusic) {
-      dropSource = () => managers.appMessagesManager.deleteMessageFromHistoryStorage(fromPeerId, mid);
-    }
-  }
+  const {canCopyLink, messageCount, storyMedia, dropSource} = await describeShared(peerIdMids, story, managers);
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
   const {default: InputFieldMessage} = await import('@components/inputFieldMessage');

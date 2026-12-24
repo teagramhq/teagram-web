@@ -100,6 +100,43 @@ export async function resolveChatRightsActions(
   return Array.from(actions);
 }
 
+/**
+ * What the picker is to send: how many messages, the story as media, whether there is a link to copy, and what
+ * takes the source away once all of it has gone
+ */
+export async function describeShared(
+  peerIdMids: Attached['forwarding'],
+  story: {peerId: PeerId, id: number, link?: string},
+  managers: AppManagers
+) {
+  let canCopyLink = false, messageCount = 0, storyMedia: InputMedia.inputMediaStory, dropSource: () => unknown;
+  if(story) {
+    messageCount = 1;
+    canCopyLink = !!story.link;
+    storyMedia = {
+      _: 'inputMediaStory',
+      id: story.id,
+      peer: await managers.appPeersManager.getInputPeerById(story.peerId)
+    };
+  } else if(peerIdMids) {
+    for(const fromPeerId in peerIdMids) {
+      messageCount += peerIdMids[fromPeerId as any as PeerId].length;
+    }
+
+    const fromPeerIdStr = Object.keys(peerIdMids)[0];
+    const fromPeerId = fromPeerIdStr.toPeerId();
+    const mid = peerIdMids[fromPeerIdStr as any as number][0];
+    const firstMessage = await managers.appMessagesManager.getMessageByPeer(fromPeerId, mid) as Message.message;
+    canCopyLink = !!firstMessage?.pFlags?.post;
+    // * a saved track goes from a message made up for it, which every chat picked for it reads
+    if(firstMessage?.pFlags?.fakeForSavedMusic) {
+      dropSource = () => managers.appMessagesManager.deleteMessageFromHistoryStorage(fromPeerId, mid);
+    }
+  }
+
+  return {canCopyLink, messageCount, storyMedia, dropSource};
+}
+
 /** Whose the send menu's choices are, and whether sending there costs Stars */
 export function getSendMenuPeer(peerIds: PeerId[], myId: PeerId, prices: Map<PeerId, number>) {
   const allSelf = peerIds.length > 0 && peerIds.every((p) => p === myId);

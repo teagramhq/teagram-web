@@ -736,3 +736,67 @@ test('a reply that loads late leaves alone a forward attached meanwhile', async(
   expect(plates()).toEqual(['forward']);
   expect(host.helperType).toBe('forward');
 });
+
+/** the composer's own `clearHelper`, with what it resets */
+function withOwnClearHelper(host: any) {
+  delete host.clearHelper;
+  host.richMessageInput.requireRich = vi.fn();
+  Object.assign(host, {
+    btnSuggestPost: {classList: {toggle: vi.fn()}},
+    canShowSuggestPostButton: () => false,
+    inputState: {set: vi.fn()},
+    saveDraftDebounced: vi.fn(),
+    restoreInputLock: undefined,
+    setReplyTo: (replyTo?: {replyToMsgId: number}) => host.replyToMsgId = replyTo?.replyToMsgId
+  });
+}
+
+test.each([
+  ['reply', (host: any) => host.initMessageReply({replyToMsgId: 7})],
+  ['forward', (host: any) => host.initMessagesForward({[51]: [7], [52]: [12]})]
+])('cancelling the helper shown also cancels the %s still loading', async(_name, ask) => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(7);
+  const {plates} = withPlates(host, lookUp);
+  withOwnClearHelper(host);
+  await host.initMessageReply({replyToMsgId: 5});
+
+  const pending = ask(host);
+  host.clearHelper();
+  release();
+  await pending;
+
+  expect(plates()).toEqual(['reply']);
+  expect(host.helperType).toBeUndefined();
+});
+
+test('a reply still loading survives a clearing with no helper shown', async() => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(7);
+  const {plates} = withPlates(host, lookUp);
+  withOwnClearHelper(host);
+
+  const replying = host.initMessageReply({replyToMsgId: 7});
+  // * as the link preview does on its way out
+  host.clearHelper();
+  release();
+  await replying;
+
+  expect(plates()).toEqual(['reply']);
+});
+
+test.each([
+  ['chat', (chat: any) => chat.peerId = 43],
+  ['thread', (chat: any) => chat.threadId = 9]
+])('a reply that loads after the composer moved to another %s is not attached there', async(_name, move) => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(7);
+  const {plates} = withPlates(host, lookUp);
+
+  const replying = host.initMessageReply({replyToMsgId: 7});
+  move(host.chat);
+  release();
+  await replying;
+
+  expect(plates()).toEqual([]);
+});
