@@ -1,4 +1,5 @@
 import reencodePhoto from '@helpers/canvas/reencodePhoto';
+import {PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
 import {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 
 // The renderer settles whether or not the browser could decode the picture, so these run the real
@@ -8,7 +9,7 @@ const PICKED = 'blob:picked';
 const ENCODED = 'blob:encoded';
 
 /** Re-encodes a PNG shown from `PICKED`, and reports what was let go of. */
-async function run(decodes: (url: string) => boolean) {
+async function run(decodes: (url: string) => boolean, sizeAt: (quality?: number) => number = () => 4) {
   Object.defineProperty(HTMLImageElement.prototype, 'decode', {configurable: true, value: function(this: HTMLImageElement) {
     return decodes(this.src) ? Promise.resolve() : Promise.reject(new Error('broken image'));
   }});
@@ -28,7 +29,7 @@ async function run(decodes: (url: string) => boolean) {
     10,
     true,
     objectURLs,
-    (async() => ({blob: new Blob(['jpeg'])})) as any,
+    (async({quality}: {quality?: number}) => ({blob: {size: sizeAt(quality)}})) as any,
     renderImageFromUrlPromise
   );
   await result.catch(() => {});
@@ -59,5 +60,19 @@ describe('reencodePhoto', () => {
     expect(image.src).toBe(PICKED);
     expect(image.naturalWidth).toBe(800);
     expect(released).toEqual([ENCODED]);
+  });
+
+  it('lowers the quality again while the encoded photo is over the server limit', async() => {
+    const {result} = await run(() => true, (quality) => quality === .8 ? PHOTO_UPLOAD_MAX_BYTES : PHOTO_UPLOAD_MAX_BYTES + 1);
+
+    await expect(result).resolves.toMatchObject({blob: {size: PHOTO_UPLOAD_MAX_BYTES}});
+  });
+
+  it('fails, and keeps the picture, when no quality fits the server limit', async() => {
+    const {result, image, released} = await run(() => true, () => PHOTO_UPLOAD_MAX_BYTES + 1);
+
+    await expect(result).rejects.toThrow('over the upload limit');
+    expect(image.src).toBe(PICKED);
+    expect(released).toEqual([]);
   });
 });

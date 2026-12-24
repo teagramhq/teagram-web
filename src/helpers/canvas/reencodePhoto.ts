@@ -1,5 +1,5 @@
 import photoUploadPreparation from '@helpers/canvas/photoUploadPreparation';
-import {PHOTO_COMPRESSED_QUALITY} from '@helpers/canvas/photoUploadLimits';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import type {ObjectURLScope} from '@helpers/objectUrl';
@@ -7,6 +7,8 @@ import type {ObjectURLScope} from '@helpers/objectUrl';
 // A resize alone does not bound the encoded size, so a result over this budget is
 // compressed — anything that already fits is left alone.
 const PHOTO_MAX_BYTES = 6 * 1024 * 1024;
+// * for the rare picture that stays over the server's limit once compressed
+const PHOTO_FALLBACK_QUALITY = .8;
 
 /**
  * Encodes `image` as `photoUploadPreparation` asks and points it at the result.
@@ -44,6 +46,12 @@ export default async function reencodePhoto(
   let {blob} = await encode(preparation.quality);
   if(preparation.quality === undefined && blob.size > PHOTO_MAX_BYTES) {
     ({blob} = await encode(PHOTO_COMPRESSED_QUALITY));
+  }
+
+  if(asPhoto && blob.size > PHOTO_UPLOAD_MAX_BYTES) {
+    ({blob} = await encode(PHOTO_FALLBACK_QUALITY));
+    // * the server would refuse it, so the caller has to hold the photo back
+    if(blob.size > PHOTO_UPLOAD_MAX_BYTES) throw new Error('re-encoded image is over the upload limit');
   }
 
   const previous = image.src;
