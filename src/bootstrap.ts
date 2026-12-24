@@ -26,8 +26,9 @@ import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
-import {getRefusedServerLinkKey, refuseServerLink} from '@helpers/refusedServerLink';
+import {dropWaitingLink} from '@helpers/refusedServerLink';
 import {storeUsernameDraft} from '@helpers/serverUsername';
+import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
 
 // Never called, and nothing here may call it: this popup starts the app's workers. A lazy import of it
@@ -246,19 +247,6 @@ async function startServerApp(host: string, id: string, discovered: DiscoveredSe
   await import('./index');
 }
 
-// A link without a host is Teagram's server's. When another server is used instead it is dropped,
-// its code leaves the address and memory, and only the fact stays.
-function dropWaitingLink(host: string, unreadable?: boolean, rejected?: boolean) {
-  const captured = getCapturedPrivateUsernameInvite();
-  // `#~Z` names its host; anything else captured belongs to Teagram's server
-  const invite = captured !== undefined && !captured.startsWith('#~Z');
-  const link = location.hash.startsWith('#~');
-  if(!invite && !link && !rejected) return;
-  if(invite) getCapturedPrivateUsernameInvite(true);
-  if(link) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-  refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host));
-}
-
 let serverCard: Promise<ServerCard>;
 
 function getServerCard() {
@@ -267,6 +255,7 @@ function getServerCard() {
     probeWebSocket,
     unregisterServiceWorkers,
     dropWaitingLink,
+    addingAccount: () => getCurrentAccount() !== 1,
     startApp: startServerApp
   }));
 }
@@ -510,7 +499,7 @@ async function boot() {
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const {isReadableFragment} = await import('@helpers/validateFragmentLink');
       const fragment = startupFragment || captured;
-      dropWaitingLink(savedHost, fragment.startsWith('#~') && !await isReadableFragment(fragment), true);
+      await dropWaitingLink(savedHost, fragment.startsWith('#~') && !await isReadableFragment(fragment), fragment);
     }
 
     if(savedChoice && readyChoice === savedChoice && !changeChoice) {
@@ -534,7 +523,7 @@ async function boot() {
         delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0
       });
     } else {
-      await card.saved(savedHost || savedChoice, 1000);
+      await card.saved(savedHost || savedChoice, 1000, savedChoice);
     }
     return;
   }

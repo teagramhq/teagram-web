@@ -74,6 +74,8 @@ import {preventCrossTabDynamicImportDeadlock} from '@helpers/preventDeadlock';
 import appChatBackground from '@components/chat/bubbles/chatBackground';
 import {getActiveDemoWipeGeneration, getActiveServerHost, getRuntimeServerId, isAutoGuestEnabled} from '@config/serverContext';
 import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
+import {takeUsernameToSubmit} from '@helpers/serverUsername';
+import {SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {hasCurrentGuestWipeGenerationChanged, isCurrentGuestSnapshotIdentity} from '@lib/currentGuestAccountSnapshotIdentity';
 import {paintChatPageSnapshotSafely, paintGuestChatPageSnapshotIfCurrent} from '@lib/chatPageSnapshotStartup';
 import {markAutoGuestAttempted, markAutoGuestResetDetected} from '@lib/autoGuest';
@@ -774,6 +776,14 @@ const onDocumentReady = async() => {
   // signing in from the card does not load the document again
   if(authState._ === 'authStateSignedIn') toastRefusedLinks();
   else window.addEventListener('teagram-authorization-ready', toastRefusedLinks, {once: true});
+
+  // a "Next" or "Create account" carried back to where someone is already signed in is over
+  if(authState._ === 'authStateSignedIn') {
+    takeUsernameToSubmit(getActiveServerHost());
+    try {
+      window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    } catch{}
+  }
 
   if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {
     const v1InviteFragment = takePrivateUsernameV1InviteFragment();

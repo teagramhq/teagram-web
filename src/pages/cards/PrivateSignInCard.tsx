@@ -203,6 +203,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const [inviteSecretEntered, setInviteSecretEntered] = createSignal(false);
   const [inviteSecretFromLinkShown, setInviteSecretFromLinkShown] = createSignal(false);
   const [submitting, setSubmitting] = createSignal(false);
+  // "Next" was pressed and a returning guest is still being restored
+  const [nameWaiting, setNameWaiting] = createSignal(false);
   const [registrationMode, setRegistrationMode] = createSignal<PrivateUsernameRegistrationMode>('closed');
   const [creatingAccount, setCreatingAccount] = createSignal(false);
   const [guestSubmitting, setGuestSubmitting] = createSignal(false);
@@ -226,7 +228,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     }) : undefined;
   foot?.button.append(i18n('Teagram.Server.UseAnother'));
   createEffect(() => {
-    if(foot) foot.button.disabled = submitting() || guestSubmitting();
+    if(foot) foot.button.disabled = submitting() || guestSubmitting() || nameWaiting();
   });
 
   let cancelled = false;
@@ -446,22 +448,33 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     if(cancelled || submitting() || guestSubmitting() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
+    // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
+    const username = usernameField.value;
+    const hold = (waiting: boolean) => {
+      usernameInput.readOnly = waiting;
+      setNameWaiting(waiting);
+    };
+    hold(true);
     guestActionWaiting = true;
     await guestRestorePromise;
     guestActionWaiting = false;
-    if(cancelled || guestAuthorized || submitting() || guestSubmitting()) return;
+    if(cancelled || guestAuthorized || submitting() || guestSubmitting()) {
+      hold(false);
+      return;
+    }
 
     if(pendingV1InviteFragment) {
       if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
       await v1InviteLoadPromise;
       if(v1InviteLoadFailed) {
+        hold(false);
         showError('network');
         return;
       }
     }
+    hold(false);
 
     const isCreatingAccount = creatingAccount();
-    const username = usernameField.value;
     const appConfig = usernameAppConfig();
     if(!isPrivateUsername(username, appConfig)) return;
 

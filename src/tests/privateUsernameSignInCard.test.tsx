@@ -629,6 +629,26 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Teagram.Server.SaveFailed'));
   });
 
+  it('sends the name "Next" was pressed with, also while a guest is still being restored', async() => {
+    let restored: (result: {kind: 'noGuest'}) => void;
+    mocks.reauthenticateGuest.mockReturnValueOnce(new Promise((resolve) => restored = resolve));
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+
+    button('Next').click();
+
+    expect(input.readOnly).toBe(true);
+    await vi.waitFor(() => expect((footLink() as HTMLButtonElement).disabled).toBe(true));
+    input.value = 'Someone_else';
+    restored({kind: 'noGuest'});
+
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    expect(mocks.invokeApi.mock.calls[0].slice(0, 2)).toEqual(['auth.sendCode', expect.objectContaining({phone_number: USERNAME})]);
+  });
+
   it('disables the other choice while the card works', async() => {
     setServerSelectionAction(serverAction('web.teagram.io'));
     mocks.invokeApi.mockImplementation(() => new Promise(() => {}));

@@ -1,3 +1,6 @@
+import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+
 // A link without a host that was refused or dropped. Only the fact is remembered, across the reload
 // that a server change causes, never the link or its code.
 const REFUSED_LINK_KEY = 'teagram.server-link-refused.v1';
@@ -35,4 +38,29 @@ export function getRefusedServerLink(consume?: boolean) {
 export function subscribeToRefusedServerLink(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
+}
+
+// `#~Z` names its host; anything else captured is Teagram's server's
+export async function isForTeagramServer(fragment: string) {
+  if(!fragment.startsWith('#~Z')) return true;
+  const {decodeFragmentLink} = await import('@lib/fragmentLink');
+  try {
+    return decodeFragmentLink(fragment).host === DEFAULT_SERVER_HOST;
+  } catch{
+    return false;
+  }
+}
+
+// A link for Teagram's server, when another server is used instead, is dropped: its code leaves the
+// address and memory, and only the fact stays. `rejected` is a link that startup refused.
+export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string) {
+  const captured = getCapturedPrivateUsernameInvite();
+  const invite = captured !== undefined &&
+    (captured === rejected || !captured.startsWith('#~Z') || await isForTeagramServer(captured));
+  const link = location.hash.startsWith('#~');
+  if(!invite && !link && rejected === undefined) return;
+  // not a newer one that arrived while this one was being read
+  if(invite && getCapturedPrivateUsernameInvite() === captured) getCapturedPrivateUsernameInvite(true);
+  if(link) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host));
 }

@@ -426,12 +426,14 @@ export async function resolveServerProfile(hostInput: string, fetcher?: typeof f
   };
 }
 
-export function writeServerPin(discovered: DiscoveredServer) {
+export function writeServerPin(discovered: DiscoveredServer, signal?: AbortSignal) {
   if(discovered.pin.host !== discovered.host) {
     return Promise.reject(new Error('The server identity does not match the confirmed host'));
   }
 
   return updateServerPins((pins) => {
+    // a superseded attempt pins nothing
+    signal?.throwIfAborted();
     const current = pins[discovered.host];
     if(current && !pinMatches(discovered, current)) {
       throw new Error('This server identity changed. Forget this server before confirming it again.');

@@ -23,7 +23,7 @@ import {
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import type {BootShellString} from '@config/bootShell';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink} from '@helpers/refusedServerLink';
+import {getRefusedServerLink, isForTeagramServer} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {createBootSignInCard, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
@@ -37,7 +37,9 @@ export type ServerCardDependencies = {
   probeWebSocket: (endpoint: string, signal?: AbortSignal) => Promise<boolean>,
   unregisterServiceWorkers: (serverId?: string) => Promise<void>,
   // drops the link waiting for Teagram's server, before `host` is contacted
-  dropWaitingLink: (host: string, unreadable?: boolean) => void,
+  dropWaitingLink: (host: string, unreadable?: boolean) => Promise<void>,
+  // a tab that adds an account uses the server the first one does
+  addingAccount: () => boolean,
   startApp: (host: string, id: string, discovered: DiscoveredServer) => Promise<void>
 };
 
@@ -100,6 +102,12 @@ function savedOtherServer() {
   }
 }
 
+// another tab saved a server since `baseline` was read: that one is followed, and nothing overwritten
+function savedElsewhere(baseline: string, host: string) {
+  const choice = read(SERVER_CHOICE_KEY);
+  return choice && choice !== baseline && !sameServer(choice, host) ? choice : '';
+}
+
 // every tab writes the choice under one lock, so none overwrites what another has just saved
 function withChoiceLock(write: () => void): Promise<void> | void {
   if(!navigator.locks) return write();
@@ -156,24 +164,33 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   function linkOpened() {
     if(!card || card.view.gone) return;
     const other = appHost && !isOwnServerHost(appHost) ? appHost : undefined;
-    if(other) dependencies.dropWaitingLink(other);
+    if(other) void dependencies.dropWaitingLink(other);
     else onLink();
+  }
+
+  async function follow(choice: string) {
+    await dependencies.dropWaitingLink(choice);
+    location.reload();
   }
 
   async function refuseLink(host: string) {
     const {hash} = location;
     const unreadable = hash.startsWith('#~') &&
       !await (await import('@helpers/validateFragmentLink')).isReadableFragment(hash);
-    dependencies.dropWaitingLink(host, unreadable);
+    await dependencies.dropWaitingLink(host, unreadable);
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  // `#~Z` names its host and is not Teagram's server's to take
   subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
     if(!fragment.startsWith('#~Z')) linkOpened();
+    // one that names its host is this card's business only when the host is Teagram's
+    else void isForTeagramServer(fragment).then((ours) => ours && linkOpened());
   });
   window.addEventListener('hashchange', () => {
-    if(location.hash.startsWith('#~') && !location.hash.startsWith('#~Z')) linkOpened();
+    if(!location.hash.startsWith('#~') || location.hash.startsWith('#~Z')) return;
+    // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
+    if(card && !card.view.gone) getCapturedPrivateUsernameInvite(true);
+    linkOpened();
   });
 
   async function getCard() {
@@ -200,6 +217,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const key = getRefusedServerLink();
     return key && {key, args: [bold(host)]};
   }
+
+  const otherServerLink = (): BootCardState['foot'] => dependencies.addingAccount() ? undefined : 'Teagram.Server.UseAnother';
 
   // The server passed and the app did not load, say after a release replaced its files. A failed
   // import is not fetched again, so "Try again" reloads, straight into the app.
@@ -230,7 +249,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       onCreateAccount = onCancel = onHostInput = onLink = () => {};
       view.update({
         createAccount: false,
-        foot: 'Teagram.Server.UseAnother',
+        foot: otherServerLink(),
         serverLine: own ? undefined : host,
         retry: true,
         error: {key: invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed'}
@@ -249,7 +268,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
     let submit = !!options.submit;
     let connected = false;
-    const base: BootCardState = {createAccount: false, foot: 'Teagram.Server.UseAnother'};
+    const base: BootCardState = {createAccount: false, foot: otherServerLink()};
     const waiting = () => view.update({...base, busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
 
     onSubmit = () => {
@@ -296,11 +315,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // Another tab may have saved a server while this one was connecting: follow it.
       const save = () => {
         if(!attempt.current()) return;
-        const choice = read(SERVER_CHOICE_KEY);
-        if(choice && choice !== initialChoice && !sameServer(choice, host)) {
-          followed = choice;
-          return;
-        }
+        followed = savedElsewhere(initialChoice, host);
+        if(followed) return;
         localStorage.setItem(SERVER_CHOICE_KEY, host);
         localStorage.setItem(ACTIVE_SERVER_ID_KEY, profile.id);
         storeSavedServerTarget(profile.server);
@@ -309,8 +325,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!attempt.current()) return;
 
       if(followed) {
-        dependencies.dropWaitingLink(followed);
-        location.reload();
+        await follow(followed);
         return;
       }
 
@@ -324,6 +339,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
             view.show();
             return;
           }
+          if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
           sessionStorage.setItem(SERVER_READY_KEY, host);
           location.reload();
           return;
@@ -378,21 +394,26 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }) {
     const {view, text} = await getCard();
     const {saved, fixed, onSelected} = options;
+    // the host in the field can't be changed: a linked server's tab, or one that adds an account
+    const pinned = fixed || dependencies.addingAccount();
+    // the host being checked, until it connects or is refused
+    let checking = '';
     // "Try again" after "Create account" creates the account
     let registering = false;
 
     const idle = (): BootCardState => ({
-      field: fixed ? 'readOnly' : 'entry',
-      createAccount: fixed ? undefined : !!view.host.trim(),
+      field: pinned ? 'readOnly' : 'entry',
+      createAccount: pinned ? undefined : !!view.host.trim(),
       cancel: options.cancel,
-      foot: fixed ? undefined : 'Teagram.Server.UseTeagram',
+      foot: pinned ? undefined : 'Teagram.Server.UseTeagram',
       refused: saved ? refusedLine(saved) : undefined
     });
 
     const fail = (key: BootShellString, retry?: boolean, args?: (string | Node)[]) => {
+      checking = '';
       view.update({...idle(), fieldError: {key, args}, retry});
       view.show();
-      if(!fixed) view.focusHost();
+      if(!pinned) view.focusHost();
     };
 
     async function confirmFirstUse(server: DiscoveredServer, attempt: Attempt) {
@@ -411,7 +432,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     }
 
     // S9 then S10; nothing is deleted before the second one is accepted
-    async function replaceIdentity(server: DiscoveredServer, pin: ServerPin, attempt: Attempt, pressed: Pressed) {
+    async function replaceIdentity(server: DiscoveredServer, pin: ServerPin, attempt: Attempt, pressed: Pressed, baseline: string) {
       view.update({...idle(), busy: 'Teagram.Server.Checking', locked: true, usernameReadOnly: !!pressed.name});
       view.show();
       const proceed = await showBootDialog({
@@ -456,11 +477,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
       if(!attempt.current()) return;
-      await check(server.host, pressed);
+      await check(server.host, pressed, baseline);
     }
 
-    async function save(host: string, server: DiscoveredServer, attempt: Attempt, pressed: Pressed) {
+    async function save(host: string, server: DiscoveredServer, attempt: Attempt, pressed: Pressed, baseline: string) {
       const id = getServerProfileId(host, server.id);
+      let followed = '';
       try {
         if((read(ACTIVE_SERVER_ID_KEY) || 'default') !== id) {
           await dependencies.unregisterServiceWorkers();
@@ -472,11 +494,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         }
         await withChoiceLock(() => {
           if(!attempt.current()) return;
+          followed = savedElsewhere(baseline, host);
+          if(followed) return;
           localStorage.setItem(SERVER_CHOICE_KEY, host);
           localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
           storeSavedServerTarget(server);
         });
-        if(!attempt.current()) return;
+        if(!attempt.current() || followed) {
+          takeUsernameToSubmit(host);
+          if(followed && attempt.current()) await follow(followed);
+          return;
+        }
         sessionStorage.setItem(SERVER_READY_KEY, host);
         if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       } catch(error) {
@@ -496,10 +524,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     }
 
     // Another server: discovery, its key by pin, the WebSocket probe, then the choice.
-    async function check(host: string, pressed = NOT_PRESSED) {
+    // `baseline` is the choice as it was when this check was asked for; `dropping` is a waiting link
+    // on its way out, which the server must not be contacted before
+    async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>) {
       const attempt = begin();
+      checking = host;
       const usernameReadOnly = !!pressed.name;
       view.update({...idle(), busy: 'Teagram.Server.Checking', usernameReadOnly});
+      if(dropping) {
+        await dropping;
+        if(!attempt.current()) return;
+      }
 
       let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
       try {
@@ -516,7 +551,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const {server, pin, pinState} = profile;
       if(pinState === 'mismatch') {
         void (window as any).__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
-        await replaceIdentity(server, pin, attempt, pressed);
+        await replaceIdentity(server, pin, attempt, pressed, baseline);
         return;
       }
 
@@ -529,12 +564,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         const confirmed = await confirmFirstUse(server, attempt);
         if(!attempt.current()) return;
         if(!confirmed) {
+          checking = '';
           view.update(idle());
-          if(!fixed) view.focusHost();
+          if(!pinned) view.focusHost();
           return;
         }
         try {
-          await writeServerPin(server);
+          await writeServerPin(server, attempt.signal);
         } catch(error) {
           console.error('Could not safely pin server fingerprint', error);
           if(attempt.current()) fail('Teagram.Server.SaveFailed');
@@ -561,6 +597,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
 
+      // before anything is written or a worker dropped for this one
+      const elsewhere = savedElsewhere(baseline, host);
+      if(elsewhere) {
+        await follow(elsewhere);
+        return;
+      }
+
       // a saved server that is still the active one connects in place: a reload would give the
       // page a new client id and drop what the service worker holds for it
       if(saved === host && pinState === 'match' && !options.cancel && read(ACTIVE_SERVER_ID_KEY) === profile.id) {
@@ -577,7 +620,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         await startApp(host, profile.id, server, send);
         return;
       }
-      await save(host, server, attempt, pressed);
+      await save(host, server, attempt, pressed, baseline);
     }
 
     async function submit(register: boolean) {
@@ -595,25 +638,27 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       view.host = host;
 
       if(options.cancel && host === saved) {
-        restore();
+        restore(pressed);
         return;
       }
       if(isOwnServerHost(host)) {
         await own(host, {pressed: true, submit: !register && !!pressed.name, register});
         return;
       }
-      dependencies.dropWaitingLink(host);
-      await check(host, pressed);
+      await check(host, pressed, undefined, dependencies.dropWaitingLink(host));
     }
 
-    // S8 back to S7: the saved server, as it was
-    function restore() {
+    // S8 back to S7: the saved server, as it was. "Next" or "Create account" pressed with its host
+    // unchanged goes back with it, for a visitor who still has to sign in.
+    function restore({register, name}: Pressed = NOT_PRESSED) {
       begin();
-      if(!storeUsernameDraft(saved, view.username)) {
+      const send = !register && !!name;
+      if(!(send ? storeUsernameToSubmit(saved, name) : storeUsernameDraft(saved, view.username))) {
         fail('Teagram.Server.SaveFailed');
         return;
       }
       try {
+        if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
         sessionStorage.setItem(SERVER_READY_KEY, saved);
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
       } catch(error) {
@@ -627,7 +672,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     onSubmit = () => void (fixed ? check(saved, {register: false, name: view.username}) :
       submit(!!view.state.retry && registering));
     onCreateAccount = () => void submit(true);
-    onCancel = restore;
+    onCancel = () => restore();
     onFoot = () => {
       const host = saved && isOwnServerHost(saved) ? saved : DEFAULT_SERVER_HOST;
       try {
@@ -638,11 +683,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onHostInput = () => {
       begin();
+      checking = '';
       view.update(idle());
     };
     onLink = () => {
       if(fixed) return;
       if(saved && !isOwnServerHost(saved)) {
+        // a change to another server that is under way is over: the link must not end up there
+        if(checking && checking !== saved) {
+          begin();
+          takeUsernameToSubmit(checking);
+          checking = '';
+          view.username = '';
+          view.host = saved;
+          view.update(idle());
+        }
         void refuseLink(saved);
         return;
       }
@@ -679,14 +734,15 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     change,
 
-    // another saved server that did not connect at once: S7 behind "Checking…", S4 or S9
-    async saved(host: string, delay: number) {
+    // another saved server that did not connect at once: S7 behind "Checking…", S4 or S9.
+    // `baseline` is the choice the page started with
+    async saved(host: string, delay: number, baseline?: string) {
       const {view, check, show} = await field({saved: host, value: host, delay});
       const draft = takeUsernameDraft(host);
       if(draft) view.username = draft;
-      view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: 'Teagram.Server.UseTeagram'});
+      view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: dependencies.addingAccount() ? undefined : 'Teagram.Server.UseTeagram'});
       show();
-      await check(host);
+      await check(host, NOT_PRESSED, baseline);
     },
 
     // a tab opened for a linked server, which is not confirmed or has changed
