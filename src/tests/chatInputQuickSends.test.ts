@@ -3,8 +3,10 @@ import '@helpers/peerIdPolyfill';
 import ChatInput from '@components/chat/input';
 import {ChatType} from '@components/chat/chatType';
 import {mountChatInputEditor} from '@/tests/helpers/chatInputEditor';
+import {toastNew} from '@components/toast';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn()}));
 
 /**
  * Messages sent from the field in quick succession. The rule, written before the code, as Android has it: the
@@ -387,4 +389,63 @@ describe('the draft of a chat while a message that left its field is on its way'
     expect(late.takeOwnDraftUpdate(42, undefined, undefined, true, false)).toBe(false);
     expect(field({}, 0).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(false);
   });
+});
+
+/** the composer over the real send, with a forward from two chats of which the first is refused once */
+function setupRefusedForward() {
+  const composer = setup();
+  vi.restoreAllMocks();
+  vi.mocked(toastNew).mockClear();
+  vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+
+  const sendText = vi.fn(async(_options: {text: string}) => {});
+  const forwardMessages = vi.fn(async(_options: {fromPeerId: PeerId, mids: number[]}) => {});
+  forwardMessages.mockRejectedValueOnce({type: 'OFFLINE'});
+  const managers = {
+    appMessagesManager: {sendText, forwardMessages, getMessageByPeer: async() => ({pFlags: {}})},
+    apiManager: {getConfig: async() => ({message_length_max: 4096})}
+  };
+  const {host} = composer;
+  Object.assign(host, {
+    getDefaultParamsForSlowModeTooltip: () => ({peerId: 42, managers}),
+    paidMessageInterceptor: {prepareStarsForPayment: async(): Promise<undefined> => undefined},
+    forwarding: {[51]: [11], [52]: [12]},
+    initMessagesForward: vi.fn((forwarding: typeof host.forwarding) => host.forwarding = forwarding)
+  });
+
+  return {
+    ...composer,
+    sendText,
+    forwardMessages,
+    forwards: () => forwardMessages.mock.calls.map(([{fromPeerId, mids}]) => [fromPeerId, mids])
+  };
+}
+
+test('keeps what of a forward reached no message, to go again without the comment', async() => {
+  const {host, type, field, sendText, forwards} = setupRefusedForward();
+  type('look');
+
+  await host.sendMessage();
+  await vi.waitFor(() => expect(host.initMessagesForward).toHaveBeenCalledExactlyOnceWith({[51]: [11]}));
+  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  expect(field()).toBe('');
+
+  await host.sendMessage();
+
+  expect(sendText.mock.calls.map(([{text}]) => text)).toEqual(['look']);
+  expect(forwards()).toEqual([[51, [11]], [52, [12]], [51, [11]]]);
+});
+
+test('only says a forward was refused once its chat is no longer open', async() => {
+  const {host, forwardMessages} = setupRefusedForward();
+  forwardMessages.mockReset().mockImplementationOnce(async() => {
+    // * another chat is opened while the forward is on its way
+    host.chat.peerId = 43;
+    throw {type: 'OFFLINE'};
+  });
+
+  await host.sendMessage();
+
+  await vi.waitFor(() => expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
+  expect(host.initMessagesForward).not.toHaveBeenCalled();
 });

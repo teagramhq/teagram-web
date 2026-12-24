@@ -13,6 +13,8 @@ import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   stars: undefined as () => number,
+  setInnerPeer: vi.fn(async(_options: {peerId: PeerId}) => {}),
+  initMessagesForward: vi.fn(),
   selector: undefined as any
 }));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
@@ -66,7 +68,8 @@ document.head.appendChild(document.createElementNS('http://www.w3.org/2000/svg',
 
 // the selector reads the top level from the registry
 registerHotReloadGuard({
-  appDialogsManager: {createChatList: () => document.createElement('ul')} as any
+  appDialogsManager: {createChatList: () => document.createElement('ul')} as any,
+  appImManager: {setInnerPeer: mocks.setInnerPeer, chat: {input: {initMessagesForward: mocks.initMessagesForward}}} as any
 });
 
 // the chips of the picked chats read their names and pictures from the tab's mirror
@@ -88,7 +91,14 @@ afterEach(() => {
   pay.mockRestore();
 });
 
-async function openPopup({maxLength = 4096, topics = false} = {}) {
+async function openPopup({maxLength = 4096, topics = false, forwarding, onSelect}: {
+  maxLength?: number,
+  topics?: boolean,
+  /** forwarded messages in place of the story */
+  forwarding?: {[fromPeerId: PeerId]: number[]},
+  /** with no forwarded messages either: what takes the chat tapped */
+  onSelect?: (peerId: PeerId) => Promise<void>
+} = {}) {
   const sendText = vi.fn(async(_options: {peerId: PeerId, text: string}): Promise<void> => {});
   const sendOther = vi.fn(async(_options: {peerId: PeerId, threadId?: number}): Promise<void> => {});
   const known: Record<string, object> = {
@@ -109,7 +119,7 @@ async function openPopup({maxLength = 4096, topics = false} = {}) {
   // * the picker's own, which the app sets as it starts
   rootScope.managers = PopupElement.MANAGERS = managers;
 
-  await showForwardPopup(undefined, undefined, !topics, undefined, {peerId: 7 as PeerId, id: 9});
+  await showForwardPopup(forwarding, onSelect, !topics, undefined, forwarding || onSelect ? undefined : {peerId: 7 as PeerId, id: 9});
   await vi.waitFor(() => expect(document.querySelector('.comment')).not.toBeNull());
   // * shown: a popup that has not shown yet would pass for one that closed
   const isOpen = () => document.querySelector('.popup-forward').classList.contains('active');
@@ -409,4 +419,52 @@ test('does not send again to a chat that got the story before the next one faile
   await popup.press();
   expect(popup.stories()).toEqual([42, 43]);
   expect(popup.texts()).toEqual([[42, 'look'], [43, 'look']]);
+});
+
+const composerPeers = () => mocks.setInnerPeer.mock.calls.map(([{peerId}]) => peerId);
+
+test('opens only the chat tapped after one whose composer did not open', async() => {
+  const popup = await openPopup({forwarding: {[51 as PeerId]: [11]}});
+  mocks.setInnerPeer.mockRejectedValueOnce(new Error('no chat'));
+
+  await popup.tap(42);
+  expect(mocks.toast).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  expect(popup.selector.getSelected()).toEqual([]);
+  expect(popup.selector.multiSelect).toBe('hidden');
+  expect(popup.isOpen()).toBe(true);
+
+  await popup.tap(43);
+  expect(composerPeers()).toEqual([42, 43]);
+  expect(mocks.initMessagesForward).toHaveBeenCalledOnce();
+  expect(popup.sendOther).not.toHaveBeenCalled();
+});
+
+test('takes only the chat tapped after one that did not take what was shared to the app', async() => {
+  const onSelect = vi.fn(async(_peerId: PeerId) => {});
+  const popup = await openPopup({onSelect});
+  onSelect.mockRejectedValueOnce(new Error('no chat'));
+
+  await popup.tap(42);
+  expect(popup.isOpen()).toBe(true);
+
+  await popup.tap(43);
+  expect(onSelect.mock.calls.map(([peerId]) => peerId)).toEqual([42, 43]);
+});
+
+test.each([false, true])('says a send that ends after the picker was closed failed, if it did (failed: %s)', async(fails) => {
+  const popup = await openPopup();
+  await popup.pick();
+  let settle: (failed: boolean) => void;
+  popup.sendOther.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    settle = (failed) => failed ? reject({type: 'OFFLINE'}) : resolve();
+  }));
+  await popup.press();
+
+  document.querySelector<HTMLElement>('.popup-close').click();
+  await vi.waitFor(() => expect(document.querySelector('.popup-forward')).toBeNull());
+  settle(fails);
+  await popup.settle();
+
+  const toasts = mocks.toast.mock.calls.map(([{langPackKey}]) => langPackKey);
+  expect(toasts).toEqual(fails ? ['StorySharedTo', 'Error.AnError'] : ['StorySharedTo']);
 });

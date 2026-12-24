@@ -9,7 +9,7 @@ import getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {copyTextToClipboard} from '@helpers/clipboard';
-import {FormatterArguments, i18n, join, LangPackKey} from '@lib/langPack';
+import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
 import {InputMedia, Message, User} from '@layer';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
@@ -74,13 +74,13 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, resolveChatRightsActions, saySent} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
   }
 
-  let canCopyLink = false, messageCount = 0, storyMedia: InputMedia.inputMediaStory;
+  let canCopyLink = false, messageCount = 0, storyMedia: InputMedia.inputMediaStory, dropSource: () => unknown;
   if(story) {
     messageCount = 1;
     canCopyLink = !!story.link;
@@ -100,6 +100,10 @@ async function openForwardPopup(
     const mid = peerIdMids[fromPeerIdStr as any as number][0];
     const firstMessage = await managers.appMessagesManager.getMessageByPeer(fromPeerId, mid) as Message.message;
     canCopyLink = !!firstMessage?.pFlags?.post;
+    // * a saved track goes from a message made up for it, which every chat picked for it reads
+    if(firstMessage?.pFlags?.fakeForSavedMusic) {
+      dropSource = () => managers.appMessagesManager.deleteMessageFromHistoryStorage(fromPeerId, mid);
+    }
   }
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
@@ -121,7 +125,7 @@ async function openForwardPopup(
 
   // eslint-disable-next-line prefer-const -- referenced by starsState memo created before the popup handle is assigned
   let handle: ReturnType<typeof showPickUserPopup>;
-  let finalizingThroughButton = false;
+  let finalizingThroughButton = false, closed: boolean;
 
   let starsStateDispose: () => void;
   const starsState = createRoot((dispose) => {
@@ -187,20 +191,19 @@ async function openForwardPopup(
     threadId?: number,
     monoforumThreadId?: number
   }, openChat: boolean) => {
-    if(_onSelect) {
-      const res = _onSelect(peerId);
-      if(res instanceof Promise) {
-        await res;
-      }
-    }
-
     let success: boolean;
     if(openChat) {
       await hotReloadGuard.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
+      // * the navigation gives up on an account switch, and the chat shown then is not the one tapped
+      if(isSessionLeaving(session)) return;
       hotReloadGuard.appImManager.chat.input.initMessagesForward(peerIdMids);
+      // * told once the composer holds the forward: a chat that did not open leaves it to be taken back
+      await _onSelect?.(peerId);
     } else {
+      await _onSelect?.(peerId);
       success = await unsent.send(key, (leftover) => ChatInput.sendMessageWithForward({
         inputField,
+        keepForwardSources: true,
         sendingParams: {
           peerId,
           threadId,
@@ -296,9 +299,22 @@ async function openForwardPopup(
     updateSendMenuPeerParams();
   };
 
+  // * a chat that did not take the tap comes off what is picked: left there, it would go with the next one
+  const openPicked = async(chosen: {key: string, peerId: PeerId}[], open: () => unknown) => {
+    try {
+      await open();
+    } catch(error) {
+      console.error(error);
+      if(isSessionLeaving(session)) return;
+      toastNew({langPackKey: 'Error.AnError'});
+      if(!closed) unsent.drop(handle, chosen);
+      return false as const;
+    }
+  };
+
   let onSelect: Parameters<typeof showPickUserPopup>[0]['onSelect'];
   if(!peerIdMids && _onSelect) {
-    onSelect = (chosen) => _onSelect(chosen[0].peerId, chosen[0].threadId);
+    onSelect = (chosen) => openPicked(chosen, () => _onSelect(chosen[0].peerId, chosen[0].threadId));
   } else {
     onSelect = async(chosen) => {
       const isSavedMessagesNoText = chosen.length === 1 &&
@@ -307,8 +323,7 @@ async function openForwardPopup(
       // * a story has no composer to wait in: it goes at once, as it did from a single pick
       const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
       if(openChat) {
-        await processSingle(chosen[0], true);
-        return;
+        return openPicked(chosen, () => processSingle(chosen[0], true));
       }
 
       return unsent.sendEach(handle, chosen, (item) => processSingle(item, false), report);
@@ -320,39 +335,26 @@ async function openForwardPopup(
       scheduleDate = scheduleRepeatPeriod = undefined;
 
       const sentToPeerIds = new Set(succeeded.map(({peerId}) => peerId));
-      let langPackKey: LangPackKey, langPackArguments: FormatterArguments;
-      if(sentToPeerIds.size === 1 && [...sentToPeerIds.values()][0] === rootScope.myId) {
-        langPackKey = story ? 'StorySharedToSavedMessages' : messageCount > 1 ? 'FwdMessagesToSavedMessages' : 'FwdMessageToSavedMessages';
-      } else if(sentToPeerIds.size) {
-        const peerTitles = sentToPeerIds.size <= 3 ? await Promise.all(Array.from(sentToPeerIds).map((peerId) => {
-          return wrapPeerTitle({peerId, dialog: true});
-        })) : [];
-
-        const boldPeerTitles = peerTitles.map((element) => {
-          const b = document.createElement('b');
-          b.append(element);
-          return b;
-        });
-        langPackKey = story ? 'StorySharedTo' : messageCount === 1 ? 'FwdMessageTo' : 'FwdMessagesTo';
-        langPackArguments = peerTitles.length ? [join(boldPeerTitles)] : [i18n('FwdMessagesToChats', [sentToPeerIds.size])];
-      }
-
-      if(langPackKey && story?.onSent) {
-        story.onSent(i18n(langPackKey, langPackArguments));
-      } else if(langPackKey) {
-        toastNew({langPackKey, langPackArguments});
-      }
+      // * another account may be shown by now: how this one's send went is not said over it
+      const isLeft = () => isSessionLeaving(session);
+      await saySent(sentToPeerIds, rootScope.myId, story, messageCount, isLeft, wrapPeerTitle, i18n, join, toastNew);
+      if(isLeft()) return;
 
       // * deselect failed
       if(succeeded.length !== batch.length) {
+        // * a picker closed meanwhile has nothing to try again from: any failure is said
+        if(unsent.threw || (unsent.failed && (closed || !sentToPeerIds.size))) toastNew({langPackKey: 'Error.AnError'});
+        if(closed) return;
+
         const length = unsent.deselect(handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids});
         if(length !== undefined) starsState.set('messageLength', length);
         starsState.set('starsTick', (t) => t + 1);
-        if(unsent.threw || (unsent.failed && !sentToPeerIds.size)) toastNew({langPackKey: 'Error.AnError'});
 
         // * the picker stays, to try again
         return false as const;
       }
+
+      dropSource?.();
     };
   }
 
@@ -428,6 +430,7 @@ async function openForwardPopup(
       );
     },
     onClose: () => {
+      closed = true;
       listenerSetter.removeAll();
       sendMenuMiddleware.destroy();
       starsStateDispose?.();

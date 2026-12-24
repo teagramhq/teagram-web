@@ -204,6 +204,7 @@ import generatePremiumIcon from '@components/generatePremiumIcon';
 import deriveEditorDraftContent from '@components/chat/inputEditor/draftContent';
 import captureInputContent from '@components/chat/inputEditor/captureInputContent';
 import {APP_TABS} from '@lib/appColumns';
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
 
 const RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY = 1000;
@@ -284,6 +285,12 @@ type WatchDownloadProgressArgs<T> = {
   middleware: Middleware;
   cancel: () => void;
 };
+
+/** whether the field is still the one of this chat: a chat on its way out keeps its field on screen a while */
+function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageInput: HTMLElement}, peerId: PeerId, threadId: number, monoforumThreadId: PeerId) {
+  return !chat.destroyPromise && chat.peerId === peerId && chat.threadId === threadId &&
+    chat.monoforumThreadId === monoforumThreadId && messageInput.isConnected;
+}
 
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
@@ -5063,7 +5070,8 @@ export default class ChatInput {
     text,
     collapseInputField,
     onSending,
-    onUnsent
+    onUnsent,
+    keepForwardSources
   }: {
     sendingParams: MessageSendingParams,
     inputField?: InputFieldAnimated,
@@ -5082,7 +5090,9 @@ export default class ChatInput {
     slowModeParams: Pick<Parameters<typeof ChatInput['showSlowModeTooltipIfNeeded']>[0], 'peerId' | 'managers' | 'element' | 'messageMaxLength'>,
     paidMessageInterceptor?: PaidMessagesInterceptor,
     ephemeral?: boolean,
-    text?: LocalTextWithOptionalEntities
+    text?: LocalTextWithOptionalEntities,
+    /** the message a saved track goes from stays: the caller has other chats to send it to */
+    keepForwardSources?: boolean
   }) {
     // * the managers of the chat the message is sent from: a send still on its way when the tab switches
     // * to another account goes out from the account it was written in
@@ -5280,6 +5290,7 @@ export default class ChatInput {
           });
           // * kept until it has its message, to be sent again otherwise
           attached.push(Promise.resolve(sent).then(() => {
+            if(keepForwardSources) return;
             managers.appMessagesManager.deleteMessageFromHistoryStorage(
               fromPeerId.toPeerId(),
               mids[0]
@@ -5384,6 +5395,7 @@ export default class ChatInput {
     const {totalEntities} = this.getValueAndEntities(this.messageInput);
     let left = false;
     let restoreUnsent: ReturnType<ChatInput['keepUnsentText']>;
+    const restoreForward = forwarding && this.keepUnsentForward();
     const result = await ChatInput.sendMessageWithForward({
       inputField: this.messageInputField,
       collapseInputField: () => this.setMessageInputExpanded(false, true),
@@ -5445,6 +5457,11 @@ export default class ChatInput {
       onUnsent: (unsent, richMessage) => restoreUnsent?.(unsent, richMessage)
     });
 
+    // * ahead of the checks below: a failure is said even once the chat is closed
+    if(result && forwarding) {
+      result.unqueued.then((unqueued) => unqueued?.forwarding && restoreForward(unqueued.forwarding));
+    }
+
     if(!result || !result.messageCount || !left || !middleware()) {
       return;
     }
@@ -5476,9 +5493,8 @@ export default class ChatInput {
     return async({text, entities, messages}: UnsentText, richMessage?: RichMessage) => {
       // the parts that were queued still clear the draft, which is not to take this text away
       if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
-      const {chat, messageInput} = this;
-      // a chat on its way out keeps its field on screen a while
-      if(chat.destroyPromise || chat.peerId !== peerId || chat.threadId !== threadId || chat.monoforumThreadId !== monoforumThreadId || !messageInput.isConnected) {
+      const {messageInput} = this;
+      if(!isFieldOfChat(this, peerId, threadId, monoforumThreadId)) {
         // a draft written there since is newer
         if(keepsDraft) managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage, myId);
       } else if(!this.editMsgId && this.isInputEmpty()) {
@@ -5489,6 +5505,24 @@ export default class ChatInput {
         this.setInputValue(value, false, focused, undefined, richMessage);
         this.setEffect(effect);
         if(focused && loadAt) this.scheduleRichMessageInput(loadAt);
+      }
+    };
+  }
+
+  /** Says what of a forward reached no message, and puts it back to be sent again while its chat is still open */
+  private keepUnsentForward() {
+    const session = getAccountSession();
+    const {peerId, threadId, monoforumThreadId} = this.chat;
+    return (forwarding: ChatInput['forwarding']) => {
+      // * nothing is said over another account
+      if(isSessionLeaving(session)) {
+        console.warn('forward was not sent', peerId);
+        return;
+      }
+
+      toastNew({langPackKey: 'Error.AnError'});
+      if(!this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId)) {
+        this.initMessagesForward(forwarding);
       }
     };
   }

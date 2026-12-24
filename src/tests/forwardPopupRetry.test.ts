@@ -95,16 +95,17 @@ afterEach(() => {
   slowMode.mockRestore();
 });
 
-type Sent = {peerId: PeerId, text?: string, emoticon?: string, inputMedia?: any, settleOnQueued?: boolean};
+type Sent = {peerId: PeerId, text?: string, emoticon?: string, inputMedia?: any, settleOnQueued?: boolean, silent?: boolean, scheduleDate?: number};
 
-async function openPopup({story = true, link, maxLength = 4096, forwarding = {[51 as PeerId]: [11]}}: {
-  story?: boolean, link?: string, maxLength?: number, forwarding?: {[fromPeerId: PeerId]: number[]}
+async function openPopup({story = true, link, maxLength = 4096, forwarding = {[51 as PeerId]: [11]}, getMessage = () => ({pFlags: {}})}: {
+  story?: boolean, link?: string, maxLength?: number, forwarding?: {[fromPeerId: PeerId]: number[]}, getMessage?: () => object
 } = {}) {
   const sendText = vi.fn(async(_options: Sent): Promise<void> => {});
   const sendOther = vi.fn(async(_options: Sent): Promise<void> => {});
   const forwardMessages = vi.fn(async(_options: {peerId: PeerId, fromPeerId: PeerId, mids: number[], settleOnQueued?: boolean}): Promise<void> => {});
+  const deleteMessage = vi.fn((_peerId: PeerId, _mid: number) => {});
   rootScope.managers = {
-    appMessagesManager: {sendText, sendOther, forwardMessages, getMessageByPeer: async() => ({pFlags: {}})},
+    appMessagesManager: {sendText, sendOther, forwardMessages, getMessageByPeer: async() => getMessage(), deleteMessageFromHistoryStorage: deleteMessage},
     appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'}), getStarsAmount: async(): Promise<undefined> => undefined},
     apiManager: {getConfig: async() => ({message_length_max: maxLength}), getAppConfig: async() => ({emojies_send_dice: ['🎲']})}
   } as any;
@@ -126,9 +127,11 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
     hide: vi.fn()
   };
   let onSelect: (chosen: {key: string, peerId: PeerId}[]) => Promise<void>;
+  let close: () => void;
   mocks.picker = (options: any) => {
     mocks.opened();
     onSelect = options.onSelect;
+    close = options.onClose;
     queueMicrotask(() => {
       const root = document.body.appendChild(document.createElement('div'));
       dispose = render(() => options.footer({multiSelect}), root);
@@ -147,7 +150,8 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
 
   const field = () => document.querySelector<HTMLElement>('.comment');
   return {
-    sendText, sendOther, forwardMessages, popup, field, multiSelect,
+    sendText, sendOther, forwardMessages, deleteMessage, popup, field, multiSelect,
+    close: () => close(),
     type(text: string) {
       field().textContent = text;
       field().dispatchEvent(new Event('input'));
@@ -385,4 +389,54 @@ test('does not send silently or later what is tapped after such a send failed', 
 
   const options = popup.sendOther.mock.calls.map(([options]: any[]) => [!!options.silent, !!options.scheduleDate]);
   expect(options).toEqual([[true, false], [false, true], [false, false]]);
+});
+
+test('attaches nothing once the account switched while the chat was opening', async() => {
+  const popup = await openPopup({story: false});
+  mocks.setInnerPeer.mockImplementationOnce(async() => setCurrentAccount(2));
+
+  await popup.send(42);
+
+  expect(mocks.initMessagesForward).not.toHaveBeenCalled();
+  expect(popup.toasts()).toEqual([]);
+});
+
+test.each([false, true])('keeps a saved track until every chat picked for it has it (one refused: %s)', async(refused) => {
+  let track: object = {pFlags: {fakeForSavedMusic: true}, media: {document: {id: '1', access_hash: '2', file_reference: [] as number[]}}};
+  const popup = await openPopup({story: false, getMessage: () => track});
+  popup.deleteMessage.mockImplementation(() => track = undefined);
+  const tracks = () => popup.sendOther.mock.calls.map(([{peerId, inputMedia}]) => [peerId, inputMedia._]);
+  if(refused) popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
+
+  pressSend();
+  await popup.send(42, 43);
+  expect(tracks()).toEqual([[42, 'inputMediaDocument'], [43, 'inputMediaDocument']]);
+
+  if(refused) {
+    expect(popup.deleteMessage).not.toHaveBeenCalled();
+    popup.sendOther.mockClear();
+    pressSend();
+    await popup.send(42);
+    expect(tracks()).toEqual([[42, 'inputMediaDocument']]);
+  }
+
+  expect(popup.forwardMessages).not.toHaveBeenCalled();
+  expect(popup.deleteMessage).toHaveBeenCalledExactlyOnceWith(51, 11);
+});
+
+test.each([false, true])('says nothing over another account of a send that ends after the switch (failed: %s)', async(fails) => {
+  const popup = await openPopup();
+  let settle: () => void;
+  popup.sendOther.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    settle = () => fails ? reject({type: 'OFFLINE'}) : resolve();
+  }));
+  const sending = popup.send(42);
+  await vi.waitFor(() => expect(popup.sendOther).toHaveBeenCalled());
+
+  setCurrentAccount(2);
+  popup.close();
+  settle();
+  await sending;
+
+  expect(popup.toasts()).toEqual([]);
 });

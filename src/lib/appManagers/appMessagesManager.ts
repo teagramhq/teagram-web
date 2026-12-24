@@ -6466,18 +6466,23 @@ export class AppMessagesManager extends AppManager {
 
     this.pendingAfterMsgs[peerId] = sentRequestOptions;
 
+    const forwardOverflow = () => this.forwardMessages({
+      ...options,
+      peerId,
+      fromPeerId,
+      mids: overflowMids
+    }).catch((error: ApiError) => {
+      // * the messages before these are queued by now: a refusal names these alone
+      throw options.settleOnQueued ? {type: error?.type, unsentMids: error?.unsentMids || overflowMids} as ApiError : error;
+    });
+
     if(options.confirmedPaymentResult?.canUndo) {
       this.paidMessagesQueue.add(peerId, {
         send: () => void send(),
         cancel
       });
 
-      const overflow = overflowMids.length ? this.forwardMessages({
-        ...options,
-        peerId,
-        fromPeerId,
-        mids: overflowMids
-      }) : undefined;
+      const overflow = overflowMids.length ? forwardOverflow() : undefined;
 
       return options.settleOnQueued ? overflow : undefined;
     }
@@ -6487,12 +6492,7 @@ export class AppMessagesManager extends AppManager {
     if(options.settleOnQueued) sent.catch(noop);
     const promises: Promise<any>[] = options.settleOnQueued ? [] : [sent];
     if(overflowMids.length) {
-      promises.push(this.forwardMessages({
-        ...options,
-        peerId,
-        fromPeerId,
-        mids: overflowMids
-      }));
+      promises.push(forwardOverflow());
     }
 
     return Promise.all(promises).then(noop);

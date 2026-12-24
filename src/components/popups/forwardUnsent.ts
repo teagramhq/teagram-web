@@ -14,6 +14,9 @@ import type getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import type getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import type {ChatRights} from '@appManagers/appChatsManager';
 import type {AppManagers} from '@lib/managers';
+import type wrapPeerTitle from '@components/wrappers/peerTitle';
+import type {toastNew} from '@components/toast';
+import type {i18n as translate, join as joinElements, LangPackKey, FormatterArguments} from '@lib/langPack';
 
 type Attached = {media?: InputMedia, forwarding?: {[fromPeerId: PeerId]: number[]}};
 type Unsent = {
@@ -93,6 +96,46 @@ export async function resolveChatRightsActions(
   });
 
   return Array.from(actions);
+}
+
+/** says where a try sent to, if anywhere: the chats by name while they are few */
+export async function saySent(
+  sentTo: Set<PeerId>,
+  myId: PeerId,
+  story: {onSent?: (text: HTMLElement) => void},
+  messageCount: number,
+  isLeft: () => boolean,
+  wrapTitle: typeof wrapPeerTitle,
+  i18n: typeof translate,
+  join: typeof joinElements,
+  toast: typeof toastNew
+) {
+  if(!sentTo.size) return;
+
+  let langPackKey: LangPackKey, langPackArguments: FormatterArguments;
+  if(sentTo.size === 1 && sentTo.has(myId)) {
+    langPackKey = story ? 'StorySharedToSavedMessages' : messageCount > 1 ? 'FwdMessagesToSavedMessages' : 'FwdMessageToSavedMessages';
+  } else {
+    const peerTitles = sentTo.size <= 3 ? await Promise.all(Array.from(sentTo).map((peerId) => {
+      return wrapTitle({peerId, dialog: true});
+    })) : [];
+
+    const boldPeerTitles = peerTitles.map((element) => {
+      const b = document.createElement('b');
+      b.append(element);
+      return b;
+    });
+    langPackKey = story ? 'StorySharedTo' : messageCount === 1 ? 'FwdMessageTo' : 'FwdMessagesTo';
+    langPackArguments = peerTitles.length ? [join(boldPeerTitles)] : [i18n('FwdMessagesToChats', [sentTo.size])];
+  }
+
+  if(isLeft()) return;
+
+  if(story?.onSent) {
+    story.onSent(i18n(langPackKey, langPackArguments));
+  } else {
+    toast({langPackKey, langPackArguments});
+  }
 }
 
 export default class ForwardUnsent {
@@ -219,6 +262,26 @@ export default class ForwardUnsent {
     return count + (text && !this.isEdited() ? this.countText(text.text, maxLength) : fieldCount);
   }
 
+  /** Takes off a tap that came to nothing, which would go along with the next one otherwise */
+  public drop(picker: Picker, chosen: Chosen[]) {
+    // * a copy: the picker's own list shrinks as chats come off it
+    this.remove(picker.selectors, chosen.slice(), true);
+  }
+
+  // * `selectors` are the list, and over it the topics of a forum while they show
+  private remove(selectors: AppSelectPeers[], chats: Chosen[], tapped: boolean) {
+    selectors.forEach((selector) => {
+      // * the selector holds a chat by its number, a topic by its key
+      const keys = chats
+      .map(({key, peerId}) => key.isPeerId() ? peerId : key)
+      .filter((key) => selector.selected.has(key));
+      if(!keys.length) return;
+      // * it takes nothing off outside multi-select, which it leaves by itself once nothing is picked
+      if(tapped) selector.setMultiSelectMode('enabled');
+      selector.removeBatch(keys);
+    });
+  }
+
   /**
    * Deselects the chats that got everything. With anything left unsent, the field gets the text the first
    * of the others is still waiting for, and resolves with its length
@@ -227,18 +290,8 @@ export default class ForwardUnsent {
     const waiting = chosen.filter((item) => !succeeded.includes(item));
     // * a tap that reached nothing has nothing to try again with, and left picked it would go with the next tap
     const dropped = this.tapped && !waiting.some(({key}) => this.chats.has(key));
-    // * the list, and over it the topics of a forum while they show
     const selectors = picker.selectors;
-    selectors.forEach((selector) => {
-      // * the selector holds a chat by its number, a topic by its key
-      const keys = (dropped ? chosen : succeeded)
-      .map(({key, peerId}) => key.isPeerId() ? peerId : key)
-      .filter((key) => selector.selected.has(key));
-      if(!keys.length) return;
-      // * it takes nothing off outside multi-select, which it leaves by itself once nothing is picked
-      if(dropped) selector.setMultiSelectMode('enabled');
-      selector.removeBatch(keys);
-    });
+    this.remove(selectors, dropped ? chosen : succeeded, dropped);
     if(dropped) return;
 
     // * a single pick has no button to try again with. It comes first: an emptied field would give way to
