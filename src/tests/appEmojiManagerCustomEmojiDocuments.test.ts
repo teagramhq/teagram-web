@@ -6,6 +6,7 @@ const makeManager = (invokeApi: (...args: any[]) => any) => {
   manager.apiManager = {invokeApi};
   manager.appDocsManager = {getDoc: (): undefined => undefined, saveDoc: (doc: any) => doc};
   manager.getCustomEmojiDocumentPromises = new Map();
+  manager.absentCustomEmojis = new Set();
   manager.emojiGroups = {};
   manager.log = {warn: vi.fn(), error: vi.fn()};
   return manager as AppEmojiManager;
@@ -34,6 +35,11 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
     expect(results).toEqual([['1', undefined], ['2', '2']]);
     expect((manager as any).log.warn).toHaveBeenCalledExactlyOnceWith(expect.any(String), ['1']);
     expect((manager as any).log.error).not.toHaveBeenCalled();
+
+    // the server has answered: asking again, one at a time or in a batch, is answered from memory
+    await expect(Promise.resolve(manager.getCustomEmojiDocument('1'))).resolves.toBeUndefined();
+    await expect(manager.getCustomEmojiDocuments(['1'])).resolves.toEqual([]);
+    expect(invokeApi).toHaveBeenCalledTimes(1);
   });
 
   it('settles every id empty when the request fails', async() => {
@@ -49,6 +55,10 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
     expect(results).toEqual([undefined, undefined]);
     expect((manager as any).log.error).toHaveBeenCalledTimes(1);
     expect((manager as any).log.warn).not.toHaveBeenCalled();
+
+    // a failed request says nothing about the id, so it is asked for again
+    await manager.getCustomEmojiDocument('1');
+    expect(invokeApi).toHaveBeenCalledTimes(2);
   });
 });
 

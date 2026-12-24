@@ -51,6 +51,8 @@ export class AppEmojiManager extends AppManager {
 
   private getCustomEmojiDocumentsPromise: Promise<any>;
   private getCustomEmojiDocumentPromises: Map<DocId, CancellablePromise<MyDocument>> = new Map();
+  // * ids the server has answered without: asked once, not again for as long as the client runs
+  private absentCustomEmojis: Set<string> = new Set();
 
   private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document?: MyDocument}[]>} = {};
 
@@ -351,7 +353,10 @@ export class AppEmojiManager extends AppManager {
 
   // * rejects when the request fails, unlike an id the server does not have
   private requestCustomEmojiDocuments(docIds: DocId[]): Promise<MyDocument[]> {
-    return this.apiManager.invokeApi('messages.getCustomEmojiDocuments', {document_id: docIds}).then((documents) => {
+    const asked = docIds.filter((docId) => !this.absentCustomEmojis.has(String(docId)));
+    if(!asked.length) return Promise.resolve([]);
+
+    return this.apiManager.invokeApi('messages.getCustomEmojiDocuments', {document_id: asked}).then((documents) => {
       const docs = documents.map((doc) => {
         return this.appDocsManager.saveDoc(doc, {
           type: 'customEmoji',
@@ -360,14 +365,15 @@ export class AppEmojiManager extends AppManager {
       });
 
       const answered = new Set(docs.filter(Boolean).map((doc) => String(doc.id)));
-      const absent = docIds.filter((docId) => !answered.has(String(docId)));
+      const absent = asked.filter((docId) => !answered.has(String(docId)));
       if(absent.length) {
         this.log.warn('no such custom emoji on the server', absent);
+        absent.forEach((docId) => this.absentCustomEmojis.add(String(docId)));
       }
 
       return docs;
     }).catch((error) => {
-      this.log.error('custom emoji request failed', docIds, error);
+      this.log.error('custom emoji request failed', asked, error);
       throw error;
     });
   }
