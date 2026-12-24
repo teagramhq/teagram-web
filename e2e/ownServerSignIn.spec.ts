@@ -203,19 +203,27 @@ test('"Create account" on a first visit opens the form once the server is connec
   await expectNoFullScreenPages(page);
 });
 
-test('"Use another server" says so when the browser refuses to remember it', async({page}, testInfo) => {
-  await openWeb(page, testInfo, {api: {registrationMode: 'closed'}});
-  await appTookOver(page);
-  await page.evaluate(() => {
-    sessionStorage.setItem = () => { throw new DOMException('denied', 'QuotaExceededError'); };
-    Storage.prototype.setItem = sessionStorage.setItem;
+for(const [refused, key] of [['anything', ''], ['the typed name', 'teagram.server-username-draft.v1']]) {
+  test(`"Use another server" says so when the browser refuses to remember ${refused}`, async({page}, testInfo) => {
+    const seen = await openWeb(page, testInfo, {api: {registrationMode: 'closed'}});
+    await appTookOver(page);
+    await username(page).fill(USERNAME);
+    await page.evaluate((refusedKey) => {
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(this: Storage, itemKey: string, value: string) {
+        if(!refusedKey || itemKey === refusedKey) throw new DOMException('denied', 'QuotaExceededError');
+        setItem.call(this, itemKey, value);
+      };
+    }, key);
+
+    await useAnother(page).click();
+
+    await expect(card(page).getByRole('alert')).toContainText('Could not save this server');
+    await expect(username(page)).toHaveValue(USERNAME);
+    expect(seen.documents).toBe(1);
+    await expectNoFullScreenPages(page);
   });
-
-  await useAnother(page).click();
-
-  await expect(card(page).getByRole('alert')).toContainText('Could not save this server');
-  await expectNoFullScreenPages(page);
-});
+}
 
 test('a key exchange refused at the limit is tried three times and leaves the username step', async({page}, testInfo) => {
   const seen = await openWeb(page, testInfo, {refuseExchanges: true});

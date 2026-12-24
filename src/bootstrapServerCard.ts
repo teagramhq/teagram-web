@@ -24,7 +24,7 @@ import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import type {BootShellString} from '@config/bootShell';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink} from '@helpers/refusedServerLink';
-import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
+import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {createBootSignInCard, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
 import {showBootDialog} from '@/pages/bootDialog';
@@ -214,7 +214,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // an invite from a link lives only in this document, so the reload drops it
       const invite = getCapturedPrivateUsernameInvite() !== undefined;
       onSubmit = () => {
-        (submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username);
+        if(!(submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
+          view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+          return;
+        }
         try {
           sessionStorage.setItem(SERVER_READY_KEY, host);
         } catch(error) {
@@ -316,8 +319,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
         // the previous server's worker still controls this page: only a reload drops it
         if(navigator.serviceWorker?.controller) {
-          if(submit) storeUsernameToSubmit(host, view.username);
-          else storeUsernameDraft(host, view.username);
+          if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
+            view.update({...base, retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
+            view.show();
+            return;
+          }
           sessionStorage.setItem(SERVER_READY_KEY, host);
           location.reload();
           return;
@@ -342,14 +348,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   function leaveForServerField(host: string, username: string) {
+    const failed = () => card.view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+    if(!storeUsernameDraft(host, username)) {
+      failed();
+      return;
+    }
     try {
       sessionStorage.setItem(SERVER_CHANGE_KEY, host);
     } catch(error) {
       console.error('Could not prepare server change', error);
-      card.view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+      failed();
       return;
     }
-    storeUsernameDraft(host, username);
     location.reload();
   }
 
@@ -456,6 +466,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           await dependencies.unregisterServiceWorkers();
           if(!attempt.current()) return;
         }
+        if(!keepUsername(host, pressed)) {
+          fail('Teagram.Server.SaveFailed');
+          return;
+        }
         await withChoiceLock(() => {
           if(!attempt.current()) return;
           localStorage.setItem(SERVER_CHOICE_KEY, host);
@@ -465,8 +479,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
         sessionStorage.setItem(SERVER_READY_KEY, host);
         if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-        keepUsername(host, pressed);
       } catch(error) {
+        // a name kept for "Next" is not sent when the switch never happened
+        takeUsernameToSubmit(host);
         if(!attempt.current()) return;
         console.error('Could not save server choice', error);
         fail('Teagram.Server.SaveFailed');
@@ -477,8 +492,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     // for the app's card: the name "Next" sent, else what is typed, as a draft
     function keepUsername(host: string, {register, name}: Pressed) {
-      if(!register && name) storeUsernameToSubmit(host, name);
-      else storeUsernameDraft(host, view.username);
+      return !register && name ? storeUsernameToSubmit(host, name) : storeUsernameDraft(host, view.username);
     }
 
     // Another server: discovery, its key by pin, the WebSocket probe, then the choice.
@@ -539,7 +553,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
       // a linked server's tab records its own profile, also for the server that is already active
       if(onSelected) {
-        keepUsername(host, pressed);
+        if(!keepUsername(host, pressed)) {
+          fail('Teagram.Server.SaveFailed');
+          return;
+        }
         await onSelected(host);
         return;
       }
@@ -592,6 +609,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // S8 back to S7: the saved server, as it was
     function restore() {
       begin();
+      if(!storeUsernameDraft(saved, view.username)) {
+        fail('Teagram.Server.SaveFailed');
+        return;
+      }
       try {
         sessionStorage.setItem(SERVER_READY_KEY, saved);
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
@@ -600,7 +621,6 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         fail('Teagram.Server.SaveFailed');
         return;
       }
-      storeUsernameDraft(saved, view.username);
       location.reload();
     }
 

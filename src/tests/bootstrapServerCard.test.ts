@@ -358,13 +358,115 @@ describe('an app that fails to load', () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it('still reloads on "Try again" when nothing can be remembered', async() => {
+  it('still reloads on "Try again" when nothing can be remembered and nothing is typed', async() => {
     await failedLoad();
-    type(username(), 'Alice_123');
     refuseWrites();
 
     press('Try again');
 
     expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+// the small markers are accepted, the record that holds the name is not
+describe('a username the browser refuses to keep', () => {
+  const NAME = 'Alice_123';
+
+  function refuseNames() {
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key.includes('username')) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+  }
+
+  async function expectCardKept() {
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(username().value).toBe(NAME);
+    expect(reload).not.toHaveBeenCalled();
+  }
+
+  async function failedLoad() {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const context = await setup();
+    context.dependencies.startApp.mockRejectedValue(new TypeError('chunk'));
+    await context.card.own(OWN);
+    type(username(), NAME);
+    refuseNames();
+    return context;
+  }
+
+  it.each(['Use another server', 'Try again'])('stays on the card when "%s" follows a failed app load', async(label) => {
+    await failedLoad();
+
+    press(label);
+
+    await expectCardKept();
+    expect(sessionStorage.getItem('teagram.server-change.v1')).toBeNull();
+    expect(sessionStorage.getItem('teagram.server-ready.v1')).toBeNull();
+  });
+
+  it('stays on the card when "Next" would save another server', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), NAME);
+    refuseNames();
+
+    press('Next');
+
+    await expectCardKept();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(username().readOnly).toBe(false);
+  });
+
+  it('stays on the card when "Cancel" would go back to the saved server', async() => {
+    saveOther();
+    const {card} = await setup();
+    await card.change(OTHER);
+    type(username(), NAME);
+    refuseNames();
+
+    press('Cancel');
+
+    await expectCardKept();
+    expect(sessionStorage.getItem('teagram.server-ready.v1')).toBeNull();
+  });
+
+  it('does not select the linked server', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const onSelected = vi.fn(async() => {});
+    const {card} = await setup();
+    const check = await card.linked(OTHER, onSelected);
+    type(username(), NAME);
+    refuseNames();
+
+    press('Next');
+
+    await expectCardKept();
+    expect(onSelected).not.toHaveBeenCalled();
+    expect(check).toBeDefined();
+  });
+
+  it('does not reload to drop another server\'s worker', async() => {
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card, dependencies} = await setup();
+    const connecting = card.own(OWN);
+    await vi.waitFor(() => expect(root()).not.toBeNull());
+    type(username(), NAME);
+    refuseNames();
+    press('Next');
+
+    discovery.resolve(profile(OWN));
+    await connecting;
+
+    await expectCardKept();
+    expect(username().readOnly).toBe(false);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    delete (navigator as any).serviceWorker;
   });
 });
