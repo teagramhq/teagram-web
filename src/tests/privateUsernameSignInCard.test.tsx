@@ -676,6 +676,16 @@ describe('private username sign-in card', () => {
     expect(document.body.textContent).not.toContain(copy);
   });
 
+  it('logs a failed sign-in settings load', async() => {
+    const failure = {type: 'NETWORK_ERROR'};
+    mocks.getAppConfig.mockRejectedValue(failure);
+    const input = mount();
+    await vi.waitFor(() => expect(input.dataset.privateAuthAppConfigState).toBe('rejected'));
+
+    const logged = consoleError.mock.calls.find((call: unknown[]) => call.includes(failure));
+    expect(logged).toContain('loading the sign-in settings failed');
+  });
+
   it('keeps the card as it is when the server refuses the key exchange, and asks again after "Next"', async() => {
     mocks.getAppConfig.mockRejectedValueOnce({code: -429, type: 'AUTH_KEY_RATE_LIMIT'}).mockResolvedValue({registration_mode: 'open'});
     mocks.invokeApi.mockRejectedValueOnce({code: -429, type: 'AUTH_KEY_RATE_LIMIT'});

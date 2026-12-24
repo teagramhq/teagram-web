@@ -1014,6 +1014,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
         }
       }
     }).catch((error: {type?: string}) => {
+      log.error('loading the sign-in settings failed', error);
       if(!cancelled) {
         usernameInput.dataset.privateAuthAppConfigState = 'rejected';
         usernameInput.dataset.privateAuthRegistrationMode = 'closed';
