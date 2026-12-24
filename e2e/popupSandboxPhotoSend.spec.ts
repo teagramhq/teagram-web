@@ -769,6 +769,21 @@ test('a JPEG over the upload limit that cannot be compressed is held back', asyn
   expect(await hasSent(page)).toBe(false);
 });
 
+test('a PNG whose encode gives back nothing readable is held back', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await page.evaluate(async() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    HTMLCanvasElement.prototype.toBlob = (callback) => callback(new Blob(['not a picture'], {type: 'image/jpeg'}));
+    (window as any).sendPopup.addFiles([new File([blob], 'screenshot.png', {type: blob.type})]);
+  });
+  await dismissToast(page, popup, 'screenshot.png couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.btn-primary').first().click();
+  await dismissToast(page, popup);
+  expect(await hasSent(page)).toBe(false);
+});
+
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas
 test('the media editor puts half-transparent colours of a PNG on white', async({page}) => {
   await openSandbox(page);

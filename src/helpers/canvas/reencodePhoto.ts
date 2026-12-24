@@ -49,6 +49,14 @@ export default async function reencodePhoto(
   const previous = image.src;
   const url = objectURLs.create(blob);
   await render(image, url);
+  // * the renderer settles for a picture the browser can't decode too
+  if(!image.naturalWidth) {
+    objectURLs.release(url);
+    // * not from its cache: the caller reads the size, which only a decode gives back
+    await render(image, previous, false);
+    throw new Error('re-encoded image did not decode');
+  }
+
   // * only now: until here a caller may have to go on with the picture it had
   objectURLs.release(previous);
 

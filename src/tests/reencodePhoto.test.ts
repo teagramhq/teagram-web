@@ -1,13 +1,26 @@
 import reencodePhoto from '@helpers/canvas/reencodePhoto';
+import {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 
-/** Re-encodes a PNG shown from `blob:picked`, and reports what was let go of along the way. */
-function run(render: () => Promise<void>) {
-  const events: string[] = [];
-  const image = {naturalWidth: 800, naturalHeight: 600, src: 'blob:picked'} as HTMLImageElement;
-  const objectURLs = {
-    create: () => 'blob:encoded',
-    release: (url: string) => events.push('release ' + url)
-  } as any;
+// The renderer settles whether or not the browser could decode the picture, so these run the real
+// one. jsdom loads no images: `decode` and the size are stood in for here.
+
+const PICKED = 'blob:picked';
+const ENCODED = 'blob:encoded';
+
+/** Re-encodes a PNG shown from `PICKED`, and reports what was let go of. */
+async function run(decodes: (url: string) => boolean) {
+  Object.defineProperty(HTMLImageElement.prototype, 'decode', {configurable: true, value: function(this: HTMLImageElement) {
+    return decodes(this.src) ? Promise.resolve() : Promise.reject(new Error('broken image'));
+  }});
+  vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockImplementation(function(this: HTMLImageElement) {
+    return decodes(this.src) ? 800 : 0;
+  });
+  vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(600);
+
+  const image = new Image();
+  image.src = PICKED;
+  const released: string[] = [];
+  const objectURLs = {create: () => ENCODED, release: (url: string) => released.push(url)} as any;
 
   const result = reencodePhoto(
     image,
@@ -16,28 +29,35 @@ function run(render: () => Promise<void>) {
     true,
     objectURLs,
     (async() => ({blob: new Blob(['jpeg'])})) as any,
-    async(_image, url) => {
-      await render();
-      image.src = url as string;
-      events.push('render ' + url);
-    }
+    renderImageFromUrlPromise
   );
-  return {result, events};
+  await result.catch(() => {});
+  return {result, image, released};
 }
 
 describe('reencodePhoto', () => {
-  it('lets the picture go once the image shows the encoded one', async() => {
-    const {result, events} = run(async() => {});
+  beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => {}));
 
-    await expect(result).resolves.toMatchObject({url: 'blob:encoded'});
-    expect(events).toEqual(['render blob:encoded', 'release blob:picked']);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).decode;
+  });
+
+  it('lets the picture go once the image shows the encoded one', async() => {
+    const {result, image, released} = await run(() => true);
+
+    await expect(result).resolves.toMatchObject({url: ENCODED});
+    expect(image.src).toBe(ENCODED);
+    expect(released).toEqual([PICKED]);
   });
 
   // a caller that goes on with the picture it had must still be able to show it
-  it('keeps the picture when the encoded one cannot be rendered', async() => {
-    const {result, events} = run(() => Promise.reject(new Error('cannot render')));
+  it('fails, and keeps the picture, when the encoded one does not decode', async() => {
+    const {result, image, released} = await run((url) => url !== ENCODED);
 
-    await expect(result).rejects.toThrow('cannot render');
-    expect(events).toEqual([]);
+    await expect(result).rejects.toThrow('did not decode');
+    expect(image.src).toBe(PICKED);
+    expect(image.naturalWidth).toBe(800);
+    expect(released).toEqual([ENCODED]);
   });
 });
