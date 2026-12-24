@@ -5970,25 +5970,6 @@ export default class ChatInput {
         }
       });
 
-      const {forwardElements} = this;
-      this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
-      const authorForm = findUpTag(forwardElements.showSender.checkboxField.label, 'FORM');
-      const captionForm = findUpTag(forwardElements.showCaption.checkboxField.label, 'FORM');
-      authorForm.classList.toggle('hide', hasProtectedRichMessages);
-      captionForm.classList.toggle('hide', hasProtectedRichMessages || !messagesWithCaptionsLength);
-      const hideCaption = forwardElements.hideCaption.checkboxField.checked;
-      if(hasProtectedRichMessages) {
-        forwardElements.showSender.checkboxField.setValueSilently(true);
-        forwardElements.showCaption.checkboxField.setValueSilently(true);
-      } else if(messagesWithCaptionsLength && hideCaption) {
-        forwardElements.hideSender.checkboxField.setValueSilently(true);
-      } else if(this.forwardWasDroppingAuthor !== undefined) {
-        (this.forwardWasDroppingAuthor ? forwardElements.hideSender : forwardElements.showSender).checkboxField.setValueSilently(true);
-      }
-
-      const titleKey: LangPackKey = forwardElements.showSender.checkboxField.checked ? 'Chat.Accessory.Forward' : 'Chat.Accessory.Hidden';
-      const title = i18n(titleKey, [length]);
-
       const senderTitles = document.createDocumentFragment();
       if(peerTitles.length < 3) {
         senderTitles.append(...join(peerTitles, false));
@@ -6030,6 +6011,25 @@ export default class ChatInput {
       }
 
       if(!isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+
+      const {forwardElements} = this;
+      this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
+      const authorForm = findUpTag(forwardElements.showSender.checkboxField.label, 'FORM');
+      const captionForm = findUpTag(forwardElements.showCaption.checkboxField.label, 'FORM');
+      authorForm.classList.toggle('hide', hasProtectedRichMessages);
+      captionForm.classList.toggle('hide', hasProtectedRichMessages || !messagesWithCaptionsLength);
+      const hideCaption = forwardElements.hideCaption.checkboxField.checked;
+      if(hasProtectedRichMessages) {
+        forwardElements.showSender.checkboxField.setValueSilently(true);
+        forwardElements.showCaption.checkboxField.setValueSilently(true);
+      } else if(messagesWithCaptionsLength && hideCaption) {
+        forwardElements.hideSender.checkboxField.setValueSilently(true);
+      } else if(this.forwardWasDroppingAuthor !== undefined) {
+        (this.forwardWasDroppingAuthor ? forwardElements.hideSender : forwardElements.showSender).checkboxField.setValueSilently(true);
+      }
+
+      const titleKey: LangPackKey = forwardElements.showSender.checkboxField.checked ? 'Chat.Accessory.Forward' : 'Chat.Accessory.Hidden';
+      const title = i18n(titleKey, [length]);
 
       const newReply = this.setTopInfo({
         type: 'forward',

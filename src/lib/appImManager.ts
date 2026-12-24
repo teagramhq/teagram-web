@@ -1145,10 +1145,10 @@ export class AppImManager extends EventListenerBase<{
 
   /** Opens the chat files are to go to, and says whether it is the one shown: an account switch gives up on the way */
   private async openForFiles(session: AccountSession, peerId: PeerId, threadId?: number) {
-    const options = {peerId, threadId};
+    const options = {peerId, threadId, waitForRender: true};
     await this.setPeer(options);
     // * the options hold the peer gone to, which is not the one picked for a migrated group
-    return !isSessionLeaving(session) && this.chat.peerId === options.peerId && this.chat.threadId === threadId;
+    return !isSessionLeaving(session) && !this.chat.peerChangeFailed && this.chat.peerId === options.peerId && this.chat.threadId === threadId;
   }
 
   public async confirmBotWebViewInner({
@@ -3298,8 +3298,10 @@ export class AppImManager extends EventListenerBase<{
         } else {
           this.openForFiles(session, lastDialogElement.dataset.peerId.toPeerId()).then((opened) => {
             if(opened) this.onDocumentPaste(e, undefined, files);
-            clearLastDialogElement();
-          });
+          }).catch((error: unknown) => {
+            this.log.error(error);
+            if(!isSessionLeaving(session)) toastNew({langPackKey: 'Error.AnError'});
+          }).finally(clearLastDialogElement);
         }
       } else if(
         !getCurrentNewMediaPopup() &&

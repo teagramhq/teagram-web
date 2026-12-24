@@ -500,14 +500,15 @@ test('puts a refused forward back along with its own refused comment', async() =
 
 /** the composer's own forward preview, over source messages that `lookUp` returns */
 function withForwardPreview(host: any, lookUp: () => Promise<object>) {
-  const checkbox = () => {
-    const form = document.createElement('form');
+  // * the two caption choices share a form, as in the composer
+  const captions = document.createElement('form');
+  const checkbox = (form = document.createElement('form')) => {
     const label = form.appendChild(document.createElement('label'));
     return {checkboxField: {label, checked: false, setValueSilently: vi.fn()}};
   };
   delete host.initMessagesForward;
   Object.assign(host, {
-    forwardElements: {showSender: checkbox(), hideSender: checkbox(), showCaption: checkbox(), hideCaption: checkbox(), modifyArgs: []},
+    forwardElements: {showSender: checkbox(), hideSender: checkbox(), showCaption: checkbox(captions), hideCaption: checkbox(captions), modifyArgs: []},
     setTopInfo: vi.fn((_options: {callerFunc: () => unknown}) => document.createElement('div')),
     setCurrentHover: vi.fn()
   });
@@ -554,5 +555,33 @@ test('says so when the forward preview cannot be loaded again', async() => {
   await callerFunc();
 
   expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+
+test('a delayed preview of a refused forward does not undo Hide Caption of a newer one', async() => {
+  const {host, refuse, forwardMessages} = setupPendingForward();
+  let load: () => void;
+  const loaded = new Promise<void>((resolve) => load = resolve);
+  const lookUp = vi.fn(async(fromPeerId?: PeerId) => {
+    if(fromPeerId === 61 as PeerId) return {fromId: rootScope.myId, pFlags: {}, message: 'caption', media: {_: 'messageMediaPhoto'}};
+    await loaded;
+    return {fromId: rootScope.myId, pFlags: {}};
+  });
+  await host.sendMessage();
+  withForwardPreview(host, lookUp as () => Promise<object>);
+  delete host.isDroppingCaptions;
+  host.setTopInfo.mockImplementation(() => {
+    host.helperType = 'forward';
+    return document.createElement('div');
+  });
+  await refuse();
+  await vi.waitFor(() => expect(lookUp).toHaveBeenCalled());
+
+  await host.initMessagesForward({[61]: [21]});
+  host.forwardElements.hideCaption.checkboxField.checked = true;
+  load();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await host.sendMessage();
+
+  expect(forwardMessages.mock.calls.slice(-1)[0][0]).toEqual(expect.objectContaining({fromPeerId: 61, dropCaptions: true}));
 });
 

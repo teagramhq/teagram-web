@@ -506,7 +506,7 @@ test('gives the composer its forward back when the chosen chat cannot load its p
   await expect(popup.send(42)).resolves.toBe(false);
   popup.close();
 
-  expect(helperFunc).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(helperFunc).toHaveBeenCalledOnce());
   expect(popup.toasts()).toEqual(['Error.AnError']);
 });
 
@@ -520,5 +520,51 @@ test('sends a code block of the comment with the language found for it', async()
 
   const languages = popup.sendText.mock.calls.map(([{entities}]: any[]) => entities.map(({language}: any) => language));
   expect(languages).toEqual([['javascript'], ['javascript']]);
+});
+
+test.each([true, false])('leaves the forward with one composer when the picker closes while the chosen chat takes it (taken: %s)', async(taken) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const popup = await openPopup({story: false});
+  mocks.opened.mockClear();
+  let settle: () => void;
+  mocks.initMessagesForward.mockImplementationOnce(() => new Promise<boolean>((resolve, reject) => {
+    settle = () => taken ? resolve(true) : reject(new Error('lookup failed'));
+  }));
+  const helperFunc = vi.fn();
+  const input: any = {
+    forwarding: {[51]: [11]},
+    helperFunc,
+    clearHelper() {
+      this.helperFunc = undefined;
+    },
+    updateSendBtn: () => {}
+  };
+  (ChatInput.prototype as any).changeForwardRecipient.call(input);
+  await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
+  const picked = popup.send(42);
+  await vi.waitFor(() => expect(settle).toBeTruthy());
+
+  popup.close();
+  expect(helperFunc).not.toHaveBeenCalled();
+  settle();
+  await picked;
+
+  await vi.waitFor(() => expect(input.helperWaitingForward).toBe(false));
+  expect(helperFunc).toHaveBeenCalledTimes(taken ? 0 : 1);
+});
+
+test.each([
+  ['a user whose coming online can be seen', [42], true, {status: {_: 'userStatusOffline'}}, true],
+  ['one who is online', [42], true, {status: {_: 'userStatusOnline'}}, false],
+  ['a bot', [42], true, {pFlags: {bot: true}}, false],
+  ['one who hides it', [42], false, {}, false],
+  ['two users', [42, 43], true, {}, false],
+  ['a group', [-42], true, {}, false]
+])('offers "Send When Online" only for %s', async(_name, picked, visible, user, offered) => {
+  const popup = await openPopup();
+  popup.popup.selector.getSelected = () => picked as PeerId[];
+  Object.assign(rootScope.managers, {appUsersManager: {isUserOnlineVisible: async() => visible, getUser: async() => user}});
+
+  await expect(mocks.sendMenu.canSendWhenOnline()).resolves.toBe(offered);
 });
 

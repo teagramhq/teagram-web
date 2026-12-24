@@ -133,6 +133,8 @@ export default class Chat extends EventListenerBase<{
   public chatPaddingBottom: Signal<number>;
 
   public setPeerPromise: Promise<void>;
+  // * what the opening under way was asked with: its render rejects, where `setPeerPromise` logs
+  private peerOpening: ReturnType<Chat['setPeer']>;
   private setPeerPromiseStartedAt: number;
   /** the change in flight opens the chat, not only moves in it */
   private openingPeer: boolean;
@@ -1208,7 +1210,7 @@ export default class Chat extends EventListenerBase<{
       // over from a jump on its way the same way; the opening of the chat it waits out, which has
       // more to finish than the scroll (`finishPeerChange`).
       if(options.lastMsgId === undefined && !hasSearch) {
-        return;
+        return options.waitForRender ? this.peerOpening : undefined;
       }
 
       if(this.openingPeer) {
@@ -1296,6 +1298,7 @@ export default class Chat extends EventListenerBase<{
     this.setPeerPromiseStartedAt = Date.now();
     this.openingPeer = !samePeer;
     this.changingSearch = !sameSearch;
+    this.peerOpening = bubblesSetPeerPromise;
     const setPeerPromise = this.setPeerPromise = bubblesSetPeerPromise.then((result) => {
       return result?.promise;
     }).catch(logPeerError).finally(() => {

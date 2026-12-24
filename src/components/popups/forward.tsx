@@ -11,7 +11,7 @@ import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
-import {InputMedia, Message, User} from '@layer';
+import {InputMedia, Message} from '@layer';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import {getChatInputEditor} from '@components/chat/inputEditor/registry';
 import {createMemo, createRoot, Show} from 'solid-js';
@@ -75,7 +75,7 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, forwardInto, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, canWaitForOnline, forwardInto, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
@@ -281,19 +281,7 @@ async function openForwardPopup(
         finalizingThroughButton = true;
         handle.finalize();
       },
-      canSendWhenOnline: async() => {
-        const selected = getPicked();
-        const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-        if(peerIds.length !== 1) return false;
-        const peerId = peerIds[0];
-        if(peerId === rootScope.myId || !peerId.isUser()) return false;
-        if(!(await managers.appUsersManager.isUserOnlineVisible(peerId.toUserId()))) {
-          return false;
-        }
-        const user = await managers.appUsersManager.getUser(peerId.toUserId()) as User.user;
-        if(user?.pFlags?.bot) return false;
-        return user?.status?._ !== 'userStatusOnline';
-      },
+      canSendWhenOnline: () => canWaitForOnline(getPicked(), rootScope.myId, managers),
       middleware: sendMenuMiddleware.get(),
       openSide: 'top-left',
       onContextElement: btn,
@@ -408,7 +396,7 @@ async function openForwardPopup(
       sendMenuMiddleware.destroy();
       starsStateDispose?.();
       handle.selector && (handle.selector.onStarsAmountUpdate = undefined);
-      onClose?.();
+      onClose && unsent.afterOpening(onClose);
     },
     btnConfirmOnEnter: () => btnRef
   });

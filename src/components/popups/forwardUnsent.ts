@@ -4,7 +4,7 @@
  * popup is part of the app's startup bytes. It imports types alone, so that loading it adds no preload list
  * to them.
  */
-import type {InputMedia, Message} from '@layer';
+import type {InputMedia, Message, User} from '@layer';
 import type {LocalTextWithOptionalEntities} from '@types';
 import type InputFieldAnimated from '@components/inputFieldAnimated';
 import type AppSelectPeers from '@components/appSelectPeers';
@@ -100,6 +100,20 @@ export async function resolveChatRightsActions(
   return Array.from(actions);
 }
 
+/** Whether "Send When Online" has one user to wait for, whose coming online can be seen */
+export async function canWaitForOnline(picked: (PeerId | string)[], myId: PeerId, managers: AppManagers) {
+  const peerIds = picked.filter((k): k is PeerId => k.isPeerId());
+  if(peerIds.length !== 1) return false;
+  const peerId = peerIds[0];
+  if(peerId === myId || !peerId.isUser()) return false;
+  if(!(await managers.appUsersManager.isUserOnlineVisible(peerId.toUserId()))) {
+    return false;
+  }
+  const user = await managers.appUsersManager.getUser(peerId.toUserId()) as User.user;
+  if(user?.pFlags?.bot) return false;
+  return user?.status?._ !== 'userStatusOnline';
+}
+
 /**
  * Opens the chat tapped and gives its composer the forward, throwing for a chat that did not take it. Says
  * nothing and resolves with `false` once the account is left: the chat shown then is not the one tapped
@@ -115,15 +129,13 @@ export async function forwardInto(
   await appImManager.setInnerPeer(target);
   if(isLeft()) return false;
 
-  // * an opening already under way was not waited for
-  await appImManager.chat.setPeerPromise;
   const {chat} = appImManager;
   if(
     chat.peerChangeFailed ||
     chat.peerId !== target.peerId ||
     chat.threadId !== threadId ||
     chat.monoforumThreadId !== monoforumThreadId ||
-    await chat.input.initMessagesForward(forwarding) === false
+    await chat.input.initMessagesForward(forwarding, () => !isLeft()) === false
   ) throw new Error('The chosen chat did not take the forward');
 
   return true;
@@ -181,6 +193,7 @@ export default class ForwardUnsent {
   public sending: boolean;
   // * whether it was started by a tap on a chat, with no multi-select
   private tapped: boolean;
+  private opening: Promise<unknown>;
   // * the field's text as the try under way started, none without a field
   private comment: LocalTextWithOptionalEntities;
 
@@ -216,7 +229,7 @@ export default class ForwardUnsent {
   }
 
   /** A chat that did not take the tap comes off what is picked: left there, it would go with the next one */
-  public async open(
+  public open(
     picker: Picker,
     chosen: Chosen[],
     open: () => unknown,
@@ -224,15 +237,22 @@ export default class ForwardUnsent {
     isClosed: () => boolean,
     toast: typeof toastNew
   ) {
-    try {
-      await open();
-    } catch(error) {
-      console.error(error);
-      if(isLeft()) return;
-      toast({langPackKey: 'Error.AnError'});
-      if(!isClosed()) this.drop(picker, chosen);
-      return false as const;
-    }
+    return this.opening = (async() => {
+      try {
+        await open();
+      } catch(error) {
+        console.error(error);
+        if(isLeft()) return;
+        toast({langPackKey: 'Error.AnError'});
+        if(!isClosed()) this.drop(picker, chosen);
+        return false as const;
+      }
+    })();
+  }
+
+  /** Calls back once no tapped chat is still opening, which may yet take what was picked for it */
+  public afterOpening(callback: () => void) {
+    this.opening ? this.opening.finally(callback) : callback();
   }
 
   /**
