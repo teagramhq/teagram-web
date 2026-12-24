@@ -1050,6 +1050,11 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
       await navigation;
       await expect(hostInput).not.toHaveAttribute('readonly', '');
     };
+    // The app's card mounts hidden under the card shown before it, both with the same fields.
+    const appTookOver = async() => {
+      await expect(page.locator('#auth-flow-root')).toBeAttached({timeout: 30_000});
+      await expect(page.locator('#auth-pages')).toHaveCount(1, {timeout: 30_000});
+    };
     await expect(hostInput).toHaveValue('');
     await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');
     await expect(usernameInput).toBeEnabled();
@@ -1136,7 +1141,8 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
     await expect(page.getByRole('button', {name: 'Please wait…'})).toBeVisible({timeout: 10_000});
     await page.reload({waitUntil: 'domcontentloaded'});
-    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    await appTookOver();
+    await expect(page.locator('#auth-pages')).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(hostInput).toHaveValue(serverHost);
     await expect(hostInput).toHaveAttribute('readonly', '');
@@ -1188,6 +1194,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.locator('html')).toHaveClass(/night/);
 
     await page.reload({waitUntil: 'domcontentloaded'});
+    await appTookOver();
     await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(hostInput).toHaveAttribute('readonly', '');
     await expect(usernameInput).toBeEnabled();
@@ -1240,6 +1247,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     ]);
     expect(probeWasClosed).toBe(true);
     releaseWebSocketProbe?.();
+    await appTookOver();
     await expect(page.getByRole('button', {name: 'Use another server'})).toBeVisible();
     await expect(hostInput).toHaveValue(serverHost);
     expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(serverHost);
@@ -1251,6 +1259,7 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
     await expect(page.getByRole('button', {name: /Checking/})).toBeVisible();
     await expect(hostInput).toHaveAttribute('readonly', '');
     await page.screenshot({path: join(screenshots, 'S6.png')});
+    await appTookOver();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(hostInput).toHaveValue(serverHost);
     await expect(usernameInput).toBeFocused();
