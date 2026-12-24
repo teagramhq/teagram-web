@@ -4,7 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 // * writes it. Only the stores a logout would clear are replaced, to see whether they are cleared.
 const mocks = vi.hoisted(() => ({
   clearAccountStores: vi.fn(async() => {}),
-  clearSessionStores: vi.fn(async() => {}),
+  clearAllStores: vi.fn(async() => {}),
   shiftStorages: vi.fn(async() => {}),
   commonClear: vi.fn(async() => {}),
   encryptedClear: vi.fn(async() => {}),
@@ -16,15 +16,20 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
   clearAllStoresForAccount: mocks.clearAccountStores,
-  clearSessionStores: mocks.clearSessionStores,
+  clearAllStores: mocks.clearAllStores,
   shiftStorages: mocks.shiftStorages
 }}));
-vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}}));
-vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
+vi.mock('@lib/commonStateStorage', () => ({default: {get: async(): Promise<undefined> => undefined, clear: mocks.commonClear}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clearLocked: mocks.encryptedClear})}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
-vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {closeDatabases: mocks.closeDatabases}
+}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode, isUsingPasscodeUndeferred: () => false}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 
 import '@helpers/peerIdPolyfill';
@@ -61,7 +66,7 @@ describe('the last sign-out with a Web A account of the test servers in another 
     // * the shift moves slot 3 to 1 and slot 4 to 3, and the slot 2 Web A account is not in the moves
     expect(moves).toEqual({3: 1, 4: 3});
     // * no full wipe: the sessions, the common and encrypted stores and the caches of slot 2 stay
-    expect(mocks.clearSessionStores).not.toHaveBeenCalled();
+    expect(mocks.clearAllStores).not.toHaveBeenCalled();
     expect(mocks.commonClear).not.toHaveBeenCalled();
     expect(mocks.encryptedClear).not.toHaveBeenCalled();
     expect(mocks.cacheDeleteAll).not.toHaveBeenCalled();
@@ -80,7 +85,7 @@ describe('the last sign-out with a Web A account of the test servers in another 
 
     await clearInvalidatedGuestAccount(1, 42, 42);
 
-    expect(mocks.clearSessionStores).toHaveBeenCalledOnce();
+    expect(mocks.clearAllStores).toHaveBeenCalledOnce();
     expect(mocks.commonClear).toHaveBeenCalledOnce();
     expect(mocks.encryptedClear).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
@@ -101,7 +106,7 @@ describe('the last sign-out with a Web A account of the test servers in another 
     expect(results.filter((result) => result.status === 'rejected')).toHaveLength(1);
     expect(clearCredentials).toHaveBeenCalledOnce();
     expect(mocks.shiftStorages).toHaveBeenCalledOnce();
-    expect(mocks.clearSessionStores).not.toHaveBeenCalled();
+    expect(mocks.clearAllStores).not.toHaveBeenCalled();
     expect(mocks.commonClear).not.toHaveBeenCalled();
     expect(mocks.encryptedClear).not.toHaveBeenCalled();
     expect(mocks.cacheDeleteAll).not.toHaveBeenCalled();

@@ -57,7 +57,7 @@ vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.
 vi.mock('@components/slider', () => ({whenTabsDestroyed: async() => {}}));
 vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
 vi.mock('@helpers/tooltipController', () => ({default: {closeAll: vi.fn()}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscodeUndeferred: () => false, isUsingPasscode: async() => false}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
 vi.mock('@components/wrappers/getPeerTitle', () => ({default: async() => ''}));
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));

@@ -10,13 +10,14 @@ describe('dialog filter with the user\'s own id', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990000, dcId: 2, authKeys: {}},
+      localDialogs: true,
       testDc: true
     });
     client.managers.rootScope.myId = (990000 as UserId).toPeerId();
   }, 60_000);
 
-  afterAll(() => {
-    client?.dispose();
+  afterAll(async() => {
+    await client?.disposeAndWaitForStorage();
   });
 
   function addSelfIdFilter() {

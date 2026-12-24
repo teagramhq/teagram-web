@@ -1,6 +1,13 @@
 // * The sign-out of a guest slot runs on the real session storage (localStorage here), so a slot holds what the
 // * other tab would read there. The databases and caches are stubbed: only which of them are touched is checked.
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, resolveDeferred: () => {}}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, isUsingPasscodeUndeferred: () => false, resolveDeferred: () => {}}}));
+// * a write reads the passcode mode from IndexedDB, which this environment has not got: nothing is stored there
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {closeDatabases: () => {}}
+}));
 
 import '@helpers/peerIdPolyfill';
 import AccountController from '@lib/accounts/accountController';
@@ -22,16 +29,17 @@ function dropCache() {
 }
 
 describe('sign-out of a guest slot', () => {
-  let wipedSessionStores: ReturnType<typeof vi.spyOn>;
+  let wipedStores: ReturnType<typeof vi.spyOn>;
   let wipedCommonState: ReturnType<typeof vi.spyOn>;
   let shifted: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     localStorage.clear();
     dropCache();
-    wipedSessionStores = vi.spyOn(AppStoragesManager, 'clearSessionStores').mockResolvedValue(undefined);
+    wipedStores = vi.spyOn(AppStoragesManager, 'clearAllStores').mockResolvedValue(undefined);
     wipedCommonState = vi.spyOn(commonStateStorage, 'clear').mockResolvedValue(undefined);
-    vi.spyOn(EncryptedStorageLayer, 'getInstance').mockReturnValue({clear: vi.fn().mockResolvedValue(undefined)} as any);
+    vi.spyOn(commonStateStorage, 'get').mockResolvedValue(undefined);
+    vi.spyOn(EncryptedStorageLayer, 'getInstance').mockReturnValue({clearLocked: vi.fn().mockResolvedValue(undefined)} as any);
     vi.spyOn(CacheStorageController, 'deleteAllStorages').mockResolvedValue(undefined);
     vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockResolvedValue(undefined);
     shifted = vi.spyOn(AppStoragesManager, 'shiftStorages').mockResolvedValue(undefined);
@@ -48,7 +56,7 @@ describe('sign-out of a guest slot', () => {
 
     const moves = await clearGuestAccountLocalState(1);
 
-    expect(wipedSessionStores).not.toHaveBeenCalled();
+    expect(wipedStores).not.toHaveBeenCalled();
     expect(wipedCommonState).not.toHaveBeenCalled();
     expect(shifted).toHaveBeenCalledWith([1, 2, 3, 4]);
     expect(moves).toMatchObject({2: 1});
@@ -66,7 +74,7 @@ describe('sign-out of a guest slot', () => {
     await expect(clearGuestAccountLocalState(1)).rejects.toMatchObject({type: 'GUEST_ACCOUNT_SLOT_CHANGED'});
 
     expect(shifted).not.toHaveBeenCalled();
-    expect(wipedSessionStores).not.toHaveBeenCalled();
+    expect(wipedStores).not.toHaveBeenCalled();
     expect((await AccountController.get(2)).userId).toBe(2);
     expect((await AccountController.get(3)).userId).toBe(3);
     expect((await AccountController.get(4)).userId).toBe(4);
@@ -103,7 +111,7 @@ describe('sign-out of a guest slot', () => {
     const clearStarted = new Promise<void>((resolve) => { startClear = resolve; });
     const clearGate = new Promise<void>((resolve) => { finishClear = resolve; });
     let accountStore: 'old' | 'cleared' | 'new' = 'old';
-    vi.spyOn(AppStoragesManager, 'clearAllStoresForAccount').mockImplementation(async() => {
+    vi.spyOn(AppStoragesManager, 'clearAllStores').mockImplementation(async() => {
       startClear();
       await clearGate;
       accountStore = 'cleared';

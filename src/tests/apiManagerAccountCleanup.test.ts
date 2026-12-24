@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   clearAccountStores: vi.fn(async() => {}),
-  clearSessionStores: vi.fn(async() => {}),
+  clearAllStores: vi.fn(async() => {}),
   shiftStorages: vi.fn(async() => {}),
   beginSnapshotShift: vi.fn(async(): Promise<never[]> => []),
   commonClear: vi.fn(async() => {}),
@@ -13,19 +13,25 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
   clearAllStoresForAccount: mocks.clearAccountStores,
-  clearSessionStores: mocks.clearSessionStores,
+  clearAllStores: mocks.clearAllStores,
   shiftStorages: mocks.shiftStorages
 }}));
-vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}}));
-vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
+vi.mock('@lib/commonStateStorage', () => ({default: {get: async(): Promise<undefined> => undefined, clear: mocks.commonClear}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clearLocked: mocks.encryptedClear})}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
-vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: vi.fn()}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {closeDatabases: vi.fn()}
+}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, isUsingPasscodeUndeferred: () => false}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: async() => {}}));
 vi.mock('@lib/chatPageSnapshot', () => ({
   beginChatPageSnapshotShift: mocks.beginSnapshotShift,
-  finishChatPageSnapshotShift: async() => {}
+  finishChatPageSnapshotShift: async() => {},
+  withPasscodeSnapshotLock: (callback: () => Promise<unknown>) => callback()
 }));
 vi.mock('@lib/broadcastChannelWrapper', () => ({createBroadcastChannelWrapper: () => ({emit: mocks.broadcastEmit, close: vi.fn()})}));
 vi.mock('@lib/guestCredentialBroadcast', () => ({
@@ -115,7 +121,7 @@ describe('API manager account cleanup', () => {
     expect(clearInvalidated).toHaveBeenCalledWith(1, 42, undefined);
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
     expect(await AccountController.get(1, true)).toEqual({});
-    expect(mocks.clearSessionStores).toHaveBeenCalledOnce();
+    expect(mocks.clearAllStores).toHaveBeenCalledOnce();
     expect(mocks.commonClear).toHaveBeenCalledOnce();
     expect(mocks.encryptedClear).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();

@@ -7,6 +7,7 @@ import type {EmojiStatus, User} from '@layer';
 
 import sessionStorage from '@lib/sessionStorage';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {writePasscodeStorage} from '@lib/passcode/storageLock';
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
 import {AccountSessionData, ActiveAccountNumber, SessionUserFields, StoredAccountSessionData} from '@lib/accounts/types';
@@ -397,7 +398,8 @@ export class AccountController extends StaticUtilityClass {
   static async updateStorageForLegacy(accountData: Partial<AccountSessionData> | null) {
     if(accountData !== null && await DeferredIsUsingPasscode.isUsingPasscode()) return; // We can't expose keys if there's a passcode set
 
-    if(accountData === null) accountData = {};
+    const isRemoval = accountData === null;
+    if(isRemoval) accountData = {};
 
     const obj: Parameters<typeof sessionStorage['set']>[0] = {};
     const toClear: (keyof typeof obj)[] = [];
@@ -423,10 +425,21 @@ export class AccountController extends StaticUtilityClass {
     });
     set('dc', accountData.dcId);
 
-    await Promise.all([
-      sessionStorage.set(obj),
-      Promise.all(toClear.map((key) => sessionStorage.delete(key)))
-    ]);
+    if(isRemoval) {
+      await Promise.all([
+        sessionStorage.set(obj),
+        Promise.all(toClear.map((key) => sessionStorage.delete(key)))
+      ]);
+      return;
+    }
+
+    // * these keys are not all encryptable, so the passcode is checked for the whole copy at once
+    await writePasscodeStorage(async() => {
+      await Promise.all([
+        sessionStorage.localStorageProxy('set', obj),
+        ...toClear.map((key) => sessionStorage.localStorageProxy('delete', key))
+      ]);
+    }, async() => {});
   }
 }
 

@@ -277,7 +277,10 @@ it('does not unblock while passcode metadata remains on disk', async() => {
   await storage.save('passcode', {verificationHash: new Uint8Array([1])});
   await expect(snapshots.enableChatPageSnapshots(guard)).rejects.toBeDefined();
   await storage.delete('passcode');
+  // * another tab saved its settings while a setup that was then rolled back was pending
+  await storage.save('settings', {passcode: {enabled: true}});
   await snapshots.enableChatPageSnapshots(guard);
+  await storage.delete('settings');
   snapshots.unblockSnapshotReads(guard);
 });
 

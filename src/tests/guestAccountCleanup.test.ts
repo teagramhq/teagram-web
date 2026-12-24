@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   holds: vi.fn(async() => true),
   getOwnSlotsFrom: vi.fn(async() => [1]),
   clearAccountStores: vi.fn(async() => {}),
-  clearSessionStores: vi.fn(async() => {}),
   shiftStorages: vi.fn(async() => {}),
   commonClear: vi.fn(async() => {}),
   encryptedClear: vi.fn(async() => {}),
@@ -31,16 +30,23 @@ vi.mock('@lib/accounts/accountController', () => ({default: {
   getSlotMoves: () => ({})
 }}));
 vi.mock('@appManagers/appStoragesManager', () => ({AppStoragesManager: {
-  clearAllStoresForAccount: mocks.clearAccountStores,
-  clearSessionStores: mocks.clearSessionStores,
+  clearAllStores: mocks.clearAccountStores,
   shiftStorages: mocks.shiftStorages
 }}));
-vi.mock('@lib/commonStateStorage', () => ({default: {clear: mocks.commonClear}}));
-vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clear: mocks.encryptedClear})}}));
+vi.mock('@lib/commonStateStorage', () => ({default: {get: async(): Promise<undefined> => undefined, clear: mocks.commonClear}}));
+vi.mock('@lib/encryptedStorageLayer', () => ({default: {getInstance: () => ({clearLocked: mocks.encryptedClear})}}));
 vi.mock('@config/databases/state', () => ({getCommonDatabaseState: () => ({})}));
 vi.mock('@lib/files/cacheStorage', () => ({default: {deleteAllStorages: mocks.cacheDeleteAll}}));
-vi.mock('@lib/files/idb', () => ({IDB: {closeDatabases: mocks.closeDatabases}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {closeDatabases: mocks.closeDatabases}
+}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {
+  isUsingPasscode: mocks.isUsingPasscode,
+  isUsingPasscodeUndeferred: () => false
+}}));
 vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 
 import sessionStorage from '@lib/sessionStorage';
@@ -122,7 +128,7 @@ describe('invalidated guest account cleanup', () => {
 
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
     expect(await sessionStorage.get('account1', false)).toBeUndefined();
-    expect(mocks.clearAccountStores).toHaveBeenCalledWith(1);
+    expect(mocks.clearAccountStores).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
     expect((invokeApi as any).mock.calls.map(([method]: [string]) => method)).toEqual(['auth.sendCode']);
   });
@@ -136,7 +142,7 @@ describe('invalidated guest account cleanup', () => {
     expect(dependencies.setUser).not.toHaveBeenCalled();
     expect(await sessionStorage.get('guestCredentials', false)).toBeUndefined();
     expect(await sessionStorage.get('account1', false)).toBeUndefined();
-    expect(mocks.clearAccountStores).toHaveBeenCalledWith(1);
+    expect(mocks.clearAccountStores).toHaveBeenCalledOnce();
     expect(mocks.cacheDeleteAll).toHaveBeenCalledOnce();
   });
 
@@ -184,7 +190,7 @@ describe('a Web A account in another slot', () => {
     }
 
     // * no full wipe: the sessions and the encrypted store of slot 2 are not cleared
-    expect(mocks.clearSessionStores).not.toHaveBeenCalled();
+    expect(mocks.clearAccountStores).not.toHaveBeenCalled();
     expect(mocks.commonClear).not.toHaveBeenCalled();
     expect(mocks.encryptedClear).not.toHaveBeenCalled();
     expect(mocks.cacheDeleteAll).not.toHaveBeenCalled();

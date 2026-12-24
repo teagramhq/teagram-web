@@ -1,3 +1,10 @@
 export default function compareUint8Arrays(arr1: Uint8Array, arr2: Uint8Array) {
-  return arr1.length === arr2.length && arr1.every((value, index) => value === arr2[index]);
+  if(arr1.length !== arr2.length) return false;
+
+  // * not `every`: its callback per byte is ten times slower, which shows on a whole stored record
+  for(let i = 0; i < arr1.length; ++i) {
+    if(arr1[i] !== arr2[i]) return false;
+  }
+
+  return true;
 }

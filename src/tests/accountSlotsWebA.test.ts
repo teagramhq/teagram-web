@@ -19,7 +19,14 @@ const storage = {
   })
 };
 
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, resolveDeferred: () => {}}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, isUsingPasscodeUndeferred: () => false, resolveDeferred: () => {}}}));
+// * a write reads the passcode mode from IndexedDB, which this environment has not got: nothing is stored there
+vi.mock('@lib/files/idb', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@lib/files/idb')>(),
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  }
+}));
 
 import '@helpers/peerIdPolyfill';
 import AccountController from '@lib/accounts/accountController';
