@@ -635,7 +635,7 @@ test('a chat link that names web.teagram.io, opened while another server is chec
   // type 4, its host in base 40 before the hash
   const chat = Buffer.from(hostedInvite('web.teagram.io'), 'base64url');
   const named = Buffer.from([0x64, ...chat.subarray(1, 2 + chat[1]), ...Buffer.alloc(16, 0xcd)]).toString('base64url');
-  await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'open'}});
+  const seen = await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'open'}});
   await useAnother(page).click();
   await serverField(page).fill(OTHER_HOST);
   await serverField(page).press('Enter');
@@ -647,6 +647,7 @@ test('a chat link that names web.teagram.io, opened while another server is chec
   await expect(page.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
   await expect(serverField(page)).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe('web.teagram.io');
+  expect(seen.sockets).not.toContain(OTHER_HOST);
 });
 
 for(const saved of [OTHER_HOST, 'server.teagram.io']) {

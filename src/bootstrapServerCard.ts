@@ -193,6 +193,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     else linkPending = isForTeagramServer(fragment).then((ours) => ours && own === linkCount && opened(), reportUnreadLink);
   }
 
+  // until every link opened so far is read and, when it has to be, dropped
+  async function settleLinks() {
+    let settled: Promise<unknown>;
+    while(settled !== linkPending) await (settled = linkPending);
+  }
+
   async function refuseLink(host: string) {
     const own = linkCount;
     const {hash} = location;
@@ -334,10 +340,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     try {
       const profile = await resolveServerProfile(host, fetch, attempt.signal);
       if(!attempt.current()) return;
+      await settleLinks();
+      if(!attempt.current()) return;
       if(!await dependencies.probeWebSocket(profile.server.target.endpoint, attempt.signal)) {
         throw new Error('The WebSocket probe failed');
       }
-      await linkPending;
+      await settleLinks();
       if(!attempt.current()) return;
 
       const previousId = read(ACTIVE_SERVER_ID_KEY) || 'default';
@@ -588,6 +596,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         fail(key, key === 'Teagram.Server.Unreachable' || key === 'Teagram.Server.OwnKeyMismatch');
         return;
       }
+      // a link still being read may replace this check, which then asks, pins and probes nothing
+      await settleLinks();
       if(!attempt.current()) return;
 
       const {server, pin, pinState} = profile;
@@ -604,6 +614,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         }
         view.show();
         const confirmed = await confirmFirstUse(server, attempt);
+        await settleLinks();
         if(!attempt.current()) return;
         if(!confirmed) {
           checking = '';
@@ -621,9 +632,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
       }
 
+      await settleLinks();
+      if(!attempt.current()) return;
+
       view.update({...working(), busy: 'Teagram.Server.Connecting', locked: true, usernameReadOnly});
       const reachable = await dependencies.probeWebSocket(server.target.endpoint, attempt.signal);
-      await linkPending;
+      await settleLinks();
       if(!attempt.current()) return;
       if(!reachable) {
         fail('Teagram.Server.WebSocketFailed', true, [location.origin]);

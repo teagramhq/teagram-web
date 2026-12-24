@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
+import {refuseServerLink} from '@helpers/refusedServerLink';
 
 const mocks = vi.hoisted(() => ({
   invokeApi: vi.fn(),
@@ -685,6 +686,41 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(input.dataset.privateAuthAppConfigState).toBe('resolved'));
 
     expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused');
+  });
+
+  const createAccountForm = () => vi.waitFor(() => {
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Display name"]');
+    expect(field?.isConnected).toBe(true);
+    return field;
+  });
+  const OPEN_WITH_LIMITS = {registration_mode: 'open', username_min_length: 2, username_max_length: 32, display_name_max_length: 64};
+
+  it('says that a link was refused on a "Create account" form that opens by itself', async() => {
+    mocks.getAppConfig.mockResolvedValue(OPEN_WITH_LIMITS);
+    sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    setServerSelectionAction(serverAction('second-server.example'));
+
+    mount();
+    await createAccountForm();
+
+    expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
+  });
+
+  it('says that a link was refused while the form is open, until the next edit', async() => {
+    mocks.getAppConfig.mockResolvedValue(OPEN_WITH_LIMITS);
+    setServerSelectionAction(serverAction('second-server.example'));
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+    button('Create account').click();
+    const displayName = await createAccountForm();
+
+    refuseServerLink('Teagram.Server.LinkRefused');
+    expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
+
+    displayName.value = 'Alice';
+    displayName.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(document.body.textContent).not.toContain('Teagram.Server.LinkRefused');
   });
 
   it('logs a failed sign-in settings load', async() => {

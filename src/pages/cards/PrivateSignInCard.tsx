@@ -306,6 +306,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     setError(undefined);
     setGuestFloodWait(undefined);
     setTermsDeclined(false);
+    setRefusedLink(undefined);
     inviteSecretInput.classList.remove('error');
     inviteSecretInput.removeAttribute('aria-invalid');
     if(event.currentTarget === inviteSecretInput) setInviteSecretFromLinkShown(false);
@@ -991,8 +992,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       // new limits send `input`, which is not the visitor's edit: the line about a link stays
       const refused = refusedLink();
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
-      setRefusedLink(refused);
       displayNameField.setLengthLimits(config.display_name_max_length);
+      setRefusedLink(refused);
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
       usernameInput.dataset.privateAuthRegistrationMode = configuredRegistrationMode;
@@ -1151,7 +1152,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
             {i18n('Teagram.Terms.Declined')}
           </div>
         )}
-        {refusedLink() && !creatingAccount() && (
+        {refusedLink() && (
           <div class={styles.registrationConfigError} role="status">
             {i18n(refusedLink(), [serverName()])}
           </div>

@@ -1,4 +1,4 @@
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {OwnServerKeyError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 
@@ -64,6 +64,14 @@ const later = <T>() => {
 };
 
 let reload: ReturnType<typeof vi.fn>;
+
+// the first import of the card's modules takes longer on a busy machine than a test may
+beforeAll(async() => {
+  await import('../bootstrapServerCard');
+  await import('@/lang');
+  await import('@lib/fragmentLink');
+  await import('@helpers/validateFragmentLink');
+}, 120_000);
 
 async function setup() {
   // the capture module keeps its listeners for as long as the document
@@ -465,6 +473,76 @@ describe('a link without a host with server.teagram.io saved', () => {
 
     await vi.waitFor(() => expect(replaced).toHaveBeenCalledWith(history.state, '', '/'));
     await expectRefused(context, connecting);
+  });
+});
+
+describe('a link naming web.teagram.io that is still being read', () => {
+  const NAMED = chatLink(OWN);
+  const OTHER_ENDPOINT = `wss://${OTHER}/apiws`;
+
+  async function switching(pinState: 'match' | 'first-use') {
+    const other = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? Promise.resolve(profile(OWN)) : other.promise);
+    const context = await setup();
+    await context.card.change();
+    type(hostField(), OTHER);
+    press('Next');
+    return {...context, answer: () => other.resolve(profile(OTHER, pinState))};
+  }
+
+  async function expectOtherLeftAlone(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalledWith(OTHER_ENDPOINT, expect.anything());
+    expect(mocks.writeServerPin).not.toHaveBeenCalledWith(expect.objectContaining({host: OTHER}), expect.anything());
+  }
+
+  it('keeps the other server from being asked about or probed', async() => {
+    const {dependencies, answer} = await switching('first-use');
+
+    openInAddressBar(NAMED);
+    answer();
+
+    await expectOtherLeftAlone(dependencies);
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+  });
+
+  it('keeps the other server from being pinned when it arrives as the key is confirmed', async() => {
+    const {dependencies, answer} = await switching('first-use');
+    mocks.showBootDialog.mockImplementation(async() => {
+      openInAddressBar(NAMED);
+      return true;
+    });
+
+    answer();
+
+    await expectOtherLeftAlone(dependencies);
+  });
+
+  it('is dropped before the saved server is probed', async() => {
+    saveOther();
+    const saved = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(saved.promise);
+    const {card, dependencies} = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    let dropped = false;
+    dependencies.dropWaitingLink.mockImplementation((async(...args: Parameters<typeof dropWaitingLink>) => {
+      await dropWaitingLink(...args);
+      dropped = true;
+    }) as () => Promise<void>);
+    let droppedAtProbe: boolean;
+    dependencies.probeWebSocket.mockImplementation(async() => {
+      droppedAtProbe = dropped;
+      return true;
+    });
+    vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    const checking = card.saved(OTHER, 0, OTHER);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(NAMED);
+    saved.resolve(profile(OTHER));
+    await checking;
+
+    expect(droppedAtProbe).toBe(true);
   });
 });
 
