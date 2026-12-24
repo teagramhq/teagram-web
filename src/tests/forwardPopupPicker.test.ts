@@ -11,9 +11,24 @@ import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
+  refused: vi.fn(),
   stars: undefined as () => number,
   selector: undefined as any
 }));
+// * a try that leaves something unsent is refused with an error of no message, which keeps the picker open. The
+// * send button takes up neither that nor its rejection, in the app either, so it is taken up here
+vi.mock('@components/popups/pickUser', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@components/popups/pickUser')>();
+  return {...original, default: (options: Parameters<typeof original.default>[0]) => {
+    const popup = original.default(options);
+    const finalize = popup.finalize;
+    popup.finalize = () => finalize().catch((error: Error) => {
+      if(error.message) throw error;
+      mocks.refused();
+    });
+    return popup;
+  }};
+});
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: async({peerId}: {peerId: PeerId}) => document.createTextNode('' + peerId)}));
@@ -146,6 +161,7 @@ test('tries again only the chats that did not get everything', async() => {
 
   await popup.press();
   expect(popup.stories()).toEqual([42, 43, 42]);
+  expect(mocks.refused).toHaveBeenCalledOnce();
 });
 
 test('keeps the comment of a chat slow mode stopped, when another one got its comment alone', async() => {
@@ -163,6 +179,7 @@ test('keeps the comment of a chat slow mode stopped, when another one got its co
   await popup.press();
   expect(popup.texts()).toEqual([[43, 'look'], [42, 'look']]);
   expect(popup.stories()).toEqual([43, 42, 43]);
+  expect(mocks.refused).toHaveBeenCalledOnce();
 });
 
 test('quotes each chat for what it still has to get, which is what it is asked to pay for', async() => {
@@ -187,4 +204,5 @@ test('quotes each chat for what it still has to get, which is what it is asked t
   const asked = pay.mock.calls as unknown as [{peerId: PeerId, messageCount: number}][];
   expect(asked.map(([{peerId, messageCount}]) => [peerId, messageCount])).toEqual([[42, 1], [43, 1]]);
   expect(mocks.stars()).toBe(15);
+  expect(mocks.refused).toHaveBeenCalledTimes(2);
 });
