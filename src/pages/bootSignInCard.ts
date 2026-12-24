@@ -6,6 +6,7 @@ import {SETTINGS_INIT} from '@config/state';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {isPrivateUsername} from '@/pages/privateUsernameAuth';
 import {createServerFoot} from '@/pages/serverFoot';
+import {createBootWallpaper} from '@/pages/bootWallpaper';
 import styles from '@/pages/authFlow.module.scss';
 
 export type BootText = (key: BootShellString, ...args: (string | Node)[]) => (string | Node)[];
@@ -112,6 +113,12 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   </div></div>
   <div class="${styles.placeholder}"></div>
 </div>`;
+  // jsdom and a browser without a 2d canvas draw no wallpaper, and still the card
+  try {
+    shell.prepend(createBootWallpaper(document.documentElement.classList.contains('night')));
+  } catch(error) {
+    console.warn('Could not draw the wallpaper', error);
+  }
   const card = shell.querySelector<HTMLElement>(`.${styles.card}`);
   const wrapper = shell.querySelector<HTMLElement>('.input-wrapper');
 
@@ -304,6 +311,10 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     },
     get state() {
       return state;
+    },
+    // replaced by the app's card
+    get gone() {
+      return removed;
     },
     get username() {
       return username.input.value;

@@ -1,6 +1,4 @@
-import {createHash, createPublicKey, generateKeyPairSync, webcrypto} from 'node:crypto';
-import {readFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {createHash, generateKeyPairSync, webcrypto} from 'node:crypto';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {
   getSavedServerTarget,
@@ -14,9 +12,14 @@ import {
 import {matchingGuestRecords} from '@lib/guestAccountRecords';
 import {getActiveGuestServerIdentity} from '@lib/guestAccountIdentity';
 
-const spki = (pem: string) => createPublicKey(pem).export({type: 'spki', format: 'der'}).toString('base64');
-const reviewed = spki(readFileSync(resolve('ci/private-mtproto-server-public.pem'), 'utf8'));
-const other = generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({type: 'spki', format: 'der'}).toString('base64');
+// the list this build carries is the test's own, so a key change in the repository changes nothing here
+const listed = vi.hoisted((): string[] => []);
+vi.mock('@config/ownServerKeys', () => ({OWN_SERVER_KEYS: listed}));
+
+const generate = () => generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({type: 'spki', format: 'der'}).toString('base64');
+const current = generate();
+const next = generate();
+const other = generate();
 const digest = (base64: string) => createHash('sha256').update(Buffer.from(base64, 'base64')).digest('hex');
 
 const document = (host: string, key: string, dcId = 2) => ({
@@ -28,7 +31,10 @@ const serve = (host: string, key: string, dcId?: number) => vi.fn(async() => new
   document(host === 'web.teagram.io' ? 'server.teagram.io' : host.split(':')[0], key, dcId)
 ))) as unknown as typeof fetch;
 
+const carry = (...keys: string[]) => listed.splice(0, listed.length, ...keys.map(digest));
+
 beforeEach(() => {
+  carry(current);
   localStorage.clear();
   vi.stubGlobal('crypto', webcrypto);
   Object.defineProperty(navigator, 'locks', {
@@ -39,7 +45,7 @@ beforeEach(() => {
 
 describe.each(['web.teagram.io', 'server.teagram.io'])('Teagram\'s own server as %s', (host) => {
   it('connects with a listed key and pins it without a question', async() => {
-    const profile = await resolveServerProfile(host, serve(host, reviewed));
+    const profile = await resolveServerProfile(host, serve(host, current));
     expect(profile.pinState).toBe('match');
     expect(getServerPin(host)).toEqual(profile.server.pin);
   });
@@ -47,7 +53,7 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('Teagram\'s own server as
   it('replaces a pin that differs in key, endpoint or DC when the presented key is listed', async() => {
     const stale = await validateDiscoveryDocument(host, document('server.teagram.io', other, 4));
     await updateServerPins((pins) => { pins[host] = stale.pin; });
-    const profile = await resolveServerProfile(host, serve(host, reviewed));
+    const profile = await resolveServerProfile(host, serve(host, current));
     expect(profile.pinState).toBe('match');
     expect(getServerPin(host)).toEqual(profile.server.pin);
   });
@@ -60,16 +66,47 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('Teagram\'s own server as
     if(pinned) await updateServerPins((pins) => { pins[host] = wrong.pin; });
     const error = await resolveServerProfile(host, serve(host, other)).then(() => undefined as unknown, (reason: unknown) => reason);
     expect(error).toBeInstanceOf(OwnServerKeyError);
-    expect(error).toMatchObject({presented: digest(other), expected: [digest(reviewed)]});
+    expect(error).toMatchObject({presented: digest(other), expected: [digest(current)]});
     expect(getServerPin(host)).toEqual(pinned ? wrong.pin : undefined);
   });
 
   it('does not start from stored server data that holds an unlisted key', async() => {
     storeSavedServerTarget(await validateDiscoveryDocument(host, document('server.teagram.io', other)));
     expect(getSavedServerTarget(host)).toBeUndefined();
-    storeSavedServerTarget(await validateDiscoveryDocument(host, document('server.teagram.io', reviewed)));
+    storeSavedServerTarget(await validateDiscoveryDocument(host, document('server.teagram.io', current)));
     expect(getSavedServerTarget(host)).toBeDefined();
   });
+});
+
+describe.each(['web.teagram.io', 'server.teagram.io'])('a key change of %s', (host) => {
+  const pinned = async(key: string) => {
+    const {pin} = await validateDiscoveryDocument(host, document('server.teagram.io', key));
+    await updateServerPins((pins) => { pins[host] = pin; });
+    return pin;
+  };
+
+  it('accepts either key while the release carries both, and moves the pin without a question', async() => {
+    carry(current, next);
+    for(const key of [current, next, current]) {
+      const profile = await resolveServerProfile(host, serve(host, key));
+      expect(profile.pinState).toBe('match');
+      expect(getServerPin(host)).toEqual(profile.server.pin);
+    }
+  });
+
+  it('blocks the old key once the release no longer carries it, also with its pin', async() => {
+    const pin = await pinned(current);
+    carry(next);
+    await expect(resolveServerProfile(host, serve(host, current))).rejects.toBeInstanceOf(OwnServerKeyError);
+    expect(getServerPin(host)).toEqual(pin);
+    expect((await resolveServerProfile(host, serve(host, next))).pinState).toBe('match');
+  });
+});
+
+it('the build carries every reviewed key file', async() => {
+  const {OWN_SERVER_KEYS} = await vi.importActual<typeof import('@config/ownServerKeys')>('@config/ownServerKeys');
+  const {readOwnServerKeys} = await vi.importActual<any>('../../scripts/private-artifact.mjs');
+  expect(OWN_SERVER_KEYS).toEqual(readOwnServerKeys());
 });
 
 it.each(['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.teagram.io'])(

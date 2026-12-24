@@ -211,8 +211,7 @@ async function activateServer(
   }
 
   setActiveContext(id, host, target, discovered, autoGuest);
-  // a "Try again" that worked leaves its card to the app's
-  (await serverCard)?.release();
+  await releaseServerCard();
   const receivePrivateInvite = beforeApp ||
     (hasDeferredPrivateUsernameInviteAccountHandoff() ? startPrivateUsernameInviteHandoff : undefined);
   await receivePrivateInvite?.();
@@ -269,6 +268,11 @@ function getServerCard() {
     dropWaitingLink,
     startApp: startServerApp
   }));
+}
+
+// a "Try again" that worked leaves its card to the app's
+async function releaseServerCard() {
+  (await serverCard)?.release();
 }
 
 function probeWebSocket(endpoint: string, signal = new AbortController().signal) {
@@ -382,6 +386,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     async showBlocked(host, key, retry) {
       await (await getServerCard()).blocked(host, key, retry);
     },
+    releaseBlocked: releaseServerCard,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp: () => import('./index')
@@ -523,7 +528,10 @@ async function boot() {
     if(changeChoice && savedHost) {
       await card.change(savedHost);
     } else if(!savedChoice || isOwnServerHost(savedHost)) {
-      await card.own(savedHost || DEFAULT_SERVER_HOST, {delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0});
+      await card.own(savedHost || DEFAULT_SERVER_HOST, {
+        baseline: savedChoice,
+        delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0
+      });
     } else {
       await card.saved(savedHost || savedChoice, 1000);
     }

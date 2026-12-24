@@ -1,7 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {bootReservedInviteAccountProfile} from '../bootstrapPrivateUsernameInviteAccount';
 import {OwnServerKeyError} from '@config/serverSelection';
+import {createBootSignInCard} from '@/pages/bootSignInCard';
 
+vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
+vi.mock('@environment/touchSupport', () => ({default: true}));
 vi.mock('@helpers/privateUsernameInviteAccountHandoff', () => ({
   getReservedInviteAccountProfileRejection: vi.fn(() => undefined)
 }));
@@ -41,6 +44,7 @@ describe('reserved private username invite account profile', () => {
       showPanel: vi.fn(),
       addError: vi.fn(),
       showBlocked: vi.fn(async() => undefined),
+      releaseBlocked: vi.fn(async() => undefined),
       startPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
       rejectPendingPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
       importApp: vi.fn(async() => undefined)
@@ -81,5 +85,37 @@ describe('reserved private username invite account profile', () => {
     expect(deps.showBlocked).toHaveBeenCalledWith('server.teagram.io', 'Teagram.Server.OwnKeyMismatch', expect.any(Function));
     expect(deps.importApp).not.toHaveBeenCalled();
     expect(deps.probeWebSocket).not.toHaveBeenCalled();
+  });
+
+  it('leaves only the app\'s screen after "Try again" on the blocked card works', async() => {
+    const {profile, server} = reservedProfile('server.teagram.io');
+    const card = createBootSignInCard((key) => [key], {submit: () => retry()});
+    let retry: () => void;
+    let attempts = 0;
+    const deps = dependencies(async() => {
+      if(!attempts++) throw new Error('offline');
+      return {id: profileId, pinState: 'match', pin: server.pin, server};
+    });
+    deps.showBlocked.mockImplementation(async(...args: unknown[]) => {
+      retry = args[2] as () => void;
+      card.update({retry: true});
+      card.show();
+    });
+    deps.releaseBlocked.mockImplementation(async() => { card.handOver(() => false); });
+    deps.importApp.mockImplementation(async() => {
+      const app = document.createElement('main');
+      app.id = 'auth-pages';
+      app.append(document.createElement('input'));
+      document.body.append(app);
+    });
+    document.body.classList.add('has-auth-pages');
+    await boot(profile, deps);
+
+    retry();
+
+    await vi.waitFor(() => expect(deps.importApp).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(document.querySelectorAll('#auth-pages')).toHaveLength(1));
+    expect(document.querySelector('#auth-pages').tagName).toBe('MAIN');
+    document.body.classList.remove('has-auth-pages');
   });
 });

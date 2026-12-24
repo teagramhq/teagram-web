@@ -6,6 +6,7 @@ import LanguageChangeButton from '@components/languageChangeButton';
 import MediaHeader from '@components/mediaHeader';
 import PasswordInputField from '@components/passwordInputField';
 import {toastNew} from '@components/toast';
+import {putPreloader} from '@components/putPreloader';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
 import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
@@ -14,6 +15,7 @@ import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isAc
 import {DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
+import classNames from '@helpers/string/classNames';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import formatDuration from '@helpers/formatDuration';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
@@ -321,6 +323,17 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       onSubmit();
     }
   });
+
+  // "Please wait…" keeps the button's full colour behind a spinner; `onSubmit` ignores more presses
+  function waitingLabel() {
+    const spinner = document.createElement('span');
+    putPreloader(spinner);
+    const icon = spinner.firstElementChild;
+    // the circle alone: the template's line breaks would read as part of the label
+    icon.replaceChildren(icon.firstElementChild);
+    icon.setAttribute('aria-hidden', 'true');
+    return [icon, 'Please wait…'];
+  }
 
   function lockAccountFields() {
     usernameInput.disabled = true;
@@ -1138,11 +1151,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           {!creatingAccount() ? (
             <>
               <Button
-                class={guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary'}
-                disabled={!hasValidInput() || submitting() || guestSubmitting()}
+                class={classNames(guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary',
+                  submitting() && styles.serverSelectionProgress)}
+                disabled={!submitting() && (!hasValidInput() || guestSubmitting())}
+                aria-disabled={submitting() ? 'true' : undefined}
                 onClick={onSubmit}
               >
-                {submitting() ? 'Please wait…' : 'Next'}
+                {submitting() ? waitingLabel() : 'Next'}
               </Button>
               {guestSignUpAvailable && (
                 <Button
@@ -1165,12 +1180,13 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
           ) : (
             <>
               <Button
-                class="btn-primary btn-color-primary"
-                disabled={!hasValidRegistrationInput() || submitting() || guestSubmitting()}
+                class={classNames('btn-primary btn-color-primary', submitting() && styles.serverSelectionProgress)}
+                disabled={!submitting() && (!hasValidRegistrationInput() || guestSubmitting())}
+                aria-disabled={submitting() ? 'true' : undefined}
                 ref={(element) => registrationCreateButton = element}
                 onClick={onSubmit}
               >
-                {submitting() ? 'Please wait…' : i18n('Teagram.Registration.CreateAccount')}
+                {submitting() ? waitingLabel() : i18n('Teagram.Registration.CreateAccount')}
               </Button>
               {!pendingPasswordUser() && (
                 <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={returnToSignIn}>

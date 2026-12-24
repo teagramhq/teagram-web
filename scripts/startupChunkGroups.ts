@@ -6,6 +6,7 @@ const isStyleModule = (id: string) => {
     'src/materialize.scss',
     'src/scss/style.scss',
     'src/pages/authFlow.module.scss',
+    'src/components/chat/bubbles/chatBackground.module.scss',
     'src/components/autoHeight.module.scss'
   ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
 };
@@ -28,6 +29,7 @@ const isStartupSupportModule = (id: string) => {
     'src/config/telegramBotApi.ts',
     'src/components/putPreloader.ts',
     'src/helpers/dom/focusWhenSettled.ts',
+    'src/components/chat/bubbles/backgroundContent.ts',
     'src/config/debug.ts',
     'src/environment/userAgent.ts',
     'src/components/animationIntersector.ts',

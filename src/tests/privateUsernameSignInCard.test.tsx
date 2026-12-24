@@ -44,7 +44,7 @@ vi.mock('@/pages/authFlow', () => ({
 
 vi.mock('@components/buttonTsx', () => ({
   default: (props: any) => (
-    <button class={props.class} type={props.type} aria-label={props['aria-label']} disabled={props.disabled} onClick={props.onClick}>
+    <button class={props.class} type={props.type} aria-label={props['aria-label']} aria-disabled={props['aria-disabled']} disabled={props.disabled} onClick={props.onClick}>
       {props.children ?? props.text}
     </button>
   )
@@ -1226,10 +1226,13 @@ describe('private username sign-in card', () => {
     input.dispatchEvent(new Event('input', {bubbles: true}));
     next.click();
 
+    // busy, not greyed out: the button keeps its colour behind the spinner and ignores presses
     await vi.waitFor(() => {
-      expect(next.disabled).toBe(true);
+      expect(next.getAttribute('aria-disabled')).toBe('true');
       expect(next.textContent).toBe('Please wait…');
     });
+    expect(next.disabled).toBe(false);
+    expect(next.querySelector('.preloader-circular')).not.toBeNull();
 
     rejectRequest({code, type});
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe(text));

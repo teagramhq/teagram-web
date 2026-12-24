@@ -1,0 +1,328 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {OwnServerKeyError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+
+const mocks = vi.hoisted(() => ({
+  resolveServerProfile: vi.fn(),
+  forgetServer: vi.fn(),
+  writeServerPin: vi.fn(),
+  storeSavedServerTarget: vi.fn(),
+  showBootDialog: vi.fn()
+}));
+
+vi.mock('@config/serverSelection', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/serverSelection')>(),
+  resolveServerProfile: mocks.resolveServerProfile,
+  forgetServer: mocks.forgetServer,
+  writeServerPin: mocks.writeServerPin,
+  storeSavedServerTarget: mocks.storeSavedServerTarget
+}));
+vi.mock('@/pages/bootDialog', () => ({showBootDialog: mocks.showBootDialog}));
+vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
+vi.mock('@components/putPreloader', () => ({putPreloader: (element: Element) => element.append(document.createElement('svg'))}));
+vi.mock('@environment/touchSupport', () => ({default: true}));
+
+const OTHER = 'chat.example';
+const OWN = 'web.teagram.io';
+const ID = 'custom-' + 'a'.repeat(64);
+const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+
+function profile(host: string, pinState: 'match' | 'mismatch' | 'first-use' = 'match') {
+  const pin = {host, endpoint: `wss://${host}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)};
+  const server = {
+    host,
+    id: ID,
+    target: {mode: 'private', endpoint: pin.endpoint},
+    pin,
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  };
+  return {id: host === OWN ? 'default' : ID, server, pin, pinState};
+}
+
+const later = <T>() => {
+  let resolve: (value: T) => void;
+  const promise = new Promise<T>((_resolve) => resolve = _resolve);
+  return {promise, resolve};
+};
+
+let reload: ReturnType<typeof vi.fn>;
+
+async function setup() {
+  // the capture module keeps its listeners for as long as the document
+  vi.resetModules();
+  const {createServerCard} = await import('../bootstrapServerCard');
+  const capture = await import('@helpers/capturePrivateUsernameInvite');
+  const dependencies = {
+    setServerSelectionPolicy: vi.fn(),
+    probeWebSocket: vi.fn(async() => true),
+    unregisterServiceWorkers: vi.fn(async() => {}),
+    dropWaitingLink: vi.fn(() => { capture.getCapturedPrivateUsernameInvite(true); }),
+    startApp: vi.fn(async(): Promise<void> => {})
+  };
+  return {card: createServerCard(dependencies), dependencies, capture};
+}
+
+const root = () => document.querySelector<HTMLElement>('#auth-pages');
+const input = (label: string) => root().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+const username = () => input('Username');
+const hostField = () => input('Server address');
+const button = (label: string) => [...root().querySelectorAll('button')]
+.find((element) => element.textContent === label && !element.closest('[hidden]') && !element.hidden);
+
+function type(element: HTMLInputElement, value: string) {
+  element.value = value;
+  element.dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function press(label: string) {
+  const element = button(label);
+  expect(element, label).toBeDefined();
+  element.click();
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
+  document.body.classList.add('has-auth-pages');
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {request: vi.fn(async(_name: string, run: () => unknown) => run())}
+  });
+  reload = vi.fn();
+  vi.stubGlobal('location', {reload, hash: '', origin: 'https://web.teagram.io', pathname: '/', search: ''});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  mocks.showBootDialog.mockResolvedValue(true);
+  mocks.writeServerPin.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+  document.body.classList.remove('has-auth-pages');
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Object.values(mocks).forEach((mock) => mock.mockReset());
+});
+
+function saveOther() {
+  localStorage.setItem(SERVER_CHOICE_KEY, OTHER);
+  localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+}
+
+describe('a saved server whose key does not match', () => {
+  it('asks the server again on "Next" after "Cancel", and connects when its pinned key is back', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockResolvedValueOnce(profile(OTHER, 'mismatch')).mockResolvedValue(profile(OTHER));
+    mocks.showBootDialog.mockResolvedValue(false);
+    const {card, dependencies} = await setup();
+    await card.saved(OTHER, 0);
+
+    press('Next');
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
+    expect(mocks.showBootDialog).toHaveBeenCalledOnce();
+    expect(mocks.forgetServer).not.toHaveBeenCalled();
+  });
+});
+
+describe('a choice another tab saves while the card loads', () => {
+  it('is followed and not overwritten', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    // saved after startup read the choice, before the card was there
+    localStorage.setItem(SERVER_CHOICE_KEY, OTHER);
+
+    await card.own(OWN, {baseline: ''});
+
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('is written under the same lock by a save of another server', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const {card} = await setup();
+    await card.change();
+    const request = vi.mocked(navigator.locks.request);
+    type(hostField(), OTHER);
+
+    press('Next');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith('teagram.server-choice.v1', expect.any(Function));
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+  });
+});
+
+describe('a tab opened for a linked server', () => {
+  it('selects the host it was opened for, also when that server is already the active one', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const onSelected = vi.fn(async() => {});
+    const {card, dependencies} = await setup();
+
+    await (await card.linked(OTHER, onSelected))();
+
+    expect(onSelected).toHaveBeenCalledWith(OTHER);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
+  it('offers "Try again" for an unexpected key of Teagram\'s server, with no name typed', async() => {
+    const host = 'server.teagram.io';
+    mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(host));
+    const onSelected = vi.fn(async() => {});
+    const {card, dependencies} = await setup();
+    await (await card.linked(host, onSelected))();
+
+    expect(root().textContent).toContain('doesn\'t match the one this page expects');
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(button('Try again').disabled).toBe(false);
+
+    press('Try again');
+    await vi.waitFor(() => expect(onSelected).toHaveBeenCalledWith(host));
+  });
+});
+
+describe('the username on the server field', () => {
+  it('is not sent when "Next" was pressed with an empty field', async() => {
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    press('Next');
+    expect(username().readOnly).toBe(false);
+    type(username(), 'Alice_123');
+
+    discovery.resolve(profile(OTHER));
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('');
+    expect(takeUsernameDraft(OTHER)).toBe('Alice_123');
+  });
+
+  it('is the one "Next" sent, and stays read-only while the server is checked', async() => {
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+
+    press('Next');
+    expect(username().readOnly).toBe(true);
+    discovery.resolve(profile(OTHER));
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('Alice_123');
+  });
+});
+
+describe('a saved server that did not answer at first', () => {
+  async function failedSaved() {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const context = await setup();
+    await context.card.saved(OTHER, 0);
+    type(username(), 'Alice_123');
+    return context;
+  }
+
+  it('signs in with the name after "Try again"', async() => {
+    const {dependencies} = await failedSaved();
+    const sent = vi.fn();
+    dependencies.startApp.mockImplementation(async() => {
+      const app = document.createElement('main');
+      app.id = 'auth-pages';
+      const field = document.createElement('input');
+      field.setAttribute('aria-label', 'Username');
+      field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
+      app.append(field);
+      document.body.append(app);
+    });
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith('Alice_123'));
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  });
+
+  it('keeps "Create account"', async() => {
+    const {dependencies} = await failedSaved();
+
+    press('Create account');
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+  });
+
+  it('says so and can be retried when the server cannot be stored', async() => {
+    const {dependencies} = await failedSaved();
+    mocks.storeSavedServerTarget.mockImplementationOnce(() => { throw new DOMException('full', 'QuotaExceededError'); });
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    press('Try again');
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+  });
+});
+
+describe('a link without a host opened before the app is there', () => {
+  it('drops a check of another server and connects to Teagram\'s with the link kept', async() => {
+    const other = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? Promise.resolve(profile(OWN)) : other.promise);
+    const {card, dependencies, capture} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    other.resolve(profile(OTHER, 'first-use'));
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(dependencies.startApp).toHaveBeenCalledWith(OWN, 'default', expect.anything());
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+    expect(username().value).toBe('');
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledTimes(1);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
+  });
+
+  it('takes back a "Next" that waits for Teagram\'s server', async() => {
+    const own = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(own.promise);
+    const {card, capture} = await setup();
+    const connecting = card.own(OWN);
+    await vi.waitFor(() => expect(root()).not.toBeNull());
+    type(username(), 'Alice_123');
+    press('Next');
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+
+    expect(username().value).toBe('');
+    expect(username().readOnly).toBe(false);
+    own.resolve(profile(OWN));
+    await connecting;
+  });
+
+  it('is refused on the card while another server is saved', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+    const {card, dependencies, capture} = await setup();
+    dependencies.dropWaitingLink.mockImplementation(() => {
+      capture.getCapturedPrivateUsernameInvite(true);
+      sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+    });
+    await card.saved(OTHER, 0);
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, false);
+    expect(root().textContent).toContain('This link is for Teagram\'s server');
+    expect(hostField().value).toBe(OTHER);
+  });
+});

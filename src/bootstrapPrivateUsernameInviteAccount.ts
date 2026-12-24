@@ -28,6 +28,8 @@ type Dependencies = {
   addError: (card: HTMLElement, message: string) => void,
   // the sign-in card with the reason and "Try again"
   showBlocked: (host: string, key: BootShellString, retry: () => void) => Promise<void>,
+  // that card gives way to the app's, when a "Try again" on it worked
+  releaseBlocked: () => Promise<void>,
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: InviteIdentityRejection) => Promise<unknown>,
   importApp: () => Promise<unknown>
@@ -52,6 +54,7 @@ export async function bootReservedInviteAccountProfile(
     showPanel,
     addError,
     showBlocked,
+    releaseBlocked,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp
@@ -61,6 +64,7 @@ export async function bootReservedInviteAccountProfile(
   const startAccountTab = async() => {
     const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
     if(persistProfileForAccountTab) accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
+    await releaseBlocked();
     await startPrivateUsernameInviteHandoff();
     await importApp();
   };

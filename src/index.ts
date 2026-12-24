@@ -759,18 +759,21 @@ const onDocumentReady = async() => {
     }
   }
 
-  if(authState._ === 'authStateSignedIn') {
-    // signed in, a refused link is a toast; signed out, the sign-in card carries the line
-    const showRefusedLink = () => {
-      const key = getRefusedServerLink(true);
-      if(!key) return;
-      const name = document.createElement('strong');
-      name.textContent = getActiveServerHost();
-      toastNew({langPackKey: key, langPackArguments: [name]});
-    };
+  // signed in, a refused link is a toast; signed out, the sign-in card carries the line
+  const showRefusedLink = () => {
+    const key = getRefusedServerLink(true);
+    if(!key) return;
+    const name = document.createElement('strong');
+    name.textContent = getActiveServerHost();
+    toastNew({langPackKey: key, langPackArguments: [name]});
+  };
+  const toastRefusedLinks = () => {
     subscribeToRefusedServerLink(showRefusedLink);
     showRefusedLink();
-  }
+  };
+  // signing in from the card does not load the document again
+  if(authState._ === 'authStateSignedIn') toastRefusedLinks();
+  else window.addEventListener('teagram-authorization-ready', toastRefusedLinks, {once: true});
 
   if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {
     const v1InviteFragment = takePrivateUsernameV1InviteFragment();
