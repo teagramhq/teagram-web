@@ -62,6 +62,16 @@ describe('a link dropped before another server is contacted', () => {
     expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
   });
 
+  it('leaves a link that replaced the one the caller was reading', async() => {
+    history.replaceState(null, '', `/${chatLink('third.example')}`);
+
+    await dropWaitingLink('chat.example', false, chatLink(), chatLink());
+
+    expect(location.hash).toBe(chatLink('third.example'));
+    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    history.replaceState(null, '', '/');
+  });
+
   it('keeps an invite for a third server', async() => {
     const fragment = invite('other.example');
     capturePrivateUsernameInviteFragment(fragment);
@@ -100,11 +110,22 @@ describe('a chat link opened once the app runs on another server', () => {
   let unsubscribe: () => void;
   const told = vi.fn();
 
+  // the decoder loads on demand, which on a busy machine takes longer than a test waits
+  beforeAll(async() => {
+    await import('@helpers/validateFragmentLink');
+    await import('@lib/fragmentLink');
+  }, 60_000);
+
+  // as a browser does it, which fires `popstate` while the address is set; jsdom does so later
+  function go(hash: string) {
+    history.replaceState(null, '', `/${hash}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }
+
   function open(server: string, hash: string) {
     stop = refuseOpenedLinks(server);
     unsubscribe = subscribeToRefusedServerLink(told);
-    // as the address bar does it
-    location.hash = hash;
+    go(hash);
   }
 
   afterEach(() => {
@@ -126,6 +147,56 @@ describe('a chat link opened once the app runs on another server', () => {
 
     await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
     expect(getRefusedServerLink(true)).toBe(key);
+  });
+
+  describe('while it is still being read', () => {
+    const cleared = vi.fn();
+    beforeEach(() => { (window as any).__TEAGRAM_CLEAR_APP_HASH__ = cleared; });
+    afterEach(() => {
+      cleared.mockReset();
+      delete (window as any).__TEAGRAM_CLEAR_APP_HASH__;
+    });
+
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+
+    it('is left to a newer link, which stays in the address', async() => {
+      open('chat.example', chatLink());
+      go(chatLink('third.example'));
+      await settle();
+
+      expect(location.hash).toBe(chatLink('third.example'));
+      expect(cleared).not.toHaveBeenCalled();
+      expect(told).not.toHaveBeenCalled();
+      expect(getRefusedServerLink()).toBeUndefined();
+    });
+
+    it('is left to a newer invite, which the capture takes', async() => {
+      open('chat.example', chatLink());
+      history.replaceState(null, '', '/');
+      capturePrivateUsernameInviteFragment(invite('other.example'));
+      await settle();
+
+      expect(getCapturedPrivateUsernameInvite()).toBe(invite('other.example'));
+      expect(told).not.toHaveBeenCalled();
+    });
+
+    it('is told once when the newer link is Teagram\'s too', async() => {
+      open('chat.example', chatLink());
+      go(chatLink('web.teagram.io'));
+      await settle();
+
+      expect(location.hash).toBe('');
+      expect(told).toHaveBeenCalledOnce();
+    });
+
+    // the app drops a link it can't open, which is not a newer link
+    it('is still told when the app clears the address first', async() => {
+      open('chat.example', chatLink());
+      history.replaceState(null, '', '/');
+
+      await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+      expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    });
   });
 
   it.each([

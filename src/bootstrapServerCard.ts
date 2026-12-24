@@ -162,6 +162,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let appHost: string;
   // a link that is being read or dropped; nothing is saved or loaded before it is
   let linkPending: Promise<unknown>;
+  // the latest link wins over one that is still being read
+  let linkCount = 0;
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
   function linkOpened() {
@@ -186,14 +188,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // one that names a host is this card's business only when the host is Teagram's
   function whenForTeagram(fragment: string, opened: () => void) {
+    const own = ++linkCount;
     if(!namesLinkHost(fragment)) opened();
-    else linkPending = isForTeagramServer(fragment).then((ours) => ours && opened(), reportUnreadLink);
+    else linkPending = isForTeagramServer(fragment).then((ours) => ours && own === linkCount && opened(), reportUnreadLink);
   }
 
   async function refuseLink(host: string) {
+    const own = linkCount;
     const {hash} = location;
     const unreadable = hash.startsWith('#~') &&
       !await (await import('@helpers/validateFragmentLink')).isReadableFragment(hash);
+    if(own !== linkCount) return;
     await dependencies.dropWaitingLink(host, unreadable);
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }

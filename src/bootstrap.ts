@@ -501,7 +501,8 @@ async function boot() {
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const {isReadableFragment} = await import('@helpers/validateFragmentLink');
       const fragment = startupFragment || captured;
-      await dropWaitingLink(savedHost, fragment.startsWith('#~') && !await isReadableFragment(fragment), fragment);
+      const address = location.hash;
+      await dropWaitingLink(savedHost, fragment.startsWith('#~') && !await isReadableFragment(fragment), fragment, address);
     }
 
     if(savedChoice && readyChoice === savedChoice && !changeChoice) {

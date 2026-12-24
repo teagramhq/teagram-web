@@ -468,6 +468,30 @@ describe('a link without a host with server.teagram.io saved', () => {
   });
 });
 
+describe('a chat link replaced on the card while it is being read', () => {
+  it.each([
+    ['without a host', chatLink()],
+    ['that names web.teagram.io', chatLink(OWN)]
+  ])('leaves the newer link alone, when the older one is %s', async(_name, older) => {
+    saveOther();
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies} = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    void card.saved(OTHER, 0, OTHER);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(older);
+    openInAddressBar(chatLink('third.example'));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(replaced).not.toHaveBeenCalled();
+    expect(dependencies.dropWaitingLink).not.toHaveBeenCalled();
+    expect(root().textContent).not.toContain('This link');
+  });
+});
+
 describe('a slow return visit to another server', () => {
   it('keeps the saved address locked until the check fails', async() => {
     saveOther();
