@@ -5963,3 +5963,55 @@ describe('typing anywhere', () => {
     expect(canTypeIntoChat({peerId, selection: {isSelecting: false}})).toBe(false);
   });
 });
+
+describe('a custom emoji the server does not have', () => {
+  test('opens no emoji pack', () => {
+    const emoji = document.createElement('span');
+    emoji.dataset.docId = '42';
+    // * a thenable that answers at once, so that a throw reaches the caller
+    const getCustomEmojiDocument = () => ({then: (callback: (doc: undefined) => void) => callback(undefined)});
+
+    expect(() => (ChatBubbles.prototype as any).openEmojiPackByTarget.call({
+      managers: {appEmojiManager: {getCustomEmojiDocument}},
+      chat: {}
+    }, emoji)).not.toThrow();
+  });
+
+  test('leaves the hover reaction button empty', async() => {
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.dataset.mid = '1';
+    bubble.dataset.peerId = '1';
+    const content = document.createElement('div');
+    content.className = 'bubble-content';
+    bubble.append(content);
+
+    const getCustomEmojiDocument = vi.fn(() => Promise.resolve(undefined));
+    const context = {
+      chat: {
+        type: ChatType.Chat,
+        selection: {isSelecting: false, canSelectBubble: () => true},
+        getMessage: () => ({_: 'message', pFlags: {}, mid: 1, peerId: 1})
+      },
+      peerId: 1,
+      unhoverPrevious: vi.fn(),
+      getMiddleware: () => getMiddleware().get(),
+      managers: {
+        appMessagesManager: {getGroupsFirstMessage: (message: unknown) => Promise.resolve(message)},
+        appReactionsManager: {getAvailableReactionsByMessage: () => Promise.resolve({
+          reactions: [{_: 'reactionCustomEmoji', document_id: '42'}]
+        })},
+        appEmojiManager: {getCustomEmojiDocument}
+      }
+    } as any;
+
+    await (ChatBubbles.prototype as any).onBubblesMouseMove.call(context, {target: content});
+    await vi.waitFor(() => expect(getCustomEmojiDocument).toHaveBeenCalled(), {timeout: 10_000});
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const sticker = content.querySelector('.bubble-hover-reaction-sticker');
+    expect(sticker).not.toBeNull();
+    expect(sticker.hasAttribute('aria-hidden')).toBe(false);
+    expect(sticker.childElementCount).toBe(0);
+  });
+});

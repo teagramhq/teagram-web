@@ -548,7 +548,7 @@ const StoryInput = (props: {
 
 const JOINER = ' • ';
 
-const renderStoryReaction = async(props: {
+export const renderStoryReaction = async(props: {
   reaction: Reaction,
   uReaction: ReturnType<typeof createUnifiedSignal<JSX.Element>>,
   div: HTMLDivElement,

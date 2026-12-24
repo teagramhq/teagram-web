@@ -2,7 +2,7 @@ import type {SendFileDetails} from '@appManagers/appMessagesManager';
 import {MAX_EDITABLE_VIDEO_SIZE} from '@components/mediaEditor/support';
 import {IS_MOV_SUPPORTED} from '@environment/videoSupport';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
-import photoUploadPreparation from '@helpers/canvas/photoUploadPreparation';
+import reencodePhoto from '@helpers/canvas/reencodePhoto';
 import getFileMimeType from '@helpers/files/getFileMimeType';
 import getGifDuration from '@helpers/getGifDuration';
 import gifToVideo, {canConvertGifToVideo} from '@helpers/gifToVideo';
@@ -134,26 +134,13 @@ async function prepareImage(file: File): Promise<SendFileDetails> {
   try {
     await renderImageFromUrlPromise(image, objectUrl);
     const mimeType = getFileMimeType(file) as MTMimeType;
-    const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, file.size, true);
-    let uploadFile: File | Blob = file;
-    let width = image.naturalWidth;
-    let height = image.naturalHeight;
+    const scaled = await reencodePhoto(image, mimeType, file.size, true, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
 
-    if(preparation) {
-      const scaled = await scaleMediaElement({
-        ...preparation,
-        media: image,
-        mimeType: 'image/jpeg'
-      });
-      uploadFile = scaled.blob;
-      width = scaled.size.width;
-      height = scaled.size.height;
-    }
-
+    // * after a re-encode the image shows the result, so these are its dimensions
     return {
-      file: uploadFile,
-      height,
-      width
+      file: scaled?.blob || file,
+      height: image.naturalHeight,
+      width: image.naturalWidth
     };
   } finally {
     objectURLs.dispose();

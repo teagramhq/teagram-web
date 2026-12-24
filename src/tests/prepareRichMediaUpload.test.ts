@@ -116,6 +116,19 @@ describe('rich-message photo preparation', () => {
     expect(paints).toEqual(['fill #fff 0 0 800 600', 'draw']);
   });
 
+  test('compresses a re-encoded photo that is still over 6 MB', async() => {
+    const qualities: number[] = [];
+    vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementation((callback, type, quality) => {
+      qualities.push(quality);
+      callback(new Blob([new Uint8Array(quality === 1 ? 7 * 1024 * 1024 : 1024)], {type}));
+    });
+
+    const prepared = await prepareRichMediaUpload(new File(['image'], 'photo.png', {type: 'image/png'}));
+
+    expect(qualities).toEqual([1, .9]); // 1 is the encoder's default
+    expect((prepared.file as Blob).size).toBe(1024);
+  });
+
   test('sends a JPEG within the limits unchanged', async() => {
     const file = new File(['image'], 'photo.jpg', {type: 'image/jpeg'});
 
