@@ -3,8 +3,12 @@
 const storage = vi.hoisted(() => {
   const values: Record<string, any> = {};
   const clone = (value: any) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
-  return {
+  const storage = {
     values,
+    // * what an account write goes through: the same writes as `set` and `delete`
+    localStorageProxy: vi.fn(async(type: 'set' | 'delete', arg: any) => {
+      await storage[type](arg);
+    }),
     get: vi.fn(async(key: string) => clone(values[key])),
     // * writes land at once in this mock
     flush: vi.fn(async() => {}),
@@ -20,13 +24,14 @@ const storage = vi.hoisted(() => {
       delete values[key];
     })
   };
+  return storage;
 });
 
 // * what IndexedDB keeps of each account: its state
 const states = vi.hoisted(() => ({} as Record<string, Record<string, any>>));
 
 vi.mock('@lib/sessionStorage', () => ({default: storage}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false, isUsingPasscodeUndeferred: () => false}}));
 vi.mock('@lib/stateStorage', () => ({
   default: class {
     constructor(private accountNumber: number | 'old') {}
@@ -45,7 +50,13 @@ vi.mock('@lib/storage', () => ({
     async clear() {}
   }
 }));
-vi.mock('@lib/files/idb', () => ({IDB: {deleteDatabaseByName: async() => {}}}));
+// * a write reads the passcode mode from IndexedDB: nothing is stored there
+vi.mock('@lib/files/idb', () => ({
+  default: class {
+    public async get(): Promise<undefined> { return undefined; }
+  },
+  IDB: {deleteDatabaseByName: async() => {}}
+}));
 
 import {STATE_INIT} from '@config/state';
 
