@@ -126,7 +126,7 @@ export type RichMessageMediaInsertOptions = {
   onInsert: (payload: RichMessageMediaInsertPayload) => MaybePromise<void>
 };
 
-type WillAttachType = 'media' | 'document';
+export type WillAttachType = 'media' | 'document';
 
 type WillAttach = Partial<{
   type: WillAttachType,
@@ -147,22 +147,6 @@ export type NewMediaPopupHandle = {
 let currentPopup: NewMediaPopupHandle;
 
 const MAX_WIDTH = 400 - 16;
-
-type MediaTitleKind = 'gif' | 'photo' | 'video' | 'file';
-
-const SEND_TITLE_KEYS: {[kind in MediaTitleKind]: LangPackKey} = {
-  gif: 'PreviewSender.SendGif',
-  photo: 'PreviewSender.SendPhoto',
-  video: 'PreviewSender.SendVideo',
-  file: 'PreviewSender.SendFile'
-};
-
-const REPLACE_TITLE_KEYS: {[kind in MediaTitleKind]: LangPackKey} = {
-  gif: 'ReplaceGIF',
-  photo: 'ReplacePhoto',
-  video: 'ReplaceVideo',
-  file: 'ReplaceFile'
-};
 
 export function getCurrentNewMediaPopup() {
   return currentPopup;
@@ -204,6 +188,16 @@ export default function showNewMediaPopup(
 ) {
   const inputFieldMessagePromise = import('@components/inputFieldMessage');
   let context: PopupContextValue;
+
+  // * the files were picked for the chat open now: nothing goes ahead once it is another
+  const chatMiddleware = chat.middlewareHelper.get();
+  const origin = {peerId: chat.peerId, threadId: chat.threadId, monoforumThreadId: chat.monoforumThreadId};
+  const cancelIfChatChanged = () => {
+    if(chatMiddleware()) return false;
+    toastNew({langPackKey: 'Teagram.Media.ChatChanged'});
+    context.destroy();
+    return true;
+  };
 
   const [show, setShow] = createSignal(false); // opens once the files have rendered
   const [titleContent, setTitleContent] = createSignal<HTMLElement>();
@@ -248,8 +242,8 @@ export default function showNewMediaPopup(
   const convertedFiles = new WeakMap<File, {file: File, width: number, height: number, duration: number}>;
   const failedConversions = new WeakSet<File>;
   const fileConversions = new Map<File, {promise: Promise<void>, progress: Signal<number>, info: Promise<{width: number, height: number} | undefined>}>;
-  // * items whose photo is still being re-encoded — `scaledBlob` isn't there yet
-  const preparingPhotos = new Set<SendFileParams>;
+  // * what Send waits for: an entry each for a photo being re-encoded and a spoiler being made
+  const preparingPhotos = new Set<object>;
   // * items whose photo could not be turned into a JPEG, which the server would refuse
   const failedPhotos = new WeakSet<SendFileParams>;
   // * heavy work (conversions) waits for this so it doesn't jank the open animation
@@ -331,6 +325,8 @@ export default function showNewMediaPopup(
       context.destroy();
       return;
     }
+    // * before the draft is taken
+    if(cancelIfChatChanged()) return;
     captionLengthMax = captionMaxLength;
     const InputFieldMessage = inputFieldMessage.default;
 
@@ -717,16 +713,20 @@ export default function showNewMediaPopup(
   };
 
   async function applyMediaSpoiler(item: SendFileParams, noAnimation?: boolean) {
-    const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
-    if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
     // * before anything that can fail, so a send never forgets it
     item.spoilerChosen = true;
+    // * not on screen yet, so there is nothing to cover: it is made once there is
+    if(!item.itemDiv.parentElement) return;
+
+    const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
+    if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
 
     // * taken before the load, which the item may not outlive
     const middleware = item.middlewareHelper.get();
 
     // * Send stays locked: it would take the photo without the spoiler
-    preparingPhotos.add(item);
+    const pending = {};
+    preparingPhotos.add(pending);
     updateConfirmLock();
     try {
       await (await loadDeferred()).applyMediaSpoiler({
@@ -742,9 +742,9 @@ export default function showNewMediaPopup(
     } catch(err) {
       console.error('spoiler preview error', err);
       if(spoilerToggle) delete spoilerToggle.dataset.disabled;
-      if(!context.destroyed) toastFailedPhoto(item, item.width);
+      if(!context.destroyed) toastFailedPhoto(item, item.width !== 0); // * 0: nothing decoded
     } finally {
-      preparingPhotos.delete(item);
+      preparingPhotos.delete(pending);
       if(!context.destroyed) updateConfirmLock();
     }
   }
@@ -942,7 +942,7 @@ export default function showNewMediaPopup(
   }
 
   async function performSend(force = false) {
-    if(fileConversions.size || preparingPhotos.size) { // * the file to send doesn't exist yet
+    if(cancelIfChatChanged() || fileConversions.size || preparingPhotos.size) { // * or the file doesn't exist yet
       return;
     }
 
@@ -1000,6 +1000,7 @@ export default function showNewMediaPopup(
     // * a paste during the waits below makes the items anew, their photos not encoded yet
     const selection = [...willAttach.sendFileDetails];
     const dropChangedSelection = () => {
+      if(cancelIfChatChanged()) return true;
       const changed = selection.length !== willAttach.sendFileDetails.length ||
         selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
@@ -1169,7 +1170,7 @@ export default function showNewMediaPopup(
     return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
   }
 
-  function toastFailedPhoto(params: SendFileParams, width: number) {
+  function toastFailedPhoto(params: SendFileParams, width: number | boolean) {
     toastNew({
       // * a photo that didn't decode has no size on screen, so there's nothing to remove it by
       langPackKey: width ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
@@ -1897,9 +1898,12 @@ export default function showNewMediaPopup(
       animationIntersector.setOnlyOnePlayableGroup();
 
       if(!ignoreInputValue && wasDraft) {
-        chat.input.setDraft(wasDraft, false, true);
+        // * the composer may be another chat's by now: then the draft goes back to its own
+        if(chatMiddleware()) chat.input.setDraft(wasDraft, false, true);
+        else context.managers.appDraftsManager.syncDraft({...origin, localDraft: wasDraft});
       }
     });
+    if(cancelIfChatChanged()) return;
     setShow(true);
 
     const resolveOpenAnimation = () => openAnimationDeferred.resolve();
@@ -2110,46 +2114,6 @@ export default function showNewMediaPopup(
   }
 
   /** What the attachment is, and how many of it — the two things a title has to say. */
-  function getTitleSubject(): [MediaTitleKind, number] {
-    if(gifDocument) {
-      return ['gif', 1];
-    }
-
-    if(willAttach.type === 'document') {
-      return ['file', files.length];
-    }
-
-    let foundPhotos = 0, foundVideos = 0, foundFiles = 0;
-    files.forEach((file) => {
-      const mimeType = getFileMimeType(file);
-      if(mimeType === 'image/gif') ++foundVideos; // gifs are sent converted to videos
-      else if(mimeType.startsWith('image/')) ++foundPhotos;
-      else if(mimeType.startsWith('video/')) ++foundVideos;
-      else ++foundFiles;
-    });
-
-    if([foundPhotos, foundVideos, foundFiles].filter((n) => n > 0).length > 1) {
-      return ['file', files.length];
-    }
-
-    if(foundPhotos) return ['photo', foundPhotos];
-    if(foundVideos) return ['video', foundVideos];
-    return ['file', foundFiles];
-  }
-
-  function setTitle() {
-    const [kind, count] = getTitleSubject();
-
-    if(isEditing()) {
-      // nothing is being sent here — the one attachment takes the place of the
-      // message's current media, so the title names that instead of a count
-      setTitleContent(i18n(REPLACE_TITLE_KEYS[kind]));
-      return;
-    }
-
-    setTitleContent(i18n(SEND_TITLE_KEYS[kind], [count]));
-  }
-
   function attachFiles() {
     // addFiles() already trims later additions; the files the popup OPENED with
     // bypass it, and a drop of several while editing would otherwise render a
@@ -2194,7 +2158,14 @@ export default function showNewMediaPopup(
         return;
       }
 
-      setTitle();
+      loadDeferred().then(({mediaTitle}) => setTitleContent(mediaTitle({
+        gif: !!gifDocument,
+        type: willAttach.type,
+        files,
+        editing: isEditing(),
+        getMimeType: getFileMimeType,
+        i18n
+      })));
 
       iterate((sendFileDetails) => {
         const shouldCompressItems = shouldCompress(sendFileDetails[0].file);

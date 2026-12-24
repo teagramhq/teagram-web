@@ -578,6 +578,7 @@ export const chatStub = {
   sendReaction: () => Promise.resolve(),
   starsAmount: 0,
   destroyMiddlewareHelper: getMiddleware(),
+  middlewareHelper: getMiddleware(),
   input: {
     helperType: undefined as string,
     editMessage: undefined as any,

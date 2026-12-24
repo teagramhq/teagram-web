@@ -2,7 +2,7 @@ import type {ChatRights} from '@appManagers/appChatsManager';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import type {SendFileDetails, UploadedRichMessageMedia} from '@appManagers/appMessagesManager';
 import type {AnimationItemGroup} from '@components/animationIntersector';
-import type {RichMessageMediaInsertOptions, SendFileParams} from '@components/popups/newMedia';
+import type {RichMessageMediaInsertOptions, SendFileParams, WillAttachType} from '@components/popups/newMedia';
 import type wrapMediaSpoiler from '@components/wrappers/mediaSpoiler';
 import type {concealMediaSpoilerWithAnimation} from '@components/wrappers/mediaSpoiler';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
@@ -11,7 +11,7 @@ import type {Middleware} from '@helpers/middleware';
 import type {ObjectURLScope} from '@helpers/objectUrl';
 import type onMediaLoad from '@helpers/onMediaLoad';
 import type {DocumentAttribute, MessageEntity, Photo, PhotoSize} from '@layer';
-import type {LangPackKey} from '@lib/langPack';
+import type {i18n, LangPackKey} from '@lib/langPack';
 import type {AppManagers} from '@lib/managers';
 import type {ThumbCache} from '@lib/storages/thumbs';
 import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
@@ -21,6 +21,66 @@ import {THUMB_TYPE_FULL} from '@appManagers/constants';
 // Parts of the send popup needed only once it is in use. The popup is part of the startup bundle
 // and these need not be. Helpers that startup code also uses are passed in:
 // importing them here can make the bundler move them into another startup chunk.
+
+type MediaTitleKind = 'gif' | 'photo' | 'video' | 'file';
+
+const SEND_TITLE_KEYS: {[kind in MediaTitleKind]: LangPackKey} = {
+  gif: 'PreviewSender.SendGif',
+  photo: 'PreviewSender.SendPhoto',
+  video: 'PreviewSender.SendVideo',
+  file: 'PreviewSender.SendFile'
+};
+
+const REPLACE_TITLE_KEYS: {[kind in MediaTitleKind]: LangPackKey} = {
+  gif: 'ReplaceGIF',
+  photo: 'ReplacePhoto',
+  video: 'ReplaceVideo',
+  file: 'ReplaceFile'
+};
+
+function getTitleSubject(gif: boolean, type: WillAttachType, files: File[], getMimeType: (file: File) => string): [MediaTitleKind, number] {
+  if(gif) {
+    return ['gif', 1];
+  }
+
+  if(type === 'document') {
+    return ['file', files.length];
+  }
+
+  let foundPhotos = 0, foundVideos = 0, foundFiles = 0;
+  files.forEach((file) => {
+    const mimeType = getMimeType(file);
+    if(mimeType === 'image/gif') ++foundVideos; // gifs are sent converted to videos
+    else if(mimeType.startsWith('image/')) ++foundPhotos;
+    else if(mimeType.startsWith('video/')) ++foundVideos;
+    else ++foundFiles;
+  });
+
+  if([foundPhotos, foundVideos, foundFiles].filter((n) => n > 0).length > 1) {
+    return ['file', files.length];
+  }
+
+  if(foundPhotos) return ['photo', foundPhotos];
+  if(foundVideos) return ['video', foundVideos];
+  return ['file', foundFiles];
+}
+
+/** The popup's title: what is about to be sent, or what is being replaced. */
+export function mediaTitle(options: {
+  gif: boolean,
+  type: WillAttachType,
+  files: File[],
+  editing: boolean,
+  getMimeType: (file: File) => string,
+  i18n: typeof i18n
+}) {
+  const {gif, type, files, editing, getMimeType, i18n} = options;
+  const [kind, count] = getTitleSubject(gif, type, files, getMimeType);
+
+  // nothing is being sent here — the one attachment takes the place of the
+  // message's current media, so the title names that instead of a count
+  return editing ? i18n(REPLACE_TITLE_KEYS[kind]) : i18n(SEND_TITLE_KEYS[kind], [count]);
+}
 
 /** The restriction that keeps one of these files from being sent, if any does. */
 export function findSendRestriction<T extends {file?: any, isAnimated?: boolean}>(

@@ -180,6 +180,7 @@ const PopupElement = (props: {
   let previouslyFocusedEl: HTMLElement;
   let popupStylesLoading = false;
   let showRequest = 0;
+  let hasOverlay = false;
 
   const register = (kind: PopupKind, element: JSX.Element) => {
     setStore(kind, element);
@@ -230,7 +231,7 @@ const PopupElement = (props: {
       else if(!withoutOverlay) previouslyFocusedEl?.blur?.();
 
       if(!withoutOverlay) {
-        overlayCounter.isOverlayActive = true;
+        overlayCounter.isOverlayActive = hasOverlay = true;
         // except the popup's own content: with the offscreen worker frame cache its
         // stickers can load and start playing BEFORE this sweep runs - pausing them
         // here would freeze them forever (nothing re-plays until popup close)
@@ -320,7 +321,8 @@ const PopupElement = (props: {
       controllerContext.dispose(); // * call it here for the content
       tooltipController.closeAll();
 
-      if(!withoutOverlay) {
+      // * a popup destroyed before it showed took none
+      if(hasOverlay) {
         overlayCounter.isOverlayActive = false;
       }
 

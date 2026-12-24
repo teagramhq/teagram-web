@@ -85,6 +85,7 @@ test('PNGs and WebPs sent as photos leave as JPEG on white, a JPEG as it was', a
     {name: 'picture.webp', type: 'image/webp'},
     {name: 'photo.jpg', type: 'image/jpeg'}
   ]);
+  await expect(popup.locator('.popup-title')).toHaveText('Send 3 Photos');
 
   await popup.locator('.btn-primary').first().click();
 
@@ -360,6 +361,13 @@ test('the popup waits for its spoiler and file previews to load before it opens'
   expect(sent).toEqual([{spoiler: true, preview: true}]);
 });
 
+/** How many dialogs hold the chat behind them back. */
+const overlays = (page: Page) => page.evaluate(async() => {
+  const path = '/src/helpers/overlayCounter.ts';
+  const {default: overlayCounter} = await import(/* @vite-ignore */ path);
+  return overlayCounter.overlaysActive as number;
+});
+
 for(const type of ['media', 'document']) {
   test(`a ${type} popup whose previews fail to load does not open, and says what to do`, async({page}) => {
     await page.route(deferredPart, (route) => route.abort());
@@ -368,8 +376,146 @@ for(const type of ['media', 'document']) {
     await expect(page.locator('.toast.is-visible')).toHaveText('Your files couldn\'t be opened. Reload the page and attach them again.');
     await expect(popup).toHaveCount(0);
     expect(await hasSent(page)).toBe(false);
+
+    await page.waitForTimeout(500); // past the clean-up of the popup that never showed
+    expect(await overlays(page)).toBe(0);
+    await page.evaluate(async() => {
+      const path = '/src/components/confirmationPopup.ts';
+      const {default: confirmationPopup} = await import(/* @vite-ignore */ path);
+      confirmationPopup({titleLangKey: 'ConfirmPayment', button: {langKey: 'OK'}}).catch(() => {});
+    });
+    await expect(page.locator('.popup-confirmation.active')).toHaveCount(1);
+    expect(await overlays(page)).toBe(1);
   });
 }
+
+/** A draft in the composer, and a record of where the popup puts it. */
+const draftInComposer = (page: Page) => page.evaluate(async() => {
+  const rootScopePath = '/src/lib/rootScope.ts';
+  const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
+  const {managers} = rootScope;
+  const drafts = (window as any).drafts = {composer: 0, saved: [] as number[]};
+  const appDraftsManager = {syncDraft: ({peerId}: {peerId: number}) => Promise.resolve(void drafts.saved.push(peerId))};
+  const popupPath = '/src/components/popups/indexTsx.tsx';
+  const {default: PopupElement} = await import(/* @vite-ignore */ popupPath);
+  // popups keep managers of their own
+  PopupElement.MANAGERS = rootScope.managers = new Proxy(managers, {
+    get: (target, key) => key === 'appDraftsManager' ? appDraftsManager : (target as any)[key]
+  });
+  const {input} = (window as any).chatStub;
+  input.getCurrentInputAsDraft = () => ({_: 'draftMessage', message: 'a draft', pFlags: {}, date: 0});
+  input.messageInputField = {value: 'a draft'};
+  input.setDraft = () => ++drafts.composer;
+});
+
+const switchChat = (page: Page) => page.evaluate(() => (window as any).chatStub.middlewareHelper.clean());
+const chatChanged = 'The chat changed, so nothing was sent.';
+
+for(const waitingFor of ['its previews', 'a photo']) {
+  test(`a chat left while the popup waits for ${waitingFor} never gets it`, async({page}) => {
+    let load: () => void;
+    const held = new Promise<void>((resolve) => load = resolve);
+    if(waitingFor === 'its previews') {
+      await page.route(deferredPart, async(route) => {
+        await held;
+        await route.continue();
+      });
+    }
+
+    await openSandbox(page);
+    await page.evaluate(async({waitingFor}) => {
+      const popupPath = '/src/components/popups/newMedia.tsx';
+      const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+      const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+      const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+      (window as any).chatStub = chatStub;
+      const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+      const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      (window as any).show = () => showNewMediaPopup(chatStub, [new File([blob], 'photo.png', {type: blob.type})], 'media');
+      if(waitingFor === 'a photo') {
+        const create = window.createImageBitmap.bind(window);
+        const encoding = new Promise<void>((resolve) => (window as any).finishEncoding = resolve);
+        window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
+          await encoding;
+          return create(...args);
+        }) as typeof create;
+      }
+    }, {waitingFor});
+    await draftInComposer(page);
+    await page.evaluate(() => (window as any).show());
+    if(waitingFor === 'a photo') { // the popup has the draft by now
+      await page.waitForFunction(() => (window as any).chatStub.input.messageInputField.value === '');
+    } else {
+      await page.waitForTimeout(1000);
+    }
+
+    await switchChat(page);
+    load();
+    await page.evaluate(() => (window as any).finishEncoding?.());
+
+    await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+    await page.waitForTimeout(500);
+    await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
+    expect(await hasSent(page)).toBe(false);
+    expect(await overlays(page)).toBe(0);
+    // the composer of the other chat is left alone; a draft already taken goes back to its chat
+    const drafts = await page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
+    expect(drafts).toEqual(waitingFor === 'a photo' ?
+      {composer: 0, saved: [expect.any(Number)], value: ''} :
+      {composer: 0, saved: [], value: 'a draft'});
+  });
+}
+
+test('a chat left behind an open popup gets nothing from Send', async({page}) => {
+  await openSandbox(page);
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await switchChat(page);
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await expect(popup).toHaveCount(0);
+  expect(await hasSent(page)).toBe(false);
+});
+
+// the encode and the preview of one item are separate waits, and neither may release the other
+test('a spoiler preview that fails does not unlock Send for a photo still being encoded', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+
+  await page.evaluate(() => {
+    const create = window.createImageBitmap.bind(window);
+    const encoding = new Promise<void>((resolve) => (window as any).finishEncoding = resolve);
+    window.createImageBitmap = (async(source: ImageBitmapSource, options?: ImageBitmapOptions) => {
+      if(options && !(options.resizeWidth > 40)) throw new Error('no preview'); // unsized until it is on screen
+      await encoding;
+      return create(source, options);
+    }) as typeof create;
+  });
+  await pastePng(page);
+  await expect(send).toBeDisabled();
+
+  const choose = async(item: string) => {
+    await popup.locator('.popup-header .btn-menu-toggle').click();
+    await page.locator('.btn-menu-item', {hasText: item}).click();
+    await expect(page.locator('.btn-menu-item', {hasText: item})).toHaveCount(0);
+  };
+  await choose('Hide all with spoilers');
+  await page.waitForTimeout(500);
+  await expect(page.locator('.toast.is-visible')).toHaveCount(0); // nothing is wrong: the photos are just not on screen yet
+  await choose('Remove all spoilers');
+
+  await expect(send).toBeDisabled();
+  await popup.locator('.input-message-input').first().press('Enter');
+  await page.waitForTimeout(500);
+  expect(await hasSent(page)).toBe(false);
+
+  await page.evaluate(() => (window as any).finishEncoding());
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
+  await send.click();
+  const sent = await sentPictures(page);
+  expect(sent.map(({type}) => type)).toEqual(['image/jpeg', 'image/jpeg']);
+});
 
 test('a photo a group does not allow is not sent', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
