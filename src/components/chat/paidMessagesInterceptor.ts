@@ -95,9 +95,8 @@ export default class PaidMessagesInterceptor {
       return PAYMENT_REJECTED;
     }
 
-    const userConfirmation = await PaidMessagesInterceptor.checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain: true});
-    // * asked before anything is reserved: a send dropped later has no message to release it
-    if(userConfirmation === UserConfirmationResult.Rejected || isStillWanted?.() === false) return PAYMENT_REJECTED;
+    const userConfirmation = await PaidMessagesInterceptor.checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain: true, isStillWanted});
+    if(userConfirmation === UserConfirmationResult.Rejected) return PAYMENT_REJECTED;
 
     const canUndo = (
       PaidMessagesInterceptor.canUndoMessageSending({userConfirmation, messageCount, starsAmount}) ||
@@ -155,7 +154,11 @@ export default class PaidMessagesInterceptor {
     return {starsAmount, canUndo: false};
   }
 
-  private static async checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain}: PassedDownArgs & {withDontShowAgain: boolean}) {
+  /**
+   * `isStillWanted` is asked once there is an answer: a send dropped by then is rejected before
+   * anything is reserved, having no message to release it, and before "Don't ask again" is kept.
+   */
+  private static async checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain, isStillWanted}: PassedDownArgs & {withDontShowAgain: boolean, isStillWanted?: () => boolean}) {
     const totalStarsAmount = starsAmount * messageCount;
 
     let onNotShowAgain = noop;
@@ -165,7 +168,9 @@ export default class PaidMessagesInterceptor {
       const {dontShowPaidMessageWarningFor = []} = await rootScope.managers.appStateManager.getState();
       const shouldShowWarning = !dontShowPaidMessageWarningFor.includes(peerId);
 
-      if(!shouldShowWarning) return UserConfirmationResult.Skipped;
+      if(!shouldShowWarning) {
+        return isStillWanted?.() === false ? UserConfirmationResult.Rejected : UserConfirmationResult.Skipped;
+      }
 
       onNotShowAgain = () => {
         const [, setAppState] = useAppState();
@@ -195,6 +200,7 @@ export default class PaidMessagesInterceptor {
         }
       });
 
+      if(isStillWanted?.() === false) return UserConfirmationResult.Rejected;
       if(withDontShowAgain && dontShowAgain) onNotShowAgain();
     }
     catch

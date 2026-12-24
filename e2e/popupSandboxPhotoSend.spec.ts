@@ -413,12 +413,12 @@ test('a PNG goes into a rich message as an uploaded JPEG', async({page}) => {
   await expect(popup).toHaveCount(0);
 });
 
-test('a paid send dropped for changed attachments reserves no Stars', async({page}) => {
-  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
-  const send = popup.locator('.btn-primary').first();
-
-  // 100 Stars a message with the confirmation skipped: the send that can be undone
-  await page.evaluate(async() => {
+/**
+ * Prices a message at 100 Stars with a real interceptor behind the popup. With `skipped`, the
+ * confirmation was turned off before, and the check of that waits for `answerPaidCheck`.
+ */
+async function priceMessages(page: Page, {skipped}: {skipped: boolean}) {
+  await page.evaluate(async(skipped) => {
     const rootScopePath = '/src/lib/rootScope.ts';
     const interceptorPath = '/src/components/chat/paidMessagesInterceptor.ts';
     const starsPath = '/src/stores/stars.ts';
@@ -428,10 +428,12 @@ test('a paid send dropped for changed attachments reserves no Stars', async({pag
 
     const chat = (window as any).chatStub;
     const {managers} = rootScope;
+    const saved: string[] = (window as any).savedState = [];
     const appStateManager = {
-      getState: () => new Promise((resolve) => {
+      getState: () => !skipped ? Promise.resolve({}) : new Promise((resolve) => {
         (window as any).answerPaidCheck = () => resolve({dontShowPaidMessageWarningFor: [chat.peerId]});
-      })
+      }),
+      setByKey: (key: string) => Promise.resolve(void saved.push(key))
     };
     rootScope.managers = new Proxy(managers, {
       get: (target, key) => key === 'appStateManager' ? appStateManager : (target as any)[key]
@@ -445,17 +447,59 @@ test('a paid send dropped for changed attachments reserves no Stars', async({pag
     chat.starsAmount = 100;
     chat.input.paidMessageInterceptor = new PaidMessagesInterceptor(chat, managers);
     chat.input.resetSendingFlags = () => (window as any).sendSettled = true;
-  });
+  }, skipped);
+}
+
+const pastePng = (page: Page) => page.evaluate(async() => {
+  const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+  canvas.getContext('2d').fillRect(400, 0, 400, 600);
+  const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  (window as any).sendPopup.addFiles([new File([blob], 'pasted.png', {type: blob.type})]);
+});
+
+test('"Don\'t ask again" on a dropped paid send is not kept', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+  await priceMessages(page, {skipped: false});
+
+  const confirmation = page.locator('.popup-confirmation.active');
+  // forced: the popup's entrance can keep it from ever counting as still
+  const tickDontAsk = async() => {
+    await confirmation.locator('.popup-peer-checkbox-row').click({force: true});
+    await expect(confirmation.locator('.checkbox-field-input')).toBeChecked();
+  };
+  await send.click();
+  await tickDontAsk();
+  await pastePng(page);
+  await confirmation.locator('.popup-button', {hasText: 'Pay'}).click({force: true});
+  await page.waitForFunction(() => !!(window as any).sendSettled);
+  expect(await hasSent(page)).toBe(false);
+  expect(await page.evaluate(() => (window as any).savedState)).toEqual([]);
+
+  // so the retry asks again, and only now is the choice kept
+  await expect(confirmation).toHaveCount(0);
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
+  await popup.locator('.popup-title').click(); // puts the toast away
+  await send.click();
+  await tickDontAsk();
+  await confirmation.locator('.popup-button', {hasText: 'Pay'}).click({force: true});
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  expect(await page.evaluate(() => (window as any).savedState)).toEqual(['dontShowPaidMessageWarningFor']);
+});
+
+test('a paid send dropped for changed attachments reserves no Stars', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+
+  // 100 Stars a message with the confirmation skipped: the send that can be undone
+  await priceMessages(page, {skipped: true});
   const balance = () => page.evaluate(() => (window as any).balance());
   expect(await balance()).toBe(1000);
 
   await send.click();
   await page.waitForFunction(() => !!(window as any).answerPaidCheck);
-  await page.evaluate(async() => {
-    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
-    canvas.getContext('2d').fillRect(400, 0, 400, 600);
-    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
-    (window as any).sendPopup.addFiles([new File([blob], 'pasted.png', {type: blob.type})]);
+  await pastePng(page);
+  await page.evaluate(() => {
     (window as any).answerPaidCheck();
     (window as any).answerPaidCheck = undefined;
   });
