@@ -5,30 +5,16 @@ import '@helpers/peerIdPolyfill';
 import rootScope from '@lib/rootScope';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import showForwardPopup from '@components/popups/forward';
+import PopupElement from '@components/popups/indexTsx';
 import ChatInput from '@components/chat/input';
 import PaidMessagesInterceptor from '@components/chat/paidMessagesInterceptor';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
-  refused: vi.fn(),
   stars: undefined as () => number,
   selector: undefined as any
 }));
-// * a try that leaves something unsent is refused with an error of no message, which keeps the picker open. The
-// * send button takes up neither that nor its rejection, in the app either, so it is taken up here
-vi.mock('@components/popups/pickUser', async(importOriginal) => {
-  const original = await importOriginal<typeof import('@components/popups/pickUser')>();
-  return {...original, default: (options: Parameters<typeof original.default>[0]) => {
-    const popup = original.default(options);
-    const finalize = popup.finalize;
-    popup.finalize = () => finalize().catch((error: Error) => {
-      if(error.message) throw error;
-      mocks.refused();
-    });
-    return popup;
-  }};
-});
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: async({peerId}: {peerId: PeerId}) => document.createTextNode('' + peerId)}));
@@ -86,21 +72,6 @@ registerHotReloadGuard({
 // the chips of the picked chats read their names and pictures from the tab's mirror
 Object.assign(apiManagerProxy, {getPeer: (): undefined => undefined, getUser: (): undefined => undefined, getChat: (): undefined => undefined});
 
-// * a tap the popup refuses rejects with nothing taking it up, in the app either: the button's refusals are taken up
-// * where the picker is built, a tap goes around that
-const unhandled = process.listeners('unhandledRejection');
-beforeAll(() => {
-  process.removeAllListeners('unhandledRejection');
-  process.on('unhandledRejection', (error: Error) => {
-    if(error.message) throw error;
-    mocks.refused();
-  });
-});
-afterAll(() => {
-  process.removeAllListeners('unhandledRejection');
-  unhandled.forEach((listener) => process.on('unhandledRejection', listener));
-});
-
 const originalManagers = rootScope.managers;
 let slowMode: ReturnType<typeof vi.spyOn>;
 let pay: ReturnType<typeof vi.spyOn>;
@@ -122,7 +93,11 @@ async function openPopup({maxLength = 4096, topics = false} = {}) {
   const sendOther = vi.fn(async(_options: {peerId: PeerId, threadId?: number}): Promise<void> => {});
   const known: Record<string, object> = {
     appMessagesManager: {sendText, sendOther},
-    appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'})},
+    appPeersManager: {
+      getInputPeerById: async() => ({_: 'inputPeerSelf'}),
+      canManageDirectMessages: async(peerId: PeerId) => +peerId === -60,
+      isMonoforum: async(peerId: PeerId) => +peerId === -60
+    },
     apiManager: {getConfig: async() => ({message_length_max: maxLength}), getAppConfig: async() => ({})}
   };
   // every other manager call the picker makes on its own answers with nothing
@@ -131,10 +106,14 @@ async function openPopup({maxLength = 4096, topics = false} = {}) {
       get: (manager: any, method) => manager[method] || (async(): Promise<undefined> => undefined)
     })
   });
-  rootScope.managers = managers;
+  // * the picker's own, which the app sets as it starts
+  rootScope.managers = PopupElement.MANAGERS = managers;
 
   await showForwardPopup(undefined, undefined, !topics, undefined, {peerId: 7 as PeerId, id: 9});
   await vi.waitFor(() => expect(document.querySelector('.comment')).not.toBeNull());
+  // * shown: a popup that has not shown yet would pass for one that closed
+  const isOpen = () => document.querySelector('.popup-forward').classList.contains('active');
+  await vi.waitFor(() => expect(isOpen()).toBe(true));
 
   const selector = mocks.selector;
   const addRows = (to: any, keys: string[]) => {
@@ -155,6 +134,15 @@ async function openPopup({maxLength = 4096, topics = false} = {}) {
 
   return {
     sendText, sendOther, selector, field, settle,
+    isOpen,
+    footerHidden: () => !!field().closest('.popup-forward-footer-content.is-hidden'),
+    /** from the topics back to the list */
+    async back() {
+      document.querySelector<HTMLElement>('.popup-close').click();
+      await settle();
+    },
+    /** where each story went: the chat, the topic and the direct messages thread */
+    threads: () => sendOther.mock.calls.map((call: any[]) => [call[0].peerId, call[0].threadId, call[0].replyToMonoforumPeerId]),
     async pick(...peerIds: number[]) {
       selector.setMultiSelectMode('enabled');
       for(const row of rows) {
@@ -208,9 +196,11 @@ test('tries again only the chats that did not get everything', async() => {
   expect(popup.stories()).toEqual([42, 43]);
   expect(popup.selector.getSelected()).toEqual([42]);
 
+  expect(popup.isOpen()).toBe(true);
+
   await popup.press();
   expect(popup.stories()).toEqual([42, 43, 42]);
-  expect(mocks.refused).toHaveBeenCalledOnce();
+  expect(popup.isOpen()).toBe(false);
 });
 
 test('keeps the comment of a chat slow mode stopped, when another one got its comment alone', async() => {
@@ -228,7 +218,6 @@ test('keeps the comment of a chat slow mode stopped, when another one got its co
   await popup.press();
   expect(popup.texts()).toEqual([[43, 'look'], [42, 'look']]);
   expect(popup.stories()).toEqual([43, 42, 43]);
-  expect(mocks.refused).toHaveBeenCalledOnce();
 });
 
 test('quotes each chat for what it still has to get, which is what it is asked to pay for', async() => {
@@ -253,7 +242,7 @@ test('quotes each chat for what it still has to get, which is what it is asked t
   const asked = pay.mock.calls as unknown as [{peerId: PeerId, messageCount: number}][];
   expect(asked.map(([{peerId, messageCount}]) => [peerId, messageCount])).toEqual([[42, 1], [43, 1]]);
   expect(mocks.stars()).toBe(15);
-  expect(mocks.refused).toHaveBeenCalledTimes(2);
+  expect(popup.isOpen()).toBe(true);
 
   // as long as what was restored, and another comment all the same: every chat gets it
   pay.mockClear();
@@ -285,6 +274,7 @@ test('sends the next single tap to that chat alone, after slow mode stopped one'
   expect(popup.stories()).toEqual([]);
   expect(popup.selector.getSelected()).toEqual([]);
   expect(popup.selector.multiSelect).toBe('hidden');
+  expect(popup.isOpen()).toBe(true);
 
   await popup.tap(43);
   expect(popup.stories()).toEqual([43]);
@@ -317,17 +307,70 @@ test('sends the next tapped topic the story alone, after slow mode stopped one',
   expect(popup.topics()).toEqual([[-50, 2]]);
 });
 
-test('sends no story to a chat removed while the topics of a forum show', async() => {
+test('sends no story to a chat removed while the topics of a forum show, nor quotes it', async() => {
   const popup = await openPopup({topics: true});
+  const prices: {[peerId: number]: number} = {42: 10, 43: 5};
+  for(const peerId in prices) popup.selector.starsAmountByPeer.set(+peerId, prices[peerId]);
+  // as the list says once it has looked the prices up
+  popup.selector.onStarsAmountUpdate();
   await popup.pick();
   const forum = await popup.openForum(-50, [1]);
+  expect(mocks.stars()).toBe(15);
   (forum.selector.container as HTMLElement).querySelector<HTMLElement>('.selector-user[data-key="42"]').click();
   await popup.settle();
   await forum.pick(1);
+  const quoted = mocks.stars();
 
   await popup.press();
 
   expect(popup.topics()).toEqual([[43, undefined], [-50, 1]]);
+  const asked = pay.mock.calls as unknown as [{peerId: PeerId, messageCount: number}][];
+  expect(quoted).toBe(asked.reduce((sum, [{peerId, messageCount}]) => sum + (prices[+peerId] || 0) * messageCount, 0));
+  expect(quoted).toBe(5);
+});
+
+test('tries a topic again after the chat picked with it got the story', async() => {
+  const popup = await openPopup({topics: true});
+  await popup.pick(42);
+  const forum = await popup.openForum(-50, [1]);
+  await forum.pick(1);
+  slowMode.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+  await popup.press();
+  expect(popup.topics()).toEqual([[42, undefined]]);
+  expect(forum.selector.getSelected()).toEqual(['-50_1']);
+  expect(popup.footerHidden()).toBe(false);
+
+  await popup.press();
+  expect(popup.topics()).toEqual([[42, undefined], [-50, 1]]);
+});
+
+test('keeps the topic of a story after direct messages were looked through', async() => {
+  const popup = await openPopup({topics: true});
+  popup.selector.setMultiSelectMode('enabled');
+  const forum = await popup.openForum(-50, [1]);
+  await forum.pick(1);
+  await popup.back();
+  await popup.openForum(-60, [99]);
+  await popup.back();
+
+  await popup.press();
+
+  expect(popup.threads()).toEqual([[-50, 1, undefined]]);
+});
+
+test('keeps the direct messages thread of a story after topics were looked through', async() => {
+  const popup = await openPopup({topics: true});
+  popup.selector.setMultiSelectMode('enabled');
+  const messages = await popup.openForum(-60, [99]);
+  await messages.pick(99);
+  await popup.back();
+  await popup.openForum(-50, [1]);
+  await popup.back();
+
+  await popup.press();
+
+  expect(popup.threads()).toEqual([[-60, undefined, 99]]);
 });
 
 test('holds the chats and the comment still until what was sent is queued', async() => {

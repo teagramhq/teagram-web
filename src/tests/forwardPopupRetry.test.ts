@@ -3,6 +3,8 @@ import '@helpers/peerIdPolyfill';
 import rootScope from '@lib/rootScope';
 import showForwardPopup from '@components/popups/forward';
 import ChatInput from '@components/chat/input';
+import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {createSignal} from 'solid-js';
 import {render} from 'solid-js/web';
 import type AppSelectPeers from '@components/appSelectPeers';
@@ -12,13 +14,18 @@ const mocks = vi.hoisted(() => ({
   copy: vi.fn(),
   picker: undefined as any,
   opened: vi.fn(),
-  unsentModuleFails: false
+  setInnerPeer: vi.fn(async(_options: {peerId: PeerId}) => {}),
+  initMessagesForward: vi.fn(),
+  sendMenu: undefined as any,
+  closed: vi.fn(),
+  unsentLoads: undefined as () => void
 }));
 vi.mock('@components/popups/forwardUnsent', async(importOriginal) => {
   const original = await importOriginal<typeof import('@components/popups/forwardUnsent')>();
   return {
+    ...original,
     get default() {
-      if(mocks.unsentModuleFails) throw new Error('Failed to fetch dynamically imported module');
+      mocks.unsentLoads?.();
       return original.default;
     }
   };
@@ -32,6 +39,10 @@ vi.mock('@helpers/clipboard', async(importOriginal) => ({
 vi.mock('@components/popups/pickUser', () => ({default: (options: any) => mocks.picker(options)}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: async({peerId}: {peerId: PeerId}) => document.createTextNode('' + peerId)}));
 vi.mock('@components/chat/sendContextMenu', () => ({default: class {
+  constructor(options: any) {
+    mocks.sendMenu = options;
+  }
+
   public setPeerParams() {}
 }}));
 // its transition list runs on a second copy of Solid here, and never shows what replaced the button
@@ -59,6 +70,7 @@ vi.mock('@components/inputFieldMessage', () => ({default: (props: any) => {
   const button = document.createElement('button');
   button.className = 'send';
   button.addEventListener('click', () => props.btnProps.onClick());
+  props.btnProps.ref(button);
   return [input, button];
 }}));
 
@@ -68,8 +80,14 @@ let slowMode: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.clearAllMocks();
   slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+  registerHotReloadGuard({
+    showForwardPopup,
+    appImManager: {setInnerPeer: mocks.setInnerPeer, chat: {input: {initMessagesForward: mocks.initMessagesForward}}}
+  } as any);
 });
 afterEach(() => {
+  mocks.unsentLoads = undefined;
+  setCurrentAccount(1);
   dispose?.();
   dispose = undefined;
   document.body.replaceChildren();
@@ -122,7 +140,7 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
     story ? undefined : forwarding,
     undefined,
     undefined,
-    undefined,
+    mocks.closed,
     story ? {peerId: 7 as PeerId, id: 9, link} : undefined
   );
   await Promise.resolve();
@@ -141,15 +159,54 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   };
 }
 
-test('opens no picker to send from when what keeps the leftovers does not load', async() => {
-  mocks.unsentModuleFails = true;
-  try {
-    await expect(openPopup()).rejects.toThrow('dynamically imported module');
-  } finally {
-    mocks.unsentModuleFails = false;
-  }
+const failToLoad = () => {
+  throw new Error('Failed to fetch dynamically imported module');
+};
+
+test.each([true, false])('says so and opens no picker when what keeps the leftovers does not load (story: %s)', async(story) => {
+  mocks.unsentLoads = failToLoad;
+
+  const popup = await openPopup({story});
 
   expect(mocks.opened).not.toHaveBeenCalled();
+  expect(popup.toasts()).toEqual(['Error.AnError']);
+  expect(mocks.closed).toHaveBeenCalledOnce();
+});
+
+test.each([true, false])('opens no picker once the tab has switched to another account (story: %s)', async(story) => {
+  mocks.unsentLoads = () => setCurrentAccount(2);
+
+  const popup = await openPopup({story});
+
+  expect(mocks.opened).not.toHaveBeenCalled();
+  expect(popup.toasts()).toEqual([]);
+  expect(mocks.closed).toHaveBeenCalledOnce();
+});
+
+test('gives the composer its forward back when the picker for another recipient does not open', async() => {
+  await openPopup({story: false});
+  mocks.opened.mockClear();
+  const helperFunc = vi.fn();
+  const input: any = {
+    forwarding: {[51]: [11]},
+    helperFunc,
+    clearHelper() {
+      this.helperFunc = undefined;
+    },
+    updateSendBtn: () => {}
+  };
+  const changeRecipient = () => (ChatInput.prototype as any).changeForwardRecipient.call(input);
+
+  mocks.unsentLoads = failToLoad;
+  changeRecipient();
+  await vi.waitFor(() => expect(helperFunc).toHaveBeenCalledOnce());
+  expect(input.helperWaitingForward).toBe(false);
+  expect(mocks.opened).not.toHaveBeenCalled();
+
+  mocks.unsentLoads = undefined;
+  input.helperFunc = helperFunc;
+  changeRecipient();
+  await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
 });
 
 test('copies the link of a shared story', async() => {
@@ -166,7 +223,7 @@ test('keeps a story that was not queued to be sent again', async() => {
   const popup = await openPopup({link: 'https://t.me/someone/s/9'});
   popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
 
   expect(popup.toasts()).toEqual(['Error.AnError']);
   // a single pick has no button of its own
@@ -183,7 +240,7 @@ test('sends a rejected story again without the comment that was queued', async()
   popup.type('look');
   popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
   expect(popup.field().textContent).toBe('');
 
   await popup.send(42);
@@ -207,7 +264,7 @@ test('hands back only the rejected last part of a comment, without waiting for a
   popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
   popup.type('🎲  def');
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
   const [[, rejected]] = popup.texts() as [PeerId, string][];
   expect(popup.field().textContent).toBe(rejected);
 
@@ -223,7 +280,7 @@ test('sends each chat only what it did not get', async() => {
   popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
   popup.sendOther.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
 
-  await expect(popup.send(42, 43, 44)).rejects.toThrow();
+  await expect(popup.send(42, 43, 44)).resolves.toBe(false);
 
   expect(popup.popup.selector.removeBatch).toHaveBeenCalledExactlyOnceWith([44]);
   expect(popup.toasts()).toEqual(['StorySharedTo']);
@@ -241,7 +298,7 @@ test('sends an edited comment to every chat still waiting', async() => {
   popup.type('look');
   popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
   popup.sendOther.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
-  await expect(popup.send(42, 43)).rejects.toThrow();
+  await expect(popup.send(42, 43)).resolves.toBe(false);
 
   popup.sendText.mockClear();
   popup.sendOther.mockClear();
@@ -258,7 +315,8 @@ test('does not forward messages again with a comment that was rejected', async()
   document.querySelector<HTMLElement>('.send').click();
   popup.sendText.mockRejectedValueOnce({type: 'OFFLINE'});
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
+  pressSend();
   await popup.send(42);
 
   expect(popup.forwardMessages).toHaveBeenCalledOnce();
@@ -276,11 +334,12 @@ test('keeps a forward that was not queued to be sent again, without waiting for 
   popup.forwardMessages.mockImplementation(({settleOnQueued}) => settleOnQueued ? Promise.resolve() : new Promise(() => {}));
   popup.forwardMessages.mockRejectedValueOnce({type: 'OFFLINE'});
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
   expect(popup.toasts()).toEqual(['Error.AnError']);
   expect(popup.field().textContent).toBe('');
 
   popup.forwardMessages.mockClear();
+  pressSend();
   await popup.send(42);
   expect(popup.texts()).toEqual([[42, 'look']]);
   expect(popup.forwardMessages.mock.calls.map(([{fromPeerId, mids}]) => [fromPeerId, mids])).toEqual([[51, [11]]]);
@@ -292,8 +351,38 @@ test('sends again only the messages of a forward that reached none', async() => 
   pressSend();
   popup.forwardMessages.mockRejectedValueOnce({type: 'OFFLINE', unsentMids: [12]});
 
-  await expect(popup.send(42)).rejects.toThrow();
+  await expect(popup.send(42)).resolves.toBe(false);
+  pressSend();
   await popup.send(42);
 
   expect(popup.forwardMessages.mock.calls.map(([{mids}]) => mids)).toEqual([[11, 12], [12]]);
+});
+
+test('opens the composer for a chat tapped after Send failed', async() => {
+  const popup = await openPopup({story: false});
+  pressSend();
+  popup.forwardMessages.mockRejectedValueOnce({type: 'OFFLINE'});
+  await expect(popup.send(42)).resolves.toBe(false);
+  popup.forwardMessages.mockClear();
+
+  await popup.send(43);
+
+  expect(popup.forwardMessages).not.toHaveBeenCalled();
+  expect(mocks.setInnerPeer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({peerId: 43}));
+  expect(mocks.initMessagesForward).toHaveBeenCalledOnce();
+});
+
+test('does not send silently or later what is tapped after such a send failed', async() => {
+  const popup = await openPopup();
+  mocks.sendMenu.onSilentClick();
+  popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
+  await expect(popup.send(42)).resolves.toBe(false);
+  mocks.sendMenu.onSendWhenOnlineClick();
+  popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
+  await expect(popup.send(42)).resolves.toBe(false);
+
+  await popup.send(43);
+
+  const options = popup.sendOther.mock.calls.map(([options]: any[]) => [!!options.silent, !!options.scheduleDate]);
+  expect(options).toEqual([[true, false], [false, true], [false, false]]);
 });

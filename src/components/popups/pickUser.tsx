@@ -48,7 +48,8 @@ type PopupPickUserSelectedItem = {
 export type PopupPickUserOptions = Modify<ConstructorParameters<typeof AppSelectPeers>[0], {
   appendTo?: never,
   managers?: never,
-  onSelect?: (chosen: PopupPickUserSelectedItem[]) => Promise<void> | void,
+  /** `false` keeps the picker open: what was asked for is to be tried again */
+  onSelect?: (chosen: PopupPickUserSelectedItem[]) => MaybePromise<void | false>,
   onClose?: () => void,
   onCloseAfterTimeout?: () => void,
   middleware?: never,
@@ -128,7 +129,8 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
   let transition: ReturnType<typeof TransitionSlider> | undefined;
   let forumNavigationItem: NavigationItem | undefined;
   let btnConfirm: HTMLButtonElement;
-  let isMonoforum = false;
+  // * by chat: the list of another may have been looked through since a thread was picked
+  const monoforumPeerIds: Set<PeerId> = new Set();
   const selected: Array<PopupPickUserSelectedItem> = [];
 
   let context: PopupContextValue;
@@ -147,12 +149,13 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
 
     busy = true;
     try {
-      const res = _onSelect(selected);
+      let res = _onSelect(selected);
       if(res instanceof Promise) {
-        await res;
+        res = await res;
       }
 
       busy = false;
+      if(res === false) return;
     } catch(err) {
       busy = false;
       throw err;
@@ -170,6 +173,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
     const [_peerId, _threadId] = key.split('_');
     const peerId = _peerId.toPeerId();
     const threadId = _threadId ? +_threadId : undefined;
+    const isMonoforum = monoforumPeerIds.has(peerId);
     const item: PopupPickUserSelectedItem = {
       peerId,
       threadId: isMonoforum ? undefined : threadId,
@@ -232,7 +236,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
     const fsMiddleware = fsMiddlewareHelper.get();
     const deferred = deferredPromise<void>();
     let offsetIndex: number, lastQuery: string, firstRender = true;
-    isMonoforum = _isMonoforum;
+    if(_isMonoforum) monoforumPeerIds.add(peerId);
     const selected = selector.getSelected();
     const fs = forumSelector = new AppSelectPeers({
       middleware: fsMiddleware,
@@ -245,6 +249,7 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
       peerType: ['custom'],
       onChange: (length, changes) => {
         changes.forEach(({key, add}) => onSingleSelect(fs, key, add));
+        options.onChange?.(length, changes);
       },
       getMoreCustom: async(q, middleware) => {
         if(lastQuery !== q) {
@@ -347,7 +352,6 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
     };
     appNavigationController.pushItem(navigationItem);
     middleware.onClean(() => {
-      isMonoforum = false;
       appNavigationController.removeItem(navigationItem);
     });
   };

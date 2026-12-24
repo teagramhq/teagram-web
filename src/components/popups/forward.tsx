@@ -1,5 +1,6 @@
 import type {ChatRights} from '@appManagers/appChatsManager';
-import flatten from '@helpers/array/flatten';
+import type {AppManagers} from '@lib/managers';
+import type {AccountSession} from '@lib/accounts/getCurrentAccount';
 import splitStringByLength from '@helpers/string/splitStringByLength';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
@@ -27,71 +28,7 @@ import {getMiddleware} from '@helpers/middleware';
 import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
-
-async function resolveChatRightsActions(peerIdMids: {[fromPeerId: PeerId]: number[]}): Promise<ChatRights[]> {
-  const messagesPromises = Object.keys(peerIdMids).map((peerId) => {
-    const mids = peerIdMids[peerId as any as number];
-    return mids.map((mid) => {
-      return rootScope.managers.appMessagesManager.getMessageByPeer(peerId.toPeerId(), mid);
-    });
-  });
-
-  const messages = await Promise.all(flatten(messagesPromises));
-  const actions: Set<ChatRights> = new Set();
-  messages.forEach((message) => {
-    if(!message) {
-      return;
-    }
-
-    const media = getMediaFromMessage(message);
-    let action: ChatRights;
-    if(!media) {
-      if(message.viaBotId) {
-        action = 'send_inline';
-      } else {
-        action = 'send_plain';
-      }
-    } else {
-      if(media._ === 'webPage') {
-        action = 'embed_links';
-      } else if(media._ === 'photo') {
-        action = 'send_photos';
-      } else if(media._ === 'game') {
-        action = 'send_games';
-      } else {
-        switch(media.type) {
-          case 'audio':
-            action = 'send_audios';
-            break;
-          case 'gif':
-            action = 'send_gifs';
-            break;
-          case 'round':
-            action = 'send_roundvideos';
-            break;
-          case 'sticker':
-            action = 'send_stickers';
-            break;
-          case 'voice':
-            action = 'send_voices';
-            break;
-          case 'video':
-            action = 'send_videos';
-            break;
-          default:
-            action = 'send_docs';
-            break;
-        }
-      }
-    }
-
-    if(action) {
-      actions.add(action);
-    }
-  });
-
-  return Array.from(actions);
-}
+import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 
 /**
  * A story shared instead of messages: it goes after the comment, as iOS and tdesktop send it, and
@@ -114,7 +51,31 @@ export default async function showForwardPopup(
   story?: ForwardPopupStory
 ) {
   const managers = bindManagersToSession(rootScope.managers);
-  const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids) : [];
+  const session = getManagersSession(managers);
+  try {
+    await openForwardPopup(session, managers, peerIdMids, _onSelect, noTopics, onClose, story);
+  } catch(error) {
+    // * no picker came up. An account left behind has nobody to tell
+    if(!isSessionLeaving(session)) {
+      console.error(error);
+      toastNew({langPackKey: 'Error.AnError'});
+    }
+
+    onClose?.();
+  }
+}
+
+async function openForwardPopup(
+  session: AccountSession,
+  managers: AppManagers,
+  peerIdMids: {[fromPeerId: PeerId]: number[]},
+  _onSelect: (peerId: PeerId, threadId?: number) => Promise<void> | void,
+  noTopics: boolean,
+  onClose: () => void,
+  story: ForwardPopupStory
+) {
+  const {default: ForwardUnsent, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
   }
@@ -143,7 +104,12 @@ export default async function showForwardPopup(
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
   const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
-  const {default: ForwardUnsent} = await import('@components/popups/forwardUnsent');
+  // * another account may be shown by now: the messages and the story are not its to send
+  if(isSessionLeaving(session)) {
+    onClose?.();
+    return;
+  }
+
   const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret, splitStringByLength);
 
   const listenerSetter = new ListenerSetter();
@@ -260,9 +226,15 @@ export default async function showForwardPopup(
     return success;
   };
 
+  // * what is taken off over the topics of a forum stays on the list behind them until they are left
+  const getPicked = () => {
+    const selectors = handle?.selectors;
+    return selectors?.[selectors.length - 1]?.getSelected() ?? [];
+  };
+
   const updateSendMenuPeerParams = () => {
     if(!sendMenu) return;
-    const selected = handle?.selector?.getSelected() ?? [];
+    const selected = getPicked();
     const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
     const allSelf = peerIds.length > 0 && peerIds.every((p) => p === rootScope.myId);
     const peerId = allSelf ?
@@ -300,7 +272,7 @@ export default async function showForwardPopup(
         handle.finalize();
       },
       canSendWhenOnline: async() => {
-        const selected = handle?.selector?.getSelected() ?? [];
+        const selected = getPicked();
         const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
         if(peerIds.length !== 1) return false;
         const peerId = peerIds[0];
@@ -316,18 +288,12 @@ export default async function showForwardPopup(
       openSide: 'top-left',
       onContextElement: btn,
       onOpen: () => {
-        const peerIds = (handle?.selector?.getSelected() ?? []).filter((k) => k.isPeerId());
+        const peerIds = getPicked().filter((k) => k.isPeerId());
         return peerIds.length > 0;
       }
     });
 
     updateSendMenuPeerParams();
-  };
-
-  const resetSendOptions = () => {
-    silent = false;
-    scheduleDate = undefined;
-    scheduleRepeatPeriod = undefined;
   };
 
   let onSelect: Parameters<typeof showPickUserPopup>[0]['onSelect'];
@@ -345,10 +311,14 @@ export default async function showForwardPopup(
         return;
       }
 
-      await unsent.sendEach(handle, chosen, (item) => processSingle(item, false), report);
+      return unsent.sendEach(handle, chosen, (item) => processSingle(item, false), report);
     };
 
     const report = async(batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
+      // * what this press asked for is used up: the next tap is a tap again
+      finalizingThroughButton = silent = false;
+      scheduleDate = scheduleRepeatPeriod = undefined;
+
       const sentToPeerIds = new Set(succeeded.map(({peerId}) => peerId));
       let langPackKey: LangPackKey, langPackArguments: FormatterArguments;
       if(sentToPeerIds.size === 1 && [...sentToPeerIds.values()][0] === rootScope.myId) {
@@ -380,7 +350,8 @@ export default async function showForwardPopup(
         starsState.set('starsTick', (t) => t + 1);
         if(unsent.threw || (unsent.failed && !sentToPeerIds.size)) toastNew({langPackKey: 'Error.AnError'});
 
-        throw new Error();
+        // * the picker stays, to try again
+        return false as const;
       }
     };
   }
@@ -390,7 +361,7 @@ export default async function showForwardPopup(
     peerType: ['dialogs', 'contacts'],
     onSelect,
     onChange: () => {
-      const selected = handle.selector.getSelected() ?? [];
+      const selected = getPicked();
       const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
       starsState.set('selectedPeers', peerIds);
       updateSendMenuPeerParams();
@@ -432,9 +403,8 @@ export default async function showForwardPopup(
                       setupSendMenu(ref);
                     },
                     onClick: () => {
-                      // * the chats still to go take the options of this press
+                      // * the chats still to go take the options of the press under way
                       if(unsent.sending) return;
-                      resetSendOptions();
                       finalizingThroughButton = true;
                       handle.finalize();
                     }

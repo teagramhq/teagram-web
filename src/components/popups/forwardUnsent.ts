@@ -1,15 +1,19 @@
 /**
- * What the forward popup still has to send to the chats that did not get all of it. A module of its own,
- * loaded as the popup opens, before anything is sent: the popup is part of the app's startup bytes. It
- * imports types alone, so that loading it adds no preload list to them.
+ * What the forward popup still has to send to the chats that did not get all of it, and what its messages
+ * need those chats to allow. A module of its own, loaded as the popup opens, before anything is sent: the
+ * popup is part of the app's startup bytes. It imports types alone, so that loading it adds no preload list
+ * to them.
  */
-import type {InputMedia} from '@layer';
+import type {InputMedia, Message} from '@layer';
 import type {LocalTextWithOptionalEntities} from '@types';
 import type InputFieldAnimated from '@components/inputFieldAnimated';
 import type AppSelectPeers from '@components/appSelectPeers';
 import type ChatInput from '@components/chat/input';
 import type showPickUserPopup from '@components/popups/pickUser';
 import type getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
+import type getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
+import type {ChatRights} from '@appManagers/appChatsManager';
+import type {AppManagers} from '@lib/managers';
 
 type Attached = {media?: InputMedia, forwarding?: {[fromPeerId: PeerId]: number[]}};
 type Unsent = {
@@ -21,6 +25,75 @@ type Unsent = {
 type Chosen = {key: string, peerId: PeerId};
 type Picker = Pick<ReturnType<typeof showPickUserPopup>, 'selectors'>;
 type SendOptions = Partial<Parameters<typeof ChatInput.sendMessageWithForward>[0]>;
+
+export async function resolveChatRightsActions(
+  peerIdMids: {[fromPeerId: PeerId]: number[]},
+  managers: AppManagers,
+  getMedia: typeof getMediaFromMessage
+): Promise<ChatRights[]> {
+  const messagesPromises = Object.keys(peerIdMids).flatMap((peerId) => {
+    const mids = peerIdMids[peerId as any as number];
+    return mids.map((mid) => {
+      return managers.appMessagesManager.getMessageByPeer(peerId.toPeerId(), mid);
+    });
+  });
+
+  const messages = await Promise.all(messagesPromises);
+  const actions: Set<ChatRights> = new Set();
+  messages.forEach((message) => {
+    if(!message) {
+      return;
+    }
+
+    const media = getMedia(message);
+    let action: ChatRights;
+    if(!media) {
+      if((message as Message.message).viaBotId) {
+        action = 'send_inline';
+      } else {
+        action = 'send_plain';
+      }
+    } else {
+      if(media._ === 'webPage') {
+        action = 'embed_links';
+      } else if(media._ === 'photo') {
+        action = 'send_photos';
+      } else if(media._ === 'game') {
+        action = 'send_games';
+      } else {
+        switch(media.type) {
+          case 'audio':
+            action = 'send_audios';
+            break;
+          case 'gif':
+            action = 'send_gifs';
+            break;
+          case 'round':
+            action = 'send_roundvideos';
+            break;
+          case 'sticker':
+            action = 'send_stickers';
+            break;
+          case 'voice':
+            action = 'send_voices';
+            break;
+          case 'video':
+            action = 'send_videos';
+            break;
+          default:
+            action = 'send_docs';
+            break;
+        }
+      }
+    }
+
+    if(action) {
+      actions.add(action);
+    }
+  });
+
+  return Array.from(actions);
+}
 
 export default class ForwardUnsent {
   // * by chat: the rest is in the chat already, and does not go again
@@ -59,7 +132,7 @@ export default class ForwardUnsent {
     picker: Picker,
     chosen: T[],
     send: (item: T) => Promise<boolean>,
-    finish: (batch: T[], succeeded: T[]) => Promise<void>
+    finish: (batch: T[], succeeded: T[]) => Promise<void | false>
   ) {
     // * the picker keeps changing its own list
     const batch = chosen.slice(), succeeded: T[] = [];
@@ -78,7 +151,7 @@ export default class ForwardUnsent {
         }
       }
 
-      await finish(batch, succeeded);
+      return await finish(batch, succeeded);
     } finally {
       this.hold(selectors, false);
     }
@@ -166,11 +239,13 @@ export default class ForwardUnsent {
       if(dropped) selector.setMultiSelectMode('enabled');
       selector.removeBatch(keys);
     });
-    if(dropped || !this.chats.size) return;
+    if(dropped) return;
 
     // * a single pick has no button to try again with. It comes first: an emptied field would give way to
-    // * "Copy Link" otherwise
+    // * "Copy Link" otherwise. The footer goes by the selector that changed its mode last, which may be the
+    // * list just emptied under the topics
     selectors[selectors.length - 1].setMultiSelectMode('enabled');
+    if(!this.chats.size) return;
 
     // * what the field holds is about to be written over: it stays with each chat that was to get it
     const field = this.getField();
