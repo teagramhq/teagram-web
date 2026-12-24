@@ -162,7 +162,8 @@ export async function applyMediaSpoiler(options: {
     media: photo
   });
 
-  if(!middleware()) {
+  // * taken off again while this was being made, or made already
+  if(!middleware() || !item.spoilerChosen || item.mediaSpoiler) {
     return;
   }
 

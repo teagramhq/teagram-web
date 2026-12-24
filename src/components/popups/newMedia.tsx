@@ -101,6 +101,8 @@ export type SendFileParams = SendFileDetails & {
   scaledBlob?: Blob,
   itemDiv: HTMLElement,
   mediaSpoiler?: HTMLElement,
+  /** The sender's choice, from the moment it is made; `mediaSpoiler` is only its preview */
+  spoilerChosen?: boolean,
   middlewareHelper: MiddlewareHelper,
   objectURLs: ObjectURLScope,
   editResult?: MediaEditorFinalResult
@@ -717,6 +719,8 @@ export default function showNewMediaPopup(
   async function applyMediaSpoiler(item: SendFileParams, noAnimation?: boolean) {
     const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
     if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
+    // * before anything that can fail, so a send never forgets it
+    item.spoilerChosen = true;
 
     // * taken before the load, which the item may not outlive
     const middleware = item.middlewareHelper.get();
@@ -735,6 +739,10 @@ export default function showNewMediaPopup(
         wrap: wrapMediaSpoiler,
         conceal: concealMediaSpoilerWithAnimation
       });
+    } catch(err) {
+      console.error('spoiler preview error', err);
+      if(spoilerToggle) delete spoilerToggle.dataset.disabled;
+      if(!context.destroyed) toastFailedPhoto(item, item.width);
     } finally {
       preparingPhotos.delete(item);
       if(!context.destroyed) updateConfirmLock();
@@ -745,7 +753,8 @@ export default function showNewMediaPopup(
     const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
     if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
 
-    toggleMediaSpoiler({
+    item.spoilerChosen = false;
+    item.mediaSpoiler && toggleMediaSpoiler({
       mediaSpoiler: item.mediaSpoiler,
       reveal: true,
       destroyAfter: true
@@ -816,7 +825,7 @@ export default function showNewMediaPopup(
     if(good) {
       const media = willAttach.sendFileDetails
       .filter((d) => isMediaFile(d.file))
-      const mediaWithSpoilers = media.filter((d) => d.mediaSpoiler);
+      const mediaWithSpoilers = media.filter((d) => d.spoilerChosen);
 
       good = single ? true : media.length > 1;
 
@@ -845,9 +854,9 @@ export default function showNewMediaPopup(
 
   function changeSpoilers(toggle: boolean) {
     partition().media.forEach((item) => {
-      if(toggle && !item.mediaSpoiler) {
+      if(toggle && !item.spoilerChosen) {
         applyMediaSpoiler(item);
-      } else if(!toggle && item.mediaSpoiler) {
+      } else if(!toggle && item.spoilerChosen) {
         removeMediaSpoiler(item);
       }
     });
@@ -900,7 +909,7 @@ export default function showNewMediaPopup(
         params.file,
       width: params.editResult?.width || params.width,
       height: params.editResult?.height || params.height,
-      spoiler: !!params.mediaSpoiler,
+      spoiler: !!params.spoilerChosen,
       editResult: undefined as MediaEditorFinalResult
     }));
     await (await loadDeferred()).insertRichMessageMedia({
@@ -941,6 +950,12 @@ export default function showNewMediaPopup(
     if(failedPhoto) {
       toastFailedPhoto(failedPhoto, failedPhoto.width);
       attachFiles(); // * tries again
+      return;
+    }
+
+    const uncovered = willAttach.sendFileDetails.find((params) => params.spoilerChosen && !params.mediaSpoiler);
+    if(uncovered) {
+      applyMediaSpoiler(uncovered); // * tries again
       return;
     }
 
@@ -1087,7 +1102,7 @@ export default function showNewMediaPopup(
           file: prepareEditedFileForSending(params) || convertedFiles.get(params.file as File)?.file || params.scaledBlob || params.file,
           width: params.editResult?.width || params.width,
           height: params.editResult?.height || params.height,
-          spoiler: isPaidMedia ? undefined : !!params.mediaSpoiler,
+          spoiler: isPaidMedia ? undefined : !!params.spoilerChosen,
           editResult: undefined as MediaEditorFinalResult
         };
       });
@@ -1583,14 +1598,14 @@ export default function showNewMediaPopup(
             spoilerToggle = document.createElement('span');
             spoilerToggle.classList.add(itemCls, 'spoiler-toggle');
           }
-          spoilerToggle.setAttribute('aria-pressed', String(!!params.mediaSpoiler));
-          if(params.mediaSpoiler) spoilerToggle.dataset.toggled = 'true';
+          spoilerToggle.setAttribute('aria-pressed', String(!!params.spoilerChosen));
+          if(params.spoilerChosen) spoilerToggle.dataset.toggled = 'true';
           spoilerToggle.append(Icon('mediaspoiler', 'spoiler-on'), Icon('mediaspoileroff', 'spoiler-off'));
           spoilerToggle.addEventListener('click', () => {
             if(spoilerToggle.dataset.disabled) return; // Prevent double clicks
             spoilerToggle.dataset.toggled = spoilerToggle.dataset.toggled === 'true' ? 'false' : 'true'
             spoilerToggle.setAttribute('aria-pressed', spoilerToggle.dataset.toggled);
-            !params.mediaSpoiler ? applyMediaSpoiler(params) : removeMediaSpoiler(params);
+            !params.spoilerChosen ? applyMediaSpoiler(params) : removeMediaSpoiler(params);
           });
         }
 
@@ -2155,12 +2170,10 @@ export default function showNewMediaPopup(
       const oldParams = oldSendFileDetails.find((o) => o.file === file);
       const editResult = oldParams?.editResult || getPendingEditResult(file);
 
-      return attachFile(
-        file,
-        editResult ? {
-          editResult
-        } : undefined
-      );
+      return attachFile(file, {
+        ...(editResult ? {editResult} : {}),
+        spoilerChosen: shouldCompress(file) && oldParams?.spoilerChosen
+      });
     });
 
     canShowActions = false;
@@ -2211,8 +2224,7 @@ export default function showNewMediaPopup(
         }
 
         sendFileDetails.forEach((params) => {
-          const oldParams = oldSendFileDetails.find((o) => o.file === params.file);
-          if(oldParams?.mediaSpoiler || willSendPaidMedia()) {
+          if(params.spoilerChosen || willSendPaidMedia()) {
             applyMediaSpoiler(params, true);
           }
         });

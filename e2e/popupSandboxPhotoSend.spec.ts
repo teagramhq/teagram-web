@@ -257,6 +257,71 @@ test('Send waits for the spoiler preview that is being made', async({page}) => {
   expect(sent).toEqual([true]);
 });
 
+/** Chooses a spoiler for a photo whose preview cannot be made. */
+async function failSpoilerPreview(page: Page) {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  await page.evaluate(() => {
+    const create = window.createImageBitmap;
+    window.createImageBitmap = (() => Promise.reject(new Error('no preview'))) as typeof create;
+    (window as any).restorePreview = () => window.createImageBitmap = create;
+  });
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+
+  const toast = page.locator('.toast.is-visible');
+  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.popup-title').click(); // puts the toast away
+  await expect(toast).toHaveCount(0);
+  return popup;
+}
+
+const sentSpoilers = async(page: Page) => {
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  return page.evaluate(() => window.popupSandbox.calls()
+  .filter(({method}) => method === 'sendGrouped')
+  .flatMap(({args}) => (args[0] as any).sendFileDetails.map(({spoiler}: {spoiler: boolean}) => spoiler)));
+};
+
+test('a failed spoiler preview keeps the photo unsent until Send makes it', async({page}) => {
+  const popup = await failSpoilerPreview(page);
+  const send = popup.locator('.btn-primary').first();
+
+  await send.click(); // tries again, and fails again
+  await expect(page.locator('.toast.is-visible')).toBeVisible();
+  await popup.locator('.popup-title').click();
+  expect(await hasSent(page)).toBe(false);
+
+  // the choice outlives the items being made anew
+  await page.evaluate(async() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
+    (window as any).sendPopup.addFiles([new File([blob], 'second.jpg', {type: blob.type})]);
+  });
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
+  await expect(page.locator('.toast.is-visible')).toBeVisible();
+  await popup.locator('.popup-title').click();
+  await send.click();
+  expect(await hasSent(page)).toBe(false);
+
+  await page.evaluate(() => (window as any).restorePreview());
+  await popup.locator('.popup-title').click();
+  await send.click(); // makes the preview
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
+  expect(await hasSent(page)).toBe(false);
+  await send.click();
+  expect(await sentSpoilers(page)).toEqual([true, false]);
+});
+
+test('removing a spoiler whose preview failed sends the photo uncovered', async({page}) => {
+  const popup = await failSpoilerPreview(page);
+
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Remove spoiler'}).click();
+  await popup.locator('.btn-primary').first().click();
+
+  expect(await sentSpoilers(page)).toEqual([false]);
+});
+
 const deferredPart = /newMediaDeferred/;
 
 test('the popup waits for its spoiler and file previews to load before it opens', async({page}) => {
