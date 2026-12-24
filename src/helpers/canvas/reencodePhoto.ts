@@ -46,9 +46,11 @@ export default async function reencodePhoto(
     ({blob} = await encode(PHOTO_COMPRESSED_QUALITY));
   }
 
-  objectURLs.release(image.src);
+  const previous = image.src;
   const url = objectURLs.create(blob);
   await render(image, url);
+  // * only now: until here a caller may have to go on with the picture it had
+  objectURLs.release(previous);
 
   return {url, blob};
 }

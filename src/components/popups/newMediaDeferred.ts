@@ -267,7 +267,7 @@ export async function prepareDocumentPreview(options: {
     await render(img, params.objectURL);
     // * only the preview: a file goes out as it is
     const scaled = await scale(img, file.type as MTMimeType, file.size, params.objectURLs).catch((err) => {
-      console.error('file preview error', err);
+      console.error('file preview error', file.name, err);
     });
     if(scaled) {
       params.objectURL = scaled.url;
