@@ -63,7 +63,6 @@ import AUDIO_MIME_TYPES_SUPPORTED from '@environment/audioMimeTypeSupport';
 import liteMode from '@helpers/liteMode';
 import handleVideoLeak from '@helpers/dom/handleVideoLeak';
 import draftTextWithEntities from '@lib/richTextProcessor/draftTextWithEntities';
-import type {LocalTextWithEntities} from '@types';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import {ChatType} from '@components/chat/chatType';
 import pause from '@helpers/schedulers/pause';
@@ -225,6 +224,8 @@ export default function showNewMediaPopup(
 
   let willAttach: WillAttach;
   let wasDraft: DraftMessage.draftMessage;
+  // * whether `wasDraft` is the chat's own draft, asked while that chat is the one open
+  let keepsDraft: boolean;
   let messageInputField: InputFieldAnimated;
   let captionLengthMax: number;
   let currentFileSection: HTMLElement;
@@ -447,20 +448,6 @@ export default function showNewMediaPopup(
 
     setMenuEl(btnMenu);
 
-    let draft: LocalTextWithEntities;
-    if(!ignoreInputValue) {
-      const currentDraft = chat.input.getCurrentInputAsDraft();
-      if(currentDraft?.rich_message) {
-        // A media caption cannot carry rich_message. Keep the document in the composer.
-        toastNew({langPackKey: 'RichMessage.Error.MediaUnsupported'});
-      } else if(currentDraft) {
-        wasDraft = currentDraft;
-        draft = draftTextWithEntities(wasDraft);
-
-        chat.input.messageInputField.value = '';
-      }
-    }
-
     createRoot((dispose) => {
       context.middlewareHelper.onDestroy(dispose);
 
@@ -474,7 +461,6 @@ export default function showNewMediaPopup(
           updateEphemeralComposer();
         },
         stars: starsState.totalStars,
-        draft,
         ref: (inputField) => {
           messageInputField = inputField;
         },
@@ -555,7 +541,7 @@ export default function showNewMediaPopup(
     if(chat.type !== ChatType.Scheduled && !isEditing()) {
       createRoot((dispose) => {
         chat.destroyMiddlewareHelper.onDestroy(dispose);
-        const [effect, setEffect] = createSignal<DocId>(wasDraft?.effect);
+        const [effect, setEffect] = createSignal<DocId>();
         effectAccessor = effect;
         setEffectAccessor = setEffect;
         btnConfirm.append(SelectedEffect({effect: effectAccessor}) as HTMLElement);
@@ -997,9 +983,10 @@ export default function showNewMediaPopup(
     });
 
     // * a paste during the waits below makes the items anew, their photos not encoded yet
-    const selection = [...willAttach.sendFileDetails];
+    // * each with its spoiler, which a choice made during them sets in place
+    const selection = willAttach.sendFileDetails.map((params) => ({params, cover: params.cover}));
     const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
-      selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
+      selection.some(({params, cover}, idx) => params !== willAttach.sendFileDetails[idx] || cover !== params.cover);
     const dropChangedSelection = () => {
       if(cancelIfChatChanged()) return true;
       const changed = selectionChanged();
@@ -1890,6 +1877,25 @@ export default function showNewMediaPopup(
     return willAttach.type === 'media' && isMediaFile(file);
   }
 
+  /**
+   * Moves what is in the composer into the caption. Only as the popup opens: until then the composer
+   * is the user's, to type in and to leave with its chat.
+   */
+  function takeDraft() {
+    const currentDraft = chat.input.getCurrentInputAsDraft();
+    if(currentDraft?.rich_message) {
+      // A media caption cannot carry rich_message. Keep the document in the composer.
+      toastNew({langPackKey: 'RichMessage.Error.MediaUnsupported'});
+    } else if(currentDraft) {
+      wasDraft = currentDraft;
+      keepsDraft = chat.input.canSaveDraft();
+      messageInputField.setValueSilently(draftTextWithEntities(wasDraft));
+      setEffectAccessor?.(wasDraft.effect);
+      chat.input.messageInputField.value = '';
+      updateEphemeralComposer();
+    }
+  }
+
   function onRender() {
     if(rendered) { // only the first render opens the popup
       return;
@@ -1905,10 +1911,11 @@ export default function showNewMediaPopup(
       if(!ignoreInputValue && wasDraft) {
         // * the composer may be another chat's by now: then the draft goes back to its own
         if(chatMiddleware()) chat.input.setDraft(wasDraft, false, true);
-        else context.managers.appDraftsManager.syncDraft({...origin, localDraft: wasDraft});
+        else if(keepsDraft) context.managers.appDraftsManager.syncDraft({...origin, localDraft: wasDraft});
       }
     });
     if(cancelIfChatChanged()) return;
+    if(!ignoreInputValue) takeDraft();
     setShow(true);
 
     const resolveOpenAnimation = () => openAnimationDeferred.resolve();

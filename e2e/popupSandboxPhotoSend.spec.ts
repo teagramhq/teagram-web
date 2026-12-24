@@ -331,6 +331,40 @@ test('removing a spoiler whose preview failed sends the photo uncovered', async(
   expect(await sentSpoilers(page)).toEqual([false]);
 });
 
+test('a spoiler chosen while Send is checking holds that send back', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+
+  await page.evaluate(() => {
+    const {input} = (window as any).chatStub;
+    input.showSlowModeTooltipIfNeeded = () => new Promise((resolve) => (window as any).answerSlowMode = () => resolve(false));
+    input.resetSendingFlags = () => (window as any).sendSettled = true;
+    const create = window.createImageBitmap.bind(window);
+    const held = new Promise<void>((resolve) => (window as any).finishPreview = resolve);
+    window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
+      await held;
+      return create(...args);
+    }) as typeof create;
+  });
+  await send.click();
+  await page.waitForFunction(() => !!(window as any).answerSlowMode);
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+  // the slow-mode check is done before the preview
+  await page.evaluate(() => (window as any).answerSlowMode());
+  await page.waitForFunction(() => !!(window as any).sendSettled);
+  expect(await hasSent(page)).toBe(false);
+  await dismissToast(page, popup, 'Attachments changed, so nothing was sent. Send again.');
+
+  await page.evaluate(() => {
+    (window as any).chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
+    (window as any).finishPreview();
+  });
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
+  await send.click();
+  expect(await sentSpoilers(page)).toEqual([true]);
+});
+
 test('a spoiler removed while its preview is being made stays off', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
 
@@ -443,13 +477,16 @@ for(const type of ['media', 'document']) {
   });
 }
 
-/** A draft in the composer, and a record of where the popup puts it. */
-const draftInComposer = (page: Page) => page.evaluate(async() => {
+/**
+ * A draft in the composer, and a record of where the popup puts it. With `editing`, the composer
+ * holds a message being edited, which is not the chat's draft.
+ */
+const draftInComposer = (page: Page, {editing = false} = {}) => page.evaluate(async(editing) => {
   const rootScopePath = '/src/lib/rootScope.ts';
   const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
   const {managers} = rootScope;
-  const drafts = (window as any).drafts = {composer: 0, saved: [] as number[]};
-  const appDraftsManager = {syncDraft: ({peerId}: {peerId: number}) => Promise.resolve(void drafts.saved.push(peerId))};
+  const drafts = (window as any).drafts = {composer: 0, saved: [] as string[]};
+  const appDraftsManager = {syncDraft: ({localDraft}: {localDraft: {message: string}}) => Promise.resolve(void drafts.saved.push(localDraft.message))};
   const popupPath = '/src/components/popups/indexTsx.tsx';
   const {default: PopupElement} = await import(/* @vite-ignore */ popupPath);
   // popups keep managers of their own
@@ -457,66 +494,101 @@ const draftInComposer = (page: Page) => page.evaluate(async() => {
     get: (target, key) => key === 'appDraftsManager' ? appDraftsManager : (target as any)[key]
   });
   const {input} = (window as any).chatStub;
-  input.getCurrentInputAsDraft = () => ({_: 'draftMessage', message: 'a draft', pFlags: {}, date: 0});
   input.messageInputField = {value: 'a draft'};
+  input.getCurrentInputAsDraft = () => ({_: 'draftMessage', message: input.messageInputField.value, pFlags: {}, date: 0});
+  input.canSaveDraft = () => !editing;
   input.setDraft = () => ++drafts.composer;
-});
+}, editing);
+
+const typeInComposer = (page: Page, text: string) => page.evaluate((text) => (window as any).chatStub.input.messageInputField.value = text, text);
+const draftState = (page: Page) => page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
+
+/** Opens the popup over `draftInComposer`, with the encode of its PNG held until `finishEncoding`. */
+async function openWithEncodeHeld(page: Page, {editing = false} = {}) {
+  await openSandbox(page);
+  await page.evaluate(async() => {
+    const popupPath = '/src/components/popups/newMedia.tsx';
+    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    (window as any).chatStub = chatStub;
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    (window as any).show = () => showNewMediaPopup(chatStub, [new File([blob], 'photo.png', {type: blob.type})], 'media');
+    const create = window.createImageBitmap.bind(window);
+    const encoding = new Promise<void>((resolve) => (window as any).finishEncoding = resolve);
+    window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
+      (window as any).encodeStarted = true;
+      await encoding;
+      return create(...args);
+    }) as typeof create;
+  });
+  await draftInComposer(page, {editing});
+  await page.evaluate(() => (window as any).show());
+}
+
+/** Waits until the popup's setup is done but for the encode, which comes last. */
+const encodeStarted = (page: Page) => page.waitForFunction(() => !!(window as any).encodeStarted);
 
 const switchChat = (page: Page) => page.evaluate(() => (window as any).chatStub.middlewareHelper.clean());
 const chatChanged = 'The chat changed, so nothing was sent.';
 
-for(const waitingFor of ['its previews', 'a photo']) {
-  test(`a chat left while the popup waits for ${waitingFor} never gets it`, async({page}) => {
-    let load: () => void;
-    const held = new Promise<void>((resolve) => load = resolve);
-    if(waitingFor === 'its previews') {
-      await page.route(deferredPart, async(route) => {
-        await held;
-        await route.continue();
-      });
-    }
+test('a chat left while the popup waits for its previews never gets it', async({page}) => {
+  let load: () => void;
+  const held = new Promise<void>((resolve) => load = resolve);
+  await page.route(deferredPart, async(route) => {
+    await held;
+    await route.continue();
+  });
+  await openWithEncodeHeld(page);
 
-    await openSandbox(page);
-    await page.evaluate(async({waitingFor}) => {
-      const popupPath = '/src/components/popups/newMedia.tsx';
-      const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-      const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-      const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
-      (window as any).chatStub = chatStub;
-      const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
-      const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      (window as any).show = () => showNewMediaPopup(chatStub, [new File([blob], 'photo.png', {type: blob.type})], 'media');
-      if(waitingFor === 'a photo') {
-        const create = window.createImageBitmap.bind(window);
-        const encoding = new Promise<void>((resolve) => (window as any).finishEncoding = resolve);
-        window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
-          await encoding;
-          return create(...args);
-        }) as typeof create;
-      }
-    }, {waitingFor});
-    await draftInComposer(page);
-    await page.evaluate(() => (window as any).show());
-    if(waitingFor === 'a photo') { // the popup has the draft by now
-      await page.waitForFunction(() => (window as any).chatStub.input.messageInputField.value === '');
-    } else {
-      await page.waitForTimeout(1000);
-    }
+  await switchChat(page);
+  load();
+  await page.evaluate(() => (window as any).finishEncoding());
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
+  expect(await hasSent(page)).toBe(false);
+  expect(await overlays(page)).toBe(0);
+  expect(await draftState(page)).toEqual({composer: 0, saved: [], value: 'a draft'});
+});
+
+// until the popup opens the composer is still the user's
+for(const editing of [false, true]) {
+  const what = editing ? 'a message being edited' : 'newer text';
+
+  test(`a chat left while a photo is encoded keeps ${what} in the composer`, async({page}) => {
+    await openWithEncodeHeld(page, {editing});
+    await encodeStarted(page);
+    await typeInComposer(page, 'newer text');
 
     await switchChat(page);
-    load();
-    await page.evaluate(() => (window as any).finishEncoding?.());
+    await page.evaluate(() => (window as any).finishEncoding());
 
     await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
     await page.waitForTimeout(500);
     await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
     expect(await hasSent(page)).toBe(false);
-    expect(await overlays(page)).toBe(0);
-    // the composer of the other chat is left alone; a draft already taken goes back to its chat
-    const drafts = await page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
-    expect(drafts).toEqual(waitingFor === 'a photo' ?
-      {composer: 0, saved: [expect.any(Number)], value: ''} :
-      {composer: 0, saved: [], value: 'a draft'});
+    expect(await draftState(page)).toEqual({composer: 0, saved: [], value: 'newer text'});
+  });
+
+  test(`the popup takes ${what} as it opens, and ${editing ? 'saves no draft' : 'gives it back'} if the chat is left`, async({page}) => {
+    await openWithEncodeHeld(page, {editing});
+    await encodeStarted(page);
+    await typeInComposer(page, 'newer text');
+    await page.evaluate(() => (window as any).finishEncoding());
+
+    const popup = page.locator('.popup-new-media.active');
+    await expect(popup.locator('.input-message-input').first()).toHaveText('newer text');
+    expect(await draftState(page)).toEqual({composer: 0, saved: [], value: ''});
+
+    await switchChat(page);
+    await popup.locator('.btn-primary').first().click();
+
+    await expect(popup).toHaveCount(0);
+    expect(await hasSent(page)).toBe(false);
+    expect(await draftState(page)).toEqual({composer: 0, saved: editing ? [] : ['newer text'], value: ''});
   });
 }
 

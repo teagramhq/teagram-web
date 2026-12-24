@@ -2709,15 +2709,20 @@ export default class ChatInput {
     this.suppressDraftSyncForUnsupportedRichMessage = false;
   }
 
-  public saveDraft() {
+  /** Whether what the composer holds is this chat's draft, to be saved as one. */
+  public canSaveDraft() {
     const isMonoforumParent = this.chat.isMonoforum && !this.chat.monoforumThreadId;
-    if(
+    return !(
       !this.chat.peerId ||
       this.editMsgId ||
       this.suppressDraftSyncForUnsupportedRichMessage ||
       PEER_EXCEPTIONS.has(this.chat.type) ||
       isMonoforumParent
-    ) {
+    );
+  }
+
+  public saveDraft() {
+    if(!this.canSaveDraft()) {
       return;
     }
 

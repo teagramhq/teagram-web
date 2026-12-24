@@ -588,6 +588,7 @@ export const chatStub = {
     isEphemeralComposerMode: () => false,
     getEphemeralCommandResolution: () => ({state: 'none'}) as any,
     getCurrentInputAsDraft: () => undefined as any,
+    canSaveDraft: () => true,
     canSendWhenOnline: () => false,
     getAiEditorContext: () => ({capture: () => ({
       peerId: CONTACT_PEER_ID,
