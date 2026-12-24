@@ -91,4 +91,21 @@ describe('the card drawn before the app', () => {
     expect(next.textContent).toBe('Teagram.Server.Connecting');
     expect(next.getAttribute('aria-disabled')).toBe('true');
   });
+
+  it('shows the server field\'s placeholder only while the field is empty', () => {
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({field: 'entry'});
+    card.show();
+    const shown = () => bootCard().querySelector('.input-field-placeholder').classList.contains('is-empty');
+    const field = bootCard().querySelector<HTMLInputElement>('#server-address');
+    expect(shown()).toBe(true);
+
+    field.value = 'chat.example';
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(shown()).toBe(false);
+    card.host = '';
+    expect(shown()).toBe(true);
+    card.host = 'chat.example';
+    expect(shown()).toBe(false);
+  });
 });

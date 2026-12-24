@@ -159,9 +159,23 @@ const serverField = (page: Page) => card(page).getByRole('textbox', {name: 'Serv
 const next = (page: Page) => card(page).getByRole('button', {name: 'Next', exact: true});
 const useAnother = (page: Page) => card(page).getByRole('button', {name: 'Use another server'});
 const useTeagram = (page: Page) => card(page).getByRole('button', {name: 'Use Teagram\'s server'});
+const useTeagramOrAnother = (page: Page) => card(page).getByRole('button', {name: /^Use (another|Teagram's) server$/});
 // the card drawn before the app is gone, and the app's own stands in its place
 const appTookOver = (page: Page) => page.waitForFunction(() => !!document.querySelector('#auth-flow-root') &&
   document.querySelectorAll('#auth-pages').length === 1, undefined, {timeout: 90_000});
+
+// section 15: the line is 16 px under the last control of the card
+async function expectFootGap(page: Page) {
+  const gap = await useTeagramOrAnother(page).evaluate((link) => {
+    const foot = link.parentElement;
+    const bottoms = [...foot.closest('#auth-pages').querySelectorAll('input, button, [role="alert"], [role="status"]')]
+    .filter((element) => !foot.contains(element) && element.getBoundingClientRect().height > 0 &&
+      element.compareDocumentPosition(foot) & Node.DOCUMENT_POSITION_FOLLOWING)
+    .map((element) => element.getBoundingClientRect().bottom);
+    return Math.round(foot.getBoundingClientRect().top - Math.max(...bottoms));
+  });
+  expect(gap).toBe(16);
+}
 
 async function expectNoFullScreenPages(page: Page) {
   await expect(page.locator('.server-picker')).toHaveCount(0);
@@ -359,11 +373,17 @@ test('"Use another server" opens the field on the same card and leads back', asy
   await appTookOver(page);
   await username(page).fill(USERNAME);
   expect((await useAnother(page).boundingBox()).height).toBeLessThanOrEqual(40);
+  await expectFootGap(page);
 
   await useAnother(page).click();
   await expect(serverField(page)).toHaveValue('', {timeout: 30_000});
   await expect(serverField(page)).toBeFocused();
   await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');
+  await expect(page.locator('.input-field-placeholder')).toHaveCSS('opacity', '1');
+  await serverField(page).fill('a');
+  await expect(page.locator('.input-field-placeholder')).toHaveCSS('opacity', '0');
+  await serverField(page).fill('');
+  await expectFootGap(page);
   await expect(username(page)).toHaveValue(USERNAME);
   await expect(page.locator('#auth-flow-root')).toHaveCount(0);
 
@@ -386,6 +406,17 @@ test('another server asks for its fingerprint on the card, and Enter never confi
 
   const dialog = page.getByRole('dialog', {name: 'Confirm this server'});
   await expect(dialog).toBeVisible();
+  const look = await dialog.evaluate((element) => ({
+    width: element.getBoundingClientRect().width,
+    panel: getComputedStyle(element).backgroundColor,
+    block: getComputedStyle(element.querySelector('p[dir="ltr"], [class*="serverSelectionFingerprint_"]')).backgroundColor,
+    page: getComputedStyle(element).getPropertyValue('--background-color').trim()
+  }));
+  expect(look.width).toBeGreaterThanOrEqual(312);
+  expect(look.width).toBeLessThan(400);
+  expect(look.panel).not.toBe(look.block);
+  // one line, so the dialog is as wide as it needs
+  expect((await dialog.locator('.server-picker__endpoint').boundingBox()).height).toBeLessThan(45);
   await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('teagram.server-pins.v1') || '')).not.toContain(OTHER_HOST);
@@ -398,6 +429,8 @@ test('another server asks for its fingerprint on the card, and Enter never confi
   await expect(card(page).getByText(`Server: ${OTHER_HOST}`)).toBeVisible();
   expect(seen.sockets).toContain(OTHER_HOST);
   await expectNoFullScreenPages(page);
+  // the app is still loading through the mock
+  await page.context().unrouteAll({behavior: 'ignoreErrors'});
 });
 
 test('an invite without a host opens "Create account" on a first visit, and stays out of storage', async({page}, testInfo) => {
@@ -565,6 +598,8 @@ for(const saved of ['server.teagram.io', OTHER_HOST]) {
     await appTookOver(page);
     await username(page).fill(USERNAME);
     expect((await useAnother(page).boundingBox()).height).toBeLessThanOrEqual(40);
+    // the app's card, with another server's field above the form and without it
+    await expectFootGap(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
     await useAnother(page).click();
@@ -585,3 +620,79 @@ for(const saved of ['server.teagram.io', OTHER_HOST]) {
     .toBe(saved === OTHER_HOST ? 'web.teagram.io' : saved);
   });
 }
+
+// version 1, type 5, naming its host: the host in base 40, then the secret
+function hostedInvite(host: string) {
+  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
+  let value = BigInt(0);
+  for(const character of host) value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
+  const bytes: number[] = [];
+  for(; value > BigInt(0); value >>= BigInt(8)) bytes.unshift(Number(value & BigInt(255)));
+  return Buffer.from([0x65, bytes.length, ...bytes, ...Buffer.from(INVITE_SECRET, 'hex')]).toString('base64url');
+}
+
+for(const saved of [OTHER_HOST, 'server.teagram.io']) {
+  for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
+    test(`an invite ${kind} is refused with ${saved} saved and reaches no form`, async({page}, testInfo) => {
+      const seen = await openWeb(page, testInfo, {hash: `#~${code}`, api: {registrationMode: 'invite'}, storage: {
+        'teagram.server-choice.v1': saved
+      }});
+      if(saved === OTHER_HOST) {
+        await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm'}).click();
+      }
+      await appTookOver(page);
+
+      await expect(card(page).getByRole('status').filter({hasText: /This link/})).toBeVisible();
+      // the app's handlers for links load on demand
+      await page.waitForTimeout(3000);
+      await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveCount(0);
+      expect(await page.evaluate(() => !!(window as any).__teagramPrivateUsernameInvitePending)).toBe(false);
+      for(const place of [await storedPlaces(page), seen.requests.join('\n')]) {
+        expect(place).not.toContain(code);
+        expect(place).not.toContain(INVITE_SECRET);
+      }
+    });
+  }
+}
+
+for(const action of ['Next', 'Create account']) {
+  test(`"${action}" with the saved host left unchanged goes on on that server`, async({page}, testInfo) => {
+    await openWeb(page, testInfo, {api: {registrationMode: 'open'}, storage: {'teagram.server-choice.v1': OTHER_HOST}});
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm'}).click();
+    await appTookOver(page);
+    await useAnother(page).click();
+    await expect(serverField(page)).toHaveValue(OTHER_HOST, {timeout: 30_000});
+    await username(page).fill(USERNAME);
+
+    await card(page).getByRole('button', {name: action, exact: true}).click();
+
+    if(action === 'Next') {
+      await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 90_000});
+      expect(await page.evaluate(() => (window as any).__calls)).toEqual([`auth.sendCode:${USERNAME}`, `auth.signIn:${USERNAME}`]);
+    } else {
+      await expect(card(page).getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 90_000});
+      await expect(username(page)).toHaveValue(USERNAME);
+    }
+    // the app is still loading through the mock
+    await page.context().unrouteAll({behavior: 'ignoreErrors'});
+  });
+}
+
+test('"Create account" for Teagram\'s server survives the reload that drops another server\'s worker', async({page}, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(ServiceWorkerContainer.prototype, 'controller', {configurable: true, get: (): unknown => ({
+      postMessage() {}
+    })});
+  });
+  const seen = await openWeb(page, testInfo, {api: {registrationMode: 'open'}, storage: {'teagram.server-choice.v1': OTHER_HOST}});
+  await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm'}).click();
+  await appTookOver(page);
+  await useAnother(page).click();
+  await serverField(page).fill('web.teagram.io');
+  const documents = seen.documents;
+
+  await card(page).getByRole('button', {name: 'Create account', exact: true}).click();
+
+  await expect(card(page).getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 90_000});
+  expect(seen.documents).toBe(documents + 1);
+});

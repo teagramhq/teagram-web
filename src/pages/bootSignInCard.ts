@@ -174,7 +174,11 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   body.append(fieldBlock, fieldError, username.container, error, refused, actions, live, foot.element);
   wrapper.append(body);
 
+  // the app's field shows its placeholder only while it is empty, by this class
+  const syncPlaceholder = () => placeholder.classList.toggle('is-empty', !server.input.value);
+
   function renderPrimary() {
+    syncPlaceholder();
     const label = state.busy === 'pleaseWait' ? ['Please wait…'] : state.busy ? text(state.busy) :
       state.retry ? text('Teagram.Server.TryAgain') : ['Next'];
     primary.replaceChildren(...label);
@@ -244,7 +248,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     event.preventDefault();
     if(state.locked) return;
     if(state.cancel) handlers.cancel?.();
-    else handlers.foot?.();
+    else if(state.foot) handlers.foot?.();
   });
 
   // The app's own card takes over in the task it becomes visible: same pixels, the typed

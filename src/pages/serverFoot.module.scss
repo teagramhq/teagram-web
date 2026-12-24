@@ -1,7 +1,8 @@
 @use "../scss/shared" as *;
 
+// every form it ends spaces its parts 1.5rem apart: with this, the line is 16px under the last one
 .foot {
-  margin: 1rem 0 -.5rem;
+  margin: -.5rem 0;
   border-top: 1px solid var(--border-color);
   padding-top: .5rem;
   text-align: center;
