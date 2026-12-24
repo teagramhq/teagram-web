@@ -676,6 +676,17 @@ describe('private username sign-in card', () => {
     expect(document.body.textContent).not.toContain(copy);
   });
 
+  it('keeps the line about a refused link when the server\'s settings arrive', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', username_min_length: 2, username_max_length: 32});
+    sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+    setServerSelectionAction(serverAction('second-server.example'));
+
+    const input = mount();
+    await vi.waitFor(() => expect(input.dataset.privateAuthAppConfigState).toBe('resolved'));
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused');
+  });
+
   it('logs a failed sign-in settings load', async() => {
     const failure = {type: 'NETWORK_ERROR'};
     mocks.getAppConfig.mockRejectedValue(failure);

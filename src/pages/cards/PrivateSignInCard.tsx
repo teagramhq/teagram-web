@@ -988,7 +988,10 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
       usernameInput.dataset.privateAuthAppConfigState = 'resolved';
       registrationConfigLoaded = true;
       setUsernameAppConfig(config);
+      // new limits send `input`, which is not the visitor's edit: the line about a link stays
+      const refused = refusedLink();
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
+      setRefusedLink(refused);
       displayNameField.setLengthLimits(config.display_name_max_length);
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
