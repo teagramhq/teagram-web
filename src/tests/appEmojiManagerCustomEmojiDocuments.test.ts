@@ -17,7 +17,8 @@ const answerThrice = (answer: () => Promise<any>) => {
   return vi.fn(() => ++requests > 3 ? new Promise(() => {}) : answer());
 };
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 50));
+// the batch is debounced: wait for its answers, not for a length of time
+const settled = (results: unknown[]) => vi.waitFor(() => expect(results).toHaveLength(2));
 
 describe('AppEmojiManager.getCustomEmojiDocument', () => {
   it('asks once for an id the server leaves out and settles it empty', async() => {
@@ -27,7 +28,7 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
 
     Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(['1', doc?.id]));
     Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(['2', doc?.id]));
-    await settled();
+    await settled(results);
 
     expect(invokeApi).toHaveBeenCalledTimes(1);
     expect(results).toEqual([['1', undefined], ['2', '2']]);
@@ -42,7 +43,7 @@ describe('AppEmojiManager.getCustomEmojiDocument', () => {
 
     Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(doc));
     Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(doc));
-    await settled();
+    await settled(results);
 
     expect(invokeApi).toHaveBeenCalledTimes(1);
     expect(results).toEqual([undefined, undefined]);
@@ -62,7 +63,7 @@ describe('AppEmojiManager.getCustomEmojiDocuments', () => {
 
     Promise.resolve(manager.getCustomEmojiDocument('1')).then((doc) => results.push(doc));
     Promise.resolve(manager.getCustomEmojiDocument('2')).then((doc) => results.push(doc));
-    await settled();
+    await settled(results);
 
     expect(results).toEqual([undefined, undefined]);
     expect(manager.log.error).toHaveBeenCalledExactlyOnceWith(expect.any(String), ['1', '2'], error);

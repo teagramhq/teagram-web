@@ -6007,7 +6007,7 @@ describe('a custom emoji the server does not have', () => {
 
     await (ChatBubbles.prototype as any).onBubblesMouseMove.call(context, {target: content});
     await vi.waitFor(() => expect(getCustomEmojiDocument).toHaveBeenCalled(), {timeout: 10_000});
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await getCustomEmojiDocument.mock.results[0].value; // the button asked first, so it has had it
 
     const sticker = content.querySelector('.bubble-hover-reaction-sticker');
     expect(sticker).not.toBeNull();

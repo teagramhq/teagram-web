@@ -59,7 +59,11 @@ vi.mock('@hooks/useProfileColors', () => ({
 }));
 vi.mock('@hooks/useIsNightTheme', () => ({default: () => () => false}));
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+// the component asked first, so it has had the answer by the time this has
+const answered = async(mock: {mock: {results: {value: unknown}[]}}) => {
+  await vi.waitFor(() => expect(mock.mock.results.length).toBeGreaterThan(0));
+  await mock.mock.results[0].value;
+};
 const absent = () => Promise.resolve(undefined as any);
 
 // each case imports its component, which alone can outlast the default limit
@@ -121,9 +125,8 @@ describe('a custom emoji the server does not have', {timeout: 90_000}, () => {
   test('leaves a search category without its icon', async() => {
     const {default: EmoticonsSearch} = await import('@components/emoticonsDropdown/search');
     dispose = render(() => <EmoticonsSearch type="emoji" onValue={() => {}} onGroup={() => {}} />, host);
-    await settle();
 
-    expect(host.querySelectorAll('.emoticons-search-input-category')).toHaveLength(1);
+    await vi.waitFor(() => expect(host.querySelectorAll('.emoticons-search-input-category')).toHaveLength(1));
     expect(mocks.wrapSticker).not.toHaveBeenCalled();
   });
 
@@ -150,9 +153,8 @@ describe('a custom emoji the server does not have', {timeout: 90_000}, () => {
         isCollapsed: () => false
       });
     });
-    await settle();
+    await answered(mocks.wrapEmojiPattern);
 
-    expect(mocks.wrapEmojiPattern).toHaveBeenCalled();
     expect(context.drawImage).not.toHaveBeenCalled();
   });
 
@@ -191,7 +193,7 @@ describe('a custom emoji the server does not have', {timeout: 90_000}, () => {
       premiumPromo: {period_options: []}
     } as any;
     dispose = render(() => <PromoSlide data={data} onSelectFeature={() => {}} onSelectPeriod={() => {}} onClose={() => {}} />, host);
-    await settle();
+    await answered(getCustomEmojiDocument);
   };
 
   test('leaves the premium header without the status', async() => {
@@ -204,7 +206,7 @@ describe('a custom emoji the server does not have', {timeout: 90_000}, () => {
   test('titles the premium popup of a peer without naming a pack', async() => {
     await showPromo(5 as PeerId);
 
-    expect(host.querySelector('.popup-premium-heading-text-container').textContent).toContain('TelegramPremiumPeerTitleEmojiStatusNoPack');
+    await vi.waitFor(() => expect(host.querySelector('.popup-premium-heading-text-container').textContent).toContain('TelegramPremiumPeerTitleEmojiStatusNoPack'));
   });
 
   test('draws no story reaction', async() => {

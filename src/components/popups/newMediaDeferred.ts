@@ -91,7 +91,7 @@ export function findSendRestriction<T extends {file?: any, isAnimated?: boolean}
   getMimeType: (file: T['file']) => string,
   canConvertMov: (file: T['file']) => boolean,
   isMediaFile: (file: T['file']) => boolean
-): LangPackKey {
+): LangPackKey | undefined {
   const restrictions = group.map((params) => {
     const isVideoFile = () => types.video.has(getMimeType(params.file)) || canConvertMov(params.file);
     const a: [Set<string> | (() => boolean), LangPackKey, ChatRights][] = [
@@ -118,7 +118,7 @@ export function findSendRestriction<T extends {file?: any, isAnimated?: boolean}
     return (!isMedia && !canSend.send_docs && 'GlobalAttachDocumentsRestricted') || undefined;
   });
 
-  return restrictions.find(Boolean) as LangPackKey;
+  return restrictions.find(Boolean) as LangPackKey | undefined;
 }
 
 /** Uploads the popup's files into the rich message being written. */
@@ -160,6 +160,7 @@ export async function insertRichMessageMedia(options: {
 /** Covers an item with the blurred preview that a spoiler is sent with. */
 export async function applyMediaSpoiler(options: {
   item: SendFileParams,
+  cover: SendFileParams['cover'],
   spoilerToggle: HTMLElement,
   noAnimation: boolean,
   middleware: Middleware,
@@ -168,7 +169,7 @@ export async function applyMediaSpoiler(options: {
   wrap: typeof wrapMediaSpoiler,
   conceal: typeof concealMediaSpoilerWithAnimation
 }) {
-  const {item, spoilerToggle, noAnimation, middleware, animationGroup, scale, wrap, conceal} = options;
+  const {item, cover, spoilerToggle, noAnimation, middleware, animationGroup, scale, wrap, conceal} = options;
   const {width: widthStr, height: heightStr} = item.itemDiv.style;
 
   let width: number, height: number;
@@ -223,11 +224,11 @@ export async function applyMediaSpoiler(options: {
   });
 
   // * taken off again while this was being made, or made already
-  if(!middleware() || !item.spoilerChosen || item.mediaSpoiler) {
+  if(!middleware() || item.cover !== cover || cover.preview) {
     return;
   }
 
-  item.mediaSpoiler = mediaSpoiler;
+  cover.preview = mediaSpoiler;
   const animation = !noAnimation ?
     conceal({
       mediaSpoiler,

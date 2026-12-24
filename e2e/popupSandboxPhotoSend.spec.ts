@@ -331,6 +331,60 @@ test('removing a spoiler whose preview failed sends the photo uncovered', async(
   expect(await sentSpoilers(page)).toEqual([false]);
 });
 
+test('a spoiler removed while its preview is being made stays off', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await page.evaluate(() => {
+    const create = window.createImageBitmap.bind(window);
+    const held = new Promise<void>((resolve) => (window as any).finishPreview = resolve);
+    window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
+      await held;
+      return create(...args);
+    }) as typeof create;
+  });
+  for(const item of ['Hide with spoiler', 'Remove spoiler']) {
+    await popup.locator('.popup-header .btn-menu-toggle').click();
+    await page.locator('.btn-menu-item', {hasText: item}).click();
+    await expect(page.locator('.btn-menu-item', {hasText: item})).toHaveCount(0);
+  }
+  await page.evaluate(() => (window as any).finishPreview());
+  await expect(popup.locator('.btn-primary').first()).toBeEnabled();
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(0);
+
+  await popup.locator('.btn-primary').first().click();
+  expect(await sentSpoilers(page)).toEqual([false]);
+});
+
+test('a saved GIF whose spoiler preview fails is named in the message', async({page}) => {
+  await openSandbox(page);
+
+  await page.evaluate(async() => {
+    const popupPath = '/src/components/popups/newMedia.tsx';
+    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+    const {chatStub, documents} = await import(/* @vite-ignore */ fixturesPath);
+    window.createImageBitmap = (() => Promise.reject(new Error('no preview'))) as typeof window.createImageBitmap;
+    const gif = {
+      ...documents.sticker,
+      id: '9400',
+      type: 'gif',
+      sticker: undefined as number,
+      mime_type: 'video/mp4',
+      file_name: 'cat.mp4',
+      w: 320,
+      h: 240,
+      duration: 1,
+      attributes: [{_: 'documentAttributeAnimated'}]
+    };
+    showNewMediaPopup(chatStub, [], 'media', false, gif);
+  });
+  const popup = page.locator('.popup-new-media.active');
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText('cat.mp4 couldn\'t be prepared. Remove it or press Send to try again.');
+});
+
 const deferredPart = /newMediaDeferred/;
 
 test('the popup waits for its spoiler and file previews to load before it opens', async({page}) => {

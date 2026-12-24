@@ -100,9 +100,8 @@ export type SendFileParams = SendFileDetails & {
   file?: File | MyDocument,
   scaledBlob?: Blob,
   itemDiv: HTMLElement,
-  mediaSpoiler?: HTMLElement,
-  /** The sender's choice, from the moment it is made; `mediaSpoiler` is only its preview */
-  spoilerChosen?: boolean,
+  /** There from the moment the sender chooses a spoiler; `preview` is its cover, once made */
+  cover?: {preview?: HTMLElement},
   middlewareHelper: MiddlewareHelper,
   objectURLs: ObjectURLScope,
   editResult?: MediaEditorFinalResult
@@ -714,7 +713,7 @@ export default function showNewMediaPopup(
 
   async function applyMediaSpoiler(item: SendFileParams, noAnimation?: boolean) {
     // * before anything that can fail, so a send never forgets it
-    item.spoilerChosen = true;
+    const cover = item.cover ||= {};
     // * not on screen yet, so there is nothing to cover: it is made once there is
     if(!item.itemDiv.parentElement) return;
 
@@ -731,6 +730,7 @@ export default function showNewMediaPopup(
     try {
       await (await loadDeferred()).applyMediaSpoiler({
         item,
+        cover,
         spoilerToggle,
         noAnimation,
         middleware,
@@ -753,9 +753,8 @@ export default function showNewMediaPopup(
     const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
     if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
 
-    item.spoilerChosen = false;
-    item.mediaSpoiler && toggleMediaSpoiler({
-      mediaSpoiler: item.mediaSpoiler,
+    item.cover?.preview && toggleMediaSpoiler({
+      mediaSpoiler: item.cover.preview,
       reveal: true,
       destroyAfter: true
     });
@@ -765,7 +764,7 @@ export default function showNewMediaPopup(
       delete spoilerToggle.dataset.disabled;
     }
 
-    item.mediaSpoiler = undefined;
+    item.cover = undefined;
   }
 
   function appendDrops(element: HTMLElement) {
@@ -825,7 +824,7 @@ export default function showNewMediaPopup(
     if(good) {
       const media = willAttach.sendFileDetails
       .filter((d) => isMediaFile(d.file))
-      const mediaWithSpoilers = media.filter((d) => d.spoilerChosen);
+      const mediaWithSpoilers = media.filter((d) => d.cover);
 
       good = single ? true : media.length > 1;
 
@@ -854,9 +853,9 @@ export default function showNewMediaPopup(
 
   function changeSpoilers(toggle: boolean) {
     partition().media.forEach((item) => {
-      if(toggle && !item.spoilerChosen) {
+      if(toggle && !item.cover) {
         applyMediaSpoiler(item);
-      } else if(!toggle && item.spoilerChosen) {
+      } else if(!toggle && item.cover) {
         removeMediaSpoiler(item);
       }
     });
@@ -909,7 +908,7 @@ export default function showNewMediaPopup(
         params.file,
       width: params.editResult?.width || params.width,
       height: params.editResult?.height || params.height,
-      spoiler: !!params.spoilerChosen,
+      spoiler: !!params.cover,
       editResult: undefined as MediaEditorFinalResult
     }));
     await (await loadDeferred()).insertRichMessageMedia({
@@ -948,12 +947,12 @@ export default function showNewMediaPopup(
 
     const failedPhoto = willAttach.sendFileDetails.find((params) => failedPhotos.has(params));
     if(failedPhoto) {
-      toastFailedPhoto(failedPhoto, failedPhoto.width);
+      toastFailedPhoto(failedPhoto, !!failedPhoto.width);
       attachFiles(); // * tries again
       return;
     }
 
-    const uncovered = willAttach.sendFileDetails.find((params) => params.spoilerChosen && !params.mediaSpoiler);
+    const uncovered = willAttach.sendFileDetails.find((params) => params.cover && !params.cover.preview);
     if(uncovered) {
       applyMediaSpoiler(uncovered); // * tries again
       return;
@@ -999,10 +998,11 @@ export default function showNewMediaPopup(
 
     // * a paste during the waits below makes the items anew, their photos not encoded yet
     const selection = [...willAttach.sendFileDetails];
+    const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
+      selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
     const dropChangedSelection = () => {
       if(cancelIfChatChanged()) return true;
-      const changed = selection.length !== willAttach.sendFileDetails.length ||
-        selection.some((params, idx) => params !== willAttach.sendFileDetails[idx]);
+      const changed = selectionChanged();
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
       return changed;
     };
@@ -1076,9 +1076,12 @@ export default function showNewMediaPopup(
     }
 
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
-      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => !dropChangedSelection()) :
+      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => chatMiddleware() && !selectionChanged()) :
       undefined;
-    if(preparedPaymentResult === PAYMENT_REJECTED) return;
+    if(preparedPaymentResult === PAYMENT_REJECTED) {
+      dropChangedSelection(); // * says why, if that is what rejected it
+      return;
+    }
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
     let effect = effectAccessor?.();
@@ -1103,7 +1106,7 @@ export default function showNewMediaPopup(
           file: prepareEditedFileForSending(params) || convertedFiles.get(params.file as File)?.file || params.scaledBlob || params.file,
           width: params.editResult?.width || params.width,
           height: params.editResult?.height || params.height,
-          spoiler: isPaidMedia ? undefined : !!params.spoilerChosen,
+          spoiler: isPaidMedia ? undefined : !!params.cover,
           editResult: undefined as MediaEditorFinalResult
         };
       });
@@ -1170,11 +1173,12 @@ export default function showNewMediaPopup(
     return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
   }
 
-  function toastFailedPhoto(params: SendFileParams, width: number | boolean) {
+  function toastFailedPhoto(params: SendFileParams, decoded: boolean) {
     toastNew({
       // * a photo that didn't decode has no size on screen, so there's nothing to remove it by
-      langPackKey: width ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
-      langPackArguments: [(params.file as File).name]
+      langPackKey: decoded ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
+      // * a saved GIF is a document, which keeps its name elsewhere
+      langPackArguments: [(params.file as File).name || (params.file as MyDocument).file_name]
     });
   }
 
@@ -1497,7 +1501,7 @@ export default function showNewMediaPopup(
         const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT || file.size > PHOTO_UPLOAD_MAX_BYTES;
         if(!img.naturalWidth || mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
           failedPhotos.add(params);
-          if(!context.destroyed) toastFailedPhoto(params, img.naturalWidth);
+          if(!context.destroyed) toastFailedPhoto(params, !!img.naturalWidth);
         }
       } finally {
         preparingPhotos.delete(params);
@@ -1599,14 +1603,14 @@ export default function showNewMediaPopup(
             spoilerToggle = document.createElement('span');
             spoilerToggle.classList.add(itemCls, 'spoiler-toggle');
           }
-          spoilerToggle.setAttribute('aria-pressed', String(!!params.spoilerChosen));
-          if(params.spoilerChosen) spoilerToggle.dataset.toggled = 'true';
+          spoilerToggle.setAttribute('aria-pressed', String(!!params.cover));
+          if(params.cover) spoilerToggle.dataset.toggled = 'true';
           spoilerToggle.append(Icon('mediaspoiler', 'spoiler-on'), Icon('mediaspoileroff', 'spoiler-off'));
           spoilerToggle.addEventListener('click', () => {
             if(spoilerToggle.dataset.disabled) return; // Prevent double clicks
             spoilerToggle.dataset.toggled = spoilerToggle.dataset.toggled === 'true' ? 'false' : 'true'
             spoilerToggle.setAttribute('aria-pressed', spoilerToggle.dataset.toggled);
-            !params.spoilerChosen ? applyMediaSpoiler(params) : removeMediaSpoiler(params);
+            !params.cover ? applyMediaSpoiler(params) : removeMediaSpoiler(params);
           });
         }
 
@@ -1816,12 +1820,13 @@ export default function showNewMediaPopup(
     itemDiv.classList.add('popup-item');
 
     const params: SendFileParams = {
-      file,
-      ...(oldParams || {})
+      file
     } as any;
 
     // do not pass these properties to worker
-    defineNotNumerableProperties(params, ['scaledBlob', 'middlewareHelper', 'objectURLs', 'itemDiv', 'mediaSpoiler']);
+    defineNotNumerableProperties(params, ['scaledBlob', 'middlewareHelper', 'objectURLs', 'itemDiv', 'cover']);
+    // * after the above, so that none of them turns into one the worker gets
+    Object.assign(params, oldParams);
 
     params.middlewareHelper = context.middlewareHelper.get().create();
     params.objectURLs = new ObjectURLScope();
@@ -2113,7 +2118,6 @@ export default function showNewMediaPopup(
     starsState.set({starsAmount});
   }
 
-  /** What the attachment is, and how many of it — the two things a title has to say. */
   function attachFiles() {
     // addFiles() already trims later additions; the files the popup OPENED with
     // bypass it, and a drop of several while editing would otherwise render a
@@ -2136,7 +2140,7 @@ export default function showNewMediaPopup(
 
       return attachFile(file, {
         ...(editResult ? {editResult} : {}),
-        spoilerChosen: shouldCompress(file) && oldParams?.spoilerChosen
+        cover: shouldCompress(file) && oldParams?.cover ? {} : undefined
       });
     });
 
@@ -2195,7 +2199,7 @@ export default function showNewMediaPopup(
         }
 
         sendFileDetails.forEach((params) => {
-          if(params.spoilerChosen || willSendPaidMedia()) {
+          if(params.cover || willSendPaidMedia()) {
             applyMediaSpoiler(params, true);
           }
         });

@@ -52,7 +52,7 @@ export class AppEmojiManager extends AppManager {
   private getCustomEmojiDocumentsPromise: Promise<any>;
   private getCustomEmojiDocumentPromises: Map<DocId, CancellablePromise<MyDocument>> = new Map();
 
-  private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document: MyDocument}[]>} = {};
+  private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document?: MyDocument}[]>} = {};
 
   /* public getPopularEmoji() {
     return stateStorage.get('emojis_popular').then((popEmojis) => {
@@ -463,7 +463,7 @@ export class AppEmojiManager extends AppManager {
         } catch(error) {
           // * keep the categories, and ask for their icons again next time
           delete this.emojiGroups[type];
-          return groups.map((group) => ({group, document: undefined as MyDocument}));
+          return groups.map((group): {group: EmojiGroup, document?: MyDocument} => ({group}));
         }
 
         // * a category is its icon: one the server does not have leaves nothing to show
