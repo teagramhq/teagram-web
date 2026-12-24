@@ -272,6 +272,8 @@ async function failSpoilerPreview(page: Page) {
   await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
   await popup.locator('.popup-title').click(); // puts the toast away
   await expect(toast).toHaveCount(0);
+  // a menu reopened while it is still closing keeps the entries it had
+  await expect(page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'})).toHaveCount(0);
   return popup;
 }
 
