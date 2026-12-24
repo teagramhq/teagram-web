@@ -55,4 +55,20 @@ describe('a key exchange the server refuses at its limit', () => {
     expect(sendReqPQ).toHaveBeenCalledTimes(3);
     expect(isPrivateUsernameRateLimitError(error?.type)).toBe(true);
   });
+
+  it('is reported as the rate limit when a later try only finds the connection closing', async() => {
+    const authorizer = new (Authorizer as any)() as Authorizer;
+    const sendReqPQ = vi.fn()
+    .mockRejectedValueOnce({code: 406, type: 'NETWORK_BAD_RESPONSE', originalError: -429})
+    .mockRejectedValue(new Error('[MT] connection closed'));
+    Object.assign(authorizer as any, {
+      sendReqPQ,
+      dcConfigurator: {chooseServer: () => ({})},
+      getTransportType: () => {}
+    });
+
+    const error = await authorizer.auth(2).then(() => undefined as {type?: string}, (reason: {type?: string}) => reason);
+    expect(sendReqPQ).toHaveBeenCalledTimes(3);
+    expect(isPrivateUsernameRateLimitError(error?.type)).toBe(true);
+  });
 });

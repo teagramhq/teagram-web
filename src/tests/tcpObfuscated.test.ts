@@ -458,4 +458,20 @@ describe('TcpObfuscated abridged receive path', () => {
     await flushMicrotasks();
     expect(received).toEqual([replacementPayload]);
   });
+
+  it('reads a transport error the server sends right before it closes a key exchange', async() => {
+    const decode = deferred<Uint8Array>();
+    vi.spyOn(Obfuscation.prototype, 'decode').mockImplementationOnce(() => decode.promise);
+    const {transport, connection} = await createTransport();
+    const request = createRequest(transport);
+    const refusal = intPayload(-429);
+    connection.message(packet(refusal));
+    connection.serverClose();
+    await flushMicrotasks();
+    decode.resolve(packet(refusal));
+    await flushMicrotasks();
+
+    expect(request.outcome).toEqual({status: 'resolved', value: refusal});
+    expect(transport.connected).toBe(false);
+  });
 });
