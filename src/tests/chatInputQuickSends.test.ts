@@ -4,6 +4,8 @@ import ChatInput from '@components/chat/input';
 import {ChatType} from '@components/chat/chatType';
 import {mountChatInputEditor} from '@/tests/helpers/chatInputEditor';
 import {toastNew} from '@components/toast';
+import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import rootScope from '@lib/rootScope';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
@@ -510,7 +512,8 @@ function withForwardPreview(host: any, lookUp: () => Promise<object>) {
   Object.assign(host, {
     forwardElements: {showSender: checkbox(), hideSender: checkbox(), showCaption: checkbox(captions), hideCaption: checkbox(captions), modifyArgs: []},
     setTopInfo: vi.fn((_options: {callerFunc: () => unknown}) => document.createElement('div')),
-    setCurrentHover: vi.fn()
+    setCurrentHover: vi.fn(),
+    requestId: 0
   });
   host.managers.appMessagesManager.getMessageByPeer = lookUp;
 }
@@ -609,5 +612,67 @@ test('a forward preview that loads late leaves alone an edit begun meanwhile', a
   await expect(attaching).resolves.toBe(false);
   expect(host.setTopInfo.mock.calls.map(([{type}]: [{type: string}]) => type)).toEqual(['edit']);
   expect(host.editMsgId).toBe(5);
+});
+
+test('sends only the forward attached last when the one before it loads after it', async() => {
+  const {host, forwardMessages, forwards} = setupRefusedForward();
+  forwardMessages.mockReset();
+  let load: () => void;
+  const loaded = new Promise<void>((resolve) => load = resolve);
+  Object.assign(host, {managers: {appMessagesManager: {}}, forwarding: undefined});
+  withForwardPreview(host, (async(fromPeerId: PeerId) => {
+    if(fromPeerId === 51 as PeerId) await loaded;
+    return {fromId: rootScope.myId, pFlags: {}};
+  }) as () => Promise<object>);
+
+  const first = host.initMessagesForward({[51]: [11]});
+  await host.initMessagesForward({[61]: [21]});
+  load();
+  await expect(first).resolves.toBe(false);
+  await host.sendMessage();
+
+  expect(forwards()).toEqual([[61, [21]]]);
+});
+
+test.each([
+  ['a reply was chosen', (host: any) => host.helperType = 'reply'],
+  ['the account was switched', () => setCurrentAccount(2)]
+])('does not restore the forward of a cancelled change of recipient once %s while it reloaded', async(_name, change) => {
+  const {host} = setup();
+  let load: () => void;
+  const held = new Promise<void>((resolve) => load = resolve);
+  // * the preview loads at once until it is restored
+  let restoring = false;
+  const lookUp = vi.fn(async() => {
+    if(restoring) await held;
+    return {fromId: rootScope.myId, pFlags: {}};
+  });
+  Object.assign(host, {managers: {appMessagesManager: {}}, clearHelper: vi.fn(() => host.helperType = host.helperFunc = undefined)});
+  withForwardPreview(host, lookUp);
+  host.setTopInfo.mockImplementation(({type, callerFunc}: {type: string, callerFunc: () => void}) => {
+    host.helperType = type;
+    host.helperFunc = callerFunc;
+    return document.createElement('div');
+  });
+  const originalPopup = hotReloadGuard.showForwardPopup;
+  let close: () => void;
+  hotReloadGuard.showForwardPopup = vi.fn((_forwarding, _onSelect, _noTopics, onClose) => close = onClose) as any;
+  await host.initMessagesForward({[51]: [11], [52]: [12]});
+  host.forwarding = {[51]: [11], [52]: [12]};
+  host.changeForwardRecipient();
+
+  restoring = true;
+  lookUp.mockClear();
+  close();
+  await vi.waitFor(() => expect(lookUp).toHaveBeenCalled());
+  change(host);
+  const helperType = host.helperType;
+  load();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  expect(host.setTopInfo).toHaveBeenCalledOnce();
+  expect(host.helperType).toBe(helperType);
+  hotReloadGuard.showForwardPopup = originalPopup;
+  setCurrentAccount(1);
 });
 

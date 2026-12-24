@@ -1126,7 +1126,7 @@ export class AppImManager extends EventListenerBase<{
     if(share.files?.length) {
       const session = getAccountSession();
       showForwardPopup(undefined, async(peerId, threadId) => {
-        if(!await this.openForFiles(session, peerId, threadId)) throw new Error('The chosen chat did not open');
+        if(!await this.openForFiles(session, peerId, threadId)) throw new Error();
         const foundMedia = share.files.some((file) => MEDIA_MIME_TYPES_SUPPORTED.has(getFileMimeType(file)) || isConvertibleMov(file));
         showNewMediaPopup(this.chat, share.files, foundMedia ? 'media' : 'document');
       });
@@ -3066,13 +3066,9 @@ export class AppImManager extends EventListenerBase<{
     const mediaDrops: ChatDragAndDrop[] = [];
     let mounted = false, lastDialogElement: HTMLElement;
 
-    function clearLastDialogElement() {
-      if(!lastDialogElement) {
-        return;
-      }
-
-      lastDialogElement.classList.remove('is-dragover');
-      lastDialogElement = undefined;
+    function clearLastDialogElement(element = lastDialogElement) {
+      element?.classList.remove('is-dragover');
+      if(element === lastDialogElement) lastDialogElement = undefined;
     }
 
     const toggle = async(e: DragEvent, mount: boolean) => {
@@ -3290,20 +3286,25 @@ export class AppImManager extends EventListenerBase<{
 
       // * dropped on a chat of the account shown: read once the tab is on another, the files are for no chat
       const session = getAccountSession();
-      if(lastDialogElement) {
+      // * another drag can take the highlight, or the watchdog clear it, while the files are read
+      const row = lastDialogElement;
+      if(row) {
         cancelEvent(e);
+        const peerId = row.dataset.peerId.toPeerId();
         const files = await getFilesFromEvent(e);
         if(isSessionLeaving(session)) {
-          clearLastDialogElement();
+          clearLastDialogElement(row);
         } else {
-          this.openForFiles(session, lastDialogElement.dataset.peerId.toPeerId())
-          .finally(clearLastDialogElement)
+          this.openForFiles(session, peerId)
+          .finally(() => clearLastDialogElement(row))
           .then((opened) => opened && this.onDocumentPaste(e, undefined, files))
           .catch((error: unknown) => {
             this.log.error(error);
             if(!isSessionLeaving(session)) toastNew({langPackKey: 'Error.AnError'});
           });
         }
+        // * a later drag over another row is not this drop's to end
+        if(lastDialogElement && lastDialogElement !== row) return;
       } else if(
         !getCurrentNewMediaPopup() &&
         this.chat.input?.isRichMessageEditorExpanded() &&
@@ -3353,7 +3354,7 @@ export class AppImManager extends EventListenerBase<{
     // * puts the next account's chat there), they are for no chat shown
     const chat = this.chat;
     // * the same object can have gone on to another peer or thread
-    const getPlace = () => `${chat.peerId}_${chat.threadId}_${chat.monoforumThreadId}`;
+    const getPlace = () => '' + [chat.peerId, chat.threadId, chat.monoforumThreadId];
     const place = getPlace();
     const isChatGone = () => this.chat !== chat || getPlace() !== place;
     const ephemeralSnapshot = chat?.input?.getEphemeralSendingSnapshot();

@@ -15,7 +15,8 @@ import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   picker: undefined as any,
-  newMedia: vi.fn()
+  newMedia: vi.fn(),
+  readFiles: undefined as () => Promise<File[]>
 }));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
 vi.mock('@components/popups/pickUser', () => ({default: (options: any) => {
@@ -24,7 +25,7 @@ vi.mock('@components/popups/pickUser', () => ({default: (options: any) => {
 }}));
 vi.mock('@components/popups/newMedia', () => ({default: mocks.newMedia, canSendNewMedia: vi.fn(), getCurrentNewMediaPopup: (): undefined => undefined}));
 vi.mock('@components/inputFieldMessage', () => ({default: (): null => null}));
-vi.mock('@helpers/files/getFilesFromEvent', () => ({default: async(_e: unknown, typesOnly?: boolean) => typesOnly ? [] : [new File(['x'], 'a.txt')]}));
+vi.mock('@helpers/files/getFilesFromEvent', () => ({default: async(_e: unknown, typesOnly?: boolean): Promise<File[]> => typesOnly ? [] : mocks.readFiles()}));
 vi.mock('@stores/appState', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/appState')>(),
   useIsFrozen: () => false
@@ -36,6 +37,7 @@ const originalManagers = rootScope.managers;
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.picker = undefined;
+  mocks.readFiles = async() => [new File(['x'], 'a.txt')];
   rootScope.managers = {
     appMessagesManager: {getMessageByPeer: async() => ({pFlags: {}})},
     apiManager: {getConfig: async() => ({message_length_max: 4096})}
@@ -368,5 +370,34 @@ test('logs and says once that the files could not be checked', async() => {
 
   expect(manager.log.error).toHaveBeenCalledExactlyOnceWith(failure);
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+
+test.each(['another row is dragged over', 'the drag leaves the row'])('opens the chat dropped on when %s while the files are read', async(meanwhile) => {
+  const {manager, chat} = navigation();
+  chat.peerId = 41;
+  let read: (files: File[]) => void;
+  mocks.readFiles = () => new Promise<File[]>((resolve) => read = resolve);
+  await dropOn(manager, 42);
+  await vi.waitFor(() => expect(read).toBeTruthy());
+
+  const dropped42 = document.querySelector<HTMLElement>('.chatlist-chat');
+  const other = document.body.appendChild(document.createElement('div'));
+  other.className = 'chatlist-chat';
+  other.dataset.peerId = '43';
+  const drag = (target: HTMLElement, type: string) => {
+    const event = new Event(type, {bubbles: true, cancelable: true});
+    Object.defineProperty(event, 'dataTransfer', {value: {types: [] as string[]}});
+    target.dispatchEvent(event);
+  };
+  if(meanwhile === 'another row is dragged over') drag(other, 'dragover');
+  else drag(dropped42, 'dragleave');
+  read([new File(['x'], 'a.txt')]);
+
+  await vi.waitFor(() => expect(manager.onDocumentPaste).toHaveBeenCalledOnce());
+  await settle();
+  expect(chat.peerId).toBe(42);
+  expect(dropped42.classList.contains('is-dragover')).toBe(false);
+  // * the later drag keeps its highlight
+  expect(other.classList.contains('is-dragover')).toBe(meanwhile === 'another row is dragged over');
 });
 

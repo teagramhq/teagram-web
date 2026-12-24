@@ -579,7 +579,8 @@ export default class ChatInput {
   public editMsgId: number;
   public editMessage: Message.message;
   private messageEditingGeneration = 0;
-  private editRequests = 0;
+  // * of the latest edit or forward asked for: only that one may take the helper once it has loaded
+  private requestId = 0;
   private inputValueGeneration = 0;
   /** a message whose checks run before it leaves the field: a press meanwhile does nothing */
   private sendingMessage: Promise<void>;
@@ -606,7 +607,7 @@ export default class ChatInput {
   // private scrollDiff = 0;
 
   public helperType: Exclude<ChatInputHelperType, 'webpage'>;
-  private helperFunc: () => void | Promise<void>;
+  private helperFunc: (isWanted?: () => boolean) => void | Promise<void>;
   private helperWaitingForward: boolean;
   private helperWaitingReply: boolean;
 
@@ -4763,7 +4764,6 @@ export default class ChatInput {
     this.clearHelper();
     this.updateSendBtn();
     // * where the forward goes back to, should no chat take it
-    const session = getAccountSession();
     const isFreeField = this.captureFreeField();
     let selected = false;
     hotReloadGuard.showForwardPopup(
@@ -4775,8 +4775,8 @@ export default class ChatInput {
       () => {
         this.helperWaitingForward = false;
 
-        if(!selected && !isSessionLeaving(session) && isFreeField()) {
-          helperFunc();
+        if(!selected && isFreeField()) {
+          helperFunc(isFreeField);
         }
       }
     );
@@ -5516,10 +5516,11 @@ export default class ChatInput {
     };
   }
 
-  /** A check that the field is still this chat's, with no helper on it */
+  /** A check that the field is still this account's and chat's, with no helper on it */
   private captureFreeField() {
+    const session = getAccountSession();
     const {peerId, threadId, monoforumThreadId} = this.chat;
-    return () => !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId);
+    return () => !isSessionLeaving(session) && !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId);
   }
 
   /** Says what of a forward reached no message, and puts it back to be sent again while its chat is still open */
@@ -5796,7 +5797,7 @@ export default class ChatInput {
     const f = async() => {
       const middleware = this.getMiddleware();
       const generation = ++this.messageEditingGeneration;
-      ++this.editRequests;
+      ++this.requestId;
       const inputGeneration = this.inputValueGeneration;
       const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
       const isCurrent = () => middleware() && generation === this.messageEditingGeneration &&
@@ -5931,13 +5932,13 @@ export default class ChatInput {
   }
 
   /**
-   * Resolves with whether it attached: not to another chat opened while the preview loaded, not over an edit begun
-   * meanwhile, nor once `isWanted` says no
+   * Resolves with whether it attached: not to another chat opened while the preview loaded, not over an edit or a
+   * forward asked for meanwhile, nor once `isWanted` says no
    */
   public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}, isWanted?: () => boolean) {
     const f = async(isWanted?: () => boolean) => {
       const {peerId, threadId, monoforumThreadId} = this.chat;
-      const {editRequests} = this;
+      const request = ++this.requestId;
       // const peerTitles: string[]
       const fromPeerIds = Object.keys(fromPeerIdsMids).map((fromPeerId) => fromPeerId.toPeerId());
       const smth: Set<string> = new Set();
@@ -6025,7 +6026,7 @@ export default class ChatInput {
         );
       }
 
-      if(editRequests !== this.editRequests || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+      if(request !== this.requestId || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
 
       const {forwardElements} = this;
       this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
@@ -6049,7 +6050,7 @@ export default class ChatInput {
       const newReply = this.setTopInfo({
         type: 'forward',
         // * who restores the helper has nothing to do with a failure
-        callerFunc: () => f().catch((error) => {
+        callerFunc: (isWanted?: () => boolean) => f(isWanted).catch((error) => {
           console.error(error);
           toastNew({langPackKey: 'Error.AnError'});
         }),
