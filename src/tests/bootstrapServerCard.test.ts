@@ -678,3 +678,93 @@ describe('adding an account', () => {
     expect(hostField().value).toBe(OTHER);
   });
 });
+
+// one holder at a time, as the browser grants it
+function queueLocks() {
+  let tail: Promise<unknown> = Promise.resolve();
+  vi.mocked(navigator.locks.request).mockImplementation(((_name: string, run: () => unknown) => {
+    const held = tail.then(run);
+    tail = held.catch(() => {});
+    return held;
+  }) as any);
+}
+
+describe('a choice another tab saves while workers are being unregistered', () => {
+  it.each([
+    ['another server', OTHER, async(card: any) => {
+      await card.change();
+      type(hostField(), OTHER);
+      press('Next');
+    }],
+    ['Teagram\'s server', OWN, async(card: any) => {
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+      void card.own(OWN);
+    }]
+  ])('waits until the switch to %s is written', async(_name, host, connect) => {
+    queueLocks();
+    mocks.resolveServerProfile.mockResolvedValue(profile(host));
+    const unregistering = later<void>();
+    const {card, dependencies} = await setup();
+    dependencies.unregisterServiceWorkers.mockReturnValue(unregistering.promise);
+    await connect(card);
+    await vi.waitFor(() => expect(dependencies.unregisterServiceWorkers).toHaveBeenCalled());
+
+    let found: string;
+    const theirs = navigator.locks.request('teagram.server-choice.v1', () => {
+      found = localStorage.getItem(SERVER_CHOICE_KEY);
+      localStorage.setItem(SERVER_CHOICE_KEY, SECOND);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(found).toBeUndefined();
+
+    unregistering.resolve();
+    await theirs;
+
+    expect(found).toBe(host);
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(SECOND);
+  });
+});
+
+describe('a link parser that does not load', () => {
+  // a type 5 link that names web.teagram.io
+  const NAMED = '#~ZQ' + 'A'.repeat(60);
+
+  async function failing() {
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+    const context = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    context.dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    context.capture.capturePrivateUsernameInviteFragment(NAMED);
+    return context;
+  }
+
+  afterEach(() => { vi.doUnmock('@lib/fragmentLink'); });
+
+  it('leaves "Try again", which reloads, and does not contact the server', async() => {
+    const {card, capture} = await failing();
+    await card.change();
+    type(hostField(), OTHER);
+
+    press('Next');
+
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    expect(root().textContent).toContain('Teagram couldn\'t load');
+    expect(root().textContent).not.toContain('Checking');
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith('Could not read the waiting link', expect.anything());
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(NAMED);
+
+    press('Try again');
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it('does not keep the page from following another tab\'s server', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card} = await failing();
+    localStorage.setItem(SERVER_CHOICE_KEY, OTHER);
+
+    await card.own(OWN, {baseline: ''});
+
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});

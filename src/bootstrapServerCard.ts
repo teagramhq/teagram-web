@@ -108,8 +108,9 @@ function savedElsewhere(baseline: string, host: string) {
   return choice && choice !== baseline && !sameServer(choice, host) ? choice : '';
 }
 
-// every tab writes the choice under one lock, so none overwrites what another has just saved
-function withChoiceLock(write: () => void): Promise<void> | void {
+// every tab writes the choice under one lock, so none overwrites what another has just saved. A
+// switch also drops the workers under it, so none drops those of a server another tab just saved
+function withChoiceLock(write: () => void | Promise<void>): Promise<void> | void {
   if(!navigator.locks) return write();
   return navigator.locks.request(SERVER_CHOICE_LOCK, async() => write());
 }
@@ -168,8 +169,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     else onLink();
   }
 
+  const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
+
   async function follow(choice: string) {
-    await dependencies.dropWaitingLink(choice);
+    // the reload drops a link held in memory, also one that could not be read
+    await dependencies.dropWaitingLink(choice).catch(reportUnreadLink);
     location.reload();
   }
 
@@ -184,7 +188,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
     if(!fragment.startsWith('#~Z')) linkOpened();
     // one that names its host is this card's business only when the host is Teagram's
-    else void isForTeagramServer(fragment).then((ours) => ours && linkOpened());
+    else void isForTeagramServer(fragment).then((ours) => ours && linkOpened(), reportUnreadLink);
   });
   window.addEventListener('hashchange', () => {
     if(!location.hash.startsWith('#~') || location.hash.startsWith('#~Z')) return;
@@ -313,13 +317,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const previousId = read(ACTIVE_SERVER_ID_KEY) || 'default';
       let followed = '';
       // Another tab may have saved a server while this one was connecting: follow it.
-      const save = () => {
+      const save = async() => {
         if(!attempt.current()) return;
         followed = savedElsewhere(initialChoice, host);
         if(followed) return;
         localStorage.setItem(SERVER_CHOICE_KEY, host);
         localStorage.setItem(ACTIVE_SERVER_ID_KEY, profile.id);
         storeSavedServerTarget(profile.server);
+        if(previousId !== profile.id) await dependencies.unregisterServiceWorkers();
       };
       await withChoiceLock(save);
       if(!attempt.current()) return;
@@ -329,21 +334,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
 
-      if(previousId !== profile.id) {
-        await dependencies.unregisterServiceWorkers();
-        if(!attempt.current()) return;
-        // the previous server's worker still controls this page: only a reload drops it
-        if(navigator.serviceWorker?.controller) {
-          if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
-            view.update({...base, retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
-            view.show();
-            return;
-          }
-          if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-          sessionStorage.setItem(SERVER_READY_KEY, host);
-          location.reload();
+      // the previous server's worker still controls this page: only a reload drops it
+      if(previousId !== profile.id && navigator.serviceWorker?.controller) {
+        if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
+          view.update({...base, retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
+          view.show();
           return;
         }
+        if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+        sessionStorage.setItem(SERVER_READY_KEY, host);
+        location.reload();
+        return;
       }
 
       if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
@@ -400,6 +401,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let checking = '';
     // "Try again" after "Create account" creates the account
     let registering = false;
+    // "Try again" reloads after a failed import, which is not fetched again
+    let reloadToRetry = false;
 
     const idle = (): BootCardState => ({
       field: pinned ? 'readOnly' : 'entry',
@@ -484,18 +487,15 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const id = getServerProfileId(host, server.id);
       let followed = '';
       try {
-        if((read(ACTIVE_SERVER_ID_KEY) || 'default') !== id) {
-          await dependencies.unregisterServiceWorkers();
-          if(!attempt.current()) return;
-        }
-        if(!keepUsername(host, pressed)) {
-          fail('Teagram.Server.SaveFailed');
-          return;
-        }
-        await withChoiceLock(() => {
+        await withChoiceLock(async() => {
           if(!attempt.current()) return;
           followed = savedElsewhere(baseline, host);
           if(followed) return;
+          if((read(ACTIVE_SERVER_ID_KEY) || 'default') !== id) {
+            await dependencies.unregisterServiceWorkers();
+            if(!attempt.current()) return;
+          }
+          if(!keepUsername(host, pressed)) throw new Error('Could not keep the username');
           localStorage.setItem(SERVER_CHOICE_KEY, host);
           localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
           storeSavedServerTarget(server);
@@ -529,10 +529,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>) {
       const attempt = begin();
       checking = host;
+      reloadToRetry = false;
       const usernameReadOnly = !!pressed.name;
       view.update({...idle(), busy: 'Teagram.Server.Checking', usernameReadOnly});
       if(dropping) {
-        await dropping;
+        try {
+          await dropping;
+        } catch(error) {
+          if(!attempt.current()) return;
+          reportUnreadLink(error);
+          reloadToRetry = true;
+          // a link held in memory is lost with the reload
+          const invite = getCapturedPrivateUsernameInvite() !== undefined;
+          fail(invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed', true);
+          return;
+        }
         if(!attempt.current()) return;
       }
 
@@ -669,8 +680,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       location.reload();
     }
 
-    onSubmit = () => void (fixed ? check(saved, {register: false, name: view.username}) :
-      submit(!!view.state.retry && registering));
+    onSubmit = () => {
+      if(view.state.retry && reloadToRetry) location.reload();
+      else void (fixed ? check(saved, {register: false, name: view.username}) : submit(!!view.state.retry && registering));
+    };
     onCreateAccount = () => void submit(true);
     onCancel = () => restore();
     onFoot = () => {
