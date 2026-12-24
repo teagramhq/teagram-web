@@ -10,8 +10,7 @@ import {copyTextToClipboard} from '@helpers/clipboard';
 import {FormatterArguments, i18n, join, LangPackKey} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
 import {InputMedia, Message, User} from '@layer';
-import type {LocalTextWithOptionalEntities} from '@types';
-import type ForwardUnsent from '@components/popups/forwardUnsent';
+import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
@@ -143,6 +142,8 @@ export default async function showForwardPopup(
 
   const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
   const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
+  const {default: ForwardUnsent} = await import('@components/popups/forwardUnsent');
+  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret);
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();
@@ -183,15 +184,13 @@ export default async function showForwardPopup(
       if(!peers.length) return 0;
       let sum = 0;
       for(const peerId of peers) {
-        sum += (map.get(peerId) || 0) * msgs;
+        sum += (map.get(peerId) || 0) * (unsent.count('' + peerId, messageMsgCount(), MAX_MESSAGE_LENGTH) ?? msgs);
       }
       return sum;
     });
 
     return {store, set, totalStars};
   });
-
-  let unsent: ForwardUnsent;
 
   const handleCopyLink = async() => {
     const url = story ? story.link : await buildFragmentLinkURLOrReport(async() => {
@@ -234,11 +233,8 @@ export default async function showForwardPopup(
       await hotReloadGuard.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
       hotReloadGuard.appImManager.chat.input.initMessagesForward(peerIdMids);
     } else {
-      let unsentText: LocalTextWithOptionalEntities;
-      const result = await ChatInput.sendMessageWithForward({
+      success = await unsent.send(key, (leftover) => ChatInput.sendMessageWithForward({
         inputField,
-        sendTextParams: {settleOnQueued: true},
-        onUnsent: (text) => unsentText = text,
         sendingParams: {
           peerId,
           threadId,
@@ -257,18 +253,8 @@ export default async function showForwardPopup(
           element: btnRef?.isConnected ? btnRef : copyLinkRef,
           managers
         },
-        ...unsent?.retryOptions(key)
-      });
-
-      if(result) {
-        const textQueued = await result.queued, unqueued = await result.unqueued;
-        success = textQueued && !unqueued;
-        if(!success) {
-          unsent ??= new (await import('@components/popups/forwardUnsent')).default(() => inputField);
-        }
-
-        unsent?.set(key, !success, unsentText, unqueued);
-      }
+        ...leftover
+      }));
     }
 
     return success;
@@ -356,7 +342,7 @@ export default async function showForwardPopup(
         !starsState.store.messageLength;
       // * a story has no composer to wait in: it goes at once, as it did from a single pick
       const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
-      unsent?.startTry();
+      unsent.startTry();
       for(const item of chosen) {
         const success = await processSingle(
           item,
@@ -394,11 +380,10 @@ export default async function showForwardPopup(
 
       // * deselect failed
       if(!openChat && succeeded.length !== chosen.length) {
-        handle.selector.removeBatch(succeeded.map(({key}) => key));
-        if(unsent?.failed) {
-          starsState.set('messageLength', unsent.restore(chosen, handle.selector));
-          if(!sentToPeerIds.size) toastNew({langPackKey: 'Error.AnError'});
-        }
+        const length = unsent.deselect(handle.selector, chosen, succeeded, {media: storyMedia, forwarding: peerIdMids});
+        if(length !== undefined) starsState.set('messageLength', length);
+        starsState.set('starsTick', (t) => t + 1);
+        if(unsent.failed && !sentToPeerIds.size) toastNew({langPackKey: 'Error.AnError'});
 
         throw new Error();
       }

@@ -128,4 +128,29 @@ describe('layer 229 forwarding of ephemeral messages', () => {
     await expect(manager.forwardMessages({...base, mids: [regular, ephemeral], settleOnQueued: true}))
     .rejects.toEqual({type: 'OFFLINE', unsentMids: [ephemeral]});
   });
+
+  it('names a changelog message that was not queued, alongside a forward that was', async() => {
+    const {manager, addRegular} = makeManager();
+    const regular = addRegular(1_000_060), changelog = addRegular(1_000_061);
+    const getMessageByPeer = manager.getMessageByPeer;
+    manager.getMessageByPeer = (peerId: PeerId, mid: number) => {
+      const message = getMessageByPeer(peerId, mid);
+      return mid === changelog ? {...message, pFlags: {is_outgoing: true}} : message;
+    };
+    const sendText = manager.sendText = vi.fn(() => Promise.reject({type: 'OFFLINE'}));
+    const forwarded: number[][] = [];
+    // * the real one, down to the request: only what comes after the changelog is stubbed
+    const inner = AppMessagesManager.prototype.forwardMessagesInner;
+    manager.forwardMessagesInner = function(this: any, options: any) {
+      if(options.mids.includes(changelog)) return inner.call(this, options);
+      forwarded.push(options.mids);
+      return Promise.resolve();
+    };
+
+    await expect(manager.forwardMessages({...base, mids: [regular, changelog], settleOnQueued: true}))
+    .rejects.toEqual({type: 'OFFLINE', unsentMids: [changelog]});
+
+    expect(sendText).toHaveBeenCalledWith(expect.objectContaining({text: 'r' + changelog, settleOnQueued: true}));
+    expect(forwarded).toEqual([[regular]]);
+  });
 });

@@ -6212,11 +6212,14 @@ export class AppMessagesManager extends AppManager {
     peerId = this.appPeersManager.getPeerMigratedTo(peerId) || peerId;
     mids = mids.slice().sort((a, b) => a - b);
 
+    // * with `settleOnQueued`, each resolves with its message's id if that reached no message
+    const resent: Promise<number>[] = [];
+    let resendError: ApiError;
     for(let i = 0, length = mids.length; i < length; ++i) {
       const mid = mids[i];
       const originalMessage = this.getMessageByPeer(fromPeerId, mid) as Message.message;
       if(originalMessage.pFlags.is_outgoing && !originalMessage.rich_message) { // this can happen when forwarding a changelog
-        this.sendText({
+        const sent = this.sendText({
           peerId,
           threadId: options.threadId,
           sendAsPeerId: options.sendAsPeerId,
@@ -6224,12 +6227,33 @@ export class AppMessagesManager extends AppManager {
           entities: originalMessage.entities,
           scheduleDate: options.scheduleDate,
           silent: options.silent,
-          confirmedPaymentResult: options.confirmedPaymentResult
+          confirmedPaymentResult: options.confirmedPaymentResult,
+          settleOnQueued: options.settleOnQueued
         });
+        if(options.settleOnQueued) {
+          resent.push(sent.then(() => undefined as number, (error: ApiError) => {
+            if(error?.queued) return undefined;
+            resendError = error;
+            return mid;
+          }));
+        }
 
         mids.splice(i--, 1);
         --length;
       }
+    }
+
+    if(resent.length) {
+      const [unsentMids, unforwardedMids] = await Promise.all([
+        Promise.all(resent),
+        mids.length ? this.forwardMessagesInner({...options, mids}).then((): number[] => [], (error: ApiError) => {
+          resendError = error;
+          return error?.unsentMids || mids;
+        }) : [] as number[]
+      ]);
+      const unsent = unsentMids.filter((mid) => mid !== undefined).concat(unforwardedMids);
+      if(unsent.length) throw {type: resendError?.type, unsentMids: unsent} as ApiError;
+      return;
     }
 
     if(!mids.length) {

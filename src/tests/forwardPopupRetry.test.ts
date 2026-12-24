@@ -10,8 +10,19 @@ import type AppSelectPeers from '@components/appSelectPeers';
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   copy: vi.fn(),
-  picker: undefined as any
+  picker: undefined as any,
+  opened: vi.fn(),
+  unsentModuleFails: false
 }));
+vi.mock('@components/popups/forwardUnsent', async(importOriginal) => {
+  const original = await importOriginal<typeof import('@components/popups/forwardUnsent')>();
+  return {
+    get default() {
+      if(mocks.unsentModuleFails) throw new Error('Failed to fetch dynamically imported module');
+      return original.default;
+    }
+  };
+});
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
 vi.mock('@helpers/clipboard', async(importOriginal) => ({
@@ -92,6 +103,7 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   };
   let onSelect: (chosen: {key: string, peerId: PeerId}[]) => Promise<void>;
   mocks.picker = (options: any) => {
+    mocks.opened();
     onSelect = options.onSelect;
     queueMicrotask(() => {
       const root = document.body.appendChild(document.createElement('div'));
@@ -122,6 +134,17 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
     toasts: () => mocks.toast.mock.calls.map(([{langPackKey}]) => langPackKey)
   };
 }
+
+test('opens no picker to send from when what keeps the leftovers does not load', async() => {
+  mocks.unsentModuleFails = true;
+  try {
+    await expect(openPopup()).rejects.toThrow('dynamically imported module');
+  } finally {
+    mocks.unsentModuleFails = false;
+  }
+
+  expect(mocks.opened).not.toHaveBeenCalled();
+});
 
 test('copies the link of a shared story', async() => {
   const popup = await openPopup({link: 'https://t.me/someone/s/9'});
@@ -196,7 +219,7 @@ test('sends each chat only what it did not get', async() => {
 
   await expect(popup.send(42, 43, 44)).rejects.toThrow();
 
-  expect(popup.popup.selector.removeBatch).toHaveBeenCalledExactlyOnceWith(['44']);
+  expect(popup.popup.selector.removeBatch).toHaveBeenCalledExactlyOnceWith([44]);
   expect(popup.toasts()).toEqual(['StorySharedTo']);
   expect(popup.field().textContent).toBe('look');
 
