@@ -267,7 +267,7 @@ jobs:
           PLAYWRIGHT_TRACING_NO_WEBSOCKET_FRAMES: '1'
           TWEB_PRIVATE_AUTH_OUTPUT_DIR: ${{ runner.temp }}/custom-server-playwright-results/guest-signup
           TWEB_OWN_SERVER_KEY_FILE: ${{ runner.temp }}/teagram-custom-server-public.pem
-        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --grep 'creates a guest on the real custom server without Turnstile and restores it after reload|opens a hosted invite only after consent and signs up on its named server|adds a hosted invite account in the reserved slot on its manually selected server|creates a guest on the default server and opens a v1 profile link|completes one key exchange before|refused at the limit succeeds on a later|signs up over the worker of|is refused with a toast'
+        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --grep 'creates a guest on the real custom server without Turnstile and restores it after reload|opens a hosted invite only after consent and signs up on its named server|adds a hosted invite account in the reserved slot on its manually selected server|creates a guest on the default server and opens a v1 profile link|completes one key exchange before|refused at the limit succeeds on a later|signs up over the worker of|is refused with a toast|is refused on the card'
 
       - name: Upload hosted-invite browser screenshots
         if: ${{ always() && steps.custom-server-guest-smoke.outcome == 'success' }}
@@ -324,7 +324,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/custom-server-playwright-report.json
           TWEB_PRIVATE_AUTH_OUTPUT_DIR: ${{ runner.temp }}/custom-server-playwright-results/sign-in
           TWEB_OWN_SERVER_KEY_FILE: ${{ runner.temp }}/teagram-custom-server-public.pem
-        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --reporter=list,json --grep-invert 'creates a guest on the real custom server without Turnstile and restores it after reload|opens a hosted invite only after consent and signs up on its named server|adds a hosted invite account in the reserved slot on its manually selected server|creates a guest on the default server and opens a v1 profile link|completes one key exchange before|refused at the limit succeeds on a later|signs up over the worker of|is refused with a toast'
+        run: pnpm exec playwright test -c playwright.private-auth.config.ts e2e/customServerLocalSignIn.spec.ts --project=chromium --workers=1 --reporter=list,json --grep-invert 'creates a guest on the real custom server without Turnstile and restores it after reload|opens a hosted invite only after consent and signs up on its named server|adds a hosted invite account in the reserved slot on its manually selected server|creates a guest on the default server and opens a v1 profile link|completes one key exchange before|refused at the limit succeeds on a later|signs up over the worker of|is refused with a toast|is refused on the card'
 
       - name: Stop the local Teagram server
         if: always()

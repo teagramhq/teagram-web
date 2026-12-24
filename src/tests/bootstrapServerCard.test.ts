@@ -27,6 +27,23 @@ const OWN = 'web.teagram.io';
 const ID = 'custom-' + 'a'.repeat(64);
 const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
+// version 1, type 4 (chat invite); a host, in base 40, is named before the hash
+function chatLink(host?: string) {
+  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
+  let value = BigInt(0);
+  for(const character of host || '') value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
+  const name: number[] = [];
+  for(; value > BigInt(0); value >>= BigInt(8)) name.unshift(Number(value & BigInt(255)));
+  const bytes = host ? [0x64, name.length, ...name] : [0x44];
+  return '#~' + btoa(String.fromCharCode(...bytes, ...new Array(16).fill(0xbb)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function openInAddressBar(hash: string) {
+  (location as any).hash = hash;
+  window.dispatchEvent(new Event('hashchange'));
+}
+
 function profile(host: string, pinState: 'match' | 'mismatch' | 'first-use' = 'match') {
   const pin = {host, endpoint: `wss://${host}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)};
   const server = {
@@ -336,6 +353,140 @@ describe('a link without a host opened before the app is there', () => {
     await vi.waitFor(() => expect(root().textContent).toContain('This link is for Teagram\'s server'));
     expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, false);
     expect(hostField().value).toBe(OTHER);
+  });
+});
+
+describe('a link that names web.teagram.io, opened while another server is checked', () => {
+  const NAMED = chatLink(OWN);
+
+  async function switching() {
+    const other = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? Promise.resolve(profile(OWN)) : other.promise);
+    const context = await setup();
+    await context.card.change();
+    type(hostField(), OTHER);
+    press('Next');
+    return {...context, other};
+  }
+
+  async function expectOwn(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledWith(OWN, 'default', expect.anything()));
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OWN);
+    expect(reload).not.toHaveBeenCalled();
+  }
+
+  it('cancels the switch', async() => {
+    const {dependencies, other} = await switching();
+
+    openInAddressBar(NAMED);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything()));
+    other.resolve(profile(OTHER));
+
+    await expectOwn(dependencies);
+  });
+
+  it('cancels the switch when the other server answers before the link is read', async() => {
+    const {dependencies, other} = await switching();
+
+    openInAddressBar(NAMED);
+    other.resolve(profile(OTHER));
+
+    await expectOwn(dependencies);
+  });
+
+  it('leaves a link for a third server to the app', async() => {
+    const {dependencies, other} = await switching();
+
+    openInAddressBar(chatLink('third.example'));
+    other.resolve(profile(OTHER));
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('a link without a host with server.teagram.io saved', () => {
+  const HOST = 'server.teagram.io';
+
+  async function saved() {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const context = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    context.dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    return {...context, discovery};
+  }
+
+  async function expectRefused(context: Awaited<ReturnType<typeof saved>>, connecting: Promise<void>) {
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(context.capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(context.dependencies.startApp).not.toHaveBeenCalled();
+    context.discovery.resolve(profile(HOST));
+    await connecting;
+    expect(context.dependencies.startApp).toHaveBeenCalledOnce();
+  }
+
+  it('is refused when it arrives while the server is contacted', async() => {
+    const context = await saved();
+    const connecting = context.card.own(HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    context.capture.capturePrivateUsernameInviteFragment(INVITE);
+
+    await expectRefused(context, connecting);
+  });
+
+  it('is refused before the server is contacted when it arrived while the card loaded', async() => {
+    const context = await saved();
+    let held: string;
+    mocks.resolveServerProfile.mockImplementation(() => {
+      held = context.capture.getCapturedPrivateUsernameInvite();
+      return context.discovery.promise;
+    });
+    const connecting = context.card.own(HOST);
+    context.capture.capturePrivateUsernameInviteFragment(INVITE);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    expect(held).toBeUndefined();
+    await expectRefused(context, connecting);
+  });
+
+  it('leaves the address when it is a chat link', async() => {
+    const context = await saved();
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    const connecting = context.card.own(HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(chatLink());
+
+    await vi.waitFor(() => expect(replaced).toHaveBeenCalledWith(history.state, '', '/'));
+    await expectRefused(context, connecting);
+  });
+});
+
+describe('a slow return visit to another server', () => {
+  it('keeps the saved address locked until the check fails', async() => {
+    saveOther();
+    let fail: (error: Error) => void;
+    mocks.resolveServerProfile.mockReturnValue(new Promise((_resolve, reject) => fail = reject));
+    const {card} = await setup();
+
+    const checking = card.saved(OTHER, 1000, OTHER);
+    await vi.waitFor(() => expect(root()).not.toBeNull(), {timeout: 3000});
+
+    expect(root().textContent).toContain('Checking');
+    expect(hostField().value).toBe(OTHER);
+    expect(hostField().readOnly).toBe(true);
+
+    fail(new Error('offline'));
+    await checking;
+
+    expect(hostField().readOnly).toBe(false);
+    expect(button('Try again')).toBeDefined();
   });
 });
 

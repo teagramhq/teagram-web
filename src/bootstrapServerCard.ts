@@ -23,7 +23,7 @@ import {
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import type {BootShellString} from '@config/bootShell';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink, isForTeagramServer} from '@helpers/refusedServerLink';
+import {getRefusedServerLink, isForTeagramServer, namesLinkHost} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {createBootSignInCard, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
@@ -92,11 +92,11 @@ function sameServer(choice: string, host: string) {
   }
 }
 
-// the saved server, when it is not Teagram's
+// the saved server, when a link without a host can't be opened on it: any but web.teagram.io
 function savedOtherServer() {
   try {
     const host = normalizeServerHost(read(SERVER_CHOICE_KEY));
-    return isOwnServerHost(host) ? undefined : host;
+    return host === DEFAULT_SERVER_HOST ? undefined : host;
   } catch{
     return;
   }
@@ -160,11 +160,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let onLink: () => void = () => {};
   // the server the app is being loaded for
   let appHost: string;
+  // a link that is being read or dropped; nothing is saved or loaded before it is
+  let linkPending: Promise<unknown>;
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
   function linkOpened() {
     if(!card || card.view.gone) return;
-    const other = appHost && !isOwnServerHost(appHost) ? appHost : undefined;
+    const other = appHost && appHost !== DEFAULT_SERVER_HOST ? appHost : undefined;
     if(other) void dependencies.dropWaitingLink(other);
     else onLink();
   }
@@ -182,6 +184,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     location.reload();
   }
 
+  // one that names a host is this card's business only when the host is Teagram's
+  function whenForTeagram(fragment: string, opened: () => void) {
+    if(!namesLinkHost(fragment)) opened();
+    else linkPending = isForTeagramServer(fragment).then((ours) => ours && opened(), reportUnreadLink);
+  }
+
   async function refuseLink(host: string) {
     const {hash} = location;
     const unreadable = hash.startsWith('#~') &&
@@ -190,16 +198,15 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
-    if(!fragment.startsWith('#~Z')) linkOpened();
-    // one that names its host is this card's business only when the host is Teagram's
-    else void isForTeagramServer(fragment).then((ours) => ours && linkOpened(), reportUnreadLink);
-  });
+  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenForTeagram(fragment, linkOpened));
   window.addEventListener('hashchange', () => {
-    if(!location.hash.startsWith('#~') || location.hash.startsWith('#~Z')) return;
+    if(!location.hash.startsWith('#~')) return;
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
-    if(card && !card.view.gone) getCapturedPrivateUsernameInvite(true);
-    linkOpened();
+    const older = getCapturedPrivateUsernameInvite();
+    whenForTeagram(location.hash, () => {
+      if(card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) getCapturedPrivateUsernameInvite(true);
+      linkOpened();
+    });
   });
 
   async function getCard() {
@@ -277,8 +284,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
     let submit = !!options.submit;
     let connected = false;
-    const base: BootCardState = {createAccount: false, foot: otherServerLink()};
-    const waiting = () => view.update({...base, busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
+    // as at startup: under server.teagram.io, a link without a host is refused
+    const refuses = host !== DEFAULT_SERVER_HOST;
+    const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refuses ? refusedLine(host) : undefined});
+    const waiting = () => view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
 
     onSubmit = () => {
       if(view.state.retry) {
@@ -299,6 +308,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onCreateAccount = onCancel = onHostInput = () => {};
     onLink = () => {
+      if(refuses) {
+        linkPending = refuseLink(host).catch(reportUnreadLink);
+        return;
+      }
       // the link is meant for this server; what was typed or pressed before it is not sent with it
       submit = false;
       view.username = '';
@@ -307,9 +320,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
 
     if(options.pressed || submit) waiting();
-    else view.update(base);
+    else view.update(base());
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
+    // one that arrived while the card was still loading
+    if(refuses && getCapturedPrivateUsernameInvite()?.startsWith('#~R')) onLink();
 
     try {
       const profile = await resolveServerProfile(host, fetch, attempt.signal);
@@ -317,6 +332,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!await dependencies.probeWebSocket(profile.server.target.endpoint, attempt.signal)) {
         throw new Error('The WebSocket probe failed');
       }
+      await linkPending;
       if(!attempt.current()) return;
 
       const previousId = read(ACTIVE_SERVER_ID_KEY) || 'default';
@@ -346,7 +362,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // the previous server's worker still controls this page: only a reload drops it
       if(previousId !== profile.id && navigator.serviceWorker?.controller) {
         if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
-          view.update({...base, retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
+          view.update({...base(), retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
           view.show();
           return;
         }
@@ -368,7 +384,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         error instanceof Error && /safely confirm/.test(error.message) ? 'Teagram.Server.PinUnavailable' :
           error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError' ? 'Teagram.Server.SaveFailed' :
             'Teagram.Server.OwnUnreachable';
-      view.update({...base, retry: true, error: {key}});
+      view.update({...base(), retry: true, error: {key}});
       view.show();
     }
   }
@@ -535,12 +551,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // Another server: discovery, its key by pin, the WebSocket probe, then the choice.
     // `baseline` is the choice as it was when this check was asked for; `dropping` is a waiting link
     // on its way out, which the server must not be contacted before
-    async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>) {
+    async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>, lockHost?: boolean) {
       const attempt = begin();
       checking = host;
       reloadToRetry = false;
       const usernameReadOnly = !!pressed.name;
-      view.update({...idle(), busy: 'Teagram.Server.Checking', usernameReadOnly});
+      const working = (): BootCardState => ({...idle(), ...(lockHost && {field: 'readOnly'})});
+      view.update({...working(), busy: 'Teagram.Server.Checking', usernameReadOnly});
       if(dropping) {
         try {
           await dropping;
@@ -599,8 +616,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
       }
 
-      view.update({...idle(), busy: 'Teagram.Server.Connecting', locked: true, usernameReadOnly});
+      view.update({...working(), busy: 'Teagram.Server.Connecting', locked: true, usernameReadOnly});
       const reachable = await dependencies.probeWebSocket(server.target.endpoint, attempt.signal);
+      await linkPending;
       if(!attempt.current()) return;
       if(!reachable) {
         fail('Teagram.Server.WebSocketFailed', true, [location.origin]);
@@ -712,17 +730,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onLink = () => {
       if(fixed) return;
-      if(saved && !isOwnServerHost(saved)) {
+      if(saved && saved !== DEFAULT_SERVER_HOST) {
         // a change to another server that is under way is over: the link must not end up there
         if(checking && checking !== saved) {
           begin();
           takeUsernameToSubmit(checking);
           checking = '';
           view.username = '';
-          view.host = saved;
+          view.host = options.value || '';
           view.update(idle());
         }
-        void refuseLink(saved);
+        linkPending = refuseLink(saved).catch(reportUnreadLink);
         return;
       }
       // Teagram's server's link: what was typed or is being checked for another server is over
@@ -766,7 +784,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(draft) view.username = draft;
       view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: dependencies.addingAccount() ? undefined : 'Teagram.Server.UseTeagram'});
       show();
-      await check(host, NOT_PRESSED, baseline);
+      await check(host, NOT_PRESSED, baseline, undefined, true);
     },
 
     // a tab opened for a linked server, which is not confirmed or has changed

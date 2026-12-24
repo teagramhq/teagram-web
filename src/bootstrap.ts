@@ -26,7 +26,7 @@ import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
-import {dropWaitingLink} from '@helpers/refusedServerLink';
+import {dropWaitingLink, refuseOpenedLinks} from '@helpers/refusedServerLink';
 import {storeUsernameDraft} from '@helpers/serverUsername';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
@@ -243,6 +243,8 @@ async function startServerApp(host: string, id: string, discovered: DiscoveredSe
   setActiveContext(id, host, discovered.target, discovered);
   setConnectPolicy(host, discovered.target, true);
   setServerSelectionAction(createAppAction(host));
+  // before the app listens for links
+  if(host !== DEFAULT_SERVER_HOST) refuseOpenedLinks(host);
   if(hasDeferredPrivateUsernameInviteAccountHandoff()) await startPrivateUsernameInviteHandoff();
   await import('./index');
 }

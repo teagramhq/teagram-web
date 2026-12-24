@@ -631,6 +631,24 @@ function hostedInvite(host: string) {
   return Buffer.from([0x65, bytes.length, ...bytes, ...Buffer.from(INVITE_SECRET, 'hex')]).toString('base64url');
 }
 
+test('a chat link that names web.teagram.io, opened while another server is checked, cancels the switch', async({page}, testInfo) => {
+  // type 4, its host in base 40 before the hash
+  const chat = Buffer.from(hostedInvite('web.teagram.io'), 'base64url');
+  const named = Buffer.from([0x64, ...chat.subarray(1, 2 + chat[1]), ...Buffer.alloc(16, 0xcd)]).toString('base64url');
+  await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'open'}});
+  await useAnother(page).click();
+  await serverField(page).fill(OTHER_HOST);
+  await serverField(page).press('Enter');
+  await expect(card(page).getByRole('button', {name: /Checking/})).toBeVisible();
+
+  await page.evaluate((hash) => { location.hash = hash; }, `#~${named}`);
+
+  await appTookOver(page);
+  await expect(page.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
+  await expect(serverField(page)).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe('web.teagram.io');
+});
+
 for(const saved of [OTHER_HOST, 'server.teagram.io']) {
   for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
     test(`an invite ${kind} is refused with ${saved} saved and reaches no form`, async({page}, testInfo) => {

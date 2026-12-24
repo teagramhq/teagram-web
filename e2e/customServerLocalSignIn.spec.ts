@@ -72,6 +72,86 @@ async function installHostedInviteAuthCallRecorder(context: BrowserContext) {
   });
 }
 
+// Everything an invite code could leave the page through: what is sent over HTTP, what the app hands its
+// workers, the console, the history and the stored data. Returns where either encoding of it turned up.
+async function watchInviteLeaks(page: Page, encodings: string[]) {
+  const sent: string[] = [];
+  const logged: Array<Promise<string>> = [];
+  const context = page.context();
+  context.on('request', (request) => {
+    sent.push(`${request.url()}\n${JSON.stringify(request.headers())}\n${request.postData() || ''}`);
+  });
+  context.on('console', (message) => {
+    logged.push(Promise.all(message.args().map((arg) => arg.jsonValue().then((value) => JSON.stringify(value), () => '')))
+    .then((values) => [message.text(), ...values].join(' ')));
+  });
+  await context.addInitScript(() => {
+    const seen = {calls: [] as string[], history: [] as string[], storage: [] as string[]};
+    (window as any).__inviteLeaks = seen;
+    const text = (value: unknown) => JSON.stringify(value, (_key, item) => typeof(item) === 'bigint' ? String(item) : item) || '';
+    for(const name of ['pushState', 'replaceState'] as const) {
+      const native = history[name].bind(history);
+      history[name] = (state: unknown, unused: string, url?: string | URL | null) => {
+        seen.history.push(`${text(state)} ${url ?? ''}`);
+        native(state, unused, url);
+      };
+    }
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(this: Storage, key: string, value: string) {
+      seen.storage.push(`${key} ${value}`);
+      setItem.call(this, key, value);
+    };
+    // the recorder installed before this one still gets the proxy
+    const earlier = Object.getOwnPropertyDescriptor(window, 'apiManagerProxy')?.set;
+    Object.defineProperty(window, 'apiManagerProxy', {
+      configurable: true,
+      set(proxy: any) {
+        delete (window as any).apiManagerProxy;
+        if(earlier) earlier.call(window, proxy);
+        else (window as any).apiManagerProxy = proxy;
+        const invoke = proxy.invoke.bind(proxy);
+        proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+          // the one place the code belongs
+          const signIn = type === 'manager' && payload?.method === 'invokeApi' && payload.args[0] === 'auth.signIn';
+          seen.calls.push(text(signIn ? {...payload, args: [payload.args[0], {...payload.args[1], phone_code: undefined}]} : payload));
+          return invoke(type, payload, ...args);
+        };
+      }
+    });
+  });
+
+  return async() => {
+    const kept = await page.evaluate(async() => {
+      const read = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const stored = [JSON.stringify({...localStorage}), JSON.stringify({...sessionStorage})];
+      for(const {name} of await indexedDB.databases()) {
+        const database = await read(indexedDB.open(name!));
+        for(const store of Array.from(database.objectStoreNames)) {
+          const objects = database.transaction(store).objectStore(store);
+          const [keys, values] = await Promise.all([read(objects.getAllKeys()), read(objects.getAll())]);
+          stored.push(JSON.stringify([keys, values], (_key, item) => typeof(item) === 'bigint' ? String(item) : item));
+        }
+        database.close();
+      }
+      const seen = (window as any).__inviteLeaks as {calls: string[], history: string[], storage: string[]};
+      return {
+        calls: seen.calls,
+        history: [...seen.history, location.href, JSON.stringify(history.state), ...(window as any).navigation.entries().map((entry: any) => entry.url)],
+        storage: [...seen.storage, ...stored]
+      };
+    });
+    const places = {requests: sent, console: await Promise.all(logged), ...kept};
+    // a recorder that saw nothing would prove nothing
+    for(const [place, texts] of Object.entries(places)) expect(texts.length, place).toBeGreaterThan(0);
+    return Object.entries(places)
+    .filter(([, texts]) => texts.some((text) => encodings.some((code) => text.toLowerCase().includes(code.toLowerCase()))))
+    .map(([place]) => place);
+  };
+}
+
 function deleteUnboundCustomServerAuthKeys() {
   const databaseUrl = process.env.TG_POSTGRES_DSN;
   if(process.env.CI !== 'true' || !databaseUrl) {
@@ -3200,7 +3280,8 @@ for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
   test(`an invite in ${opened} signs up over the worker of Teagram's own server`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const handle = `own_invite_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
-    const fragment = `#~${Buffer.from([0x45, ...Buffer.from(issueRegistrationInvite(handle), 'hex')]).toString('base64url')}`;
+    const secret = issueRegistrationInvite(handle);
+    const fragment = `#~${Buffer.from([0x45, ...Buffer.from(secret, 'hex')]).toString('base64url')}`;
     const socketHosts: string[] = [];
     // the app's sockets, not the dev server's
     page.on('websocket', (socket) => {
@@ -3210,6 +3291,7 @@ for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
 
     await withOwnServer(testInfo, page.context(), () => false, async({origin}) => {
       await installHostedInviteAuthCallRecorder(page.context());
+      const inviteLeaks = await watchInviteLeaks(page, [secret, fragment.slice(2)]);
       await captureWorkerTarget(page);
       await page.goto(`${origin}/?noServiceWorker=1${opened === 'a fresh page' ? fragment : ''}`, {waitUntil: 'domcontentloaded'});
       await waitForAppSignInCard(page, APP_HOST);
@@ -3226,8 +3308,10 @@ for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
       await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
 
       // the worker that sent `auth.signIn`: the own server's endpoint and key, not the build's target
-      const methods = await page.evaluate(() => (window as any).__hostedInviteAuthCalls.map((call: {method: string}) => call.method));
-      expect(methods).toContain('auth.signIn');
+      const calls = await page.evaluate(() => (window as any).__hostedInviteAuthCalls as Array<{method: string, params?: Record<string, unknown>}>);
+      expect(calls.find(({method}) => method === 'auth.signIn')?.params?.phone_code === secret).toBe(true);
+      // the address the visitor opened is the one request that may name it, and a fragment is never sent
+      expect(await inviteLeaks()).toEqual([]);
       const target = await readWorkerTarget(page);
       expect(target.endpoint).toBe(SERVER_WSS_ENDPOINT);
       const ownKey = createPublicKey(readFileSync(process.env.TWEB_OWN_SERVER_KEY_FILE!)).export({type: 'spki', format: 'der'});
@@ -3259,12 +3343,61 @@ test('a link for Teagram\'s server opened after signing in on another server is 
     await flow.routeContext(page.context());
     // signs in from the card, so this document never loads already signed in
     await flow.signInUser(page, SERVER_HOST, testInfo);
+    // the sign-in card has left for the chats
+    await expect(page.locator('#auth-pages')).toHaveCount(0, {timeout: 60_000});
+    // a chat link, type 4, without a host
+    const chat = Buffer.from([0x44, ...Buffer.alloc(16, 0xcc)]).toString('base64url');
+    await page.evaluate((hash) => { location.hash = hash; }, `#~${chat}`);
+    await expect(page.getByText('This link is for Teagram\'s server')).toContainText(SERVER_HOST);
+    expect(page.url()).not.toContain(chat);
+    await expect(page.getByText('This link is for Teagram\'s server')).toHaveCount(0, {timeout: 30_000});
 
     const code = Buffer.from([0x45, ...Buffer.from('b'.repeat(64), 'hex')]).toString('base64url');
     await page.evaluate((hash) => { location.hash = hash; }, `#~${code}`);
 
     await expect(page.getByText('This link is for Teagram\'s server')).toContainText(SERVER_HOST);
     expect(page.url()).not.toContain(code);
+  } finally {
+    await page.context().close();
+    await flow.edgeProxy.close();
+  }
+});
+
+test('a chat link for Teagram\'s server opened on another server\'s sign-in card is refused on the card', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const flow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-refused-line-'
+  });
+  try {
+    await flow.prepareContext(page.context());
+    await flow.routeContext(page.context());
+    await page.goto(`${appOrigin.origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    const auth = page.locator('#auth-pages');
+    await auth.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
+    const hostInput = auth.getByRole('textbox', {name: 'Server address'});
+    await hostInput.fill(SERVER_HOST);
+    await hostInput.press('Enter');
+    const confirmation = page.getByRole('dialog', {name: 'Confirm this server'});
+    await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click({timeout: 90_000});
+    await waitForAppSignInCard(page, SERVER_HOST);
+
+    const chat = Buffer.from([0x44, ...Buffer.alloc(16, 0xcc)]).toString('base64url');
+    await page.evaluate((hash) => { location.hash = hash; }, `#~${chat}`);
+
+    await expect(auth.getByRole('status').filter({hasText: 'This link is for Teagram\'s server'})).toContainText(SERVER_HOST);
+    expect(page.url()).not.toContain(chat);
   } finally {
     await page.context().close();
     await flow.edgeProxy.close();

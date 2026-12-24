@@ -44,9 +44,11 @@ export function subscribeToRefusedServerLink(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-// `#~Z` names its host; anything else captured is Teagram's server's
+// `#~Y` and `#~Z` codes name their host; any other is Teagram's server's
+export const namesLinkHost = (fragment: string) => /^#~[YZ]/.test(fragment);
+
 export async function isForTeagramServer(fragment: string) {
-  if(!fragment.startsWith('#~Z')) return true;
+  if(!namesLinkHost(fragment)) return true;
   const {decodeFragmentLink} = await import('@lib/fragmentLink');
   try {
     return decodeFragmentLink(fragment).host === DEFAULT_SERVER_HOST;
@@ -67,4 +69,27 @@ export async function dropWaitingLink(host: string, unreadable?: boolean, reject
   if(invite && getCapturedPrivateUsernameInvite() === captured) getCapturedPrivateUsernameInvite(true);
   if(link) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
   refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host));
+}
+
+async function refuseOpenedLink(server: string, hash: string) {
+  if(!await isForTeagramServer(hash)) return;
+  const {isReadableFragment} = await import('@helpers/validateFragmentLink');
+  const unreadable = !await isReadableFragment(hash);
+  // the app would otherwise put the code back in the address
+  (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
+  await dropWaitingLink(server, unreadable, hash);
+}
+
+// Once the app runs on another server than web.teagram.io, it can't open a chat link for Teagram's
+// server: the link is dropped and told, as one that arrives before the app is. An invite has its
+// own capture, registered earlier, which takes it out of the address first.
+export function refuseOpenedLinks(server: string) {
+  // the app intercepts the navigation, which then has no `hashchange`
+  const listener = () => {
+    const {hash} = location;
+    if(!hash.startsWith('#~')) return;
+    void refuseOpenedLink(server, hash).catch((error) => console.error('Could not read the opened link', error));
+  };
+  window.addEventListener('popstate', listener);
+  return () => window.removeEventListener('popstate', listener);
 }
