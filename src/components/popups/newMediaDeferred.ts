@@ -4,8 +4,10 @@ import type {SendFileDetails, UploadedRichMessageMedia} from '@appManagers/appMe
 import type {AnimationItemGroup} from '@components/animationIntersector';
 import type {RichMessageMediaInsertOptions, SendFileParams, WillAttachType} from '@components/popups/newMedia';
 import type wrapMediaSpoiler from '@components/wrappers/mediaSpoiler';
+import type wrapVideo from '@components/wrappers/video';
 import type {concealMediaSpoilerWithAnimation} from '@components/wrappers/mediaSpoiler';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
+import type {MediaSize} from '@helpers/mediaSize';
 import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import type {Middleware} from '@helpers/middleware';
 import type {ObjectURLScope} from '@helpers/objectUrl';
@@ -332,4 +334,77 @@ export async function prepareDocumentPreview(options: {
   } as any;
 
   return {message, cacheContext, img};
+}
+
+// * by the edited blob, so one edit is one file however often it is asked for
+const editedFiles = new WeakMap<Blob, File>();
+
+/** The media editor's result as a file, named after the one that was edited. */
+export function wrapMediaEditorBlobInFile(originalFile: File, editedBlob: Blob, isVideo: boolean) {
+  if(editedFiles.has(editedBlob)) return editedFiles.get(editedBlob);
+
+  let name = originalFile.name;
+
+  const imageTypeToExtMap: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp'
+  };
+
+  if(isVideo) name = name.replace(/\.[^.]+$/, '.mp4');
+  else if(editedBlob.type in imageTypeToExtMap) {
+    const ext = '.' + imageTypeToExtMap[editedBlob.type];
+    name = name.replace(/\.[^.]+$/, ext);
+    if(!name.endsWith(ext)) name = name.replace(/\.+$/, '') + ext;
+  }
+
+  const result = new File([editedBlob], name, {type: editedBlob.type});
+  editedFiles.set(editedBlob, result);
+
+  return result;
+}
+
+/** Draws a saved GIF into its item. */
+export async function attachGifDocument(options: {
+  params: SendFileParams,
+  size: MediaSize,
+  animationGroup: AnimationItemGroup,
+  wrapVideo: typeof wrapVideo,
+  i18n: typeof i18n
+}) {
+  const {params, size, animationGroup, wrapVideo, i18n} = options;
+  const itemDiv = params.itemDiv;
+  itemDiv.classList.add('popup-item-media');
+
+  const doc = params.file as MyDocument;
+  params.width = doc.w;
+  params.height = doc.h;
+  params.duration = doc.duration;
+  params.isAnimated = true;
+
+  itemDiv.style.width = size.width + 'px';
+  itemDiv.style.height = size.height + 'px';
+
+  const loadPromises: Promise<any>[] = [];
+  await wrapVideo({
+    doc,
+    container: itemDiv as HTMLDivElement,
+    boxWidth: size.width,
+    boxHeight: size.height,
+    lazyLoadQueue: null,
+    noInfo: true,
+    group: animationGroup,
+    middleware: params.middlewareHelper.get(),
+    withoutPreloader: true,
+    loadPromises
+  });
+
+  await Promise.all(loadPromises);
+
+  const gifLabel = i18n('AttachGif');
+  gifLabel.classList.add('video-time');
+  itemDiv.append(gifLabel);
+
+  return params;
 }

@@ -187,15 +187,24 @@ export default function showNewMediaPopup(
   const inputFieldMessagePromise = import('@components/inputFieldMessage');
   let context: PopupContextValue;
 
-  // * the files were picked for the chat open now: nothing goes ahead once it is another
+  // * the files were picked to go where the composer is sending now — this chat, this edit, to
+  // * one bot or to everyone: nothing goes ahead once that has changed
   const chatMiddleware = chat.middlewareHelper.get();
+  const {editMsgId} = chat.input;
+  // * the bot a command in the composer is private to, or why there is none
+  const audience = (text?: string) => {
+    const resolution = chat.input.getEphemeralCommandResolution(text || '');
+    return resolution.state === 'resolved' ? resolution.receiverId : resolution.state;
+  };
+  const pickedText = !ignoreInputValue && chat.input.getCurrentInputAsDraft()?.message;
   const origin = {peerId: chat.peerId, threadId: chat.threadId, monoforumThreadId: chat.monoforumThreadId};
-  const cancelIfChatChanged = () => {
-    if(chatMiddleware()) return false;
-    toastNew({langPackKey: 'Teagram.Media.ChatChanged'});
+  const sameTarget = () => chatMiddleware() && chat.input.editMsgId === editMsgId;
+  const cancelSend = () => {
+    toastNew({langPackKey: 'Teagram.Media.TargetChanged'});
     context.destroy();
     return true;
   };
+  const cancelIfTargetChanged = () => !sameTarget() && cancelSend();
 
   const [show, setShow] = createSignal(false); // opens once the files have rendered
   const [titleContent, setTitleContent] = createSignal<HTMLElement>();
@@ -237,7 +246,6 @@ export default function showNewMediaPopup(
   let canShowActions = false;
   let isMediaEditorOpen = false;
 
-  const cachedMediaEditorFiles = new WeakMap<Blob, File>;
   const pendingEditResults = new WeakMap<File, MediaEditorFinalResult>;
   const convertedFiles = new WeakMap<File, {file: File, width: number, height: number, duration: number}>;
   const failedConversions = new WeakSet<File>;
@@ -302,6 +310,8 @@ export default function showNewMediaPopup(
 
   // * what the popup needs only once it is in use: not in the startup bundle
   const loadDeferred = () => import('@components/popups/newMediaDeferred');
+  // * set before anything is attached, for what can't wait for the load
+  let deferred: Awaited<ReturnType<typeof loadDeferred>>;
 
   async function construct() {
     willAttach = {
@@ -310,7 +320,7 @@ export default function showNewMediaPopup(
       group: true
     };
 
-    const [inputFieldMessage, captionMaxLength, canSend, deferred] = await Promise.all([
+    const [inputFieldMessage, captionMaxLength, canSend, loaded] = await Promise.all([
       inputFieldMessagePromise,
       context.managers.apiManager.getLimit('caption'),
       canSendNewMedia({
@@ -320,13 +330,13 @@ export default function showNewMediaPopup(
       loadDeferred().catch(console.error)
     ]);
     // * the popup never opens without it, so nothing in it can get ahead of the load
-    if(!deferred) {
+    if(!(deferred = loaded as typeof deferred)) {
       toastNew({langPackKey: 'Teagram.Media.AttachFailed'});
       context.destroy();
       return;
     }
     // * before the draft is taken
-    if(cancelIfChatChanged()) return;
+    if(cancelIfTargetChanged()) return;
     captionLengthMax = captionMaxLength;
     const InputFieldMessage = inputFieldMessage.default;
 
@@ -873,7 +883,7 @@ export default function showNewMediaPopup(
     const editResult = params.editResult?.getResult();
     if(!editResult || editResult instanceof Promise) return undefined;
 
-    return wrapMediaEditorBlobInFile(params.file as File, editResult.blob, params.editResult?.isVideo);
+    return deferred.wrapMediaEditorBlobInFile(params.file as File, editResult.blob, params.editResult?.isVideo);
   }
 
   async function insertRichMessageMedia(caption: string, entities: MessageEntity[]) {
@@ -927,7 +937,7 @@ export default function showNewMediaPopup(
   }
 
   async function performSend(force = false) {
-    if(cancelIfChatChanged() || fileConversions.size || preparingPhotos.size) { // * or the file doesn't exist yet
+    if(cancelIfTargetChanged() || fileConversions.size || preparingPhotos.size) { // * or the file doesn't exist yet
       return;
     }
 
@@ -988,7 +998,7 @@ export default function showNewMediaPopup(
     const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
       selection.some(({params, cover}, idx) => params !== willAttach.sendFileDetails[idx] || cover !== params.cover);
     const dropChangedSelection = () => {
-      if(cancelIfChatChanged()) return true;
+      if(cancelIfTargetChanged()) return true;
       const changed = selectionChanged();
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
       return changed;
@@ -1063,7 +1073,7 @@ export default function showNewMediaPopup(
     }
 
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
-      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => chatMiddleware() && !selectionChanged()) :
+      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => sameTarget() && !selectionChanged()) :
       undefined;
     if(preparedPaymentResult === PAYMENT_REJECTED) {
       dropChangedSelection(); // * says why, if that is what rejected it
@@ -1200,7 +1210,7 @@ export default function showNewMediaPopup(
         movToVideo(file, progress[1], (info) => infoDeferred.resolve(info), openAnimationDeferred);
       const promise = convertedPromise.then((converted) => {
         convertedFiles.set(file, {
-          file: wrapMediaEditorBlobInFile(file, converted.blob, true),
+          file: deferred.wrapMediaEditorBlobInFile(file, converted.blob, true),
           width: converted.width,
           height: converted.height,
           duration: Math.ceil(converted.duration)
@@ -1720,38 +1730,13 @@ export default function showNewMediaPopup(
     el?.remove();
   }
 
-  function wrapMediaEditorBlobInFile(originalFile: File, editedBlob: Blob, isVideo: boolean) {
-    if(cachedMediaEditorFiles.has(editedBlob)) return cachedMediaEditorFiles.get(editedBlob);
-
-    let name = originalFile.name;
-
-    const imageTypeToExtMap: Record<string, string> = {
-      'image/jpeg': 'jpg',
-      'image/jpg': 'jpg',
-      'image/png': 'png',
-      'image/webp': 'webp'
-    };
-
-    if(isVideo) name = name.replace(/\.[^.]+$/, '.mp4');
-    else if(editedBlob.type in imageTypeToExtMap) {
-      const ext = '.' + imageTypeToExtMap[editedBlob.type];
-      name = name.replace(/\.[^.]+$/, ext);
-      if(!name.endsWith(ext)) name = name.replace(/\.+$/, '') + ext;
-    }
-
-    const result = new File([editedBlob], name, {type: editedBlob.type});
-    cachedMediaEditorFiles.set(editedBlob, result);
-
-    return result;
-  }
-
   async function attachDocument(params: SendFileParams): ReturnType<typeof attachMedia> {
     const {itemDiv} = params;
     itemDiv.classList.add('popup-item-document');
 
     const editResult = await params.editResult?.getResult();
     const file = editResult ?
-      wrapMediaEditorBlobInFile(params.file as File, editResult.blob, params.editResult?.isVideo) :
+      deferred.wrapMediaEditorBlobInFile(params.file as File, editResult.blob, params.editResult?.isVideo) :
       params.file as File;
 
     const isPhoto = getFileMimeType(file).startsWith('image/');
@@ -1836,41 +1821,10 @@ export default function showNewMediaPopup(
     });
   };
 
-  async function attachGifDocument(params: SendFileParams) {
-    const itemDiv = params.itemDiv;
-    itemDiv.classList.add('popup-item-media');
-
+  function attachGifDocument(params: SendFileParams) {
     const doc = params.file as MyDocument;
-    params.width = doc.w;
-    params.height = doc.h;
-    params.duration = doc.duration;
-    params.isAnimated = true;
-
     const size = calcImageInBox(doc.w, doc.h, MAX_WIDTH, 320);
-    itemDiv.style.width = size.width + 'px';
-    itemDiv.style.height = size.height + 'px';
-
-    const loadPromises: Promise<any>[] = [];
-    await wrapVideo({
-      doc,
-      container: itemDiv as HTMLDivElement,
-      boxWidth: size.width,
-      boxHeight: size.height,
-      lazyLoadQueue: null,
-      noInfo: true,
-      group: animationGroup,
-      middleware: params.middlewareHelper.get(),
-      withoutPreloader: true,
-      loadPromises
-    });
-
-    await Promise.all(loadPromises);
-
-    const gifLabel = i18n('AttachGif');
-    gifLabel.classList.add('video-time');
-    itemDiv.append(gifLabel);
-
-    return params;
+    return deferred.attachGifDocument({params, size, animationGroup, wrapVideo, i18n});
   }
 
   function shouldCompress(file: File | MyDocument) {
@@ -1879,10 +1833,13 @@ export default function showNewMediaPopup(
 
   /**
    * Moves what is in the composer into the caption. Only as the popup opens: until then the composer
-   * is the user's, to type in and to leave with its chat.
+   * is the user's, to type in and to leave with its chat. Returns false, taking nothing, if what is
+   * there would now be sent to someone else: a private command has gone from it, or arrived.
    */
   function takeDraft() {
     const currentDraft = chat.input.getCurrentInputAsDraft();
+    if(audience(currentDraft?.message) !== audience(pickedText || '')) return false;
+
     if(currentDraft?.rich_message) {
       // A media caption cannot carry rich_message. Keep the document in the composer.
       toastNew({langPackKey: 'RichMessage.Error.MediaUnsupported'});
@@ -1894,6 +1851,8 @@ export default function showNewMediaPopup(
       chat.input.messageInputField.value = '';
       updateEphemeralComposer();
     }
+
+    return true;
   }
 
   function onRender() {
@@ -1909,13 +1868,16 @@ export default function showNewMediaPopup(
       animationIntersector.setOnlyOnePlayableGroup();
 
       if(!ignoreInputValue && wasDraft) {
-        // * the composer may be another chat's by now: then the draft goes back to its own
-        if(chatMiddleware()) chat.input.setDraft(wasDraft, false, true);
+        // * the composer may be for something else by now: then only a chat's draft goes back
+        if(sameTarget()) chat.input.setDraft(wasDraft, false, true);
         else if(keepsDraft) context.managers.appDraftsManager.syncDraft({...origin, localDraft: wasDraft});
       }
     });
-    if(cancelIfChatChanged()) return;
-    if(!ignoreInputValue) takeDraft();
+    if(cancelIfTargetChanged()) return;
+    if(!ignoreInputValue && !takeDraft()) {
+      cancelSend();
+      return;
+    }
     setShow(true);
 
     const resolveOpenAnimation = () => openAnimationDeferred.resolve();

@@ -504,7 +504,7 @@ const typeInComposer = (page: Page, text: string) => page.evaluate((text) => (wi
 const draftState = (page: Page) => page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
 
 /** Opens the popup over `draftInComposer`, with the encode of its PNG held until `finishEncoding`. */
-async function openWithEncodeHeld(page: Page, {editing = false} = {}) {
+async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a draft'} = {}) {
   await openSandbox(page);
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
@@ -524,14 +524,27 @@ async function openWithEncodeHeld(page: Page, {editing = false} = {}) {
     }) as typeof create;
   });
   await draftInComposer(page, {editing});
-  await page.evaluate(() => (window as any).show());
+  await page.evaluate(({composer, editing}) => {
+    const {input} = (window as any).chatStub;
+    input.messageInputField.value = composer;
+    // `/secret` is a command only its bot is to see
+    input.getEphemeralCommandResolution = (value: string) => value.startsWith('/secret') ?
+      {state: 'resolved', receiverId: 5} :
+      {state: 'none'};
+    input.verifyEphemeralCommand = () => true;
+    if(editing) {
+      input.editMsgId = 10;
+      input.editMessage = {_: 'message', id: 10, mid: 10, pFlags: {}, media: {_: 'messageMediaPhoto'}};
+    }
+    (window as any).show();
+  }, {composer, editing});
 }
 
 /** Waits until the popup's setup is done but for the encode, which comes last. */
 const encodeStarted = (page: Page) => page.waitForFunction(() => !!(window as any).encodeStarted);
 
 const switchChat = (page: Page) => page.evaluate(() => (window as any).chatStub.middlewareHelper.clean());
-const chatChanged = 'The chat changed, so nothing was sent.';
+const chatChanged = 'The chat or message changed, so nothing was sent.';
 
 test('a chat left while the popup waits for its previews never gets it', async({page}) => {
   let load: () => void;
@@ -591,6 +604,76 @@ for(const editing of [false, true]) {
     expect(await draftState(page)).toEqual({composer: 0, saved: editing ? [] : ['newer text'], value: ''});
   });
 }
+
+const sends = (page: Page) => page.evaluate(() => window.popupSandbox.calls()
+.filter(({method}) => method === 'sendGrouped' || method === 'editMessageMedia')
+.map(({method, args}) => ({method, ephemeralReceiverId: (args[0] as any).ephemeralReceiverId as number})));
+
+// the files were picked to go where the composer was sending then
+for(const [was, becomes, what] of [
+  ['/secret', '', 'a private command sent'],
+  ['hello', '/secret', 'a private command typed']
+]) {
+  test(`${what} while a photo is encoded keeps the popup shut`, async({page}) => {
+    await openWithEncodeHeld(page, {composer: was});
+    await encodeStarted(page);
+    await typeInComposer(page, becomes);
+    await page.evaluate(() => (window as any).finishEncoding());
+
+    await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+    await page.waitForTimeout(500);
+    await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
+    expect(await sends(page)).toEqual([]);
+    expect(await draftState(page)).toEqual({composer: 0, saved: [], value: becomes});
+  });
+}
+
+test('a photo picked for a private command goes to its bot alone', async({page}) => {
+  await openWithEncodeHeld(page, {composer: '/secret'});
+  await page.evaluate(() => (window as any).finishEncoding());
+
+  const popup = page.locator('.popup-new-media.active');
+  await popup.locator('.btn-primary').first().click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  expect(await sends(page)).toEqual([{method: 'sendGrouped', ephemeralReceiverId: 5}]);
+});
+
+test('an edit cancelled while its new photo is encoded posts nothing', async({page}) => {
+  await openWithEncodeHeld(page, {editing: true});
+  await encodeStarted(page);
+  await page.evaluate(() => {
+    const {input} = (window as any).chatStub;
+    input.editMsgId = input.editMessage = undefined;
+    input.messageInputField.value = 'the draft from before';
+  });
+  await page.evaluate(() => (window as any).finishEncoding());
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+  expect(await draftState(page)).toEqual({composer: 0, saved: [], value: 'the draft from before'});
+});
+
+test('an edit that ends behind the open popup gets nothing from Send', async({page}) => {
+  await openWithEncodeHeld(page, {editing: true});
+  await page.evaluate(() => (window as any).finishEncoding());
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
+
+  await page.evaluate(() => {
+    const {input} = (window as any).chatStub;
+    input.editMsgId = input.editMessage = undefined;
+  });
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await expect(popup).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+  // the edited text is not left behind as if it were new
+  expect((await draftState(page)).composer).toBe(0);
+});
 
 test('a chat left behind an open popup gets nothing from Send', async({page}) => {
   await openSandbox(page);

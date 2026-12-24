@@ -4601,7 +4601,7 @@ const lang = {
   'Teagram.Media.PhotoPreparationFailed': '%@ couldn\'t be prepared. Remove it or press Send to try again.',
   'Teagram.Media.PhotoUnreadable': '%@ couldn\'t be opened. Close this and attach your files again without it.',
   'Teagram.Media.AttachFailed': 'Your files couldn\'t be opened. Reload the page and attach them again.',
-  'Teagram.Media.ChatChanged': 'The chat changed, so nothing was sent.',
+  'Teagram.Media.TargetChanged': 'The chat or message changed, so nothing was sent.',
   'Teagram.Media.SelectionChanged': 'Attachments changed, so nothing was sent. Send again.',
   'Teagram.Invite.Title': 'Invite friends',
   'Teagram.Invite.Title.SearchKeywords': 'invite, link, friends, sign up',
