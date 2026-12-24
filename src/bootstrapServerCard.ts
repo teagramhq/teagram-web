@@ -215,7 +215,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const invite = getCapturedPrivateUsernameInvite() !== undefined;
       onSubmit = () => {
         (submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username);
-        sessionStorage.setItem(SERVER_READY_KEY, host);
+        try {
+          sessionStorage.setItem(SERVER_READY_KEY, host);
+        } catch(error) {
+          // without it the reload checks the server on the card first, and still loads the app
+          console.error('Could not remember the checked server', error);
+        }
         location.reload();
       };
       onFoot = () => leaveForServerField(host, view.username);
@@ -225,8 +230,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         foot: 'Teagram.Server.UseAnother',
         serverLine: own ? undefined : host,
         retry: true,
-        error: {key: invite ? 'Teagram.Server.LoadFailedInvite' :
-          own ? 'Teagram.Server.OwnUnreachable' : 'Teagram.Server.Unreachable'}
+        error: {key: invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed'}
       });
       view.show();
     }
@@ -338,7 +342,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   function leaveForServerField(host: string, username: string) {
-    sessionStorage.setItem(SERVER_CHANGE_KEY, host);
+    try {
+      sessionStorage.setItem(SERVER_CHANGE_KEY, host);
+    } catch(error) {
+      console.error('Could not prepare server change', error);
+      card.view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+      return;
+    }
     storeUsernameDraft(host, username);
     location.reload();
   }
@@ -529,11 +539,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
       // a linked server's tab records its own profile, also for the server that is already active
       if(onSelected) {
-        try {
-          keepUsername(host, pressed);
-        } catch(error) {
-          console.error('Could not keep the username', error);
-        }
+        keepUsername(host, pressed);
         await onSelected(host);
         return;
       }

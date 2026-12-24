@@ -58,6 +58,7 @@ if(import.meta.hot) import.meta.hot.accept();
 type Spec = Extract<CardSpec, {name: 'signIn'}>;
 const log = logger('PrivateSignInCard');
 type PrivateUsernameUiError =
+  | 'serverSaveFailed'
   | 'credentials'
   | 'network'
   | 'tooManyAttempts'
@@ -220,7 +221,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   // The other choice, last on the card. A linked server's tab and a second account keep theirs.
   const foot = server && !server.locked && getCurrentAccount() === 1 ?
-    createServerFoot(() => server.change(usernameField.value)) : undefined;
+    createServerFoot(() => {
+      if(!server.change(usernameField.value)) showError('serverSaveFailed');
+    }) : undefined;
   foot?.button.append(i18n('Teagram.Server.UseAnother'));
   createEffect(() => {
     if(foot) foot.button.disabled = submitting() || guestSubmitting();
@@ -887,6 +890,8 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
 
   function errorContent() {
     switch(error()) {
+      case 'serverSaveFailed':
+        return i18n('Teagram.Server.SaveFailed');
       case 'credentials':
         return 'invalid username or password';
       case 'network':

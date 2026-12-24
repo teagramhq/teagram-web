@@ -2,9 +2,14 @@ import {SERVER_LOGIN_USERNAME_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serv
 
 // A username carried across the reload a server change causes, with the server it was typed for:
 // it is only ever shown, or sent, there.
+// A name that cannot be kept is typed again. What a reload itself needs, the caller writes and reports.
 function store(key: string, host: string, username: string) {
-  if(username) sessionStorage.setItem(key, JSON.stringify({host, username}));
-  else sessionStorage.removeItem(key);
+  try {
+    if(username) sessionStorage.setItem(key, JSON.stringify({host, username}));
+    else sessionStorage.removeItem(key);
+  } catch(error) {
+    console.error('Could not keep the username', error);
+  }
 }
 
 function take(key: string, host: string) {

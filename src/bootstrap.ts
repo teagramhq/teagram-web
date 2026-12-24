@@ -227,12 +227,13 @@ function createAppAction(host: string, locked?: boolean): ServerSelectionAction 
     change(username = '') {
       try {
         sessionStorage.setItem(SERVER_CHANGE_KEY, host);
-        storeUsernameDraft(host, username);
       } catch(error) {
         console.error('Could not prepare server change', error);
-        return;
+        return false;
       }
+      storeUsernameDraft(host, username);
       location.reload();
+      return true;
     }
   };
 }

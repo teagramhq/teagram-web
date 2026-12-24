@@ -189,6 +189,34 @@ test('a first visit shows the username step for Teagram\'s server and connects o
   expect(seen.pageErrors).toEqual([]);
 });
 
+test('"Create account" on a first visit opens the form once the server is connected', async({page}, testInfo) => {
+  await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'open'}});
+  const createAccount = card(page).getByRole('button', {name: 'Create account', exact: true});
+
+  // drawn disabled until then
+  await expect(createAccount).toBeDisabled();
+  await appTookOver(page);
+  await createAccount.click();
+
+  await expect(card(page).getByRole('textbox', {name: 'Display name'})).toBeVisible();
+  await expect(serverField(page)).toHaveCount(0);
+  await expectNoFullScreenPages(page);
+});
+
+test('"Use another server" says so when the browser refuses to remember it', async({page}, testInfo) => {
+  await openWeb(page, testInfo, {api: {registrationMode: 'closed'}});
+  await appTookOver(page);
+  await page.evaluate(() => {
+    sessionStorage.setItem = () => { throw new DOMException('denied', 'QuotaExceededError'); };
+    Storage.prototype.setItem = sessionStorage.setItem;
+  });
+
+  await useAnother(page).click();
+
+  await expect(card(page).getByRole('alert')).toContainText('Could not save this server');
+  await expectNoFullScreenPages(page);
+});
+
 test('a key exchange refused at the limit is tried three times and leaves the username step', async({page}, testInfo) => {
   const seen = await openWeb(page, testInfo, {refuseExchanges: true});
 
@@ -258,7 +286,7 @@ test('an app that fails to load after "Try again" is said on the card', async({p
   await tryAgain.click();
   await expect.poll(() => seen.requests.some((url) => new URL(url).pathname === '/src/index.ts'), {timeout: 30_000}).toBe(true);
   await expect(tryAgain).toBeVisible();
-  await expect(alert).toContainText('Could not connect to Teagram\'s server');
+  await expect(alert).toHaveText('Teagram couldn\'t load. Try again.');
   await expect(username(page)).toHaveValue(USERNAME);
   await expect(username(page)).toBeEditable();
   await expect(useAnother(page)).toBeEnabled();

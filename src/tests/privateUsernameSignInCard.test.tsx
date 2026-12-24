@@ -203,7 +203,7 @@ const SENT_CODE = {
 const USERNAME = 'Alice_123';
 
 function serverAction(host: string) {
-  return {host, change: vi.fn()} satisfies ServerSelectionAction;
+  return {host, change: vi.fn(() => true)} satisfies ServerSelectionAction;
 }
 
 const button = (label: string) => [...document.querySelectorAll('button')].find((element) => element.textContent === label);
@@ -616,6 +616,17 @@ describe('private username sign-in card', () => {
     button('Create account').click();
     expect(document.querySelector<HTMLInputElement>('input[aria-label="Server address"]')?.readOnly).toBe(true);
     expect(footLink()).toBeUndefined();
+  });
+
+  it('says so on the card when the other choice cannot be prepared', async() => {
+    const action = serverAction('web.teagram.io');
+    action.change.mockReturnValue(false);
+    setServerSelectionAction(action);
+    mount();
+
+    footLink().click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Teagram.Server.SaveFailed'));
   });
 
   it('disables the other choice while the card works', async() => {

@@ -30,7 +30,8 @@ export type ServerSelectionAction = {
   host: string,
   // a linked-server or account tab: the server is fixed
   locked?: boolean,
-  change: (username?: string) => void
+  // false when this browser refuses to remember the choice, and nothing happened
+  change: (username?: string) => boolean
 };
 
 let serverSelectionAction: ServerSelectionAction | undefined;

@@ -326,3 +326,45 @@ describe('a link without a host opened before the app is there', () => {
     expect(hostField().value).toBe(OTHER);
   });
 });
+
+describe('an app that fails to load', () => {
+  async function failedLoad() {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const context = await setup();
+    context.dependencies.startApp.mockRejectedValue(new TypeError('chunk'));
+    await context.card.own(OWN);
+    return context;
+  }
+
+  // a browser that refuses every write
+  const refuseWrites = () => vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('denied', 'QuotaExceededError');
+  });
+
+  it('is named as such, not as a connection problem', async() => {
+    await failedLoad();
+
+    expect(root().textContent).toContain('Teagram couldn\'t load. Try again.');
+    expect(root().textContent).not.toContain('Could not connect');
+  });
+
+  it('says so when "Use another server" cannot be remembered', async() => {
+    await failedLoad();
+    refuseWrites();
+
+    press('Use another server');
+
+    expect(root().textContent).toContain('Could not save this server');
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('still reloads on "Try again" when nothing can be remembered', async() => {
+    await failedLoad();
+    type(username(), 'Alice_123');
+    refuseWrites();
+
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+  });
+});

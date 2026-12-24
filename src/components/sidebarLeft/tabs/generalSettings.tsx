@@ -27,6 +27,7 @@ import ChatThemesPicker from '@components/chatThemesPicker';
 import ChatBackgroundStore from '@lib/chatBackgroundStore';
 import appDownloadManager from '@lib/appDownloadManager';
 import {getServerSelectionAction} from '@config/serverSelection';
+import {toastNew} from '@components/toast';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — text size, chat background, animations toggle, lite mode entry
@@ -115,7 +116,9 @@ const ServerSettingsSection = () => {
         <Row.Title>{host}</Row.Title>
       </Row>
       <Show when={server && !server.locked}>
-        <Row clickable={() => server.change()}>
+        <Row clickable={() => {
+          if(!server.change()) toastNew({langPackKey: 'Teagram.Server.SaveFailed'});
+        }}>
           <Row.Icon icon="devices_filled" />
           <Row.Title>{i18n('Teagram.Server.UseAnother')}</Row.Title>
         </Row>

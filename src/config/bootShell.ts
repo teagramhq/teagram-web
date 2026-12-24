@@ -28,6 +28,7 @@ export const BOOT_SHELL_STRINGS = [
   'Teagram.Server.KeyMismatch',
   'Teagram.Server.LinkRefused',
   'Teagram.Server.LinkUnopened',
+  'Teagram.Server.LoadFailed',
   'Teagram.Server.LoadFailedInvite',
   'Teagram.Server.LockedUnreachable',
   'Teagram.Server.OwnKeyMismatch',
@@ -57,7 +58,9 @@ export type BootShell = {
 export function getBootShell(): BootShell {
   try {
     const saved = JSON.parse(localStorage.getItem(BOOT_SHELL_KEY) || 'null');
-    return saved && typeof saved === 'object' ? saved : {};
+    if(!saved || typeof saved !== 'object') return {};
+    // the card splits these: one that is not text would keep it from drawing
+    return Object.values(saved.strings || {}).every((value) => typeof value === 'string') ? saved : {};
   } catch{
     return {};
   }

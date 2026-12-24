@@ -4736,6 +4736,7 @@ const lang = {
   'Teagram.Server.LinkRefused': 'This link is for Teagram\'s server, so it wasn\'t opened on %s. To open it, use Teagram\'s server, then open the link again.',
   'Teagram.Server.LinkUnopened': 'This link couldn\'t be opened in this browser.',
   'Teagram.Server.TryAgain': 'Try again',
+  'Teagram.Server.LoadFailed': 'Teagram couldn\'t load. Try again.',
   'Teagram.Server.LoadFailedInvite': 'Teagram couldn\'t load. Try again, then open your invite link again.',
   'Teagram.Server.Checking': 'Checking…',
   'Teagram.Server.Connecting': 'Connecting…',
