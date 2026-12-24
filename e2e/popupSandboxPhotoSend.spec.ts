@@ -1,4 +1,4 @@
-import {expect, type Page} from '@playwright/test';
+import {expect, type Locator, type Page} from '@playwright/test';
 import {test} from './workerContext';
 
 // The server takes a photo as JPEG only. What the send popup hands to the app is checked here, in a
@@ -257,6 +257,17 @@ test('Send waits for the spoiler preview that is being made', async({page}) => {
   expect(sent).toEqual([true]);
 });
 
+/**
+ * Waits for the message a failed preview raises, then puts it away: the next click anywhere only
+ * does that, so one that arrives late would swallow the click meant for Send.
+ */
+async function dismissToast(page: Page, popup: Locator, text?: string) {
+  const toast = page.locator('.toast.is-visible');
+  await expect(toast).toHaveText(text || /couldn't be prepared/);
+  await popup.locator('.popup-title').click();
+  await expect(toast).toHaveCount(0);
+}
+
 /** Chooses a spoiler for a photo whose preview cannot be made. */
 async function failSpoilerPreview(page: Page) {
   const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
@@ -268,10 +279,7 @@ async function failSpoilerPreview(page: Page) {
   await popup.locator('.popup-header .btn-menu-toggle').click();
   await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
 
-  const toast = page.locator('.toast.is-visible');
-  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
-  await popup.locator('.popup-title').click(); // puts the toast away
-  await expect(toast).toHaveCount(0);
+  await dismissToast(page, popup, 'photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
   // a menu reopened while it is still closing keeps the entries it had
   await expect(page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'})).toHaveCount(0);
   return popup;
@@ -289,8 +297,7 @@ test('a failed spoiler preview keeps the photo unsent until Send makes it', asyn
   const send = popup.locator('.btn-primary').first();
 
   await send.click(); // tries again, and fails again
-  await expect(page.locator('.toast.is-visible')).toBeVisible();
-  await popup.locator('.popup-title').click();
+  await dismissToast(page, popup);
   expect(await hasSent(page)).toBe(false);
 
   // the choice outlives the items being made anew
@@ -300,13 +307,12 @@ test('a failed spoiler preview keeps the photo unsent until Send makes it', asyn
     (window as any).sendPopup.addFiles([new File([blob], 'second.jpg', {type: blob.type})]);
   });
   await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
-  await expect(page.locator('.toast.is-visible')).toBeVisible();
-  await popup.locator('.popup-title').click();
+  await dismissToast(page, popup); // made anew, the preview failed again
   await send.click();
+  await dismissToast(page, popup);
   expect(await hasSent(page)).toBe(false);
 
   await page.evaluate(() => (window as any).restorePreview());
-  await popup.locator('.popup-title').click();
   await send.click(); // makes the preview
   await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
   expect(await hasSent(page)).toBe(false);
