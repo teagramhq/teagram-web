@@ -774,3 +774,25 @@ describe('a link parser that does not load', () => {
     expect(replaced.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0]);
   });
 });
+
+describe('workers that cannot be unregistered', () => {
+  it('leave the saved profile as it was, and "Try again" drops them before it is replaced', async() => {
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    dependencies.unregisterServiceWorkers.mockRejectedValueOnce(new Error('unregister failed'));
+
+    await card.own(OWN);
+
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe(ID);
+    expect(mocks.storeSavedServerTarget).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(dependencies.unregisterServiceWorkers).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe('default');
+  });
+});

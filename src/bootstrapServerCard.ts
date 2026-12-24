@@ -326,10 +326,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
         followed = savedElsewhere(initialChoice, host);
         if(followed) return;
+        // first: a profile saved over a worker that stayed would pass for the active one on a retry
+        if(previousId !== profile.id) {
+          await dependencies.unregisterServiceWorkers();
+          if(!attempt.current()) return;
+        }
         localStorage.setItem(SERVER_CHOICE_KEY, host);
         localStorage.setItem(ACTIVE_SERVER_ID_KEY, profile.id);
         storeSavedServerTarget(profile.server);
-        if(previousId !== profile.id) await dependencies.unregisterServiceWorkers();
       };
       await withChoiceLock(save);
       if(!attempt.current()) return;
