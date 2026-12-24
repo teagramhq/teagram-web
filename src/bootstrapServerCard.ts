@@ -37,7 +37,7 @@ export type ServerCardDependencies = {
   probeWebSocket: (endpoint: string, signal?: AbortSignal) => Promise<boolean>,
   unregisterServiceWorkers: (serverId?: string) => Promise<void>,
   // drops the link waiting for Teagram's server, before `host` is contacted
-  dropWaitingLink: (host: string, unreadable?: boolean) => Promise<void>,
+  dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<void>,
   // a tab that adds an account uses the server the first one does
   addingAccount: () => boolean,
   startApp: (host: string, id: string, discovered: DiscoveredServer) => Promise<void>
@@ -172,8 +172,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
 
   async function follow(choice: string) {
-    // the reload drops a link held in memory, also one that could not be read
-    await dependencies.dropWaitingLink(choice).catch(reportUnreadLink);
+    try {
+      await dependencies.dropWaitingLink(choice);
+    } catch(error) {
+      reportUnreadLink(error);
+      // whose link it is can't be told: it goes, so the reload hands that server nothing
+      await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
+    }
     location.reload();
   }
 

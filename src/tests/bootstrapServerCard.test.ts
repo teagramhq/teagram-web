@@ -758,13 +758,19 @@ describe('a link parser that does not load', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it('does not keep the page from following another tab\'s server', async() => {
+  it('discards the link before it follows another tab\'s server', async() => {
     mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
-    const {card} = await failing();
+    const {card, capture} = await failing();
     localStorage.setItem(SERVER_CHOICE_KEY, OTHER);
+    (location as any).hash = CHAT;
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
 
     await card.own(OWN, {baseline: ''});
 
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(replaced).toHaveBeenCalledWith(history.state, '', '/');
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBe('Teagram.Server.LinkUnopened');
     expect(reload).toHaveBeenCalledOnce();
+    expect(replaced.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0]);
   });
 });
