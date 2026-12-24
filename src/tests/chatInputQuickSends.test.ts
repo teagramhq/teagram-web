@@ -4,9 +4,11 @@ import ChatInput from '@components/chat/input';
 import {ChatType} from '@components/chat/chatType';
 import {mountChatInputEditor} from '@/tests/helpers/chatInputEditor';
 import {toastNew} from '@components/toast';
+import rootScope from '@lib/rootScope';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn()}));
+vi.mock('@components/wrappers/messageForReply', () => ({default: async() => document.createTextNode('')}));
 
 /**
  * Messages sent from the field in quick succession. The rule, written before the code, as Android has it: the
@@ -410,7 +412,10 @@ function setupRefusedForward() {
     getDefaultParamsForSlowModeTooltip: () => ({peerId: 42, managers}),
     paidMessageInterceptor: {prepareStarsForPayment: async(): Promise<undefined> => undefined},
     forwarding: {[51]: [11], [52]: [12]},
-    initMessagesForward: vi.fn((forwarding: typeof host.forwarding) => host.forwarding = forwarding)
+    initMessagesForward: vi.fn(async(forwarding: typeof host.forwarding) => {
+      host.forwarding = forwarding;
+      return true;
+    })
   });
 
   return {
@@ -426,7 +431,7 @@ test('keeps what of a forward reached no message, to go again without the commen
   type('look');
 
   await host.sendMessage();
-  await vi.waitFor(() => expect(host.initMessagesForward).toHaveBeenCalledExactlyOnceWith({[51]: [11]}));
+  await vi.waitFor(() => expect(host.initMessagesForward).toHaveBeenCalledExactlyOnceWith({[51]: [11]}, expect.any(Function)));
   expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   expect(field()).toBe('');
 
@@ -449,3 +454,105 @@ test('only says a forward was refused once its chat is no longer open', async() 
   await vi.waitFor(() => expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
   expect(host.initMessagesForward).not.toHaveBeenCalled();
 });
+
+/** holds the first forward back until it is refused */
+function setupPendingForward() {
+  const composer = setupRefusedForward();
+  let refuse: () => void;
+  composer.forwardMessages.mockReset().mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+    refuse = () => reject({type: 'OFFLINE'});
+  }));
+  return {
+    ...composer,
+    async refuse() {
+      await vi.waitFor(() => expect(refuse).toBeTruthy());
+      refuse();
+      await vi.waitFor(() => expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
+    }
+  };
+}
+
+test('keeps a refused forward off the text typed while it was on its way', async() => {
+  const {host, type, refuse, sendText, forwards} = setupPendingForward();
+  await host.sendMessage();
+  type('next');
+  await refuse();
+
+  await host.sendMessage();
+
+  expect(host.initMessagesForward).not.toHaveBeenCalled();
+  expect(sendText.mock.calls.map(([{text}]) => text)).toEqual(['next']);
+  expect(forwards()).toEqual([[51, [11]], [52, [12]]]);
+});
+
+test('puts a refused forward back along with its own refused comment', async() => {
+  const {host, editor, type, field, sendText} = setupRefusedForward();
+  host.richMessageInput.field.setValueSilently = ({text, entities}: {text: string, entities: any[]}) => editor.setTextWithEntities(text, entities);
+  sendText.mockRejectedValueOnce({type: 'OFFLINE', unsent: {text: 'look', entities: [], messages: 1}});
+  type('look');
+
+  await host.sendMessage();
+
+  await vi.waitFor(() => expect(host.initMessagesForward).toHaveBeenCalledOnce());
+  expect(field()).toBe('look');
+  expect(host.forwarding).toEqual({[51]: [11]});
+});
+
+/** the composer's own forward preview, over source messages that `lookUp` returns */
+function withForwardPreview(host: any, lookUp: () => Promise<object>) {
+  const checkbox = () => {
+    const form = document.createElement('form');
+    const label = form.appendChild(document.createElement('label'));
+    return {checkboxField: {label, checked: false, setValueSilently: vi.fn()}};
+  };
+  delete host.initMessagesForward;
+  Object.assign(host, {
+    forwardElements: {showSender: checkbox(), hideSender: checkbox(), showCaption: checkbox(), hideCaption: checkbox(), modifyArgs: []},
+    setTopInfo: vi.fn((_options: {callerFunc: () => unknown}) => document.createElement('div')),
+    setCurrentHover: vi.fn()
+  });
+  host.managers.appMessagesManager.getMessageByPeer = lookUp;
+}
+
+test('keeps a refused forward off the text typed while its preview loads again', async() => {
+  const {host, type, refuse, sendText, forwards} = setupPendingForward();
+  let load: () => void;
+  const loaded = new Promise<void>((resolve) => load = resolve);
+  const lookUp = vi.fn(async() => {
+    await loaded;
+    return {fromId: rootScope.myId, pFlags: {}};
+  });
+  await host.sendMessage();
+  withForwardPreview(host, lookUp);
+  await refuse();
+  await vi.waitFor(() => expect(lookUp).toHaveBeenCalled());
+
+  type('next');
+  load();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await host.sendMessage();
+
+  expect(host.setTopInfo).not.toHaveBeenCalled();
+  expect(sendText.mock.calls.map(([{text}]) => text)).toEqual(['next']);
+  expect(forwards()).toEqual([[51, [11]], [52, [12]]]);
+});
+
+test('says so when the forward preview cannot be loaded again', async() => {
+  const {host} = setup();
+  vi.mocked(toastNew).mockClear();
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  let fail = false;
+  Object.assign(host, {managers: {appMessagesManager: {}}});
+  withForwardPreview(host, async() => {
+    if(fail) throw new Error('lookup failed');
+    return {fromId: rootScope.myId, pFlags: {}};
+  });
+  await host.initMessagesForward({[51]: [11], [52]: [12]});
+  const [{callerFunc}] = host.setTopInfo.mock.calls[0];
+
+  fail = true;
+  await callerFunc();
+
+  expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+

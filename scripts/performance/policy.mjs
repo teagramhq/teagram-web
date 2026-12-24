@@ -100,7 +100,10 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to 4,878,895 bytes, the 323 that a local build before and after adds to the 4,878,572 CI measured
 // * at 3185ddb64 (run 51536988232), for a forward that fails to open, to queue or to outlast its picker or account,
 // * within the same cap
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_895});
+// * It is re-pinned to 4,878,979 bytes, the 84 that a local build before and after adds to the 4,878,895 CI measured at
+// * 53cc8cc0c (run 51551978633), for rechecking the chat and the field after a forward, share or drop has waited, within
+// * the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_979});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to

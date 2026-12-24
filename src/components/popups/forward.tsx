@@ -13,6 +13,7 @@ import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
 import {InputMedia, Message, User} from '@layer';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
+import {getChatInputEditor} from '@components/chat/inputEditor/registry';
 import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
@@ -74,7 +75,7 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, resolveChatRightsActions, saySent} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, forwardInto, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
@@ -114,7 +115,9 @@ async function openForwardPopup(
     return;
   }
 
-  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret, splitStringByLength);
+  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret, splitStringByLength, getChatInputEditor);
+  // * another account may be shown by now
+  const isLeft = () => isSessionLeaving(session);
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();
@@ -180,6 +183,22 @@ async function openForwardPopup(
     handle.hide();
   };
 
+  const report = (batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
+    // * what this press asked for is used up: the next tap is a tap again
+    finalizingThroughButton = silent = false;
+    scheduleDate = scheduleRepeatPeriod = undefined;
+
+    return unsent.finish(
+      handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids}, story, messageCount, rootScope.myId,
+      isLeft, () => closed,
+      (length) => {
+        if(length !== undefined) starsState.set('messageLength', length);
+        starsState.set('starsTick', (t) => t + 1);
+      },
+      dropSource, wrapPeerTitle, i18n, join, toastNew
+    );
+  };
+
   const processSingle = async({
     key,
     peerId,
@@ -190,43 +209,31 @@ async function openForwardPopup(
     peerId: number,
     threadId?: number,
     monoforumThreadId?: number
-  }, openChat: boolean) => {
-    let success: boolean;
-    if(openChat) {
-      await hotReloadGuard.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
-      // * the navigation gives up on an account switch, and the chat shown then is not the one tapped
-      if(isSessionLeaving(session)) return;
-      hotReloadGuard.appImManager.chat.input.initMessagesForward(peerIdMids);
-      // * told once the composer holds the forward: a chat that did not open leaves it to be taken back
-      await _onSelect?.(peerId);
-    } else {
-      await _onSelect?.(peerId);
-      success = await unsent.send(key, (leftover) => ChatInput.sendMessageWithForward({
-        inputField,
-        keepForwardSources: true,
-        sendingParams: {
-          peerId,
-          threadId,
-          // * the direct messages thread picked: a shared story has always gone there, a forward is
-          // * left as it was
-          replyToMonoforumPeerId: storyMedia ? monoforumThreadId : undefined,
-          silent: silent || undefined,
-          scheduleDate: scheduleDate || undefined,
-          scheduleRepeatPeriod: scheduleRepeatPeriod || undefined
-        },
-        forwarding: peerIdMids,
-        media: storyMedia,
-        slowModeParams: {
-          peerId,
-          // * a story picked with one click while "Copy Link" stands in for the field: the hint goes over that
-          element: btnRef?.isConnected ? btnRef : copyLinkRef,
-          managers
-        },
-        ...leftover
-      }));
-    }
-
-    return success;
+  }) => {
+    await _onSelect?.(peerId);
+    return unsent.send(key, (leftover) => ChatInput.sendMessageWithForward({
+      inputField,
+      keepForwardSources: true,
+      sendingParams: {
+        peerId,
+        threadId,
+        // * the direct messages thread picked: a shared story has always gone there, a forward is
+        // * left as it was
+        replyToMonoforumPeerId: storyMedia ? monoforumThreadId : undefined,
+        silent: silent || undefined,
+        scheduleDate: scheduleDate || undefined,
+        scheduleRepeatPeriod: scheduleRepeatPeriod || undefined
+      },
+      forwarding: peerIdMids,
+      media: storyMedia,
+      slowModeParams: {
+        peerId,
+        // * a story picked with one click while "Copy Link" stands in for the field: the hint goes over that
+        element: btnRef?.isConnected ? btnRef : copyLinkRef,
+        managers
+      },
+      ...leftover
+    }));
   };
 
   // * what is taken off over the topics of a forum stays on the list behind them until they are left
@@ -299,18 +306,8 @@ async function openForwardPopup(
     updateSendMenuPeerParams();
   };
 
-  // * a chat that did not take the tap comes off what is picked: left there, it would go with the next one
-  const openPicked = async(chosen: {key: string, peerId: PeerId}[], open: () => unknown) => {
-    try {
-      await open();
-    } catch(error) {
-      console.error(error);
-      if(isSessionLeaving(session)) return;
-      toastNew({langPackKey: 'Error.AnError'});
-      if(!closed) unsent.drop(handle, chosen);
-      return false as const;
-    }
-  };
+  const openPicked = (chosen: {key: string, peerId: PeerId}[], open: () => unknown) =>
+    unsent.open(handle, chosen, open, isLeft, () => closed, toastNew);
 
   let onSelect: Parameters<typeof showPickUserPopup>[0]['onSelect'];
   if(!peerIdMids && _onSelect) {
@@ -323,38 +320,14 @@ async function openForwardPopup(
       // * a story has no composer to wait in: it goes at once, as it did from a single pick
       const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
       if(openChat) {
-        return openPicked(chosen, () => processSingle(chosen[0], true));
+        return openPicked(chosen, async() => {
+          if(!await forwardInto(hotReloadGuard.appImManager, chosen[0], peerIdMids, isLeft)) return;
+          // * told once the composer holds the forward: a chat that did not open leaves it to be taken back
+          await _onSelect?.(chosen[0].peerId);
+        });
       }
 
-      return unsent.sendEach(handle, chosen, (item) => processSingle(item, false), report);
-    };
-
-    const report = async(batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
-      // * what this press asked for is used up: the next tap is a tap again
-      finalizingThroughButton = silent = false;
-      scheduleDate = scheduleRepeatPeriod = undefined;
-
-      const sentToPeerIds = new Set(succeeded.map(({peerId}) => peerId));
-      // * another account may be shown by now: how this one's send went is not said over it
-      const isLeft = () => isSessionLeaving(session);
-      await saySent(sentToPeerIds, rootScope.myId, story, messageCount, isLeft, wrapPeerTitle, i18n, join, toastNew);
-      if(isLeft()) return;
-
-      // * deselect failed
-      if(succeeded.length !== batch.length) {
-        // * a picker closed meanwhile has nothing to try again from: any failure is said
-        if(unsent.threw || (unsent.failed && (closed || !sentToPeerIds.size))) toastNew({langPackKey: 'Error.AnError'});
-        if(closed) return;
-
-        const length = unsent.deselect(handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids});
-        if(length !== undefined) starsState.set('messageLength', length);
-        starsState.set('starsTick', (t) => t + 1);
-
-        // * the picker stays, to try again
-        return false as const;
-      }
-
-      dropSource?.();
+      return unsent.sendEach(handle, chosen, processSingle, report);
     };
   }
 

@@ -11,9 +11,11 @@ import type AppSelectPeers from '@components/appSelectPeers';
 import type ChatInput from '@components/chat/input';
 import type showPickUserPopup from '@components/popups/pickUser';
 import type getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
+import type {getChatInputEditor} from '@components/chat/inputEditor/registry';
 import type getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMessage';
 import type {ChatRights} from '@appManagers/appChatsManager';
 import type {AppManagers} from '@lib/managers';
+import type {AppImManager} from '@lib/appImManager';
 import type wrapPeerTitle from '@components/wrappers/peerTitle';
 import type {toastNew} from '@components/toast';
 import type {i18n as translate, join as joinElements, LangPackKey, FormatterArguments} from '@lib/langPack';
@@ -98,8 +100,37 @@ export async function resolveChatRightsActions(
   return Array.from(actions);
 }
 
+/**
+ * Opens the chat tapped and gives its composer the forward, throwing for a chat that did not take it. Says
+ * nothing and resolves with `false` once the account is left: the chat shown then is not the one tapped
+ */
+export async function forwardInto(
+  appImManager: AppImManager,
+  {peerId, threadId, monoforumThreadId}: {peerId: PeerId, threadId?: number, monoforumThreadId?: PeerId},
+  forwarding: Attached['forwarding'],
+  isLeft: () => boolean
+) {
+  // * the navigation puts the peer it goes to here, which is not the one picked for a migrated group
+  const target = {peerId, threadId, monoforumThreadId, waitForRender: true};
+  await appImManager.setInnerPeer(target);
+  if(isLeft()) return false;
+
+  // * an opening already under way was not waited for
+  await appImManager.chat.setPeerPromise;
+  const {chat} = appImManager;
+  if(
+    chat.peerChangeFailed ||
+    chat.peerId !== target.peerId ||
+    chat.threadId !== threadId ||
+    chat.monoforumThreadId !== monoforumThreadId ||
+    await chat.input.initMessagesForward(forwarding) === false
+  ) throw new Error('The chosen chat did not take the forward');
+
+  return true;
+}
+
 /** says where a try sent to, if anywhere: the chats by name while they are few */
-export async function saySent(
+async function saySent(
   sentTo: Set<PeerId>,
   myId: PeerId,
   story: {onSent?: (text: HTMLElement) => void},
@@ -150,12 +181,30 @@ export default class ForwardUnsent {
   public sending: boolean;
   // * whether it was started by a tap on a chat, with no multi-select
   private tapped: boolean;
+  // * the field's text as the try under way started, none without a field
+  private comment: LocalTextWithOptionalEntities;
 
   constructor(
     private getField: () => InputFieldAnimated,
     private readValue: typeof getRichValueWithCaret,
-    private splitText: (text: string, maxLength: number) => string[]
+    private splitText: (text: string, maxLength: number) => string[],
+    private getEditor: typeof getChatInputEditor
   ) {}
+
+  private async readComment() {
+    const input = this.getField()?.input;
+    if(!input) return;
+    const read = () => {
+      const {value, entities} = this.readValue(input, true, false);
+      return {text: value, entities};
+    };
+    const comment = read();
+    const editor = this.getEditor(input);
+    if(!editor) return comment;
+    // * a code block typed a moment ago has no language yet
+    await editor.resolveAutoCodeLanguages();
+    return this.getEditor(input) === editor ? read() : comment;
+  }
 
   private readField() {
     // * none yet while "Copy Link" has stood in for it since the popup opened
@@ -164,6 +213,64 @@ export default class ForwardUnsent {
 
   private isEdited() {
     return this.readField() !== this.restored;
+  }
+
+  /** A chat that did not take the tap comes off what is picked: left there, it would go with the next one */
+  public async open(
+    picker: Picker,
+    chosen: Chosen[],
+    open: () => unknown,
+    isLeft: () => boolean,
+    isClosed: () => boolean,
+    toast: typeof toastNew
+  ) {
+    try {
+      await open();
+    } catch(error) {
+      console.error(error);
+      if(isLeft()) return;
+      toast({langPackKey: 'Error.AnError'});
+      if(!isClosed()) this.drop(picker, chosen);
+      return false as const;
+    }
+  }
+
+  /**
+   * Says how a press of Send went. With anything left unsent the picker stays, to try again: it resolves with
+   * `false` then, `setLength` getting the length of the text the field is given
+   */
+  public async finish(
+    picker: Picker,
+    batch: Chosen[],
+    succeeded: Chosen[],
+    attached: Attached,
+    story: {onSent?: (text: HTMLElement) => void},
+    messageCount: number,
+    myId: PeerId,
+    isLeft: () => boolean,
+    isClosed: () => boolean,
+    setLength: (length: number) => void,
+    dropSource: () => unknown,
+    wrapTitle: typeof wrapPeerTitle,
+    i18n: typeof translate,
+    join: typeof joinElements,
+    toast: typeof toastNew
+  ) {
+    const sentTo = new Set(succeeded.map(({peerId}) => peerId));
+    // * how the send of an account left behind went is not said over the one shown
+    await saySent(sentTo, myId, story, messageCount, isLeft, wrapTitle, i18n, join, toast);
+    if(isLeft()) return;
+
+    if(succeeded.length !== batch.length) {
+      // * a picker closed meanwhile has nothing to try again from: any failure is said
+      if(this.threw || (this.failed && (isClosed() || !sentTo.size))) toast({langPackKey: 'Error.AnError'});
+      if(isClosed()) return;
+
+      setLength(this.deselect(picker, batch, succeeded, attached));
+      return false as const;
+    }
+
+    dropSource?.();
   }
 
   /**
@@ -184,6 +291,8 @@ export default class ForwardUnsent {
     this.startTry();
     this.hold(selectors, true);
     try {
+      // * the picker can be closed while a chat is sent to, taking the field with it
+      this.comment = await this.readComment();
       for(const item of batch) {
         try {
           if(await send(item)) succeeded.push(item);
@@ -220,12 +329,13 @@ export default class ForwardUnsent {
   /** sends to one chat what it still has to get, and resolves with whether all of it was queued */
   public async send(key: string, send: (options: SendOptions) => ReturnType<typeof ChatInput.sendMessageWithForward>) {
     const unsent = this.chats.get(key);
+    const comment = unsent?.text || this.comment;
     let text: LocalTextWithOptionalEntities;
     const result = await send({
       sendTextParams: {settleOnQueued: true},
       onUnsent: (unsent) => text = unsent,
       // * instead of the field and all that was forwarded or shared
-      ...(unsent?.text && {inputField: undefined, text: unsent.text}),
+      ...(comment && {inputField: undefined, text: comment}),
       ...(unsent && {forwarding: undefined, media: undefined, ...unsent.attached})
     });
     // * stopped before anything was queued: see `deselect`

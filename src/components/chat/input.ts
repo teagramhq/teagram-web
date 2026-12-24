@@ -5395,7 +5395,9 @@ export default class ChatInput {
     const {totalEntities} = this.getValueAndEntities(this.messageInput);
     let left = false;
     let restoreUnsent: ReturnType<ChatInput['keepUnsentText']>;
-    const restoreForward = forwarding && this.keepUnsentForward();
+    // * whether the field holds just what this send put back into it
+    let isRestoredText: () => boolean;
+    const restoreForward = forwarding && this.keepUnsentForward(() => isRestoredText?.());
     const result = await ChatInput.sendMessageWithForward({
       inputField: this.messageInputField,
       collapseInputField: () => this.setMessageInputExpanded(false, true),
@@ -5454,7 +5456,7 @@ export default class ChatInput {
         this.setMessageInputExpanded(false, true);
         this.updateSendBtn();
       },
-      onUnsent: (unsent, richMessage) => restoreUnsent?.(unsent, richMessage)
+      onUnsent: (unsent, richMessage) => isRestoredText = restoreUnsent?.(unsent, richMessage)
     });
 
     // * ahead of the checks below: a failure is said even once the chat is closed
@@ -5490,7 +5492,7 @@ export default class ChatInput {
     const replyTo = this.helperType === 'reply' && this.getReplyTo();
     const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
 
-    return async({text, entities, messages}: UnsentText, richMessage?: RichMessage) => {
+    return ({text, entities, messages}: UnsentText, richMessage?: RichMessage) => {
       // the parts that were queued still clear the draft, which is not to take this text away
       if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
       const {messageInput} = this;
@@ -5505,12 +5507,13 @@ export default class ChatInput {
         this.setInputValue(value, false, focused, undefined, richMessage);
         this.setEffect(effect);
         if(focused && loadAt) this.scheduleRichMessageInput(loadAt);
+        return captureInputContent(messageInput);
       }
     };
   }
 
   /** Says what of a forward reached no message, and puts it back to be sent again while its chat is still open */
-  private keepUnsentForward() {
+  private keepUnsentForward(isRestoredText: () => boolean) {
     const session = getAccountSession();
     const {peerId, threadId, monoforumThreadId} = this.chat;
     return (forwarding: ChatInput['forwarding']) => {
@@ -5521,9 +5524,11 @@ export default class ChatInput {
       }
 
       toastNew({langPackKey: 'Error.AnError'});
-      if(!this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId)) {
-        this.initMessagesForward(forwarding);
-      }
+      // * text typed since would take it along: Enter is to send that alone
+      const isFree = () => !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId) &&
+        (this.isInputEmpty() || !!isRestoredText());
+      // * the failure is said already
+      if(isFree()) this.initMessagesForward(forwarding, isFree).catch(console.error);
     };
   }
 
@@ -5914,8 +5919,10 @@ export default class ChatInput {
     }
   }
 
-  public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}) {
-    const f = async() => {
+  /** Resolves with whether it attached: not to another chat opened while the preview loaded, nor once `isWanted` says no */
+  public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}, isWanted?: () => boolean) {
+    const f = async(isWanted?: () => boolean) => {
+      const {peerId, threadId, monoforumThreadId} = this.chat;
       // const peerTitles: string[]
       const fromPeerIds = Object.keys(fromPeerIdsMids).map((fromPeerId) => fromPeerId.toPeerId());
       const smth: Set<string> = new Set();
@@ -6022,9 +6029,15 @@ export default class ChatInput {
         );
       }
 
+      if(!isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+
       const newReply = this.setTopInfo({
         type: 'forward',
-        callerFunc: f,
+        // * who restores the helper has nothing to do with a failure
+        callerFunc: () => f().catch((error) => {
+          console.error(error);
+          toastNew({langPackKey: 'Error.AnError'});
+        }),
         title,
         subtitle: subtitleFragment
       });
@@ -6038,9 +6051,10 @@ export default class ChatInput {
 
       this.setCurrentHover(this.forwardHover, newReply);
       this.forwarding = fromPeerIdsMids;
+      return true;
     };
 
-    f();
+    return f(isWanted);
   }
 
   public getChatInputReplyToFromMessage(message: MyMessage, quote?: MessageSendingParams['replyToQuote']) {

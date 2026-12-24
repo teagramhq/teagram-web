@@ -156,7 +156,7 @@ import showPremiumPopup from '@components/popups/premium';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
 import {openWebAppInAppBrowser, openGameInAppBrowser} from '@components/browser';
 import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
-import {getAccountSession, getCurrentAccount, getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
+import {getAccountSession, getCurrentAccount, getManagersSession, isSessionLeaving, type AccountSession} from '@lib/accounts/getCurrentAccount';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import ChatBackgroundStore from '@lib/chatBackgroundStore';
 import useLockScreenShortcut from '@appManagers/utils/useLockScreenShortcut';
@@ -1124,8 +1124,9 @@ export class AppImManager extends EventListenerBase<{
 
     apiManagerProxy.share = undefined;
     if(share.files?.length) {
+      const session = getAccountSession();
       showForwardPopup(undefined, async(peerId, threadId) => {
-        await this.setPeer({peerId, threadId});
+        if(!await this.openForFiles(session, peerId, threadId)) throw new Error('The chosen chat did not open');
         const foundMedia = share.files.some((file) => MEDIA_MIME_TYPES_SUPPORTED.has(getFileMimeType(file)) || isConvertibleMov(file));
         showNewMediaPopup(this.chat, share.files, foundMedia ? 'media' : 'document');
       });
@@ -1140,6 +1141,14 @@ export class AppImManager extends EventListenerBase<{
       url: share.url,
       text: share.text || share.title
     }).catch(noop);
+  }
+
+  /** Opens the chat files are to go to, and says whether it is the one shown: an account switch gives up on the way */
+  private async openForFiles(session: AccountSession, peerId: PeerId, threadId?: number) {
+    const options = {peerId, threadId};
+    await this.setPeer(options);
+    // * the options hold the peer gone to, which is not the one picked for a migrated group
+    return !isSessionLeaving(session) && this.chat.peerId === options.peerId && this.chat.threadId === threadId;
   }
 
   public async confirmBotWebViewInner({
@@ -3287,10 +3296,8 @@ export class AppImManager extends EventListenerBase<{
         if(isSessionLeaving(session)) {
           clearLastDialogElement();
         } else {
-          this.setPeer({
-            peerId: lastDialogElement.dataset.peerId.toPeerId()
-          }).then(() => {
-            this.onDocumentPaste(e, undefined, files);
+          this.openForFiles(session, lastDialogElement.dataset.peerId.toPeerId()).then((opened) => {
+            if(opened) this.onDocumentPaste(e, undefined, files);
             clearLastDialogElement();
           });
         }

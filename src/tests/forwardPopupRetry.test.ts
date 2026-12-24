@@ -14,10 +14,17 @@ const mocks = vi.hoisted(() => ({
   copy: vi.fn(),
   picker: undefined as any,
   opened: vi.fn(),
-  setInnerPeer: vi.fn(async(_options: {peerId: PeerId}) => {}),
+  // * the composer's chat, which a navigation leaves on the peer gone to
+  chat: {} as any,
+  setInnerPeer: vi.fn(async(options: {peerId: PeerId, threadId?: number}) => {
+    mocks.chat.peerId = options.peerId;
+    mocks.chat.threadId = options.threadId;
+  }),
   initMessagesForward: vi.fn(),
   sendMenu: undefined as any,
   closed: vi.fn(),
+  editor: undefined as any,
+  realEditor: false,
   unsentLoads: undefined as () => void
 }));
 vi.mock('@components/popups/forwardUnsent', async(importOriginal) => {
@@ -30,6 +37,10 @@ vi.mock('@components/popups/forwardUnsent', async(importOriginal) => {
     }
   };
 });
+vi.mock('@/codeLanguages', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@/codeLanguages')>(),
+  detectCodeLanguage: async() => 'javascript'
+}));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
 vi.mock('@helpers/clipboard', async(importOriginal) => ({
@@ -62,9 +73,12 @@ vi.mock('@components/popups/indexTsx', () => {
   return {default: {FooterButton}};
 });
 // the comment field, without its editor: a plain element with the one method the popup writes it with
-vi.mock('@components/inputFieldMessage', () => ({default: (props: any) => {
+vi.mock('@components/inputFieldMessage', async() => {
+  const {default: createChatInputEditor} = await import('@components/chat/inputEditor');
+  return {default: (props: any) => {
   const input = document.createElement('div');
   input.className = 'comment';
+  if(mocks.realEditor) mocks.editor = createChatInputEditor(input, {plainOnly: true});
   input.addEventListener('input', () => props.onInput(!!input.textContent, input.textContent.length));
   props.ref({input, setValueSilently: ({text}: {text: string}) => input.textContent = text});
   const button = document.createElement('button');
@@ -72,7 +86,8 @@ vi.mock('@components/inputFieldMessage', () => ({default: (props: any) => {
   button.addEventListener('click', () => props.btnProps.onClick());
   props.btnProps.ref(button);
   return [input, button];
-}}));
+  }};
+});
 
 const originalManagers = rootScope.managers;
 let dispose: () => void;
@@ -82,11 +97,13 @@ beforeEach(() => {
   slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
   registerHotReloadGuard({
     showForwardPopup,
-    appImManager: {setInnerPeer: mocks.setInnerPeer, chat: {input: {initMessagesForward: mocks.initMessagesForward}}}
+    appImManager: {setInnerPeer: mocks.setInnerPeer, chat: Object.assign(mocks.chat, {input: {initMessagesForward: mocks.initMessagesForward}})}
   } as any);
 });
 afterEach(() => {
   mocks.unsentLoads = undefined;
+  mocks.realEditor = false;
+  mocks.editor = undefined;
   setCurrentAccount(1);
   dispose?.();
   dispose = undefined;
@@ -440,3 +457,68 @@ test.each([false, true])('says nothing over another account of a send that ends 
 
   expect(popup.toasts()).toEqual([]);
 });
+
+test('sends every chat the comment as it was at Send, after the picker and its editor are gone', async() => {
+  mocks.realEditor = true;
+  const popup = await openPopup();
+  mocks.editor.replaceSelection('look');
+  let settle: () => void;
+  popup.sendOther.mockImplementationOnce(() => new Promise<void>((resolve) => settle = resolve));
+  pressSend();
+  const sending = popup.send(42, 43);
+  await vi.waitFor(() => expect(popup.sendOther).toHaveBeenCalled());
+
+  popup.close();
+  mocks.editor.destroy();
+  popup.field().remove();
+  settle();
+  await sending;
+
+  expect(popup.texts()).toEqual([[42, 'look'], [43, 'look']]);
+  expect(popup.stories()).toEqual([42, 43]);
+});
+
+test('gives the composer its forward back when the chosen chat cannot load its preview', async() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const popup = await openPopup({story: false});
+  mocks.opened.mockClear();
+  const messageInput = document.body.appendChild(document.createElement('div'));
+  const composer: any = {
+    chat: {peerId: 42},
+    messageInput,
+    managers: {appMessagesManager: {getMessageByPeer: async(): Promise<never> => {
+      throw new Error('lookup failed');
+    }}}
+  };
+  mocks.initMessagesForward.mockImplementationOnce((forwarding) => ChatInput.prototype.initMessagesForward.call(composer, forwarding));
+  const helperFunc = vi.fn();
+  const input: any = {
+    forwarding: {[51]: [11]},
+    helperFunc,
+    clearHelper() {
+      this.helperFunc = undefined;
+    },
+    updateSendBtn: () => {}
+  };
+  (ChatInput.prototype as any).changeForwardRecipient.call(input);
+  await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
+
+  await expect(popup.send(42)).resolves.toBe(false);
+  popup.close();
+
+  expect(helperFunc).toHaveBeenCalledOnce();
+  expect(popup.toasts()).toEqual(['Error.AnError']);
+});
+
+test('sends a code block of the comment with the language found for it', async() => {
+  mocks.realEditor = true;
+  const popup = await openPopup();
+  mocks.editor.setTextWithEntities('const a = 1;', [{_: 'messageEntityPre', offset: 0, length: 12, language: ''}]);
+
+  pressSend();
+  await popup.send(42, 43);
+
+  const languages = popup.sendText.mock.calls.map(([{entities}]: any[]) => entities.map(({language}: any) => language));
+  expect(languages).toEqual([['javascript'], ['javascript']]);
+});
+

@@ -13,7 +13,12 @@ import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   stars: undefined as () => number,
-  setInnerPeer: vi.fn(async(_options: {peerId: PeerId}) => {}),
+  // * the composer's chat, which a navigation leaves on the peer gone to
+  chat: {} as any,
+  setInnerPeer: vi.fn(async(options: {peerId: PeerId, threadId?: number}) => {
+    mocks.chat.peerId = options.peerId;
+    mocks.chat.threadId = options.threadId;
+  }),
   initMessagesForward: vi.fn(),
   selector: undefined as any
 }));
@@ -69,7 +74,7 @@ document.head.appendChild(document.createElementNS('http://www.w3.org/2000/svg',
 // the selector reads the top level from the registry
 registerHotReloadGuard({
   appDialogsManager: {createChatList: () => document.createElement('ul')} as any,
-  appImManager: {setInnerPeer: mocks.setInnerPeer, chat: {input: {initMessagesForward: mocks.initMessagesForward}}} as any
+  appImManager: {setInnerPeer: mocks.setInnerPeer, chat: Object.assign(mocks.chat, {input: {initMessagesForward: mocks.initMessagesForward}})} as any
 });
 
 // the chips of the picked chats read their names and pictures from the tab's mirror
