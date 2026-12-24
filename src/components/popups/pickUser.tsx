@@ -177,8 +177,9 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
       key
     };
 
-    if(adding) selected.push(item);
-    else findAndSplice(selected, (item) => item.key === key);
+    if(!adding) findAndSplice(selected, (item) => item.key === key);
+    // * the topics of a forum take over what the list holds, which is picked already
+    else if(!selected.some((item) => item.key === key)) selected.push(item);
 
     if((sel.multiSelect === 'enabled' && selected.length) || !selected.length) {
       return;
@@ -647,6 +648,10 @@ export default function showPickUserPopup(options: PopupPickUserOptions) {
   return {
     get selector() {
       return selector;
+    },
+    /** what is picked from: the list, and after it the topics of a forum while they show */
+    get selectors() {
+      return canGoBack() ? [selector, forumSelector] : [selector];
     },
     get middleware() {
       return middleware;

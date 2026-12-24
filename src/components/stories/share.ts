@@ -1,4 +1,5 @@
 import {StoryItem} from '@layer';
+import {toastNew} from '@components/toast';
 import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
@@ -20,12 +21,19 @@ export async function handleShareStory(options: {
 }) {
   const managers = bindManagersToSession(rootScope.managers);
   const {story, peerId} = options;
-  // * only a public story of a peer with a username has a link anyone can open
-  const username = (story as StoryItem.storyItem).pFlags?.public && await managers.appPeersManager.getPeerUsername(peerId);
-  hotReloadGuard.showForwardPopup(undefined, undefined, undefined, options.onClose, {
-    peerId,
-    id: story.id,
-    link: username ? makeStoryLink(username, story.id) : undefined,
-    onSent: options.onSent
-  });
+  try {
+    // * only a public story of a peer with a username has a link anyone can open
+    const username = (story as StoryItem.storyItem).pFlags?.public && await managers.appPeersManager.getPeerUsername(peerId);
+    await hotReloadGuard.showForwardPopup(undefined, undefined, undefined, options.onClose, {
+      peerId,
+      id: story.id,
+      link: username ? makeStoryLink(username, story.id) : undefined,
+      onSent: options.onSent
+    });
+  } catch(error) {
+    // * no picker came up: nothing else says so, or lets the story go on
+    console.error(error);
+    toastNew({langPackKey: 'Error.AnError'});
+    options.onClose?.();
+  }
 }

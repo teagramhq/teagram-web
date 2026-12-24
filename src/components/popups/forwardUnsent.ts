@@ -8,6 +8,7 @@ import type {LocalTextWithOptionalEntities} from '@types';
 import type InputFieldAnimated from '@components/inputFieldAnimated';
 import type AppSelectPeers from '@components/appSelectPeers';
 import type ChatInput from '@components/chat/input';
+import type showPickUserPopup from '@components/popups/pickUser';
 import type getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 
 type Attached = {media?: InputMedia, forwarding?: {[fromPeerId: PeerId]: number[]}};
@@ -18,6 +19,7 @@ type Unsent = {
   attached: Attached
 };
 type Chosen = {key: string, peerId: PeerId};
+type Picker = Pick<ReturnType<typeof showPickUserPopup>, 'selectors'>;
 type SendOptions = Partial<Parameters<typeof ChatInput.sendMessageWithForward>[0]>;
 
 export default class ForwardUnsent {
@@ -26,10 +28,17 @@ export default class ForwardUnsent {
   private restored: string;
   /** whether the try under way left anything unqueued */
   public failed: boolean;
+  /** whether it threw for a chat */
+  public threw: boolean;
+  /** whether a try is under way */
+  public sending: boolean;
+  // * whether it was started by a tap on a chat, with no multi-select
+  private tapped: boolean;
 
   constructor(
     private getField: () => InputFieldAnimated,
-    private readValue: typeof getRichValueWithCaret
+    private readValue: typeof getRichValueWithCaret,
+    private splitText: (text: string, maxLength: number) => string[]
   ) {}
 
   private readField() {
@@ -39,6 +48,57 @@ export default class ForwardUnsent {
 
   private isEdited() {
     return this.readField() !== this.restored;
+  }
+
+  /**
+   * One press of Send: tries the chats picked at that press, one after another, then `finish` gets those that were
+   * tried and those that got everything. What is picked and the comment are held still until it is through: a chat
+   * picked meanwhile was not sent to, and text written meanwhile was not sent
+   */
+  public async sendEach<T extends Chosen>(
+    picker: Picker,
+    chosen: T[],
+    send: (item: T) => Promise<boolean>,
+    finish: (batch: T[], succeeded: T[]) => Promise<void>
+  ) {
+    // * the picker keeps changing its own list
+    const batch = chosen.slice(), succeeded: T[] = [];
+    const selectors = picker.selectors;
+    this.tapped = selectors[selectors.length - 1].multiSelect === 'hidden';
+    this.startTry();
+    this.hold(selectors, true);
+    try {
+      for(const item of batch) {
+        try {
+          if(await send(item)) succeeded.push(item);
+        } catch(error) {
+          // * nothing went to this one. The ones that got everything must still come off what is picked
+          console.error(error);
+          this.threw = true;
+        }
+      }
+
+      await finish(batch, succeeded);
+    } finally {
+      this.hold(selectors, false);
+    }
+  }
+
+  private hold(selectors: AppSelectPeers[], sending: boolean) {
+    this.sending = sending;
+    selectors.forEach((selector) => selector.freezed = sending);
+    this.getField()?.input.closest('.popup-forward-footer-content')?.toggleAttribute('inert', sending);
+  }
+
+  /** how many messages a text goes as, split the way the send splits it */
+  private countText(text: string, maxLength: number) {
+    return text.trim() ? this.splitText(text, maxLength).length : 0;
+  }
+
+  /** how many messages the field's text goes as */
+  public countField(maxLength: number) {
+    const field = this.getField();
+    return field ? this.countText(this.readValue(field.input, true, false).value, maxLength) : 0;
   }
 
   /** sends to one chat what it still has to get, and resolves with whether all of it was queued */
@@ -68,8 +128,8 @@ export default class ForwardUnsent {
   }
 
   /** called as a try starts. An edited field is what every chat gets: the leftovers are of what it held before */
-  public startTry() {
-    this.failed = false;
+  private startTry() {
+    this.failed = this.threw = false;
     if(this.isEdited()) {
       this.chats.forEach((unsent) => unsent.text = undefined);
     }
@@ -83,22 +143,34 @@ export default class ForwardUnsent {
     const {text, attached} = unsent;
     let count = attached?.media ? 1 : 0;
     for(const fromPeerId in attached?.forwarding) count += attached.forwarding[fromPeerId as any as PeerId].length;
-    return count + (text && !this.isEdited() ? Math.ceil(text.text.length / maxLength) : fieldCount);
+    return count + (text && !this.isEdited() ? this.countText(text.text, maxLength) : fieldCount);
   }
 
   /**
    * Deselects the chats that got everything. With anything left unsent, the field gets the text the first
    * of the others is still waiting for, and resolves with its length
    */
-  public deselect(selector: AppSelectPeers, chosen: Chosen[], succeeded: Chosen[], attached: Attached) {
+  public deselect(picker: Picker, chosen: Chosen[], succeeded: Chosen[], attached: Attached) {
     const waiting = chosen.filter((item) => !succeeded.includes(item));
-    // * the selector holds a chat by its number, a topic by its key
-    selector.removeBatch(succeeded.map(({key, peerId}) => key.isPeerId() ? peerId : key));
-    if(!this.chats.size) return;
+    // * a tap that reached nothing has nothing to try again with, and left picked it would go with the next tap
+    const dropped = this.tapped && !waiting.some(({key}) => this.chats.has(key));
+    // * the list, and over it the topics of a forum while they show
+    const selectors = picker.selectors;
+    selectors.forEach((selector) => {
+      // * the selector holds a chat by its number, a topic by its key
+      const keys = (dropped ? chosen : succeeded)
+      .map(({key, peerId}) => key.isPeerId() ? peerId : key)
+      .filter((key) => selector.selected.has(key));
+      if(!keys.length) return;
+      // * it takes nothing off outside multi-select, which it leaves by itself once nothing is picked
+      if(dropped) selector.setMultiSelectMode('enabled');
+      selector.removeBatch(keys);
+    });
+    if(dropped || !this.chats.size) return;
 
     // * a single pick has no button to try again with. It comes first: an emptied field would give way to
     // * "Copy Link" otherwise
-    selector.setMultiSelectMode('enabled');
+    selectors[selectors.length - 1].setMultiSelectMode('enabled');
 
     // * what the field holds is about to be written over: it stays with each chat that was to get it
     const field = this.getField();

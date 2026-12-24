@@ -72,6 +72,12 @@ vi.mock('@components/topPeersList', () => ({default: () => {
 }}));
 vi.mock('@components/foldersTabs', () => ({default: () => document.createElement('div')}));
 
+// the picker asks the tab's mirror whether a picked chat has topics
+Object.assign(apiManagerProxy, {isForum: (peerId: PeerId) => +peerId === -50, isBotforum: () => false, isMonoforum: () => false});
+
+// where the pictures of the topics keep their gradients, as index.html has it
+document.head.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'defs')).id = 'svg-defs';
+
 // the selector reads the top level from the registry
 registerHotReloadGuard({
   appDialogsManager: {createChatList: () => document.createElement('ul')} as any
@@ -79,6 +85,21 @@ registerHotReloadGuard({
 
 // the chips of the picked chats read their names and pictures from the tab's mirror
 Object.assign(apiManagerProxy, {getPeer: (): undefined => undefined, getUser: (): undefined => undefined, getChat: (): undefined => undefined});
+
+// * a tap the popup refuses rejects with nothing taking it up, in the app either: the button's refusals are taken up
+// * where the picker is built, a tap goes around that
+const unhandled = process.listeners('unhandledRejection');
+beforeAll(() => {
+  process.removeAllListeners('unhandledRejection');
+  process.on('unhandledRejection', (error: Error) => {
+    if(error.message) throw error;
+    mocks.refused();
+  });
+});
+afterAll(() => {
+  process.removeAllListeners('unhandledRejection');
+  unhandled.forEach((listener) => process.on('unhandledRejection', listener));
+});
 
 const originalManagers = rootScope.managers;
 let slowMode: ReturnType<typeof vi.spyOn>;
@@ -96,13 +117,13 @@ afterEach(() => {
   pay.mockRestore();
 });
 
-async function openPopup() {
+async function openPopup({maxLength = 4096, topics = false} = {}) {
   const sendText = vi.fn(async(_options: {peerId: PeerId, text: string}): Promise<void> => {});
-  const sendOther = vi.fn(async(_options: {peerId: PeerId}): Promise<void> => {});
+  const sendOther = vi.fn(async(_options: {peerId: PeerId, threadId?: number}): Promise<void> => {});
   const known: Record<string, object> = {
     appMessagesManager: {sendText, sendOther},
     appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'})},
-    apiManager: {getConfig: async() => ({message_length_max: 4096}), getAppConfig: async() => ({})}
+    apiManager: {getConfig: async() => ({message_length_max: maxLength}), getAppConfig: async() => ({})}
   };
   // every other manager call the picker makes on its own answers with nothing
   const managers: any = new Proxy({} as any, {
@@ -112,31 +133,59 @@ async function openPopup() {
   });
   rootScope.managers = managers;
 
-  await showForwardPopup(undefined, undefined, true, undefined, {peerId: 7 as PeerId, id: 9});
+  await showForwardPopup(undefined, undefined, !topics, undefined, {peerId: 7 as PeerId, id: 9});
   await vi.waitFor(() => expect(document.querySelector('.comment')).not.toBeNull());
 
   const selector = mocks.selector;
-  const rows = [42, 43].map((peerId) => {
-    const row = document.createElement('a');
-    row.className = 'row';
-    row.dataset.peerId = '' + peerId;
-    selector.list.append(row);
-    return row;
-  });
-  // the rows are clicked where the selector listens
-  selector.container.append(selector.list);
+  const addRows = (to: any, keys: string[]) => {
+    const rows = keys.map((key) => {
+      const row = document.createElement('a');
+      row.className = 'row';
+      row.dataset.peerId = key;
+      to.list.append(row);
+      return row;
+    });
+    // the rows are clicked where the selector listens
+    to.container.append(to.list);
+    return rows;
+  };
+  const rows = addRows(selector, ['42', '43']);
   const field = () => document.querySelector<HTMLElement>('.comment');
   const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
   return {
-    sendText, sendOther, selector, field,
-    async pick() {
+    sendText, sendOther, selector, field, settle,
+    async pick(...peerIds: number[]) {
       selector.setMultiSelectMode('enabled');
       for(const row of rows) {
+        if(peerIds.length && !peerIds.includes(+row.dataset.peerId)) continue;
         row.click();
         await settle();
       }
     },
+    /** a single tap on a row, with no multi-select: it sends at once */
+    async tap(peerId: number) {
+      rows.find((row) => +row.dataset.peerId === peerId).click();
+      await settle();
+    },
+    /** the topics of a forum picked in the list: the picker takes a trusted click alone, which a test has none of */
+    async openForum(peerId: number, threadIds: number[]) {
+      await selector.onSelect(peerId, true, {isTrusted: true});
+      await settle();
+      const forum = mocks.selector;
+      const topics = addRows(forum, threadIds.map((threadId) => peerId + '_' + threadId));
+      return {
+        selector: forum,
+        async pick(...threads: number[]) {
+          for(const [index, threadId] of threadIds.entries()) {
+            if(!threads.includes(threadId)) continue;
+            topics[index].click();
+            await settle();
+          }
+        }
+      };
+    },
+    topics: () => sendOther.mock.calls.map(([{peerId, threadId}]) => [peerId, threadId]),
     async press() {
       document.querySelector<HTMLElement>('.send').click();
       await settle();
@@ -205,4 +254,116 @@ test('quotes each chat for what it still has to get, which is what it is asked t
   expect(asked.map(([{peerId, messageCount}]) => [peerId, messageCount])).toEqual([[42, 1], [43, 1]]);
   expect(mocks.stars()).toBe(15);
   expect(mocks.refused).toHaveBeenCalledTimes(2);
+
+  // as long as what was restored, and another comment all the same: every chat gets it
+  pay.mockClear();
+  popup.type('read');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  expect(mocks.stars()).toBe(20);
+  await popup.press();
+  expect((pay.mock.calls as typeof asked).map(([{peerId, messageCount}]) => [peerId, messageCount])).toEqual([[42, 1], [43, 2]]);
+});
+
+test('quotes a long comment by the messages the send splits it into', async() => {
+  const popup = await openPopup({maxLength: 6});
+  popup.selector.starsAmountByPeer.set(42, 10);
+  await popup.pick(42);
+  // 15 characters, which the send splits between the words into four messages, not three
+  popup.type('abc abc abc abc');
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  expect(mocks.stars()).toBe(50);
+  await popup.press();
+  expect(pay).toHaveBeenCalledExactlyOnceWith({peerId: 42, messageCount: 5});
+});
+
+test('sends the next single tap to that chat alone, after slow mode stopped one', async() => {
+  const popup = await openPopup();
+  slowMode.mockResolvedValueOnce(true);
+
+  await popup.tap(42);
+  expect(popup.stories()).toEqual([]);
+  expect(popup.selector.getSelected()).toEqual([]);
+  expect(popup.selector.multiSelect).toBe('hidden');
+
+  await popup.tap(43);
+  expect(popup.stories()).toEqual([43]);
+});
+
+test('tries again only the topic that did not get the story', async() => {
+  const popup = await openPopup({topics: true});
+  popup.selector.setMultiSelectMode('enabled');
+  const forum = await popup.openForum(-50, [1, 2]);
+  await forum.pick(1, 2);
+  popup.sendOther.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await popup.press();
+  expect(popup.topics()).toEqual([[-50, 1], [-50, 2]]);
+  expect(forum.selector.getSelected()).toEqual(['-50_2']);
+
+  await popup.press();
+  expect(popup.topics()).toEqual([[-50, 1], [-50, 2], [-50, 2]]);
+});
+
+test('sends the next tapped topic the story alone, after slow mode stopped one', async() => {
+  const popup = await openPopup({topics: true});
+  const forum = await popup.openForum(-50, [1, 2]);
+  slowMode.mockResolvedValueOnce(true);
+
+  await forum.pick(1);
+  expect(popup.topics()).toEqual([]);
+
+  await forum.pick(2);
+  expect(popup.topics()).toEqual([[-50, 2]]);
+});
+
+test('sends no story to a chat removed while the topics of a forum show', async() => {
+  const popup = await openPopup({topics: true});
+  await popup.pick();
+  const forum = await popup.openForum(-50, [1]);
+  (forum.selector.container as HTMLElement).querySelector<HTMLElement>('.selector-user[data-key="42"]').click();
+  await popup.settle();
+  await forum.pick(1);
+
+  await popup.press();
+
+  expect(popup.topics()).toEqual([[43, undefined], [-50, 1]]);
+});
+
+test('holds the chats and the comment still until what was sent is queued', async() => {
+  const popup = await openPopup();
+  await popup.pick(42);
+  popup.type('look');
+  let queue: () => void;
+  popup.sendOther.mockImplementationOnce(() => new Promise<void>((resolve) => queue = resolve));
+
+  await popup.press();
+  // a chat picked now would get what Send was not pressed for
+  await popup.pick(43);
+  expect(popup.selector.getSelected()).toEqual([42]);
+  expect(popup.field().closest('[inert]')).not.toBeNull();
+
+  queue();
+  await popup.settle();
+  expect(popup.stories()).toEqual([42]);
+  expect(popup.texts()).toEqual([[42, 'look']]);
+});
+
+test('does not send again to a chat that got the story before the next one failed to be looked up', async() => {
+  const popup = await openPopup();
+  await popup.pick();
+  popup.type('look');
+  slowMode.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('lookup failed'));
+
+  await popup.press();
+  expect(popup.stories()).toEqual([42]);
+  expect(popup.selector.getSelected()).toEqual([43]);
+  expect(mocks.toast).toHaveBeenLastCalledWith({langPackKey: 'Error.AnError'});
+  // held for the try alone
+  expect(popup.field().closest('[inert]')).toBeNull();
+  expect(popup.selector.freezed).toBe(false);
+
+  await popup.press();
+  expect(popup.stories()).toEqual([42, 43]);
+  expect(popup.texts()).toEqual([[42, 'look'], [43, 'look']]);
 });

@@ -1,5 +1,6 @@
 import type {ChatRights} from '@appManagers/appChatsManager';
 import flatten from '@helpers/array/flatten';
+import splitStringByLength from '@helpers/string/splitStringByLength';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
 import showPickUserPopup from '@components/popups/pickUser';
@@ -143,7 +144,7 @@ export default async function showForwardPopup(
   const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
   const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
   const {default: ForwardUnsent} = await import('@components/popups/forwardUnsent');
-  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret);
+  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret, splitStringByLength);
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();
@@ -167,9 +168,8 @@ export default async function showForwardPopup(
     });
 
     const messageMsgCount = createMemo(() => {
-      const len = store.messageLength;
-      if(!len) return 0;
-      return Math.max(1, Math.ceil(len / MAX_MESSAGE_LENGTH));
+      store.starsTick; // * an edit can leave the length as it was
+      return store.messageLength && unsent.countField(MAX_MESSAGE_LENGTH);
     });
 
     const totalMessages = createMemo(() => messageCount + messageMsgCount());
@@ -335,26 +335,21 @@ export default async function showForwardPopup(
     onSelect = (chosen) => _onSelect(chosen[0].peerId, chosen[0].threadId);
   } else {
     onSelect = async(chosen) => {
-      const sentToPeerIds: Set<PeerId> = new Set();
-      const succeeded: Array<typeof chosen[0]> = [];
       const isSavedMessagesNoText = chosen.length === 1 &&
         chosen[0].peerId === rootScope.myId &&
         !starsState.store.messageLength;
       // * a story has no composer to wait in: it goes at once, as it did from a single pick
       const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
-      unsent.startTry();
-      for(const item of chosen) {
-        const success = await processSingle(
-          item,
-          openChat
-        );
-
-        if(success) {
-          sentToPeerIds.add(item.peerId);
-          succeeded.push(item);
-        }
+      if(openChat) {
+        await processSingle(chosen[0], true);
+        return;
       }
 
+      await unsent.sendEach(handle, chosen, (item) => processSingle(item, false), report);
+    };
+
+    const report = async(batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
+      const sentToPeerIds = new Set(succeeded.map(({peerId}) => peerId));
       let langPackKey: LangPackKey, langPackArguments: FormatterArguments;
       if(sentToPeerIds.size === 1 && [...sentToPeerIds.values()][0] === rootScope.myId) {
         langPackKey = story ? 'StorySharedToSavedMessages' : messageCount > 1 ? 'FwdMessagesToSavedMessages' : 'FwdMessageToSavedMessages';
@@ -379,11 +374,11 @@ export default async function showForwardPopup(
       }
 
       // * deselect failed
-      if(!openChat && succeeded.length !== chosen.length) {
-        const length = unsent.deselect(handle.selector, chosen, succeeded, {media: storyMedia, forwarding: peerIdMids});
+      if(succeeded.length !== batch.length) {
+        const length = unsent.deselect(handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids});
         if(length !== undefined) starsState.set('messageLength', length);
         starsState.set('starsTick', (t) => t + 1);
-        if(unsent.failed && !sentToPeerIds.size) toastNew({langPackKey: 'Error.AnError'});
+        if(unsent.threw || (unsent.failed && !sentToPeerIds.size)) toastNew({langPackKey: 'Error.AnError'});
 
         throw new Error();
       }
@@ -437,6 +432,8 @@ export default async function showForwardPopup(
                       setupSendMenu(ref);
                     },
                     onClick: () => {
+                      // * the chats still to go take the options of this press
+                      if(unsent.sending) return;
                       resetSendOptions();
                       finalizingThroughButton = true;
                       handle.finalize();
@@ -444,7 +441,10 @@ export default async function showForwardPopup(
                   }}
                   ref={(ref) => inputField = ref}
                   listenerSetter={listenerSetter}
-                  onInput={(_hasValue, length) => starsState.set('messageLength', length)}
+                  onInput={(_hasValue, length) => {
+                    starsState.set('messageLength', length);
+                    starsState.set('starsTick', (t) => t + 1);
+                  }}
                   stars={starsState.totalStars}
                 />
               }

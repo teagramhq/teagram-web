@@ -92,12 +92,18 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   } as any;
 
   const [multiSelect, setMultiSelect] = createSignal<AppSelectPeers['multiSelect']>('hidden');
-  const popup = {
-    selector: {
-      getSelected: (): PeerId[] => [],
-      removeBatch: vi.fn(),
-      setMultiSelectMode: setMultiSelect
+  const selector = {
+    getSelected: (): PeerId[] => [],
+    get multiSelect() {
+      return multiSelect();
     },
+    selected: {has: () => true},
+    removeBatch: vi.fn(),
+    setMultiSelectMode: setMultiSelect
+  };
+  const popup = {
+    selector,
+    selectors: [selector],
     finalize: vi.fn(),
     hide: vi.fn()
   };

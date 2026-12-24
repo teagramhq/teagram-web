@@ -92,7 +92,9 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * cross-tab passcode storage lock, within the 4,879,000 cap Tech Lead approved
 // * It is re-pinned to 4,878,751 bytes, 84 under the 4,878,835 CI measured at d3e1d218a (run 51474919623) by a local
 // * build before and after, for moving what the forward popup still has to send into its lazy module
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_751});
+// * It is re-pinned to 4,878,965 bytes, the 214 that a local build before and after adds to the 4,878,751 CI measured at
+// * be5d6bb6c (run 51502892299), for the forward popup retrying a share without sending it twice, within the same cap
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_965});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
