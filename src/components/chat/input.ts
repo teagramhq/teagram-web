@@ -4791,24 +4791,32 @@ export default class ChatInput {
     const helperFunc = this.helperFunc;
     this.clearHelper();
     this.updateSendBtn();
+    // * where the reply goes back to, should no chat be picked
+    const isFreeField = this.captureFreeField();
 
     try {
       await this.createReplyPicker(replyTo);
     } catch(err) {
-      helperFunc();
+      if(isFreeField()) helperFunc();
     }
 
     this.helperWaitingReply = false;
   }
 
   public async createReplyPicker(replyTo: ChatInputReplyTo) {
+    // * the account the quoted message is of
+    const session = getAccountSession();
     const {peerId, threadId, monoforumThreadId} = await showReplyPickerPopup({
       excludeBotforums: true,
       ...(this.chat.isMonoforum ? {excludeMonoforums: true} : undefined)
     });
-    this.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId}).then(() => {
+    const target = {peerId, threadId, monoforumThreadId};
+    this.appImManager.setInnerPeer(target).then(() => {
+      const {input} = this.appImManager.chat;
+      // * a navigation given up on leaves another chat shown, maybe another account's. `target` holds the peer gone to
+      if(isSessionLeaving(session) || !isFieldOfChat(input, target.peerId, threadId, monoforumThreadId)) return;
       replyTo.replyToMonoforumPeerId = monoforumThreadId;
-      this.appImManager.chat.input.initMessageReply(replyTo);
+      input.initMessageReply(replyTo);
     });
   }
 

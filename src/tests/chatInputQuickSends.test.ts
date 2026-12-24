@@ -4,10 +4,15 @@ import ChatInput from '@components/chat/input';
 import {ChatType} from '@components/chat/chatType';
 import {mountChatInputEditor} from '@/tests/helpers/chatInputEditor';
 import {toastNew} from '@components/toast';
+import {showReplyPickerPopup} from '@components/popups/pickUser';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import rootScope from '@lib/rootScope';
 
+vi.mock('@components/popups/pickUser', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@components/popups/pickUser')>(),
+  showReplyPickerPopup: vi.fn()
+}));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn()}));
 vi.mock('@components/peerTitle', () => ({default: class {
@@ -799,4 +804,54 @@ test.each([
   await replying;
 
   expect(plates()).toEqual([]);
+});
+
+/** the composer of the chat a "reply in another chat" goes to */
+function replyDestination(host: any) {
+  const picked = {chat: {peerId: 0, threadId: undefined as number}, messageInput: host.messageInput, initMessageReply: vi.fn()};
+  host.appImManager = {
+    chat: {input: picked},
+    setInnerPeer: vi.fn(async({peerId}: {peerId: PeerId}) => {
+      picked.chat.peerId = peerId;
+    })
+  };
+  return picked;
+}
+
+test.each([
+  ['the chosen chat', () => {}, true],
+  ['another chat that took its place', (picked: any) => picked.chat.peerId = 44, false],
+  ['the chat of another account', () => setCurrentAccount(2), false]
+])('a reply picked for another chat is attached to the chosen one only (shown: %s)', async(_name, change, attached) => {
+  const {host} = setup();
+  const picked = replyDestination(host);
+  const navigate = host.appImManager.setInnerPeer;
+  host.appImManager.setInnerPeer = async(options: {peerId: PeerId}) => {
+    await navigate(options);
+    change(picked);
+  };
+  vi.mocked(showReplyPickerPopup).mockResolvedValueOnce({peerId: 43 as PeerId} as any);
+
+  await host.createReplyPicker({replyToMsgId: 7, replyToPeerId: 42});
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(picked.initMessageReply).toHaveBeenCalledTimes(attached ? 1 : 0);
+  setCurrentAccount(1);
+});
+
+test.each([
+  ['its chat', () => {}, true],
+  ['another chat', (host: any) => host.chat.peerId = 43, false]
+])('a cancelled change of reply recipient puts the reply back into %s only', async(_name, move, restored) => {
+  const {host} = setup();
+  const helperFunc = vi.fn();
+  Object.assign(host, {helperFunc, replyToMsgId: 7});
+  vi.mocked(showReplyPickerPopup).mockImplementationOnce(async() => {
+    move(host);
+    throw new Error('closed');
+  });
+
+  await host.changeReplyRecipient();
+
+  expect(helperFunc).toHaveBeenCalledTimes(restored ? 1 : 0);
 });
