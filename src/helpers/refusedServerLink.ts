@@ -58,9 +58,9 @@ export async function isForTeagramServer(fragment: string) {
 }
 
 // A link for Teagram's server, when another server is used instead, is dropped: its code leaves the
-// address and memory, and only the fact stays. `rejected` is a link that startup refused. `address`
-// is what the address held when the caller began reading it: a newer link is left there.
-export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string, address = location.hash) {
+// address and memory, and only the fact stays. `rejected` is a link that startup refused.
+export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string) {
+  const address = location.hash;
   const captured = getCapturedPrivateUsernameInvite();
   const invite = captured !== undefined &&
     (captured === rejected || !captured.startsWith('#~Z') || await isForTeagramServer(captured));

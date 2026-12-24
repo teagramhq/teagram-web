@@ -457,14 +457,24 @@ async function boot() {
   const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
 
   const config = await fetchTeagramDeploymentConfig();
+  const address = location.hash;
+  // an invite leaves the address as it is captured: a link still there is newer, and replaces it
+  if(address.startsWith('#~')) getCapturedPrivateUsernameInvite(true);
   const capturedFragment = getCapturedPrivateUsernameInvite();
-  const startupFragment = location.hash.startsWith('#~') ? location.hash :
+  const startupFragment = address.startsWith('#~') ? address :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  // the latest link wins: one replaced while it is read is left, and startup begins with the newer one
+  const replaced = () => {
+    const invite = getCapturedPrivateUsernameInvite();
+    return location.hash.startsWith('#~') && location.hash !== address ||
+      invite !== undefined && invite !== capturedFragment;
+  };
   let rejectedStartupFragment = false;
   if(startupFragment) {
     const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     const valid = await validation;
+    if(replaced()) return boot();
     rejectedStartupFragment = !valid;
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
@@ -491,7 +501,6 @@ async function boot() {
       savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
       readyChoice = sessionStorage.getItem(SERVER_READY_KEY) || '';
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
-      sessionStorage.removeItem(SERVER_CHANGE_KEY);
     } catch{}
     const savedHost = normalizeChoice(savedChoice);
 
@@ -501,9 +510,14 @@ async function boot() {
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const {isReadableFragment} = await import('@helpers/validateFragmentLink');
       const fragment = startupFragment || captured;
-      const address = location.hash;
-      await dropWaitingLink(savedHost, fragment.startsWith('#~') && !await isReadableFragment(fragment), fragment, address);
+      const unreadable = fragment.startsWith('#~') && !await isReadableFragment(fragment);
+      if(replaced()) return boot();
+      await dropWaitingLink(savedHost, unreadable, fragment);
     }
+    // only now, so that starting again with a newer link keeps a server change under way
+    try {
+      sessionStorage.removeItem(SERVER_CHANGE_KEY);
+    } catch{}
 
     if(savedChoice && readyChoice === savedChoice && !changeChoice) {
       // for Teagram's server this holds back stored data whose key is no longer listed

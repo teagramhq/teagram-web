@@ -62,10 +62,13 @@ describe('a link dropped before another server is contacted', () => {
     expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
   });
 
-  it('leaves a link that replaced the one the caller was reading', async() => {
-    history.replaceState(null, '', `/${chatLink('third.example')}`);
+  it('leaves a link that arrives while the waiting invite is read', async() => {
+    history.replaceState(null, '', `/${chatLink()}`);
+    capturePrivateUsernameInviteFragment(invite('web.teagram.io'));
 
-    await dropWaitingLink('chat.example', false, chatLink(), chatLink());
+    const dropped = dropWaitingLink('chat.example');
+    history.replaceState(null, '', `/${chatLink('third.example')}`);
+    await dropped;
 
     expect(location.hash).toBe(chatLink('third.example'));
     expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
