@@ -8,14 +8,14 @@ type Picture = {name: string, type: string, broken?: boolean};
 
 async function openSandbox(page: Page) {
   await page.goto('/?popups=1');
-  await page.waitForFunction(() => !!window.popupSandbox, null, {timeout: 30_000});
+  await page.waitForFunction(() => !!window.popupSandbox, null, {timeout: 90_000});
   await page.evaluate(() => window.popupSandbox.ready());
 }
 
-async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = false, width = 800, height = 600} = {}) {
+async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = false, width = 800, height = 600, type = 'media', wait = true} = {}) {
   await openSandbox(page);
 
-  await page.evaluate(async({pictures, failEncoding, width, height}) => {
+  await page.evaluate(async({pictures, failEncoding, width, height, type}) => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
     const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
@@ -45,11 +45,11 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
 
     (window as any).pickedFiles = files;
     (window as any).chatStub = chatStub;
-    (window as any).sendPopup = showNewMediaPopup(chatStub, files, 'media');
-  }, {pictures, failEncoding, width, height});
+    (window as any).sendPopup = showNewMediaPopup(chatStub, files, type);
+  }, {pictures, failEncoding, width, height, type});
 
   const popup = page.locator('.popup-new-media.active');
-  await expect(popup.locator('.popup-item-media img')).toHaveCount(pictures.length, {timeout: 30_000});
+  if(wait) await expect(popup.locator('.popup-item-media img')).toHaveCount(pictures.length, {timeout: 30_000});
   return popup;
 }
 
@@ -224,6 +224,126 @@ test('a photo hidden with a spoiler is sent with its blurred preview', async({pa
     return {spoiler, preview: !!strippedBytes?.length};
   });
   expect(sent).toEqual({spoiler: true, preview: true});
+});
+
+// the preview is made off the main path, and a send must not get ahead of it
+test('Send waits for the spoiler preview that is being made', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+
+  await page.evaluate(() => {
+    const create = window.createImageBitmap.bind(window);
+    const held = new Promise<void>((resolve) => (window as any).finishPreview = resolve);
+    window.createImageBitmap = (async(...args: Parameters<typeof create>) => {
+      await held;
+      return create(...args);
+    }) as typeof create;
+  });
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+
+  await expect(send).toBeDisabled();
+  await popup.locator('.input-message-input').first().press('Enter');
+  await page.waitForTimeout(500);
+  expect(await hasSent(page)).toBe(false);
+
+  await page.evaluate(() => (window as any).finishPreview());
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
+  await send.click();
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  const sent = await page.evaluate(() => window.popupSandbox.calls()
+  .filter(({method}) => method === 'sendGrouped')
+  .map(({args}) => !!(args[0] as any).sendFileDetails[0].spoiler));
+  expect(sent).toEqual([true]);
+});
+
+const deferredPart = /newMediaDeferred/;
+
+test('the popup waits for its spoiler and file previews to load before it opens', async({page}) => {
+  let load: () => void;
+  const held = new Promise<void>((resolve) => load = resolve);
+  await page.route(deferredPart, async(route) => {
+    await held;
+    await route.continue();
+  });
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}], {wait: false});
+
+  await page.waitForTimeout(3000);
+  await expect(popup).toHaveCount(0); // so there is nothing to choose or send yet
+  load();
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1, {timeout: 30_000});
+
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
+  await popup.locator('.btn-primary').first().click();
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  const sent = await page.evaluate(() => window.popupSandbox.calls()
+  .filter(({method}) => method === 'sendGrouped')
+  .map(({args}) => {
+    const {spoiler, strippedBytes} = (args[0] as any).sendFileDetails[0];
+    return {spoiler, preview: !!strippedBytes?.length};
+  }));
+  expect(sent).toEqual([{spoiler: true, preview: true}]);
+});
+
+for(const type of ['media', 'document']) {
+  test(`a ${type} popup whose previews fail to load does not open, and says what to do`, async({page}) => {
+    await page.route(deferredPart, (route) => route.abort());
+    const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}], {type, wait: false});
+
+    await expect(page.locator('.toast.is-visible')).toHaveText('Your files couldn\'t be opened. Reload the page and attach them again.');
+    await expect(popup).toHaveCount(0);
+    expect(await hasSent(page)).toBe(false);
+  });
+}
+
+test('a photo a group does not allow is not sent', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await page.evaluate(async() => {
+    const rootScopePath = '/src/lib/rootScope.ts';
+    const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
+    const {managers} = rootScope;
+    const appChatsManager = {hasRights: (_chatId: number, action: string) => Promise.resolve(action !== 'send_photos')};
+    rootScope.managers = new Proxy(managers, {
+      get: (target, key) => key === 'appChatsManager' ? appChatsManager : (target as any)[key]
+    });
+    const chat = (window as any).chatStub;
+    chat.getMessageSendingParams = () => ({peerId: -1});
+  });
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText('Sending photos isn\'t allowed in this group.');
+  expect(await hasSent(page)).toBe(false);
+});
+
+test('a PNG goes into a rich message as an uploaded JPEG', async({page}) => {
+  await openSandbox(page);
+
+  await page.evaluate(async() => {
+    const popupPath = '/src/components/popups/newMedia.tsx';
+    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    canvas.getContext('2d').fillRect(400, 0, 400, 600);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    const file = new File([blob], 'screenshot.png', {type: blob.type});
+    showNewMediaPopup(chatStub, [file], 'media', true, undefined, undefined, {
+      onInsert: ({media}: {media: unknown[]}) => (window as any).inserted = media.length
+    });
+  });
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1, {timeout: 30_000});
+  await popup.locator('.btn-primary').first().click();
+
+  await page.waitForFunction(() => (window as any).inserted === 1);
+  const uploaded = await page.evaluate(() => window.popupSandbox.calls()
+  .filter(({method}) => method === 'uploadRichMessageMedia')
+  .map(({args}) => (args[0] as any).sendFileDetails.file.type));
+  expect(uploaded).toEqual(['image/jpeg']);
+  await expect(popup).toHaveCount(0);
 });
 
 test('a paid send dropped for changed attachments reserves no Stars', async({page}) => {

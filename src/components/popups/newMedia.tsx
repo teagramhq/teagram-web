@@ -304,6 +304,9 @@ export default function showNewMediaPopup(
 
   let starsState: ReturnType<typeof createStarsState>;
 
+  // * what the popup needs only once it is in use: not in the startup bundle
+  const loadDeferred = () => import('@components/popups/newMediaDeferred');
+
   async function construct() {
     willAttach = {
       type: willAttachType,
@@ -311,14 +314,21 @@ export default function showNewMediaPopup(
       group: true
     };
 
-    const [inputFieldMessage, captionMaxLength, canSend] = await Promise.all([
+    const [inputFieldMessage, captionMaxLength, canSend, deferred] = await Promise.all([
       inputFieldMessagePromise,
       context.managers.apiManager.getLimit('caption'),
       canSendNewMedia({
         ...chat.getMessageSendingParams(),
         onlyVisible: true
-      })
+      }),
+      loadDeferred().catch(console.error)
     ]);
+    // * the popup never opens without it, so nothing in it can get ahead of the load
+    if(!deferred) {
+      toastNew({langPackKey: 'Teagram.Media.AttachFailed'});
+      context.destroy();
+      return;
+    }
     captionLengthMax = captionMaxLength;
     const InputFieldMessage = inputFieldMessage.default;
 
@@ -704,26 +714,31 @@ export default function showNewMediaPopup(
     actions.style.top = bcr.bottom + 'px';
   };
 
-  // * what only a spoiler or a file sent as a file needs, on demand
-  const loadDeferred = () => import('@components/popups/newMediaDeferred');
-  loadDeferred().catch(noop); // * prefetch: a send must not outrun a spoiler
-
   async function applyMediaSpoiler(item: SendFileParams, noAnimation?: boolean) {
     const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
     if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
 
     // * taken before the load, which the item may not outlive
     const middleware = item.middlewareHelper.get();
-    await (await loadDeferred()).applyMediaSpoiler({
-      item,
-      spoilerToggle,
-      noAnimation,
-      middleware,
-      animationGroup,
-      scale: scaleMediaElement,
-      wrap: wrapMediaSpoiler,
-      conceal: concealMediaSpoilerWithAnimation
-    });
+
+    // * Send stays locked: it would take the photo without the spoiler
+    preparingPhotos.add(item);
+    updateConfirmLock();
+    try {
+      await (await loadDeferred()).applyMediaSpoiler({
+        item,
+        spoilerToggle,
+        noAnimation,
+        middleware,
+        animationGroup,
+        scale: scaleMediaElement,
+        wrap: wrapMediaSpoiler,
+        conceal: concealMediaSpoilerWithAnimation
+      });
+    } finally {
+      preparingPhotos.delete(item);
+      if(!context.destroyed) updateConfirmLock();
+    }
   }
 
   function removeMediaSpoiler(item: SendFileParams) {
@@ -888,28 +903,21 @@ export default function showNewMediaPopup(
       spoiler: !!params.mediaSpoiler,
       editResult: undefined as MediaEditorFinalResult
     }));
-    const button = btnConfirm as HTMLButtonElement;
-    button.disabled = true;
-    try {
-      const media = await Promise.all(sendFileDetails.map(async(sendFileDetails) => (
-        context.managers.appMessagesManager.uploadRichMessageMedia({
-          peerId: chat.peerId,
-          sendFileDetails
-        })
-      )));
-      await richMessageInsert.onInsert({
-        caption,
-        entities,
-        grouped: !!willAttach.group && media.length > 1,
-        media
-      });
-      wasDraft = undefined;
-      handle.hide();
-    } catch(err) {
-      console.error('rich message media upload error', err);
-      toastNew({langPackKey: 'Error.AnError'});
-      button.disabled = false;
-    }
+    await (await loadDeferred()).insertRichMessageMedia({
+      richMessageInsert,
+      caption,
+      entities,
+      sendFileDetails,
+      group: !!willAttach.group,
+      peerId: chat.peerId,
+      managers: context.managers,
+      button: btnConfirm as HTMLButtonElement,
+      toast: (langPackKey) => toastNew({langPackKey}),
+      onInserted: () => {
+        wasDraft = undefined;
+        handle.hide();
+      }
+    });
   }
 
   // * the send menu stamps the one-shot flags (schedule date / silent) onto the
@@ -994,39 +1002,22 @@ export default function showNewMediaPopup(
     willAttach.isMedia = willAttach.type === 'media' || undefined;
     const {sendFileDetails, isMedia} = willAttach;
 
+    const {findSendRestriction} = await loadDeferred();
     let foundBad = false;
     iterate((sendFileParams) => {
       if(foundBad) {
         return;
       }
 
-      const isBad: (LangPackKey | boolean)[] = sendFileParams.map((params) => {
-        const isVideoFile = () => VIDEO_MIME_TYPES_SUPPORTED.has(getFileMimeType(params.file) as any) || canConvertMov(params.file);
-        const a: [Set<string> | (() => boolean), LangPackKey, ChatRights][] = [
-          [AUDIO_MIME_TYPES_SUPPORTED, 'GlobalAttachAudioRestricted', 'send_audios'],
-          [() => !isMediaFile(params.file), 'GlobalAttachDocumentsRestricted', 'send_docs']
-        ];
-
-        if(isMedia) {
-          a.unshift(
-            [IMAGE_MIME_TYPES_SUPPORTED, 'GlobalAttachPhotoRestricted', 'send_photos'],
-            [() => isVideoFile() && params.isAnimated, 'GlobalAttachGifRestricted', 'send_gifs'],
-            [isVideoFile, 'GlobalAttachVideoRestricted', 'send_videos']
-          );
-        }
-
-        const found = a.find(([verify]) => {
-          return typeof(verify) === 'function' ? verify() : verify.has(getFileMimeType(params.file));
-        });
-
-        if(found) {
-          return canSend[found[2]] ? undefined : found[1];
-        }
-
-        return (!isMedia && !canSend.send_docs && 'GlobalAttachDocumentsRestricted') || undefined;
-      });
-
-      const key = isBad.find((i) => typeof(i) === 'string') as LangPackKey;
+      const key = findSendRestriction(
+        sendFileParams,
+        isMedia,
+        canSend,
+        {audio: AUDIO_MIME_TYPES_SUPPORTED, image: IMAGE_MIME_TYPES_SUPPORTED, video: VIDEO_MIME_TYPES_SUPPORTED},
+        getFileMimeType,
+        canConvertMov,
+        isMediaFile
+      );
       if(key) {
         toastNew({
           langPackKey: key

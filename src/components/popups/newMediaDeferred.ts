@@ -1,6 +1,8 @@
+import type {ChatRights} from '@appManagers/appChatsManager';
 import type {MyDocument} from '@appManagers/appDocsManager';
+import type {SendFileDetails, UploadedRichMessageMedia} from '@appManagers/appMessagesManager';
 import type {AnimationItemGroup} from '@components/animationIntersector';
-import type {SendFileParams} from '@components/popups/newMedia';
+import type {RichMessageMediaInsertOptions, SendFileParams} from '@components/popups/newMedia';
 import type wrapMediaSpoiler from '@components/wrappers/mediaSpoiler';
 import type {concealMediaSpoilerWithAnimation} from '@components/wrappers/mediaSpoiler';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
@@ -8,15 +10,92 @@ import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import type {Middleware} from '@helpers/middleware';
 import type {ObjectURLScope} from '@helpers/objectUrl';
 import type onMediaLoad from '@helpers/onMediaLoad';
-import type {DocumentAttribute, Photo, PhotoSize} from '@layer';
+import type {DocumentAttribute, MessageEntity, Photo, PhotoSize} from '@layer';
+import type {LangPackKey} from '@lib/langPack';
+import type {AppManagers} from '@lib/managers';
 import type {ThumbCache} from '@lib/storages/thumbs';
 import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
 import {makeMediaSize} from '@helpers/mediaSize';
 import {THUMB_TYPE_FULL} from '@appManagers/constants';
 
-// Parts of the send popup needed only for a spoiler or for a file sent as a file. The popup is part
-// of the startup bundle and these need not be. Helpers that startup code also uses are passed in:
+// Parts of the send popup needed only once it is in use. The popup is part of the startup bundle
+// and these need not be. Helpers that startup code also uses are passed in:
 // importing them here can make the bundler move them into another startup chunk.
+
+/** The restriction that keeps one of these files from being sent, if any does. */
+export function findSendRestriction<T extends {file?: any, isAnimated?: boolean}>(
+  group: T[],
+  isMedia: boolean,
+  canSend: Partial<Record<ChatRights, boolean>>,
+  types: {audio: Set<string>, image: Set<string>, video: Set<string>},
+  getMimeType: (file: T['file']) => string,
+  canConvertMov: (file: T['file']) => boolean,
+  isMediaFile: (file: T['file']) => boolean
+): LangPackKey {
+  const restrictions = group.map((params) => {
+    const isVideoFile = () => types.video.has(getMimeType(params.file)) || canConvertMov(params.file);
+    const a: [Set<string> | (() => boolean), LangPackKey, ChatRights][] = [
+      [types.audio, 'GlobalAttachAudioRestricted', 'send_audios'],
+      [() => !isMediaFile(params.file), 'GlobalAttachDocumentsRestricted', 'send_docs']
+    ];
+
+    if(isMedia) {
+      a.unshift(
+        [types.image, 'GlobalAttachPhotoRestricted', 'send_photos'],
+        [() => isVideoFile() && params.isAnimated, 'GlobalAttachGifRestricted', 'send_gifs'],
+        [isVideoFile, 'GlobalAttachVideoRestricted', 'send_videos']
+      );
+    }
+
+    const found = a.find(([verify]) => {
+      return typeof(verify) === 'function' ? verify() : verify.has(getMimeType(params.file));
+    });
+
+    if(found) {
+      return canSend[found[2]] ? undefined : found[1];
+    }
+
+    return (!isMedia && !canSend.send_docs && 'GlobalAttachDocumentsRestricted') || undefined;
+  });
+
+  return restrictions.find(Boolean) as LangPackKey;
+}
+
+/** Uploads the popup's files into the rich message being written. */
+export async function insertRichMessageMedia(options: {
+  richMessageInsert: RichMessageMediaInsertOptions,
+  caption: string,
+  entities: MessageEntity[],
+  sendFileDetails: SendFileDetails[],
+  group: boolean,
+  peerId: PeerId,
+  managers: AppManagers,
+  button: HTMLButtonElement,
+  toast: (langPackKey: LangPackKey) => void,
+  onInserted: () => void
+}) {
+  const {richMessageInsert, caption, entities, sendFileDetails, group, peerId, managers, button, toast, onInserted} = options;
+  button.disabled = true;
+  try {
+    const media: UploadedRichMessageMedia[] = await Promise.all(sendFileDetails.map((sendFileDetails) => (
+      managers.appMessagesManager.uploadRichMessageMedia({
+        peerId,
+        sendFileDetails
+      })
+    )));
+    await richMessageInsert.onInsert({
+      caption,
+      entities,
+      grouped: group && media.length > 1,
+      media
+    });
+    onInserted();
+  } catch(err) {
+    console.error('rich message media upload error', err);
+    toast('Error.AnError');
+    button.disabled = false;
+  }
+}
 
 /** Covers an item with the blurred preview that a spoiler is sent with. */
 export async function applyMediaSpoiler(options: {
