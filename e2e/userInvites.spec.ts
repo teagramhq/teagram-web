@@ -10,6 +10,7 @@ import {expect, test} from '@playwright/test';
 import {WebSocketServer} from 'ws';
 import {clickWithPrivateAuthDiagnostics} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
+import {captureWorkerTarget, readWorkerTarget} from './workerTarget';
 
 async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
@@ -720,21 +721,7 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
         headers: {'access-control-allow-origin': '*'},
         json: discovery
       }));
-      if(!noWorker) {
-        await page.addInitScript(() => {
-          const createObjectURL = URL.createObjectURL.bind(URL);
-          URL.createObjectURL = (object) => {
-            if(object instanceof Blob && object.type === 'application/javascript') {
-              void object.text().then((source) => {
-                if(source.includes('__TEAGRAM_ACTIVE_MTPROTO_TARGET__')) {
-                  sessionStorage.setItem('__main4811_mtproto_worker_source', source);
-                }
-              });
-            }
-            return createObjectURL(object);
-          };
-        });
-      }
+      if(!noWorker) await captureWorkerTarget(page);
       await page.addInitScript(({savedServerChoice, pin}) => {
         const key = '__main4811_document_count';
         sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
@@ -785,13 +772,7 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
         await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
       }
       if(!noWorker) {
-        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
-          {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
-        const workerSource = await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') || '');
-        const targetExpression = workerSource.match(/globalThis\.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON\.parse\(("(?:\\.|[^"])*")\)/);
-        expect(targetExpression).not.toBeNull();
-        const workerTarget = JSON.parse(JSON.parse(targetExpression![1]) as string);
-        expect(workerTarget).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
+        expect(await readWorkerTarget(page)).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
       }
     } finally {
       await originFixture.close();

@@ -9,6 +9,8 @@ import {createServer, request as httpsRequest} from 'node:https';
 import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {waitForAppSignInCard} from './appSignInCard';
+import {createObfuscatedReader, getAuthKeyId, isKeyExchangeStart} from './obfuscatedSocket';
+import {captureWorkerTarget, countAccountWorkers, readWorkerTarget} from './workerTarget';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
 import {
   clickWithPrivateAuthDiagnostics,
@@ -376,7 +378,9 @@ async function setupGuestSignupFlow(options: {
   serverHttpUrl: string,
   serverWebSocketUrl: string,
   discoveryHost: string,
-  directoryPrefix: string
+  directoryPrefix: string,
+  // sees each of the app's sockets first; `true` keeps it from reaching the server
+  tapSocket?: (client: WebSocket) => boolean
 }) {
   const turnstileRequests: string[] = [];
   const backendTraffic: Array<{kind: 'discovery' | 'websocket', host: string}> = [];
@@ -433,6 +437,7 @@ async function setupGuestSignupFlow(options: {
       }
       backendTraffic.push({kind: 'websocket', host: (request.headers.host || '').split(':')[0]});
       webSocketServer.handleUpgrade(request, socket, head, (client) => {
+        if(options.tapSocket?.(client)) return;
         const upstream = new WebSocket(options.serverWebSocketUrl, {
           headers: {origin: request.headers.origin || ''}
         });
@@ -3058,6 +3063,202 @@ test('adds a hosted invite account in the reserved slot on its manually selected
     } finally {
       await guestFlow.edgeProxy.close();
     }
+  }
+});
+
+// Teagram's own server is the local one here: the dev server lists its key, the edge proxy answers for
+// its discovery, and the key exchanges and sign-ins are real.
+async function withOwnServer(
+  testInfo: TestInfo,
+  context: BrowserContext,
+  tapSocket: (client: WebSocket) => boolean,
+  run: (app: {origin: string, discoveries: () => number}) => Promise<void>
+) {
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl && !!process.env.TWEB_OWN_SERVER_KEY_FILE;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const flow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: DEFAULT_DISCOVERY_HOST,
+    directoryPrefix: 'teagram-own-server-',
+    tapSocket
+  });
+  try {
+    await flow.prepareContext(context);
+    await flow.routeContext(context);
+    await run({origin: appOrigin.origin, discoveries: () => flow.discoveryDiagnostic().started});
+  } finally {
+    await context.close();
+    await flow.edgeProxy.close();
+  }
+}
+
+test('Teagram\'s server completes one key exchange before "Next" and repeats no startup after it', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const seen = {sockets: 0, exchanges: 0, keys: new Set<bigint>()};
+  const tap = (client: WebSocket) => {
+    ++seen.sockets;
+    const reader = createObfuscatedReader((frame) => {
+      if(isKeyExchangeStart(frame)) ++seen.exchanges;
+      else if(getAuthKeyId(frame)) seen.keys.add(getAuthKeyId(frame));
+    });
+    client.on('message', (data) => reader.read(data as Buffer));
+    return false;
+  };
+
+  await withOwnServer(testInfo, page.context(), tap, async({origin, discoveries}) => {
+    let documents = 0;
+    page.on('request', (request) => {
+      if(request.isNavigationRequest()) ++documents;
+    });
+    const accountWorkers = await countAccountWorkers(page);
+    const startup = async() => ({
+      documents,
+      discoveries: discoveries(),
+      sockets: seen.sockets,
+      exchanges: seen.exchanges,
+      workers: await accountWorkers()
+    });
+
+    await page.goto(`${origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    await waitForAppSignInCard(page, APP_HOST);
+    // a key the client encrypts with is an exchange that finished
+    await expect.poll(() => seen.keys.size, {timeout: 60_000}).toBe(1);
+    await page.waitForTimeout(3000);
+    const before = await startup();
+    expect(before).toMatchObject({documents: 1, discoveries: 1, exchanges: 1});
+    expect(before.workers).toBeGreaterThan(0);
+
+    const auth = page.locator('#auth-pages');
+    await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    // the password step follows the first answer to `auth.sendCode`
+    await expect(auth.locator('input[name="notsearch_password"]')).toBeVisible({timeout: 60_000});
+    expect(await startup()).toEqual(before);
+    expect(seen.keys.size).toBe(1);
+  });
+});
+
+test('a key exchange refused at the limit succeeds on a later "Next", without a reload', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  let refusing = true;
+  let refused = 0;
+  const tap = (client: WebSocket) => {
+    if(!refusing) return false;
+    const reader = createObfuscatedReader((frame) => {
+      if(!isKeyExchangeStart(frame)) return;
+      ++refused;
+      // as the server does: the error, then the connection goes
+      client.send(reader.rateLimitRefusal(), () => client.close());
+    });
+    client.on('message', (data) => reader.read(data as Buffer));
+    return true;
+  };
+
+  await withOwnServer(testInfo, page.context(), tap, async({origin}) => {
+    let documents = 0;
+    page.on('request', (request) => {
+      if(request.isNavigationRequest()) ++documents;
+    });
+    await page.goto(`${origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    await waitForAppSignInCard(page, APP_HOST);
+    await expect.poll(() => refused, {timeout: 60_000}).toBeGreaterThan(0);
+    await page.waitForTimeout(5000);
+    // tried at most three times in all, then it waits for a press
+    expect(refused).toBeLessThanOrEqual(3);
+
+    const auth = page.locator('#auth-pages');
+    const next = auth.getByRole('button', {name: 'Next', exact: true});
+    await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+    await next.click();
+    await expect(auth.getByRole('alert')).toContainText(/too many/i, {timeout: 60_000});
+
+    refusing = false;
+    await next.click();
+    await expect(auth.locator('input[name="notsearch_password"]')).toBeVisible({timeout: 60_000});
+    expect(documents).toBe(1);
+  });
+});
+
+for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
+  test(`an invite in ${opened} signs up over the worker of Teagram's own server`, async({page}, testInfo) => {
+    test.setTimeout(240_000);
+    const handle = `own_invite_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+    const fragment = `#~${Buffer.from([0x45, ...Buffer.from(issueRegistrationInvite(handle), 'hex')]).toString('base64url')}`;
+    const socketHosts: string[] = [];
+    // the app's sockets, not the dev server's
+    page.on('websocket', (socket) => {
+      const url = new URL(socket.url());
+      if(url.pathname === '/apiws') socketHosts.push(url.hostname);
+    });
+
+    await withOwnServer(testInfo, page.context(), () => false, async({origin}) => {
+      await installHostedInviteAuthCallRecorder(page.context());
+      await captureWorkerTarget(page);
+      await page.goto(`${origin}/?noServiceWorker=1${opened === 'a fresh page' ? fragment : ''}`, {waitUntil: 'domcontentloaded'});
+      await waitForAppSignInCard(page, APP_HOST);
+      if(opened === 'an open sign-in tab') await page.evaluate((hash) => { location.hash = hash; }, fragment);
+
+      const auth = page.locator('#auth-pages');
+      await expect(auth.getByRole('textbox', {name: 'Invite link or code'})).not.toHaveValue('', {timeout: 90_000});
+      await auth.getByRole('textbox', {name: 'Username'}).fill(handle);
+      await auth.getByRole('textbox', {name: 'Display name'}).fill('Own Invite');
+      await auth.getByRole('textbox', {name: 'Password', exact: true}).fill(SERVER_PASSWORD);
+      await auth.getByRole('textbox', {name: 'Confirm password'}).fill(SERVER_PASSWORD);
+      await auth.getByRole('button', {name: 'Create account'}).click();
+      await page.getByRole('dialog', {name: 'Terms of service'}).getByRole('button', {name: 'Accept'}).click();
+      await expect(page.locator('#page-chats')).toBeVisible({timeout: 90_000});
+
+      // the worker that sent `auth.signIn`: the own server's endpoint and key, not the build's target
+      const methods = await page.evaluate(() => (window as any).__hostedInviteAuthCalls.map((call: {method: string}) => call.method));
+      expect(methods).toContain('auth.signIn');
+      const target = await readWorkerTarget(page);
+      expect(target.endpoint).toBe(SERVER_WSS_ENDPOINT);
+      const ownKey = createPublicKey(readFileSync(process.env.TWEB_OWN_SERVER_KEY_FILE!)).export({type: 'spki', format: 'der'});
+      expect(target.publicKey.replace(/-----[^-]+-----|\s/g, '')).toBe(ownKey.toString('base64'));
+      expect(new Set(socketHosts)).toEqual(new Set([SERVER_HOST]));
+    });
+  });
+}
+
+test('a link for Teagram\'s server opened after signing in on another server is refused with a toast', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const flow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-refused-toast-'
+  });
+  try {
+    await flow.prepareContext(page.context());
+    await flow.routeContext(page.context());
+    // signs in from the card, so this document never loads already signed in
+    await flow.signInUser(page, SERVER_HOST, testInfo);
+
+    const code = Buffer.from([0x45, ...Buffer.from('b'.repeat(64), 'hex')]).toString('base64url');
+    await page.evaluate((hash) => { location.hash = hash; }, `#~${code}`);
+
+    await expect(page.getByText('This link is for Teagram\'s server')).toContainText(SERVER_HOST);
+    expect(page.url()).not.toContain(code);
+  } finally {
+    await page.context().close();
+    await flow.edgeProxy.close();
   }
 });
 

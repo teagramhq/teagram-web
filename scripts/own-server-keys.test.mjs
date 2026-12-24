@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {createHash, createPublicKey, generateKeyPairSync} from 'node:crypto';
-import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {afterAll, describe, expect, it} from 'vitest';
@@ -8,7 +8,6 @@ import {auditOwnServerKeys, ownServerKeysDefinition, readOwnServerKeys} from './
 
 const directories = [];
 const spkiDigest = (pem) => createHash('sha256').update(createPublicKey(pem).export({type: 'spki', format: 'der'})).digest('hex');
-const reviewed = readFileSync(resolve('ci/private-mtproto-server-public.pem'), 'utf8');
 const testKey = readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem'), 'utf8');
 
 function repositoryWith(files) {
@@ -20,20 +19,28 @@ function repositoryWith(files) {
 }
 
 const bundle = (...keys) => [`const keys="teagram-own-server-keys:${keys.join(',')}".split(":")[1];`];
+const publicKey = () => generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({type: 'spki', format: 'pem'});
+
+const current = publicKey();
+const next = publicKey();
+// a release outside a key change carries one key, a release during one carries two
+const releases = [
+  ['one key', {'private-mtproto-server-public.pem': current}, [spkiDigest(current)]],
+  ['two keys', {'private-mtproto-server-public.pem': current, 'private-mtproto-server-public.next.pem': next},
+    [spkiDigest(current), spkiDigest(next)]]
+];
 
 afterAll(() => directories.forEach((directory) => rmSync(directory, {recursive: true, force: true})));
 
 describe('own server keys', () => {
-  it('lists the full SPKI SHA-256 of the reviewed key file', () => {
-    expect(readOwnServerKeys(resolve('.'))).toEqual([spkiDigest(reviewed)]);
-    expect(readOwnServerKeys(resolve('.'))).toEqual(['ebf25260f683c17651fcbe97cad9f93182fbb498e47ae06a34da62e26c18146c']);
-    expect(ownServerKeysDefinition(['aa', 'bb'])).toBe('teagram-own-server-keys:aa,bb');
-  });
+  it('lists every reviewed key file of this repository', () => {
+    const files = ['private-mtproto-server-public.pem', 'private-mtproto-server-public.next.pem']
+    .map((name) => resolve('ci', name)).filter((file) => existsSync(file));
+    const keys = files.map((file) => spkiDigest(readFileSync(file, 'utf8')));
 
-  it('adds the next key while a change is running', () => {
-    const next = generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({type: 'spki', format: 'pem'});
-    const root = repositoryWith({'private-mtproto-server-public.pem': reviewed, 'private-mtproto-server-public.next.pem': next});
-    expect(readOwnServerKeys(root)).toEqual([spkiDigest(reviewed), spkiDigest(next)]);
+    expect(readOwnServerKeys(resolve('.'))).toEqual(keys);
+    expect(() => auditOwnServerKeys(bundle(...keys), resolve('.'))).not.toThrow();
+    expect(ownServerKeysDefinition(['aa', 'bb'])).toBe('teagram-own-server-keys:aa,bb');
   });
 
   it('refuses a key file that holds private material or is missing', () => {
@@ -43,17 +50,23 @@ describe('own server keys', () => {
     expect(() => readOwnServerKeys(repositoryWith({}))).toThrow();
   });
 
-  it('passes a build carrying exactly the reviewed list', () => {
-    expect(() => auditOwnServerKeys(bundle(spkiDigest(reviewed)), resolve('.'))).not.toThrow();
-  });
+  describe.each(releases)('a release with %s', (_name, files, keys) => {
+    const root = () => repositoryWith(files);
 
-  it.each([
-    ['no list', ['const client = 1;']],
-    ['a missing key', bundle()],
-    ['an extra key', bundle(spkiDigest(reviewed), 'a'.repeat(64))],
-    ['a test key', bundle(spkiDigest(testKey))],
-    ['a second, different list', [...bundle(spkiDigest(reviewed)), ...bundle(spkiDigest(testKey))]]
-  ])('fails on %s', (_name, texts) => {
-    expect(() => auditOwnServerKeys(texts, resolve('.'))).toThrow(/own server key/i);
+    it('carries exactly the reviewed list', () => {
+      expect(readOwnServerKeys(root())).toEqual(keys);
+      expect(() => auditOwnServerKeys(bundle(...keys), root())).not.toThrow();
+      expect(() => auditOwnServerKeys(bundle(...[...keys].reverse()), root())).not.toThrow();
+    });
+
+    it.each([
+      ['no list', ['const client = 1;']],
+      ['a missing key', bundle(...keys.slice(1))],
+      ['an extra key', bundle(...keys, 'a'.repeat(64))],
+      ['a test key', bundle(spkiDigest(testKey))],
+      ['a second, different list', [...bundle(...keys), ...bundle(spkiDigest(testKey))]]
+    ])('fails on %s', (_case, texts) => {
+      expect(() => auditOwnServerKeys(texts, root())).toThrow(/own server key/i);
+    });
   });
 });

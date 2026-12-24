@@ -1,11 +1,12 @@
 // web.teagram.io signs in to Teagram's own server without asking for it. The app comes from the
 // dev server, the discovery answer and the sockets are mocked; the mock reads the client's
 // frames, so it can count key exchanges and refuse them.
-import {createCipheriv, createDecipheriv, createPublicKey} from 'node:crypto';
+import {createPublicKey} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {expect, test} from '@playwright/test';
 import type {Page, TestInfo, WebSocketRoute} from '@playwright/test';
+import {createObfuscatedReader, isKeyExchangeStart} from './obfuscatedSocket';
 
 const APP = 'https://web.teagram.io';
 const OTHER_HOST = 'second-server.example.test';
@@ -19,47 +20,13 @@ const spki = (file: string) => createPublicKey(readFileSync(resolve(file))).expo
 const OWN_KEY = spki('ci/private-mtproto-server-public.pem');
 const OTHER_KEY = spki('scripts/fixtures/private-mtproto-public.pem');
 
-function reversedPrefix(bytes: Buffer) {
-  return Buffer.from(bytes.subarray(0, 64)).reverse();
-}
-
-// The obfuscated abridged transport, as the server reads it.
 function readSocket(route: WebSocketRoute, onKeyExchange: () => void, refuse: boolean) {
-  let decipher: ReturnType<typeof createDecipheriv>;
-  let cipher: ReturnType<typeof createCipheriv>;
-  let plain = Buffer.alloc(0);
-  route.onMessage((message) => {
-    let data = Buffer.from(message as Buffer);
-    if(!decipher) {
-      const reversed = reversedPrefix(data);
-      decipher = createDecipheriv('aes-256-ctr', data.subarray(8, 40), data.subarray(40, 56));
-      cipher = createCipheriv('aes-256-ctr', reversed.subarray(8, 40), reversed.subarray(40, 56));
-      data = decipher.update(data).subarray(64);
-    } else {
-      data = decipher.update(data);
-    }
-
-    plain = Buffer.concat([plain, data]);
-    while(plain.length) {
-      const long = plain[0] === 0x7f;
-      if(long && plain.length < 4) return;
-      const header = long ? 4 : 1;
-      const length = (long ? plain.readUIntLE(1, 3) : plain[0]) * 4;
-      if(plain.length < header + length) return;
-      const frame = plain.subarray(header, header + length);
-      plain = plain.subarray(header + length);
-      // an unencrypted `req_pq_multi` opens a key exchange
-      if(frame.length >= 24 && frame.readBigUInt64LE(0) === BigInt(0) && frame.readUInt32LE(20) === 0xbe7e8ef1) {
-        onKeyExchange();
-        if(refuse) {
-          const refusal = Buffer.alloc(5);
-          refusal[0] = 1;
-          refusal.writeInt32LE(-429, 1);
-          route.send(cipher.update(refusal));
-        }
-      }
-    }
+  const reader = createObfuscatedReader((frame) => {
+    if(!isKeyExchangeStart(frame)) return;
+    onKeyExchange();
+    if(refuse) route.send(reader.rateLimitRefusal());
   });
+  route.onMessage((message) => reader.read(message as Buffer));
 }
 
 type MockOptions = {
@@ -69,6 +36,8 @@ type MockOptions = {
   ownUnreachable?: boolean,
   // the app's own entry module, loaded once the server passed
   appFails?: boolean,
+  // holds back the chunk of the card that is drawn before the app
+  cardChunk?: Promise<void>,
   // the site's own `/teagram-config.json`: a site locked to one server
   config?: {server: string},
   // answer the app's calls, so sign-in can be walked without a key exchange
@@ -96,6 +65,7 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     } else if(url.origin === APP && url.pathname === '/src/index.ts' && options.appFails) {
       await route.abort();
     } else if(url.origin === APP) {
+      if(url.pathname === '/src/bootstrapServerCard.ts') await options.cardChunk;
       if(request.isNavigationRequest()) ++seen.documents;
       url.protocol = dev.protocol;
       url.host = dev.host;
@@ -494,6 +464,40 @@ test('an invite waiting when the app fails to load asks for the link again', asy
   await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 90_000});
   // the app is still loading through the mock
   await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
+test('an invite opened while another server is being checked wins over it', async({page}, testInfo) => {
+  const seen = await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'invite'}});
+  await useAnother(page).click();
+  await username(page).fill(USERNAME);
+  await serverField(page).fill(OTHER_HOST);
+  await serverField(page).press('Enter');
+
+  await page.evaluate((fragment) => { location.hash = fragment; }, `#~${INVITE_CODE}`);
+
+  await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 90_000});
+  await expect(serverField(page)).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // the name typed for the other server is neither kept nor sent
+  await expect(username(page)).toHaveValue('');
+  expect(await page.evaluate(() => (window as any).__calls)).toEqual([]);
+  expect(seen.sockets).not.toContain(OTHER_HOST);
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).not.toBe(OTHER_HOST);
+});
+
+test('a server another tab saves while the card loads is followed, not overwritten', async({page}, testInfo) => {
+  let release: () => void;
+  const cardChunk = new Promise<void>((done) => release = done);
+  const seen = await openWeb(page, testInfo, {cardChunk, api: {registrationMode: 'closed'}});
+  await expect.poll(() => seen.requests.some((url) => new URL(url).pathname === '/src/bootstrapServerCard.ts'),
+    {timeout: 90_000}).toBe(true);
+
+  await page.evaluate((host) => localStorage.setItem('teagram.server-choice.v1', host), OTHER_HOST);
+  release();
+
+  await expect(page.getByRole('dialog', {name: 'Confirm this server'})).toBeVisible({timeout: 90_000});
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe(OTHER_HOST);
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-target.v1'))).toBeNull();
 });
 
 test('an invite opened in an already open sign-in tab opens "Create account" on Teagram\'s server', async({page}, testInfo) => {
