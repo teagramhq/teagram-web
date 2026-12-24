@@ -1032,7 +1032,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
     try {
       restoreFocus = window.sessionStorage.getItem(SERVER_RESTORE_FOCUS_KEY) === '1';
       window.sessionStorage.removeItem(SERVER_RESTORE_FOCUS_KEY);
-    } catch{}
+    } catch(error) {
+      console.error('Could not restore the focus', error);
+    }
     if(restoreFocus && foot) {
       cancelFocus = focusWhenSettled(foot.button, () => !cancelled);
     } else if(!IS_TOUCH_SUPPORTED) {

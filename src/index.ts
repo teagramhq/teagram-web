@@ -782,7 +782,9 @@ const onDocumentReady = async() => {
     takeUsernameToSubmit(getActiveServerHost());
     try {
       window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
-    } catch{}
+    } catch(error) {
+      console.error('Could not drop the carried "Create account"', error);
+    }
   }
 
   if(authState._ === 'authStateSignedIn' && (window as any).__teagramPrivateUsernameInvitePending) {

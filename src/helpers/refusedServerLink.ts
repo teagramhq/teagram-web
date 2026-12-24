@@ -20,7 +20,9 @@ export function refuseServerLink(key: RefusedServerLink) {
   refused = key;
   try {
     sessionStorage.setItem(REFUSED_LINK_KEY, key);
-  } catch{}
+  } catch(error) {
+    console.error('Could not keep the refused link', error);
+  }
   listeners.forEach((listener) => listener());
 }
 
@@ -30,7 +32,9 @@ export function getRefusedServerLink(consume?: boolean) {
   try {
     key ||= sessionStorage.getItem(REFUSED_LINK_KEY) as RefusedServerLink;
     if(consume) sessionStorage.removeItem(REFUSED_LINK_KEY);
-  } catch{}
+  } catch(error) {
+    console.error('Could not keep the refused link', error);
+  }
 
   return key || undefined;
 }

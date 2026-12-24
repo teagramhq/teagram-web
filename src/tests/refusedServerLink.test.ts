@@ -11,11 +11,15 @@ describe('a refused link', () => {
   test('is still told in this document when storage refuses the write', () => {
     const denied = () => { throw new DOMException('denied', 'QuotaExceededError'); };
     vi.stubGlobal('sessionStorage', {getItem: (): null => null, setItem: denied, removeItem: denied});
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     refuseServerLink('Teagram.Server.LinkRefused');
 
+    expect(logged).toHaveBeenCalledWith('Could not keep the refused link', expect.any(DOMException));
     expect(getRefusedServerLink()).toBe('Teagram.Server.LinkRefused');
+    logged.mockClear();
     expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    expect(logged).toHaveBeenCalledWith('Could not keep the refused link', expect.any(DOMException));
     expect(getRefusedServerLink()).toBeUndefined();
   });
 

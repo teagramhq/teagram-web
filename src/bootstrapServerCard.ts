@@ -695,7 +695,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const host = saved && isOwnServerHost(saved) ? saved : DEFAULT_SERVER_HOST;
       try {
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
-      } catch{}
+      } catch(error) {
+        console.error('Could not keep the focus for the reload', error);
+      }
       void own(host, {pressed: true});
       view.focusFoot();
     };
