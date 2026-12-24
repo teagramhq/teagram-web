@@ -59,6 +59,8 @@
 
 .buttons,
 .verticalButtons {
+  // only the text gives way in a dialog as tall as the screen
+  flex: none;
   display: flex;
   justify-content: flex-end;
   align-items: center;
