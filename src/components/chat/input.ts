@@ -579,6 +579,7 @@ export default class ChatInput {
   public editMsgId: number;
   public editMessage: Message.message;
   private messageEditingGeneration = 0;
+  private editRequests = 0;
   private inputValueGeneration = 0;
   /** a message whose checks run before it leaves the field: a press meanwhile does nothing */
   private sendingMessage: Promise<void>;
@@ -4761,6 +4762,9 @@ export default class ChatInput {
     const helperFunc = this.helperFunc;
     this.clearHelper();
     this.updateSendBtn();
+    // * where the forward goes back to, should no chat take it
+    const session = getAccountSession();
+    const isFreeField = this.captureFreeField();
     let selected = false;
     hotReloadGuard.showForwardPopup(
       forwarding,
@@ -4771,7 +4775,7 @@ export default class ChatInput {
       () => {
         this.helperWaitingForward = false;
 
-        if(!selected) {
+        if(!selected && !isSessionLeaving(session) && isFreeField()) {
           helperFunc();
         }
       }
@@ -5512,10 +5516,17 @@ export default class ChatInput {
     };
   }
 
+  /** A check that the field is still this chat's, with no helper on it */
+  private captureFreeField() {
+    const {peerId, threadId, monoforumThreadId} = this.chat;
+    return () => !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId);
+  }
+
   /** Says what of a forward reached no message, and puts it back to be sent again while its chat is still open */
   private keepUnsentForward(isRestoredText: () => boolean) {
     const session = getAccountSession();
-    const {peerId, threadId, monoforumThreadId} = this.chat;
+    const {peerId} = this.chat;
+    const isFreeField = this.captureFreeField();
     return (forwarding: ChatInput['forwarding']) => {
       // * nothing is said over another account
       if(isSessionLeaving(session)) {
@@ -5525,8 +5536,7 @@ export default class ChatInput {
 
       toastNew({langPackKey: 'Error.AnError'});
       // * text typed since would take it along: Enter is to send that alone
-      const isFree = () => !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId) &&
-        (this.isInputEmpty() || !!isRestoredText());
+      const isFree = () => isFreeField() && (this.isInputEmpty() || !!isRestoredText());
       // * the failure is said already
       if(isFree()) this.initMessagesForward(forwarding, isFree).catch(console.error);
     };
@@ -5786,6 +5796,7 @@ export default class ChatInput {
     const f = async() => {
       const middleware = this.getMiddleware();
       const generation = ++this.messageEditingGeneration;
+      ++this.editRequests;
       const inputGeneration = this.inputValueGeneration;
       const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
       const isCurrent = () => middleware() && generation === this.messageEditingGeneration &&
@@ -5919,10 +5930,14 @@ export default class ChatInput {
     }
   }
 
-  /** Resolves with whether it attached: not to another chat opened while the preview loaded, nor once `isWanted` says no */
+  /**
+   * Resolves with whether it attached: not to another chat opened while the preview loaded, not over an edit begun
+   * meanwhile, nor once `isWanted` says no
+   */
   public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}, isWanted?: () => boolean) {
     const f = async(isWanted?: () => boolean) => {
       const {peerId, threadId, monoforumThreadId} = this.chat;
+      const {editRequests} = this;
       // const peerTitles: string[]
       const fromPeerIds = Object.keys(fromPeerIdsMids).map((fromPeerId) => fromPeerId.toPeerId());
       const smth: Set<string> = new Set();
@@ -6010,7 +6025,7 @@ export default class ChatInput {
         );
       }
 
-      if(!isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+      if(editRequests !== this.editRequests || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
 
       const {forwardElements} = this;
       this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;

@@ -5,6 +5,7 @@ import Chat from '@components/chat/chat';
 import deferredPromise from '@helpers/cancellablePromise';
 import showForwardPopup from '@components/popups/forward';
 import apiManagerProxy from '@lib/apiManagerProxy';
+import appSidebarRight from '@components/sidebarRight';
 import rootScope from '@lib/rootScope';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -46,7 +47,8 @@ afterEach(() => {
   hotReloadGuard.appImManager = originalManager;
   rootScope.managers = originalManagers;
   apiManagerProxy.share = undefined;
-  document.body.replaceChildren();
+  // * the drop listeners an app put on the body go with it
+  document.documentElement.replaceChild(document.createElement('body'), document.body);
   vi.restoreAllMocks();
 });
 
@@ -64,6 +66,7 @@ function navigation(render: () => Promise<void> = async() => {}) {
     })
   };
   const manager = new AppImManager() as any;
+  const paste = manager.onDocumentPaste;
   Object.assign(manager, {
     chats: [chat],
     managers: {},
@@ -75,7 +78,7 @@ function navigation(render: () => Promise<void> = async() => {}) {
     log: Object.assign(vi.fn(), {error: vi.fn(), bindPrefix: () => vi.fn()})
   });
   hotReloadGuard.appImManager = manager;
-  return {manager, chat};
+  return {manager, chat, paste};
 }
 
 /** the tab goes to another account while the navigation looks the peer up */
@@ -165,7 +168,12 @@ async function dropOn(manager: any, peerId: number) {
   };
   drag('dragover');
   drag('drop');
-  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+/** the row's highlight goes once the drop has found its chat or given up on it */
+async function dropped() {
+  await vi.waitFor(() => expect(document.querySelector('.is-dragover')).toBeNull(), {timeout: 30000});
+  await settle();
 }
 
 test('drops the files into the chat they were dropped on only', async() => {
@@ -174,11 +182,13 @@ test('drops the files into the chat they were dropped on only', async() => {
   const dropOnDialog = () => dropOn(manager, 42);
 
   switchDuringNavigation(manager);
-  await dropOnDialog();
+  dropOnDialog();
+  await dropped();
   expect(manager.onDocumentPaste).not.toHaveBeenCalled();
 
   setCurrentAccount(1);
-  await dropOnDialog();
+  dropOnDialog();
+  await dropped();
   expect(manager.onDocumentPaste).toHaveBeenCalledOnce();
 });
 
@@ -268,10 +278,95 @@ test('drops no files into a chat that failed to render, and says so', async() =>
   chat.peerId = 41;
 
   await dropOn(manager, 42);
+  await dropped();
 
   expect(manager.onDocumentPaste).not.toHaveBeenCalled();
   expect(manager.log.error).toHaveBeenCalledOnce();
   expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
   expect(document.querySelector('.is-dragover')).toBeNull();
+});
+
+/** another chat stacked over the chosen one, which is still opening */
+async function stackedOverOpeningChat() {
+  const opening = await openingChat();
+  const top = {peerId: 43, input: {isRichMessageEditorExpanded: () => false}, beforeDestroy: vi.fn(), destroy: vi.fn()};
+  opening.manager.chats.push(top);
+  Object.assign(opening.chat, {publishBackground: vi.fn()});
+  Object.assign(appSidebarRight, {getTab: (): undefined => undefined, replaceSharedMediaTab: vi.fn()});
+  return opening;
+}
+
+test('opens no file preview over a chat gone back to whose render then fails', async() => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const {manager, render} = await stackedOverOpeningChat();
+  apiManagerProxy.share = {files: [new File(['x'], 'a.txt')]} as any;
+  manager.checkForShare();
+  await vi.waitFor(() => expect(mocks.picker).toBeTruthy());
+
+  const picked = pick(42);
+  await settle();
+  render.reject(new Error('render failed'));
+
+  await expect(picked).resolves.toBe(false);
+  expect(mocks.newMedia).not.toHaveBeenCalled();
+});
+
+test('drops no files into a chat gone back to whose render then fails', async() => {
+  const {manager, render} = await stackedOverOpeningChat();
+
+  await dropOn(manager, 42);
+  await settle();
+  render.reject(new Error('render failed'));
+  await dropped();
+
+  expect(manager.onDocumentPaste).not.toHaveBeenCalled();
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+
+test.each([
+  ['peer', {peerId: 43}],
+  ['thread', {threadId: 7}],
+  ['direct messages thread', {monoforumThreadId: 7}]
+])('attaches no files once the chat they came to shows another %s', async(_name, change) => {
+  const {manager, chat, paste} = navigation();
+  Object.assign(chat, {peerId: 42});
+  chat.input = {
+    getEphemeralSendingSnapshot: (): undefined => undefined,
+    isRichMessageEditorExpanded: () => false,
+    captureRichMediaPasteTarget: (): undefined => undefined,
+    isEphemeralComposerMode: () => false,
+    canPaste: () => true
+  };
+  let allow: (allowed: boolean) => void;
+  manager.canDrag = vi.fn(() => new Promise<boolean>((resolve) => allow = resolve));
+  manager.onDocumentPaste = paste;
+
+  const pasting = paste({type: 'drop'}, undefined, [new File(['x'], 'a.txt')]);
+  await vi.waitFor(() => expect(allow).toBeTruthy());
+  Object.assign(chat, change);
+  allow(true);
+  await pasting;
+
+  expect(mocks.newMedia).not.toHaveBeenCalled();
+});
+
+test('logs and says once that the files could not be checked', async() => {
+  const {manager, chat, paste} = navigation();
+  chat.peerId = 41;
+  chat.input = {
+    getEphemeralSendingSnapshot: (): undefined => undefined,
+    isRichMessageEditorExpanded: () => false,
+    captureRichMediaPasteTarget: (): undefined => undefined,
+    isEphemeralComposerMode: () => false
+  };
+  const failure = new Error('permissions failed');
+  manager.canDrag = vi.fn(async() => Promise.reject(failure));
+  manager.onDocumentPaste = paste;
+
+  await dropOn(manager, 42);
+  await dropped();
+
+  expect(manager.log.error).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
 });
 

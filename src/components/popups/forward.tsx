@@ -75,7 +75,7 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, canWaitForOnline, forwardInto, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, canWaitForOnline, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
@@ -140,26 +140,10 @@ async function openForwardPopup(
       starsTick: 0
     });
 
-    const messageMsgCount = createMemo(() => {
-      store.starsTick; // * an edit can leave the length as it was
-      return store.messageLength && unsent.countField(MAX_MESSAGE_LENGTH);
-    });
-
-    const totalMessages = createMemo(() => messageCount + messageMsgCount());
-
     const totalStars = createMemo(() => {
-      store.starsTick;
-      const msgs = totalMessages();
-      if(!msgs) return 0;
-      const map = handle?.selector?.starsAmountByPeer;
-      if(!map) return 0;
-      const peers = store.selectedPeers;
-      if(!peers.length) return 0;
-      let sum = 0;
-      for(const peerId of peers) {
-        sum += (map.get(peerId) || 0) * (unsent.count('' + peerId, messageMsgCount(), MAX_MESSAGE_LENGTH) ?? msgs);
-      }
-      return sum;
+      store.starsTick; // * an edit can leave the length as it was
+      const fieldCount = store.messageLength && unsent.countField(MAX_MESSAGE_LENGTH);
+      return unsent.countStars(handle?.selector?.starsAmountByPeer, store.selectedPeers, messageCount + fieldCount, fieldCount, MAX_MESSAGE_LENGTH);
     });
 
     return {store, set, totalStars};
@@ -242,17 +226,16 @@ async function openForwardPopup(
     return selectors?.[selectors.length - 1]?.getSelected() ?? [];
   };
 
+  const getPickedPeers = () => getPicked().filter((k): k is PeerId => k.isPeerId());
+
   const updateSendMenuPeerParams = () => {
-    if(!sendMenu) return;
-    const selected = getPicked();
-    const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-    const allSelf = peerIds.length > 0 && peerIds.every((p) => p === rootScope.myId);
-    const peerId = allSelf ?
-      rootScope.myId :
-      (peerIds.find((p) => p !== rootScope.myId) ?? rootScope.myId);
-    const map = handle?.selector?.starsAmountByPeer;
-    const isPaid = map ? peerIds.some((p) => (map.get(p) || 0) > 0) : false;
-    sendMenu.setPeerParams({peerId, isPaid});
+    sendMenu?.setPeerParams(getSendMenuPeer(getPickedPeers(), rootScope.myId, handle?.selector?.starsAmountByPeer));
+  };
+
+  // * a send through the button or its menu goes at once, to whatever is picked
+  const press = () => {
+    finalizingThroughButton = true;
+    handle.finalize();
   };
 
   const setupSendMenu = (btn: HTMLElement) => {
@@ -262,33 +245,27 @@ async function openForwardPopup(
     sendMenu = new SendMenu({
       onSilentClick: () => {
         silent = true;
-        finalizingThroughButton = true;
-        handle.finalize();
+        press();
       },
       onScheduleClick: () => {
         showScheduleSendingPopup({
           onPick: (timestamp, repeatPeriod) => {
             scheduleDate = timestamp;
             scheduleRepeatPeriod = repeatPeriod;
-            finalizingThroughButton = true;
-            handle.finalize();
+            press();
           },
           canSendWhenOnline: false
         });
       },
       onSendWhenOnlineClick: () => {
         scheduleDate = SEND_WHEN_ONLINE_TIMESTAMP;
-        finalizingThroughButton = true;
-        handle.finalize();
+        press();
       },
-      canSendWhenOnline: () => canWaitForOnline(getPicked(), rootScope.myId, managers),
+      canSendWhenOnline: () => canWaitForOnline(getPickedPeers(), rootScope.myId, managers),
       middleware: sendMenuMiddleware.get(),
       openSide: 'top-left',
       onContextElement: btn,
-      onOpen: () => {
-        const peerIds = getPicked().filter((k) => k.isPeerId());
-        return peerIds.length > 0;
-      }
+      onOpen: () => getPickedPeers().length > 0
     });
 
     updateSendMenuPeerParams();
@@ -324,9 +301,7 @@ async function openForwardPopup(
     peerType: ['dialogs', 'contacts'],
     onSelect,
     onChange: () => {
-      const selected = getPicked();
-      const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-      starsState.set('selectedPeers', peerIds);
+      starsState.set('selectedPeers', getPickedPeers());
       updateSendMenuPeerParams();
     },
     multiSelect: 'hidden',
@@ -367,9 +342,7 @@ async function openForwardPopup(
                     },
                     onClick: () => {
                       // * the chats still to go take the options of the press under way
-                      if(unsent.sending) return;
-                      finalizingThroughButton = true;
-                      handle.finalize();
+                      if(!unsent.sending) press();
                     }
                   }}
                   ref={(ref) => inputField = ref}

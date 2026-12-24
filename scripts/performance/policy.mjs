@@ -106,7 +106,10 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to 4,878,954 bytes, the 25 that a local build before and after takes off the 4,878,979 CI measured
 // * at dd8a435d6 (run 51592296256), for waiting on a chat's render before anything is attached to it, with the check
 // * behind "Send When Online" moved into the forward popup's lazy module
-export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_954});
+// * It is re-pinned to 4,878,999 bytes, the 45 that a local build before and after adds to the 4,878,954 CI measured at
+// * 0f1c24d9d (run 51605417373), for rechecking where a late forward, share or drop goes, with the Stars total and the
+// * send menu's setup moved into the forward popup's lazy module
+export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_999});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
 // * 9e67c808a (run 49115749904), 36,649: isolation and slot fixes, granted as an exception up to

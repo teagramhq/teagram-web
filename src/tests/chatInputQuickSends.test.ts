@@ -585,3 +585,29 @@ test('a delayed preview of a refused forward does not undo Hide Caption of a new
   expect(forwardMessages.mock.calls.slice(-1)[0][0]).toEqual(expect.objectContaining({fromPeerId: 61, dropCaptions: true}));
 });
 
+test('a forward preview that loads late leaves alone an edit begun meanwhile', async() => {
+  const {host} = setup();
+  let load: () => void;
+  const loaded = new Promise<void>((resolve) => load = resolve);
+  Object.assign(host, {managers: {appMessagesManager: {}}, messageEditingGeneration: 0, restoreInputLock: undefined});
+  withForwardPreview(host, async() => {
+    await loaded;
+    return {fromId: rootScope.myId, pFlags: {}};
+  });
+  host.chat.getMessage = () => ({_: 'message', mid: 5, peerId: 42, message: 'old', pFlags: {}});
+  host.getPlaceholderParams = async(): Promise<undefined> => undefined;
+  host.setTopInfo.mockImplementation(({type}: {type: string}) => {
+    host.helperType = type;
+    return document.createElement('div');
+  });
+
+  const attaching = host.initMessagesForward({[51]: [11], [52]: [12]});
+  host.initMessageEditing(5);
+  await vi.waitFor(() => expect(host.editMsgId).toBe(5));
+  load();
+
+  await expect(attaching).resolves.toBe(false);
+  expect(host.setTopInfo.mock.calls.map(([{type}]: [{type: string}]) => type)).toEqual(['edit']);
+  expect(host.editMsgId).toBe(5);
+});
+

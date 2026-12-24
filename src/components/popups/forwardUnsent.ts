@@ -100,9 +100,16 @@ export async function resolveChatRightsActions(
   return Array.from(actions);
 }
 
+/** Whose the send menu's choices are, and whether sending there costs Stars */
+export function getSendMenuPeer(peerIds: PeerId[], myId: PeerId, prices: Map<PeerId, number>) {
+  const allSelf = peerIds.length > 0 && peerIds.every((p) => p === myId);
+  const peerId = allSelf ? myId : (peerIds.find((p) => p !== myId) ?? myId);
+  const isPaid = prices ? peerIds.some((p) => (prices.get(p) || 0) > 0) : false;
+  return {peerId, isPaid};
+}
+
 /** Whether "Send When Online" has one user to wait for, whose coming online can be seen */
-export async function canWaitForOnline(picked: (PeerId | string)[], myId: PeerId, managers: AppManagers) {
-  const peerIds = picked.filter((k): k is PeerId => k.isPeerId());
+export async function canWaitForOnline(peerIds: PeerId[], myId: PeerId, managers: AppManagers) {
   if(peerIds.length !== 1) return false;
   const peerId = peerIds[0];
   if(peerId === myId || !peerId.isUser()) return false;
@@ -379,6 +386,16 @@ export default class ForwardUnsent {
     if(this.isEdited()) {
       this.chats.forEach((unsent) => unsent.text = undefined);
     }
+  }
+
+  /** the Stars the chats picked ask for, each for the messages it still has to get */
+  public countStars(prices: Map<PeerId, number>, peers: PeerId[], total: number, fieldCount: number, maxLength: number) {
+    if(!total || !prices) return 0;
+    let sum = 0;
+    for(const peerId of peers) {
+      sum += (prices.get(peerId) || 0) * (this.count('' + peerId, fieldCount, maxLength) ?? total);
+    }
+    return sum;
   }
 
   /** how many messages the chat still has to get, `fieldCount` of them being the field's; none if it has all of them */

@@ -3296,12 +3296,13 @@ export class AppImManager extends EventListenerBase<{
         if(isSessionLeaving(session)) {
           clearLastDialogElement();
         } else {
-          this.openForFiles(session, lastDialogElement.dataset.peerId.toPeerId()).then((opened) => {
-            if(opened) this.onDocumentPaste(e, undefined, files);
-          }).catch((error: unknown) => {
+          this.openForFiles(session, lastDialogElement.dataset.peerId.toPeerId())
+          .finally(clearLastDialogElement)
+          .then((opened) => opened && this.onDocumentPaste(e, undefined, files))
+          .catch((error: unknown) => {
             this.log.error(error);
             if(!isSessionLeaving(session)) toastNew({langPackKey: 'Error.AnError'});
-          }).finally(clearLastDialogElement);
+          });
         }
       } else if(
         !getCurrentNewMediaPopup() &&
@@ -3351,7 +3352,10 @@ export class AppImManager extends EventListenerBase<{
     // * the chat the files came in on: once another takes its place while they are read (an account switch
     // * puts the next account's chat there), they are for no chat shown
     const chat = this.chat;
-    const isChatGone = () => this.chat !== chat;
+    // * the same object can have gone on to another peer or thread
+    const getPlace = () => `${chat.peerId}_${chat.threadId}_${chat.monoforumThreadId}`;
+    const place = getPlace();
+    const isChatGone = () => this.chat !== chat || getPlace() !== place;
     const ephemeralSnapshot = chat?.input?.getEphemeralSendingSnapshot();
     const chatInput = chat.input;
     const richMessageEditorExpanded = (
@@ -3778,6 +3782,8 @@ export class AppImManager extends EventListenerBase<{
       const spliced = this.chats.splice(1);
       if(this.chat.peerId === peerId) {
         this.spliceChats(0, true, true, spliced);
+        // * the chat gone back to can still be opening
+        if(waitForRender && this.chat.setPeerPromise) await (await this.chat.setPeer(options as any as Parameters<Chat['setPeer']>[0])).promise;
         return;
       } else {
         const ret = this.setPeer(options);

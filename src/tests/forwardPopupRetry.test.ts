@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   }),
   initMessagesForward: vi.fn(),
   sendMenu: undefined as any,
+  sendMenuPeer: undefined as any,
   closed: vi.fn(),
   editor: undefined as any,
   realEditor: false,
@@ -54,7 +55,9 @@ vi.mock('@components/chat/sendContextMenu', () => ({default: class {
     mocks.sendMenu = options;
   }
 
-  public setPeerParams() {}
+  public setPeerParams(params: any) {
+    mocks.sendMenuPeer = params;
+  }
 }}));
 // its transition list runs on a second copy of Solid here, and never shows what replaced the button
 vi.mock('@helpers/solid/animations', () => ({default: (props: any) => props.children}));
@@ -145,8 +148,10 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   };
   let onSelect: (chosen: {key: string, peerId: PeerId}[]) => Promise<void>;
   let close: () => void;
+  let change: () => void;
   mocks.picker = (options: any) => {
     mocks.opened();
+    change = options.onChange;
     onSelect = options.onSelect;
     close = options.onClose;
     queueMicrotask(() => {
@@ -169,6 +174,7 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   return {
     sendText, sendOther, forwardMessages, deleteMessage, popup, field, multiSelect,
     close: () => close(),
+    change: () => change(),
     type(text: string) {
       field().textContent = text;
       field().dispatchEvent(new Event('input'));
@@ -204,18 +210,25 @@ test.each([true, false])('opens no picker once the tab has switched to another a
   expect(mocks.closed).toHaveBeenCalledOnce();
 });
 
+/** the composer a forward's recipient is changed from */
+const composerWithForward = (helperFunc: () => void) => ({
+  forwarding: {[51]: [11]},
+  helperFunc,
+  helperType: 'forward',
+  chat: {peerId: 42 as PeerId},
+  messageInput: document.body.appendChild(document.createElement('div')),
+  captureFreeField: (ChatInput.prototype as any).captureFreeField,
+  clearHelper() {
+    this.helperType = this.helperFunc = undefined;
+  },
+  updateSendBtn: () => {}
+}) as any;
+
 test('gives the composer its forward back when the picker for another recipient does not open', async() => {
   await openPopup({story: false});
   mocks.opened.mockClear();
   const helperFunc = vi.fn();
-  const input: any = {
-    forwarding: {[51]: [11]},
-    helperFunc,
-    clearHelper() {
-      this.helperFunc = undefined;
-    },
-    updateSendBtn: () => {}
-  };
+  const input = composerWithForward(helperFunc);
   const changeRecipient = () => (ChatInput.prototype as any).changeForwardRecipient.call(input);
 
   mocks.unsentLoads = failToLoad;
@@ -492,14 +505,7 @@ test('gives the composer its forward back when the chosen chat cannot load its p
   };
   mocks.initMessagesForward.mockImplementationOnce((forwarding) => ChatInput.prototype.initMessagesForward.call(composer, forwarding));
   const helperFunc = vi.fn();
-  const input: any = {
-    forwarding: {[51]: [11]},
-    helperFunc,
-    clearHelper() {
-      this.helperFunc = undefined;
-    },
-    updateSendBtn: () => {}
-  };
+  const input = composerWithForward(helperFunc);
   (ChatInput.prototype as any).changeForwardRecipient.call(input);
   await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
 
@@ -531,14 +537,7 @@ test.each([true, false])('leaves the forward with one composer when the picker c
     settle = () => taken ? resolve(true) : reject(new Error('lookup failed'));
   }));
   const helperFunc = vi.fn();
-  const input: any = {
-    forwarding: {[51]: [11]},
-    helperFunc,
-    clearHelper() {
-      this.helperFunc = undefined;
-    },
-    updateSendBtn: () => {}
-  };
+  const input = composerWithForward(helperFunc);
   (ChatInput.prototype as any).changeForwardRecipient.call(input);
   await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
   const picked = popup.send(42);
@@ -566,5 +565,51 @@ test.each([
   Object.assign(rootScope.managers, {appUsersManager: {isUserOnlineVisible: async() => visible, getUser: async() => user}});
 
   await expect(mocks.sendMenu.canSendWhenOnline()).resolves.toBe(offered);
+});
+
+test.each([
+  ['taken over by another chat', (input: any) => input.chat.peerId = 43],
+  ['given a newer helper', (input: any) => input.helperType = 'reply'],
+  ['left for another account', () => setCurrentAccount(2)]
+])('does not restore the forward into a composer %s while the chosen chat opened', async(_name, change) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const popup = await openPopup({story: false});
+  mocks.opened.mockClear();
+  let fail: () => void;
+  mocks.initMessagesForward.mockImplementationOnce(() => new Promise<boolean>((_resolve, reject) => {
+    fail = () => reject(new Error('lookup failed'));
+  }));
+  const helperFunc = vi.fn();
+  const input = composerWithForward(helperFunc);
+  (ChatInput.prototype as any).changeForwardRecipient.call(input);
+  await vi.waitFor(() => expect(mocks.opened).toHaveBeenCalledOnce());
+  const picked = popup.send(42);
+  await vi.waitFor(() => expect(fail).toBeTruthy());
+
+  popup.close();
+  change(input);
+  fail();
+  await picked;
+
+  await vi.waitFor(() => expect(input.helperWaitingForward).toBe(false));
+  expect(helperFunc).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['nobody picked', [], {peerId: 100, isPaid: false}],
+  ['only Saved Messages', [100], {peerId: 100, isPaid: false}],
+  ['Saved Messages and a free chat', [100, 42], {peerId: 42, isPaid: false}],
+  ['a paid chat after a free one', [42, 43], {peerId: 42, isPaid: true}]
+])('sets the send menu for %s', async(_name, picked, params) => {
+  const popup = await openPopup();
+  const myId = rootScope.myId;
+  rootScope.myId = 100 as PeerId;
+  popup.popup.selector.getSelected = () => picked as PeerId[];
+  Object.assign(popup.popup.selector, {starsAmountByPeer: new Map([[43, 5]])});
+
+  popup.change();
+
+  expect(mocks.sendMenuPeer).toEqual(params);
+  rootScope.myId = myId;
 });
 
