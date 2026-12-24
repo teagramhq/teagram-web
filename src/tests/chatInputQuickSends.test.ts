@@ -10,6 +10,9 @@ import rootScope from '@lib/rootScope';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn()}));
+vi.mock('@components/peerTitle', () => ({default: class {
+  public element = document.createElement('span');
+}}));
 vi.mock('@components/wrappers/messageForReply', () => ({default: async() => document.createTextNode('')}));
 
 /**
@@ -513,7 +516,7 @@ function withForwardPreview(host: any, lookUp: () => Promise<object>) {
     forwardElements: {showSender: checkbox(), hideSender: checkbox(), showCaption: checkbox(captions), hideCaption: checkbox(captions), modifyArgs: []},
     setTopInfo: vi.fn((_options: {callerFunc: () => unknown}) => document.createElement('div')),
     setCurrentHover: vi.fn(),
-    requestId: 0
+    seq: 0
   });
   host.managers.appMessagesManager.getMessageByPeer = lookUp;
 }
@@ -676,3 +679,60 @@ test.each([
   setCurrentAccount(1);
 });
 
+
+/** the composer's own forward preview and reply plate, over messages that `lookUp` returns by their id */
+function withPlates(host: any, lookUp: (mid: number) => Promise<void>) {
+  Object.assign(host, {managers: {appMessagesManager: {}}, savedReplyToPollOption: undefined});
+  withForwardPreview(host, (async(_peerId: PeerId, mid: number) => {
+    await lookUp(mid);
+    return {_: 'message', mid, fromId: rootScope.myId, pFlags: {}};
+  }) as () => Promise<object>);
+  const element = () => ({element: document.createElement('div')});
+  Object.assign(host, {
+    replyElements: {replyInAnother: element(), doNotReply: element(), doNotQuote: element()},
+    setReplyTo: ({replyToMsgId}: {replyToMsgId: number}) => host.replyToMsgId = replyToMsgId
+  });
+  host.chat.bubbles.canForward = () => true;
+  host.setTopInfo.mockImplementation(({type}: {type: string}) => {
+    host.helperType = type;
+    return document.createElement('div');
+  });
+  return {plates: () => host.setTopInfo.mock.calls.map(([{type}]: [{type: string}]) => type)};
+}
+
+/** holds back the look-up of message `mid` until released */
+function holdMessage(mid: number) {
+  let release: () => void;
+  const held = new Promise<void>((resolve) => release = resolve);
+  return {lookUp: async(asked: number) => {
+    if(asked === mid) await held;
+  }, release: () => release()};
+}
+
+test('a forward preview that loads late leaves alone a reply chosen meanwhile', async() => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(11);
+  const {plates} = withPlates(host, lookUp);
+
+  const attaching = host.initMessagesForward({[51]: [11], [52]: [12]});
+  await host.initMessageReply({replyToMsgId: 7});
+  release();
+
+  await expect(attaching).resolves.toBe(false);
+  expect(plates()).toEqual(['reply']);
+  expect(host.helperType).toBe('reply');
+});
+
+test('a reply that loads late leaves alone a forward attached meanwhile', async() => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(7);
+  const {plates} = withPlates(host, lookUp);
+
+  const replying = host.initMessageReply({replyToMsgId: 7});
+  await expect(host.initMessagesForward({[51]: [11], [52]: [12]})).resolves.toBe(true);
+  release();
+  await replying;
+
+  expect(plates()).toEqual(['forward']);
+  expect(host.helperType).toBe('forward');
+});

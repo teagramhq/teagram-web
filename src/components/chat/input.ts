@@ -579,8 +579,8 @@ export default class ChatInput {
   public editMsgId: number;
   public editMessage: Message.message;
   private messageEditingGeneration = 0;
-  // * of the latest edit or forward asked for: only that one may take the helper once it has loaded
-  private requestId = 0;
+  // * of the latest edit, forward or reply asked for: only that one may take the helper once it has loaded
+  private seq = 0;
   private inputValueGeneration = 0;
   /** a message whose checks run before it leaves the field: a press meanwhile does nothing */
   private sendingMessage: Promise<void>;
@@ -5537,7 +5537,7 @@ export default class ChatInput {
 
       toastNew({langPackKey: 'Error.AnError'});
       // * text typed since would take it along: Enter is to send that alone
-      const isFree = () => isFreeField() && (this.isInputEmpty() || !!isRestoredText());
+      const isFree = () => isFreeField() && (this.isInputEmpty() || isRestoredText());
       // * the failure is said already
       if(isFree()) this.initMessagesForward(forwarding, isFree).catch(console.error);
     };
@@ -5797,7 +5797,7 @@ export default class ChatInput {
     const f = async() => {
       const middleware = this.getMiddleware();
       const generation = ++this.messageEditingGeneration;
-      ++this.requestId;
+      ++this.seq;
       const inputGeneration = this.inputValueGeneration;
       const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
       const isCurrent = () => middleware() && generation === this.messageEditingGeneration &&
@@ -5938,7 +5938,7 @@ export default class ChatInput {
   public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}, isWanted?: () => boolean) {
     const f = async(isWanted?: () => boolean) => {
       const {peerId, threadId, monoforumThreadId} = this.chat;
-      const request = ++this.requestId;
+      const request = ++this.seq;
       // const peerTitles: string[]
       const fromPeerIds = Object.keys(fromPeerIdsMids).map((fromPeerId) => fromPeerId.toPeerId());
       const smth: Set<string> = new Set();
@@ -6026,7 +6026,7 @@ export default class ChatInput {
         );
       }
 
-      if(request !== this.requestId || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+      if(request !== this.seq || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
 
       const {forwardElements} = this;
       this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
@@ -6095,6 +6095,7 @@ export default class ChatInput {
       return;
     }
 
+    const request = ++this.seq;
     let {replyToMsgId, replyToQuote, replyToPeerId, replyToPollOption} = replyTo;
     replyToPeerId ??= this.chat.peerId;
     let message = await (
@@ -6102,7 +6103,7 @@ export default class ChatInput {
         this.managers.appMessagesManager.getMessageByPeer(replyToPeerId, replyToMsgId) :
         this.chat.getMessage(replyToMsgId)
     );
-    if(isEphemeralMessage(message) && message.pFlags.out) {
+    if(request !== this.seq || isEphemeralMessage(message) && message.pFlags.out) {
       return;
     }
     this.replyIsEphemeral = isEphemeralMessage(message);
