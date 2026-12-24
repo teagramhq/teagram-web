@@ -197,6 +197,18 @@ test('a JPEG that cannot be decoded is held back', async({page}) => {
   expect(await hasSent(page)).toBe(false);
 });
 
+test('a PNG sent as a file goes out with its own bytes', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'screenshot.png', type: 'image/png'}]);
+
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Send as file'}).click();
+  await expect(popup.locator('.popup-item-document')).toHaveCount(1);
+  await popup.locator('.btn-primary').first().click();
+
+  const [png] = await sentPictures(page);
+  expect(png).toMatchObject({type: 'image/png', width: 800, height: 600, unchanged: true});
+});
+
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas
 test('the media editor puts half-transparent colours of a PNG on white', async({page}) => {
   await openSandbox(page);
