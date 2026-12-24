@@ -21,22 +21,22 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * ceiling adds 980 bytes of local growth over upstream: 667 from the signed-out boot back handler, which keeps the back
 // * button on account slots 2 and later and lives in the entry chunk (4,862,803 with it), and 313 from the restored
 // * a45fcc76 call sites in bubbles.ts (held reads, layout memory, the replacement transition, the cached peer settings
-// * of the first render), and 2,406 from the in-place sign-in of the same-tab add account (the accepted deviation of
-// * Tech Lead for this stage), and 612 from the add-account retry popup, and 154 from the error logging added in
-// * review (measured at 5d13f181e, 4,866,418). The head measured 4,866,629 at 26f56340e, and 4,867,652 at 9e67c808a: the
-// * review's isolation and slot fixes, granted as an exception by Tech Lead up to 4,868,000 bytes. The ceiling is the
+// * of the first render), and 2,406 from the in-place sign-in of the same-tab add account (an accepted deviation for
+// * this stage), and 612 from the add-account retry popup, and 154 from added error logging (measured at 5d13f181e,
+// * 4,866,418). The head measured 4,866,629 at 26f56340e, and 4,867,652 at 9e67c808a: isolation and slot fixes,
+// * granted as an exception up to 4,868,000 bytes. The ceiling is the
 // * 9e67c808a measurement; growth above it is trimmed, and a later push that changes these bytes re-pins it to its own
 // * CI measurement within that cap. It is re-pinned to the 4,867,739 bytes CI measured at 64265e782 (master's focus helper
 // * merged in), within the same cap. It is re-pinned to the 4,867,952 bytes CI measured at b4a992cfc (run 49207608614,
 // * the kept experimental flags read per server), within the same cap. It is re-pinned to the 4,867,963 bytes CI measured
 // * at 259e35bed (run 49217064743), where the activation moved into its own module, within the same cap. It is re-pinned
 // * to the 4,868,317 bytes CI measured at f3256ca7b (run 49233648385), where the account shift and the demo banner's
-// * account-switch check grew it, under the cap of 4,869,000 that Tech Lead granted for the review's correctness fixes.
+// * account-switch check grew it, under the cap of 4,869,000 granted for correctness fixes.
 // * It is re-pinned to the 4,868,627 bytes CI measured at 76427bece (run 49247099091), within the same cap of 4,869,000
 // * It is re-pinned to the 4,869,191 bytes CI measured at 983120fd8 (run 49337221369), the cross-tab slot and sign-out
-// * guard from the Primary Reviewer review, within the cap of 4,870,000 that Tech Lead raised for it
+// * guard, within the cap raised to 4,870,000 for it
 // * It is re-pinned to the 4,869,574 bytes CI measured at 4b0141487 (run 49387990938), the sign-out shift under the slot
-// * write locks from the Quick Reviewer review, within the same cap of 4,870,000
+// * write locks, within the same cap of 4,870,000
 // * It is re-pinned to the 4,869,589 bytes CI measured at df0c785af (run 49440649300), for the fresh slot reads in the
 // * serialized account cleanup, within the same cap
 // * It is re-pinned to the 4,869,595 bytes CI measured at 5975afb00 (run 49458160508), for the locked-slot race fixes,
@@ -44,7 +44,7 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to the 4,869,688 bytes CI measured at 908f65427 (run 49474075698), for the sign-out error logs,
 // * within the same cap of 4,870,000
 // * It is re-pinned to the 4,871,483 bytes CI measured at 418eec3e3 (run 49665252362), for sign-out recovery when
-// * the account-transition chunk fails to load, within the 4,872,000 cap Tech Lead approved
+// * the account-transition chunk fails to load, within the raised cap of 4,872,000
 // * It is re-pinned to the 4,871,366 bytes CI measured at b18f4c3 (run 49987590651), within the same cap
 // * It is re-pinned to the 4,871,454 bytes CI measured at 28602f9a (run 50004169570), within the same cap
 // * It is re-pinned to the 4,871,626 bytes CI measured at e45c78c (run 50037745823), within the same cap
@@ -71,7 +71,7 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to 4,871,966 bytes CI measured at 203f2c7 (run 50729148182), within the same cap
 // * It is re-pinned to 4,871,994 bytes CI measured at 0086bac (run 50958869357), within the same cap
 // * It is re-pinned to 4,872,967 bytes CI measured at 2dba47d99 (run 51177490840), for putting back the text of a send
-// * that fails before its message is queued, within the 4,875,000 cap Tech Lead approved
+// * that fails before its message is queued, within the raised cap of 4,875,000
 // * It is re-pinned to 4,873,546 bytes CI measured at ab1352f02 (run 51214644870), for restoring only the unsent parts
 // * of a split send, within the same cap
 // * It is re-pinned to 4,873,680 bytes CI measured at 53334371 (run 51238354258), for handing back an unsent part
@@ -89,7 +89,7 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * It is re-pinned to 4,874,967 bytes, the 94 that a local build before and after adds to the 4,874,873 CI measured at
 // * 3f462651e (run 51448500808), for keeping the forwards that were not queued, within the same cap
 // * It is re-pinned to 4,878,835 bytes, the 3,868 that a local build before and after adds to that, for master's
-// * cross-tab passcode storage lock, within the 4,879,000 cap Tech Lead approved
+// * cross-tab passcode storage lock, within the raised cap of 4,879,000
 // * It is re-pinned to 4,878,751 bytes, 84 under the 4,878,835 CI measured at d3e1d218a (run 51474919623) by a local
 // * build before and after, for moving what the forward popup still has to send into its lazy module
 // * It is re-pinned to 4,878,965 bytes, the 214 that a local build before and after adds to the 4,878,751 CI measured at
@@ -106,7 +106,7 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_878_979});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
-// * 9e67c808a (run 49115749904), 36,649: the review's isolation and slot fixes, granted as an exception by Tech Lead up to
+// * 9e67c808a (run 49115749904), 36,649: isolation and slot fixes, granted as an exception up to
 // * 37,000 bytes. Growth above it is trimmed, and a later push re-pins it to its own CI measurement within that cap
 // * It is re-pinned to 36,171 bytes CI measured at 7cb9ea717 (run 50104083334), within the same cap
 // * It is re-pinned to 36,181 bytes CI measured at 1144783 (run 50160219673), within the same 37,000-byte cap
