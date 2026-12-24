@@ -523,6 +523,52 @@ test('a paid send dropped for changed attachments reserves no Stars', async({pag
   expect(await balance()).toBe(800); // two photos, reserved once
 });
 
+/**
+ * Adds a 2560 px JPEG over the 10 MiB upload limit to the open popup: noise at full quality is what
+ * gets a photo of that size there. With `failEncoding`, nothing can be encoded once it is made.
+ */
+const addHeavyJpeg = (page: Page, {failEncoding = false} = {}) => page.evaluate(async(failEncoding) => {
+  const canvas = Object.assign(document.createElement('canvas'), {width: 2560, height: 2560});
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(2560, 2560);
+  for(let i = 0; i < image.data.length; i += 65536) crypto.getRandomValues(image.data.subarray(i, i + 65536));
+  for(let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+  context.putImageData(image, 0, 0);
+  const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 1));
+  if(failEncoding) HTMLCanvasElement.prototype.toBlob = (callback) => callback(null);
+  (window as any).sendPopup.addFiles([new File([blob], 'noise.jpg', {type: blob.type})]);
+  return blob.size;
+}, failEncoding);
+
+test('a JPEG over the upload limit is compressed below it, at its own size', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  const picked = await addHeavyJpeg(page);
+  expect(picked).toBeGreaterThan(10 * 1024 * 1024);
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(2, {timeout: 30_000});
+  await popup.locator('.btn-primary').first().click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  const sent = await page.evaluate(async() => {
+    const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
+    const {file} = (args[0] as any).sendFileDetails[1];
+    const {width, height} = await createImageBitmap(file);
+    return {type: file.type as string, size: file.size as number, width, height};
+  });
+  expect(sent).toMatchObject({type: 'image/jpeg', width: 2560, height: 2560});
+  expect(sent.size).toBeLessThanOrEqual(10 * 1024 * 1024);
+});
+
+test('a JPEG over the upload limit that cannot be compressed is held back', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await addHeavyJpeg(page, {failEncoding: true});
+  await dismissToast(page, popup, 'noise.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.btn-primary').first().click();
+  await dismissToast(page, popup);
+  expect(await hasSent(page)).toBe(false);
+});
+
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas
 test('the media editor puts half-transparent colours of a PNG on white', async({page}) => {
   await openSandbox(page);

@@ -18,6 +18,17 @@ describe('shared photo upload preparation', () => {
     expect(prepare(800, 600, 'image/jpeg', PHOTO_HEAVY_BYTES + 1, true)).toBeUndefined();
   });
 
+  test('compresses a JPEG too large for the server, whatever its sides', () => {
+    const cap = 10 * 1024 * 1024; // the server's limit for a photo
+    expect(prepare(800, 600, 'image/jpeg', cap, true)).toBeUndefined();
+    expect(prepare(800, 600, 'image/jpeg', cap + 1, true)).toMatchObject({
+      boxSize: {width: 800, height: 600},
+      quality: PHOTO_COMPRESSED_QUALITY
+    });
+    // a file goes as it is: only a photo has the limit
+    expect(prepare(800, 600, 'image/jpeg', cap + 1)).toBeUndefined();
+  });
+
   test('compresses a heavy lossless photo without upscaling it', () => {
     expect(prepare(600, 400, 'image/png', PHOTO_HEAVY_BYTES + 1)).toMatchObject({
       boxSize: {width: 600, height: 400},

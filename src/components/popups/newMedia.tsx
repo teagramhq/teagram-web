@@ -45,7 +45,7 @@ import wrapMediaSpoiler, {
 import {MiddlewareHelper} from '@helpers/middleware';
 import animationIntersector, {AnimationItemGroup} from '@components/animationIntersector';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
-import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT} from '@helpers/canvas/photoUploadLimits';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT, PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
 import {doubleRaf, fastRafPromise} from '@helpers/schedulers';
 import defineNotNumerableProperties from '@helpers/object/defineNotNumerableProperties';
 import {DraftMessage, MessageEntity} from '@layer';
@@ -1491,9 +1491,9 @@ export default function showNewMediaPopup(
       } catch(err) {
         console.error('photo preparation error', err);
 
-        // * a GIF, or a JPEG within the size limit, can still go out as it is, if it decoded
+        // * a GIF, or a JPEG within the limits, can still go out as it is, if it decoded
         const mimeType = getFileMimeType(file);
-        const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT;
+        const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT || file.size > PHOTO_UPLOAD_MAX_BYTES;
         if(!img.naturalWidth || mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
           failedPhotos.add(params);
           if(!context.destroyed) toastFailedPhoto(params, img.naturalWidth);

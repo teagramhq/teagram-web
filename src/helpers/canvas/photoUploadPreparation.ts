@@ -1,10 +1,10 @@
 import {makeMediaSize} from '@helpers/mediaSize';
-import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT} from '@helpers/canvas/photoUploadLimits';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT, PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
 
 /**
  * What to re-encode to JPEG: oversized images are resized and heavy lossless ones
- * compressed. The server takes photos as JPEG only, so `asPhoto` also re-encodes
- * every other still image, whatever its size.
+ * compressed. The server takes photos as JPEG only, up to a size, so `asPhoto` also
+ * re-encodes every other still image, and compresses anything over that size.
  */
 export default function photoUploadPreparation(
   width: number,
@@ -13,7 +13,8 @@ export default function photoUploadPreparation(
   fileSize: number,
   asPhoto = false
 ) {
-  const heavy = (mimeType === 'image/png' || mimeType === 'image/bmp') && fileSize > PHOTO_HEAVY_BYTES;
+  const heavy = (mimeType === 'image/png' || mimeType === 'image/bmp') && fileSize > PHOTO_HEAVY_BYTES ||
+    asPhoto && fileSize > PHOTO_UPLOAD_MAX_BYTES;
   if(mimeType === 'image/gif' || !(
     Math.max(width, height) > PHOTO_SIDE_LIMIT || heavy ||
     asPhoto && mimeType !== 'image/jpeg'
