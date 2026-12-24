@@ -209,6 +209,83 @@ test('a PNG sent as a file goes out with its own bytes', async({page}) => {
   expect(png).toMatchObject({type: 'image/png', width: 800, height: 600, unchanged: true});
 });
 
+test('a photo hidden with a spoiler is sent with its blurred preview', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Hide with spoiler'}).click();
+  await expect(popup.locator('.popup-item-media .media-spoiler-container')).toHaveCount(1);
+  await popup.locator('.btn-primary').first().click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  const sent = await page.evaluate(() => {
+    const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
+    const {spoiler, strippedBytes} = (args[0] as any).sendFileDetails[0];
+    return {spoiler, preview: !!strippedBytes?.length};
+  });
+  expect(sent).toEqual({spoiler: true, preview: true});
+});
+
+test('a paid send dropped for changed attachments reserves no Stars', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  const send = popup.locator('.btn-primary').first();
+
+  // 100 Stars a message with the confirmation skipped: the send that can be undone
+  await page.evaluate(async() => {
+    const rootScopePath = '/src/lib/rootScope.ts';
+    const interceptorPath = '/src/components/chat/paidMessagesInterceptor.ts';
+    const starsPath = '/src/stores/stars.ts';
+    const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
+    const {default: PaidMessagesInterceptor} = await import(/* @vite-ignore */ interceptorPath);
+    const {default: useStars} = await import(/* @vite-ignore */ starsPath);
+
+    const chat = (window as any).chatStub;
+    const {managers} = rootScope;
+    const appStateManager = {
+      getState: () => new Promise((resolve) => {
+        (window as any).answerPaidCheck = () => resolve({dontShowPaidMessageWarningFor: [chat.peerId]});
+      })
+    };
+    rootScope.managers = new Proxy(managers, {
+      get: (target, key) => key === 'appStateManager' ? appStateManager : (target as any)[key]
+    });
+
+    const balance = useStars();
+    await new Promise((resolve) => setTimeout(resolve, 500)); // the first read of the balance settles
+    rootScope.dispatchEventSingle('stars_balance', {balance: 1000} as any);
+    (window as any).balance = () => balance();
+
+    chat.starsAmount = 100;
+    chat.input.paidMessageInterceptor = new PaidMessagesInterceptor(chat, managers);
+    chat.input.resetSendingFlags = () => (window as any).sendSettled = true;
+  });
+  const balance = () => page.evaluate(() => (window as any).balance());
+  expect(await balance()).toBe(1000);
+
+  await send.click();
+  await page.waitForFunction(() => !!(window as any).answerPaidCheck);
+  await page.evaluate(async() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    canvas.getContext('2d').fillRect(400, 0, 400, 600);
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    (window as any).sendPopup.addFiles([new File([blob], 'pasted.png', {type: blob.type})]);
+    (window as any).answerPaidCheck();
+    (window as any).answerPaidCheck = undefined;
+  });
+  await page.waitForFunction(() => !!(window as any).sendSettled);
+  expect(await hasSent(page)).toBe(false);
+  await page.waitForTimeout(6000); // past the time a send can be undone in
+  expect(await balance()).toBe(1000);
+
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(2);
+  await popup.locator('.popup-title').click(); // puts the toast away
+  await send.click();
+  await page.waitForFunction(() => !!(window as any).answerPaidCheck);
+  await page.evaluate(() => (window as any).answerPaidCheck());
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  expect(await balance()).toBe(800); // two photos, reserved once
+});
+
 // An edited photo, and every photo of a poll, leaves through the media editor's WebGL canvas
 test('the media editor puts half-transparent colours of a PNG on white', async({page}) => {
   await openSandbox(page);

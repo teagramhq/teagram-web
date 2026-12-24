@@ -1,0 +1,194 @@
+import type {MyDocument} from '@appManagers/appDocsManager';
+import type {AnimationItemGroup} from '@components/animationIntersector';
+import type {SendFileParams} from '@components/popups/newMedia';
+import type wrapMediaSpoiler from '@components/wrappers/mediaSpoiler';
+import type {concealMediaSpoilerWithAnimation} from '@components/wrappers/mediaSpoiler';
+import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
+import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
+import type {Middleware} from '@helpers/middleware';
+import type {ObjectURLScope} from '@helpers/objectUrl';
+import type onMediaLoad from '@helpers/onMediaLoad';
+import type {DocumentAttribute, Photo, PhotoSize} from '@layer';
+import type {ThumbCache} from '@lib/storages/thumbs';
+import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
+import {makeMediaSize} from '@helpers/mediaSize';
+import {THUMB_TYPE_FULL} from '@appManagers/constants';
+
+// Parts of the send popup needed only for a spoiler or for a file sent as a file. The popup is part
+// of the startup bundle and these need not be. Helpers that startup code also uses are passed in:
+// importing them here can make the bundler move them into another startup chunk.
+
+/** Covers an item with the blurred preview that a spoiler is sent with. */
+export async function applyMediaSpoiler(options: {
+  item: SendFileParams,
+  spoilerToggle: HTMLElement,
+  noAnimation: boolean,
+  middleware: Middleware,
+  animationGroup: AnimationItemGroup,
+  scale: typeof scaleMediaElement,
+  wrap: typeof wrapMediaSpoiler,
+  conceal: typeof concealMediaSpoilerWithAnimation
+}) {
+  const {item, spoilerToggle, noAnimation, middleware, animationGroup, scale, wrap, conceal} = options;
+  const {width: widthStr, height: heightStr} = item.itemDiv.style;
+
+  let width: number, height: number;
+  if(item.itemDiv.classList.contains('album-item')) {
+    const {width: containerWidthStr, height: containerHeightStr} = item.itemDiv.parentElement.style;
+    const containerWidth = parseInt(containerWidthStr);
+    const containerHeight = parseInt(containerHeightStr);
+
+    width = +widthStr.slice(0, -1) / 100 * containerWidth;
+    height = +heightStr.slice(0, -1) / 100 * containerHeight;
+  } else {
+    width = parseInt(widthStr);
+    height = parseInt(heightStr);
+  }
+
+  const {url} = await scale({
+    media: item.itemDiv.firstElementChild as HTMLImageElement,
+    boxSize: makeMediaSize(40, 40),
+    mediaSize: makeMediaSize(width, height),
+    toDataURL: true,
+    quality: 0.2
+  });
+
+  const strippedBytes = getPreviewBytesFromURL(url);
+  const photoSize: PhotoSize.photoStrippedSize = {
+    _: 'photoStrippedSize',
+    bytes: strippedBytes,
+    type: 'i'
+  };
+
+  item.strippedBytes = strippedBytes;
+
+  const photo: Photo.photo = {
+    _: 'photo',
+    sizes: [
+      photoSize
+    ],
+    id: 0,
+    access_hash: 0,
+    date: 0,
+    dc_id: 0,
+    file_reference: [],
+    pFlags: {}
+  };
+
+  const mediaSpoiler = await wrap({
+    middleware,
+    width,
+    height,
+    animationGroup,
+    media: photo
+  });
+
+  if(!middleware()) {
+    return;
+  }
+
+  item.mediaSpoiler = mediaSpoiler;
+  const animation = !noAnimation ?
+    conceal({
+      mediaSpoiler,
+      canAnimate: middleware
+    }) :
+    undefined;
+  item.itemDiv.append(mediaSpoiler);
+  if(animation) {
+    await animation;
+    if(!middleware()) return;
+  }
+
+  if(spoilerToggle) {
+    spoilerToggle.dataset.toggled = 'true';
+    delete spoilerToggle.dataset.disabled;
+  }
+}
+
+/** The message a file is previewed as when it is sent as a file. */
+export async function prepareDocumentPreview(options: {
+  params: SendFileParams,
+  file: File,
+  isPhoto: boolean,
+  isAudio: boolean,
+  render: typeof renderImageFromUrlPromise,
+  scale: (image: HTMLImageElement, mimeType: MTMimeType, fileSize: number, objectURLs: ObjectURLScope) => Promise<{url: string}>,
+  onLoad: typeof onMediaLoad
+}) {
+  const {params, file, isPhoto, isAudio, render, scale, onLoad} = options;
+  const attributes: DocumentAttribute[] = [];
+
+  let img: HTMLImageElement;
+  if(isPhoto && params.objectURL) {
+    img = new Image();
+    img.alt = '';
+    await render(img, params.objectURL);
+    // * only the preview: a file goes out as it is
+    const scaled = await scale(img, file.type as MTMimeType, file.size, params.objectURLs).catch((err) => {
+      console.error('file preview error', err);
+    });
+    if(scaled) {
+      params.objectURL = scaled.url;
+    }
+  }
+
+  if(isAudio && params.objectURL) {
+    try {
+      // * get audio duration
+      const audio = new Audio();
+      audio.src = params.objectURL;
+      audio.muted = true;
+      audio.autoplay = true;
+      await onLoad(audio);
+      params.duration = audio.duration;
+      attributes.push({
+        _: 'documentAttributeAudio',
+        duration: params.duration,
+        pFlags: {}
+      });
+    } catch(err) {
+      console.error('audio loading error', err);
+    }
+  }
+
+  const doc: MyDocument = {
+    _: 'document',
+    file,
+    file_name: file.name || '',
+    size: file.size,
+    type: isAudio ? 'audio' : (isPhoto ? 'photo' : undefined),
+    access_hash: 0,
+    attributes,
+    date: 0,
+    dc_id: 0,
+    file_reference: [],
+    id: 0,
+    pFlags: {},
+    duration: params.duration
+  };
+
+  let cacheContext: ThumbCache;
+  if(params.objectURL) {
+    cacheContext = {
+      url: params.objectURL,
+      downloaded: file.size,
+      type: THUMB_TYPE_FULL
+    };
+  }
+
+  const message = {
+    _: 'message',
+    pFlags: {
+      is_outgoing: true
+    },
+    mid: 0,
+    peerId: 0,
+    media: {
+      _: 'messageMediaDocument',
+      document: doc
+    }
+  } as any;
+
+  return {message, cacheContext, img};
+}

@@ -81,7 +81,7 @@ export default class PaidMessagesInterceptor {
    * The starsAmount better be provided by this interceptor and then passed manually to the send method
    * to make sure we don't accidentally send stars in a case that might have not been handled
    */
-  public async prepareStarsForPayment(messageCount: number): Promise<PreparedPaymentResult> {
+  public async prepareStarsForPayment(messageCount: number, isStillWanted?: () => boolean): Promise<PreparedPaymentResult> {
     const {peerId, starsAmount} = this.chat
 
     if(!starsAmount) return;
@@ -96,7 +96,8 @@ export default class PaidMessagesInterceptor {
     }
 
     const userConfirmation = await PaidMessagesInterceptor.checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain: true});
-    if(userConfirmation === UserConfirmationResult.Rejected) return PAYMENT_REJECTED;
+    // * asked before anything is reserved: a send dropped later has no message to release it
+    if(userConfirmation === UserConfirmationResult.Rejected || isStillWanted?.() === false) return PAYMENT_REJECTED;
 
     const canUndo = (
       PaidMessagesInterceptor.canUndoMessageSending({userConfirmation, messageCount, starsAmount}) ||

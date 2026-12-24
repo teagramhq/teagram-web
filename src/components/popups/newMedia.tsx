@@ -34,9 +34,8 @@ import toHHMMSS from '@helpers/string/toHHMMSS';
 import createVideo from '@helpers/dom/createVideo';
 import prepareAlbum from '@components/prepareAlbum';
 import {makeMediaSize} from '@helpers/mediaSize';
-import {ThumbCache} from '@lib/storages/thumbs';
 import onMediaLoad from '@helpers/onMediaLoad';
-import {SEND_WHEN_ONLINE_TIMESTAMP, STARS_CURRENCY, THUMB_TYPE_FULL} from '@appManagers/constants';
+import {SEND_WHEN_ONLINE_TIMESTAMP, STARS_CURRENCY} from '@appManagers/constants';
 import wrapDocument from '@components/wrappers/document';
 import wrapVideo from '@components/wrappers/video';
 import wrapMediaSpoiler, {
@@ -49,8 +48,7 @@ import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT} from '@helpers/canvas/photoUploadLimits';
 import {doubleRaf, fastRafPromise} from '@helpers/schedulers';
 import defineNotNumerableProperties from '@helpers/object/defineNotNumerableProperties';
-import {DocumentAttribute, DraftMessage, MessageEntity, Photo, PhotoSize} from '@layer';
-import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
+import {DraftMessage, MessageEntity} from '@layer';
 import {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import Button from '@components/buttonTsx';
@@ -98,7 +96,7 @@ import {canAddMultipleRichMessageMedia, isVisualRichMessageMimeType} from '@help
 import classNames from '@helpers/string/classNames';
 import {ScrollableContextValue} from '@components/scrollable2';
 
-type SendFileParams = SendFileDetails & {
+export type SendFileParams = SendFileDetails & {
   file?: File | MyDocument,
   scaledBlob?: Blob,
   itemDiv: HTMLElement,
@@ -706,85 +704,26 @@ export default function showNewMediaPopup(
     actions.style.top = bcr.bottom + 'px';
   };
 
+  // * what only a spoiler or a file sent as a file needs, on demand
+  const loadDeferred = () => import('@components/popups/newMediaDeferred');
+  loadDeferred().catch(noop); // * prefetch: a send must not outrun a spoiler
+
   async function applyMediaSpoiler(item: SendFileParams, noAnimation?: boolean) {
     const spoilerToggle: HTMLElement = item.itemDiv.querySelector('.spoiler-toggle');
     if(spoilerToggle) spoilerToggle.dataset.disabled = 'true';
 
+    // * taken before the load, which the item may not outlive
     const middleware = item.middlewareHelper.get();
-    const {width: widthStr, height: heightStr} = item.itemDiv.style;
-
-    let width: number, height: number;
-    if(item.itemDiv.classList.contains('album-item')) {
-      const {width: containerWidthStr, height: containerHeightStr} = item.itemDiv.parentElement.style;
-      const containerWidth = parseInt(containerWidthStr);
-      const containerHeight = parseInt(containerHeightStr);
-
-      width = +widthStr.slice(0, -1) / 100 * containerWidth;
-      height = +heightStr.slice(0, -1) / 100 * containerHeight;
-    } else {
-      width = parseInt(widthStr);
-      height = parseInt(heightStr);
-    }
-
-    const {url} = await scaleMediaElement({
-      media: item.itemDiv.firstElementChild as HTMLImageElement,
-      boxSize: makeMediaSize(40, 40),
-      mediaSize: makeMediaSize(width, height),
-      toDataURL: true,
-      quality: 0.2
-    });
-
-    const strippedBytes = getPreviewBytesFromURL(url);
-    const photoSize: PhotoSize.photoStrippedSize = {
-      _: 'photoStrippedSize',
-      bytes: strippedBytes,
-      type: 'i'
-    };
-
-    item.strippedBytes = strippedBytes;
-
-    const photo: Photo.photo = {
-      _: 'photo',
-      sizes: [
-        photoSize
-      ],
-      id: 0,
-      access_hash: 0,
-      date: 0,
-      dc_id: 0,
-      file_reference: [],
-      pFlags: {}
-    };
-
-    const mediaSpoiler = await wrapMediaSpoiler({
+    await (await loadDeferred()).applyMediaSpoiler({
+      item,
+      spoilerToggle,
+      noAnimation,
       middleware,
-      width,
-      height,
       animationGroup,
-      media: photo
+      scale: scaleMediaElement,
+      wrap: wrapMediaSpoiler,
+      conceal: concealMediaSpoilerWithAnimation
     });
-
-    if(!middleware()) {
-      return;
-    }
-
-    item.mediaSpoiler = mediaSpoiler;
-    const animation = !noAnimation ?
-      concealMediaSpoilerWithAnimation({
-        mediaSpoiler,
-        canAnimate: middleware
-      }) :
-      undefined;
-    item.itemDiv.append(mediaSpoiler);
-    if(animation) {
-      await animation;
-      if(!middleware()) return;
-    }
-
-    if(spoilerToggle) {
-      spoilerToggle.dataset.toggled = 'true';
-      delete spoilerToggle.dataset.disabled;
-    }
   }
 
   function removeMediaSpoiler(item: SendFileParams) {
@@ -1130,9 +1069,9 @@ export default function showNewMediaPopup(
     }
 
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
-      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages()) :
+      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => !dropChangedSelection()) :
       undefined;
-    if(preparedPaymentResult === PAYMENT_REJECTED || dropChangedSelection()) return;
+    if(preparedPaymentResult === PAYMENT_REJECTED) return;
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
     let effect = effectAccessor?.();
@@ -1823,79 +1762,19 @@ export default function showNewMediaPopup(
       params.objectURL ||= params.objectURLs.create(file);
     }
 
-    const attributes: DocumentAttribute[] = [];
-
-    let img: HTMLImageElement;
-    if(isPhoto && params.objectURL) {
-      img = new Image();
-      img.alt = '';
-      await renderImageFromUrlPromise(img, params.objectURL);
-      // * only the preview: a file goes out as it is
-      const scaled = await scaleImageForTelegram(img, file.type as MTMimeType, file.size, params.objectURLs).catch((err) => {
-        console.error('file preview error', err);
-      });
-      if(scaled) {
-        params.objectURL = scaled.url;
-      }
-    }
-
-    if(isAudio && params.objectURL) {
-      try {
-        // * get audio duration
-        const audio = new Audio();
-        audio.src = params.objectURL;
-        audio.muted = true;
-        audio.autoplay = true;
-        await onMediaLoad(audio);
-        params.duration = audio.duration;
-        attributes.push({
-          _: 'documentAttributeAudio',
-          duration: params.duration,
-          pFlags: {}
-        });
-      } catch(err) {
-        console.error('audio loading error', err);
-      }
-    }
-
-    const doc: MyDocument = {
-      _: 'document',
+    const {prepareDocumentPreview} = await loadDeferred();
+    const {message, cacheContext, img} = await prepareDocumentPreview({
+      params,
       file,
-      file_name: file.name || '',
-      size: file.size,
-      type: isAudio ? 'audio' : (isPhoto ? 'photo' : undefined),
-      access_hash: 0,
-      attributes,
-      date: 0,
-      dc_id: 0,
-      file_reference: [],
-      id: 0,
-      pFlags: {},
-      duration: params.duration
-    };
-
-    let cacheContext: ThumbCache;
-    if(params.objectURL) {
-      cacheContext = {
-        url: params.objectURL,
-        downloaded: file.size,
-        type: THUMB_TYPE_FULL
-      };
-    }
+      isPhoto,
+      isAudio,
+      render: renderImageFromUrlPromise,
+      scale: scaleImageForTelegram,
+      onLoad: onMediaLoad
+    });
 
     const docDiv = await wrapDocument({
-      message: {
-        _: 'message',
-        pFlags: {
-          is_outgoing: true
-        },
-        mid: 0,
-        peerId: 0,
-        media: {
-          _: 'messageMediaDocument',
-          document: doc
-        }
-      } as any,
+      message,
       middleware: params.middlewareHelper.get(),
       clickable: true,
       cacheContext
