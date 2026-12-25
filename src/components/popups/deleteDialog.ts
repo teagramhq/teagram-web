@@ -6,6 +6,12 @@ import showPeerPopup, {PopupPeerButtonCallbackCheckboxes, PopupPeerOptions} from
 import {toastNew} from '@components/toast';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
+// * logs a failed request and says so
+const failed = (langPackKey: LangPackKey) => (error: unknown) => {
+  console.error(error);
+  toastNew({langPackKey});
+};
+
 /**
  * Leaves a group or a channel, and with `flush` clears what is left of it here as well: a basic
  * group stays in the list with its history once we have left it. A channel or a supergroup goes with
@@ -17,10 +23,7 @@ export function leaveChat(peerId: PeerId, flush?: boolean) {
   if(!flush) return promise;
 
   // * we are out by then: a failed clearing is not a refused leave
-  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
-    console.error('clear left chat error', error);
-    toastNew({langPackKey: 'Teagram.LeftGroupNotCleared'});
-  }));
+  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch(failed('Teagram.LeftNotCleared')));
 }
 
 export default async function showDeleteDialogPopup(
@@ -54,10 +57,7 @@ export default async function showDeleteDialogPopup(
 
   // * a refusal is told here: most callers wait for nothing
   const onChatRequest = (promise: Promise<any>) => {
-    promise.catch((error) => {
-      console.error('leave or delete chat error', error);
-      toastNew({langPackKey: 'Error.AnError'});
-    });
+    promise.catch(failed('Error.AnError'));
     onSelect?.(promise);
   };
 

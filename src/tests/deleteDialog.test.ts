@@ -124,7 +124,7 @@ describe('delete dialog opened without a callback', () => {
 
     await confirm(await open('group'));
 
-    expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Teagram.LeftGroupNotCleared'});
+    expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Teagram.LeftNotCleared'});
   });
 
   it('leaves a supergroup without asking to clear it, which the server cannot do', async() => {
