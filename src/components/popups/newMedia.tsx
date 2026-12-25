@@ -1492,6 +1492,8 @@ export default function showNewMediaPopup(
 
         // * a GIF keeps its animation whatever it is called
         retyped = await deferred.retypeGif(files, params);
+        // * the price was checked against the type the file claimed: again, before Send opens
+        if(retyped && willAttach.stars && hasUnpayableMedia()) setPaidMedia(undefined);
 
         const mimeType = getFileMimeType(params.file) as MTMimeType;
         const scaled = await scaleImageForTelegram(img, mimeType, file, params.objectURLs, true);

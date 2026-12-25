@@ -225,6 +225,60 @@ for(const [canConvert, type, shown, how] of [
   });
 }
 
+// a price covers photos and videos alone, and a GIF no video can be made of is neither
+test('a GIF named and typed as a JPEG that no price can cover clears the price of the photo', async({page}) => {
+  await page.addInitScript(() => (window as any).ImageDecoder = undefined);
+  await openSandbox(page);
+  await page.evaluate(async() => {
+    const popupPath = '/src/components/popups/newMedia.tsx';
+    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+    const statePath = '/src/components/popupSandbox/bootstrapState.ts';
+    const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+    const {chatStub, CHANNEL_PEER_ID} = await window.e2eImport(fixturesPath);
+    const {mockManagers} = await window.e2eImport(statePath);
+    // a channel that may post paid media
+    mockManagers.override({appProfileManager: {getChannelFull: () => ({_: 'channelFull', pFlags: {paid_media_allowed: true}})}});
+    chatStub.peerId = CHANNEL_PEER_ID;
+    chatStub.input.verifyEphemeralCommand = () => true;
+    chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
+    const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
+    (window as any).sendPopup = showNewMediaPopup(chatStub, [new File([blob], 'photo.jpg', {type: blob.type})], 'media');
+  });
+
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
+  await popup.locator('.popup-header .btn-menu-toggle').click();
+  await page.locator('.btn-menu-item', {hasText: 'Make this content paid'}).click();
+  const price = page.locator('.popup-make-paid.active');
+  await price.locator('input').fill('10');
+  await price.locator('.popup-footer-button', {hasText: 'Make This Media Paid'}).click();
+  await expect(price).toHaveCount(0);
+  await expect(popup.locator('.extended-media-buy')).toHaveCount(1);
+  await expect(popup.locator('.media-spoiler-container')).toHaveCount(1);
+
+  await page.evaluate((base64) => {
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    (window as any).sendPopup.addFiles([new File([bytes], 'animation.jpg', {type: 'image/jpeg'})]);
+  }, ANIMATED_GIF);
+
+  await expect(popup.locator('.popup-item-media')).toHaveCount(2);
+  await expect(popup.locator('.extended-media-buy')).toHaveCount(0);
+  await expect(popup.locator('.media-spoiler-container')).toHaveCount(0);
+  const send = popup.locator('.btn-primary').first();
+  await expect(send).toBeEnabled();
+  await send.click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  // nothing is left as if it were for sale
+  expect(await page.evaluate(() => window.popupSandbox.calls()
+  .filter(({method}) => method === 'sendGrouped')
+  .flatMap(({args}) => (args[0] as any).sendFileDetails.map(({spoiler}: {spoiler: boolean}) => ({stars: (args[0] as any).stars, spoiler}))))).toEqual([
+    {stars: undefined, spoiler: false},
+    {stars: undefined, spoiler: false}
+  ]);
+});
+
 test('a PNG that cannot be encoded is held back, and Send tries it again', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'screenshot.png', type: 'image/png'}], {failEncoding: true});
   const send = popup.locator('.btn-primary').first();
