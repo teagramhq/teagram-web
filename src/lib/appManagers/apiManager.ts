@@ -1021,6 +1021,12 @@ export class ApiManager extends ApiManagerMethods {
       request;
   }
 
+  // For what the visitor presses. The page sends requests by itself too, sign-in ones among them
+  // (a returning or automatic guest), and none of those may start a failed key exchange again
+  public allowKeyExchange() {
+    this.failedKeyExchange = undefined;
+  }
+
   public invokeApi<T extends keyof MethodDeclMap>(method: T, params: MethodDeclMap[T]['req'] = {}, options: InvokeApiOptions = {}): CancellablePromise<MethodDeclMap[T]['res']> {
     const methodName = String(method);
     const traceHistory = import.meta.env.VITE_PERF_HISTORY_TRACE === '1' && methodName === 'messages.getHistory';
@@ -1032,8 +1038,6 @@ export class ApiManager extends ApiManagerMethods {
         traceSearch ? this.performanceRpcTrace?.trackWait(methodName, request) ?? request : request;
     }
 
-    // only a press sends an auth method
-    this.failedKeyExchange = undefined;
     const redactor = this.authLogRedactor ??= new AuthLogRedactor(this.log);
     redactor.begin();
     try {

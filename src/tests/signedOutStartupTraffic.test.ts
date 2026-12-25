@@ -1,7 +1,17 @@
 import {describe, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
+import '@lib/crypto/crypto.worker';
+import {ApiManager} from '@appManagers/apiManager';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
+import AccountController from '@lib/accounts/accountController';
 import {Authorizer} from '@lib/mtproto/authorizer';
 import {isPrivateUsernameRateLimitError} from '@/pages/privateUsernameAuth';
+import sessionStorage from '@lib/sessionStorage';
+
+vi.mock('@config/mtprotoTarget', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/mtprotoTarget')>(),
+  isPrivateMtprotoTarget: () => true
+}));
 
 // Every manager method answers with nothing, so `after()` can run without the worker.
 function anything(overrides: Record<string, unknown> = {}): any {
@@ -70,5 +80,47 @@ describe('a key exchange the server refuses at its limit', () => {
     const error = await authorizer.auth(2).then(() => undefined as {type?: string}, (reason: {type?: string}) => reason);
     expect(sendReqPQ).toHaveBeenCalledTimes(3);
     expect(isPrivateUsernameRateLimitError(error?.type)).toBe(true);
+  });
+});
+
+describe('a key exchange that failed while signed out', () => {
+  it('is started again by a press only, whatever else is asked of the server', async() => {
+    const authorizer = new (Authorizer as any)() as Authorizer;
+    const sendReqPQ = vi.fn(() => Promise.reject({code: 406, type: 'NETWORK_BAD_RESPONSE', originalError: -429}));
+    Object.assign(authorizer as any, {
+      sendReqPQ,
+      dcConfigurator: {chooseServer: () => ({})},
+      getTransportType: () => {}
+    });
+    const log = Object.assign(vi.fn(), {error: vi.fn()});
+    const manager = Object.create(ApiManager.prototype) as ApiManager;
+    Object.assign(manager, {
+      accountNumber: 1,
+      baseDcId: 2,
+      authorizer,
+      cachedNetworkers: {},
+      gettingNetworkers: {},
+      timeManager: {},
+      rootScope: {myId: 0},
+      log
+    });
+    vi.spyOn(manager as any, 'getTransportType').mockReturnValue('websocket');
+    vi.spyOn(manager as any, 'chooseServer').mockReturnValue({});
+    vi.spyOn(manager as any, 'readAccountData').mockResolvedValue({});
+    vi.spyOn(AccountController, 'get').mockResolvedValue({} as any);
+    vi.spyOn(sessionStorage, 'get').mockResolvedValue(0 as any);
+    const ask = (method: string) => (manager.invokeApi as any)(method, {}, {ignoreErrors: true}).catch(() => {});
+
+    await ask('help.getConfig');
+    expect(sendReqPQ).toHaveBeenCalledTimes(3);
+
+    await ask('help.getConfig');
+    // sent by the page itself, to restore a returning guest
+    await ask('auth.checkPassword');
+    expect(sendReqPQ).toHaveBeenCalledTimes(3);
+
+    manager.allowKeyExchange();
+    await ask('auth.sendCode');
+    expect(sendReqPQ).toHaveBeenCalledTimes(6);
   });
 });

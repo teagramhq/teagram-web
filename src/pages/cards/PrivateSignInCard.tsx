@@ -536,6 +536,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     setSubmitting(true);
 
     try {
+      await managers.apiManager.allowKeyExchange();
       if(isCreatingAccount && pendingPasswordUser()) {
         await finishPendingPasswordSetup();
         return;
@@ -787,6 +788,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     guestActionWaiting = false;
     if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
     termsDialogReturnFocusTarget = guestSignUpButton;
+    await managers.apiManager.allowKeyExchange();
     await createGuest();
     if(!cancelled && termsDeclined()) guestSignUpButton.focus();
   }

@@ -5,6 +5,7 @@ import {refuseServerLink} from '@helpers/refusedServerLink';
 const mocks = vi.hoisted(() => ({
   accountNumber: 1,
   invokeApi: vi.fn(),
+  allowKeyExchange: vi.fn(),
   recoverUnknownAuthKey: vi.fn(),
   getAppConfig: vi.fn(),
   updatePasswordSettings: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/pages/authFlow', () => ({
     managers: {
       apiManager: {
         invokeApi: mocks.invokeApi,
+        allowKeyExchange: mocks.allowKeyExchange,
         recoverUnknownAuthKey: mocks.recoverUnknownAuthKey,
         getAppConfig: mocks.getAppConfig,
         setUser: mocks.setUser
@@ -229,6 +231,7 @@ describe('private username sign-in card', () => {
     sessionStorage.removeItem('teagram-invite-secret');
     localStorage.removeItem(SERVER_CHOICE_KEY);
     mocks.invokeApi.mockReset();
+    mocks.allowKeyExchange.mockReset();
     mocks.recoverUnknownAuthKey.mockReset();
     mocks.getAppConfig.mockReset().mockResolvedValue({registration_mode: 'closed'});
     mocks.updatePasswordSettings.mockReset();
@@ -653,6 +656,21 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi.mock.calls[0].slice(0, 2)).toEqual(['auth.sendCode', expect.objectContaining({phone_number: USERNAME})]);
   });
 
+  it('lets a failed key exchange start again for a press of "Next", not by itself', async() => {
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await flushAuthFlow();
+    expect(mocks.allowKeyExchange).not.toHaveBeenCalled();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+
+    button('Next').click();
+
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    expect(mocks.allowKeyExchange).toHaveBeenCalledOnce();
+    expect(mocks.allowKeyExchange.mock.invocationCallOrder[0]).toBeLessThan(mocks.invokeApi.mock.invocationCallOrder[0]);
+  });
+
   it('disables the other choice while the card works', async() => {
     setServerSelectionAction(serverAction('web.teagram.io'));
     mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
@@ -837,9 +855,11 @@ describe('private username sign-in card', () => {
     expect(document.body.textContent).toContain('Your guest account is wiped weekly, is lost after you sign out or clear browser data, and is visible to the server operator.');
     const guestButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Try it as a guest') as HTMLButtonElement;
     expect(guestButton).toBeDefined();
+    expect(mocks.allowKeyExchange).not.toHaveBeenCalled();
     guestButton.click();
 
     await vi.waitFor(() => expect(guestButton.disabled).toBe(true));
+    expect(mocks.allowKeyExchange).toHaveBeenCalledOnce();
     expect(guestButton.textContent).toBe('Creating a guest account…');
     expect(mocks.guestLifecycleOptions).toHaveBeenCalledWith(expect.objectContaining({
       accountNumber: 2,
@@ -891,6 +911,7 @@ describe('private username sign-in card', () => {
 
     await vi.waitFor(() => expect(mocks.createGuest).toHaveBeenCalledOnce());
     expect(disclosureVisibleWhenCreationStarts).toBe(true);
+    expect(mocks.allowKeyExchange).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalledOnce());
   });
 
