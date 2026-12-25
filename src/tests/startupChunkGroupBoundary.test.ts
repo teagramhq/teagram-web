@@ -41,6 +41,23 @@ test('startup support group keeps the selected shared modules and their dependen
   expect(groupFor('src/lib/rootScope.ts')).toBeUndefined();
 });
 
+test('the shared controls load as one chunk that leaves their dependencies where they are', () => {
+  // a chunk each on the way to the chat list otherwise; with their dependencies they would load before sign-in
+  expect(STARTUP_CHUNK_GROUPS.find(({name}) => name === 'startup-ui')?.includeDependenciesRecursively).toBe(false);
+
+  for(const moduleId of [
+    'src/components/popups/indexTsx.tsx',
+    'src/components/button.ts',
+    'src/components/buttonTsx.tsx',
+    'src/components/toast.ts',
+    'src/helpers/dom/ensureButtonSemantics.ts',
+    'src/helpers/dom/replaceContent.ts',
+    'src/helpers/solid/i18n.tsx'
+  ]) {
+    expect(groupFor(moduleId), moduleId).toBe('startup-ui');
+  }
+});
+
 test('contacts tab stays outside manual startup chunks', () => {
   expect(groupFor('src/components/sidebarLeft/tabs/contacts.tsx')).toBeUndefined();
   expect(groupFor('src/components/sidebarLeft/tabs/contactsList.tsx')).toBeUndefined();

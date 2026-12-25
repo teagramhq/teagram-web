@@ -52,6 +52,21 @@ const isStartupSupportModule = (id: string) => {
   ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
 };
 
+// * the controls the app's dialogs, buttons and toasts are made of: a chunk each on the way to the chat list
+// * otherwise. Grouped without their dependencies, which would join what loads before sign-in
+const isStartupUiModule = (id: string) => {
+  const path = normalizeModuleId(id);
+  return [
+    'src/components/popups/indexTsx.tsx',
+    'src/components/button.ts',
+    'src/components/buttonTsx.tsx',
+    'src/components/toast.ts',
+    'src/helpers/dom/ensureButtonSemantics.ts',
+    'src/helpers/dom/replaceContent.ts',
+    'src/helpers/solid/i18n.tsx'
+  ].some((suffix) => path === suffix || path.endsWith('/' + suffix));
+};
+
 export const STARTUP_CHUNK_GROUPS = [{
   name: 'style',
   priority: 100,
@@ -62,6 +77,11 @@ export const STARTUP_CHUNK_GROUPS = [{
   priority: 90,
   includeDependenciesRecursively: true,
   test: isStartupSupportModule
+}, {
+  name: 'startup-ui',
+  priority: 80,
+  includeDependenciesRecursively: false,
+  test: isStartupUiModule
 }, {
   name: 'chat-tips',
   priority: 90,
