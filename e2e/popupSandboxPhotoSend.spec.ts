@@ -173,37 +173,53 @@ test('a popup closed while Send is checking sends nothing, and says nothing', as
 // two frames, 8 by 8 px
 const ANIMATED_GIF = 'R0lGODlhCAAIAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAACAAIAAACMQRBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEAUAIfkEABQAAAAsAAAAAAgACAAAAjEMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAFADs=';
 
-test('a GIF named and typed as a JPEG goes out as an animation', async({page}) => {
-  await openSandbox(page);
-  await page.evaluate(async(base64) => {
-    const popupPath = '/src/components/popups/newMedia.tsx';
-    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
-    chatStub.input.verifyEphemeralCommand = () => true;
-    chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
-    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
-    showNewMediaPopup(chatStub, [new File([bytes], 'photo.jpg', {type: 'image/jpeg'})], 'media');
-  }, ANIMATED_GIF);
+// * whether a video can be made of a GIF, and of one this small, differs between browsers
+const standInForConverter = (page: Page, canConvert: boolean) => page.route(/helpers\/gifToVideo/, (route) => route.fulfill({
+  contentType: 'text/javascript',
+  body: `export const canConvertGifToVideoSync = () => ${canConvert};
+export const canConvertGifToVideo = async() => ${canConvert};
+export default async() => {
+  const response = await fetch('/src/tests/fixtures/ephemeralBot/media/video.mp4');
+  return {blob: new Blob([await response.arrayBuffer()], {type: 'video/mp4'}), width: 8, height: 8, duration: 1};
+};`
+}));
 
-  const popup = page.locator('.popup-new-media.active');
-  await expect(popup.locator('.popup-title')).toHaveText('Send Video'); // a GIF is titled as one
-  // nothing was held back
-  expect(await page.locator('.toast.is-visible').count()).toBe(0);
-  const send = popup.locator('.btn-primary').first();
-  await expect(send).toBeEnabled();
-  await send.click();
+for(const [canConvert, type, shown, how] of [
+  [true, 'video/mp4', 'video', 'made a video'],
+  [false, 'image/gif', 'img', 'as itself where no video can be made']
+] as const) {
+  test(`a GIF named and typed as a JPEG goes out as an animation, ${how}`, async({page}) => {
+    await standInForConverter(page, canConvert);
+    await openSandbox(page);
+    await page.evaluate(async(base64) => {
+      const popupPath = '/src/components/popups/newMedia.tsx';
+      const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+      const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+      const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+      chatStub.input.verifyEphemeralCommand = () => true;
+      chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
+      const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+      showNewMediaPopup(chatStub, [new File([bytes], 'photo.jpg', {type: 'image/jpeg'})], 'media');
+    }, ANIMATED_GIF);
 
-  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
-  const sent = await page.evaluate(() => {
-    const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
-    const {file, isAnimated} = (args[0] as any).sendFileDetails[0];
-    return {type: file.type as string, isAnimated: isAnimated as boolean};
+    const popup = page.locator('.popup-new-media.active');
+    await expect(popup.locator('.popup-title')).toHaveText('Send Video'); // a GIF is titled as one
+    // the converted video replaces the GIF's picture once it is made
+    await expect(popup.locator(`.popup-item-media ${shown}`)).toHaveCount(1);
+    const send = popup.locator('.btn-primary').first();
+    await expect(send).toBeEnabled();
+    // nothing was held back or failed: a toast would take the click
+    expect(await page.locator('.toast.is-visible').count()).toBe(0);
+    await send.click();
+
+    await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+    expect(await page.evaluate(() => {
+      const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
+      const {file, isAnimated} = (args[0] as any).sendFileDetails[0];
+      return {type: file.type as string, isAnimated: isAnimated as boolean};
+    })).toEqual({type, isAnimated: true});
   });
-  expect(sent.isAnimated).toBe(true);
-  // a silent video where the browser can make one, else the GIF itself
-  expect(['video/mp4', 'image/gif']).toContain(sent.type);
-});
+}
 
 test('a PNG that cannot be encoded is held back, and Send tries it again', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'screenshot.png', type: 'image/png'}], {failEncoding: true});
