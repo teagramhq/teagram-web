@@ -1119,14 +1119,16 @@ export default class ChatRecording {
           break;
         }
 
-        case 'NotReadableError': {
-          toast(e.message);
+        case 'NotFoundError':
+        case 'NotReadableError':
+        case 'OverconstrainedError': {
+          toastNew({langPackKey: 'CallSettings.MicrophoneUnavailable'});
           break;
         }
 
         default:
           console.error('Recorder start error:', e, e.name, e.message);
-          toast(e.message);
+          toastNew({langPackKey: 'Error.AnError'});
           break;
       }
 
