@@ -7,8 +7,9 @@
 
 import App from '@config/app';
 import {MOUNT_CLASS_TO} from '@config/debug';
+import {onKeptFlagsApplied} from '@config/modes';
 import tabId from '@config/tabId';
-import IS_SHARED_WORKER_SUPPORTED from '@environment/sharedWorkerSupport';
+import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import EventListenerBase from '@helpers/eventListenerBase';
 import idleController from '@helpers/idleController';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
@@ -31,7 +32,11 @@ export type InstanceDeactivateReason = 'version' | 'tabs' | 'otherClient';
 const CHECK_INSTANCE_INTERVAL = 5000;
 const DEACTIVATE_TIMEOUT = 30000;
 const MULTIPLE_TABS_THRESHOLD = 20000;
-const IS_MULTIPLE_TABS_SUPPORTED = IS_SHARED_WORKER_SUPPORTED;
+let IS_MULTIPLE_TABS_SUPPORTED = IS_SHARED_WORKER_SUPPORTED;
+// * after the shared worker support, which follows the kept flags first (its listener is registered on its import)
+onKeptFlagsApplied(() => {
+  IS_MULTIPLE_TABS_SUPPORTED = IS_SHARED_WORKER_SUPPORTED;
+});
 
 export class SingleInstance extends EventListenerBase<{
   activated: () =>  void,
@@ -125,6 +130,11 @@ export class SingleInstance extends EventListenerBase<{
       this.checkInstance(false);
       this.dispatchEvent('activated');
     }
+  }
+
+  // * the last active instance names its account (t.me sends the user back to it): this one has another now
+  public onAccountSwitch() {
+    this.checkInstance();
   }
 
   private deactivateInstance(reason: InstanceDeactivateReason) {

@@ -163,6 +163,8 @@ const LOCKED_UNSUPPORTED = 'This server could not complete the connection. Check
 const OWN_KEY_FILE = 'ci/private-mtproto-server-public.pem';
 
 async function openInviteSettings(page: import('@playwright/test').Page) {
+  // * the sign-in screen keeps taking clicks over the app until it is gone, and it stays up while the app's modules load
+  await expect(page.locator('#auth-pages')).toHaveCount(0, {timeout: 30_000});
   await page.locator('.sidebar-tools-button').click();
   await page.getByRole('menuitem', {name: 'Settings', exact: true}).click();
   const inviteRow = page.getByText('Invite friends', {exact: true}).last();

@@ -9,12 +9,12 @@ import type {MessagesStorageKey} from '@appManagers/appMessagesManager';
 import type {AppAvatarsManager, PeerPhotoSize} from '@appManagers/appAvatarsManager';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
 import webpWorkerController from '@lib/webp/webpWorkerController';
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import {isLogBufferEnabled} from '@lib/debug/logsBuffer';
 import sessionStorage from '@lib/sessionStorage';
 import {writeEncryptionKeyHandoff} from '@lib/passcode/keyHandoff';
 import webPushApiManager from '@lib/webPushApiManager';
 import telegramMeWebManager from '@lib/telegramMeWebManager';
-import pause from '@helpers/schedulers/pause';
 import ENVIRONMENT from '@environment/index';
 import loadStateForAllAccountsOnce from '@appManagers/utils/state/loadState';
 import {forgetLoadedChatPageSnapshot, getChatPageKey, loadChatPageSnapshot, readChatPageSnapshot, recoverPasscodeSnapshots, setChatPageAccountGuard} from '@lib/chatPageSnapshot';
@@ -23,7 +23,7 @@ import opusDecodeController from '@lib/opusDecodeController';
 import MTProtoMessagePort, {ThreadedWorkerEvents} from '@lib/mainWorker/mainMessagePort';
 import cryptoMessagePort from '@lib/crypto/cryptoMessagePort';
 import SuperMessagePort from '@lib/superMessagePort';
-import IS_SHARED_WORKER_SUPPORTED from '@environment/sharedWorkerSupport';
+import {IS_SHARED_WORKER_SUPPORTED} from '@environment/sharedWorkerSupport';
 import {IS_SAFARI} from '@environment/userAgent';
 import toggleStorages from '@helpers/toggleStorages';
 import idleController from '@helpers/idleController';
@@ -51,23 +51,23 @@ import getObjectKeysAndSort from '@helpers/object/getObjectKeysAndSort';
 import {reconcilePeer, reconcilePeers} from '@stores/peers';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {ActiveAccountNumber} from '@lib/accounts/types';
-import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
+import {createProxiedManagersForAccount, getAccountManagers, getOtherAccountManagers} from '@lib/getProxiedManagers';
+import {takesCallEvent} from '@lib/calls/callAccount';
 import noop from '@helpers/noop';
 import AccountController from '@lib/accounts/accountController';
-import getPeerTitle from '@components/wrappers/getPeerTitle';
+import getPeerTitleText from '@components/wrappers/getPeerTitleText';
 import I18n from '@lib/langPack';
 import {NOTIFICATION_BADGE_PATH} from '@config/notifications';
 import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
 import {setAppSettingsSilent} from '@stores/appSettings';
 import {batch} from 'solid-js';
 import createNotificationImage from '@helpers/createNotificationImage';
-import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import CacheStorageController, {CacheStorageDbName} from '@lib/files/cacheStorage';
 import type {PushSingleManager} from '@appManagers/pushSingleManager';
 import getDeepProperty from '@helpers/object/getDeepProperty';
-import {_changeHistoryStorageKey, _deleteHistoryStorage, _iterateHistoryStorages, _useHistoryStorage} from '@stores/historyStorages';
+import {_changeHistoryStorageKey, _clearHistoryStorage, _iterateHistoryStorages, _useHistoryStorage} from '@stores/historyStorages';
 import {
   reconcileCommunityDialog,
   reconcileCommunityDialogs,
@@ -76,10 +76,10 @@ import {
   reconcileCommunityPeerLinkRequests,
   reconcileCommunityPeerLinkRequestsState
 } from '@stores/communities';
-import SlicedArray, {SliceEnd} from '@helpers/slicedArray';
+import SlicedArray from '@helpers/slicedArray';
 import {createHistoryStorageSearchSlicedArray} from '@appManagers/utils/messages/createHistoryStorage';
 import tabId from '@config/tabId';
-import Modes from '@config/modes';
+import Modes, {getURLWithoutFlags} from '@config/modes';
 import {getMtprotoTarget, isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {getActiveServerId, getActiveServerQuery, shouldUnregisterServiceWorkersForMode} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
@@ -98,7 +98,10 @@ import {
   reconcileObjectURLMirrorValue,
   reconcilePeerMirrorBatch,
   dispatchPeerMirrorBatchChatUpdates,
-  applyPeerMirrorBatch
+  applyPeerMirrorBatch,
+  createLoggedOutURL,
+  getLoggingOutEventKey,
+  runLoggingOutCleanup
 } from './apiManagerProxyUtils';
 
 function withRuntimeMtprotoTarget(url: string | URL) {
@@ -118,8 +121,39 @@ import type {
   CommunityDialog,
   CommunityPeerLinkRequestsState
 } from '@appManagers/appCommunitiesManager';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import type {AccountSwitchHost} from './apiManagerProxyAccountEvents';
 
 const isV1InviteFragmentCode = (fragment: string) => /^#~[RZ][Q-Za-f]/.test(fragment);
+
+function showStartupFailure() {
+  toast('Startup failed. Reload.', undefined, 10000);
+}
+
+export function foldLoggingOutEvents(initialAccount: ActiveAccountNumber, events: BroadcastEvents['logging_out'][]) {
+  let destination: ActiveAccountNumber | undefined = initialAccount;
+  let shouldClear = false;
+  let keepHash = false;
+  let hashWasCleared = false;
+  for(const event of events) {
+    if(event.accountNumber === undefined) {
+      destination = undefined;
+      shouldClear = true;
+      keepHash = false;
+      hashWasCleared = true;
+    } else if(destination !== undefined && event.moves?.[destination]) {
+      destination = event.moves[destination];
+      // A duplicate slot may move again, but its chat hash remains invalid.
+      keepHash = !hashWasCleared;
+    } else if(destination === event.accountNumber) {
+      destination = event.migrateTo;
+      shouldClear = !event.migrateTo;
+      keepHash = false;
+      hashWasCleared = true;
+    }
+  }
+  return {destination, shouldClear, keepHash, clearSameSlotHash: hashWasCleared && destination === initialAccount};
+}
 
 const commonEventNames = new Set<keyof BroadcastEvents>([
   'language_change',
@@ -235,6 +269,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
   private allTabStates: TabState[];
 
   public share: ShareData;
+  /** what the worker's lock toggles: the lock screen's controller sets it, so that this module does not import UI */
+  public onToggleLock: (isLocked: boolean) => void;
 
   public serviceMessagePort: ServiceMessagePort<true>;
   private lastServiceWorker: ServiceWorker;
@@ -262,6 +298,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
   private cacheStorageThreadedControls: CacheStorageThreadedControls;
   private sharedObjectURLUpdateListeners = new Set<(update: SharedObjectURLUpdate) => void>();
+  private failedLoggingOutEventKeys = new Set<string>();
+  private failedLoggingOutPending: Array<{payload: BroadcastEvents['logging_out'], initialAccount: ActiveAccountNumber}> = [];
+  private failedLoggingOutPromise?: Promise<void>;
 
   constructor() {
     super();
@@ -516,7 +555,11 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
       event: ({name, args, accountNumber}) => {
         const isDifferentAccount = accountNumber && accountNumber !== getCurrentAccount();
-        if(!commonEventNames.has(name as keyof BroadcastEvents) && isDifferentAccount) return;
+        // * a call goes on after the tab has switched to another account: what is said about it comes
+        // * from its own account, whichever the tab shows
+        const isTakenAsCallEvent = takesCallEvent(name, args, accountNumber || getCurrentAccount());
+        if(isTakenAsCallEvent === false) return;
+        if(isTakenAsCallEvent === undefined && isDifferentAccount && !commonEventNames.has(name as keyof BroadcastEvents)) return;
         // @ts-ignore
         rootScope.dispatchEventSingle(name, ...args);
       },
@@ -546,6 +589,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
         this.log.warn('mtproto worker received service message port');
       },
 
+      managerStartupFailure: showStartupFailure,
+
       tabsUpdated: (payload) => {
         this.allTabStates = payload;
         rootScope.dispatchEvent('notification_count_update');
@@ -556,7 +601,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
         const managers = createProxiedManagersForAccount(accountNumber);
         const peerId = payload.callerId.toPeerId();
         const peer = await managers.appPeersManager.getPeer(peerId);
-        const title = await getPeerTitle({peerId: peerId, managers, plainText: true, limitSymbols: 20, useManagers: true});
+        const title = await getPeerTitleText({peerId: peerId, managers, plainText: true, limitSymbols: 20, useManagers: true});
 
         const notification = new Notification(title, {
           body: I18n.format('Call.StatusCalling', true),
@@ -593,11 +638,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       },
 
       toggleLock: (isLocked) => {
-        if(isLocked) {
-          PasscodeLockScreenController.lock();
-        } else {
-          PasscodeLockScreenController.unlock();
-        }
+        this.onToggleLock?.(isLocked);
       },
 
       toggleCacheStorage: (enabled) => {
@@ -619,9 +660,11 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     this.mainBroadcastChannel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
 
-    this.mainBroadcastChannel.on('reload', () => {
-      appNavigationController.reload();
+    this.mainBroadcastChannel.on('reload', (payload) => {
+      appNavigationController.reload(payload ? getURLWithoutFlags(payload.dropFlags) : undefined);
     });
+
+    this.mainBroadcastChannel.on('logging_out', (payload) => this.onLoggingOut(payload));
 
     this.cacheStorageThreadedControls = createCacheStorageThreadedControls({apiManagerProxy: this});
 
@@ -682,6 +725,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     // });
 
     rootScope.addEventListener('language_change', this.onLanguageChange);
+    rootScope.addEventListener('user_auth', ({id}) => this.sendCurrentTabAccount(id));
 
     rootScope.addEventListener('state_cleared', () => {
       _iterateHistoryStorages((key, value) => {
@@ -693,23 +737,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       rootScope.managers.networkerFactory.forceReconnectTimeout();
     });
 
-    rootScope.addEventListener('logging_out', ({accountNumber, migrateTo}) => {
-      forgetLoadedChatPageSnapshot();
-      // const toClear: CacheStorageDbName[] = ['cachedFiles', 'cachedStreamChunks'];
-      Promise.all([
-        toggleStorages(false, true),
-        Promise.race([
-          // TODO: Check here
-          telegramMeWebManager.setAuthorized(false),
-          pause(3000)
-        ]),
-        webPushApiManager.unsubscribe(),
-        this.invokeVoid('terminate', undefined), // * terminate mtproto worker
-        this.serviceWorkerRegistration?.unregister().catch(noop) // * release storages
-      ]).finally(() => {
-        this.onLoggedOut(accountNumber, migrateTo);
-      });
-    });
+    rootScope.addEventListener('logging_out', (payload) => this.onLoggingOut(payload));
 
     rootScope.addEventListener('settings_updated', ({key, settings}) => {
       const path = splitDeepPath(key).slice(1);
@@ -734,55 +762,79 @@ class ApiManagerProxy extends MTProtoMessagePort {
     value: ReturnType<typeof _useHistoryStorage>,
     shouldDelete: boolean
   ) {
-    const [historyStorage, setHistoryStorage] = value;
-    const slicedArray: SlicedArray<any> = historyStorage.searchHistory || historyStorage.history;
-    slicedArray.slices.splice(0, Infinity);
-    const slice = slicedArray.constructSlice();
-    // slice.setEnd(SliceEnd.Bottom);
-    slicedArray.slices.unshift(slice);
-    shouldDelete && _deleteHistoryStorage(historyStorageKey as any);
-    setHistoryStorage({
-      count: null,
-      _maxId: undefined,
-      maxOutId: undefined,
-      replyMarkup: undefined,
-      readMaxId: undefined,
-      readOutboxMaxId: undefined,
-      triedToReadMaxId: undefined
+    _clearHistoryStorage(historyStorageKey as any, value, shouldDelete);
+  }
+
+  // * The worker and broadcast channel deliver the same event; separate sign-outs can arrive before this tab reloads.
+  private loggingOutStateKey = {};
+  private onLoggingOut(payload: BroadcastEvents['logging_out']) {
+    const initialAccount = getCurrentAccount();
+    forgetLoadedChatPageSnapshot();
+    // Load account-transition handling only when a transition occurs, after chat-list startup.
+    void this.loadAccountTransitionHandlers().then(({handleLoggingOut}) => handleLoggingOut(
+      this.loggingOutStateKey,
+      payload,
+      initialAccount,
+      {
+        log: this.log,
+        setAuthorized: () => telegramMeWebManager.setAuthorized(false),
+        terminate: () => this.invokeVoid('terminate', undefined),
+        unregister: () => this.serviceWorkerRegistration?.unregister(),
+        closeWorker: () => this.closeMTProtoWorker(),
+        foldLoggingOutEvents
+      }
+    )).catch((error) => {
+      this.log.error('failed to load account transition handlers', error);
+      return this.recoverLoggingOutWithoutAccountEvents(payload, initialAccount);
     });
   }
 
-  private onLoggedOut(
-    accountNumber?: ActiveAccountNumber,
-    migrateTo?: ActiveAccountNumber
+  private loadAccountTransitionHandlers() {
+    return import('./apiManagerProxyAccountEvents');
+  }
+
+  private recoverLoggingOutWithoutAccountEvents(
+    payload: BroadcastEvents['logging_out'],
+    initialAccount: ActiveAccountNumber
   ) {
-    let url = new URL(location.href);
-    // A link opened while signed out must survive this reload; an invite secret never does.
-    const keptFragment = url.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(url.hash) ? url.hash : '';
+    const eventKey = getLoggingOutEventKey(payload);
+    if(this.failedLoggingOutEventKeys.has(eventKey)) return this.failedLoggingOutPromise;
+    this.failedLoggingOutEventKeys.add(eventKey);
+    this.failedLoggingOutPending.push({payload, initialAccount});
+    if(this.failedLoggingOutPromise) return this.failedLoggingOutPromise;
 
-    const currentAccount = getCurrentAccount();
-    if(!accountNumber) {
-      url.hash = keptFragment;
-      url.search = '';
-    } else if(currentAccount > accountNumber) {
-      const newAccountNumber = currentAccount - 1;
-      url = createAppURLForAccount(newAccountNumber as ActiveAccountNumber, undefined, true);
-    } else if(currentAccount === accountNumber) {
-      if(migrateTo) url = createAppURLForAccount(migrateTo);
-      else {
-        url.hash = keptFragment;
-        url.search = '';
+    const cleanup = runLoggingOutCleanup({
+      log: this.log,
+      setAuthorized: () => telegramMeWebManager.setAuthorized(false),
+      terminate: () => this.invokeVoid('terminate', undefined),
+      unregister: () => this.serviceWorkerRegistration?.unregister()
+    }).then(() => {
+      const pending = this.failedLoggingOutPending.splice(0);
+      const currentAccount = pending[0]?.initialAccount ?? initialAccount;
+      const {destination, shouldClear, keepHash, clearSameSlotHash} = foldLoggingOutEvents(
+        currentAccount,
+        pending.map(({payload: event}) => event)
+      );
+      this.closeMTProtoWorker();
+      appNavigationController.reload(createLoggedOutURL(
+        currentAccount,
+        destination,
+        shouldClear,
+        keepHash,
+        clearSameSlotHash
+      ));
+    }).catch((error) => {
+      this.log.error('sign-out recovery reload failed', error);
+      try {
+        appNavigationController.reload(new URL('/', location.href));
+      } catch(reloadError) {
+        this.log.error('sign-out fallback reload failed', reloadError);
       }
-    }
-
-    if(Modes.test) {
-      url.searchParams.set('test', '1');
-    }
-
-    // Make sure managers don't have any obsolete data
-    this.closeMTProtoWorker(); // might be useless because of the above `this.invokeVoid('terminate', undefined)` ⬆️
-
-    appNavigationController.reload(url);
+    }).finally(() => {
+      this.failedLoggingOutPromise = undefined;
+    });
+    this.failedLoggingOutPromise = cleanup;
+    return cleanup;
   }
 
   public onLanguageChange = (language: string) => {
@@ -794,9 +846,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
     this.log('Passing environment:', ENVIRONMENT);
     this.invoke('environment', ENVIRONMENT);
     // The worker's own location.search has no ?debug=1, so DEBUG is false there
-    // in production. Mirror the page's debug state so the worker records logs
-    // too. Fire-and-forget; re-applied on every (re)connect.
-    this.invokeVoid('setLogBufferEnabled', DEBUG);
+    // in production. Mirror the page's state - debug, or logs collected from
+    // Settings → Experimental - so the worker records logs too. Fire-and-forget;
+    // re-applied on every (re)connect.
+    this.invokeVoid('setLogBufferEnabled', isLogBufferEnabled());
   }
 
   public pingServiceWorkerWithIframe() {
@@ -881,9 +934,13 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     this.serviceMessagePort.attachSendPort(this.lastServiceWorker = serviceWorker);
     this.invokeVoid('serviceWorkerOnline', true);
-    this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT);
-    this.serviceMessagePort.invokeVoid('setLogBufferEnabled', DEBUG);
+    this.sendServiceWorkerEnvironment();
     this.sendPasscodeStateToServiceWorker();
+  }
+
+  private sendServiceWorkerEnvironment(source?: MessageEventSource) {
+    this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
+    this.serviceMessagePort.invokeVoid('setLogBufferEnabled', isLogBufferEnabled(), source);
   }
 
   /**
@@ -902,9 +959,20 @@ class ApiManagerProxy extends MTProtoMessagePort {
     return true;
   }
 
+  private sendCurrentTabAccount(userId = rootScope.myId) {
+    this.serviceMessagePort?.invokeVoid('tabAccount', {
+      accountNumber: getCurrentAccount(),
+      userId
+    });
+  }
+
   private rejectServiceWorkerAttachment() {
     this.invokeVoid('serviceWorkerOnline', false);
     return false;
+  }
+
+  public isCurrentServiceWorker(worker: ServiceWorker | null) {
+    return !!worker && worker === this.lastServiceWorker && this.serviceWorkerServerIds.get(worker) === getActiveServerId();
   }
 
   private isServiceWorkerForServer(serviceWorker: ServiceWorker, serverId: string) {
@@ -1166,7 +1234,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
           if(payload?.serverId !== getActiveServerId()) return;
           this.log('got hello from service worker');
           this.serviceMessagePort.resendLockTask(source);
-          this.serviceMessagePort.invokeVoid('environment', ENVIRONMENT, source);
+          this.sendServiceWorkerEnvironment(source);
+          this.sendCurrentTabAccount();
           this.sendPasscodeStateToServiceWorker();
         },
 
@@ -1386,7 +1455,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     this.mtprotoWorkerFailure = this.failClosed(error);
     this.closeMTProtoWorker();
-    toast('Private MTProto worker failed to start. Reload the page to try again.', undefined, 10000);
+    showStartupFailure();
   }
 
   private attachWorkerToPort(
@@ -1465,15 +1534,31 @@ class ApiManagerProxy extends MTProtoMessagePort {
     return key && readChatPageSnapshot(key);
   }
 
-  private async dispatchUserAuth() {
-    const accountData = await AccountController.get(getCurrentAccount());
-    if(accountData.userId) {
-      rootScope.dispatchEvent('user_auth', {
+  private async dispatchUserAuth(single?: boolean, accountData?: Awaited<ReturnType<typeof AccountController.get>>) {
+    accountData ??= await AccountController.get(getCurrentAccount());
+    // * a Web A account of the test servers is not this tab's identity: the state loader reads it as signed out
+    if(AccountController.isSignedIn(accountData)) {
+      rootScope[single ? 'dispatchEventSingle' : 'dispatchEvent']('user_auth', {
         dcID: accountData.dcId || 0,
         date: accountData.date || (Date.now() / 1000 | 0),
         id: accountData.userId.toPeerId(false)
       });
     }
+  }
+
+  /**
+   * Moves this tab's mirrors to another signed-in account: whatever the previous one left is dropped,
+   * the worker sends the new one's snapshots, and its state replaces the old one's.
+   * A notification can defer closing the previous UI until the recipient has been verified.
+   */
+  public async switchAccount(
+    accountNumber: ActiveAccountNumber,
+    expectedUserId?: number,
+    beforeSwitch?: () => void,
+    verifyKey?: () => Promise<boolean>
+  ) {
+    const {switchAccount} = await this.loadAccountTransitionHandlers();
+    return switchAccount(this as unknown as AccountSwitchHost, accountNumber, expectedUserId, beforeSwitch, verifyKey);
   }
 
   public hasTabOpenFor(accountNumber: ActiveAccountNumber) {
@@ -1693,9 +1778,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   public loadAvatar(peerId: PeerId, photo: UserProfilePhoto.userProfilePhoto | ChatPhoto.chatPhoto, size: PeerPhotoSize, accountNumber?: ActiveAccountNumber) {
-    if(accountNumber && accountNumber !== getCurrentAccount()) {
-      const managers = createProxiedManagersForAccount(accountNumber);
-      return managers.appAvatarsManager.loadAvatar(peerId, photo, size);
+    const otherAccountManagers = getOtherAccountManagers(accountNumber);
+    if(otherAccountManagers) {
+      return otherAccountManagers.appAvatarsManager.loadAvatar(peerId, photo, size);
     }
 
     const saved = this.mirrors.avatars[peerId] ??= {};
@@ -1703,7 +1788,10 @@ class ApiManagerProxy extends MTProtoMessagePort {
       return saved[size];
     }
 
-    const promise = saved[size] = rootScope.managers.appAvatarsManager.loadAvatar(peerId, photo, size);
+    // * one asked for an account by name - a call's, which outlives a switch - goes through that account's own
+    // * managers: what comes back once the tab is on another account still reaches whoever asked
+    const managers = accountNumber ? getAccountManagers(accountNumber) : bindManagersToSession(rootScope.managers);
+    const promise = saved[size] = managers.appAvatarsManager.loadAvatar(peerId, photo, size);
     // Don't permanently cache a failed load — allow a retry: any rejection
     // (e.g. FILE_ID_INVALID for a stale photo_id), or a video load that
     // resolved to nothing.
@@ -1749,11 +1837,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   public async hasSomeonePremium() {
-    const totalAccounts = await AccountController.getTotalAccounts();
-
     let hasSomeonePremium = false;
-    for(let i = 1; i <= totalAccounts; i++) {
-      const accountNumber = i as ActiveAccountNumber;
+    for(const accountNumber of await AccountController.getAccountNumbers()) {
       const managers = createProxiedManagersForAccount(accountNumber);
       hasSomeonePremium ||= await managers.rootScope.getPremium();
       if(hasSomeonePremium) break;
@@ -1893,9 +1978,18 @@ class ApiManagerProxy extends MTProtoMessagePort {
   }
 
   public lock() {
+    this.reloadEveryTab();
+  }
+
+  /**
+   * Every tab of the site starts again. The worker they share goes first, so none of them comes back to it: the
+   * next one starts with what has changed. `dropFlags` leave every tab's URL; `url` is where this tab goes, when its
+   * own query string changes more than that
+   */
+  public reloadEveryTab(dropFlags: string[] = [], url?: URL) {
     this.invokeVoid('terminate', undefined);
-    this.mainBroadcastChannel.emitVoid('reload');
-    appNavigationController.reload();
+    this.mainBroadcastChannel.emit('reload', dropFlags.length ? {dropFlags} : undefined);
+    appNavigationController.reload(url ?? getURLWithoutFlags(dropFlags));
   }
 
   public async clearCacheStoragesByNames(names: CacheStorageDbName[]) {

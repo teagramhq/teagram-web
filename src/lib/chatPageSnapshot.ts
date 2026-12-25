@@ -1,6 +1,7 @@
 import type {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import type {ChatPhoto, UserProfilePhoto} from '@layer';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {isPasscodeStoragePersisted, PasscodeStorageError} from '@lib/passcode/storageLock';
 import sessionStorage from '@lib/sessionStorage';
 import bytesFromHex from '@helpers/bytes/bytesFromHex';
 import bytesToHex from '@helpers/bytes/bytesToHex';
@@ -135,7 +136,7 @@ export const captureChatPageSnapshotEpoch = snapshotStorage.captureSnapshotEpoch
 
 export async function getChatPageKey(accountNumber: ActiveAccountNumber): Promise<ChatPageKey | undefined> {
   const account = await sessionStorage.getFresh(`account${accountNumber}`);
-  return getChatPageKeyFromAccount(accountNumber, account);
+  return getChatPageKeyFromAccount(accountNumber, account as AccountSessionData);
 }
 
 export async function getChatPageKeyFromAccount(accountNumber: ActiveAccountNumber, account: AccountSessionData): Promise<ChatPageKey | undefined> {
@@ -259,6 +260,8 @@ export async function disableChatPageSnapshots(token?: string) {
 }
 
 export async function enableChatPageSnapshots(token?: string) {
+  // * a custom server can have the passcode on without the entry the storage looks for
+  if(await isPasscodeStoragePersisted()) throw new PasscodeStorageError();
   await snapshotStorage.unblockSnapshots(token);
   disabled = false;
 }

@@ -22,6 +22,7 @@ import {
 } from '@config/serverSelection';
 import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
+import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
@@ -69,17 +70,6 @@ let crossServerRouter: CrossServerRouter | undefined;
 let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
 
 runtime.__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__ = routeCrossServerFragmentFromBootstrap;
-
-function setActiveContext(id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer, autoGuest = false) {
-  runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id;
-  runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
-  runtime.__TEAGRAM_ACTIVE_SERVER_PIN__ = discovered?.pin;
-  runtime.__TEAGRAM_ACTIVE_MTPROTO_TARGET__ = target;
-  runtime.__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = discovered?.guestSignUpEnabled === true;
-  runtime.__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = discovered?.turnstileSiteKey;
-  runtime.__TEAGRAM_ACTIVE_DEMO_WIPE_GENERATION__ = discovered?.wipeGeneration;
-  runtime.__TEAGRAM_AUTO_GUEST__ = autoGuest === true;
-}
 
 function setConnectPolicy(host: string, target?: MtprotoTarget, enforceInCurrentDocument?: boolean) {
   setConnectPolicyContent(getServerConnectSources(host, target).join(' '), enforceInCurrentDocument);

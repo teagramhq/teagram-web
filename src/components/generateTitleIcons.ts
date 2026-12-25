@@ -7,12 +7,12 @@ import rootScope from '@lib/rootScope';
 import generateFakeIcon from '@components/generateFakeIcon';
 import generatePremiumIcon from '@components/generatePremiumIcon';
 import generateVerifiedIcon from '@components/generateVerifiedIcon';
-import showPremiumPopup from '@components/popups/premium';
-import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import {openEmojiStatusPickerSafely} from '@components/sidebarLeft/emojiStatus';
 import {wrapAdaptiveCustomEmoji} from '@components/wrappers/customEmojiSimple';
 import {handleStickerError} from '@components/wrappers/sticker';
 import wrapEmojiStatus from '@components/wrappers/emojiStatus';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 const log = logger('GenerateTitleIcons');
 
@@ -64,14 +64,14 @@ export default async function generateTitleIcons({
           e.stopPropagation();
           if(peerId === rootScope.myId) {
             void openEmojiStatusPickerSafely({
-              managers: rootScope.managers,
+              managers: bindManagersToSession(rootScope.managers),
               anchorElement: container
             }, (error) => log.error('Failed to open emoji status picker', error));
           } else if(emojiStatus._ === 'emojiStatusCollectible') {
             if(busy) return;
             busy = true;
             const gift = await rootScope.managers.appGiftsManager.getGiftBySlug(emojiStatus.slug);
-            showStarGiftInfoPopup({gift});
+            hotReloadGuard.showStarGiftInfoPopup({gift});
             busy = false;
           }
         });
@@ -88,7 +88,7 @@ export default async function generateTitleIcons({
         premiumIcon.classList.add('clickable');
         const detach = attachClickEvent(premiumIcon, (e) => {
           e.stopPropagation();
-          showPremiumPopup({
+          hotReloadGuard.showPremiumPopup({
             peerId
           });
         });

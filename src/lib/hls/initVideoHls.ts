@@ -1,4 +1,4 @@
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {Middleware} from '@helpers/middleware';
 
 import {log} from '@lib/hls/common';

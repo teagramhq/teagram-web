@@ -1,6 +1,6 @@
 const modes = vi.hoisted(() => ({noObjectUrlRevoke: true}));
 
-vi.mock('@config/modes', () => ({default: modes}));
+vi.mock('@config/modes', () => ({default: modes, onKeptFlagsApplied: () => {}}));
 
 vi.mock('@lib/apiManagerProxy', () => ({
   default: {invokeVoid: vi.fn()}

@@ -1,8 +1,9 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+import '@helpers/peerIdPolyfill';
 import '@lib/crypto/crypto.worker';
 import Modes from '@config/modes';
-import {ApiManager} from '@appManagers/apiManager';
+import {ApiManager, broadcastLoggingOut} from '@appManagers/apiManager';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 import AccountController from '@lib/accounts/accountController';
 import CryptoWorker from '@lib/crypto/cryptoMessagePort';
@@ -240,8 +241,10 @@ describe('unknown auth keys', () => {
     vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
     vi.spyOn(AccountController, 'get').mockImplementation(async() => structuredClone(accountData) as any);
     vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
-    const clearLocalState = vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async() => {
+    const clearLocalState = vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async(_accountNumber, options) => {
+      await options.beforeClear?.();
       accountData = {};
+      return {};
     });
     const invokeApi = vi.spyOn(manager, 'invokeApi').mockResolvedValue(undefined as any);
     const recoverUnknownAuthKey = vi.spyOn(manager, 'recoverUnknownAuthKey');
@@ -270,7 +273,10 @@ describe('unknown auth keys', () => {
     });
 
     (networker as any).onTransportError(-404, transport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      {eventId: expect.any(String), accountNumber: 1}
+    ));
     (networker as any).onTransportError(-404, transport);
 
     expect(drainNetworker).toHaveBeenCalledOnce();
@@ -280,8 +286,57 @@ describe('unknown auth keys', () => {
     expect(recoverUnknownAuthKey).not.toHaveBeenCalled();
     expect(accountData).toEqual({});
     expect(clearLocalState).toHaveBeenCalledOnce();
-    expect(clearLocalState).toHaveBeenCalledWith(1, 1, undefined, expect.any(Function));
+    expect(clearLocalState).toHaveBeenCalledWith(1, expect.objectContaining({expectedSlotUserId: 42}));
     expect(guestCredentialStorage.clearGuestCredentialsForAccount).toHaveBeenCalledWith(42, 1, false);
+  });
+
+  it('reports the slots a bound-account cleanup moved, and only then', async() => {
+    const {manager, networker: requestNetworker} = createManager({code: -404, type: 'AUTH_KEY_UNKNOWN'}, 42);
+    const transport = requestNetworker.transport;
+    let accountData: Record<string, unknown> = {
+      userId: 42,
+      dc2_auth_key: 'aa'.repeat(256),
+      dc2_server_salt: '11'.repeat(8)
+    };
+    const dispatchEvent = vi.fn();
+    Object.assign(manager, {accountNumber: 1, baseDcId: 2, rootScope: {myId: 42, dispatchEvent}});
+    vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(2);
+    vi.spyOn(AccountController, 'get').mockImplementation(async() => structuredClone(accountData) as any);
+    vi.spyOn(guestCredentialStorage, 'clearGuestCredentialsForAccount').mockResolvedValue(undefined);
+    vi.spyOn(guestAccountLocalCleanup, 'clearGuestAccountLocalState').mockImplementation(async() => {
+      accountData = {};
+      return {2: 1};
+    });
+    vi.spyOn(manager, 'invokeApi').mockResolvedValue(undefined as any);
+    Object.assign(manager, {authKeyRecoveryTargets: new Map(), nextAuthKeyRecoveryId: 0});
+    let isCurrent = true;
+    vi.spyOn(manager as any, 'isNetworkerCurrentForDc').mockImplementation(() => isCurrent);
+    vi.spyOn(manager as any, 'onNetworkerDrain').mockImplementation(() => {
+      isCurrent = false;
+    });
+    const networker = Object.create(MTPNetworker.prototype) as MTPNetworker;
+    Object.assign(networker, {
+      dcId: 2,
+      transport,
+      activeRequests: 0,
+      isCurrentForDc: () => true,
+      onAuthKeyUnknown: (source: MTPNetworker, failedTransport: MTTransport) => {
+        (manager as any).handleIdleNetworkerAuthKeyUnknown(source, failedTransport);
+      },
+      sentMessages: {},
+      log: vi.fn(),
+      clearNextReq: vi.fn(),
+      pendingMessages: {},
+      pendingAcks: [],
+      pendingResendReq: [],
+      sentResendReq: new Map()
+    });
+
+    (networker as any).onTransportError(-404, transport);
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      expect.objectContaining({accountNumber: 1, moves: {2: 1}})
+    ));
   });
 
   it('retries local reauthentication after bound-account cleanup fails', async() => {
@@ -302,6 +357,7 @@ describe('unknown auth keys', () => {
       cleanupAttempts++;
       if(cleanupAttempts === 1) throw cleanupError;
       accountData = {};
+      return {};
     });
     const invokeApi = vi.spyOn(manager, 'invokeApi').mockResolvedValue(undefined as any);
     Object.assign(manager, {authKeyRecoveryTargets: new Map(), nextAuthKeyRecoveryId: 0});
@@ -347,7 +403,10 @@ describe('unknown auth keys', () => {
     const secondNetworker = createIdleNetworker(secondTransport);
     currentNetworker = secondNetworker;
     (secondNetworker as any).onTransportError(-404, secondTransport);
-    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith('logging_out', {accountNumber: 1}));
+    await vi.waitFor(() => expect(dispatchEvent).toHaveBeenCalledWith(
+      'logging_out',
+      {eventId: expect.any(String), accountNumber: 1}
+    ));
 
     expect(isCurrentForDc).toHaveBeenCalled();
     expect(drainNetworker).toHaveBeenCalledTimes(2);
@@ -358,6 +417,9 @@ describe('unknown auth keys', () => {
   });
 
   it('uses the production networker wiring to send req_pq after repeated idle WebSocket rejections', async() => {
+    // * PFS is on by default after the merge; this scenario is the one base ran, without temporary keys
+    const previousPfsForScenario = Modes.pfs;
+    Modes.pfs = false;
     vi.stubGlobal('navigator', {...navigator, locks: {request: (_name: string, callback: () => Promise<unknown>) => callback()}});
     const rejectedKey = 'aa'.repeat(256);
     const firstReplacementKey = 'bb'.repeat(256);
@@ -483,6 +545,7 @@ describe('unknown auth keys', () => {
     expect(auth).toHaveBeenNthCalledWith(2, 2, true);
     expect(networkers).toHaveLength(2);
     expect(getAccount).toHaveBeenCalledTimes(2);
+    Modes.pfs = previousPfsForScenario;
   });
 
   it('ignores an unknown-key error from a stale networker', async() => {
@@ -580,5 +643,24 @@ describe('PFS networker options', () => {
     } finally {
       Modes.pfs = previousPfs;
     }
+  });
+});
+
+describe('sign-out broadcast', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('is sent to the other tabs of the server once, by the worker that made the sign-out', () => {
+    const posted: unknown[] = [];
+    vi.stubGlobal('BroadcastChannel', class {
+      onmessage: unknown;
+      postMessage(message: unknown) { posted.push(message); }
+      close() {}
+    });
+
+    broadcastLoggingOut({accountNumber: 2, moves: {4: 2}});
+
+    expect(posted).toEqual([{eventName: 'logging_out', payload: {accountNumber: 2, moves: {4: 2}}}]);
   });
 });

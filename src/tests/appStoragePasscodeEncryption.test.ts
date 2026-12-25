@@ -1,7 +1,7 @@
 import {beforeAll, expect, test, vi} from 'vitest';
 import {IDBKeyRange, indexedDB} from 'fake-indexeddb';
 
-import {getDatabaseState} from '@config/databases/state';
+import {getCommonDatabaseState, getDatabaseState} from '@config/databases/state';
 import IDBStorage from '@lib/files/idb';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
@@ -62,6 +62,10 @@ test('encrypts a store that was never opened before the passcode was enabled', a
 
 test('encrypts leftovers of an already enabled passcode when the store is opened', async() => {
   const db = getDatabaseState(2);
+
+  // * what an enabled passcode keeps on disk
+  await new IDBStorage(getCommonDatabaseState(), 'session').save('passcode', {});
+  await new IDBStorage(getCommonDatabaseState(), 'localStorage__encrypted').save('data', encryptForTest({}, KEY_A));
 
   const storage = new AppStorage(db, 'webapp');
   await storage.set({'bot:device:fresh': 'new-value'});

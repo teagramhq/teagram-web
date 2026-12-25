@@ -93,6 +93,9 @@ vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@helpers/dom/cancelEvent', () => ({default: vi.fn()}));
 
 import {AppTwoStepVerificationEnterPasswordTab, AppTwoStepVerificationSetTab} from '@components/solidJsTabs/tabs';
+import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+
+registerHotReloadGuard({tabs: {AppTwoStepVerificationEnterPasswordTab, AppTwoStepVerificationSetTab}} as any);
 
 let dispose: VoidFunction;
 

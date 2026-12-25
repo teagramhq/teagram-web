@@ -12,12 +12,32 @@ import {IS_WORKER} from '@helpers/context';
 import makeError from '@helpers/makeError';
 import {StringKey, WorkerTaskTemplate} from '@types';
 import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
+import type IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
+import {writePasscodeStorage} from '@lib/passcode/storageLock';
 import {listenForGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 import {getRuntimeServerId, getServerStoragePrefix} from '@config/serverContext';
 
+
+/** and read back as the number the account data keeps */
+function fromAccountSlot(key: string, value: any) {
+  if(/^account\d+$/.test(key) && typeof value?.userId === 'string') {
+    return {...value, userId: +value.userId};
+  }
+
+  return value;
+}
+
+/** an account slot is kept as Web A writes and compares it: the user id as a string */
+function asAccountSlot(key: string, value: any) {
+  if(/^account\d+$/.test(key) && value?.userId !== undefined) {
+    return {...value, userId: '' + value.userId};
+  }
+
+  return value;
+}
 
 class LocalStorage<Storage extends Record<string, any>> {
   private prefix = '';
@@ -59,7 +79,7 @@ class LocalStorage<Storage extends Record<string, any>> {
 
       if(value !== null) {
         try {
-          value = JSON.parse(value);
+          value = fromAccountSlot(key as string, JSON.parse(value));
         } catch(err) {
           // console.error(err);
         }
@@ -86,7 +106,7 @@ class LocalStorage<Storage extends Record<string, any>> {
               throw makeError('STORAGE_OFFLINE');
             }
 
-            const stringified = JSON.stringify(value);
+            const stringified = JSON.stringify(asAccountSlot(key, value));
             localStorage.setItem(this.prefix + key, stringified);
           } catch(err) {
             this.useStorage = false;
@@ -119,40 +139,37 @@ class LocalStorage<Storage extends Record<string, any>> {
   }
 
   public clear(preserveKeys: (keyof Storage)[] = []) {
-    try {
-      const obj: Partial<Storage> = {};
-      if(preserveKeys?.length) {
-        preserveKeys.forEach((key) => {
-          const value = this.get(key);
-          if(value !== undefined) {
-            obj[key] = value;
-          }
-        });
-      }
-
-      if(this.prefix) {
-        for(const key of Object.keys(localStorage)) {
-          if(key.startsWith(this.prefix)) localStorage.removeItem(key);
+    // * not swallowed: a logout must not pass for done with keys left behind
+    const obj: Partial<Storage> = {};
+    if(preserveKeys?.length) {
+      preserveKeys.forEach((key) => {
+        const value = this.get(key);
+        if(value !== undefined) {
+          obj[key] = value;
         }
-      } else {
-        const persistentServerKeys = Object.keys(localStorage)
-          .filter((key) => key.startsWith('teagram.') || /^teagram-custom-[0-9a-f]{64}:/.test(key))
-          .map((key) => [key, localStorage.getItem(key)] as const);
-        localStorage.clear();
-        persistentServerKeys.forEach(([key, value]) => {
-          if(value !== null) localStorage.setItem(key, value);
-        });
-      }
-
-      Object.keys(this.cache).forEach((key) => {
-        if(!preserveKeys.includes(key as keyof Storage)) delete this.cache[key as keyof Storage];
       });
+    }
 
-      if(preserveKeys?.length) {
-        this.set(obj);
+    if(this.prefix) {
+      for(const key of Object.keys(localStorage)) {
+        if(key.startsWith(this.prefix)) localStorage.removeItem(key);
       }
-    } catch(err) {
+    } else {
+      const persistentServerKeys = Object.keys(localStorage)
+        .filter((key) => key.startsWith('teagram.') || /^teagram-custom-[0-9a-f]{64}:/.test(key))
+        .map((key) => [key, localStorage.getItem(key)] as const);
+      localStorage.clear();
+      persistentServerKeys.forEach(([key, value]) => {
+        if(value !== null) localStorage.setItem(key, value);
+      });
+    }
 
+    Object.keys(this.cache).forEach((key) => {
+      if(!preserveKeys.includes(key as keyof Storage)) delete this.cache[key as keyof Storage];
+    });
+
+    if(preserveKeys?.length) {
+      this.set(obj);
     }
   }
 
@@ -229,7 +246,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
     );
 
-    await this.encryptedStorage.ensureLoaded();
+    await this.encryptedStorage.loadEncrypted();
 
     return this.encryptedStorage;
   }
@@ -303,12 +320,17 @@ export default class LocalStorageController<Storage extends Record<string, any>>
 
     const encryptableKeys = Object.keys(obj).filter(key => this.encryptableKeys.has(key));
 
-    if(encryptableKeys.length && await this.shouldUseEncryptableStorage(encryptableKeys[0])) {
-      const values = encryptableKeys.map((key) => obj[key]);
-      await this.encryptedStorageProxy('save', encryptableKeys, values);
+    if(encryptableKeys.length) {
+      const values = encryptableKeys.map((key) => obj[key as keyof Storage]);
+      const plain = Object.fromEntries(encryptableKeys.map((key, idx) => [key, values[idx]]));
       encryptableKeys.forEach((key) => {
-        delete obj[key];
+        delete obj[key as keyof Storage];
       });
+
+      await writePasscodeStorage(
+        () => this.localStorageProxy<void>('set', plain),
+        () => this.encryptedStorageProxy('save', encryptableKeys, values)
+      );
     }
 
     if(Object.keys(obj).length) {
@@ -319,11 +341,10 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   public async delete(key: StringKey<keyof Storage>) {
     await this.waitEncryptionToFinish();
 
-    if(await this.shouldUseEncryptableStorage(key)) {
-      return this.encryptedStorageProxy('delete', key);
-    }
+    const deletePlain = () => this.localStorageProxy<void>('delete', key);
+    if(!this.encryptableKeys.has(key)) return deletePlain();
 
-    return this.localStorageProxy<void>('delete', key);
+    return writePasscodeStorage(deletePlain, () => this.encryptedStorageProxy('delete', key));
   }
 
   public async flush() {
@@ -343,13 +364,14 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     return true;
   }
 
-  public async encryptEncryptable() {
+  /** The `companion` is stored together with the encrypted record */
+  public async encryptEncryptable(companion?: IDBStorage.Companion) {
     if(this.warnAboutEncrypting('encryptEncryptable')) return;
 
     const encryptionDeferred = this.encryptionDeferred = deferredPromise();
     try {
       const encryptableKeys = Array.from(this.encryptableKeys.values());
-      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('get', key)));
+      const values = await Promise.all(encryptableKeys.map((key) => this.localStorageProxy('get', key, false)));
 
       const filteredEntries = encryptableKeys
       /*                    */.map((key, idx) => [key, values[idx]])
@@ -360,11 +382,10 @@ export default class LocalStorageController<Storage extends Record<string, any>>
       this.encryptedStorage = EncryptedStorageLayer.getInstance(
         LocalStorageController.ENCRYPTION_DB, LocalStorageController.ENCRYPTION_DB_STORE_NAME
       );
-      await this.encryptedStorage.ensureLoaded();
-      const encryptedEntries = await this.encryptedStorage.getAllEntries();
+      const {restore} = await this.encryptedStorage.readForTransition();
 
       try {
-        await this.encryptedStorage.mergeDecrypted(data);
+        await this.encryptedStorage.mergeDecrypted(data, companion);
 
         // Let window clients have the values in cache while we delete them, they might not have the values yet tho
         for(const [key] of filteredEntries) {
@@ -387,7 +408,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         }
 
         try {
-          await this.encryptedStorage.loadDecrypted(Object.fromEntries(encryptedEntries));
+          await restore();
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }
@@ -408,13 +429,14 @@ export default class LocalStorageController<Storage extends Record<string, any>>
   }
 
   /**
-   * Reads the encrypted store into memory with the current key, to be awaited before that key is replaced
+   * Reads the encrypted store with the current key, to be awaited under the passcode storage lock before that key
+   * is replaced. Fails when another tab has replaced it already
    */
   public async loadEncryptable() {
     if(this.warnAboutEncrypting('loadEncryptable')) return;
 
     const encryptedStorage = await this.getEncryptedStorage();
-    await encryptedStorage.ensureLoaded();
+    await encryptedStorage.readForTransition();
   }
 
   public async reEncryptEncryptable(encryptionKey?: CryptoKey) {
@@ -437,15 +459,15 @@ export default class LocalStorageController<Storage extends Record<string, any>>
     try {
       const encryptedStorage = await this.getEncryptedStorage();
 
-      const entries = await encryptedStorage.getAllEntries();
+      const {entries, restore} = await encryptedStorage.readForTransition();
       const filteredEntries = entries.filter((entry) => this.encryptableKeys.has(entry[0] as any)); // just in case
       const keys = filteredEntries.map(([key]) => key as keyof Storage);
-      const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key)));
+      const previousValues = await Promise.all(keys.map((key) => this.localStorageProxy('get', key, false)));
       const data = Object.fromEntries(filteredEntries);
 
       try {
         await this.localStorageProxy('set', data);
-        await encryptedStorage.clear();
+        await encryptedStorage.clearMigrated();
       } catch(error) {
         const rollbackErrors: unknown[] = [];
 
@@ -459,7 +481,7 @@ export default class LocalStorageController<Storage extends Record<string, any>>
         }
 
         try {
-          await encryptedStorage.loadDecrypted(Object.fromEntries(entries));
+          await restore();
         } catch(rollbackError) {
           rollbackErrors.push(rollbackError);
         }

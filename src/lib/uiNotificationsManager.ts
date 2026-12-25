@@ -1,4 +1,6 @@
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
+import {MOUNT_CLASS_TO} from '@config/debug';
+import Modes from '@config/modes';
 import getPeerTitle from '@components/wrappers/getPeerTitle';
 import wrapMessageForReply from '@components/wrappers/messageForReply';
 import {FontFamily} from '@config/font';
@@ -19,15 +21,14 @@ import {logger} from '@lib/logger';
 import LazyLoadQueueBase from '@components/lazyLoadQueueBase';
 import webPushApiManager from '@lib/webPushApiManager';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
-import appImManager from '@lib/appImManager';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import limitSymbols from '@helpers/string/limitSymbols';
 import apiManagerProxy, {NotificationBuildTaskPayload, NotificationBuildStoryTaskPayload, NotificationBuildStoryReactionTaskPayload} from '@lib/apiManagerProxy';
 import commonStateStorage from '@lib/commonStateStorage';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
-import {createProxiedManagersForAccount, ProxiedManagers} from '@lib/getProxiedManagers';
+import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
+import type {AppManagers} from '@lib/managers';
 import AccountController from '@lib/accounts/accountController';
-import {createAppURLForAccount} from '@lib/accounts/createAppURLForAccount';
 import createNotificationImage from '@helpers/createNotificationImage';
 import {getMiddleware, MiddlewareHelper} from '@helpers/middleware';
 import {FOLDER_ID_ALL} from '@appManagers/constants';
@@ -38,6 +39,7 @@ import {unwrap} from 'solid-js/store';
 import AudioAssetPlayer from '@helpers/audioAssetPlayer';
 import {createEffect, createRoot, on} from 'solid-js';
 import appNavigationController from '@components/appNavigationController';
+import openWithRetry from '@components/openWithRetry';
 
 type MyNotification = Notification & {
   hidden?: boolean,
@@ -51,7 +53,8 @@ export type NotifyOptions = Partial<{
   title: string;
   message: string;
   silent: boolean;
-  onclick: () => void;
+  threadId: number;
+  onclick: () => void | Promise<unknown>;
   noIncrement: boolean;
 }>;
 
@@ -66,11 +69,13 @@ const STORY_REACTION_LOC_KEY = 'REACT_STORY';
 const CANCEL_FLUSH_TIMEOUT = 100;
 const MAX_PENDING_NOTIFICATIONS = 1000;
 
-type Account = {managers: ProxiedManagers};
+type Account = {managers: AppManagers};
 type NotificationKey = BroadcastEvents['notification_cancel'];
 type PendingNotifications = Partial<Record<ActiveAccountNumber, NotificationKey[]>>;
 /** peerId -> the message id everything is read up to */
 type CancelledRanges = Map<PeerId, number>;
+
+const loadNotificationClicks = () => import('@lib/uiNotificationsPushClick');
 
 function matchesCancelledRange(key: NotificationKey, accountNumber: ActiveAccountNumber, ranges: CancelledRanges) {
   if(!ranges) {
@@ -99,6 +104,7 @@ export class UiNotificationsManager {
   private notificationsShown: {[key: NotificationKey]: MyNotification | true};
   private notificationsQueue: LazyLoadQueueBase;
   private notificationIndex: number;
+  private pendingClicks = 0;
   private soundsPlayed: {[tag: string]: number};
   private vibrateSupport: boolean;
 
@@ -326,79 +332,18 @@ export class UiNotificationsManager {
       this.topMessagesDeferred.resolve();
     }, {once: true});
 
-    webPushApiManager.addEventListener('push_notification_click', async(notificationData) => {
-      if(notificationData.p) { // * decrypt push notification
-        notificationData = await apiManagerProxy.pushSingleManager.decryptPush(notificationData.p, notificationData.keyIdBase64);
-        notificationData = await apiManagerProxy.serviceMessagePort.invoke('fillPushObject', notificationData);
+    webPushApiManager.addEventListener('push_notification_click', async(notificationData): Promise<boolean> => {
+      try {
+        const {handlePushNotificationClick} = await loadNotificationClicks();
+        return await handlePushNotificationClick(
+          notificationData,
+          this.topMessagesDeferred,
+          (message, error) => this.log.error(message, error)
+        );
+      } catch(error) {
+        this.log.error('no notification click handler', error);
+        return false;
       }
-
-      if(notificationData.action === 'push_settings') {
-        /* this.topMessagesDeferred.then(() => {
-          $modal.open({
-            templateUrl: templateUrl('settings_modal'),
-            controller: 'SettingsModalController',
-            windowClass: 'settings_modal_window mobile_modal',
-            backdrop: 'single'
-          })
-        }); */
-        return;
-      }
-
-      // * can be undefined if push is decrypted here
-      if(
-        notificationData.accountNumber !== undefined &&
-        notificationData.accountNumber !== getCurrentAccount()
-      ) {
-        return;
-      }
-
-      const {custom} = notificationData;
-      // * a reaction to OUR story ('REACT_STORY' / 'REACT_STORY_HIDDEN'): the story is ours,
-      // * the push peer is whoever reacted — so this must NOT be routed by peer
-      const isStoryReaction = !!notificationData.loc_key?.startsWith(STORY_REACTION_LOC_KEY);
-
-      const peerId = custom && custom.peerId.toPeerId();
-      if(!peerId && !isStoryReaction) {
-        return;
-      }
-
-      this.topMessagesDeferred.then(async() => {
-        const managers = rootScope.managers;
-
-        if(isStoryReaction) {
-          // * the server sends the story id as msg_id, our own notification as story_id
-          const storyId = +(custom?.story_id || custom?.msg_id) || undefined;
-          const self = await managers.appUsersManager.getSelf();
-          appImManager.openStoriesForPeer(self.id.toPeerId(), storyId);
-          return;
-        }
-
-        const chatId = peerId.isAnyChat() ? peerId.toChatId() : undefined;
-        let channelId: ChatId;
-        if(chatId) {
-          if(!(await managers.appChatsManager.hasChat(chatId))) {
-            return;
-          }
-
-          channelId = await managers.appChatsManager.isChannel(chatId) ? chatId : undefined;
-        }
-
-        if(!chatId && !(await managers.appUsersManager.hasUser(peerId.toUserId()))) {
-          return;
-        }
-
-        if(custom.story_id) {
-          appImManager.openStoriesForPeer(peerId);
-          return;
-        }
-
-        const lastMsgId = await managers.appMessagesIdsManager.generateMessageId(+custom.msg_id, channelId);
-
-        appImManager.setInnerPeer({
-          peerId,
-          lastMsgId
-        });
-      });
     });
   }
 
@@ -510,20 +455,7 @@ export class UiNotificationsManager {
 
     const isDifferentAccount = accountNumber !== getCurrentAccount();
 
-    notification.onclick = () => {
-      if(isDifferentAccount) {
-        const url = createAppURLForAccount(accountNumber, {
-          p: '' + peerId,
-          message: '' + (message.mid || ''),
-          thread: '' + (threadId || '')
-        });
-
-        window.open(url, '_blank');
-      } else {
-        appImManager.setInnerPeer({peerId, lastMsgId: message.mid, threadId});
-      }
-    };
-
+    notification.threadId = threadId;
     notification.message = notificationMessage;
     notification.key = `msg_${accountNumber}_${message.peerId}_${message.mid}`;
 
@@ -572,15 +504,7 @@ export class UiNotificationsManager {
         message: I18n.format('Story.Notification', true),
         key: `story_${accountNumber}_${peerId}_${storyId}`,
         // * stories shouldn't play the notification sound nor bump the tab-title counter
-        noIncrement: true,
-        onclick: () => {
-          if(isDifferentAccount) {
-            const url = createAppURLForAccount(accountNumber, {p: '' + peerId, story: '1'});
-            window.open(url, '_blank');
-          } else {
-            appImManager.openStoriesForPeer(peerId);
-          }
-        }
+        noIncrement: true
       },
       account,
       accountNumber,
@@ -627,20 +551,7 @@ export class UiNotificationsManager {
           I18n.format('Story.Notification.Reacted', true, [fixEmoji(emoticon)]),
         key: `storyReaction_${accountNumber}_${peerId}_${storyId}`,
         // * reactions shouldn't play the notification sound nor bump the tab-title counter
-        noIncrement: true,
-        // * open our own story that was reacted to, as the mobile clients do
-        onclick: () => {
-          if(isDifferentAccount) {
-            const url = createAppURLForAccount(accountNumber, {
-              p: '' + selfPeerId,
-              story: '1',
-              story_id: '' + storyId
-            });
-            window.open(url, '_blank');
-          } else {
-            appImManager.openStoriesForPeer(selfPeerId, storyId);
-          }
-        }
+        noIncrement: true
       },
       account,
       accountNumber,
@@ -719,12 +630,9 @@ export class UiNotificationsManager {
       notification.image = await createNotificationImage(account.managers, peerId, peerTitle);
     }
 
-    if(PasscodeLockScreenController.getIsLocked()) {
-      notification.title = I18n.format('PasscodeLock.NotificationTitle', true);
-      notification.message = I18n.format('PasscodeLock.NotificationDescription', true);
-    }
-
-    return this.notify(notification, {
+    const passcodeLocked = PasscodeLockScreenController.getIsLocked();
+    const userId = passcodeLocked ? undefined : await apiManagerProxy.invoke('getAccountUserId', {accountNumber});
+    const pushData: PushNotificationObject = {
       custom,
       // * only routing matters here: the service-worker fallback reads it back on click
       loc_key: locKey || '',
@@ -733,11 +641,27 @@ export class UiNotificationsManager {
       mute: '',
       random_id: 0,
       title: '',
-      accountNumber
-    });
+      accountNumber,
+      ...(userId ? {user_id: Number(userId)} : {})
+    };
+
+    if(passcodeLocked || PasscodeLockScreenController.getIsLocked()) {
+      await this.redactNotification(notification, pushData);
+    }
+
+    return this.notify(notification, pushData);
   }
 
-  private async getReactionEmoticon(managers: ProxiedManagers, reaction: Reaction) {
+  private async redactNotification(notification: NotifyOptions, pushData: PushNotificationObject) {
+    notification.title = I18n.format('PasscodeLock.NotificationTitle', true);
+    notification.message = I18n.format('PasscodeLock.NotificationDescription', true);
+    notification.image = NOTIFICATION_ICON_PATH;
+    delete pushData.user_id;
+    pushData.keyIdBase64 ??= (await apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts())
+    .find(([, owner]) => owner === pushData.accountNumber)?.[0];
+  }
+
+  private async getReactionEmoticon(managers: AppManagers, reaction: Reaction) {
     if(reaction?._ === 'reactionEmoji') {
       return reaction.emoticon;
     }
@@ -782,7 +706,7 @@ export class UiNotificationsManager {
         return;
       }
 
-      if(!idle) {
+      if(!idle && !this.pendingClicks) {
         for(const accountNumber of this.accounts.keys()) {
           if(
             (SHOW_NOTIFICATIONS_FOR_OTHER_ACCOUNT && !apiManagerProxy.hasTabOpenFor(accountNumber)) ||
@@ -818,9 +742,10 @@ export class UiNotificationsManager {
     //   window.addEventListener('click', this.requestPermission);
     // }
 
+    // * not on beforeunload: the page can ask there to be stayed on (a call), and would stay with them cleared
     try {
-      if('onbeforeunload' in window) {
-        window.addEventListener('beforeunload', () => this.clear(getCurrentAccount()));
+      if('onpagehide' in window) {
+        window.addEventListener('pagehide', () => this.clear(getCurrentAccount()));
       }
     } catch(e) {}
   }
@@ -832,9 +757,7 @@ export class UiNotificationsManager {
 
     this.stopped = false;
 
-    const totalAccounts = await AccountController.getTotalAccounts();
-    for(let i = 1; i <= totalAccounts; i++) {
-      const accountNumber = i as ActiveAccountNumber;
+    for(const accountNumber of await AccountController.getAccountNumbers()) {
       this.constructAndStartNotificationManagerFor(accountNumber);
     }
 
@@ -1008,13 +931,26 @@ export class UiNotificationsManager {
       // throw new Error('test');
       notification = new Notification(data.title, notificationOptions);
     } catch(e) {
+      // A cross-server profile shares the original server's worker registration.
       try {
-        const registration = await navigator.serviceWorker.ready;
-        await registration.showNotification(data.title, notificationOptions);
-        const notifications = await registration.getNotifications({tag: notificationOptions.tag});
-        notification = notifications[notifications.length - 1];
+        const registration = !Modes.noServiceWorker && await navigator.serviceWorker?.ready;
+        if(registration && PasscodeLockScreenController.getIsLocked()) {
+          await this.redactNotification(data, pushData);
+          notificationOptions.body = data.message;
+          notificationOptions.icon = data.image;
+        }
+
+        if(!registration || Modes.noServiceWorker) {
+          this.log.warn('notification worker unavailable');
+        } else if(!apiManagerProxy.isCurrentServiceWorker(registration.active)) {
+          this.log.warn('notification worker unverified');
+        } else {
+          await registration.showNotification(data.title, notificationOptions);
+          const notifications = await registration.getNotifications({tag: notificationOptions.tag});
+          notification = notifications[notifications.length - 1];
+        }
       } catch(err) {
-        this.log.error('creating push error', err, data, notificationOptions);
+        this.log.error('creating push error', err);
       }
 
       if(!notification) {
@@ -1024,12 +960,28 @@ export class UiNotificationsManager {
       }
     }
 
-    notification.onclick = () => {
-      this.log('notification onclick');
-      notification.close();
-      appNavigationController.focus();
-      this.clear(pushData.accountNumber);
-      data.onclick?.();
+    let opening = false;
+    notification.onclick = async() => {
+      if(opening) return;
+      opening = true;
+      ++this.pendingClicks;
+      try {
+        appNavigationController.focus();
+        const opened = await openWithRetry(async() => {
+          const {openNativeNotification} = await loadNotificationClicks();
+          return openNativeNotification(pushData, data.onclick, data.threadId);
+        }, (error) => this.log.error('notification click failed', error));
+        if(!opened) return;
+
+        delete this.notificationsShown[key];
+        this.closeNotification(notification);
+        this.clear(pushData.accountNumber);
+      } catch(error) {
+        this.log.error('notification click failed', error);
+      } finally {
+        opening = false;
+        --this.pendingClicks;
+      }
     };
 
     notification.onclose = () => {
@@ -1045,7 +997,7 @@ export class UiNotificationsManager {
 
     if(!IS_MOBILE) {
       setTimeout(() => {
-        this.hide(key);
+        if(!opening) this.hide(key);
       }, 8000);
     }
 
@@ -1115,6 +1067,13 @@ export class UiNotificationsManager {
     webPushApiManager.hidePushNotifications();
   };
 
+  // * this tab shows another account now: what was waiting for it has been seen, as on a return to the tab
+  public onAccountSwitch(accountNumber: ActiveAccountNumber) {
+    if(!this.stopped && !this.pendingClicks) {
+      this.clear(accountNumber);
+    }
+  }
+
   private stop() {
     if(this.stopped) {
       return;
@@ -1132,5 +1091,9 @@ export class UiNotificationsManager {
   }
 }
 
+// made once: a hot update keeps it and moves it onto the edited class (see @helpers/hotRegistry)
 const uiNotificationsManager = new UiNotificationsManager();
+MOUNT_CLASS_TO && (MOUNT_CLASS_TO.uiNotificationsManager = uiNotificationsManager);
 export default uiNotificationsManager;
+
+if(import.meta.hot) import.meta.hot.accept();

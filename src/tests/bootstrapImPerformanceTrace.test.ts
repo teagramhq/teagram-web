@@ -11,9 +11,13 @@ const traceMocks = vi.hoisted(() => ({
 vi.mock('@helpers/dom/loadFonts', () => ({default: () => Promise.resolve()}));
 vi.mock('@helpers/schedulers', () => ({doubleRaf: () => Promise.resolve()}));
 vi.mock('@helpers/voiceRecorder/isNativeSupported', () => ({default: () => true}));
-vi.mock('@lib/logger', () => ({logger: () => ({error: traceMocks.loggerError})}));
+vi.mock('@lib/logger', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@lib/logger')>(),
+  logger: () => Object.assign(vi.fn(), {error: traceMocks.loggerError, warn: vi.fn(), debug: vi.fn(), log: vi.fn(), setPrefix: vi.fn()})
+}));
 vi.mock('@lib/rootScope', () => ({
   default: {
+    addEventListener: () => {},
     managers: {
       apiManager: {
         startFirstDialogsDispatchTrace: traceMocks.startFirstDialogsDispatchTrace
@@ -25,6 +29,9 @@ vi.mock('@lib/rootScope', () => ({
   }
 }));
 vi.mock('@helpers/dom/requestVideoFrameCallbackPolyfill', () => ({}));
+// * the app's top level is loaded through its guard value: not the subject here
+vi.mock('@lib/solidjs/hotReloadGuardValue', () => ({}));
+vi.mock('@lib/appDialogsManager', () => ({default: {start: vi.fn()}}));
 vi.mock('@/pages/mountAuthFlow', () => ({disposeActiveAuthFlow: () => {}}));
 
 describe('bootstrapIm performance trace', () => {

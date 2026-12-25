@@ -1,4 +1,4 @@
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import tabId from '@config/tabId';
 import ctx from '@environment/ctx';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
@@ -117,6 +117,11 @@ function describeTask(task: Task) {
     type: task?.type,
     invoke: task?.type === 'invoke' ? (task as InvokeTask).payload?.type : undefined
   };
+}
+
+// * the text of a send that failed is for the composer alone, not for the logs, which can be exported
+function withoutUnsentText(error: any) {
+  return error?.unsent ? {...error, unsent: '[redacted]'} : error;
 }
 
 // The parts a pending invoke is identified by, kept apart so the readable name is only
@@ -295,7 +300,8 @@ class SuperMessagePort<
           return promise;
         });
       } else {
-        window.addEventListener('beforeunload', () => {
+        // * not on beforeunload: the page can ask there to be stayed on (a call), and stays with its ports closed
+        window.addEventListener('pagehide', () => {
           const task = this.createTask('close', undefined);
           this.postMessage(undefined, task);
         });
@@ -587,7 +593,7 @@ class SuperMessagePort<
       return;
     }
 
-    this.debug && this.log.debug('done', formatAwaitingName(deferred), result, error);
+    this.debug && this.log.debug('done', formatAwaitingName(deferred), result, withoutUnsentText(error));
     'error' in task.payload ? deferred.reject(error) : deferred.resolve(result);
     delete this.awaiting[taskId];
   };
@@ -744,7 +750,7 @@ class SuperMessagePort<
 
       resultTaskPayload.result = result;
     } catch(error) {
-      this.log.error('worker task error:', error, describeTask(task));
+      this.log.error('worker task error:', withoutUnsentText(error), describeTask(task));
       if(innerTask.void) {
         return;
       }

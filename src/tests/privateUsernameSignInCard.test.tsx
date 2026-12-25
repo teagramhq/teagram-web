@@ -3,6 +3,7 @@ import {render} from 'solid-js/web';
 import {refuseServerLink} from '@helpers/refusedServerLink';
 
 const mocks = vi.hoisted(() => ({
+  accountNumber: 1,
   invokeApi: vi.fn(),
   recoverUnknownAuthKey: vi.fn(),
   getAppConfig: vi.fn(),
@@ -28,6 +29,7 @@ vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
 
 vi.mock('@/pages/authFlow', () => ({
   useAuthFlow: () => ({
+    accountNumber: mocks.accountNumber,
     managers: {
       apiManager: {
         invokeApi: mocks.invokeApi,
@@ -218,6 +220,7 @@ describe('private username sign-in card', () => {
   let turnstileReset: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    mocks.accountNumber = 1;
     takePrivateUsernameV1InviteForPassword();
     setServerSelectionAction(undefined);
     sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
@@ -688,6 +691,32 @@ describe('private username sign-in card', () => {
     expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused');
   });
 
+  it('has no other choice while an account of another slot is added', () => {
+    mocks.accountNumber = 2;
+    setServerSelectionAction(serverAction('second-server.example'));
+
+    mount();
+
+    expect(footLink()).toBeUndefined();
+  });
+
+  it.each([
+    ['another server\'s stays on the card, read-only', 'second-server.example', true],
+    ['Teagram\'s shows none', 'web.teagram.io', false]
+  ])('over the app, the server cannot be switched: %s', (_name, host, hasField) => {
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+    const action = serverAction(host);
+    const change = vi.spyOn(action, 'change');
+    setServerSelectionAction(action);
+
+    dispose = render(() => <PrivateSignInCard spec={{name: 'signIn'}} overApp/>, document.body);
+
+    const serverInput = document.querySelector<HTMLInputElement>('input[aria-label="Server address"]');
+    expect(serverInput?.readOnly).toBe(hasField ? true : undefined);
+    expect(footLink()).toBeUndefined();
+    expect(change).not.toHaveBeenCalled();
+  });
+
   const createAccountForm = () => vi.waitFor(() => {
     const field = document.querySelector<HTMLInputElement>('input[aria-label="Display name"]');
     expect(field?.isConnected).toBe(true);
@@ -794,6 +823,8 @@ describe('private username sign-in card', () => {
   });
 
   it('creates a guest from the validated discovery and shows the recovery limits first', async() => {
+    // a sign-in for the second slot, while the tab shows the first (getCurrentAccount below)
+    mocks.accountNumber = 2;
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', demo: {guest_sign_up: false}});
     (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
     (window as any).__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = 'validated-site-key';
@@ -811,11 +842,28 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(guestButton.disabled).toBe(true));
     expect(guestButton.textContent).toBe('Creating a guest account…');
     expect(mocks.guestLifecycleOptions).toHaveBeenCalledWith(expect.objectContaining({
+      accountNumber: 2,
       requestTurnstile: expect.any(Function),
       turnstileSiteKey: 'validated-site-key'
     }));
     finishCreate({kind: 'authorized', user: {_: 'user', id: 42}});
     await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalledOnce());
+  });
+
+  it('shows the account in use, and stays on the card, when the only guest of this server is signed in on another slot', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', demo: {guest_sign_up: false}});
+    (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
+    (window as any).__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = 'validated-site-key';
+    mocks.createGuest.mockResolvedValueOnce({kind: 'accountInUse'});
+
+    mount();
+    await flushAuthFlow();
+
+    const guestButton = Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Try it as a guest') as HTMLButtonElement;
+    guestButton.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('This account is already in use. Sign out before creating a guest account.'));
+    expect(mocks.toIm).not.toHaveBeenCalled();
   });
 
   it('signs a returning guest in as soon as the auth card opens', async() => {

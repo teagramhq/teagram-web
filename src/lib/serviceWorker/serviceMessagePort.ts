@@ -6,7 +6,7 @@ import type {GroupCallRtmpState} from '@appManagers/appGroupCallsManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import type {getEnvironment} from '@environment/utils';
 import type {VideoStreamInfo} from '@lib/calls/videoStreamInfo';
-import type {PushKey, PushSingleManager} from '@appManagers/pushSingleManager';
+import type {PushKey, PushKeyId, PushSingleManager} from '@appManagers/pushSingleManager';
 import SuperMessagePort from '@lib/superMessagePort';
 import type {LogEntry} from '@lib/debug/logsBuffer';
 import {MOUNT_CLASS_TO} from '@config/debug';
@@ -22,7 +22,8 @@ export type ServicePushPingTaskPayload = {
   },
   settings: WebPushApiManager['settings'],
   accounts: {[key in ActiveAccountNumber]?: UserId},
-  keysIdsBase64: string[]
+  keysIdsBase64: string[],
+  keysIdsWithAccounts: PushKeyId[]
 };
 
 export type ServiceRequestFilePartTaskPayload = {
@@ -58,6 +59,7 @@ export type SWToggleUsingPasscodePayload = {
 };
 
 export type ServiceWorkerHelloPayload = {serverId: string};
+export type ServiceWorkerTabAccountPayload = {accountNumber: ActiveAccountNumber, userId?: UserId};
 
 export default class ServiceMessagePort<Master extends boolean = false> extends SuperMessagePort<{
   // from main thread to service worker
@@ -69,6 +71,8 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   shownNotification: (payload: string) => void,
   leaveRtmpCall: (payload: [Long, boolean]) => void,
   toggleStreamInUse: (payload: {url: string, inUse: boolean, accountNumber: ActiveAccountNumber}) => void,
+  // * the account the tab shows - on every hello, and whenever it switches in place
+  tabAccount: (payload: ServiceWorkerTabAccountPayload, source: MessageEventSource) => void,
   toggleCacheStorage: (value: boolean) => void,
   resetEncryptableCacheStorages: () => void,
   toggleUsingPasscode: (payload: SWToggleUsingPasscodePayload, source: MessageEventSource) => void,
@@ -81,7 +85,8 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   // SW's ring buffer on export and propagates the enabled flag (the SW's
   // location.search has no ?debug=1).
   getLogs: (payload: void) => LogEntry[],
-  setLogBufferEnabled: (enabled: boolean) => void
+  setLogBufferEnabled: (enabled: boolean) => void,
+  clearLogs: (payload: void) => void
 
   // from mtproto worker
   download: (payload: ServiceDownloadTaskPayload) => void,
@@ -90,7 +95,7 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   downloadCancel: (payload: ServiceDownloadTaskPayload['id']) => void,
 }, {
   // to main thread
-  pushClick: (payload: PushNotificationObject) => void,
+  pushClick: (payload: PushNotificationObject) => MaybePromise<boolean>,
   hello: (payload: ServiceWorkerHelloPayload, source: MessageEventSource) => void,
   share: (payload: ShareData) => void,
   rtmpStreamTime: (payload: {callId: Long, time: string}) => void,

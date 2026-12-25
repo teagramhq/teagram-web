@@ -70,7 +70,7 @@ export default abstract class ApiManagerMethods extends AppManager {
     return promise;
   }
 
-  abstract setUserAuth(userAuth: UserAuth | UserId, isNewAccount?: boolean): Promise<void>;
+  abstract setUserAuth(userAuth: UserAuth | UserId, isNewAccount?: boolean, expectedSlotUserId?: PeerId, dispatchBeforeWrite?: boolean): Promise<void>;
 
   public async setUser(user: User, isNewAccount = false) {
     this.appUsersManager.saveApiUser(user);
@@ -78,13 +78,12 @@ export default abstract class ApiManagerMethods extends AppManager {
     const accountData = isNewAccount ? undefined : await AccountController.get(this.getAccountNumber());
     const isNewAccountSession = isNewAccount || accountData?.newAccountUserId === user.id;
 
+    await this.setUserAuth(user.id, isNewAccount);
     rootScope.dispatchEvent('account_logged_in', {
       accountNumber: this.getAccountNumber(),
       userId: user.id,
       isNewAccount: isNewAccountSession
     });
-
-    return this.setUserAuth(user.id, isNewAccount);
   }
 
   abstract invokeApi<T extends keyof MethodDeclMap>(method: T, params?: MethodDeclMap[T]['req'], options?: InvokeApiOptions): Promise<MethodDeclMap[T]['res']>;

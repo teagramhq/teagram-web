@@ -1,4 +1,4 @@
-import {JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
+import {ErrorBoundary, JSX, Match, Show, Switch, children, createMemo, lazy, onMount} from 'solid-js';
 
 import Scrollable from '@components/scrollable2';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
@@ -9,13 +9,11 @@ import {doubleRaf} from '@helpers/schedulers';
 import pause from '@helpers/schedulers/pause';
 import classNames from '@helpers/string/classNames';
 import themeController from '@helpers/themeController';
+import liteMode from '@helpers/liteMode';
+import Modes from '@config/modes';
 import useIsNightTheme from '@hooks/useIsNightTheme';
-import {changeAccount} from '@lib/accounts/changeAccount';
-import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
-import {getValidatedAccount} from '@lib/accounts/getValidatedAccount';
 import I18n from '@lib/langPack';
-import rootScope from '@lib/rootScope';
-import sessionStorage from '@lib/sessionStorage';
+import appNavigationController from '@components/appNavigationController';
 
 import {Transition} from '@vendor/solid-transition-group';
 
@@ -27,8 +25,9 @@ import {
   navigateAuth
 } from '@/pages/authFlow';
 import styles from '@/pages/authFlow.module.scss';
-import {bootstrapIm} from '@/pages/bootstrapIm';
+import type {AuthFlowHost, AuthFlowOptions} from '@/pages/mountAuthFlow';
 import Button from '@components/buttonTsx';
+import rootScope from '@lib/rootScope';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -60,58 +59,76 @@ const SignImportCard = lazy(() => import('@/pages/cards/SignImportCard'));
  * and the current card.
  *
  * Responsibilities lifted from the legacy `src/index.ts` bootstrap:
- * - host enter animation when re-mounting after an account switch
+ * - host enter animation when opened from the app of another account
  * - scrollable opacity fade-in once fonts are ready
  * - top/bottom flex spacers around the cards
+ *
+ * What the back button and a sign-in lead to is the mounter's (`AuthFlowOptions`).
  *
  * Cards mount/unmount on every navigation — `<Transition mode="outin">` waits
  * for the leaving card's exit animation before the new card enters. There's
  * no keep-alive: every card runs `onMount` / `onCleanup` on each visit.
  */
-export default function AuthCardsHost(): JSX.Element {
-  const showBackButton = getCurrentAccount() !== 1;
+export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: AuthFlowHost) => void}): JSX.Element {
   const isNightTheme = useIsNightTheme();
 
   let hostEl!: HTMLElement;
   let scrollableEl!: HTMLDivElement;
+  // * back or signed in: whichever came first is where the host goes
+  let leaving = false;
 
   /* ---------- context ---------- */
 
   const ctx: AuthFlowContextValue = {
-    managers: rootScope.managers,
+    accountNumber: props.accountNumber,
+    // * the tab's managers when no account session hands its own in
+    managers: props.managers ?? rootScope.managers,
     current: currentCard,
     navigate: navigateAuth,
     back,
-    toIm
+    toIm,
+    openAccount: props.openAccount,
+    isLeaving: () => leaving
   };
+
+  const host: AuthFlowHost = {leave, back};
+  props.ref?.(host);
 
   /* ---------- back button (returns to previous account) ---------- */
 
   async function back(): Promise<void> {
-    await sessionStorage.set({should_animate_main: 1});
-    const prevAccount = getValidatedAccount(await sessionStorage.get('previous_account'));
-    await sessionStorage.delete('previous_account');
-
-    if(hostEl) {
-      hostEl.classList.add(styles.hostExit);
-      await doubleRaf();
-      hostEl.classList.add(styles.hostExiting);
-      await pause(200);
-    }
-
-    changeAccount(prevAccount);
+    if(!props.back || leaving) return;
+    leaving = true;
+    hostEl.classList.add(styles.leaving);
+    await props.back(host);
   }
 
   /* ---------- transition into the IM page ---------- */
 
   async function toIm(): Promise<void> {
-    // `#page-chats` hides the cards the instant it shows, but the fixed corner
-    // buttons (z-index: 100) sit above it — fade them out now so they don't
-    // linger until the host is disposed ~1s later.
+    if(leaving) return;
+    leaving = true;
+    // Nothing goes back from here. And `#page-chats` hides the cards the
+    // instant it shows, but the fixed corner buttons (z-index: 100) sit above
+    // it — fade them out now so they don't linger until the host is disposed
+    // ~1s later.
     hostEl.classList.add(styles.leaving);
-    await bootstrapIm();
+    await props.toIm(host);
     // A window event, not an import of the chat manager: a dynamic import of it from here would split the startup chunk.
     window.dispatchEvent(new Event('teagram-authorization-ready'));
+  }
+
+  // * reduced animations fade it where it stands, and none leave it at once. The screens are done from its
+  // * first moment, whoever asked it - an answer still on its way is no failure of theirs, a photo picked
+  // * opens no editor
+  async function leave(): Promise<void> {
+    leaving = true;
+    hostEl.classList.add(styles.leaving);
+    if(!liteMode.isAvailable('animations')) return;
+    hostEl.classList.add(styles.hostExit);
+    await doubleRaf();
+    hostEl.classList.add(styles.hostExiting);
+    await pause(200);
   }
 
   /* ---------- theme toggle (mirrors sidebarLeft "Dark mode" menu item) ---------- */
@@ -133,9 +150,8 @@ export default function AuthCardsHost(): JSX.Element {
   async function runEnterSequence() {
     const fontsPromise = loadFonts();
 
-    const shouldAnimate = await sessionStorage.get('should_animate_auth');
+    const shouldAnimate = props.animateEnter && liteMode.isAvailable('animations');
     if(shouldAnimate) {
-      await sessionStorage.delete('should_animate_auth');
       hostEl.classList.add(styles.hostEnter);
     }
 
@@ -161,14 +177,26 @@ export default function AuthCardsHost(): JSX.Element {
     }
 
     runEnterSequence();
+
+    // * opened over the app, from its menu: the focus comes into the screens (a card that asks for
+    // * its field takes it from here), and Tab walks on from their top
+    if(props.overApp && Modes.a11y && !hostEl.contains(document.activeElement)) {
+      hostEl.focus({preventScroll: true});
+    }
   });
 
   /* ---------- render ---------- */
 
   return (
     <AuthFlowContext.Provider value={ctx}>
-      <main ref={hostEl} style={{opacity: 0}} class={classNames('whole', styles.host)} id="auth-pages">
-        {showBackButton && (
+      <main
+        ref={hostEl}
+        style={{opacity: 0}}
+        class={classNames('whole', styles.host, props.overApp && styles.overApp)}
+        id="auth-pages"
+        tabIndex={props.overApp && Modes.a11y ? -1 : undefined}
+      >
+        {props.back && (
           <Button.Icon icon="back" class={styles.closeButton} onClick={back} aria-label={I18n.format('StarsRating.Back', true)} />
         )}
         <Button.Icon
@@ -186,7 +214,15 @@ export default function AuthCardsHost(): JSX.Element {
         >
           <div class={classNames(styles.placeholder, styles.placeholderTop)} />
           <div class={styles.cardsContainer}>
-            <CardsTransition />
+            <ErrorBoundary fallback={(error) => {
+              console.error('auth card failed to load', error);
+              props.onCardLoadError?.(error);
+              return props.onCardLoadError ? <></> : (
+                <Button primary text="BotWebViewReloadPage" onClick={() => appNavigationController.reload()} />
+              );
+            }}>
+              <CardsTransition overApp={props.overApp} />
+            </ErrorBoundary>
           </div>
           <div class={styles.placeholder} />
         </Scrollable>
@@ -211,17 +247,17 @@ export default function AuthCardsHost(): JSX.Element {
  *   card during the new card's lazy-load window, so `<Transition>` never sees
  *   a transient empty state mid-navigation either.
  */
-function CardsTransition(): JSX.Element {
+function CardsTransition(props: {overApp?: boolean}): JSX.Element {
   const cardChild = children(() => (
     <Switch>
       <Match when={matchCard('signIn')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={spec} /> :
+          <PrivateSignInCard spec={spec} overApp={props.overApp} /> :
           <SignInCard spec={spec} />}
       </Match>
       <Match when={matchCard('authCode')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <AuthCodeCard spec={spec} />}
       </Match>
       <Match when={matchCard('emailSetup')} keyed>
@@ -237,7 +273,7 @@ function CardsTransition(): JSX.Element {
       </Match>
       <Match when={matchCard('signUp')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignUpCard spec={spec} />}
       </Match>
       <Match when={matchCard('emailRecover')} keyed>
@@ -245,12 +281,12 @@ function CardsTransition(): JSX.Element {
       </Match>
       <Match when={matchCard('signQR')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignQRCard spec={spec} />}
       </Match>
       <Match when={matchCard('signImport')} keyed>
         {(spec) => IS_PRIVATE_MTPROTO_TARGET ?
-          <PrivateSignInCard spec={{name: 'signIn'}} /> :
+          <PrivateSignInCard spec={{name: 'signIn'}} overApp={props.overApp} /> :
           <SignImportCard spec={spec} />}
       </Match>
     </Switch>

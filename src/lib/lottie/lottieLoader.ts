@@ -71,6 +71,7 @@ export type LottieAssetName =
   | 'hand_stop'
   | 'collectible_username'
   | 'collectible_phone'
+  | 'Experimental'
 ;
 
 /**
@@ -379,6 +380,9 @@ export class LottieLoader {
   }
 }
 
+// made once: a hot update keeps it and moves it onto the edited class (see @helpers/hotRegistry)
 const lottieLoader = new LottieLoader();
 MOUNT_CLASS_TO.lottieLoader = lottieLoader;
 export default lottieLoader;
+
+if(import.meta.hot) import.meta.hot.accept();

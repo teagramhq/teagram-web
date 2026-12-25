@@ -40,12 +40,22 @@ export function matchingGuestRecords(records: GuestCredentialRecords, identity: 
     (identity.keyFingerprint === OWN_SERVER_IDENTITY || record.keyFingerprint === identity.keyFingerprint));
 }
 
-export function chooseGuestCredentialRecord(records: GuestCredentialRecords, context: GuestAccountContext) {
+export function chooseGuestCredentialRecord(
+  records: GuestCredentialRecords,
+  context: GuestAccountContext,
+  activeUserIdsElsewhere: readonly PeerId[] = []
+) {
   const scoped = matchingGuestRecords(records, context);
   if(context.accountUserId !== undefined) {
     const accountRecord = scoped.find((record) => sameGuestUserId(record.accountUserId, context.accountUserId));
     if(accountRecord) return accountRecord;
     return undefined;
   }
-  return scoped.find((record) => record.accountNumber === context.accountNumber) || (scoped.length === 1 ? scoped[0] : undefined);
+  // * a guest signed in on another slot is that slot's, whatever number its record carries: a sign-out shifts the slots
+  // * and leaves the number behind, so an empty slot would take the guest over and sign it in twice
+  const free = scoped.filter((record) => record.accountUserId === undefined ||
+    !activeUserIdsElsewhere.some((userId) => sameGuestUserId(userId, record.accountUserId)));
+  // * a guest bound to another slot is that slot's, signed in or not: taking it over would rewrite the slot it is kept for
+  return free.find((record) => record.accountNumber === context.accountNumber) ||
+    (free.length === 1 && free[0].accountNumber === undefined ? free[0] : undefined);
 }

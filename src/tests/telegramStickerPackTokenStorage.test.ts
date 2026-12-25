@@ -43,6 +43,11 @@ vi.mock('@lib/files/idb', () => ({
       });
     }
 
+    async compareAndSave(key: string, _expected: unknown, value: unknown) {
+      await this.save(key, value);
+      return true;
+    }
+
     async delete(keys: string | string[]) {
       (Array.isArray(keys) ? keys : [keys]).forEach((key) => this.store.delete(key));
     }
@@ -171,10 +176,23 @@ describe('Telegram bot token storage', () => {
   it('moves saved tokens with account session data when account slots shift', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
 
-    await AppStoragesManager.shiftStorages(3);
+    await AppStoragesManager.shiftStorages([3, 4]);
 
     expect(await getSavedTelegramBotToken(3)).toBe(savedToken);
     expect(await getSavedTelegramBotToken(accountNumber)).toBeUndefined();
+  });
+
+  it('leaves the databases of a Web A slot in place when accounts shift around it', async() => {
+    const webAToken = `111111111:${'C'.repeat(35)}`;
+    await saveTelegramBotToken(2, webAToken);
+    await saveTelegramBotToken(3, savedToken);
+
+    // * slot 2 belongs to Web A's test account: slot 3's database moves into slot 1, and slot 2 is untouched
+    await AppStoragesManager.shiftStorages([1, 3, 4]);
+
+    expect(await getSavedTelegramBotToken(1)).toBe(savedToken);
+    expect(await getSavedTelegramBotToken(2)).toBe(webAToken);
+    expect(await getSavedTelegramBotToken(3)).toBeUndefined();
   });
 
   it('removes a plaintext token from session, localStorage, and encrypted storage', async() => {
@@ -258,7 +276,7 @@ describe('Telegram bot token storage', () => {
     expect(await readAfterStorageReload()).toBeUndefined();
   });
 
-  it('propagates encrypted flush failures and leaves the token available after reload', async() => {
+  it('propagates encrypted flush failures, after the delete itself is already on disk', async() => {
     await saveTelegramBotToken(accountNumber, savedToken);
     await preparePasscodeStorage();
 
@@ -267,7 +285,7 @@ describe('Telegram bot token storage', () => {
     await expect(removeTelegramBotToken(accountNumber)).rejects.toThrow('encrypted session storage flush failed');
     vi.restoreAllMocks();
 
-    expect(await readAfterStorageReload()).toBe(savedToken);
+    expect(await readAfterStorageReload()).toBeUndefined();
   });
 
   it('propagates encrypted delete failures and preserves the token after reload', async() => {

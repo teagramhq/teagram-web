@@ -84,8 +84,8 @@ type PrivateUsernameUiError =
   | 'guestSetupPending'
   | 'guestChallenge';
 
-export default function PrivateSignInCard(_props: {spec: Spec}) {
-  const {managers, navigate, toIm} = useAuthFlow();
+export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}) {
+  const {accountNumber, managers, navigate, toIm} = useAuthFlow();
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
   const [v1InviteHostFromLink, setV1InviteHostFromLink] = createSignal<string>();
@@ -135,6 +135,7 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   }
 
   const guestLifecycle = createCurrentGuestAccountLifecycle(managers as unknown as GuestAccountManagers, {
+    accountNumber,
     requestTurnstile: turnstile.request,
     turnstileSiteKey: getActiveTurnstileSiteKey(),
     requestTermsAcceptance
@@ -222,8 +223,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const [refusedLink, setRefusedLink] = createSignal(takeRefusedLink());
   onCleanup(subscribeToRefusedServerLink(() => setRefusedLink(takeRefusedLink())));
 
-  // The other choice, last on the card. A linked server's tab and a second account keep theirs.
-  const foot = server && !server.locked && getCurrentAccount() === 1 ?
+  // The other choice, last on the card. A linked server's tab and an account being added, over the app
+  // or on its own page, keep theirs.
+  const foot = server && !server.locked && !props.overApp && accountNumber === 1 ?
     createServerFoot(() => {
       if(!server.change(usernameField.value)) showError('serverSaveFailed');
     }) : undefined;

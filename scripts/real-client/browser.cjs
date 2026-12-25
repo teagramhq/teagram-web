@@ -3058,7 +3058,8 @@ async function sendText(page, text, stage, chat, timeoutMs = 30_000, groupTitle)
   } else {
     await input.press('Enter');
   }
-  const message = (chat ? chat.locator('.bubble .message') : page.locator('#column-center .bubble .message')).filter({hasText: text});
+  // * a send flight leaves a copy of its bubble in the composer, with no data-mid: only the sent message counts
+  const message = (chat ? chat.locator('.bubble[data-mid] .message') : page.locator('#column-center .bubble[data-mid] .message')).filter({hasText: text});
   currentStage = chat ? `${stage}_visible_message` : stage;
   await message.first().waitFor({state: 'visible', timeout: chat ? timeoutMs : 30_000}).catch((error) => {
     if(chat) failGroupMessageStep(`${stage}_visible_message`, error);

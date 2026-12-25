@@ -7,13 +7,15 @@ describe('folder and Saved dialogs with the same id', () => {
 
   beforeAll(async() => {
     client = await createTestClient({
-      seed: {userId: 2, dcId: 2, authKeys: {}},
+      // * with its push key the seeded account needs no repair write
+      seed: {userId: 2, dcId: 2, authKeys: {}, pushKey: 'test-push-key'},
+      localDialogs: true,
       testDc: true
     });
   }, 60_000);
 
-  afterAll(() => {
-    client?.dispose();
+  afterAll(async() => {
+    await client?.disposeAndWaitForStorage();
   });
 
   async function expectSeparateDialogs(userId: number) {

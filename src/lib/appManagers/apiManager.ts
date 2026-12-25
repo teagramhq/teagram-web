@@ -30,19 +30,20 @@ import transportController from '@lib/mtproto/transports/controller';
 import MTTransport from '@lib/mtproto/transports/transport';
 import AccountController from '@lib/accounts/accountController';
 import {AppStoragesManager} from '@appManagers/appStoragesManager';
-import commonStateStorage from '@lib/commonStateStorage';
 import CacheStorageController from '@lib/files/cacheStorage';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import makeError from '@helpers/makeError';
-import EncryptedStorageLayer from '@lib/encryptedStorageLayer';
-import {getCommonDatabaseState} from '@config/databases/state';
+import clearPasscodeStorage from '@lib/passcode/clearPasscodeStorage';
 import {MTAuthKey} from '@lib/mtproto/authKey';
 import {isPrivateMtprotoTarget} from '@config/mtprotoTarget';
 import {recoverRejectedAuthKey, withAuthKeyRecoveryLock} from '@lib/mtproto/authKeyRecovery';
 import {clearAllGuestCredentials, clearGuestCredentialsForAccount} from '@lib/guestCredentialStorage';
-import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally} from '@lib/guestAccountLocalCleanup';
+import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
+import {clearGuestAccountLocalState, clearInvalidatedGuestAccount as clearInvalidatedGuestAccountLocally, createSlotChangedError, SlotMoves} from '@lib/guestAccountLocalCleanup';
+import {createBroadcastChannelWrapper} from '@lib/broadcastChannelWrapper';
+import {MainBroadcastChannelEvents, unversionedMainBroadcastChannelName} from '@config/broadcastChannel';
 import {beginChatPageSnapshotShift, finishChatPageSnapshotShift} from '@lib/chatPageSnapshot';
-import TempAuthKeys from '@lib/mtproto/tempAuthKeys';
+import TempAuthKeys, {StoredTempAuthKey} from '@lib/mtproto/tempAuthKeys';
 /**
  * To not be used in an ApiManager instance as there is no account number attached to it
  */
@@ -55,6 +56,25 @@ import {trackHistoryPerformanceRpc} from '@appManagers/performanceHistoryTrace';
 const PREMIUM_FILE_NETWORKERS_COUNT = 6;
 const REGULAR_FILE_NETWORKERS_COUNT = 3;
 const DESTROY_NETWORKERS = true;
+let loggingOutEventCounter = 0;
+
+function createLoggingOutEventId() {
+  return `${Date.now().toString(36)}-${(++loggingOutEventCounter).toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// * `moves` is sent only when a slot moved: a sign-out that shifts nothing says just which account it was
+const slotMovesPayload = (moves?: SlotMoves) => Object.keys(moves ?? {}).length ? {moves} : {};
+
+/**
+ * The other tabs of this server: a private tab has a worker of its own, which never hears this one's sign-out. Sent
+ * once, by the worker that signed out, next to its own `logging_out` event. The message stays queued after the
+ * channel closes, so it is closed right away
+ */
+export function broadcastLoggingOut(payload: MainBroadcastChannelEvents['logging_out']) {
+  const channel = createBroadcastChannelWrapper<MainBroadcastChannelEvents>(unversionedMainBroadcastChannelName);
+  channel.emit('logging_out', payload);
+  channel.close();
+}
 
 export class ApiManager extends ApiManagerMethods {
   private static fillTimeManagerOffsetPromise: Promise<void>;
@@ -73,6 +93,7 @@ export class ApiManager extends ApiManagerMethods {
   private nextAuthKeyRecoveryId: number;
   // * Perfect Forward Secrecy: temporary keys per DC, and per its media cluster
   private tempAuthKeys: {[dcIdAndCluster: string]: TempAuthKeys};
+  private droppedTempAuthKeys: boolean;
   private baseDcId: DcId;
   private finishFirstDialogsDispatchTrace?: () => void;
 
@@ -406,7 +427,8 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     const accountData = await AccountController.get(this.getAccountNumber());
-    const baseDcId = accountData.dcId ? assertValidDcId(accountData.dcId) : undefined;
+    const storedDcId = accountData.dcId || accountData.sign_in_dc_id;
+    const baseDcId = storedDcId ? assertValidDcId(storedDcId) : undefined;
     if(!this.baseDcId) {
       if(!baseDcId) {
         this.setBaseDcId(App.baseDcId);
@@ -418,12 +440,14 @@ export class ApiManager extends ApiManagerMethods {
     return this.baseDcId as TrueDcId;
   }
 
-  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false) {
+  public async setUserAuth(userAuth: UserAuth | UserId, isNewAccount = false, expectedSlotUserId?: PeerId, dispatchBeforeWrite = false) {
     if(typeof(userAuth) === 'string' || typeof(userAuth) === 'number') {
       userAuth = {dcID: 0, date: tsNow(true), id: userAuth.toPeerId(false)};
     }
 
-    this.rootScope.dispatchEvent('user_auth', userAuth);
+    // * The auth response may wait on the DC lookup while another tab takes this slot.
+    expectedSlotUserId ??= this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
+    if(dispatchBeforeWrite) this.rootScope.dispatchEvent('user_auth', userAuth);
 
     if(!userAuth.dcID) {
       const baseDcId = await this.getBaseDcId();
@@ -433,14 +457,27 @@ export class ApiManager extends ApiManagerMethods {
     }
 
     const accountNumber = this.getAccountNumber();
-    const accountData = isNewAccount ? undefined : await AccountController.get(accountNumber);
-    await AccountController.update(accountNumber, {
-      date: (userAuth as UserAuth).date,
-      userId: (userAuth as UserAuth).id,
-      dcId: (userAuth as UserAuth).dcID as TrueDcId,
-      newAccountUserId: isNewAccount ? userAuth.id :
-        accountData?.newAccountUserId === userAuth.id ? userAuth.id : null
+    // * a sign-in is over once the account is recorded: a tab that switches to it right after reads it
+    const updatedAccount = await AccountController.update(accountNumber, (accountData) => {
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
+
+      return {
+        date: (userAuth as UserAuth).date,
+        userId: (userAuth as UserAuth).id,
+        dcId: (userAuth as UserAuth).dcID as TrueDcId,
+        sign_in_dc_id: undefined,
+        newAccountUserId: isNewAccount ? userAuth.id :
+          accountData.newAccountUserId === userAuth.id ? userAuth.id : null
+      };
     });
+
+    // * AccountController leaves foreign slots untouched before invoking the update callback.
+    if(AccountController.isForeign(updatedAccount) || String(updatedAccount.userId) !== String(userAuth.id)) {
+      throw createSlotChangedError();
+    }
+
+    if(!dispatchBeforeWrite) this.rootScope.dispatchEvent('user_auth', userAuth);
+    this.appAccountManager.saveSessionUser();
   }
 
   public setBaseDcId(dcId: DcId) {
@@ -458,12 +495,19 @@ export class ApiManager extends ApiManagerMethods {
 
     this.baseDcId = dcId;
 
-    AccountController.update(this.getAccountNumber(), {
-      dcId: this.baseDcId as TrueDcId
+    // * a slot with a DC is a signed-in account to Web A, which opens it as one: until the sign-in records it
+    // * (setUserAuth), the DC is kept apart, for a sign-in that goes on after a reload
+    AccountController.update(this.getAccountNumber(), (data) => {
+      const dcId = this.baseDcId as TrueDcId;
+      if(data.userId) {
+        return data.dcId === dcId ? undefined : {dcId};
+      }
+
+      return data.sign_in_dc_id === dcId ? undefined : {sign_in_dc_id: dcId};
     });
   }
 
-  public async logOut(migrateAccountTo?: ActiveAccountNumber) {
+  public async logOut(migrateAccountFrom?: ActiveAccountNumber) {
     if(this.loggingOut) {
       return;
     }
@@ -471,6 +515,7 @@ export class ApiManager extends ApiManagerMethods {
     this.loggingOut = true;
 
     const accountNumber = this.getAccountNumber();
+    const expectedSlotUserId = this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
@@ -479,9 +524,12 @@ export class ApiManager extends ApiManagerMethods {
       released = true;
     };
     try {
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       held = await beginChatPageSnapshotShift(accountNumber);
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       const totalAccounts = await AccountController.getTotalAccounts();
       const accountData = await AccountController.get(accountNumber);
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
 
       const logoutPromises: Promise<any>[] = [];
 
@@ -495,13 +543,13 @@ export class ApiManager extends ApiManagerMethods {
       let clearing: Promise<void>;
       const clear = () => (clearing ??= (async() => {
         try {
-          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, migrateAccountTo, release);
+          await this.clearAccountLocally(accountNumber, totalAccounts, accountData, expectedSlotUserId, migrateAccountFrom, release);
         } finally {
           await release();
         }
       })());
 
-      setTimeout(clear, 1e3);
+      setTimeout(() => clear().catch((error) => this.log.error('failed to clear account locally', error)), 1e3);
       return await Promise.all(logoutPromises).catch((error) => {
         error.handled = true;
       }).finally(clear);
@@ -515,8 +563,10 @@ export class ApiManager extends ApiManagerMethods {
   private async logOutLocally() {
     if(this.loggingOut) return;
 
+
     this.loggingOut = true;
     const accountNumber = this.getAccountNumber();
+    const expectedSlotUserId = this.rootScope.myId ? this.rootScope.myId.toUserId().toPeerId(false) : undefined;
     let held: Awaited<ReturnType<typeof beginChatPageSnapshotShift>>;
     let released = false;
     const release = async() => {
@@ -525,12 +575,15 @@ export class ApiManager extends ApiManagerMethods {
       released = true;
     };
     try {
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       held = await beginChatPageSnapshotShift(accountNumber);
+      if(!(await AccountController.holds(accountNumber, expectedSlotUserId))) throw createSlotChangedError();
       const [totalAccounts, accountData] = await Promise.all([
         AccountController.getTotalAccounts(),
         AccountController.get(accountNumber)
       ]);
-      await this.clearAccountLocally(accountNumber, totalAccounts, accountData, undefined, release);
+      if(String(accountData.userId) !== String(expectedSlotUserId)) throw createSlotChangedError();
+      await this.clearAccountLocally(accountNumber, totalAccounts, accountData, expectedSlotUserId, undefined, release);
     } catch(error) {
       this.loggingOut = false;
       throw error;
@@ -543,7 +596,8 @@ export class ApiManager extends ApiManagerMethods {
     accountNumber: ActiveAccountNumber,
     totalAccounts: number,
     accountData: Awaited<ReturnType<typeof AccountController.get>>,
-    migrateAccountTo?: ActiveAccountNumber,
+    expectedSlotUserId: PeerId | undefined,
+    migrateAccountFrom?: ActiveAccountNumber,
     beforeClose?: () => Promise<void>
   ) {
     let accountNumberOnlyCredentialCleanup = false;
@@ -556,23 +610,48 @@ export class ApiManager extends ApiManagerMethods {
       }
     }
 
-    try {
-      await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
-    } catch(error) {
-      this.log.error('failed to clear guest credentials during logout', error);
-      await clearAllGuestCredentials();
-    }
-
+    // * a write still on its way would bring the data back after it is gone
+    await AccountController.whenUpdated(accountNumber);
+    let migrationSourceIsOriginal = migrateAccountFrom === undefined;
+    const moves = await clearGuestAccountLocalState(accountNumber, {
+      expectedSlotUserId,
+      migrateAccountFrom,
+      beforeClear: async() => {
+        if(migrateAccountFrom !== undefined) {
+          try {
+            migrationSourceIsOriginal = expectedSlotUserId !== undefined &&
+              await AccountController.holds(migrateAccountFrom, expectedSlotUserId);
+          } catch(error) {
+            this.log.error(`failed to verify migration source slot ${migrateAccountFrom} before account cleanup`, error);
+            migrationSourceIsOriginal = false;
+          }
+        }
+        try {
+          await clearGuestCredentialsForAccount(accountData.userId, accountNumber, accountNumberOnlyCredentialCleanup);
+        } catch(error) {
+          this.log.error('failed to clear guest credentials during logout', error);
+          await clearAllGuestCredentials();
+        }
+      },
+      beforeClose
+    });
     this.baseDcId = undefined;
-    await clearGuestAccountLocalState(accountNumber, totalAccounts, migrateAccountTo, beforeClose);
-    this.rootScope.dispatchEvent('logging_out', {accountNumber, migrateTo: migrateAccountTo});
+    // * getSlotMoves maps every slot that moved, so this fallback keeps the account in its unchanged slot.
+    const migrateTo = migrateAccountFrom === undefined || !migrationSourceIsOriginal ? undefined :
+      moves[migrateAccountFrom] ?? migrateAccountFrom;
+    const payload = {eventId: createLoggingOutEventId(), accountNumber, migrateTo, ...slotMovesPayload(moves)};
+    this.rootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
-  public async clearInvalidatedGuestAccount(accountNumber: ActiveAccountNumber, userId?: PeerId) {
+  public async clearInvalidatedGuestAccount(
+    accountNumber: ActiveAccountNumber,
+    userId: PeerId | undefined,
+    expectedSlotUserId: PeerId | undefined
+  ) {
     if(this.getAccountNumber() !== accountNumber) {
       throw Object.assign(new Error('Guest account context changed before local cleanup'), {type: 'GUEST_ACCOUNT_CONTEXT_CHANGED'});
     }
-
     const held = await beginChatPageSnapshotShift(accountNumber);
     let released = false;
     const release = async() => {
@@ -580,35 +659,37 @@ export class ApiManager extends ApiManagerMethods {
       await finishChatPageSnapshotShift(held);
       released = true;
     };
+    let moves: Awaited<ReturnType<typeof clearInvalidatedGuestAccountLocally>>;
     try {
-      await clearInvalidatedGuestAccountLocally(accountNumber, userId, release);
+      moves = await clearInvalidatedGuestAccountLocally(accountNumber, userId, expectedSlotUserId, release);
     } finally {
       await release();
     }
     this.baseDcId = undefined;
-    this.rootScope.dispatchEvent('logging_out', {accountNumber});
+    const payload = {eventId: createLoggingOutEventId(), accountNumber, ...slotMovesPayload(moves)};
+    this.rootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
-  public static async forceLogOutAll() {
+  /** With `onlyUnfinished`, clears nothing unless there is such a logout to finish. The tabs reload either way */
+  public static async forceLogOutAll(onlyUnfinished?: boolean) {
     const held = await beginChatPageSnapshotShift(1);
-    const clearAllStoresPromises = ([1, 2, 3, 4] as ActiveAccountNumber[])
-    .map(accountNumber => AppStoragesManager.clearAllStoresForAccount(accountNumber));
-
     try {
-      await sessionStorage.localStorageProxy('clear');
-      await Promise.all([
-        clearAllGuestCredentials(),
-        commonStateStorage.clear(),
-        EncryptedStorageLayer.getInstance(getCommonDatabaseState(), 'localStorage__encrypted').clear(),
-        ...clearAllStoresPromises,
+      const cleared = await clearPasscodeStorage(() => [
+        sessionStorage.localStorageProxy('clear'),
+        AppStoragesManager.clearAllStores(),
         CacheStorageController.deleteAllStorages()
-      ]);
+      ], onlyUnfinished);
+      // * the guest credentials went with both stores, deleting them again would need the passcode key
+      if(cleared) notifyGuestCredentialInvalidation();
     } finally {
       await finishChatPageSnapshotShift(held);
     }
 
     IDB.closeDatabases();
-    globalRootScope.dispatchEvent('logging_out', {});
+    const payload = {eventId: createLoggingOutEventId()};
+    globalRootScope.dispatchEvent('logging_out', payload);
+    broadcastLoggingOut(payload);
   }
 
   private generateNetworkerGetKey(dcId: DcId, transportType: TransportType, connectionType: ConnectionType) {
@@ -694,6 +775,10 @@ export class ApiManager extends ApiManagerMethods {
           server_time_offset: timeOffset
         });
       };
+    }
+
+    if(!Modes.pfs) {
+      this.dropTempAuthKeys();
     }
 
     let transport = this.chooseServer(dcId, connectionType, transportType);
@@ -799,8 +884,45 @@ export class ApiManager extends ApiManagerMethods {
         ...options,
         dcId,
         serverSalt: options.authKey.serverSalt
-      })
+      }),
+      load: async() => (await AccountController.get(this.getAccountNumber())).temp_auth_keys?.[key],
+      store: (stored) => this.storeTempAuthKey(key, stored)
     });
+  }
+
+  // * Kept in the account's data next to the permanent keys they are bound to: encrypted with them
+  // * under a passcode, and gone with them at log out
+  private storeTempAuthKey(key: string, stored: StoredTempAuthKey) {
+    AccountController.update(this.getAccountNumber(), (data) => {
+      // * nothing is written for an account that is logging out, nor while the accounts move to
+      // * other slots after a log out - this one may no longer be in its own
+      if(this.loggingOut || AccountController.shifting) {
+        return;
+      }
+
+      const keys = {...data.temp_auth_keys};
+      if(stored) {
+        keys[key] = stored;
+      } else {
+        delete keys[key];
+      }
+
+      return {temp_auth_keys: keys};
+    }).catch((err) => {
+      this.log.error('can\'t keep temporary auth key', err);
+    });
+  }
+
+  // * with PFS off (?noPfs=1) the kept keys have no use, and are not kept
+  private dropTempAuthKeys() {
+    if(this.droppedTempAuthKeys) {
+      return;
+    }
+
+    this.droppedTempAuthKeys = true;
+    AccountController.update(this.getAccountNumber(), (data) => {
+      return !this.loggingOut && !AccountController.shifting && data.temp_auth_keys ? {temp_auth_keys: undefined} : undefined;
+    }).catch(noop);
   }
 
   private changeNetworkerTransport(networker: MTPNetworker, transport?: MTTransport) {

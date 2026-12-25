@@ -1,4 +1,4 @@
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import {IS_FIREFOX, IS_SAFARI} from '@environment/userAgent';
 import {IS_SERVICE_WORKER, IS_WEB_WORKER} from '@helpers/context';
 import dT from '@helpers/dT';

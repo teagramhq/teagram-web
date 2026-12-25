@@ -1,3 +1,5 @@
+import rootScope from '@lib/rootScope';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import PopupElement, {addCancelButton, createPopup, PopupButton} from '@components/popups/indexTsx';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {doubleRaf} from '@helpers/schedulers';
@@ -92,6 +94,7 @@ type ServerConfirmationOptions = {
 /** Confirmation UI for terms and other text the user must accept or refuse. */
 export const SimpleConfirmationPopup = {
   async show(options: ServerConfirmationOptions) {
+    const managers = bindManagersToSession(rootScope.managers);
     const termsDialog = !!options.termsDialog;
     const focusTrap = termsDialog || !!options.focusTrap;
     const opener = options.focusReturnTarget ?? (termsDialog && document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
@@ -222,6 +225,7 @@ export const SimpleConfirmationPopup = {
 
     createPopup(() => (
       <PopupElement
+        managers={managers}
         class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}`}
         closable={false}
         onCloseAfterTimeout={() => {

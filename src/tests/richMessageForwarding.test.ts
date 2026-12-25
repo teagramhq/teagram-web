@@ -206,3 +206,32 @@ describe('rich-message forward author privacy', () => {
     expect(outgoingMessages[0].fwd_from).toBeUndefined();
   });
 });
+
+test('settles a forward once its message is queued, keeping the server answer for the message', async() => {
+  const {invokeApiAfter, manager} = makeManager({premium: true, rich: false});
+  invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+  await manager.forwardMessages({peerId: targetPeerId, fromPeerId: sourcePeerId, mids: [mid], settleOnQueued: true});
+
+  expect(invokeApiAfter).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])('names only what a refused second request held, after the first was queued (paid: %s)', async(paid) => {
+  const {invokeApiAfter, manager} = makeManager({premium: true, rich: false});
+  invokeApiAfter.mockReturnValue(new Promise(() => {}));
+  (manager as any).apiManager.getConfig.mockResolvedValue({forwarded_count_max: 2});
+  const queue = (manager as any).paidMessagesQueue = {add: vi.fn()};
+  vi.mocked(manager.checkSendOptions)
+  .mockResolvedValueOnce({} as any)
+  .mockRejectedValueOnce({type: 'OFFLINE'});
+
+  await expect(manager.forwardMessages({
+    peerId: targetPeerId,
+    fromPeerId: sourcePeerId,
+    mids: [mid, mid + 1, mid + 2],
+    confirmedPaymentResult: paid ? {canUndo: true, starsAmount: 1} as any : undefined,
+    settleOnQueued: true
+  })).rejects.toEqual({type: 'OFFLINE', unsentMids: [mid + 2]});
+
+  expect(paid ? queue.add : invokeApiAfter).toHaveBeenCalledOnce();
+});

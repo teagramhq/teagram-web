@@ -3,16 +3,18 @@ import type {RichMediaUploadServices} from '@components/richMessageInput/media';
 import createAiEditorContext from '@components/chat/inputState/createAiEditorContext';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import getDocumentInput from '@appManagers/utils/docs/getDocumentInput';
+import sliceMessageEntities from '@helpers/sliceMessageEntities';
 import type {MyDraftMessage} from '@appManagers/appDraftsManager';
 import type {AppMessagesManager, MessageSendingParams, MyMessage, SuggestedPostPayload} from '@appManagers/appMessagesManager';
 import type Chat from '@components/chat/chat';
+import type {AppImManager} from '@lib/appImManager';
 import showForwardPopup from '@components/popups/forward';
-import {AppImManager, APP_TABS} from '@lib/appImManager';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import Modes from '@config/modes';
 import ChatRecording from '@components/chat/recording/chatRecording';
 import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import emoticonsDropdown, {EmoticonsDropdown} from '@components/emoticonsDropdown';
+import showNewMediaPopup, {getCurrentNewMediaPopup} from '@components/popups/newMedia';
 import {toast, toastNew} from '@components/toast';
 import {
   MessageEntity,
@@ -30,10 +32,13 @@ import {
   Dialog,
   TextWithEntities,
   GlobalPrivacySettings,
-  RichMessage
+  RichMessage,
+  InputMedia
 } from '@layer';
 import StickersHelper from '@components/chat/stickersHelper';
-import ChatInputPlate from '@components/chat/controlPlate';
+import canSafelyEditRichMessage from './inputEditor/richMessageEditability';
+import ChatInputPlate, {CHAT_INPUT_PLATE_SINGLE_CLASS} from '@components/chat/controlPlate';
+import showSendGiftPopup from '@components/popups/sendGift';
 import ButtonIcon from '@components/buttonIcon';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import ListenerSetter from '@helpers/listenerSetter';
@@ -80,6 +85,7 @@ import {putPreloader} from '@components/putPreloader';
 import SetTransition from '@components/singleTransition';
 import PeerTitle from '@components/peerTitle';
 import {fastRaf} from '@helpers/schedulers';
+import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import showDeleteMessagesPopup from '@components/popups/deleteMessages';
 import fixSafariStickyInputFocusing, {IS_STICKY_INPUT_BUGGED} from '@helpers/dom/fixSafariStickyInputFocusing';
 import showPeerPopup from '@components/popups/peer';
@@ -88,6 +94,8 @@ import DropdownHover from '@helpers/dropdownHover';
 import {positionMenuTrigger} from '@helpers/positionMenu';
 import {getAppWindow, getOverlayRoot} from '@helpers/appWindow';
 import findUpTag from '@helpers/dom/findUpTag';
+import noop from '@helpers/noop';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import toggleDisability from '@helpers/dom/toggleDisability';
 import callbackify from '@helpers/callbackify';
 import ChatBotCommands from '@components/chat/botCommands';
@@ -143,7 +151,6 @@ import {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
 import deepEqual from '@helpers/object/deepEqual';
 import MarkupTooltip from '@components/chat/markupTooltip';
-import showPremiumPopup from '@components/popups/premium';
 import {showReplyPickerPopup} from '@components/popups/pickUser';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import {isSavedDialog} from '@appManagers/utils/dialogs/isDialog';
@@ -152,20 +159,21 @@ import apiManagerProxy from '@lib/apiManagerProxy';
 import showTooltip from '@components/tooltip';
 import createContextMenu from '@helpers/dom/createContextMenu';
 import {Accessor, createComponent, createEffect, createRoot, createSignal, Setter} from 'solid-js';
-import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
+import {unwrapSolidElement, wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import SelectedEffect from '@components/chat/selectedEffect';
 import windowSize from '@helpers/windowSize';
 import {numberThousandSplitterForStars} from '@helpers/number/numberThousandSplitter';
 import accumulate from '@helpers/array/accumulate';
 import splitStringByLength from '@helpers/string/splitStringByLength';
+import settleTextSends, {TextSend} from '@appManagers/utils/messages/settleTextSends';
+import {getLastingManagers} from '@lib/getProxiedManagers';
 import PaidMessagesInterceptor, {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import asyncThrottle from '@helpers/schedulers/asyncThrottle';
 import focusInput from '@helpers/dom/focusInput';
 import assumeType from '@helpers/assumeType';
 import {formatFullSentTime} from '@helpers/date';
 import useStars from '@stores/stars';
-import showStarsPopup from '@components/popups/stars';
-import SolidJSHotReloadGuardProvider from '@lib/solidjs/hotReloadGuardProvider';
+import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {makeMessageMediaInputForSuggestedPost} from '@appManagers/utils/messages/makeMessageMediaInput';
 import showFrozenPopup from '@components/popups/frozen';
 import {wrapAsyncClickHandler} from '@helpers/wrapAsyncClickHandler';
@@ -197,6 +205,9 @@ import resolveEphemeralCommand, {
 import generatePremiumIcon from '@components/generatePremiumIcon';
 import deriveEditorDraftContent from '@components/chat/inputEditor/draftContent';
 import captureInputContent from '@components/chat/inputEditor/captureInputContent';
+import {APP_TABS} from '@lib/appColumns';
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
+import verifyMenuItem from '@helpers/verifyMenuItem';
 
 const RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY = 1000;
 
@@ -255,6 +266,12 @@ export const POSTING_NOT_ALLOWED_MAP: {[action in ChatRights]?: LangPackKey} = {
 type ChatInputHelperType = 'edit' | 'webpage' | 'forward' | 'reply' | 'suggested';
 
 type ChatSendBtnIcon = 'send' | 'record' | 'record-video' | 'edit' | 'schedule' | 'forward' | 'stop';
+/** what one send goes with, besides the field: Send Without Sound, Schedule Message */
+type SendingFlags = Pick<ChatInput, 'scheduleDate' | 'scheduleRepeatPeriod' | 'sendSilent'>;
+/** a message that left the field as it went, until the draft clears its send asks for are back (`takeOwnDraftUpdate`) */
+type OwnSend = {clears: number, until: number};
+/** how long an own send's draft clears are waited for */
+const OWN_DRAFT_CLEAR_TIMEOUT = 30e3;
 type ChatInputAttachMenuButton = ButtonMenuItemOptionsVerifiable & {
   richMessageAction?: RichMessageAttachMenuAction
 };
@@ -270,6 +287,12 @@ type WatchDownloadProgressArgs<T> = {
   middleware: Middleware;
   cancel: () => void;
 };
+
+/** whether the field is still the one of this chat: a chat on its way out keeps its field on screen a while */
+function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageInput: HTMLElement}, peerId: PeerId, threadId: number, monoforumThreadId: PeerId) {
+  return !chat.destroyPromise && chat.peerId === peerId && chat.threadId === threadId &&
+    chat.monoforumThreadId === monoforumThreadId && messageInput.isConnected;
+}
 
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
@@ -334,18 +357,10 @@ export default class ChatInput {
     this.newMessageWrapper.append(this.inputMessageContainer);
     this.messageInput = this.inputField.input;
     this.chatInput.classList.add('rich-message-input');
-    const scheduleRichMessageInput = () => {
-      if(this.richMessageInput || this.richMessageInputLoad) return;
-      if(this.richMessageInputFocusTimeout !== undefined) return;
-      this.richMessageInputFocusTimeout = setTimeout(() => {
-        this.richMessageInputFocusTimeout = undefined;
-        void this.ensureRichMessageInput();
-      }, RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY);
-    };
-    this.listenerSetter.add(this.messageInput)('focusin', scheduleRichMessageInput);
+    this.listenerSetter.add(this.messageInput)('focusin', () => this.scheduleRichMessageInput());
     this.listenerSetter.add(this.messageInput)('focusout', () => this.cancelEditorTimer());
     this.listenerSetter.add(this.messageInput)('input', (event) => {
-      if(this.messageInput.ownerDocument.activeElement === this.messageInput) scheduleRichMessageInput();
+      if(this.messageInput.ownerDocument.activeElement === this.messageInput) this.scheduleRichMessageInput();
       this.onMessageInput(event);
     });
     this.listenerSetter.add(this.messageInput)('keydown', (event: KeyboardEvent) => {
@@ -375,7 +390,7 @@ export default class ChatInput {
       canInsertMap: async() => {
         if(!await this.managers.appMessagesManager.isRichMessageMapAvailable()) return false;
         if(rootScope.premium) return true;
-        showPremiumPopup();
+        hotReloadGuard.showPremiumPopup();
         return false;
       },
       getPremiumRequired: async() => {
@@ -384,6 +399,8 @@ export default class ChatInput {
       },
       // as Android has it: where the server turned rich messages off, the field is a plain one
       canWriteRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).available,
+      // without Premium the folded field is a plain one: no lists from `1. `, no Premium formatting
+      canSendRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).allowed,
       subscribeCapabilities: (update) => {
         rootScope.addEventListener('premium_toggle', update);
         rootScope.addEventListener('app_config', update);
@@ -403,6 +420,16 @@ export default class ChatInput {
       onChooseMedia: (selection, action) => {void this.onAttachClick(false, true, true, selection, false, action);},
       ref: (field) => {this.richMessageInput = field;}
     };
+  }
+
+  private scheduleRichMessageInput(at = Date.now() + RICH_MESSAGE_INPUT_FOCUS_LOAD_DELAY) {
+    if(this.richMessageInput || this.richMessageInputLoad) return;
+    if(this.richMessageInputFocusTimeout !== undefined) return;
+    this.richMessageInputFocusAt = at;
+    this.richMessageInputFocusTimeout = setTimeout(() => {
+      this.richMessageInputFocusTimeout = undefined;
+      void this.ensureRichMessageInput();
+    }, at - Date.now());
   }
 
   private cancelEditorTimer() {
@@ -441,6 +468,7 @@ export default class ChatInput {
   private messageInputAccessoriesBefore: Node[] = [];
   private messageInputAccessoriesAfter: Node[] = [];
   private richMessageInputFocusTimeout: ReturnType<typeof setTimeout> | undefined;
+  private richMessageInputFocusAt: number;
 
   private mountMessageInputAccessories() {
     if(this.richMessageInput) {
@@ -553,7 +581,13 @@ export default class ChatInput {
   public editMsgId: number;
   public editMessage: Message.message;
   private messageEditingGeneration = 0;
+  // * of the latest edit, forward or reply asked for: only that one may take the helper once it has loaded
+  private seq = 0;
   private inputValueGeneration = 0;
+  /** a message whose checks run before it leaves the field: a press meanwhile does nothing */
+  private sendingMessage: Promise<void>;
+  /** messages that left the field whose draft clears have not come back yet */
+  private ownSends: OwnSend[] = [];
   private appliedInputDraft?: {value?: DraftMessage.draftMessage};
   private noWebPage: true;
   public scheduleDate: number;
@@ -575,7 +609,7 @@ export default class ChatInput {
   // private scrollDiff = 0;
 
   public helperType: Exclude<ChatInputHelperType, 'webpage'>;
-  private helperFunc: () => void | Promise<void>;
+  private helperFunc: (isWanted?: () => boolean) => void | Promise<void>;
   private helperWaitingForward: boolean;
   private helperWaitingReply: boolean;
 
@@ -633,6 +667,7 @@ export default class ChatInput {
   private channelMuteBtn: HTMLButtonElement;
   private directControlBtn: HTMLButtonElement;
   private giftControlBtn: HTMLButtonElement;
+  private controlPlate: HTMLElement;
   private rowsWrapperWrapper: HTMLDivElement;
   private controlContainer: HTMLElement;
   private fakeSelectionWrapper: HTMLDivElement;
@@ -664,10 +699,11 @@ export default class ChatInput {
   private peerChanging: boolean;
   public onFocusChange: (isFocused: boolean) => void;
   public onMenuToggle: (isOpen: boolean) => void;
-  public onRecording: (isRecording: boolean) => void;
   public onUpdateSendBtn: (icon: ChatSendBtnIcon) => void;
   public onMessageSent2: () => void;
   public forwardStoryCallback: (e: MouseEvent) => void;
+  /** asked before anything this field sends goes, after it is recorded or picked; nothing goes on `false` */
+  public confirmSending: () => Promise<boolean>;
 
   public emoticonsDropdown: EmoticonsDropdown;
 
@@ -929,7 +965,9 @@ export default class ChatInput {
     this.replyElements.content.append(this.replyElements.iconBtn, this.replyElements.cancelBtn);
     this.replyElements.container.append(this.replyElements.content);
 
-    attachClickEvent(this.replyElements.cancelBtn, this.onHelperCancel, {listenerSetter: this.listenerSetter});
+    // * a press must not take focus from the message field: Enter on a focused cancel button both sends
+    // * what is in the field and presses the button again, cancelling an edit that is being saved
+    attachClickEvent(this.replyElements.cancelBtn, this.onHelperCancel, {listenerSetter: this.listenerSetter, cancelMouseDown: true});
     attachClickEvent(this.replyElements.content, this.onHelperClick, {listenerSetter: this.listenerSetter});
 
     const buttons: ButtonMenuItemOptions[] = [{
@@ -1575,7 +1613,7 @@ export default class ChatInput {
         }
 
         if(!rootScope.premium) {
-          showPremiumPopup();
+          hotReloadGuard.showPremiumPopup();
           return;
         }
 
@@ -1687,6 +1725,7 @@ export default class ChatInput {
       this.btnSuggestPost,
       this.btnAutoDeletePeriod,
       this.btnSendGift,
+      this.btnReaction,
       this.btnToggleEmoticons,
       this.fileInput
     ].filter(Boolean);
@@ -1720,7 +1759,7 @@ export default class ChatInput {
       ['check', 'edit'],
       ['microphone_filled', 'record'],
       ['recordround_filled', 'record-video'],
-      ['forward_filled', 'forward'],
+      ['forward', 'forward'],
       ['stop', 'stop']
     ];
     this.btnSend.append(...icons.map(([name, type, mirror]) => Icon(name, 'animated-button-icon-icon', 'btn-send-icon-' + type, ...(mirror ? [mirror] : []))));
@@ -1734,7 +1773,7 @@ export default class ChatInput {
       const [effect, setEffect] = createSignal<DocId>();
       this.effect = effect;
       this.setEffect = setEffect;
-      this.btnSendContainer.append(SelectedEffect({effect: this.effect}) as HTMLElement);
+      this.btnSendContainer.append(unwrapSolidElement(SelectedEffect({effect: this.effect})) as HTMLElement);
     });
 
     this.sendMenu = new SendMenu({
@@ -1786,7 +1825,6 @@ export default class ChatInput {
     // Move the morphing send/record button into the input row as the last button.
     // btnCancelRecord is built above but intentionally not appended to the DOM.
     this.newMessageWrapper.append(this.btnSendContainer);
-    this.inputContainer.append(...[this.btnReaction].filter(Boolean));
 
     // ChatRecording (built in constructRecorder below) inserts the voice panel
     // into newMessageWrapper before btnSendContainer. Its round-video preview
@@ -1891,7 +1929,7 @@ export default class ChatInput {
     attachClickEvent(this.botStartBtn, this.startBot, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.unblockBtn, this.unblockUser, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.onlyPremiumBtn, () => {
-      showPremiumPopup();
+      hotReloadGuard.showPremiumPopup();
     }, {listenerSetter: this.listenerSetter});
     attachClickEvent(this.frozenBtn, () => {
       showFrozenPopup();
@@ -1946,7 +1984,9 @@ export default class ChatInput {
     // The control container is now a single uniform-width plate:
     // Button.Icon + Button + Button.Icon (see controlPlate.tsx). All the
     // single-button states share the centre slot — only one is ever visible.
-    const controlPlate = ChatInputPlate({
+    // Both side buttons start hidden, so the centre one spans the plate.
+    const controlPlate = this.controlPlate = ChatInputPlate({
+      class: CHAT_INPUT_PLATE_SINGLE_CLASS,
       left: this.directControlBtn,
       right: this.giftControlBtn,
       center: [
@@ -1996,6 +2036,12 @@ export default class ChatInput {
     });
 
     this.listenerSetter.add(rootScope)('draft_updated', ({peerId, threadId, monoforumThreadId, draft, force}) => {
+      // a message that left the field is on its way: what is there now is the next message's, for neither its
+      // draft clear nor a draft saved before it went to touch
+      if(this.takeOwnDraftUpdate(peerId, threadId, monoforumThreadId, !!draft, force)) {
+        return;
+      }
+
       // A local media placeholder cannot be represented in a server draft yet.
       // Keep it authoritative until the upload resolves instead of letting an
       // echo of the partial/empty draft remove the visible preview.
@@ -2406,7 +2452,8 @@ export default class ChatInput {
       return 'request';
     }
 
-    if((chat as MTChat.channel).pFlags.join_to_send || !threadId) {
+    // Forum topics need a Join action even when ordinary comment threads allow non-members to send.
+    if((chat as MTChat.channel).pFlags.join_to_send || !threadId || this.chat.isForumTopic) {
       return 'join';
     }
   }
@@ -2796,6 +2843,9 @@ export default class ChatInput {
 
   public cleanup(helperToo = true) {
     this.setMessageInputExpanded(false);
+    // what is under way in the chat left goes on there, and holds up nothing in the next one
+    this.sendingMessage = undefined;
+    this.ownSends = [];
 
     if(this.chat && !this.chat.peerId) {
       this.chatInput.classList.add('hide');
@@ -2911,19 +2961,17 @@ export default class ChatInput {
     }
 
     this.noWebPage = draft.pFlags.no_webpage;
-    if(draftReplyToMsgId) {
-      this.initMessageReply({
-        replyToMsgId: draftReplyToMsgId,
-        replyToPeerId: replyTo.reply_to_peer_id && getPeerId(replyTo.reply_to_peer_id),
-        replyToQuote: replyTo.quote_text && {
-          text: replyTo.quote_text,
-          entities: replyTo.quote_entities,
-          offset: replyTo.quote_offset
-        },
-        replyToPollOption: replyTo.poll_option,
-        replyToMonoforumPeerId: replyTo.monoforum_peer_id && getPeerId(replyTo.monoforum_peer_id)
-      });
-    }
+    const replySet = draftReplyToMsgId && this.initMessageReply({
+      replyToMsgId: draftReplyToMsgId,
+      replyToPeerId: replyTo.reply_to_peer_id && getPeerId(replyTo.reply_to_peer_id),
+      replyToQuote: replyTo.quote_text && {
+        text: replyTo.quote_text,
+        entities: replyTo.quote_entities,
+        offset: replyTo.quote_offset
+      },
+      replyToPollOption: replyTo.poll_option,
+      replyToMonoforumPeerId: replyTo.monoforum_peer_id && getPeerId(replyTo.monoforum_peer_id)
+    });
 
     const inputSet = this.setInputValue(
       draftTextWithEntities(draft),
@@ -2933,13 +2981,48 @@ export default class ChatInput {
       draft.rich_message
     );
     this.suppressDraftSyncForUnsupportedRichMessage = !inputSet && !!draft.rich_message;
+    if(!inputSet) {
+      return inputSet;
+    }
+
+    // the field holds the received draft now: a save the resets before it asked for (`clearHelper`) has nothing
+    // of the user's to keep, and pending, it would hold off the draft's next clear and then publish it back
+    this.saveDraftDebounced.clearTimeout();
+
+    // its reply is set once its message is read, after the text: what counts as applied takes the reply in then,
+    // or saving the untouched field would publish the draft back. Only the reply: a change of the user's since
+    // (the text, an effect) stays theirs to save
+    if(replySet) {
+      const appliedGeneration = this.inputValueGeneration;
+      void replySet.then(() => {
+        const applied = this.appliedInputDraft;
+        const current = this.getCurrentInputAsDraft();
+        const onlyReplyCame = applied && current && (applied.value ?
+          deepEqual(current, applied.value, ['date', 'reply_to']) :
+          !current.message && !current.rich_message && !current.media && !current.effect);
+        if(
+          middleware() &&
+          appliedGeneration === this.inputValueGeneration &&
+          onlyReplyCame &&
+          this.replyToMsgId === draftReplyToMsgId
+        ) {
+          this.appliedInputDraft = {value: current};
+        }
+      });
+    }
+
     return inputSet;
   }
 
   private createSendAs() {
     this.sendAsPeerId = undefined;
 
-    if(this.chat && (this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion)) {
+    // * only a channel or a supergroup can be written to as someone else (ChatSendAs.updateManual)
+    if(
+      this.chat?.isChannel &&
+      !this.chat.isMonoforum &&
+      (this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion)
+    ) {
       let firstChange = true;
       this.sendAs = new ChatSendAs({
         managers: this.managers,
@@ -3011,7 +3094,8 @@ export default class ChatInput {
       isPremiumRequired,
       autoDeletePeriod,
       canManageAutoDelete,
-      peerMuted
+      peerMuted,
+      isAnonymousSending
     ] = await Promise.all([
       this.chat.isChannel ? this.managers.appPeersManager.isBroadcastGroup(peerId) : false,
       this.chat.type === ChatType.Pinned ? this.managers.appPeersManager.canPinMessage(peerId) : false,
@@ -3025,10 +3109,16 @@ export default class ChatInput {
       this.chat.isPremiumRequired,
       modifyAckedPromise(this.chat.getAutoDeletePeriod()),
       this.chat.canManageAutoDelete(),
-      this.managers.appNotificationsManager.isPeerLocalMuted({peerId, respectType: false})
+      this.managers.appNotificationsManager.isPeerLocalMuted({peerId, respectType: false}),
+      this.chat.isAnonymousSending
     ]);
 
-    const placeholderParams = this.messageInput ? await this.getPlaceholderParams(canSendPlain) : undefined;
+    // * the placeholder needs the same flags: not asked for again, one after another
+    const placeholderParams = this.messageInput ? await this.getPlaceholderParams(canSendPlain, {
+      isBroadcast,
+      isBroadcastGroup,
+      isAnonymousSending
+    }) : undefined;
 
     return () => {
       const {isMonoforum, canManageDirectMessages, monoforumThreadId} = this.chat;
@@ -3131,8 +3221,11 @@ export default class ChatInput {
         // has a linked direct-messages chat) on the left, gift on the right.
         // Both are channel-only — a gigagroup or megagroup join just shows the
         // centre button.
-        this.directControlBtn.classList.toggle('hide', !(good && channel?.linked_monoforum_id));
-        this.giftControlBtn.classList.toggle('hide', !(good && isBroadcast));
+        const hasDirect = !!(good && channel?.linked_monoforum_id);
+        const hasGift = good && isBroadcast;
+        this.directControlBtn.classList.toggle('hide', !hasDirect);
+        this.giftControlBtn.classList.toggle('hide', !hasGift);
+        this.controlPlate.classList.toggle(CHAT_INPUT_PLATE_SINGLE_CLASS, !hasDirect && !hasGift);
       }
 
       if(this.chat && this.welcomeLimitPlate) {
@@ -3228,14 +3321,17 @@ export default class ChatInput {
         }
       }
 
-      this.messageInputField?.measureHeight(undefined, true);
-
       // * testing
       // this.startParam = this.appPeersManager.isBot(peerId) ? '123' : undefined;
 
       this.startParam = startParam;
 
-      this._center(neededFakeContainer, false);
+      const applyLayout = () => {
+        this.messageInputField?.measureHeight(undefined, true);
+        this._center(neededFakeContainer, false);
+      };
+      if(options.deferInputLayout) options.deferInputLayout(applyLayout);
+      else applyLayout();
 
       this.setStarsAmount(this.chat?.starsAmount); // should reset when undefined
 
@@ -3415,7 +3511,11 @@ export default class ChatInput {
     this.updateOffset('commands', forwards, skipAnimation, useRafs, true);
   }
 
-  public async getPlaceholderParams(canSend?: boolean): Promise<Parameters<ChatInput['updateMessageInputPlaceholder']>[0]> {
+  public async getPlaceholderParams(canSend?: boolean, peerState?: {
+    isBroadcast: boolean,
+    isBroadcastGroup: boolean,
+    isAnonymousSending: boolean
+  }): Promise<Parameters<ChatInput['updateMessageInputPlaceholder']>[0]> {
     this.placeholderParamsMiddlewareHelper.clean();
     canSend ??= await this.chat.canSend('send_plain');
     const {peerId, threadId, isForum, type} = this.chat;
@@ -3426,7 +3526,10 @@ export default class ChatInput {
       key = 'WelcomeMessages.Placeholder';
     } else if(threadId && !isForum && !peerId.isUser()) {
       key = 'Comment';
-    } else if(this.chat.isBroadcast || (this.chat.isChannel && await this.managers.appPeersManager.isBroadcastGroup(peerId))) {
+    } else if(
+      (peerState ? peerState.isBroadcast : await this.managers.appPeersManager.isBroadcast(peerId)) ||
+      (peerState ? peerState.isBroadcastGroup : await this.managers.appPeersManager.isBroadcastGroup(peerId))
+    ) {
       key = 'ChannelBroadcast';
     } else if(this.chat.isMonoforum && this.chat.canManageDirectMessages) {
       key = this.inputState.store.isSuggestingUneditablePostChange ?
@@ -3438,10 +3541,12 @@ export default class ChatInput {
       key = 'OffThreadMessage'
     } else if(
       (this.sendAsPeerId !== undefined && this.sendAsPeerId !== rootScope.myId) ||
-      this.chat.isAnonymousSending
+      (peerState ? peerState.isAnonymousSending : await this.managers.appMessagesManager.isAnonymousSending(peerId))
     ) {
       key = 'SendAnonymously';
-    } else if(type === ChatType.Stories) {
+    } else if(type === ChatType.Stories && !this.chat.starsAmount) {
+      // * a reply that costs Stars shows its price below instead, over the stealth mode countdown too:
+      // * as Android has it, what a message costs is said before it is sent
       const stealthModeActiveUntilDate = this.chat.stealthMode?.active_until_date || 0;
       if(stealthModeActiveUntilDate > tsNow(true)) {
         const {element, dispose} = slowModeTimer(() => stealthModeActiveUntilDate - tsNow(true));
@@ -3449,7 +3554,8 @@ export default class ChatInput {
         args = [element];
         this.placeholderParamsMiddlewareHelper.get().onClean(dispose);
       } else {
-        key = 'Story.ReplyPlaceholder';
+        // * a group's story is answered in the group, for everyone there to read
+        key = peerId.isUser() ? 'Story.ReplyPlaceholder' : 'Story.CommentPlaceholder';
       }
     } else if(isForum && type === ChatType.Chat && !threadId) {
       const topic = await this.managers.dialogsStorage.getForumTopic(peerId, GENERAL_TOPIC_ID);
@@ -3504,7 +3610,7 @@ export default class ChatInput {
         button.richMessageAction,
         this.messageInputExpanded
       )) return false;
-      return button.verify ? button.verify() : true;
+      return verifyMenuItem(button);
     });
   }
 
@@ -3646,7 +3752,7 @@ export default class ChatInput {
 
       if((this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion) &&
         this.chat.bubbles.scrollable.loadedAll.bottom) {
-        this.managers.appMessagesManager.readAllHistory(this.chat.peerId, this.chat.threadId);
+        this.chat.bubbles.readAllHistory();
       }
 
       this.onFocusChange?.(true);
@@ -3661,6 +3767,20 @@ export default class ChatInput {
 
   public canSendPlain() {
     return this.messageInput.isContentEditable && !this.chatInput.classList.contains('is-hidden');
+  }
+
+  public async isSendingConfirmed() {
+    return !this.confirmSending || await this.confirmSending();
+  }
+
+  // * for a send that goes at once: it waits only for what there is to ask
+  public whenSendingConfirmed(send: () => void) {
+    if(!this.confirmSending) {
+      send();
+      return;
+    }
+
+    this.confirmSending().then((confirmed) => confirmed && send());
   }
 
   public isEphemeralComposerMode() {
@@ -4331,13 +4451,13 @@ export default class ChatInput {
             // * skips the inline path entirely, and drop back to normal send mode
             this.knownGuestBots.add(username.toLowerCase());
             needPlaceholder = false;
-            delete this.messageInput.dataset.inlinePlaceholder;
+            this.messageInputEditor?.setInlineBotPlaceholder();
             setPreloaderShow(false);
             return;
           }
 
           if(needPlaceholder && user.bot_inline_placeholder) {
-            this.messageInput.dataset.inlinePlaceholder = user.bot_inline_placeholder;
+            this.messageInputEditor?.setInlineBotPlaceholder(user.bot_inline_placeholder);
           }
 
           renderPromise.then(() => {
@@ -4350,7 +4470,7 @@ export default class ChatInput {
     }
 
     if(!needPlaceholder) {
-      delete this.messageInput.dataset.inlinePlaceholder;
+      this.messageInputEditor?.setInlineBotPlaceholder();
     }
 
     if(foundHelper !== this.inlineHelper) {
@@ -4417,6 +4537,10 @@ export default class ChatInput {
       textElement = i18n('SlowmodeSendError');
     } else {
       const chatFull = await managers.appProfileManager.getChatFull(chatId) as ChatFull.channelFull;
+      // * a booster sends without waiting, as tdesktop has it; the other slow mode limits still hold
+      if(await managers.appChatsManager.isRestrictionLiftedByBoosts(chatId)) {
+        return false;
+      }
 
       const getLeftDuration = () => Math.max(0, (chatFull.slowmode_next_send_date || 0) - tsNow(true));
       if(!getLeftDuration()) {
@@ -4641,8 +4765,10 @@ export default class ChatInput {
     const helperFunc = this.helperFunc;
     this.clearHelper();
     this.updateSendBtn();
+    // * where the forward goes back to, should no chat take it
+    const isFreeField = this.captureFreeField();
     let selected = false;
-    showForwardPopup(
+    hotReloadGuard.showForwardPopup(
       forwarding,
       () => {
         selected = true;
@@ -4651,8 +4777,8 @@ export default class ChatInput {
       () => {
         this.helperWaitingForward = false;
 
-        if(!selected) {
-          helperFunc();
+        if(!selected && isFreeField()) {
+          helperFunc(isFreeField);
         }
       }
     );
@@ -4667,25 +4793,50 @@ export default class ChatInput {
     const helperFunc = this.helperFunc;
     this.clearHelper();
     this.updateSendBtn();
+    // * where the reply goes back to, should no chat be picked
+    const isFreeField = this.captureFreeField();
 
-    try {
-      await this.createReplyPicker(replyTo);
-    } catch(err) {
-      helperFunc();
-    }
+    await this.createReplyPicker(replyTo, () => isFreeField() && helperFunc());
 
     this.helperWaitingReply = false;
   }
 
-  public async createReplyPicker(replyTo: ChatInputReplyTo) {
-    const {peerId, threadId, monoforumThreadId} = await showReplyPickerPopup({
+  /** Quotes `replyTo` in the chat picked. `restore` is called instead when no chat is picked or it is not quoted there */
+  public async createReplyPicker(replyTo: ChatInputReplyTo, restore?: () => void) {
+    // * the account the quoted message is of
+    const session = getAccountSession();
+    const picked = await showReplyPickerPopup({
       excludeBotforums: true,
       ...(this.chat.isMonoforum ? {excludeMonoforums: true} : undefined)
-    });
-    this.appImManager.setInnerPeer({peerId, threadId, monoforumThreadId}).then(() => {
-      replyTo.replyToMonoforumPeerId = monoforumThreadId;
-      this.appImManager.chat.input.initMessageReply(replyTo);
-    });
+    }).catch(noop);
+    if(!picked) return restore?.();
+
+    const target = {...picked, waitForRender: true};
+    try {
+      await this.appImManager.setInnerPeer(target);
+      // * a navigation given up on leaves another chat shown, maybe another account's
+      if(isSessionLeaving(session)) return;
+      const {chat} = this.appImManager;
+      if(chat.peerChangeFailed) throw new Error();
+      // * `target` holds the peer gone to
+      const isPickedChat = () => isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId);
+      if(isPickedChat()) {
+        replyTo.replyToMonoforumPeerId = target.monoforumThreadId;
+        await chat.input.initMessageReply(replyTo);
+      }
+
+      // * another chat has the field by now, or got it while the message was looked up: nothing was quoted
+      if(!isPickedChat()) restore?.();
+    } catch(error) {
+      if(isSessionLeaving(session)) return;
+      // * another navigation taking over is no failure to tell of
+      if(error !== PEER_CHANGED_ERROR) {
+        console.error(error);
+        toastNew({langPackKey: 'Error.AnError'});
+      }
+
+      restore?.();
+    }
   }
 
   public getReplyTo(): ChatInputReplyTo {
@@ -4715,6 +4866,9 @@ export default class ChatInput {
       this.messageInputField.setValueSilently(clearValue);
     }
     if(isInputEmpty(this.messageInput)) this.cancelEditorTimer();
+
+    // a folded field that held a rich message is a plain one again without Premium, the next chat's too
+    this.richMessageInput?.syncEditorSchema();
 
     this.setEffect();
 
@@ -4887,32 +5041,16 @@ export default class ChatInput {
 
   public onMessageSent(clearInput = true, clearReply?: boolean, skipReadHistory = false) {
     if(!skipReadHistory && !PEER_EXCEPTIONS.has(this.chat.type)) {
-      this.managers.appMessagesManager.readAllHistory(this.chat.peerId, this.chat.threadId, true);
+      this.chat.bubbles.readAllHistory(true);
     }
 
     this.resetSendingFlags();
     this.suppressDraftSyncForUnsupportedRichMessage = false;
-
-    const {totalEntities} = this.getValueAndEntities(this.messageInput);
-    let nextOffset = 0;
-    const emojiEntities: (MessageEntity.messageEntityEmoji | MessageEntity.messageEntityCustomEmoji)[] = totalEntities.filter((entity) => {
-      if(entity._ === 'messageEntityEmoji' || entity._ === 'messageEntityCustomEmoji') {
-        const endOffset = entity.offset + entity.length;
-        return endOffset <= nextOffset ? false : (nextOffset = endOffset, true);
-      }
-
-      return false;
-    }) as any;
-    emojiEntities.forEach((entity) => {
-      const emoji: AppEmoji = entity._ === 'messageEntityEmoji' ? {emoji: emojiFromCodePoints(entity.unicode)} : {docId: entity.document_id, emoji: ''};
-      this.managers.appEmojiManager.pushRecentEmoji(emoji);
-    });
+    this.pushRecentEmoji(this.getValueAndEntities(this.messageInput).totalEntities);
 
     if(clearInput) {
       this.richMessageInput?.cancelMedia();
-      this.lastUrl = '';
-      delete this.noWebPage;
-      this.willSendWebPage = null;
+      this.forgetWebPage();
       this.clearInput();
     }
 
@@ -4926,32 +5064,70 @@ export default class ChatInput {
     this.onMessageSent2?.();
   }
 
+  private pushRecentEmoji(totalEntities: MessageEntity[]) {
+    let nextOffset = 0;
+    const emojiEntities: (MessageEntity.messageEntityEmoji | MessageEntity.messageEntityCustomEmoji)[] = totalEntities.filter((entity) => {
+      if(entity._ === 'messageEntityEmoji' || entity._ === 'messageEntityCustomEmoji') {
+        const endOffset = entity.offset + entity.length;
+        return endOffset <= nextOffset ? false : (nextOffset = endOffset, true);
+      }
+
+      return false;
+    }) as any;
+    emojiEntities.forEach((entity) => {
+      const emoji: AppEmoji = entity._ === 'messageEntityEmoji' ? {emoji: emojiFromCodePoints(entity.unicode)} : {docId: entity.document_id, emoji: ''};
+      this.managers.appEmojiManager.pushRecentEmoji(emoji);
+    });
+  }
+
+  /** the link preview chosen for what the field held */
+  private forgetWebPage() {
+    this.lastUrl = '';
+    delete this.noWebPage;
+    this.willSendWebPage = null;
+  }
+
   public static async sendMessageWithForward({
     sendingParams,
     inputField,
     chatType,
     forwarding,
+    media,
     sendTextParams = {},
     forwardParams = {},
     slowModeParams,
     paidMessageInterceptor,
     ephemeral,
     text,
-    collapseInputField
+    collapseInputField,
+    onSending,
+    onUnsent,
+    keepForwardSources
   }: {
     sendingParams: MessageSendingParams,
     inputField?: InputFieldAnimated,
     /** Folds the field's expanded editor, where a quote is always a rich one. */
     collapseInputField?: () => void,
+    /** once the checks are through, right before anything goes: its text as `textMessages` messages */
+    onSending?: (textMessages: number) => void,
+    /** text that failed before its message was queued, so nothing in the chat holds it */
+    onUnsent?: (unsent: UnsentText, richMessage?: RichMessage) => void,
     chatType?: ChatType,
     forwarding?: ChatInput['forwarding'],
+    /** media of its own, one message sent after the text: a story shared with a comment */
+    media?: InputMedia,
     sendTextParams?: Parameters<AppMessagesManager['sendText']>[0],
     forwardParams?: Pick<Parameters<AppMessagesManager['forwardMessages']>[0], 'dropAuthor' | 'dropCaptions'>,
     slowModeParams: Pick<Parameters<typeof ChatInput['showSlowModeTooltipIfNeeded']>[0], 'peerId' | 'managers' | 'element' | 'messageMaxLength'>,
     paidMessageInterceptor?: PaidMessagesInterceptor,
     ephemeral?: boolean,
-    text?: LocalTextWithOptionalEntities
+    text?: LocalTextWithOptionalEntities,
+    /** the message a saved track goes from stays: the caller has other chats to send it to */
+    keepForwardSources?: boolean
   }) {
+    // * the managers of the chat the message is sent from: a send still on its way when the tab switches
+    // * to another account goes out from the account it was written in
+    const {managers} = slowModeParams;
     forwarding = ephemeral ? undefined : copy(forwarding);
     let {value, entities} = inputField ?
       getRichValueWithCaret(inputField.input, true, false) :
@@ -4984,7 +5160,7 @@ export default class ChatInput {
     );
     if(richMessage) {
       const {default: getRichMessagePostingChoice} = await import('@components/chat/inputEditor/richMessagePostingChoice');
-      const postingChoice = await getRichMessagePostingChoice(rootScope.managers);
+      const postingChoice = await getRichMessagePostingChoice(managers);
       if(postingChoice === 'cancel') return false;
       if(postingChoice === 'plain') {
         // as Android has it: the formatting goes in the field, where the result can be read and
@@ -5016,7 +5192,7 @@ export default class ChatInput {
 
     if(richMessage?.input._ === 'inputRichMessage') {
       try {
-        const validation = await rootScope.managers.appMessagesManager.validateRichMessage(richMessage.input);
+        const validation = await managers.appMessagesManager.validateRichMessage(richMessage.input);
         if(showRichMessageValidationError(validation)) return false;
       } catch{
         toastNew({langPackKey: 'RichMessage.Error.ResourcesUnavailable'});
@@ -5024,14 +5200,17 @@ export default class ChatInput {
       }
     }
 
-    let messageCount = 0;
+    let messageCount = media ? 1 : 0;
     if(forwarding) {
       for(const fromPeerId in forwarding) messageCount += forwarding[fromPeerId].length;
     }
-    const config = await rootScope.managers.apiManager.getConfig();
+    const config = await managers.apiManager.getConfig();
     const MAX_LENGTH = slowModeParams.messageMaxLength ?? config.message_length_max;
+    // * what of the text goes as a dice rather than a message, for the text that media follows (below)
+    const diceEmojis = media && !richMessage ? (await managers.apiManager.getAppConfig()).emojies_send_dice : undefined;
     const textOverflow = !richMessage && value.length > MAX_LENGTH;
-    messageCount += richMessage ? 1 : trimmedValue ? splitStringByLength(value, MAX_LENGTH).length : 0;
+    const textMessageCount = richMessage ? 1 : trimmedValue ? splitStringByLength(value, MAX_LENGTH).length : 0;
+    messageCount += textMessageCount;
 
     // Queued sends still need an accurate result so their composer is cleared,
     // while retaining the scheduled view's existing payment/slow-mode policy.
@@ -5053,70 +5232,399 @@ export default class ChatInput {
     if(preparedPaymentResult === PAYMENT_REJECTED) return false;
     sendingParams.confirmedPaymentResult = preparedPaymentResult;
 
-    if(richMessage || trimmedValue || sendingParams.suggestedPost?.hasMedia) {
-      rootScope.managers.appMessagesManager.sendText({
-        ...sendTextParams,
-        ...sendingParams,
-        text: value,
-        entities,
-        richMessage,
-        noWebPage: richMessage ? true : sendTextParams.noWebPage,
-        webPage: richMessage ? undefined : sendTextParams.webPage,
-        webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
-        invertMedia: richMessage ? undefined : sendTextParams.invertMedia
+    // looked up before anything goes, so that all of it goes at once, before what is sent next
+    const forwardedAlone = new Map<string, Message.message>();
+    const lookups: Promise<void>[] = [];
+    for(const fromPeerId in forwarding) {
+      const mids = forwarding[fromPeerId];
+      if(mids.length !== 1) continue;
+      lookups.push(Promise.resolve(
+        managers.appMessagesManager.getMessageByPeer(fromPeerId.toPeerId(), mids[0])
+      ).then((message) => {
+        forwardedAlone.set(fromPeerId, message as Message.message);
+      }));
+    }
+    await Promise.all(lookups);
+
+    const sendsText = !!(richMessage || trimmedValue || sendingParams.suggestedPost?.hasMedia);
+    if(sendsText || messageCount) {
+      onSending?.(sendsText ? textMessageCount || 1 : 0);
+    }
+
+    // * false once some of the text reached no message; with `settleOnQueued` it does not wait for the server
+    let queued = Promise.resolve(true);
+    // * a chat closed meanwhile drops what its own managers get back, how the send went included
+    const {appMessagesManager} = getLastingManagers(managers);
+    if(sendsText) {
+      // * with media after it, the text is sent part by part from here, and a part that is a dice emoji as
+      // * the dice: sendText queues the parts after the first, and a dice, a step later, and the media sent
+      // * alongside came between them
+      const parts = media && !richMessage ? splitStringByLength(value, MAX_LENGTH) : [value];
+      let offset = 0;
+      // * a queued part is not to keep back the text of one that failed
+      const settleOnQueued = sendTextParams.settleOnQueued || parts.length > 1;
+      const sends = parts.map((part, index): TextSend => {
+        const start = offset;
+        offset += part.length;
+        const partEntities = parts.length > 1 ? sliceMessageEntities(entities, start, part.length) : entities;
+        const unsent: UnsentText = {text: part, entities: partEntities, messages: parts.length > 1 ? 1 : textMessageCount || 1};
+        const dice = diceEmojis?.includes(part.trim()) && part.trim();
+        if(dice) {
+          const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: {_: 'inputMediaDice', emoticon: dice}, settleOnQueued});
+          return {sent, part: unsent};
+        }
+
+        const sent = appMessagesManager.sendText({
+          ...sendTextParams,
+          ...sendingParams,
+          text: part,
+          entities: partEntities,
+          richMessage,
+          noWebPage: richMessage ? true : sendTextParams.noWebPage,
+          webPage: richMessage || index ? undefined : sendTextParams.webPage,
+          webPageOptions: richMessage ? undefined : sendTextParams.webPageOptions,
+          invertMedia: richMessage ? undefined : sendTextParams.invertMedia,
+          settleOnQueued
+        });
+        return {sent, part: unsent};
       });
+      queued = settleTextSends(sends).then(() => true, (error: ApiError) => {
+        if(error.unsent) onUnsent?.(error.unsent, richMessage?.output);
+        return !error.unsent;
+      });
+    }
+
+    // * what of the media and the forwarding reached no message, to be sent again; each settles once queued, a
+    // * failure from there on showing on the message
+    let unqueued: {media?: InputMedia, forwarding?: ChatInput['forwarding']};
+    const attached: Promise<void>[] = [];
+    if(media) {
+      const sent = appMessagesManager.sendOther({...sendingParams, inputMedia: media, settleOnQueued: true});
+      attached.push(Promise.resolve(sent).catch((error: ApiError) => {
+        if(!error?.queued) (unqueued ??= {}).media = media;
+      }));
     }
 
     for(const fromPeerId in forwarding) {
       const mids = forwarding[fromPeerId];
-      if(mids.length === 1) {
-        const msg = await rootScope.managers.appMessagesManager.getMessageByPeer(
-          fromPeerId.toPeerId(),
-          mids[0]
-        ) as Message.message;
-        if(msg?.pFlags?.fakeForSavedMusic) {
+      const msg = forwardedAlone.get(fromPeerId);
+      const failed = (error: ApiError) => {
+        ((unqueued ??= {}).forwarding ??= {})[fromPeerId as any as PeerId] = error?.unsentMids || mids;
+      };
+      if(msg) {
+        if(msg.pFlags?.fakeForSavedMusic) {
           const doc = (msg.media as MessageMedia.messageMediaDocument).document as MyDocument;
-          rootScope.managers.appMessagesManager.sendOther({
+          const sent = appMessagesManager.sendOther({
             ...sendingParams,
-            inputMedia: {_: 'inputMediaDocument', id: getDocumentInput(doc), pFlags: {}}
+            inputMedia: {_: 'inputMediaDocument', id: getDocumentInput(doc), pFlags: {}},
+            settleOnQueued: true
           });
-          rootScope.managers.appMessagesManager.deleteMessageFromHistoryStorage(
-            fromPeerId.toPeerId(),
-            mids[0]
-          );
+          // * kept until it has its message, to be sent again otherwise
+          attached.push(Promise.resolve(sent).then(() => {
+            if(keepForwardSources) return;
+            managers.appMessagesManager.deleteMessageFromHistoryStorage(
+              fromPeerId.toPeerId(),
+              mids[0]
+            );
+          }, failed));
           continue;
         }
       }
 
-      rootScope.managers.appMessagesManager.forwardMessages({
+      attached.push(appMessagesManager.forwardMessages({
         ...forwardParams,
         ...sendingParams,
         fromPeerId: fromPeerId.toPeerId(),
-        mids
-      }).catch(async(err: ApiError) => {
-        if(err.type === 'VOICE_MESSAGES_FORBIDDEN') {
-          toastNew({
-            langPackKey: 'Chat.SendVoice.PrivacyError',
-            langPackArguments: [await wrapPeerTitle({peerId: sendingParams.peerId})]
-          });
-        }
-      });
+        mids,
+        settleOnQueued: true
+      }).catch(failed));
     }
 
-    return {value, messageCount};
+    return {value, messageCount, queued, unqueued: Promise.all(attached).then(() => unqueued)};
   }
 
+  /**
+   * As Android has it: the field is read as it is pressed and let go of whole as the message goes, once the checks
+   * before the send (slow mode, payment) are through; one the checks stop stays where it was. A press while a
+   * message is checked, before it leaves the field, does nothing.
+   */
   public async sendMessage(force = false, ephemeralCommandReceiverId?: UserId) {
+    if(this.editMsgId) {
+      return this.saveEditedMessage();
+    }
+
+    const flags = this.takeSendingFlags();
+    if(this.sendingMessage) {
+      return;
+    }
+
+    const sending = this.sendingMessage = this.sendFieldMessage(force, ephemeralCommandReceiverId, flags);
+    try {
+      await sending;
+    } finally {
+      if(this.sendingMessage === sending) this.sendingMessage = undefined;
+    }
+  }
+
+  /**
+   * Send Without Sound and Schedule Message set their flag right before they send, at once: the flags belong to
+   * that press alone, and never stay on the field for the next message
+   */
+  private takeSendingFlags(): SendingFlags {
+    const {scheduleDate, scheduleRepeatPeriod, sendSilent} = this;
+    this.resetSendingFlags();
+    return {scheduleDate, scheduleRepeatPeriod, sendSilent};
+  }
+
+  private async sendFieldMessage(force: boolean, ephemeralCommandReceiverId: UserId, flags: SendingFlags) {
+    const {chat} = this;
+    if(!ephemeralCommandReceiverId && !this.verifyEphemeralCommand()) {
+      return;
+    }
+
+    if(chat.type === ChatType.Scheduled && !force) {
+      // the press goes on in the schedule picker: the send it makes goes without sound if this press did
+      this.scheduleSending(() => {
+        this.sendSilent = flags.sendSilent;
+        this.sendMessage(true);
+      });
+      return;
+    }
+
+    const middleware = this.getMiddleware();
+    const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
+    const inputGeneration = this.inputValueGeneration;
+    const isCurrent = () => middleware() && !this.editMsgId &&
+      this.inputValueGeneration === inputGeneration && contentIsCurrent(this.messageInputEditor);
+    if(!(await this.checkWelcomeMessagesLimit()) || !isCurrent()) {
+      return;
+    }
+
+    // * asked only of what is there to send
+    if(
+      (!this.isInputEmpty() || this.forwarding) &&
+      (!(await this.isSendingConfirmed()) || !isCurrent())
+    ) {
+      return;
+    }
+
+    const sendingParams: MessageSendingParams = {
+      ...chat.getMessageSendingParams(),
+      scheduleDate: flags.scheduleDate,
+      scheduleRepeatPeriod: flags.scheduleRepeatPeriod,
+      silent: flags.sendSilent,
+      ...(ephemeralCommandReceiverId ? {
+        ephemeral: true,
+        ephemeralReceiverId: ephemeralCommandReceiverId
+      } : {})
+    };
+    const {forwarding} = this;
+    const ephemeral = !!sendingParams.ephemeral;
+    // the welcome composer keeps no draft, and the one it would clear is the group's own
+    const clearDraft = !this.isWelcomeComposer;
+    // what goes, as it is read right below
+    const {totalEntities} = this.getValueAndEntities(this.messageInput);
+    let left = false;
+    let restoreUnsent: ReturnType<ChatInput['keepUnsentText']>;
+    // * whether the field holds just what this send put back into it
+    let isRestoredText: () => boolean;
+    const restoreForward = forwarding && this.keepUnsentForward(() => isRestoredText?.());
+    const result = await ChatInput.sendMessageWithForward({
+      inputField: this.messageInputField,
+      collapseInputField: () => this.setMessageInputExpanded(false, true),
+      sendingParams,
+      chatType: chat.type,
+      forwarding,
+      forwardParams: forwarding ? {
+        dropAuthor: !this.forwardingHasProtectedRichMessages &&
+          this.forwardElements &&
+          this.forwardElements.hideSender.checkboxField.checked,
+        dropCaptions: !this.forwardingHasProtectedRichMessages && this.isDroppingCaptions()
+      } : undefined,
+      sendTextParams: {
+        noWebPage: this.noWebPage,
+        webPage: this.getWebPagePromise ? undefined : this.willSendWebPage,
+        webPageOptions: this.webPageOptions,
+        invertMedia: this.willSendWebPage ? this.invertMedia : undefined,
+        clearDraft
+      },
+      slowModeParams: this.getDefaultParamsForSlowModeTooltip(),
+      paidMessageInterceptor: this.paidMessageInterceptor,
+      ephemeral,
+      onSending: (textMessages) => {
+        // the field goes whole, with what was typed or chosen while it was checked, as Android has it; one gone with
+        // its chat, or holding an edit by now, is left alone
+        if(!middleware() || this.editMsgId) {
+          return;
+        }
+
+        // its text flies into its message, when it goes alone as one
+        if(textMessages === 1 && !forwarding && !flags.scheduleDate && !ephemeral && !sendingParams.suggestedPost) {
+          chat.bubbles?.sendFlights?.captureText({
+            field: this.rowsWrapper,
+            input: this.messageInput,
+            reply: this.helperType === 'reply' ? this.replyElements?.container : undefined
+          });
+        }
+
+        left = true;
+        // the next press has a field of its own now, while the rest of this one goes
+        this.sendingMessage = undefined;
+        // the draft clears its text asks for come back after the field moved on to the next message
+        const keepsDraft = clearDraft && !PEER_EXCEPTIONS.has(chat.type);
+        const ownSend = textMessages && keepsDraft && !ephemeral ?
+          {clears: textMessages, until: Date.now() + OWN_DRAFT_CLEAR_TIMEOUT} :
+          undefined;
+        if(ownSend) this.ownSends.push(ownSend);
+        if(textMessages) restoreUnsent = this.keepUnsentText(keepsDraft, ownSend, sendingParams.effect);
+
+        this.forgetWebPage();
+        this.clearInput(false);
+        // a suggested post's helper goes once it is sent, as before
+        if(!this.suggestedPost) {
+          this.clearHelper();
+        }
+        this.setMessageInputExpanded(false, true);
+        this.updateSendBtn();
+      },
+      onUnsent: (unsent, richMessage) => isRestoredText = restoreUnsent?.(unsent, richMessage)
+    });
+
+    // * ahead of the checks below: a failure is said even once the chat is closed
+    if(result && forwarding) {
+      result.unqueued.then((unqueued) => unqueued?.forwarding && restoreForward(unqueued.forwarding));
+    }
+
+    if(!result || !result.messageCount || !left || !middleware()) {
+      return;
+    }
+
+    if(!ephemeral && !PEER_EXCEPTIONS.has(chat.type)) {
+      chat.bubbles.readAllHistory(true);
+    }
+
+    this.suppressDraftSyncForUnsupportedRichMessage = false;
+    this.pushRecentEmoji(totalEntities);
+    if(sendingParams.suggestedPost && this.suggestedPost === sendingParams.suggestedPost) {
+      this.clearHelper();
+    }
+
+    this.updateSendBtn();
+    this.onMessageSent2?.();
+  }
+
+  /** Puts back the text of a send that failed before its message was queued, unless something newer is there */
+  private keepUnsentText(keepsDraft: boolean, ownSend: OwnSend, effect: DocId) {
+    const {noWebPage} = this;
+    const managers = getLastingManagers(this.managers);
+    // * the account shown as the text left the field is the one that wrote it
+    const {myId} = rootScope;
+    const {peerId, threadId, monoforumThreadId} = this.chat;
+    const replyTo = this.helperType === 'reply' && this.getReplyTo();
+    const loadAt = this.richMessageInputFocusTimeout && this.richMessageInputFocusAt;
+
+    return ({text, entities, messages}: UnsentText, richMessage?: RichMessage) => {
+      // the parts that were queued still clear the draft, which is not to take this text away
+      if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
+      const {messageInput} = this;
+      const isOpen = isFieldOfChat(this, peerId, threadId, monoforumThreadId);
+      if(!isOpen && keepsDraft) {
+        // a draft written there since is newer
+        managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage, myId);
+      } else if(isOpen && !this.editMsgId && this.isInputEmpty()) {
+        this.noWebPage = noWebPage;
+        if(replyTo && !this.helperType) this.initMessageReply(replyTo);
+        const focused = messageInput.ownerDocument.activeElement === messageInput;
+        const value = draftTextWithEntities({message: text, entities} as DraftMessage.draftMessage);
+        this.setInputValue(value, false, focused, undefined, richMessage);
+        this.setEffect(effect);
+        if(focused && loadAt) this.scheduleRichMessageInput(loadAt);
+        return captureInputContent(messageInput);
+      } else {
+        console.warn('unsent text dropped: no room for it', peerId);
+        if(isOpen) toastNew({langPackKey: 'Error.AnError'});
+      }
+    };
+  }
+
+  /** A check that the field is still this account's and chat's, with no helper on it */
+  private captureFreeField() {
+    const session = getAccountSession();
+    const {peerId, threadId, monoforumThreadId} = this.chat;
+    return () => !isSessionLeaving(session) && !this.helperType && isFieldOfChat(this, peerId, threadId, monoforumThreadId);
+  }
+
+  /** Says what of a forward reached no message, and puts it back to be sent again while its chat is still open */
+  private keepUnsentForward(isRestoredText: () => boolean) {
+    const session = getAccountSession();
+    const {peerId} = this.chat;
+    const isFreeField = this.captureFreeField();
+    return (forwarding: ChatInput['forwarding']) => {
+      // * nothing is said over another account
+      if(isSessionLeaving(session)) {
+        console.warn('forward was not sent', peerId);
+        return;
+      }
+
+      toastNew({langPackKey: 'Error.AnError'});
+      // * text typed since would take it along: Enter is to send that alone
+      const isFree = () => isFreeField() && (this.isInputEmpty() || isRestoredText());
+      // * the failure is said already
+      if(isFree()) this.initMessagesForward(forwarding, isFree).catch(console.error);
+    };
+  }
+
+  private forgetOwnSend(ownSend: OwnSend) {
+    indexOfAndSplice(this.ownSends, ownSend);
+  }
+
+  /**
+   * A draft update of this chat while messages that left the field are on their way (a global monoforum chat
+   * sends into its threads): the clear one of their sends asks for, or a draft that would fill the field —
+   * saved before it went, or from another device meanwhile. Both are what was there before it went.
+   */
+  private takeOwnDraftUpdate(
+    peerId: PeerId,
+    threadId: number,
+    monoforumThreadId: PeerId,
+    hasDraft: boolean,
+    force: boolean
+  ) {
+    const {chat} = this;
+    const now = Date.now();
+    this.ownSends = this.ownSends.filter(({until}) => until > now);
+    if(
+      !this.ownSends.length ||
+      chat.peerId !== peerId ||
+      chat.threadId !== threadId ||
+      (chat.monoforumThreadId !== monoforumThreadId && !(chat.isMonoforum && !chat.monoforumThreadId))
+    ) {
+      return false;
+    }
+
+    if(hasDraft) {
+      // one forced on the field (a link that fills it) still does
+      return !force;
+    }
+
+    if(!force) {
+      return true;
+    }
+
+    const ownSend = this.ownSends.find(({clears}) => clears);
+    if(!ownSend) {
+      return false;
+    }
+
+    if(!--ownSend.clears) {
+      this.forgetOwnSend(ownSend);
+    }
+
+    return true;
+  }
+
+  private async saveEditedMessage() {
     const {editMsgId, chat} = this;
-    if(!editMsgId && !ephemeralCommandReceiverId && !this.verifyEphemeralCommand()) {
-      return;
-    }
-
-    if(chat.type === ChatType.Scheduled && !force && !editMsgId) {
-      this.scheduleSending();
-      return;
-    }
-
     const {peerId} = chat;
     const middleware = this.getMiddleware();
     const contentIsCurrent = captureInputContent(this.messageInputField.input, this.messageInputEditor);
@@ -5128,62 +5636,6 @@ export default class ChatInput {
     }
 
     const {noWebPage} = this;
-    const sendingParams = {
-      ...this.chat.getMessageSendingParams(),
-      ...(ephemeralCommandReceiverId ? {
-        ephemeral: true,
-        ephemeralReceiverId: ephemeralCommandReceiverId
-      } : {})
-    };
-
-    if(!editMsgId) {
-      const isEphemeral = !!sendingParams.ephemeral;
-      const result = await ChatInput.sendMessageWithForward({
-        inputField: this.messageInputField,
-        collapseInputField: () => this.setMessageInputExpanded(false, true),
-        sendingParams,
-        chatType: chat.type,
-        forwarding: this.forwarding,
-        forwardParams: this.forwarding ? {
-          dropAuthor: !this.forwardingHasProtectedRichMessages &&
-            this.forwardElements &&
-            this.forwardElements.hideSender.checkboxField.checked,
-          dropCaptions: !this.forwardingHasProtectedRichMessages && this.isDroppingCaptions()
-        } : undefined,
-        sendTextParams: {
-          noWebPage,
-          webPage: this.getWebPagePromise ? undefined : this.willSendWebPage,
-          webPageOptions: this.webPageOptions,
-          invertMedia: this.willSendWebPage ? this.invertMedia : undefined,
-          // the welcome composer keeps no draft, and the one it would clear is the group's own
-          clearDraft: !this.isWelcomeComposer
-        },
-        slowModeParams: this.getDefaultParamsForSlowModeTooltip(),
-        paidMessageInterceptor: this.paidMessageInterceptor,
-        ephemeral: isEphemeral
-      });
-
-      if(!result || !result.messageCount || !isCurrent()) {
-        return;
-      }
-
-      if(isEphemeral) {
-        this.onMessageSent(true, true, true);
-      } else if(PEER_EXCEPTIONS.has(this.chat.type)) {
-        this.onMessageSent(true);
-      } else {
-        this.onMessageSent(false, false);
-      }
-      if(this.suggestedPost) this.clearHelper();
-      // this.onMessageSent();
-
-      if(!result.value) {
-        this.onMessageSent();
-      }
-
-      return;
-    }
-
     const {value, entities} = getRichValueWithCaret(this.messageInputField.input, true, false);
     const message = this.editMessage;
     const canUseRichMessage = !message.media || message.media._ === 'messageMediaWebPage';
@@ -5294,7 +5746,7 @@ export default class ChatInput {
     }
 
     if(document.sticker && getStickerEffectThumb(document) && !rootScope.premium && !ignoreNoPremium) {
-      showPremiumPopup({feature: 'premium_stickers'});
+      hotReloadGuard.showPremiumPopup({feature: 'premium_stickers'});
       return false;
     }
 
@@ -5307,11 +5759,20 @@ export default class ChatInput {
       return false;
     }
 
+    if(!(await this.isSendingConfirmed())) {
+      return false;
+    }
+
     if(!isEphemeral) {
       const preparedPaymentResult = await this.paidMessageInterceptor.prepareStarsForPayment(1);
       if(preparedPaymentResult === PAYMENT_REJECTED) return;
 
       sendingParams.confirmedPaymentResult = preparedPaymentResult;
+    }
+
+    // the sticker or the GIF flies from where it was chosen into its message
+    if(target && !isEphemeral && !sendingParams.scheduleDate) {
+      this.chat.bubbles?.sendFlights?.captureDocument({target, document});
     }
 
     this.managers.appMessagesManager.sendFile({
@@ -5367,6 +5828,7 @@ export default class ChatInput {
     const f = async() => {
       const middleware = this.getMiddleware();
       const generation = ++this.messageEditingGeneration;
+      ++this.seq;
       const inputGeneration = this.inputValueGeneration;
       const contentIsCurrent = captureInputContent(this.messageInput, this.messageInputEditor);
       const isCurrent = () => middleware() && generation === this.messageEditingGeneration &&
@@ -5500,8 +5962,14 @@ export default class ChatInput {
     }
   }
 
-  public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}) {
-    const f = async() => {
+  /**
+   * Resolves with whether it attached: not to another chat opened while the preview loaded, not over an edit or a
+   * forward asked for meanwhile, nor once `isWanted` says no
+   */
+  public initMessagesForward(fromPeerIdsMids: {[fromPeerId: PeerId]: number[]}, isWanted?: () => boolean) {
+    const f = async(isWanted?: () => boolean) => {
+      const {peerId, threadId, monoforumThreadId} = this.chat;
+      const request = ++this.seq;
       // const peerTitles: string[]
       const fromPeerIds = Object.keys(fromPeerIdsMids).map((fromPeerId) => fromPeerId.toPeerId());
       const smth: Set<string> = new Set();
@@ -5549,25 +6017,6 @@ export default class ChatInput {
         }
       });
 
-      const {forwardElements} = this;
-      this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
-      const authorForm = findUpTag(forwardElements.showSender.checkboxField.label, 'FORM');
-      const captionForm = findUpTag(forwardElements.showCaption.checkboxField.label, 'FORM');
-      authorForm.classList.toggle('hide', hasProtectedRichMessages);
-      captionForm.classList.toggle('hide', hasProtectedRichMessages || !messagesWithCaptionsLength);
-      const hideCaption = forwardElements.hideCaption.checkboxField.checked;
-      if(hasProtectedRichMessages) {
-        forwardElements.showSender.checkboxField.setValueSilently(true);
-        forwardElements.showCaption.checkboxField.setValueSilently(true);
-      } else if(messagesWithCaptionsLength && hideCaption) {
-        forwardElements.hideSender.checkboxField.setValueSilently(true);
-      } else if(this.forwardWasDroppingAuthor !== undefined) {
-        (this.forwardWasDroppingAuthor ? forwardElements.hideSender : forwardElements.showSender).checkboxField.setValueSilently(true);
-      }
-
-      const titleKey: LangPackKey = forwardElements.showSender.checkboxField.checked ? 'Chat.Accessory.Forward' : 'Chat.Accessory.Hidden';
-      const title = i18n(titleKey, [length]);
-
       const senderTitles = document.createDocumentFragment();
       if(peerTitles.length < 3) {
         senderTitles.append(...join(peerTitles, false));
@@ -5608,9 +6057,34 @@ export default class ChatInput {
         );
       }
 
+      if(request !== this.seq || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isWanted && !isWanted()) return false;
+
+      const {forwardElements} = this;
+      this.forwardingHasProtectedRichMessages = hasProtectedRichMessages;
+      const authorForm = findUpTag(forwardElements.showSender.checkboxField.label, 'FORM');
+      const captionForm = findUpTag(forwardElements.showCaption.checkboxField.label, 'FORM');
+      authorForm.classList.toggle('hide', hasProtectedRichMessages);
+      captionForm.classList.toggle('hide', hasProtectedRichMessages || !messagesWithCaptionsLength);
+      const hideCaption = forwardElements.hideCaption.checkboxField.checked;
+      if(hasProtectedRichMessages) {
+        forwardElements.showSender.checkboxField.setValueSilently(true);
+        forwardElements.showCaption.checkboxField.setValueSilently(true);
+      } else if(messagesWithCaptionsLength && hideCaption) {
+        forwardElements.hideSender.checkboxField.setValueSilently(true);
+      } else if(this.forwardWasDroppingAuthor !== undefined) {
+        (this.forwardWasDroppingAuthor ? forwardElements.hideSender : forwardElements.showSender).checkboxField.setValueSilently(true);
+      }
+
+      const titleKey: LangPackKey = forwardElements.showSender.checkboxField.checked ? 'Chat.Accessory.Forward' : 'Chat.Accessory.Hidden';
+      const title = i18n(titleKey, [length]);
+
       const newReply = this.setTopInfo({
         type: 'forward',
-        callerFunc: f,
+        // * who restores the helper has nothing to do with a failure
+        callerFunc: (isWanted?: () => boolean) => f(isWanted).catch((error) => {
+          console.error(error);
+          toastNew({langPackKey: 'Error.AnError'});
+        }),
         title,
         subtitle: subtitleFragment
       });
@@ -5624,9 +6098,10 @@ export default class ChatInput {
 
       this.setCurrentHover(this.forwardHover, newReply);
       this.forwarding = fromPeerIdsMids;
+      return true;
     };
 
-    f();
+    return f(isWanted);
   }
 
   public getChatInputReplyToFromMessage(message: MyMessage, quote?: MessageSendingParams['replyToQuote']) {
@@ -5647,10 +6122,15 @@ export default class ChatInput {
   }
 
   public async initMessageReply(replyTo: ReturnType<ChatInput['getReplyTo']>) {
+    // * choosing the reply shown again is a choice too: what was asked for before it is not to replace it
+    const request = ++this.seq;
     if(deepEqual(this.getReplyTo(), replyTo)) {
+      // * nor is an edit still loading
+      ++this.messageEditingGeneration;
       return;
     }
 
+    const {peerId, threadId, monoforumThreadId} = this.chat;
     let {replyToMsgId, replyToQuote, replyToPeerId, replyToPollOption} = replyTo;
     replyToPeerId ??= this.chat.peerId;
     let message = await (
@@ -5658,7 +6138,8 @@ export default class ChatInput {
         this.managers.appMessagesManager.getMessageByPeer(replyToPeerId, replyToMsgId) :
         this.chat.getMessage(replyToMsgId)
     );
-    if(isEphemeralMessage(message) && message.pFlags.out) {
+    // * in another chat by now, it would quote this one's message there
+    if(request !== this.seq || !isFieldOfChat(this, peerId, threadId, monoforumThreadId) || isEphemeralMessage(message) && message.pFlags.out) {
       return;
     }
     this.replyIsEphemeral = isEphemeralMessage(message);
@@ -5814,6 +6295,8 @@ export default class ChatInput {
 
   public clearHelper(type?: ChatInputHelperType, willHaveHelper?: boolean) {
     if(type !== 'edit' || !willHaveHelper) ++this.messageEditingGeneration;
+    // * taking off the helper shown cancels what was still loading to replace it
+    if(!type && this.helperType) ++this.seq;
     // the field takes its plain schema back before it is cleared and the draft is restored: a
     // restore begun in the editor that is about to be replaced would be dropped as stale
     this.richMessageInput?.requireRich(false);
@@ -5917,9 +6400,13 @@ export default class ChatInput {
     }
 
     let richMessageSet = false;
-    const editor = this.messageInputEditor;
-    if(richMessage && editor) {
-      richMessageSet = editor.setRichMessage(richMessage);
+    if(richMessage && this.messageInputEditor) {
+      if(!canSafelyEditRichMessage(richMessage)) {
+        toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
+        return false;
+      }
+      this.richMessageInput?.prepareForRichMessage();
+      richMessageSet = this.messageInputEditor.setRichMessage(richMessage);
       if(!richMessageSet) {
         toastNew({langPackKey: 'RichMessage.Error.UnsupportedContent'});
         return false;
@@ -6054,7 +6541,7 @@ export default class ChatInput {
     showSuggestPostPopup({HotReloadGuard: SolidJSHotReloadGuardProvider, suggestChange: !!initial?.changeMid, initialStars: initial?.stars, initialTimestamp: initial?.timestamp, onFinish: (payload) => {
       const balance = +useStars()() || 0;
       if(!this.chat.canManageDirectMessages && payload.stars && payload.stars > balance) {
-        showStarsPopup({spendPurposePeerId: this.chat.peerId});
+        hotReloadGuard.showStarsPopup({spendPurposePeerId: this.chat.peerId});
         return;
       }
 
@@ -6319,3 +6806,6 @@ export default class ChatInput {
     return !!this.editMessage?.grouped_id;
   }
 }
+
+// a method edited here takes effect on the open chats' inputs, without a reload (see @helpers/hotRegistry)
+if(import.meta.hot) import.meta.hot.accept();

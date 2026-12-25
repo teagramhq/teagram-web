@@ -17,6 +17,7 @@ import {toastNew} from '@components/toast';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
 import {i18n} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import tsNow from '@helpers/tsNow';
 import {useAppConfig} from '@stores/appState';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -423,6 +424,7 @@ const InviteFriends = () => {
   };
 
   const revokeInvite = async(invite: Invite) => {
+    const managers = bindManagersToSession(rootScope.managers);
     try {
       await confirmationPopup({
         titleLangKey: 'Teagram.Invite.RevokeTitle',
@@ -435,7 +437,7 @@ const InviteFriends = () => {
 
     setRevokingId(String(invite.id));
     try {
-      await rootScope.managers.appAccountManager.revokeUserInvite(invite.id);
+      await managers.appAccountManager.revokeUserInvite(invite.id);
       const result = await loadInvites();
       if(!result) return;
       const refreshed = result.invites.find((item) => String(item.id) === String(invite.id));

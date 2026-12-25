@@ -1,4 +1,5 @@
 import SuperMessagePort from '@lib/superMessagePort';
+import {decryptLocalData, encryptLocalData} from '@lib/crypto/utils/aesLocal';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import deferredPromise from '@helpers/cancellablePromise';
 import handleMediaSendFailure from '@components/popups/mediaSendError';
@@ -141,6 +142,17 @@ describe('SuperMessagePort structured-clone failures', () => {
       expect(ackPromise).rejects.toMatchObject({type: 'DATA_CLONE_ERROR'})
     ]);
     expect(client.awaitingCount).toBe(0);
+  });
+
+  test('keeps the name of the error a wrong key gives, which the encrypted storage tells it by', async() => {
+    const {client, worker} = createPair();
+    const [key, otherKey] = await Promise.all([0, 1].map(() =>
+      crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, true, ['encrypt', 'decrypt'])
+    ));
+    const {value: encryptedData} = await encryptLocalData({key, data: new TextEncoder().encode('{}')});
+    worker.addEventListener('call', () => decryptLocalData({key: otherKey, encryptedData}));
+
+    await expect(client.invoke('call', {kind: 'value'})).rejects.toMatchObject({name: 'OperationError'});
   });
 
   test('preserves transferable results and drops only an uncloneable void invoke', async() => {
@@ -352,5 +364,25 @@ describe('media uploads across the manager worker port', () => {
     expect(dispatchEvent.mock.calls.filter(([event]) => event === 'message_error')).toHaveLength(2);
     expect(invokeApi.mock.calls.some(([method]) => method === 'messages.sendMultiMedia')).toBe(false);
     expect(mediaMocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  });
+});
+
+describe('the text of a failed send across the manager worker port', () => {
+  test('reaches the caller and stays out of the logs of both ends', async() => {
+    const {client, worker} = createPair();
+    const unsent = {text: 'private words', messages: 1};
+    worker.addEventListener('call', (): Promise<never> => Promise.reject({type: 'OFFLINE', unsent}));
+    const logged: unknown[][] = [];
+    const record = (...args: unknown[]): void => void logged.push(args);
+    (worker as any).log.error = record;
+    (client as any).log.debug = record;
+
+    const promise = client.invoke('call', {kind: 'value'});
+    (client as any).debug = true;
+    await expect(promise).rejects.toEqual({type: 'OFFLINE', unsent});
+
+    const output = JSON.stringify(logged);
+    expect(output.match(/OFFLINE/g)).toHaveLength(2);
+    expect(output).not.toContain('private words');
   });
 });

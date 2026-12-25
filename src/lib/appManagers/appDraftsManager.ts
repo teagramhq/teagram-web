@@ -5,7 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
-import {MessageEntity, DraftMessage, MessagesSaveDraft, InputReplyTo, InputRichMessage, Update} from '@layer';
+import {MessageEntity, DraftMessage, MessagesSaveDraft, InputReplyTo, InputRichMessage, Update, RichMessage} from '@layer';
 import type {ReferenceContext} from '@lib/storages/references';
 import tsNow from '@helpers/tsNow';
 import assumeType from '@helpers/assumeType';
@@ -524,8 +524,17 @@ export class AppDraftsManager extends AppManager {
       return promise;
     }
 
-    // Local clearing after send cancels preparation, but retains the queue until
-    // any already dispatched write settles so a new draft cannot overtake it.
+    this.cancelDraftSync(key);
+    return true;
+  }
+
+  /**
+   * Local clearing after send cancels preparation, but retains the queue until
+   * any already dispatched write settles so a new draft cannot overtake it. A
+   * save still waiting there would reach the server after the send's
+   * `clear_draft` and bring the draft back.
+   */
+  private cancelDraftSync(key: string) {
     const previousSync = this.draftSyncStates.get(key);
     if(previousSync) {
       const id = ++this.draftSyncId;
@@ -537,7 +546,6 @@ export class AppDraftsManager extends AppManager {
         this.protectDraftSync(key);
       });
     }
-    return true;
   }
 
   public clearAllDrafts() {
@@ -578,27 +586,48 @@ export class AppDraftsManager extends AppManager {
         notify: true,
         force: true
       });
+      this.cancelDraftSync(this.getKey(peerId, monoforumThreadId));
     }
   }
 
-  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[]) {
+  /**
+   * Keeps a send of `userId` that reached no message as the draft, unless one is there or the slot holds
+   * another account by now: checked and written in one turn. Not forced on an open field: another tab may
+   * be typing there, ahead of its own save
+   */
+  public restoreDraft(peerId: PeerId, threadId: number, message: string, entities: MessageEntity[], richMessage: RichMessage, userId: PeerId) {
+    if(this.rootScope.myId !== userId) {
+      this.log.warn('unsent text dropped: the slot holds another account', peerId);
+      return;
+    }
+
+    if(this.getDraft(peerId, threadId)) {
+      this.log.warn('unsent text dropped: the chat has a newer draft', peerId);
+      return;
+    }
+
+    this.setDraft(peerId, threadId, message, entities, richMessage, false);
+  }
+
+  public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage, force = true) {
     const draft: DraftMessage.draftMessage = {
       _: 'draftMessage',
       date: tsNow(true),
-      message,
+      message: richMessage ? '' : message,
       pFlags: {},
-      entities
+      entities: richMessage ? undefined : entities,
+      ...(richMessage && {rich_message: richMessage})
     };
 
     if(threadId) {
-      this.syncDraft({peerId, threadId, localDraft: draft, saveOnServer: false, force: true});
+      this.syncDraft({peerId, threadId, localDraft: draft, saveOnServer: false, force});
     } else {
       this.saveDraft({
         peerId,
         threadId,
         draft,
         notify: true,
-        force: true
+        force
       });
     }
   }

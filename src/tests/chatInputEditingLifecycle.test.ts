@@ -6,7 +6,12 @@ import {registerChatInputEditor} from '@components/chat/inputEditor/registry';
 import type {ChatInputEditor} from '@components/chat/inputEditor/types';
 import rootScope from '@lib/rootScope';
 import deferredPromise from '@helpers/cancellablePromise';
+import {PAYMENT_REJECTED} from '@components/chat/paidMessagesInterceptor';
 import type {DraftMessage, Message, MessageEntity, RichMessage} from '@layer';
+import type {AppManagers} from '@lib/managers';
+import apiManagerProxy from '@lib/apiManagerProxy';
+import {createProxiedManagersForAccount} from '@lib/getProxiedManagers';
+import confirmReactionQueued from '@components/stories/confirmReactionQueued';
 
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 
@@ -305,7 +310,7 @@ test('logs and reports a rich-message restore error after the editor loads', asy
     ChatInput.prototype.setInputValue.apply(host, args);
 
   ChatInput.prototype.setInputValue.call(host, '', true, false, undefined, completeRichMessage);
-  host.richMessageInput = {editor, richReady: Promise.resolve()};
+  host.richMessageInput = {editor, richReady: Promise.resolve(), prepareForRichMessage: vi.fn()};
   pending.resolve();
 
   await vi.waitFor(() => expect(logError).toHaveBeenCalledWith('Failed to restore rich message in the composer', error));
@@ -409,7 +414,7 @@ function setupSending() {
   const options: Parameters<typeof ChatInput.sendMessageWithForward>[0] = {
     sendingParams: {peerId: 42 as PeerId},
     chatType: ChatType.Chat,
-    slowModeParams: {peerId: 42 as PeerId, managers: rootScope.managers, element: document.createElement('div')},
+    slowModeParams: {peerId: 42 as PeerId, managers: managers as unknown as AppManagers, element: document.createElement('div')},
     paidMessageInterceptor: {prepareStarsForPayment: pay} as unknown as Parameters<typeof ChatInput.sendMessageWithForward>[0]['paidMessageInterceptor']
   };
   return {
@@ -471,31 +476,51 @@ test.each([false, true])('does not read a changed rich document after waiting fo
 });
 
 
-for(const interruption of ['none', 'peer', 'typed', 'new-edit'] as const) test(`only cleans the submitted composer after send (interruption=${interruption})`, async() => {
-  const pending = deferredPromise<{value: string, messageCount: number}>();
-  const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockReturnValueOnce(pending);
+for(const interruption of ['none', 'peer', 'typed', 'rewritten', 'new-edit'] as const) test(`only cleans the submitted composer after send (interruption=${interruption})`, async() => {
+  const pending = deferredPromise<void>();
+  const send = vi.spyOn(ChatInput, 'sendMessageWithForward').mockImplementationOnce(async({onSending}) => {
+    await pending;
+    onSending(1);
+    return {value: 'Submitted', messageCount: 1, queued: Promise.resolve(true), unqueued: Promise.resolve(undefined)};
+  });
   let current = true;
   let revision = 1;
-  const host = {
+  const input = document.createElement('div');
+  input.textContent = 'Submitted';
+  const host = Object.assign(Object.create(ChatInput.prototype), {
     editMsgId: undefined as number,
     inputValueGeneration: 0,
+    ownSends: [],
     getMiddleware: () => () => current,
-    messageInputEditor: {captureSelection: () => ({revision})},
-    messageInputField: {input: document.createElement('div')},
-    chat: {type: ChatType.Chat, peerId: 42, getMessageSendingParams: () => ({peerId: 42})},
+    messageInput: input,
+    richMessageInput: {
+      editor: {captureSelection: () => ({revision}), isEmpty: () => false, getLegacyValueIfLossless: () => ({})},
+      field: {input}
+    },
+    effect: (): undefined => undefined,
+    chat: {type: ChatType.Chat, peerId: 42, getMessageSendingParams: () => ({peerId: 42}), bubbles: {readAllHistory: vi.fn()}},
+    managers: {appEmojiManager: {pushRecentEmoji: vi.fn()}},
     verifyEphemeralCommand: () => true,
     checkWelcomeMessagesLimit: () => Promise.resolve(true),
     getDefaultParamsForSlowModeTooltip: () => ({}),
-    onMessageSent: vi.fn()
-  };
+    clearInput: vi.fn(),
+    clearHelper: vi.fn(),
+    setMessageInputExpanded: vi.fn(),
+    updateSendBtn: vi.fn()
+  }) as any;
   try {
-    const task = ChatInput.prototype.sendMessage.call(host as unknown as ChatInput);
+    const task = host.sendMessage();
+    await vi.waitFor(() => expect(send).toHaveBeenCalled());
     if(interruption === 'peer') current = false;
-    if(interruption === 'typed') ++revision;
+    if(interruption === 'typed') ++revision, input.textContent = 'Submitted and more';
+    if(interruption === 'rewritten') ++revision, input.textContent = 'Something else';
     if(interruption === 'new-edit') host.editMsgId = 2;
-    pending.resolve({value: 'Submitted', messageCount: 1});
+    pending.resolve();
     await task;
-    expect(host.onMessageSent).toHaveBeenCalledTimes(interruption === 'none' ? 1 : 0);
+    // the field goes whole, with what was typed while it was checked; one gone or holding an edit stays
+    const left = interruption !== 'peer' && interruption !== 'new-edit';
+    expect(host.clearInput).toHaveBeenCalledTimes(left ? 1 : 0);
+    expect(host.chat.bubbles.readAllHistory).toHaveBeenCalledTimes(left ? 1 : 0);
   } finally {
     send.mockRestore();
   }
@@ -541,6 +566,210 @@ test('keeps the submitted forwarding selection stable while preparation waits', 
     await task;
     expect(sending.pay).toHaveBeenCalledWith(2);
     expect(sending.forwardMessages.mock.calls[0][0].mids).toEqual([11, 12]);
+  } finally {sending.restore();}
+});
+
+test.each([
+  {name: 'sent', text: 'x'.repeat(5000), forwarding: true, expected: [[2]]},
+  {name: 'only forwarded', text: '', forwarding: true, expected: [[0]]},
+  {name: 'stopped by slow mode', text: 'a', slowMode: true, expected: []},
+  {name: 'not paid for', text: 'a', rejected: true, expected: []},
+  {name: 'empty', text: '', expected: []}
+])('lets the field go once the checks are through, right before anything goes ($name)', async({text, forwarding, slowMode, rejected, expected}) => {
+  const sending = setupSending();
+  if(slowMode) sending.slowMode.mockResolvedValueOnce(true);
+  if(rejected) sending.pay.mockResolvedValueOnce(PAYMENT_REJECTED as never);
+  const onSending = vi.fn();
+  try {
+    await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      text: {text},
+      forwarding: forwarding ? {[51 as PeerId]: [11]} : undefined,
+      onSending
+    });
+    expect(onSending.mock.calls).toEqual(expected);
+    const sent = [...sending.sendText.mock.invocationCallOrder, ...sending.forwardMessages.mock.invocationCallOrder];
+    expect(sent).toHaveLength(expected.length && (text ? 1 : 0) + (forwarding ? 1 : 0));
+    sent.forEach((order) => expect(onSending.mock.invocationCallOrder[0]).toBeLessThan(order));
+  } finally {sending.restore();}
+});
+
+test('looks the forwarded messages up before the field goes, so that everything goes at once', async() => {
+  const sending = setupSending();
+  const order: string[] = [];
+  const lookups = [deferredPromise<object>(), deferredPromise<object>()];
+  const managers = rootScope.managers as any;
+  managers.appMessagesManager.getMessageByPeer = vi.fn(() => lookups[managers.appMessagesManager.getMessageByPeer.mock.calls.length - 1]);
+  sending.sendText.mockImplementation(() => order.push('text'));
+  sending.forwardMessages.mockImplementation(async() => (order.push('forward'), undefined));
+  try {
+    const task = ChatInput.sendMessageWithForward({
+      ...sending.options,
+      text: {text: 'with forwards'},
+      forwarding: {[51 as PeerId]: [11], [52 as PeerId]: [12]},
+      onSending: () => order.push('field let go')
+    });
+    await vi.waitFor(() => expect(managers.appMessagesManager.getMessageByPeer).toHaveBeenCalledTimes(2));
+    expect(order).toEqual([]);
+    lookups.forEach((lookup) => lookup.resolve({pFlags: {}}));
+    await task;
+    expect(order).toEqual(['field let go', 'text', 'forward', 'forward']);
+  } finally {sending.restore();}
+});
+
+test.each([
+  {name: 'the part after a queued one', fails: [false, true], unsent: {text: 'def', offset: 0, messages: 1}},
+  {name: 'the part before a queued one', fails: [true, false], unsent: {text: 'abc ', offset: 0, messages: 1}},
+  {name: 'every part', fails: [true, true], unsent: {text: 'abc def', offset: 4, messages: 2}}
+])('hands back only the text that reached no message when it goes in parts ($name fails)', async({fails, unsent}) => {
+  const sending = setupSending();
+  const managers = rootScope.managers as any;
+  managers.appMessagesManager.sendOther = vi.fn();
+  managers.apiManager.getAppConfig = vi.fn(async() => ({}));
+  for(const failed of fails) {
+    sending.sendText.mockImplementationOnce(() => Promise.reject(failed ? {type: 'OFFLINE'} : {type: 'CHAT_WRITE_FORBIDDEN', queued: true}));
+  }
+  const onUnsent = vi.fn();
+  try {
+    await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      slowModeParams: {...sending.options.slowModeParams, messageMaxLength: 4},
+      text: {text: 'abc def', entities: [{_: 'messageEntityBold', offset: 4, length: 3}]},
+      media: {_: 'inputMediaEmpty'},
+      onUnsent
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalled());
+    const entities = unsent.text.includes('def') ? [{_: 'messageEntityBold', offset: unsent.offset, length: 3}] : [];
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: unsent.text, entities, messages: unsent.messages}, undefined);
+    // a queued part is not waited for: it could keep the unsent text back for as long as its request takes
+    expect(sending.sendText.mock.calls.map(([{settleOnQueued}]) => settleOnQueued)).toEqual([true, true]);
+  } finally {sending.restore();}
+});
+
+test('does not wait for a queued dice part before handing back the unsent text', async() => {
+  const sending = setupSending();
+  const managers = rootScope.managers as any;
+  // * the dice stays on its way: it answers only when asked to settle once queued
+  const sendOther = managers.appMessagesManager.sendOther = vi.fn(({settleOnQueued}) => settleOnQueued ? Promise.resolve() : new Promise(() => {}));
+  managers.apiManager.getAppConfig = vi.fn(async() => ({emojies_send_dice: ['🎲']}));
+  sending.sendText.mockResolvedValueOnce(undefined).mockRejectedValueOnce({type: 'OFFLINE'});
+  const onUnsent = vi.fn();
+  try {
+    await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      slowModeParams: {...sending.options.slowModeParams, messageMaxLength: 4},
+      text: {text: 'abc 🎲 def'},
+      media: {_: 'inputMediaEmpty'},
+      onUnsent
+    });
+    await vi.waitFor(() => expect(onUnsent).toHaveBeenCalledExactlyOnceWith({text: 'def', entities: [], messages: 1}, undefined));
+    expect(sendOther.mock.calls[0][0]).toMatchObject({inputMedia: {_: 'inputMediaDice', emoticon: '🎲'}, settleOnQueued: true});
+  } finally {sending.restore();}
+});
+
+// * a chat's own managers drop every result once it is closed (appImManager.createNewChat); an account
+// * session's refuse to send as well
+function setupClosingChat(refuseWhenGone?: boolean) {
+  let open = true;
+  const sent = deferredPromise<void>();
+  const calls: {name: string, method: string, args: unknown[], accountNumber: number}[] = [];
+  const answers: Record<string, unknown> = {getConfig: {message_length_max: 4096}, getRichMessagePostingState: {allowed: true}};
+  const invoke = vi.spyOn(apiManagerProxy, 'invoke').mockImplementation(((_type: string, task: typeof calls[number]) => {
+    calls.push(task);
+    return task.method === 'sendText' ? sent : Promise.resolve(answers[task.method] ?? {valid: true});
+  }) as never);
+  const slowMode = vi.spyOn(ChatInput, 'showSlowModeTooltipIfNeeded').mockResolvedValue(false);
+  const managers = createProxiedManagersForAccount(2, () => open, refuseWhenGone) as unknown as AppManagers;
+  const chat = {peerId: 42 as PeerId, destroyPromise: undefined as Promise<void>};
+  const messageInput = document.body.appendChild(document.createElement('div'));
+  const restore = (ChatInput.prototype as any).keepUnsentText.call({managers, chat, messageInput}, true);
+  const onUnsent = vi.fn((...args: unknown[]) => restore(...args));
+  return {
+    sent,
+    chat,
+    onUnsent,
+    sends: () => calls.filter(({method}) => method === 'sendText'),
+    drafts: () => calls.filter(({name}) => name === 'appDraftsManager'),
+    send: (params: Partial<Parameters<typeof ChatInput.sendMessageWithForward>[0]>) => ChatInput.sendMessageWithForward({
+      sendingParams: {peerId: 42 as PeerId},
+      chatType: ChatType.Chat,
+      slowModeParams: {peerId: 42 as PeerId, managers, element: document.createElement('div')},
+      paidMessageInterceptor: {prepareStarsForPayment: async(): Promise<undefined> => undefined} as any,
+      onUnsent,
+      ...params
+    }),
+    close: () => {
+      open = false;
+      chat.destroyPromise = Promise.resolve();
+    },
+    restoreSpies: () => {invoke.mockRestore(); slowMode.mockRestore(); messageInput.remove();}
+  };
+}
+
+test('keeps a failed send of a chat closed meanwhile as the draft of its account', async() => {
+  const closing = setupClosingChat();
+  try {
+    await closing.send({text: {text: 'abc'}});
+    closing.close();
+    closing.sent.reject({type: 'OFFLINE'});
+    await vi.waitFor(() => expect(closing.drafts()).toEqual([
+      {name: 'appDraftsManager', method: 'restoreDraft', args: [42, undefined, 'abc', [], undefined, rootScope.myId], accountNumber: 2}
+    ]));
+  } finally {closing.restoreSpies();}
+});
+
+test('sends nothing once the account session ends while the send is still being checked', async() => {
+  const closing = setupClosingChat(true);
+  const payment = deferredPromise<undefined>();
+  const prepareStarsForPayment = vi.fn(() => payment);
+  try {
+    // no recovery is armed: a chat gone by now never lets its field go (`onSending`)
+    const sending = closing.send({text: {text: 'abc'}, paidMessageInterceptor: {prepareStarsForPayment} as any, onUnsent: undefined});
+    await vi.waitFor(() => expect(prepareStarsForPayment).toHaveBeenCalled());
+    closing.close();
+    payment.resolve(undefined);
+    await sending;
+    expect(closing.sends()).toEqual([]);
+  } finally {closing.restoreSpies();}
+});
+
+test.each([false, true])('takes nothing back from a send that went out before its chat or session was gone (refusing=%s)', async(refuseWhenGone) => {
+  const closing = setupClosingChat(refuseWhenGone);
+  try {
+    const result = await closing.send({text: {text: 'abc'}});
+    closing.close();
+    closing.sent.resolve();
+    expect(result && await result.queued).toBe(true);
+    expect(closing.onUnsent).not.toHaveBeenCalled();
+  } finally {closing.restoreSpies();}
+});
+
+test('keeps the rich blocks of a send that fails after the chat moved to another peer', async() => {
+  const closing = setupClosingChat();
+  const richMessage = {input: {_: 'inputRichMessage', pFlags: {}, blocks: []}, output: completeRichMessage} as any;
+  try {
+    await closing.send({sendTextParams: {richMessage}});
+    closing.chat.peerId = 43 as PeerId;
+    closing.sent.reject({type: 'OFFLINE'});
+    await vi.waitFor(() => expect(closing.drafts().map(({args}) => args)).toEqual([[42, undefined, '', [], completeRichMessage, rootScope.myId]]));
+  } finally {closing.restoreSpies();}
+});
+
+test.each([
+  {name: 'queued', fails: false, toasts: [] as unknown[]},
+  {name: 'rejected before it is queued', fails: true, toasts: [[{langPackKey: 'Teagram.Story.ReactionNotSent'}]]}
+])('confirms a story reaction only once its message is queued ($name)', async({fails, toasts}) => {
+  const sending = setupSending();
+  sending.sendText.mockImplementationOnce(() => fails ? Promise.reject({type: 'OFFLINE'}) : Promise.resolve());
+  try {
+    const result = await ChatInput.sendMessageWithForward({
+      ...sending.options,
+      text: {text: '❤'},
+      sendTextParams: {settleOnQueued: true}
+    });
+    expect(result && await confirmReactionQueued(result.queued)).toBe(!fails);
+    expect(sending.sendText.mock.calls[0][0].settleOnQueued).toBe(true);
+    expect(mocks.toast.mock.calls).toEqual(toasts);
   } finally {sending.restore();}
 });
 

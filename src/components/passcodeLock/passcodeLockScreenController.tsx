@@ -30,9 +30,6 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
     const storedBase64Key = takeEncryptionKeyHandoff();
 
     if(storedBase64Key) {
-      const isValid = typeof storedBase64Key === 'string'; // storedEncryptionHash instanceof Array && storedEncryptionHash.every((num) => typeof num === 'number');
-      if(!isValid) return false;
-
       const keyAsBuffer = new Uint8Array(atob(storedBase64Key).split('').map(c => c.charCodeAt(0)));
       const importedKey =  await crypto.subtle.importKey(
         'raw',
@@ -52,7 +49,11 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
   }
 
   private static async checkLockState(isLockedCallback: () => Promise<void>) {
-    const hasStoredEncryptionHash = await this.tryGetStoredEncryptionHash();
+    // * the worker refuses a key that cannot open the accounts, it then tells whether to ask for the passcode
+    const hasStoredEncryptionHash = await this.tryGetStoredEncryptionHash().catch((error) => {
+      console.error('key handoff', error);
+      return false;
+    });
 
     const isLocked = hasStoredEncryptionHash ?
       false :
@@ -174,3 +175,11 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
 }
 
 MOUNT_CLASS_TO['PasscodeLockScreenControler'] = PasscodeLockScreenController;
+
+apiManagerProxy.onToggleLock = (isLocked) => {
+  if(isLocked) {
+    PasscodeLockScreenController.lock();
+  } else {
+    PasscodeLockScreenController.unlock();
+  }
+};
