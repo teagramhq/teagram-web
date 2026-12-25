@@ -521,6 +521,22 @@ for(const [kind, code] of [['an invite', INVITE_CODE], ['a chat link', CHAT_CODE
   });
 }
 
+test('a link refused on another server is not reported on Teagram\'s', async({page}, testInfo) => {
+  await openWeb(page, testInfo, {hash: `#~${INVITE_CODE}`, api: {registrationMode: 'invite'}, storage: {
+    'teagram.server-choice.v1': 'gone.example.test'
+  }});
+  const refused = card(page).getByRole('status').filter({hasText: 'This link is for Teagram\'s server'});
+  await expect(refused).toContainText('gone.example.test', {timeout: 60_000});
+
+  await card(page).getByRole('button', {name: 'Use Teagram\'s server'}).click();
+
+  await appTookOver(page);
+  await expect(card(page).getByRole('textbox', {name: 'Username'})).toBeVisible();
+  // the app's card reads what is waiting as it mounts
+  await page.waitForTimeout(2000);
+  await expect(card(page).getByText(/This link/)).toHaveCount(0);
+});
+
 test('an invite waiting when the app fails to load asks for the link again', async({page}, testInfo) => {
   const options: MockOptions = {hash: `#~${INVITE_CODE}`, appFails: true, api: {registrationMode: 'invite'}};
   await openWeb(page, testInfo, options);

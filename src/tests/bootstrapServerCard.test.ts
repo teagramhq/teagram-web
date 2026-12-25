@@ -354,7 +354,7 @@ describe('a link without a host opened before the app is there', () => {
     const {card, dependencies, capture} = await setup();
     dependencies.dropWaitingLink.mockImplementation(async() => {
       capture.getCapturedPrivateUsernameInvite(true);
-      sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+      sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: OTHER}));
     });
     await card.saved(OTHER, 0);
 
@@ -647,6 +647,30 @@ describe('a link naming web.teagram.io that is still being read', () => {
   });
 });
 
+describe('a link that names a host and cannot be read', () => {
+  it.each([
+    ['another server\'s', OTHER, '#~YA__'],
+    ['another server\'s', OTHER, '#~ZA__'],
+    ['Teagram\'s', OWN, '#~ZA__']
+  ])('is refused on %s card, and logged: %s %s', async(_name, host, hash) => {
+    if(host === OTHER) saveOther();
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies} = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    void (host === OTHER ? card.saved(OTHER, 0, OTHER) : card.own(OWN));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(hash);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(console.error).toHaveBeenCalledWith('Could not read the link', expect.any(Error));
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(host, true, hash);
+    expect(replaced).toHaveBeenCalledWith(history.state, '', '/');
+  });
+});
+
 describe('a chat link replaced on the card while it is being read', () => {
   it.each([
     ['without a host', chatLink()],
@@ -917,7 +941,7 @@ describe('a link opened while the saved server is being changed', () => {
     const {card, dependencies, capture} = await setup();
     dependencies.dropWaitingLink.mockImplementation(async() => {
       capture.getCapturedPrivateUsernameInvite(true);
-      sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+      sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: OTHER}));
     });
     await card.change(OTHER);
     type(hostField(), SECOND);
@@ -1167,7 +1191,7 @@ describe('a link parser that does not load', () => {
 
     expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
     expect(replaced).toHaveBeenCalledWith(history.state, '', '/');
-    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBe('Teagram.Server.LinkUnopened');
+    expect(JSON.parse(sessionStorage.getItem('teagram.server-link-refused.v1'))).toEqual({key: 'Teagram.Server.LinkUnopened', host: OTHER});
     expect(reload).toHaveBeenCalledOnce();
     expect(replaced.mock.invocationCallOrder[0]).toBeLessThan(reload.mock.invocationCallOrder[0]);
   });

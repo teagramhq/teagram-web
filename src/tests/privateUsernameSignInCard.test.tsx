@@ -665,7 +665,7 @@ describe('private username sign-in card', () => {
     ['Teagram.Server.LinkRefused', 'Teagram.Server.LinkRefused'],
     ['Teagram.Server.LinkUnopened', 'Teagram.Server.LinkUnopened']
   ])('says once that a link was refused (%s) until the next edit', (key, copy) => {
-    sessionStorage.setItem('teagram.server-link-refused.v1', key);
+    sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key, host: 'demo.teagram.io'}));
     setServerSelectionAction(serverAction('second-server.example'));
 
     const input = mount();
@@ -679,7 +679,7 @@ describe('private username sign-in card', () => {
 
   it('keeps the line about a refused link when the server\'s settings arrive', async() => {
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', username_min_length: 2, username_max_length: 32});
-    sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+    sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: 'demo.teagram.io'}));
     setServerSelectionAction(serverAction('second-server.example'));
 
     const input = mount();
@@ -697,7 +697,7 @@ describe('private username sign-in card', () => {
 
   it('says that a link was refused on a "Create account" form that opens by itself', async() => {
     mocks.getAppConfig.mockResolvedValue(OPEN_WITH_LIMITS);
-    sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkRefused');
+    sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: 'demo.teagram.io'}));
     sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
     setServerSelectionAction(serverAction('second-server.example'));
 
@@ -715,12 +715,22 @@ describe('private username sign-in card', () => {
     button('Create account').click();
     const displayName = await createAccountForm();
 
-    refuseServerLink('Teagram.Server.LinkRefused');
+    refuseServerLink('Teagram.Server.LinkRefused', 'demo.teagram.io');
     expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
 
     displayName.value = 'Alice';
     displayName.dispatchEvent(new Event('input', {bubbles: true}));
     expect(document.body.textContent).not.toContain('Teagram.Server.LinkRefused');
+  });
+
+  it('keeps a refusal made on another server off this card', () => {
+    sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: 'example.org'}));
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'web.teagram.io';
+
+    mount();
+
+    expect(document.body.textContent).not.toContain('Teagram.Server.LinkRefused');
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
   });
 
   it('logs a failed sign-in settings load', async() => {

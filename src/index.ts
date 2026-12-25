@@ -763,7 +763,7 @@ const onDocumentReady = async() => {
 
   // signed in, a refused link is a toast; signed out, the sign-in card carries the line
   const showRefusedLink = () => {
-    const key = getRefusedServerLink(true);
+    const key = getRefusedServerLink(getActiveServerHost(), true);
     if(!key) return;
     const name = document.createElement('strong');
     name.textContent = getActiveServerHost();

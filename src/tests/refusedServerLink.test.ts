@@ -13,21 +13,33 @@ describe('a refused link', () => {
     vi.stubGlobal('sessionStorage', {getItem: (): null => null, setItem: denied, removeItem: denied});
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    refuseServerLink('Teagram.Server.LinkRefused');
+    refuseServerLink('Teagram.Server.LinkRefused', 'chat.example');
 
     expect(logged).toHaveBeenCalledWith('Could not keep the refused link', expect.any(DOMException));
-    expect(getRefusedServerLink()).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink('chat.example')).toBe('Teagram.Server.LinkRefused');
     logged.mockClear();
-    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
     expect(logged).toHaveBeenCalledWith('Could not keep the refused link', expect.any(DOMException));
-    expect(getRefusedServerLink()).toBeUndefined();
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
+  });
+
+  test('is not told on another server, and is dropped there', () => {
+    refuseServerLink('Teagram.Server.LinkRefused', 'example.org');
+
+    expect(getRefusedServerLink('web.teagram.io', true)).toBeUndefined();
+    expect(getRefusedServerLink('example.org')).toBeUndefined();
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+  });
+
+  test('is nothing when none was refused, also before a server is active', () => {
+    expect(getRefusedServerLink(undefined, true)).toBeUndefined();
   });
 
   test('is told once after the reload', () => {
-    sessionStorage.setItem('teagram.server-link-refused.v1', 'Teagram.Server.LinkUnopened');
+    sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'}));
 
-    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkUnopened');
-    expect(getRefusedServerLink()).toBeUndefined();
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
 });
 
@@ -59,7 +71,7 @@ describe('a link dropped before another server is contacted', () => {
     await dropWaitingLink('chat.example');
 
     expect(getCapturedPrivateUsernameInvite()).toBeUndefined();
-    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
   });
 
   it('leaves a link that arrives while the waiting invite is read', async() => {
@@ -71,7 +83,7 @@ describe('a link dropped before another server is contacted', () => {
     await dropped;
 
     expect(location.hash).toBe(chatLink('third.example'));
-    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
     history.replaceState(null, '', '/');
   });
 
@@ -82,7 +94,7 @@ describe('a link dropped before another server is contacted', () => {
     await dropWaitingLink('chat.example');
 
     expect(getCapturedPrivateUsernameInvite()).toBe(fragment);
-    expect(getRefusedServerLink()).toBeUndefined();
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
 
   it('takes a capture that startup rejected, whatever it names', async() => {
@@ -92,7 +104,7 @@ describe('a link dropped before another server is contacted', () => {
     await dropWaitingLink('server.teagram.io', false, fragment);
 
     expect(getCapturedPrivateUsernameInvite()).toBeUndefined();
-    expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkUnopened');
+    expect(getRefusedServerLink('server.teagram.io', true)).toBe('Teagram.Server.LinkUnopened');
   });
 });
 
@@ -149,7 +161,19 @@ describe('a chat link opened once the app runs on another server', () => {
     open(server, hash);
 
     await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
-    expect(getRefusedServerLink(true)).toBe(key);
+    expect(getRefusedServerLink(server, true)).toBe(key);
+  });
+
+  it.each(['#~YA__', '#~ZA__'])('logs %s, which names a host and cannot be read, and says so', async(hash) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    open('chat.example', hash);
+
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    expect(logged).toHaveBeenCalledWith('Could not read the link', expect.any(Error));
+    expect(location.hash).toBe('');
+    logged.mockRestore();
   });
 
   describe('while it is still being read', () => {
@@ -170,7 +194,7 @@ describe('a chat link opened once the app runs on another server', () => {
       expect(location.hash).toBe(chatLink('third.example'));
       expect(cleared).not.toHaveBeenCalled();
       expect(told).not.toHaveBeenCalled();
-      expect(getRefusedServerLink()).toBeUndefined();
+      expect(getRefusedServerLink('chat.example')).toBeUndefined();
     });
 
     it('is left to a newer invite, which the capture takes', async() => {
@@ -198,7 +222,7 @@ describe('a chat link opened once the app runs on another server', () => {
       history.replaceState(null, '', '/');
 
       await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
-      expect(getRefusedServerLink(true)).toBe('Teagram.Server.LinkRefused');
+      expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
     });
   });
 
@@ -211,6 +235,6 @@ describe('a chat link opened once the app runs on another server', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(told).not.toHaveBeenCalled();
-    expect(getRefusedServerLink()).toBeUndefined();
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
 });

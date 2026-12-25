@@ -94,6 +94,26 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('a key change of %s', (ho
     }
   });
 
+  it('keeps the saved guest password across the change', async() => {
+    await pinned(current);
+    carry(current, next);
+    const profile = await resolveServerProfile(host, serve(host, next));
+    expect(getServerPin(host)).toEqual(profile.server.pin);
+    const runtime = window as any;
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = profile.id;
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+    // saved while the old key was in use
+    const record = {
+      version: 1 as const, serverId: profile.id, keyFingerprint: digest(current),
+      username: 'guest_abcdefghijklmnop', password: 'p'.repeat(43), status: 'committed' as const
+    };
+
+    expect(matchingGuestRecords([record], getActiveGuestServerIdentity())).toEqual([record]);
+    expect(matchingGuestRecords([{...record, serverId: 'custom-' + 'f'.repeat(64)}], getActiveGuestServerIdentity())).toEqual([]);
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+  });
+
   it('blocks the old key once the release no longer carries it, also with its pin', async() => {
     const pin = await pinned(current);
     carry(next);
@@ -117,17 +137,3 @@ it.each(['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.te
     expect(getServerPin(profile.server.host)).toBeUndefined();
   }
 );
-
-it('keeps saved guest passwords of Teagram\'s server across a key change', () => {
-  const runtime = window as any;
-  runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
-  runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = 'web.teagram.io';
-  const record = {
-    version: 1 as const, serverId: 'default', keyFingerprint: 'f'.repeat(16),
-    username: 'guest_abcdefghijklmnop', password: 'p'.repeat(43), status: 'committed' as const
-  };
-  expect(matchingGuestRecords([record], getActiveGuestServerIdentity())).toEqual([record]);
-  expect(matchingGuestRecords([{...record, serverId: 'custom-' + 'a'.repeat(64)}], getActiveGuestServerIdentity())).toEqual([]);
-  delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
-  delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
-});

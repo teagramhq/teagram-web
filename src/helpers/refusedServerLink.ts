@@ -1,42 +1,45 @@
-import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, isOwnServerHost} from '@config/serverHost';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
 
-// A link without a host that was refused or dropped. Only the fact is remembered, across the reload
-// that a server change causes, never the link or its code.
+// A link that was refused or dropped. Only the fact and the server it was refused for are remembered,
+// across the reload that a server change causes, never the link or its code.
 const REFUSED_LINK_KEY = 'teagram.server-link-refused.v1';
 
 export type RefusedServerLink = 'Teagram.Server.LinkRefused' | 'Teagram.Server.LinkUnopened';
 
 const listeners = new Set<() => void>();
+type Refusal = {key: RefusedServerLink, host: string};
 // keeps the line in this document when storage refuses the write
-let refused: RefusedServerLink | undefined;
+let refused: Refusal | undefined;
 
 export function getRefusedServerLinkKey(server: string): RefusedServerLink {
-  // the first line would not be true there: server.teagram.io is Teagram's server too
-  return server === 'server.teagram.io' ? 'Teagram.Server.LinkUnopened' : 'Teagram.Server.LinkRefused';
+  // the first line would not be true there: both names are Teagram's server, and it never names them
+  return isOwnServerHost(server) ? 'Teagram.Server.LinkUnopened' : 'Teagram.Server.LinkRefused';
 }
 
-export function refuseServerLink(key: RefusedServerLink) {
-  refused = key;
+export function refuseServerLink(key: RefusedServerLink, host: string) {
+  refused = {key, host};
   try {
-    sessionStorage.setItem(REFUSED_LINK_KEY, key);
+    sessionStorage.setItem(REFUSED_LINK_KEY, JSON.stringify(refused));
   } catch(error) {
     console.error('Could not keep the refused link', error);
   }
   listeners.forEach((listener) => listener());
 }
 
-export function getRefusedServerLink(consume?: boolean) {
-  let key = refused;
+// Told only for the server it was refused for: on any other the line would be untrue, so whoever
+// consumes there drops it
+export function getRefusedServerLink(server: string, consume?: boolean) {
+  let refusal = refused;
   if(consume) refused = undefined;
   try {
-    key ||= sessionStorage.getItem(REFUSED_LINK_KEY) as RefusedServerLink;
+    refusal ||= JSON.parse(sessionStorage.getItem(REFUSED_LINK_KEY) || 'null');
     if(consume) sessionStorage.removeItem(REFUSED_LINK_KEY);
   } catch(error) {
     console.error('Could not keep the refused link', error);
   }
 
-  return key || undefined;
+  return refusal && refusal.host === server ? refusal.key : undefined;
 }
 
 export function subscribeToRefusedServerLink(listener: () => void) {
@@ -51,7 +54,8 @@ export async function readLinkHost(fragment: string) {
   const {decodeFragmentLink} = await import('@lib/fragmentLink');
   try {
     return decodeFragmentLink(fragment).host;
-  } catch{
+  } catch(error) {
+    console.error('Could not read the link', error);
     return;
   }
 }
@@ -72,11 +76,13 @@ export async function dropWaitingLink(host: string, unreadable?: boolean, reject
   // not a newer one that arrived while this one was being read
   if(invite && getCapturedPrivateUsernameInvite() === captured) getCapturedPrivateUsernameInvite(true);
   if(link) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
-  refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host));
+  refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host), host);
 }
 
 async function refuseOpenedLink(server: string, hash: string, latest: () => boolean) {
-  if(!await isForTeagramServer(hash)) return;
+  // one that names another server is the app's; one that can't be read is nobody's, and is told
+  const host = namesLinkHost(hash) && await readLinkHost(hash);
+  if(host && host !== DEFAULT_SERVER_HOST) return;
   const {isReadableFragment} = await import('@helpers/validateFragmentLink');
   const unreadable = !await isReadableFragment(hash);
   if(!latest()) return;

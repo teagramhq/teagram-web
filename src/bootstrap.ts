@@ -518,14 +518,18 @@ async function boot() {
     // only now, so that starting again with a newer link keeps a server change under way
     try {
       sessionStorage.removeItem(SERVER_CHANGE_KEY);
-    } catch{}
+    } catch(error) {
+      console.error('Could not forget the server change', error);
+    }
 
     // the card checked this server and reloaded the page
     const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;
     if(resume) {
       try {
         sessionStorage.removeItem(SERVER_READY_KEY);
-      } catch{}
+      } catch(error) {
+        console.error('Could not forget the checked server', error);
+      }
       // Only another server starts from stored data. Teagram's is asked for its key on every start,
       // so that one that is no longer listed is stopped before any socket opens.
       const discovered = savedHost && !isOwnServerHost(savedHost) ? getSavedServerTarget(savedHost) : undefined;

@@ -218,8 +218,9 @@ export default function PrivateSignInCard(_props: {spec: Spec}) {
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
   const [error, setError] = createSignal<PrivateUsernameUiError>();
   const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
-  const [refusedLink, setRefusedLink] = createSignal(getRefusedServerLink(true));
-  onCleanup(subscribeToRefusedServerLink(() => setRefusedLink(getRefusedServerLink(true))));
+  const takeRefusedLink = () => getRefusedServerLink(getActiveServerHost(), true);
+  const [refusedLink, setRefusedLink] = createSignal(takeRefusedLink());
+  onCleanup(subscribeToRefusedServerLink(() => setRefusedLink(takeRefusedLink())));
 
   // The other choice, last on the card. A linked server's tab and a second account keep theirs.
   const foot = server && !server.locked && getCurrentAccount() === 1 ?

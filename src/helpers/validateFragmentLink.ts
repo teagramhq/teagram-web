@@ -59,8 +59,10 @@ export async function validateFragmentLink(fragment: string, isDefaultServer: bo
   try {
     link = decodeFragmentLink(fragment);
   } catch(error) {
-    if(error instanceof FragmentLinkError) return false;
-    throw error;
+    if(!(error instanceof FragmentLinkError)) throw error;
+    // the message names the field, never the code
+    log.error('the startup link cannot be read', error);
+    return false;
   }
   if(link.type === 5) return !!link.host && link.host !== DEFAULT_SERVER_HOST;
   if(link.host && link.host !== DEFAULT_SERVER_HOST) return true;

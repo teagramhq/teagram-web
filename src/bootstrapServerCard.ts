@@ -168,6 +168,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let linkPending: Promise<unknown>;
   // the latest link wins over one that is still being read
   let linkCount = 0;
+  // the server the card is for, which a refused link is told for
+  let cardHost: string;
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
   function linkOpened() {
@@ -201,10 +203,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // not one that a newer link replaced, or that has left the address since. An invite never
       // stays there: it is current while it is still held
       const current = location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
-      if(own !== linkCount || !host || !current) return;
+      if(own !== linkCount || !current) return;
+      // one that can't be read is refused, whichever server the card is for
+      if(!host) return refuseUnread(fragment);
       if(host === DEFAULT_SERVER_HOST) forTeagram();
       else if(card && !card.view.gone) onOtherLink(host, fragment);
-    }, reportUnreadLink);
+    }).catch(reportUnreadLink);
+  }
+
+  async function refuseUnread(fragment: string) {
+    if(!card || card.view.gone) return;
+    await dependencies.dropWaitingLink(cardHost, true, fragment);
+    if(!card.view.gone) card.view.patch({refused: refusedLine(cardHost)});
   }
 
   // until every link opened so far is read and, when it has to be, dropped
@@ -255,7 +265,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   function refusedLine(host: string): BootCardState['refused'] {
-    const key = getRefusedServerLink();
+    const key = getRefusedServerLink(host);
     return key && {key, args: [bold(host)]};
   }
 
@@ -308,6 +318,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const attempt = begin();
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
     let submit = !!options.submit;
+    cardHost = host;
     // what the card held before it reloaded the page: the name "Next" sent, else a draft
     if(options.resume) {
       const sent = takeUsernameToSubmit(host);
@@ -317,7 +328,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let connected = false;
     // as at startup: under server.teagram.io, a link without a host is refused
     const refuses = host !== DEFAULT_SERVER_HOST;
-    const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refuses ? refusedLine(host) : undefined});
+    const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refusedLine(host)});
     const waiting = () => view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
 
     onSubmit = () => {
@@ -455,6 +466,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const {saved, fixed, onSelected} = options;
     // the host in the field can't be changed: a linked server's tab, or one that adds an account
     const pinned = fixed || dependencies.addingAccount();
+    cardHost = saved || DEFAULT_SERVER_HOST;
     // the host being checked, until it connects or is refused
     let checking = '';
     // "Try again" after "Create account" creates the account
@@ -467,7 +479,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       createAccount: pinned ? undefined : !!view.host.trim(),
       cancel: options.cancel,
       foot: pinned ? undefined : 'Teagram.Server.UseTeagram',
-      refused: saved ? refusedLine(saved) : undefined
+      refused: refusedLine(saved || DEFAULT_SERVER_HOST)
     });
 
     const fail = (key: BootShellString, retry?: boolean, args?: (string | Node)[]) => {
@@ -849,6 +861,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async blocked(host: string, key: BootShellString, retry: () => void) {
       const {view} = await getCard();
       begin();
+      cardHost = host;
       onSubmit = retry;
       onCreateAccount = onCancel = onFoot = onHostInput = onLink = onOtherLink = () => {};
       view.update({serverLine: isOwnServerHost(host) ? undefined : host, error: {key}, retry: true});

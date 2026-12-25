@@ -108,8 +108,39 @@ describe('a startup link replaced while it is read, with another server saved', 
     await start();
 
     expect(atCard).toBe('');
-    expect(sessionStorage.getItem(REFUSED)).toBe('Teagram.Server.LinkRefused');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkRefused', host: 'chat.example'});
     expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it.each(['#~YA__', '#~ZA__'])('logs %s, which cannot be read, and says so', async(hash) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    open(hash);
+
+    await start();
+
+    expect(atCard).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
+    expect(logged).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.stringContaining('BOOT'), 'the startup link cannot be read', expect.any(Error));
+    logged.mockRestore();
+  }, 60_000);
+
+  it.each([
+    ['server change', SERVER_CHANGE_KEY, 'Could not forget the server change'],
+    ['checked server', SERVER_READY_KEY, 'Could not forget the checked server']
+  ])('says so when storage keeps the %s flag', async(_name, key, message) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem(SERVER_READY_KEY, 'chat.example');
+    const removeItem = Storage.prototype.removeItem;
+    const refusing = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function(this: Storage, item: string) {
+      if(item === key) throw new DOMException('denied', 'SecurityError');
+      removeItem.call(this, item);
+    });
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith(message, expect.any(DOMException));
+    refusing.mockRestore();
+    logged.mockRestore();
   }, 60_000);
 
   it('drops the older invite for a newer link, and keeps a server change under way', async() => {

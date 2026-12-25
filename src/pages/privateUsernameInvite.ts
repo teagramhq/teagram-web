@@ -90,7 +90,7 @@ subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
     getServerSelectionAction() && !getServerSelectionAction().locked) {
     // a link for Teagram's server, opened while another one is in use
     getCapturedPrivateUsernameInvite(true);
-    refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()));
+    refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
   }
 });
 
