@@ -34,10 +34,10 @@ const chatId = 100 as ChatId;
 const {appPeersManager, appChatsManager, appMessagesManager} = mocks.managers;
 
 // * opened the way the menus open it: without a callback
-async function open(peerType: PeerType, isCreator = false) {
+async function open(peerType: PeerType, isCreator = false, openedPeerId = peerId, threadId?: number) {
   appPeersManager.getDialogType.mockResolvedValue(peerType);
   appChatsManager.hasRights.mockResolvedValue(isCreator);
-  await showDeleteDialogPopup(peerId);
+  await showDeleteDialogPopup(openedPeerId, undefined, undefined, threadId);
   return mocks.showPeerPopup.mock.lastCall[1] as PopupPeerOptions;
 }
 
@@ -106,5 +106,52 @@ describe('delete dialog opened without a callback', () => {
 
     expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
     expect(appMessagesManager.flushHistory).not.toHaveBeenCalled();
+  });
+
+  it('shows an error once and clears nothing when the delete is refused', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appChatsManager.delete.mockRejectedValue({type: 'CHAT_ADMIN_REQUIRED'});
+
+    await confirm(await open('group', true));
+
+    expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+    expect(appMessagesManager.flushHistory).not.toHaveBeenCalled();
+  });
+
+  it('does not call a finished leave refused when clearing the history fails', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appMessagesManager.flushHistory.mockRejectedValue({type: 'INTERNAL'});
+
+    await confirm(await open('group'));
+
+    expect(appMessagesManager.flushHistory).toHaveBeenCalledOnce();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+});
+
+describe('delete dialog for what is not left', () => {
+  const userId = 5 as PeerId;
+
+  it.each([
+    ['', false],
+    ['DeleteMessagesOptionAlso', true]
+  ])('deletes a private chat, box "%s"', async(checked, revoke) => {
+    await confirm(await open('chat', false, userId), checked);
+
+    expect(appMessagesManager.flushHistory).toHaveBeenCalledExactlyOnceWith({peerId: userId, justClear: false, revoke});
+  });
+
+  it('deletes Saved Messages', async() => {
+    await confirm(await open('saved', false, userId));
+
+    expect(appMessagesManager.flushHistory).toHaveBeenCalledExactlyOnceWith({peerId: userId, justClear: false, revoke: undefined});
+  });
+
+  it('deletes a topic', async() => {
+    await confirm(await open('megagroup', false, peerId, 7));
+
+    expect(appMessagesManager.flushHistory).toHaveBeenCalledExactlyOnceWith({peerId, justClear: false, revoke: true, threadOrSavedId: 7});
+    expect(appChatsManager.leave).not.toHaveBeenCalled();
+    expect(appChatsManager.delete).not.toHaveBeenCalled();
   });
 });

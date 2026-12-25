@@ -13,7 +13,12 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 export function leaveChat(peerId: PeerId, flush?: boolean) {
   const managers = bindManagersToSession(rootScope.managers);
   const promise = managers.appChatsManager.leave(peerId.toChatId());
-  return flush ? promise.then(() => managers.appMessagesManager.flushHistory({peerId})) : promise;
+  if(!flush) return promise;
+
+  // * we are out by then: a failed clearing is not a refused leave
+  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
+    console.error('clear left chat error', error);
+  }));
 }
 
 export default async function showDeleteDialogPopup(
