@@ -3367,7 +3367,7 @@ test('records, cancels and sends a voice message under the deployed policy', asy
     });
 
     const chat = page.locator('.chat.active');
-    const recordOrSend = chat.locator('.btn-send');
+    const recordOrSend = chat.locator('.btn-send-container > .btn-send');
     const timer = chat.locator('.voice-recording-timer');
     const readMicrophone = () => page.evaluate(() => (window as any).__tracks.map((track: MediaStreamTrack) => track.readyState));
     const readSentCount = () => page.evaluate(() => (window as any).__sentFiles.length);
