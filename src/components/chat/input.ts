@@ -5522,10 +5522,11 @@ export default class ChatInput {
       // the parts that were queued still clear the draft, which is not to take this text away
       if(ownSend && (ownSend.clears -= messages) <= 0) this.forgetOwnSend(ownSend);
       const {messageInput} = this;
-      if(!isFieldOfChat(this, peerId, threadId, monoforumThreadId)) {
+      const isOpen = isFieldOfChat(this, peerId, threadId, monoforumThreadId);
+      if(!isOpen && keepsDraft) {
         // a draft written there since is newer
-        if(keepsDraft) managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage, myId);
-      } else if(!this.editMsgId && this.isInputEmpty()) {
+        managers.appDraftsManager.restoreDraft(peerId, threadId || monoforumThreadId as number, text, entities, richMessage, myId);
+      } else if(isOpen && !this.editMsgId && this.isInputEmpty()) {
         this.noWebPage = noWebPage;
         if(replyTo && !this.helperType) this.initMessageReply(replyTo);
         const focused = messageInput.ownerDocument.activeElement === messageInput;
@@ -5534,6 +5535,9 @@ export default class ChatInput {
         this.setEffect(effect);
         if(focused && loadAt) this.scheduleRichMessageInput(loadAt);
         return captureInputContent(messageInput);
+      } else {
+        console.warn('unsent text dropped: no room for it', peerId);
+        if(isOpen) toastNew({langPackKey: 'Error.AnError'});
       }
     };
   }

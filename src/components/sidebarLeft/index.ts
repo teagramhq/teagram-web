@@ -2026,7 +2026,7 @@ export class AppSidebarLeft extends SidebarSlider {
       try {
         await hotReloadGuard.addAccount(accountNumber as ActiveAccountNumber, showAddAccountFailurePrompt);
       } catch(err) {
-        console.error('add account: the sign-in did not open', err);
+        console.error('add account: no sign-in', err);
         // * a chunk that failed to load stays failed for this page: only a reload asks for it again
         showAddAccountFailurePrompt();
         return 'failed';

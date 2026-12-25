@@ -341,7 +341,7 @@ export class UiNotificationsManager {
           (message, error) => this.log.error(message, error)
         );
       } catch(error) {
-        this.log.error('notification click handler could not load', error);
+        this.log.error('no notification click handler', error);
         return false;
       }
     });

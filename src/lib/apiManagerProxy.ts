@@ -828,7 +828,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       try {
         appNavigationController.reload(new URL('/', location.href));
       } catch(reloadError) {
-        this.log.error('sign-out recovery fallback reload failed', reloadError);
+        this.log.error('sign-out fallback reload failed', reloadError);
       }
     }).finally(() => {
       this.failedLoggingOutPromise = undefined;

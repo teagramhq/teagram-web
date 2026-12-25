@@ -7,6 +7,7 @@ import {ChatType} from '@components/chat/chatType';
 import deferredPromise from '@helpers/cancellablePromise';
 import rootScope from '@lib/rootScope';
 import {appSettings, setAppSettingsSilent} from '@stores/appSettings';
+import {toastNew} from '@components/toast';
 
 const mocks = vi.hoisted(() => ({richComposerLoaded: vi.fn(), isMobileSafari: false}));
 
@@ -14,6 +15,8 @@ vi.mock('@environment/userAgent', async(importOriginal) => ({
   ...await importOriginal<typeof import('@environment/userAgent')>(),
   get IS_MOBILE_SAFARI() {return mocks.isMobileSafari;}
 }));
+
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn()}));
 
 vi.mock('@components/richMessageInput', () => {
   mocks.richComposerLoaded();
@@ -263,6 +266,38 @@ test('a send that fails in part restores only the unsent text, which the clear o
   // the draft clear of the sent part is taken, and is the only one still waited for
   expect((input as any).takeOwnDraftUpdate(42, undefined, undefined, false, true)).toBe(true);
   expect((input as any).ownSends).toEqual([]);
+});
+
+test.each(['newer text', 'an edit'])('a failed send that finds %s in the field says its text is dropped', async(holding) => {
+  const {input, field, type, sendText} = focusPlainComposer();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  vi.mocked(toastNew).mockClear();
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage();
+  if(holding === 'an edit') (input as any).editMsgId = 1;
+  else type('next');
+  await fail(new Error('offline'));
+  expect(field.textContent).toBe(holding === 'an edit' ? '' : 'next');
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('unsent text dropped'), 42);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain('hello');
+  expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+
+test('a failed send whose chat was left and keeps no draft only logs the drop', async() => {
+  const {input, chat, sendText} = focusPlainComposer();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  onTestFinished(() => warn.mockRestore());
+  vi.mocked(toastNew).mockClear();
+  chat.type = ChatType.Scheduled;
+  const fail = sendThatFailsLater(sendText);
+
+  await input.sendMessage(true);
+  chat.peerId = 43;
+  await fail(new Error('offline'));
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('unsent text dropped'), 42);
+  expect(toastNew).not.toHaveBeenCalled();
 });
 
 test('a failed send recovered in another tab leaves what is being typed, which is saved', async() => {
