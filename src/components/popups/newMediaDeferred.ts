@@ -20,6 +20,9 @@ import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
 import {makeMediaSize} from '@helpers/mediaSize';
 import {THUMB_TYPE_FULL} from '@appManagers/constants';
 
+// * asked before the encoder is loaded, which a file that goes as it is never needs
+export {readPhotoPreparation} from '@helpers/canvas/photoUploadPreparation';
+
 // Parts of the send popup needed only once it is in use. The popup is part of the startup bundle
 // and these need not be. Helpers that startup code also uses are passed in:
 // importing them here can make the bundler move them into another startup chunk.

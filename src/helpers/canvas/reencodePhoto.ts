@@ -1,4 +1,4 @@
-import photoUploadPreparation from '@helpers/canvas/photoUploadPreparation';
+import {readPhotoPreparation} from '@helpers/canvas/photoUploadPreparation';
 import {PHOTO_COMPRESSED_QUALITY, PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
@@ -27,13 +27,7 @@ export default async function reencodePhoto(
   scale: typeof scaleMediaElement,
   render: typeof renderImageFromUrlPromise
 ) {
-  // * a name or a type can say JPEG of any bytes, and the server reads the bytes
-  if(asPhoto && mimeType === 'image/jpeg') {
-    const [first, second, third] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
-    if(first !== 0xff || second !== 0xd8 || third !== 0xff) mimeType = undefined;
-  }
-
-  const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, file.size, asPhoto);
+  const preparation = await readPhotoPreparation(image, mimeType, file, asPhoto);
   if(!preparation) return;
 
   const encode = (quality?: number) => scale({

@@ -260,6 +260,30 @@ test('a JPEG within the size limit goes as it is with no encoder', async({page})
   expect(photo).toMatchObject({type: 'image/jpeg', width: 800, unchanged: true});
 });
 
+// nor does an encoder that never arrived, as nothing needs it
+test('a JPEG within the size limit goes as it is when the encoder cannot be loaded', async({page}) => {
+  let refused = 0;
+  await page.route(/reencodePhoto/, (route) => (++refused, route.abort()));
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  await popup.locator('.btn-primary').first().click();
+  const [photo] = await sentPictures(page);
+  expect(photo).toMatchObject({type: 'image/jpeg', width: 800, unchanged: true});
+  expect(refused).toBe(0); // it was never asked for
+});
+
+test('a PNG named and typed as a JPEG is held back when the encoder cannot be loaded', async({page}) => {
+  await page.route(/reencodePhoto/, (route) => route.abort());
+  const popup = await openSendPopup(page, [misnamedPng]);
+  const toast = page.locator('.toast.is-visible');
+  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.popup-title').click();
+
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  expect(await hasSent(page)).toBe(false);
+});
+
 test('a JPEG that cannot be decoded is held back', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'broken.jpg', type: 'image/jpeg', broken: true}]);
 

@@ -1171,6 +1171,8 @@ export default function showNewMediaPopup(
     objectURLs: ObjectURLScope,
     asPhoto?: boolean
   ) {
+    // * a file that goes as it is must not depend on the encoder loading
+    if(!await (await loadDeferred()).readPhotoPreparation(image, mimeType, file, asPhoto)) return;
     // * on demand: the popup is part of the startup bundle, the encoding need not be
     const reencodePhoto = await import('@helpers/canvas/reencodePhoto').then((module) => module.default);
     return reencodePhoto(image, mimeType, file, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
