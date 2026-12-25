@@ -4,7 +4,8 @@ import {test} from './workerContext';
 // The server takes a photo as JPEG only. What the send popup hands to the app is checked here, in a
 // real browser: jsdom neither decodes nor encodes images.
 
-type Picture = {name: string, type: string, broken?: boolean};
+// * `declared` is the type the file says it is, where that is not what its bytes are
+type Picture = {name: string, type: string, declared?: string, broken?: boolean};
 
 async function openSandbox(page: Page) {
   await page.goto('/?popups=1');
@@ -31,11 +32,11 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
     context.fillStyle = '#f00';
     context.fillRect(width / 2, 0, width / 2, height);
 
-    const files = await Promise.all(pictures.map(async({name, type, broken}) => {
+    const files = await Promise.all(pictures.map(async({name, type, declared, broken}) => {
       const blob = broken ?
         new Blob(['not a picture'], {type}) :
         await new Promise<Blob>((resolve) => canvas.toBlob(resolve, type));
-      return new File([blob], name, {type: blob.type});
+      return new File([blob], name, {type: declared || blob.type});
     }));
     if(failEncoding) {
       const {toBlob} = HTMLCanvasElement.prototype;
@@ -94,6 +95,79 @@ test('PNGs and WebPs sent as photos leave as JPEG on white, a JPEG as it was', a
   expect(png).toEqual({...jpeg, left: [255, 255, 255], unchanged: false});
   expect(webp).toEqual({...jpeg, left: [255, 255, 255], unchanged: false});
   expect(photo).toMatchObject({...jpeg, unchanged: true});
+});
+
+const misnamedPng = {name: 'photo.jpg', type: 'image/png', declared: 'image/jpeg'};
+
+test('a PNG named and typed as a JPEG leaves as a JPEG', async({page}) => {
+  const popup = await openSendPopup(page, [misnamedPng]);
+  await popup.locator('.btn-primary').first().click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  // the bytes, as the type said JPEG all along
+  expect(await page.evaluate(async() => {
+    const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
+    const {file} = (args[0] as any).sendFileDetails[0];
+    return Array.from(new Uint8Array(await file.slice(0, 3).arrayBuffer()));
+  })).toEqual([0xff, 0xd8, 0xff]);
+});
+
+test('a PNG named and typed as a JPEG that cannot be encoded is held back', async({page}) => {
+  const popup = await openSendPopup(page, [misnamedPng], {failEncoding: true});
+  const toast = page.locator('.toast.is-visible');
+  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  await popup.locator('.popup-title').click();
+
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(toast).toHaveText('photo.jpg couldn\'t be prepared. Remove it or press Send to try again.');
+  expect(await hasSent(page)).toBe(false);
+});
+
+/** Opens the popup over a JPEG, with each press of Send held at the slow mode check. */
+async function openWithSendHeld(page: Page) {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+  await page.evaluate(() => {
+    const {input} = (window as any).chatStub;
+    const answers: Array<() => void> = (window as any).answers = [];
+    input.showSlowModeTooltipIfNeeded = () => new Promise((resolve) => answers.push(() => resolve(false)));
+    (window as any).settled = 0;
+    input.resetSendingFlags = () => ++(window as any).settled;
+  });
+  return popup;
+}
+
+/** Lets `presses` of Send go on, and waits until all of them are done with. */
+async function answerSends(page: Page, presses: number) {
+  await page.evaluate(() => (window as any).answers.forEach((answer: () => void) => answer()));
+  await page.waitForFunction((presses) => (window as any).settled === presses, presses);
+}
+
+test('a second press of Send waiting on the same check sends nothing more, and says nothing', async({page}) => {
+  const popup = await openWithSendHeld(page);
+  const send = popup.locator('.btn-primary').first();
+  await send.click();
+  await send.click();
+  await page.waitForFunction(() => (window as any).answers.length === 2);
+
+  await answerSends(page, 2);
+
+  expect(await page.evaluate(() => window.popupSandbox.calls().filter(({method}) => method === 'sendGrouped').length)).toBe(1);
+  // counted at once: waiting for none would outlast a toast that says something
+  expect(await page.locator('.toast.is-visible').count()).toBe(0);
+});
+
+test('a popup closed while Send is checking sends nothing, and says nothing', async({page}) => {
+  const popup = await openWithSendHeld(page);
+  await popup.locator('.btn-primary').first().click();
+  await page.waitForFunction(() => (window as any).answers.length === 1);
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+
+  await answerSends(page, 1);
+
+  expect(await hasSent(page)).toBe(false);
+  expect(await page.locator('.toast.is-visible').count()).toBe(0);
 });
 
 test('a PNG that cannot be encoded is held back, and Send tries it again', async({page}) => {

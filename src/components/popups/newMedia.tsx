@@ -45,7 +45,7 @@ import wrapMediaSpoiler, {
 import {MiddlewareHelper} from '@helpers/middleware';
 import animationIntersector, {AnimationItemGroup} from '@components/animationIntersector';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
-import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES, PHOTO_SIDE_LIMIT, PHOTO_UPLOAD_MAX_BYTES} from '@helpers/canvas/photoUploadLimits';
+import {PHOTO_COMPRESSED_QUALITY, PHOTO_HEAVY_BYTES} from '@helpers/canvas/photoUploadLimits';
 import {doubleRaf, fastRafPromise} from '@helpers/schedulers';
 import defineNotNumerableProperties from '@helpers/object/defineNotNumerableProperties';
 import {DraftMessage, MessageEntity} from '@layer';
@@ -1003,7 +1003,8 @@ export default function showNewMediaPopup(
     const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
       selection.some(({params, cover}, idx) => params !== willAttach.sendFileDetails[idx] || cover !== params.cover);
     const dropChangedSelection = () => {
-      if(cancelIfTargetChanged(caption)) return true;
+      // * closed, or sent by an earlier press: nothing to send, and nothing to say
+      if(context.destroyed || cancelIfTargetChanged(caption)) return true;
       const changed = selectionChanged();
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
       return changed;
@@ -1166,13 +1167,13 @@ export default function showNewMediaPopup(
   async function scaleImageForTelegram(
     image: HTMLImageElement,
     mimeType: MTMimeType,
-    fileSize: number,
+    file: Blob,
     objectURLs: ObjectURLScope,
     asPhoto?: boolean
   ) {
     // * on demand: the popup is part of the startup bundle, the encoding need not be
     const reencodePhoto = await import('@helpers/canvas/reencodePhoto').then((module) => module.default);
-    return reencodePhoto(image, mimeType, fileSize, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
+    return reencodePhoto(image, mimeType, file, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
   }
 
   function toastFailedPhoto(params: SendFileParams, decoded: boolean) {
@@ -1490,7 +1491,7 @@ export default function showNewMediaPopup(
         if(!img.naturalWidth) throw new Error('image did not decode');
 
         const mimeType = getFileMimeType(params.file) as MTMimeType;
-        const scaled = await scaleImageForTelegram(img, mimeType, file.size, params.objectURLs, true);
+        const scaled = await scaleImageForTelegram(img, mimeType, file, params.objectURLs, true);
         if(scaled) {
           params.objectURL = scaled.url;
           params.scaledBlob = scaled.blob;
@@ -1498,10 +1499,9 @@ export default function showNewMediaPopup(
       } catch(err) {
         console.error('photo preparation error', err);
 
-        // * a GIF, or a JPEG within the limits, can still go out as it is, if it decoded
-        const mimeType = getFileMimeType(file);
-        const oversized = Math.max(img.naturalWidth, img.naturalHeight) > PHOTO_SIDE_LIMIT || file.size > PHOTO_UPLOAD_MAX_BYTES;
-        if(!img.naturalWidth || mimeType !== 'image/gif' && (mimeType !== 'image/jpeg' || oversized)) {
+        // * only a GIF can still go out as it is, if it decoded: a JPEG the server would take
+        // * fails nothing above, and nothing else is known to be one
+        if(!img.naturalWidth || getFileMimeType(file) !== 'image/gif') {
           failedPhotos.add(params);
           if(!context.destroyed) toastFailedPhoto(params, !!img.naturalWidth);
         }

@@ -8,8 +8,15 @@ import {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
 const PICKED = 'blob:picked';
 const ENCODED = 'blob:encoded';
 
+const JPEG_HEAD = [0xff, 0xd8, 0xff, 0xe0];
+const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47];
+
 /** Re-encodes a PNG shown from `PICKED`, and reports what was let go of. */
-async function run(decodes: (url: string) => boolean, sizeAt: (quality?: number) => number = () => 4) {
+async function run(
+  decodes: (url: string) => boolean,
+  sizeAt: (quality?: number) => number = () => 4,
+  {mimeType = 'image/png' as MTMimeType, head = PNG_HEAD} = {}
+) {
   Object.defineProperty(HTMLImageElement.prototype, 'decode', {configurable: true, value: function(this: HTMLImageElement) {
     return decodes(this.src) ? Promise.resolve() : Promise.reject(new Error('broken image'));
   }});
@@ -25,8 +32,8 @@ async function run(decodes: (url: string) => boolean, sizeAt: (quality?: number)
 
   const result = reencodePhoto(
     image,
-    'image/png',
-    10,
+    mimeType,
+    new Blob([new Uint8Array(head)]),
     true,
     objectURLs,
     (async({quality}: {quality?: number}) => ({blob: {size: sizeAt(quality)}})) as any,
@@ -42,6 +49,20 @@ describe('reencodePhoto', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).decode;
+  });
+
+  // a name or a type says nothing of the bytes, and the server reads the bytes
+  it('encodes a photo declared a JPEG that does not start as one', async() => {
+    const {result} = await run(() => true, undefined, {mimeType: 'image/jpeg'});
+
+    await expect(result).resolves.toMatchObject({url: ENCODED});
+  });
+
+  it('leaves a JPEG that starts as one as it is', async() => {
+    const {result, image} = await run(() => true, undefined, {mimeType: 'image/jpeg', head: JPEG_HEAD});
+
+    await expect(result).resolves.toBeUndefined();
+    expect(image.src).toBe(PICKED);
   });
 
   it('lets the picture go once the image shows the encoded one', async() => {

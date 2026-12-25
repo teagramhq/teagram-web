@@ -256,7 +256,7 @@ export async function prepareDocumentPreview(options: {
   isPhoto: boolean,
   isAudio: boolean,
   render: typeof renderImageFromUrlPromise,
-  scale: (image: HTMLImageElement, mimeType: MTMimeType, fileSize: number, objectURLs: ObjectURLScope) => Promise<{url: string}>,
+  scale: (image: HTMLImageElement, mimeType: MTMimeType, file: Blob, objectURLs: ObjectURLScope) => Promise<{url: string}>,
   onLoad: typeof onMediaLoad
 }) {
   const {params, file, isPhoto, isAudio, render, scale, onLoad} = options;
@@ -268,7 +268,7 @@ export async function prepareDocumentPreview(options: {
     img.alt = '';
     await render(img, params.objectURL);
     // * only the preview: a file goes out as it is
-    const scaled = await scale(img, file.type as MTMimeType, file.size, params.objectURLs).catch((err) => {
+    const scaled = await scale(img, file.type as MTMimeType, file, params.objectURLs).catch((err) => {
       console.error('file preview error', file.name, err);
     });
     if(scaled) {

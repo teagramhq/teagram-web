@@ -130,10 +130,19 @@ describe('rich-message photo preparation', () => {
   });
 
   test('sends a JPEG within the limits unchanged', async() => {
-    const file = new File(['image'], 'photo.jpg', {type: 'image/jpeg'});
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'photo.jpg', {type: 'image/jpeg'});
 
     await expect(prepareRichMediaUpload(file)).resolves.toMatchObject({file});
     expect(paints).toEqual([]);
+  });
+
+  test('encodes a PNG named and typed as a JPEG', async() => {
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'photo.jpg', {type: 'image/jpeg'});
+
+    const prepared = await prepareRichMediaUpload(file);
+
+    expect(prepared.file).not.toBe(file);
+    expect(paints).toEqual(['fill #fff 0 0 800 600', 'draw']);
   });
 
   test('keeps a PNG sent as a file as it is', async() => {

@@ -134,7 +134,7 @@ async function prepareImage(file: File): Promise<SendFileDetails> {
   try {
     await renderImageFromUrlPromise(image, objectUrl);
     const mimeType = getFileMimeType(file) as MTMimeType;
-    const scaled = await reencodePhoto(image, mimeType, file.size, true, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
+    const scaled = await reencodePhoto(image, mimeType, file, true, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
 
     // * after a re-encode the image shows the result, so these are its dimensions
     return {

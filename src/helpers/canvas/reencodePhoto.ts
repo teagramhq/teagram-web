@@ -21,13 +21,19 @@ const PHOTO_FALLBACK_QUALITY = .8;
 export default async function reencodePhoto(
   image: HTMLImageElement,
   mimeType: MTMimeType,
-  fileSize: number,
+  file: Blob,
   asPhoto: boolean,
   objectURLs: ObjectURLScope,
   scale: typeof scaleMediaElement,
   render: typeof renderImageFromUrlPromise
 ) {
-  const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, fileSize, asPhoto);
+  // * a name or a type can say JPEG of any bytes, and the server reads the bytes
+  if(asPhoto && mimeType === 'image/jpeg') {
+    const [first, second, third] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+    if(first !== 0xff || second !== 0xd8 || third !== 0xff) mimeType = undefined;
+  }
+
+  const preparation = photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, file.size, asPhoto);
   if(!preparation) return;
 
   const encode = (quality?: number) => scale({
