@@ -208,14 +208,35 @@ describe('a tab opened for a linked server', () => {
     expect(dependencies.startApp).not.toHaveBeenCalled();
   });
 
+  // never either name of Teagram's server, in a field or in a line
+  function expectNoOwnName() {
+    expect(hostField().closest('[hidden]')).not.toBeNull();
+    expect(root().textContent).not.toContain('teagram.io');
+  }
+
+  it.each([
+    ['cannot be reached', new Error('offline')],
+    ['is not understood', new Error('not a Teagram server: missing mtproto')]
+  ])('says so on the card when Teagram\'s server %s', async(_name, failure) => {
+    mocks.resolveServerProfile.mockRejectedValue(failure);
+    const {card} = await setup();
+
+    await (await card.linked('server.teagram.io', vi.fn(async() => {})))();
+
+    expectNoOwnName();
+    expect(root().textContent).toContain('Could not connect to Teagram\'s server');
+    expect(button('Try again').disabled).toBe(false);
+  });
+
   it('offers "Try again" for an unexpected key of Teagram\'s server, with no name typed', async() => {
     const host = 'server.teagram.io';
     mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(host));
-    const onSelected = vi.fn(async() => {});
+    const onSelected = vi.fn(async() => { expectNoOwnName(); });
     const {card, dependencies} = await setup();
     await (await card.linked(host, onSelected))();
 
     expect(root().textContent).toContain('doesn\'t match the one this page expects');
+    expectNoOwnName();
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
     expect(button('Try again').disabled).toBe(false);
 
@@ -708,6 +729,123 @@ describe('a saved server that cannot be read', () => {
 
     const calls = vi.mocked(console.error).mock.calls.filter(([message]) => message === 'Could not read the saved server address');
     expect(calls).toHaveLength(logged);
+  });
+});
+
+describe('a link for a third server, opened on the way back to Teagram\'s', () => {
+  async function leaving(saved = OTHER) {
+    if(saved) saveOther();
+    const own = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(own.promise);
+    const context = await setup();
+    if(saved) {
+      await context.card.change(saved);
+      press('Use Teagram\'s server');
+    } else {
+      void context.card.own(OWN);
+    }
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    return {...context, answer: () => own.resolve(profile(OWN))};
+  }
+
+  async function expectStillOnOther(dependencies: Awaited<ReturnType<typeof setup>>['dependencies'], fragment: string) {
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(fragment));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(hostField().value).toBe(OTHER);
+    expect(button('Cancel')).toBeDefined();
+  }
+
+  it('keeps the saved server and routes an invite, which stays held', async() => {
+    const {dependencies, capture, answer} = await leaving();
+    const invite = link(5, 'third.example');
+
+    capture.capturePrivateUsernameInviteFragment(invite);
+    answer();
+
+    await expectStillOnOther(dependencies, invite);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+  });
+
+  it('does the same for a chat link', async() => {
+    const {dependencies, answer} = await leaving();
+
+    openInAddressBar(chatLink('third.example'));
+    answer();
+
+    await expectStillOnOther(dependencies, chatLink('third.example'));
+  });
+
+  it('writes nothing when it arrives as the choice is about to be saved', async() => {
+    queueLocks();
+    const holder = later<void>();
+    void navigator.locks.request('teagram.server-choice.v1', () => holder.promise);
+    const {dependencies, answer} = await leaving();
+    answer();
+    await vi.waitFor(() => expect(navigator.locks.request).toHaveBeenCalledTimes(2));
+
+    openInAddressBar(chatLink('third.example'));
+    holder.resolve();
+
+    await expectStillOnOther(dependencies, chatLink('third.example'));
+  });
+
+  it('leaves it to the app of Teagram\'s server on a first visit', async() => {
+    const {dependencies, answer} = await leaving('');
+
+    openInAddressBar(chatLink('third.example'));
+    answer();
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
+  });
+});
+
+describe('a press whose switch could not be stored', () => {
+  function refuseOnce(key: string) {
+    const setItem = Storage.prototype.setItem;
+    let refused = false;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, item: string, value: string) {
+      if(item === key && !refused) {
+        refused = true;
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      setItem.call(this, item, value);
+    });
+  }
+
+  it.each(['Next', 'Create account'])('is not carried out by "Cancel" after "%s" failed', async(label) => {
+    saveOther();
+    const {card} = await setup();
+    await card.change(OTHER);
+    type(username(), 'Alice_123');
+    refuseOnce('teagram.server-ready.v1');
+    press(label);
+    expect(root().textContent).toContain('Could not save this server');
+
+    press('Cancel');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(takeUsernameToSubmit(OTHER)).toBe('');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    expect(takeUsernameDraft(OTHER)).toBe('Alice_123');
+  });
+
+  it('is not carried out later when the reload to Teagram\'s server could not be prepared', async() => {
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card} = await setup();
+    refuseOnce('teagram.server-ready.v1');
+    const connecting = card.own(OWN, {register: true, submit: false});
+
+    await connecting;
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    expect(takeUsernameToSubmit(OWN)).toBe('');
   });
 });
 

@@ -108,6 +108,16 @@ function savedOtherServer() {
   }
 }
 
+// a switch that could not be stored carries nothing pressed on it to a later load
+function dropPressed(host: string) {
+  takeUsernameToSubmit(host);
+  try {
+    sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+  } catch(error) {
+    console.error('Could not drop the pressed "Create account"', error);
+  }
+}
+
 // another tab saved a server since `baseline` was read: that one is followed, and nothing overwritten
 function savedElsewhere(baseline: string, host: string) {
   const choice = read(SERVER_CHOICE_KEY);
@@ -352,7 +362,15 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
       void change(host);
     };
-    onCreateAccount = onCancel = onHostInput = onOtherLink = () => {};
+    onCreateAccount = onCancel = onHostInput = () => {};
+    // on the way back from another server, a link for a third one is newer and says where to go
+    const left = savedOtherServer();
+    onOtherLink = (_linkHost, fragment) => {
+      if(connected || !left || isOwnServerHost(left)) return;
+      begin();
+      void change(left).then(() => dependencies.routeLink(fragment))
+      .catch((error) => console.error('Could not open the link', error));
+    };
     onLink = () => {
       if(refuses) {
         linkPending = refuseLink(host).catch(reportUnreadLink);
@@ -393,8 +411,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         // first: a profile saved over a worker that stayed would pass for the active one on a retry
         if(previousId !== profile.id) {
           await dependencies.unregisterServiceWorkers();
-          if(!attempt.current()) return;
         }
+        // a link that arrived while this one waited for its turn may replace it
+        await settleLinks();
+        if(!attempt.current()) return;
         localStorage.setItem(SERVER_CHOICE_KEY, host);
         localStorage.setItem(ACTIVE_SERVER_ID_KEY, profile.id);
         storeSavedServerTarget(profile.server);
@@ -414,8 +434,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           view.show();
           return;
         }
-        if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-        sessionStorage.setItem(SERVER_READY_KEY, host);
+        try {
+          if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+          sessionStorage.setItem(SERVER_READY_KEY, host);
+        } catch(error) {
+          dropPressed(host);
+          throw error;
+        }
         location.reload();
         return;
       }
@@ -471,6 +496,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // the host in the field can't be changed: a linked server's tab, or one that adds an account
     const pinned = fixed || dependencies.addingAccount();
     cardHost = saved || DEFAULT_SERVER_HOST;
+    // a linked tab for Teagram's server shows neither of its names: no field, and errors on the card
+    const unnamed = !!fixed && isOwnServerHost(saved);
     // the host being checked, until it connects or is refused
     let checking = '';
     // "Try again" after "Create account" creates the account
@@ -479,7 +506,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let reloadToRetry = false;
 
     const idle = (): BootCardState => ({
-      field: pinned ? 'readOnly' : 'entry',
+      field: unnamed ? undefined : pinned ? 'readOnly' : 'entry',
       createAccount: pinned ? undefined : !!view.host.trim(),
       cancel: options.cancel,
       foot: pinned ? undefined : 'Teagram.Server.UseTeagram',
@@ -488,7 +515,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     const fail = (key: BootShellString, retry?: boolean, args?: (string | Node)[]) => {
       checking = '';
-      view.update({...idle(), fieldError: {key, args}, retry});
+      // the lines about "this server" ask the visitor to check an address they never typed
+      const own = /\.(Unreachable|Unsupported|WebSocketFailed)$/.test(key) ? 'Teagram.Server.OwnUnreachable' : key;
+      view.update(unnamed ? {...idle(), error: {key: own}, retry: true} : {...idle(), fieldError: {key, args}, retry});
       view.show();
       if(!pinned) view.focusHost();
     };
@@ -585,7 +614,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       } catch(error) {
         // a name kept for "Next" is not sent when the switch never happened
-        takeUsernameToSubmit(host);
+        dropPressed(host);
         if(!attempt.current()) return;
         console.error('Could not save server choice', error);
         fail('Teagram.Server.SaveFailed');
@@ -758,6 +787,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
       } catch(error) {
         console.error('Could not prepare server restore', error);
+        dropPressed(saved);
         fail('Teagram.Server.SaveFailed');
         return;
       }
