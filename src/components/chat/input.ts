@@ -4819,7 +4819,7 @@ export default class ChatInput {
       const {chat} = this.appImManager;
       if(chat.peerChangeFailed) throw new Error();
       // * `target` holds the peer gone to
-      if(!isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId)) return;
+      if(!isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId)) return restore?.();
       replyTo.replyToMonoforumPeerId = target.monoforumThreadId;
       chat.input.initMessageReply(replyTo);
     } catch(error) {

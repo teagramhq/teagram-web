@@ -483,3 +483,18 @@ test('says nothing when another navigation takes over from the chat picked for a
   expect(mocks.toast).not.toHaveBeenCalled();
 });
 
+
+test.each(entryPoints)('quotes nothing once a newer navigation replaced the chat picked from %s', async(_name, pickFrom, restores) => {
+  const render = deferredPromise<void>();
+  const {source, target, helperFunc} = replying(() => render);
+
+  const picking = pickFrom(source);
+  await settle();
+  target.peerId = 43;
+  render.resolve();
+  await picking;
+
+  expect(target.input.initMessageReply).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledTimes(restores);
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
