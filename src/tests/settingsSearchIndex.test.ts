@@ -95,9 +95,8 @@ describe('settings search index', () => {
     }
   });
 
-  it('opens the Two-Step Verification recovery email link on its own screen', () => {
-    const link = generated.links.find((entry) => entry.path === 'privacy/2sv/change-email');
-    expect(link?.sectionId).toBe('AppTwoStepVerificationTab');
+  it('has no recovery email link, as Two-Step Verification offers no recovery email', () => {
+    expect(generated.links.map((entry) => entry.path)).not.toContain('privacy/2sv/change-email');
   });
 
   it('covers the settings a user would look for', () => {

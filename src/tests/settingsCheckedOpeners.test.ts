@@ -193,7 +193,7 @@ describe('Two-Step Verification screen', () => {
   });
 
   it('keeps every 2sv link on the screen, which asks first', () => {
-    for(const path of ['privacy/2sv', 'privacy/2sv/change', 'privacy/2sv/disable', 'privacy/2sv/change-email']) {
+    for(const path of ['privacy/2sv', 'privacy/2sv/change', 'privacy/2sv/disable']) {
       expect(findSettingsLink(path)?.sectionId, path).toBe('AppTwoStepVerificationTab');
     }
   });
