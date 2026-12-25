@@ -121,6 +121,11 @@ export const STARTUP_BYTES_ALLOWANCE_MAX = 4000;
 // * lookup behind "Copy Link" moved into the forward popup's lazy module
 // * It is re-pinned to 4,878,993 bytes, the 6 that a local build before and after adds to the 4,878,987 CI measured at
 // * 97cd05cde (run 51703002244), for putting a reply back when a newer navigation replaced the chat picked for it
+// * It is re-pinned to 4,878,984 bytes, the 9 that a local build before and after takes off the 4,878,993 CI measured at
+// * aef3980bf (run 51712463342), for logging a failed send's dropped text, with other log messages shortened
+// * The cap is raised to 4,880,000 bytes for logging an unsent text dropped because its chat already has a draft. It is
+// * re-pinned to the 4,879,001 bytes CI measured at 98652c5a7 (run 51737102637), 17 over the 4,878,984 measured at
+// * 7589c3518 (run 51721623497), for keeping a reply left while its quoted message loads, within that cap
 export const CHAT_LIST_MERGED_CEILING = Object.freeze({requests: 146, bundleBytes: 4_879_001});
 // * the scroll boundary of the merged head: one scroll sample loads a lazy chunk of the same upstream chunking,
 // * re-baselined until MAIN-5118 brings it back (a bundle gate, not a timing one). It is the bundle bytes CI measured at
