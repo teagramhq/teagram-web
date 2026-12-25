@@ -197,6 +197,20 @@ describe('a tab opened for a linked server', () => {
     expect(dependencies.startApp).not.toHaveBeenCalled();
   });
 
+  it('keeps a name as a draft when "Try again" follows the check the tab started', async() => {
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const onSelected = vi.fn(async() => {});
+    const {card} = await setup();
+    await (await card.linked(OTHER, onSelected))();
+    type(username(), 'Alice_123');
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(onSelected).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('');
+    expect(takeUsernameDraft(OTHER)).toBe('Alice_123');
+  });
+
   // never either name of Teagram's server, in a field or in a line
   function expectNoOwnName() {
     expect(hostField().closest('[hidden]')).not.toBeNull();
@@ -279,23 +293,46 @@ describe('a saved server that did not answer at first', () => {
     return context;
   }
 
-  it('signs in with the name after "Try again"', async() => {
-    const {dependencies} = await failedSaved();
+  // the app's card, which records the name it starts with and what is sent from it
+  function appCard(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
     const sent = vi.fn();
+    const field = document.createElement('input');
     dependencies.startApp.mockImplementation(async() => {
       const app = document.createElement('main');
       app.id = 'auth-pages';
-      const field = document.createElement('input');
       field.setAttribute('aria-label', 'Username');
       field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
       app.append(field);
       document.body.append(app);
     });
+    return {sent, field};
+  }
+
+  it('keeps the name as a draft until "Next" after "Try again"', async() => {
+    const {dependencies} = await failedSaved();
+    const {sent, field} = appCard(dependencies);
 
     press('Try again');
 
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledWith('Alice_123'));
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  });
+
+  it('sends once the name "Next" was pressed with, after "Try again"', async() => {
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('Alice_123');
+    expect(takeUsernameToSubmit(OTHER)).toBe('');
   });
 
   it('keeps "Create account"', async() => {
@@ -523,6 +560,58 @@ describe('a link for a third server, opened while another server is being select
 
     expect(dependencies.startApp).toHaveBeenCalledOnce();
     expect(dependencies.routeLink).not.toHaveBeenCalled();
+  });
+});
+
+describe('a link opened while the server field is idle', () => {
+  // the real router, on a panel that only records what it asks
+  async function withRouter(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
+    const showPanel = vi.fn((_title: string) => ({shell: document.createElement('div'), card: document.createElement('div')}));
+    let router: ReturnType<typeof createBootCrossServerRouter>;
+    // made for the first link, as at startup: from then on it listens for links itself
+    dependencies.routeLink.mockImplementation((fragment) => {
+      router ||= createBootCrossServerRouter(OWN, {
+        showPanel,
+        createButton: () => document.createElement('button'),
+        addError: () => {}
+      });
+      return router.route(fragment, true);
+    });
+    return showPanel;
+  }
+
+  it.each([
+    ['a chat link', chatLink('third.example'), (_capture: unknown, link: string) => openInAddressBar(link)],
+    ['an invite', inviteLink('third.example'), (capture: typeof import('@helpers/capturePrivateUsernameInvite'), link: string) => {
+      capture.capturePrivateUsernameInviteFragment(link);
+    }]
+  ])('asks about %s for another server before anything is sent there', async(_name, link, open) => {
+    const {card, dependencies, capture} = await setup();
+    const showPanel = await withRouter(dependencies);
+    await card.change();
+
+    open(capture, link);
+
+    await vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+  });
+
+  it('routes a link after the saved server did not answer, but not one for that server', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+    const {card, dependencies} = await setup();
+    await card.saved(OTHER, 0);
+
+    openInAddressBar(chatLink(OTHER));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
+    openInAddressBar(chatLink('third.example'));
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(chatLink('third.example')));
+    // the card keeps saying why the saved server is not there
+    expect(button('Try again')).toBeDefined();
   });
 });
 

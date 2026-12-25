@@ -523,8 +523,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const unnamed = !!fixed && isOwnServerHost(saved);
     // the host being checked, until it connects or is refused
     let checking = '';
-    // "Try again" after "Create account" creates the account
-    let registering = false;
+    // what "Next" or "Create account" asked for last: "Try again" asks for no more than that
+    let asked = NOT_PRESSED;
     // "Try again" reloads after a failed import, which is not fetched again
     let reloadToRetry = false;
 
@@ -661,6 +661,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
       }
 
+      // no server is contacted while a link that has to be dropped is still in the address
+      await settleLinks();
+      if(!attempt.current()) return;
+
       let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
       try {
         profile = await resolveServerProfile(host, fetch, attempt.signal);
@@ -756,9 +760,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await save(host, server, attempt, pressed, baseline);
     }
 
+    // a check the page started by itself asked for nothing, so its "Try again" only keeps a draft
+    function press(register: boolean): Pressed {
+      return asked = {register, name: !view.state.retry || asked.name ? view.username : ''};
+    }
+
     async function submit(register: boolean) {
-      registering = register;
-      const pressed: Pressed = {register, name: view.username};
+      const pressed = press(register);
       const cleaned = cleanServerHost(view.host);
       let host: string;
       try {
@@ -805,7 +813,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     onSubmit = () => {
       if(view.state.retry && reloadToRetry) location.reload();
-      else void (fixed ? check(saved, {register: false, name: view.username}) : submit(!!view.state.retry && registering));
+      else if(fixed) void check(saved, press(false));
+      else void submit(!!view.state.retry && asked.register);
     };
     onCreateAccount = () => void submit(true);
     onCancel = () => restore();
@@ -844,13 +853,16 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       void own(saved || DEFAULT_SERVER_HOST, {pressed: true});
     };
 
-    // A switch to a third server is over: the link is newer, and says where to go. The check of the
-    // saved server goes on, as its app is what routes the link.
+    // A switch to a third server is over: the link is newer, and says where to go. With nothing
+    // under way, no app runs to ask about it either. The check of the saved server goes on, as its
+    // app is what routes the link, and so does a link for that server.
     onOtherLink = (host, fragment) => {
-      if(!checking || checking === saved || checking === host) return;
-      begin();
-      checking = '';
-      view.update(idle());
+      if(checking === saved || checking === host || !checking && host === saved) return;
+      if(checking) {
+        begin();
+        checking = '';
+        view.update(idle());
+      }
       void dependencies.routeLink(fragment).catch((error) => console.error('Could not open the link', error));
     };
 
@@ -860,6 +872,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     dependencies.setServerSelectionPolicy();
     // one that arrived while the card was still loading
     if(getCapturedPrivateUsernameInvite()?.startsWith('#~R') && savedOtherServer()) onLink();
+    // Nothing listened for one in the address then. With another server saved, startup leaves no
+    // link for Teagram's server there, so it is newer. A linked server's tab carries its app's own
+    else if(!fixed && saved && !isOwnServerHost(saved) && location.hash.startsWith('#~')) whenRead(location.hash, linkOpened);
     return {view, check, show: () => view.show(options.delay)};
   }
 

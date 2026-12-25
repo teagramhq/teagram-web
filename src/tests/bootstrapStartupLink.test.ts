@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   duringDecode: undefined as () => void,
   route: vi.fn(async() => {}),
   saved: vi.fn(async() => {}),
+  resolveServerProfile: vi.fn(),
   change: vi.fn(async() => {}),
   own: vi.fn(async() => {}),
   getSavedServerTarget: vi.fn()
@@ -17,8 +18,10 @@ vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: async(
 vi.mock('@config/serverSelection', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverSelection')>(),
   isServerSelectionOrigin: (host: string) => host !== 'chat.example',
-  getSavedServerTarget: mocks.getSavedServerTarget
+  getSavedServerTarget: mocks.getSavedServerTarget,
+  resolveServerProfile: mocks.resolveServerProfile
 }));
+vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('../index', () => ({}));
 vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@helpers/validateFragmentLink')>();
@@ -42,7 +45,8 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
   };
 });
 vi.mock('@lib/crossServerFragmentBoot', () => ({routeHostedStartupFragment: mocks.route}));
-vi.mock('../bootstrapServerCard', () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change, own: mocks.own})}));
+const cardMock = () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change, own: mocks.own})});
+vi.mock('../bootstrapServerCard', () => cardMock());
 
 const OLDER = chatLink();
 const THIRD = chatLink('third.example');
@@ -144,6 +148,39 @@ describe('a startup link replaced while it is read, with another server saved', 
     expect(sessionStorage.getItem(REFUSED)).toBeNull();
     expect(mocks.change).toHaveBeenCalledOnce();
     expect(sessionStorage.getItem(SERVER_CHANGE_KEY)).toBeNull();
+  }, 60_000);
+});
+
+describe('a link opened while the server card loads, with another server saved', () => {
+  afterEach(() => {
+    vi.doMock('../bootstrapServerCard', () => cardMock());
+    mocks.resolveServerProfile.mockReset();
+    document.body.replaceChildren();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it('leaves the address and is refused before that server is contacted', async() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    // nothing listens for it yet
+    vi.doMock('../bootstrapServerCard', async() => {
+      open(OLDER);
+      return vi.importActual('../bootstrapServerCard');
+    });
+    let atDiscovery: string;
+    mocks.resolveServerProfile.mockImplementation(() => {
+      atDiscovery = location.hash;
+      return new Promise(() => {});
+    });
+
+    void start();
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled(), {timeout: 30_000});
+    expect(atDiscovery).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkRefused', host: 'chat.example'});
+    // the card shows after a moment
+    await vi.waitFor(() => expect(document.body.textContent).toContain('This link is for Teagram\'s server'), {timeout: 5_000});
   }, 60_000);
 });
 
