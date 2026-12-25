@@ -498,3 +498,49 @@ test.each(entryPoints)('quotes nothing once a newer navigation replaced the chat
   expect(helperFunc).toHaveBeenCalledTimes(restores);
   expect(mocks.toast).not.toHaveBeenCalled();
 });
+
+/** the composer of the chat picked, with the look-up of the quoted message held back */
+function holdQuote(target: any) {
+  const lookUp = deferredPromise<object>();
+  const getMessageByPeer = vi.fn(() => lookUp);
+  const composer = Object.assign(Object.create(ChatInput.prototype), {
+    chat: target,
+    messageInput: target.input.messageInput,
+    seq: 0,
+    managers: {appMessagesManager: {getMessageByPeer}},
+    setReplyTo: vi.fn()
+  });
+  target.input.initMessageReply = composer.initMessageReply.bind(composer);
+  return {composer, lookUp, getMessageByPeer};
+}
+
+test.each(entryPoints)('quotes nothing from %s once the chat picked is left during the message look-up', async(_name, pickFrom, restores) => {
+  const {source, target, helperFunc} = replying();
+  const {composer, lookUp, getMessageByPeer} = holdQuote(target);
+
+  const picking = pickFrom(source);
+  await vi.waitFor(() => expect(getMessageByPeer).toHaveBeenCalled());
+  // * back to the chat the reply came from
+  target.peerId = 41;
+  lookUp.resolve({_: 'message', mid: 7, fromId: rootScope.myId, pFlags: {}});
+  await picking;
+
+  expect(composer.setReplyTo).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledTimes(restores);
+  expect(mocks.toast).not.toHaveBeenCalled();
+});
+
+test.each(entryPoints)('says so when the message look-up for a reply from %s fails', async(_name, pickFrom, restores) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const {source, target, helperFunc} = replying();
+  const {composer, lookUp, getMessageByPeer} = holdQuote(target);
+
+  const picking = pickFrom(source);
+  await vi.waitFor(() => expect(getMessageByPeer).toHaveBeenCalled());
+  lookUp.reject(new Error('look-up failed'));
+  await picking;
+
+  expect(composer.setReplyTo).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledTimes(restores);
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});

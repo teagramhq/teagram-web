@@ -4801,7 +4801,7 @@ export default class ChatInput {
     this.helperWaitingReply = false;
   }
 
-  /** Quotes `replyTo` in the chat picked. `restore` is called instead when no chat is picked or it does not open */
+  /** Quotes `replyTo` in the chat picked. `restore` is called instead when no chat is picked or it is not quoted there */
   public async createReplyPicker(replyTo: ChatInputReplyTo, restore?: () => void) {
     // * the account the quoted message is of
     const session = getAccountSession();
@@ -4819,9 +4819,14 @@ export default class ChatInput {
       const {chat} = this.appImManager;
       if(chat.peerChangeFailed) throw new Error();
       // * `target` holds the peer gone to
-      if(!isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId)) return restore?.();
-      replyTo.replyToMonoforumPeerId = target.monoforumThreadId;
-      chat.input.initMessageReply(replyTo);
+      const isPickedChat = () => isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId);
+      if(isPickedChat()) {
+        replyTo.replyToMonoforumPeerId = target.monoforumThreadId;
+        await chat.input.initMessageReply(replyTo);
+      }
+
+      // * another chat has the field by now, or got it while the message was looked up: nothing was quoted
+      if(!isPickedChat()) restore?.();
     } catch(error) {
       if(isSessionLeaving(session)) return;
       // * another navigation taking over is no failure to tell of
