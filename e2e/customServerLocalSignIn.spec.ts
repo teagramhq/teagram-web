@@ -6,7 +6,7 @@ import {join, resolve} from 'node:path';
 import {request as httpRequest, type IncomingMessage, type ServerResponse} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {createServer, request as httpsRequest} from 'node:https';
-import {expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
+import {chromium, expect, test, type BrowserContext, type Page, type TestInfo} from '@playwright/test';
 import {WebSocket, WebSocketServer} from 'ws';
 import {createPhaseTracker, type PhaseDiagnostic} from './customServerPhaseTracker';
 import {
@@ -3291,6 +3291,139 @@ test('signs in to a second account over the app in the same tab and switches bet
     try {
       await page.close();
       await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});
+
+test('records, cancels and sends a voice message under the deployed policy', async({}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  await expectCustomServerFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-voice-message-'
+  });
+  // * the whole Chromium: the headless shell the other tests run in has no microphone, not even a fake one
+  const browser = await chromium.launch({
+    channel: 'chromium',
+    args: [...testInfo.project.use.launchOptions.args, '--use-fake-device-for-media-stream']
+  });
+
+  try {
+    const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: testInfo.project.use.viewport});
+    const page = await context.newPage();
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signInUser(page, SERVER_HOST, testInfo);
+    await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    await page.context().grantPermissions(['local-network-access', 'microphone'], {origin: appOrigin.origin});
+
+    // * the page really is under the deployed policy: a worklet from a blob: address is refused
+    expect(await page.evaluate(async() => {
+      const context = new AudioContext();
+      const url = URL.createObjectURL(new Blob([''], {type: 'application/javascript'}));
+      try {
+        return await context.audioWorklet.addModule(url).then(() => 'loaded', () => 'blocked');
+      } finally {
+        URL.revokeObjectURL(url);
+        await context.close();
+      }
+    })).toBe('blocked');
+
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__tracks = [];
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async(constraints) => {
+        const stream = await getUserMedia(constraints);
+        w.__tracks.push(...stream.getTracks());
+        return stream;
+      };
+
+      w.__sentFiles = [];
+      const proxy = w.apiManagerProxy;
+      const invoke = proxy.invoke.bind(proxy);
+      proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+        if(type === 'manager' && payload.name === 'appMessagesManager' && payload.method === 'sendFile') {
+          w.__sentFiles.push(payload.args[0]);
+        }
+
+        return invoke(type, payload, ...args);
+      };
+
+      w.appImManager.setInnerPeer({peerId: w.rootScope.myId});
+    });
+
+    const chat = page.locator('.chat.active');
+    const recordOrSend = chat.locator('.btn-send-container > .btn-send');
+    const timer = chat.locator('.voice-recording-timer');
+    const readMicrophone = () => page.evaluate(() => (window as any).__tracks.map((track: MediaStreamTrack) => track.readyState));
+    const readSentCount = () => page.evaluate(() => (window as any).__sentFiles.length);
+
+    await recordOrSend.click();
+    // * the first recording fetches the worklet's file
+    await expect(timer).toBeVisible({timeout: 30_000});
+    expect(await readMicrophone()).toEqual(['live']);
+    await chat.locator('.voice-recording-cancel').click();
+    await expect(timer).toBeHidden();
+    await expect.poll(readMicrophone).toEqual(['ended']);
+    expect(await readSentCount()).toBe(0);
+
+    const voiceMessages = chat.locator('.bubble.is-out .audio');
+    const voiceMessagesBefore = await voiceMessages.count();
+    await recordOrSend.click();
+    await page.waitForFunction(() => document.querySelector('.chat.active .voice-recording-timer')?.textContent.startsWith('0:03'));
+    await recordOrSend.click();
+    await expect.poll(readSentCount).toBe(1);
+    const sent = await page.evaluate(async() => {
+      const {file, isVoiceMessage, duration, waveform} = (window as any).__sentFiles[0];
+      return {
+        isVoiceMessage,
+        duration,
+        type: file.type,
+        size: file.size,
+        container: String.fromCharCode(...new Uint8Array(await file.slice(0, 4).arrayBuffer())),
+        loudestPeak: Math.max(...waveform)
+      };
+    });
+    expect(sent).toMatchObject({isVoiceMessage: true, type: 'audio/ogg', container: 'OggS'});
+    expect(sent.duration).toBeGreaterThanOrEqual(3);
+    expect(sent.duration).toBeLessThan(6);
+    // * three seconds of the fake microphone's tone, not an empty container
+    expect(sent.size).toBeGreaterThan(4000);
+    expect(sent.loudestPeak).toBeGreaterThan(0);
+    await expect.poll(readMicrophone).toEqual(['ended', 'ended']);
+    await expect(voiceMessages).toHaveCount(voiceMessagesBefore + 1);
+    await expect(chat.locator('.bubble.is-out').last()).not.toHaveClass(/is-sending|is-error/, {timeout: 30_000});
+
+    // * a worklet that does not load is said to the user, and lets the microphone go
+    await page.evaluate(() => {
+      const addModule = AudioWorklet.prototype.addModule;
+      AudioWorklet.prototype.addModule = function() {
+        AudioWorklet.prototype.addModule = addModule;
+        return Promise.reject(new DOMException('Failed to load worklet module script', 'AbortError'));
+      };
+    });
+    await recordOrSend.click();
+    await expect(page.locator('.toast')).toHaveText('An error occurred. Please try again later.');
+    await expect.poll(readMicrophone).toEqual(['ended', 'ended', 'ended']);
+    await expect(timer).toBeHidden();
+    expect(await readSentCount()).toBe(1);
+  } finally {
+    try {
+      await browser.close();
     } finally {
       await guestFlow.edgeProxy.close();
     }

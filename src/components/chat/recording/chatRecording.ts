@@ -1050,7 +1050,8 @@ export default class ChatRecording {
       this.recorder.config.mediaTrackConstraints = microphoneId ? {deviceId: {exact: microphoneId}} : true;
     }
 
-    this.recorder.start().then(() => {
+    // * returned, so that nothing else starts until this one is over
+    return this.recorder.start().then(() => {
       // * the chat went while the microphone was being asked for: it is let go at once, nothing recorded
       if(this.destroyed) {
         this.recordCanceled = true;
@@ -1113,20 +1114,22 @@ export default class ChatRecording {
 
       this.startRecordingTimerLoop();
     }).catch((e: Error) => {
+      console.error('Recorder start error:', e, e.name, e.message);
       switch(e.name as string) {
         case 'NotAllowedError': {
           toastNew({langPackKey: 'NoMicrophoneAccess'});
           break;
         }
 
-        case 'NotReadableError': {
-          toast(e.message);
+        case 'NotFoundError':
+        case 'NotReadableError':
+        case 'OverconstrainedError': {
+          toastNew({langPackKey: 'CallSettings.MicrophoneUnavailable'});
           break;
         }
 
         default:
-          console.error('Recorder start error:', e, e.name, e.message);
-          toast(e.message);
+          toastNew({langPackKey: 'Error.AnError'});
           break;
       }
 
@@ -1363,6 +1366,9 @@ export default class ChatRecording {
     // microphone - or the camera - go, which nothing else would.
     if(this.active) {
       this.onCancelRecordClick();
+    } else {
+      // one still starting may hold the microphone already
+      this.recorder?.stop();
     }
 
     // The round-preview element lives on <body>, outside the input subtree, so
