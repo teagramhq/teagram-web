@@ -671,6 +671,46 @@ describe('a link that names a host and cannot be read', () => {
   });
 });
 
+describe('a saved server that cannot be read', () => {
+  it('is logged when storage refuses the read', async() => {
+    const getItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+      if(key === SERVER_CHOICE_KEY) throw new DOMException('denied', 'SecurityError');
+      return getItem.call(this, key);
+    });
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card} = await setup();
+
+    void card.own(OWN);
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not read the saved server', expect.any(DOMException)));
+  });
+
+  it('is logged when it is not an address and is compared with the one connected', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card} = await setup();
+    localStorage.setItem(SERVER_CHOICE_KEY, 'not a host');
+
+    await card.own(OWN, {baseline: ''});
+
+    expect(console.error).toHaveBeenCalledWith('Could not compare the saved server', expect.any(Error));
+  });
+
+  it.each([
+    ['is logged when it is not an address', 'not a host', 1],
+    ['is not looked for when none is saved', '', 0]
+  ])('%s and a link is waiting', async(_name, choice, logged) => {
+    if(choice) localStorage.setItem(SERVER_CHOICE_KEY, choice);
+    const {card, capture} = await setup();
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+
+    await card.change();
+
+    const calls = vi.mocked(console.error).mock.calls.filter(([message]) => message === 'Could not read the saved server address');
+    expect(calls).toHaveLength(logged);
+  });
+});
+
 describe('a chat link replaced on the card while it is being read', () => {
   it.each([
     ['without a host', chatLink()],

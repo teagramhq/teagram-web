@@ -19,7 +19,9 @@ function take(key: string, host: string) {
     const value = JSON.parse(sessionStorage.getItem(key) || 'null');
     sessionStorage.removeItem(key);
     return value?.host === host && typeof value.username === 'string' ? value.username as string : '';
-  } catch{
+  } catch(error) {
+    // the name of the error only: a parse message quotes what was stored
+    console.error('Could not read the kept username', (error as Error).name);
     return '';
   }
 }

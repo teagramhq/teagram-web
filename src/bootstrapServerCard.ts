@@ -81,7 +81,8 @@ function reportOwnServerError(error: unknown) {
 function read(key: string) {
   try {
     return localStorage.getItem(key) || '';
-  } catch{
+  } catch(error) {
+    console.error('Could not read the saved server', error);
     return '';
   }
 }
@@ -89,18 +90,21 @@ function read(key: string) {
 function sameServer(choice: string, host: string) {
   try {
     return normalizeServerHost(choice) === host;
-  } catch{
+  } catch(error) {
+    console.error('Could not compare the saved server', error);
     return false;
   }
 }
 
 // the saved server, when a link without a host can't be opened on it: any but web.teagram.io
 function savedOtherServer() {
+  const choice = read(SERVER_CHOICE_KEY);
+  if(!choice) return;
   try {
-    const host = normalizeServerHost(read(SERVER_CHOICE_KEY));
+    const host = normalizeServerHost(choice);
     return host === DEFAULT_SERVER_HOST ? undefined : host;
-  } catch{
-    return;
+  } catch(error) {
+    console.error('Could not read the saved server address', error);
   }
 }
 

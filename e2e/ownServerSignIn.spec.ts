@@ -531,9 +531,8 @@ test('a link refused on another server is not reported on Teagram\'s', async({pa
   await card(page).getByRole('button', {name: 'Use Teagram\'s server'}).click();
 
   await appTookOver(page);
-  await expect(card(page).getByRole('textbox', {name: 'Username'})).toBeVisible();
-  // the app's card reads what is waiting as it mounts
-  await page.waitForTimeout(2000);
+  // the app's card read what was waiting as it mounted, and has had its settings since
+  await expect(username(page)).toHaveAttribute('data-private-auth-app-config-state', 'resolved');
   await expect(card(page).getByText(/This link/)).toHaveCount(0);
 });
 
