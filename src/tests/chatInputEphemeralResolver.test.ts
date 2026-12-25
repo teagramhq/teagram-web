@@ -21,3 +21,16 @@ test('a command resolver keeps the commands as they were when it was taken', () 
   expect(resolve('/secret')).toEqual({state: 'resolved', receiverId: 5});
   expect(input.getEphemeralCommandResolution('/secret')).toEqual({state: 'none'});
 });
+
+// it runs on every keystroke in a group
+test('resolving what is typed copies no command list', () => {
+  (apiManagerProxy as any).getUser = () => ({_: 'user', id: 5, username: 'bot', pFlags: {}} as any);
+  const commands: BotCommand[] = [{_: 'botCommand', command: 'secret', description: '', pFlags: {ephemeral: true}}];
+  const copy = vi.spyOn(commands, 'slice');
+  const input: ChatInput = Object.assign(Object.create(ChatInput.prototype), {
+    chat: {isAnyGroup: true, fullPeer: () => ({bot_info: [{_: 'botInfo', user_id: 5, commands}]})}
+  });
+
+  expect(input.getEphemeralCommandResolution('hello')).toEqual({state: 'none'});
+  expect(copy).not.toHaveBeenCalled();
+});
