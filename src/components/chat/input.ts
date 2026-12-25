@@ -2756,15 +2756,20 @@ export default class ChatInput {
     this.suppressDraftSyncForUnsupportedRichMessage = false;
   }
 
-  public saveDraft() {
+  /** Whether what the composer holds is this chat's draft, to be saved as one. */
+  public canSaveDraft() {
     const isMonoforumParent = this.chat.isMonoforum && !this.chat.monoforumThreadId;
-    if(
+    return !(
       !this.chat.peerId ||
       this.editMsgId ||
       this.suppressDraftSyncForUnsupportedRichMessage ||
       PEER_EXCEPTIONS.has(this.chat.type) ||
       isMonoforumParent
-    ) {
+    );
+  }
+
+  public saveDraft() {
+    if(!this.canSaveDraft()) {
       return;
     }
 
@@ -3788,9 +3793,14 @@ export default class ChatInput {
   }
 
   public getEphemeralCommandResolution(value: string) {
+    return this.getEphemeralCommandResolver(true)(value);
+  }
+
+  /** Resolves commands by what the bots' commands are now, however they change later. */
+  public getEphemeralCommandResolver(live?: boolean): (value: string) => EphemeralCommandResolution {
     // in the welcome messages section a /command is only a template's text
     if(!this.chat.isAnyGroup || this.isWelcomeComposer) {
-      return {state: 'none'} as const;
+      return () => ({state: 'none'});
     }
 
     const full = this.chat.fullPeer() as ChatFull.chatFull | ChatFull.channelFull;
@@ -3804,13 +3814,14 @@ export default class ChatInput {
       const bot = apiManagerProxy.getUser(botInfo.user_id);
       candidates.push({
         botId: botInfo.user_id,
-        commands: botInfo.commands,
+        // * resolved at once on every keystroke: only a resolver that is kept needs a copy
+        commands: live ? botInfo.commands : botInfo.commands.slice(),
         username: bot?._ === 'user' ? getPeerActiveUsernames(bot)[0] : undefined,
         available: bot?._ === 'user'
       });
     }
 
-    return resolveEphemeralCommand(value, candidates);
+    return (value) => resolveEphemeralCommand(value, candidates);
   }
 
   public getEphemeralCommandReceiver(value: string) {

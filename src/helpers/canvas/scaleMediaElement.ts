@@ -9,6 +9,8 @@ export default async function scaleMediaElement<T extends {
   quality?: number,
   mimeType?: 'image/jpeg' | 'image/png',
   size?: MediaSize,
+  // * painted under `media`, for the parts of it that are transparent
+  background?: string,
   // * the part of `media` to draw, in its natural pixels; the whole of it when omitted
   crop?: {x: number, y: number, width: number, height: number},
   toDataURL?: boolean
@@ -19,6 +21,11 @@ export default async function scaleMediaElement<T extends {
   canvas.width = size.width * dpr;
   canvas.height = size.height * dpr;
   const ctx = canvas.getContext('2d');
+
+  if(options.background) {
+    ctx.fillStyle = options.background;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
 
   const {crop} = options;
   if(crop) {

@@ -172,6 +172,40 @@ describe('reaction animation cleanup', () => {
     expect(image.isConnected).toBe(false);
   });
 
+  it('plays no effect for a custom emoji the server does not have', async() => {
+    const cache = {} as any;
+    ReactionElement.fireAroundAnimation({
+      cache,
+      reaction: {_: 'reactionCustomEmoji', document_id: '42'},
+      managers: {appEmojiManager: {getCustomEmojiDocument: () => Promise.resolve(undefined)}} as any,
+      middleware: {onDestroy: vi.fn()} as any,
+      stickerContainer: document.createElement('div'),
+      sizes: {genericEffect: 100, genericEffectSize: 100, size: 40, effectSize: 80}
+    });
+
+    await expect(cache.hasAroundAnimation).resolves.toBeUndefined();
+    expect(mocks.wrapSticker).not.toHaveBeenCalled();
+  });
+
+  it('draws nothing in the reactions menu for a custom emoji the server does not have', async() => {
+    const middleware = Object.assign(() => true, {onDestroy: vi.fn()});
+    const menu = new ChatReactionsMenu({
+      managers: {
+        acknowledged: {appEmojiManager: {
+          getCustomEmojiDocument: () => Promise.resolve({cached: true, result: Promise.resolve(undefined)})
+        }}
+      } as any,
+      type: 'horizontal',
+      middleware: {create: () => ({get: () => middleware, clean: vi.fn()})} as any,
+      onFinish: vi.fn(),
+      getOpenPosition: () => new DOMRect()
+    });
+
+    await (menu as any).renderReaction({_: 'reactionCustomEmoji', document_id: '42'});
+
+    expect(mocks.wrapSticker).not.toHaveBeenCalled();
+  });
+
   it('removes the paid reaction asset player when its overlay is destroyed', async() => {
     const aroundPlayer = new mocks.FakeLottiePlayer();
     const removePlayer = vi.spyOn(aroundPlayer, 'remove');

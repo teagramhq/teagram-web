@@ -570,7 +570,7 @@ const JOINER = ' • ';
 // * the marks, embeddings, overrides and isolates that change the order text is shown in
 const BIDI_CONTROLS_REG_EXP = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
 
-const renderStoryReaction = async(props: {
+export const renderStoryReaction = async(props: {
   reaction: Reaction,
   uReaction: ReturnType<typeof createUnifiedSignal<JSX.Element>>,
   div: HTMLDivElement,
@@ -592,6 +592,7 @@ const renderStoryReaction = async(props: {
     }
 
     doc = await result.result;
+    if(!doc || !middleware()) return;
     availableReaction = apiManagerProxy.getReaction(doc.stickerEmojiRaw);
   } else {
     const availableReactionsResult = apiManagerProxy.getAvailableReactions();

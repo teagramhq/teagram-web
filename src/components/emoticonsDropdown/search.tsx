@@ -62,7 +62,8 @@ function addSearchCategories(props: {
       </div>
     );
 
-    wrapSticker({
+    // * no document: the icon could not be fetched
+    document && wrapSticker({
       doc: document,
       div: stickerContainer,
       width: 24,

@@ -578,6 +578,7 @@ export const chatStub = {
   sendReaction: () => Promise.resolve(),
   starsAmount: 0,
   destroyMiddlewareHelper: getMiddleware(),
+  middlewareHelper: getMiddleware(),
   input: {
     helperType: undefined as string,
     editMessage: undefined as any,
@@ -586,7 +587,10 @@ export const chatStub = {
     scheduleSending: undefined as any,
     isEphemeralComposerMode: () => false,
     getEphemeralCommandResolution: () => ({state: 'none'}) as any,
+    getEphemeralCommandResolver: () => () => ({state: 'none'}) as any,
+    isSendingConfirmed: () => Promise.resolve(true),
     getCurrentInputAsDraft: () => undefined as any,
+    canSaveDraft: () => true,
     canSendWhenOnline: () => false,
     getAiEditorContext: () => ({capture: () => ({
       peerId: CONTACT_PEER_ID,

@@ -25,6 +25,13 @@ export default async function renderToImage({
 }: RenderToImageArgs) {
   const {editorState: {stickersLayersInfo}, canImageResultInGIF, dontCreatePreview, imageType = 'image/jpeg', imageQuality} = context;
 
+  // * JPEG has no transparency: flatten a photo onto white rather than black.
+  // * Profile and group photos keep what they had
+  if(imageType === 'image/jpeg' && !context.isEditingForAvatar) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, resultCanvas.width, resultCanvas.height);
+  }
+
   ctx.drawImage(imageCanvas, 0, 0);
   ctx.drawImage(brushCanvas, 0, 0);
 

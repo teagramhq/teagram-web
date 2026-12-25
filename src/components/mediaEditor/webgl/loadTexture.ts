@@ -9,6 +9,8 @@ type LoadTextureArgs = {
   mediaType: MediaType;
   videoTime: number;
   waitToSeek?: boolean;
+  // * what a canvas expects: without it half-transparent colours come out too light once drawn on white
+  premultiplyAlpha?: boolean;
 
   middleware?: Middleware;
 };
@@ -25,7 +27,7 @@ type LoadTextureResult = {
   media: LoadTextureMedia;
 };
 
-export async function loadTexture({gl, mediaSrc, mediaType, videoTime, waitToSeek, middleware}: LoadTextureArgs): Promise<LoadTextureResult> {
+export async function loadTexture({gl, mediaSrc, mediaType, videoTime, waitToSeek, premultiplyAlpha, middleware}: LoadTextureArgs): Promise<LoadTextureResult> {
   let media: LoadTextureMedia;
 
   if(mediaType === 'image') {
@@ -53,6 +55,7 @@ export async function loadTexture({gl, mediaSrc, mediaType, videoTime, waitToSee
   const texture = gl.createTexture();
   if(!texture) return;
   gl.bindTexture(gl.TEXTURE_2D, texture);
+  if(premultiplyAlpha) gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, media.video || media.image);
 
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
