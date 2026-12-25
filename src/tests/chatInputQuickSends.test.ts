@@ -855,3 +855,25 @@ test.each([
 
   expect(helperFunc).toHaveBeenCalledTimes(restored ? 1 : 0);
 });
+
+test.each([
+  ['another reply', (host: any) => host.initMessageReply({replyToMsgId: 7})],
+  ['a forward', (host: any) => host.initMessagesForward({[51]: [7], [52]: [12]})],
+  ['an edit', (host: any) => host.initMessageEditing(5)]
+])('choosing the reply shown again keeps it over %s still loading', async(_name, ask) => {
+  const {host} = setup();
+  const {lookUp, release} = holdMessage(7);
+  const {plates} = withPlates(host, lookUp);
+  // * an edit waits for the placeholder it unlocks the field with
+  Object.assign(host, {messageEditingGeneration: 0, getPlaceholderParams: () => lookUp(7).then((): undefined => undefined)});
+  host.chat.getMessage = () => ({_: 'message', mid: 5, peerId: 42, message: 'old', pFlags: {}});
+  await host.initMessageReply({replyToMsgId: 5});
+
+  const pending = ask(host);
+  await host.initMessageReply({replyToMsgId: 5});
+  release();
+  await pending;
+
+  expect(plates()).toEqual(['reply']);
+  expect(host.replyToMsgId).toBe(5);
+});

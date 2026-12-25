@@ -1,6 +1,7 @@
 import '@/tests/mocks/chatInputIntegrationUi';
 import '@helpers/peerIdPolyfill';
 import rootScope from '@lib/rootScope';
+import {buildFragmentLinkURL} from '@helpers/fragmentLinkURL';
 import showForwardPopup from '@components/popups/forward';
 import ChatInput from '@components/chat/input';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
@@ -92,6 +93,11 @@ vi.mock('@components/inputFieldMessage', async() => {
   }};
 });
 
+// * the link chunks compile the first time they are asked for, which can take longer than a test may
+beforeAll(async() => {
+  await buildFragmentLinkURL({type: 1, username: 'warm'});
+}, 300000);
+
 const originalManagers = rootScope.managers;
 let dispose: () => void;
 let slowMode: ReturnType<typeof vi.spyOn>;
@@ -124,9 +130,10 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
   const sendOther = vi.fn(async(_options: Sent): Promise<void> => {});
   const forwardMessages = vi.fn(async(_options: {peerId: PeerId, fromPeerId: PeerId, mids: number[], settleOnQueued?: boolean}): Promise<void> => {});
   const deleteMessage = vi.fn((_peerId: PeerId, _mid: number) => {});
+  const getPeerUsername = vi.fn(async(_peerId: PeerId) => 'channel');
   rootScope.managers = {
     appMessagesManager: {sendText, sendOther, forwardMessages, getMessageByPeer: async() => getMessage(), deleteMessageFromHistoryStorage: deleteMessage},
-    appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'}), getStarsAmount: async(): Promise<undefined> => undefined},
+    appPeersManager: {getInputPeerById: async() => ({_: 'inputPeerSelf'}), getStarsAmount: async(): Promise<undefined> => undefined, getPeerUsername},
     apiManager: {getConfig: async() => ({message_length_max: maxLength}), getAppConfig: async() => ({emojies_send_dice: ['🎲']})}
   } as any;
 
@@ -172,7 +179,7 @@ async function openPopup({story = true, link, maxLength = 4096, forwarding = {[5
 
   const field = () => document.querySelector<HTMLElement>('.comment');
   return {
-    sendText, sendOther, forwardMessages, deleteMessage, popup, field, multiSelect,
+    sendText, sendOther, forwardMessages, deleteMessage, getPeerUsername, popup, field, multiSelect,
     close: () => close(),
     change: () => change(),
     type(text: string) {
@@ -613,3 +620,17 @@ test.each([
   rootScope.myId = myId;
 });
 
+test.each([
+  ['by its username', 'channel', {type: 2 as const, username: 'channel', messageId: BigInt(11)}],
+  ['by its id', undefined, {type: 3 as const, channelId: BigInt(51), messageId: BigInt(11)}]
+])('copies the link of a forwarded channel post %s', async(_name, username, link) => {
+  const popup = await openPopup({story: false, forwarding: {[-51 as PeerId]: [11]}, getMessage: () => ({pFlags: {post: true}})});
+  popup.getPeerUsername.mockResolvedValueOnce(username);
+  const url = await buildFragmentLinkURL(link);
+
+  document.querySelector<HTMLElement>('.copy-link').click();
+
+  await vi.waitFor(() => expect(mocks.copy).toHaveBeenCalledExactlyOnceWith(url), {timeout: 30000});
+  expect(popup.getPeerUsername).toHaveBeenCalledExactlyOnceWith(-51);
+  expect(popup.toasts()).toEqual(['LinkCopied']);
+});

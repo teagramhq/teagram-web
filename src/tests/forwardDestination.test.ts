@@ -2,6 +2,8 @@ import '@/tests/mocks/chatInputIntegrationUi';
 import '@helpers/peerIdPolyfill';
 import {AppImManager} from '@lib/appImManager';
 import Chat from '@components/chat/chat';
+import ChatInput from '@components/chat/input';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import deferredPromise from '@helpers/cancellablePromise';
 import showForwardPopup from '@components/popups/forward';
 import apiManagerProxy from '@lib/apiManagerProxy';
@@ -16,13 +18,17 @@ const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   picker: undefined as any,
   newMedia: vi.fn(),
-  readFiles: undefined as () => Promise<File[]>
+  readFiles: undefined as () => Promise<File[]>,
+  replyPick: undefined as () => Promise<{peerId: PeerId}>
 }));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toast}));
-vi.mock('@components/popups/pickUser', () => ({default: (options: any) => {
-  mocks.picker = options;
-  return {selectors: [] as unknown[]};
-}}));
+vi.mock('@components/popups/pickUser', () => ({
+  default: (options: any) => {
+    mocks.picker = options;
+    return {selectors: [] as unknown[]};
+  },
+  showReplyPickerPopup: () => mocks.replyPick()
+}));
 vi.mock('@components/popups/newMedia', () => ({default: mocks.newMedia, canSendNewMedia: vi.fn(), getCurrentNewMediaPopup: (): undefined => undefined}));
 vi.mock('@components/inputFieldMessage', () => ({default: (): null => null}));
 vi.mock('@helpers/files/getFilesFromEvent', () => ({default: async(_e: unknown, typesOnly?: boolean): Promise<File[]> => typesOnly ? [] : mocks.readFiles()}));
@@ -399,5 +405,81 @@ test.each(['another row is dragged over', 'the drag leaves the row'])('opens the
   expect(dropped42.classList.contains('is-dragover')).toBe(false);
   // * the later drag keeps its highlight
   expect(other.classList.contains('is-dragover')).toBe(meanwhile === 'another row is dragged over');
+});
+
+/** a composer of another chat with a reply in it, about to be moved to the chat picked, `target` */
+function replying(render?: () => Promise<void>) {
+  const {manager, chat: target} = navigation(render);
+  const field = () => document.body.appendChild(document.createElement('div'));
+  Object.assign(target.input, {chat: target, messageInput: field(), initMessageReply: vi.fn()});
+  const helperFunc = vi.fn();
+  const source = Object.assign(Object.create(ChatInput.prototype), {
+    chat: {peerId: 41},
+    messageInput: field(),
+    appImManager: manager,
+    replyToMsgId: 7,
+    helperFunc,
+    clearHelper: vi.fn(),
+    updateSendBtn: vi.fn()
+  });
+  mocks.replyPick = async() => ({peerId: 42 as PeerId});
+  return {source, target, helperFunc};
+}
+
+const entryPoints = [
+  ['the change of recipient', (source: any) => source.changeReplyRecipient(), 1],
+  ['the message menu', (source: any) => source.createReplyPicker({replyToMsgId: 7, replyToPeerId: 41}), 0]
+] as const;
+
+test.each(entryPoints)('quotes into the chat picked from %s once it has rendered', async(_name, pickFrom) => {
+  const render = deferredPromise<void>();
+  const {source, target, helperFunc} = replying(() => render);
+
+  const picking = pickFrom(source);
+  await settle();
+  expect(target.input.initMessageReply).not.toHaveBeenCalled();
+  render.resolve();
+  await picking;
+
+  expect(target.input.initMessageReply).toHaveBeenCalledOnce();
+  expect(helperFunc).not.toHaveBeenCalled();
+});
+
+test.each(entryPoints)('quotes nothing into a chat picked from %s that fails to render', async(_name, pickFrom, restores) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const {source, target, helperFunc} = replying(() => Promise.reject(new Error('render failed')));
+
+  await pickFrom(source);
+  await settle();
+
+  expect(target.input.initMessageReply).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledTimes(restores);
+  expect(mocks.toast).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+});
+
+test.each(entryPoints)('quotes nothing into a chat picked from %s that could not finish opening', async(_name, pickFrom, restores) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const {source, target, helperFunc} = replying();
+  target.setPeer.mockImplementationOnce(async({peerId}: {peerId: PeerId}) => {
+    target.peerId = peerId;
+    target.peerChangeFailed = true;
+    return {cached: false, promise: Promise.resolve()};
+  });
+
+  await pickFrom(source);
+  await settle();
+
+  expect(target.input.initMessageReply).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledTimes(restores);
+});
+
+test('says nothing when another navigation takes over from the chat picked for a reply', async() => {
+  const {source, target, helperFunc} = replying(() => Promise.reject(PEER_CHANGED_ERROR));
+
+  await source.changeReplyRecipient();
+
+  expect(target.input.initMessageReply).not.toHaveBeenCalled();
+  expect(helperFunc).toHaveBeenCalledOnce();
+  expect(mocks.toast).not.toHaveBeenCalled();
 });
 

@@ -94,6 +94,8 @@ import DropdownHover from '@helpers/dropdownHover';
 import {positionMenuTrigger} from '@helpers/positionMenu';
 import {getAppWindow, getOverlayRoot} from '@helpers/appWindow';
 import findUpTag from '@helpers/dom/findUpTag';
+import noop from '@helpers/noop';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import toggleDisability from '@helpers/dom/toggleDisability';
 import callbackify from '@helpers/callbackify';
 import ChatBotCommands from '@components/chat/botCommands';
@@ -4794,30 +4796,42 @@ export default class ChatInput {
     // * where the reply goes back to, should no chat be picked
     const isFreeField = this.captureFreeField();
 
-    try {
-      await this.createReplyPicker(replyTo);
-    } catch(err) {
-      if(isFreeField()) helperFunc();
-    }
+    await this.createReplyPicker(replyTo, () => isFreeField() && helperFunc());
 
     this.helperWaitingReply = false;
   }
 
-  public async createReplyPicker(replyTo: ChatInputReplyTo) {
+  /** Quotes `replyTo` in the chat picked. `restore` is called instead when no chat is picked or it does not open */
+  public async createReplyPicker(replyTo: ChatInputReplyTo, restore?: () => void) {
     // * the account the quoted message is of
     const session = getAccountSession();
-    const {peerId, threadId, monoforumThreadId} = await showReplyPickerPopup({
+    const picked = await showReplyPickerPopup({
       excludeBotforums: true,
       ...(this.chat.isMonoforum ? {excludeMonoforums: true} : undefined)
-    });
-    const target = {peerId, threadId, monoforumThreadId};
-    this.appImManager.setInnerPeer(target).then(() => {
-      const {input} = this.appImManager.chat;
-      // * a navigation given up on leaves another chat shown, maybe another account's. `target` holds the peer gone to
-      if(isSessionLeaving(session) || !isFieldOfChat(input, target.peerId, threadId, monoforumThreadId)) return;
-      replyTo.replyToMonoforumPeerId = monoforumThreadId;
-      input.initMessageReply(replyTo);
-    });
+    }).catch(noop);
+    if(!picked) return restore?.();
+
+    const target = {...picked, waitForRender: true};
+    try {
+      await this.appImManager.setInnerPeer(target);
+      // * a navigation given up on leaves another chat shown, maybe another account's
+      if(isSessionLeaving(session)) return;
+      const {chat} = this.appImManager;
+      if(chat.peerChangeFailed) throw new Error();
+      // * `target` holds the peer gone to
+      if(!isFieldOfChat(chat.input, target.peerId, target.threadId, target.monoforumThreadId)) return;
+      replyTo.replyToMonoforumPeerId = target.monoforumThreadId;
+      chat.input.initMessageReply(replyTo);
+    } catch(error) {
+      if(isSessionLeaving(session)) return;
+      // * another navigation taking over is no failure to tell of
+      if(error !== PEER_CHANGED_ERROR) {
+        console.error(error);
+        toastNew({langPackKey: 'Error.AnError'});
+      }
+
+      restore?.();
+    }
   }
 
   public getReplyTo(): ChatInputReplyTo {
@@ -6099,11 +6113,14 @@ export default class ChatInput {
   }
 
   public async initMessageReply(replyTo: ReturnType<ChatInput['getReplyTo']>) {
+    // * choosing the reply shown again is a choice too: what was asked for before it is not to replace it
+    const request = ++this.seq;
     if(deepEqual(this.getReplyTo(), replyTo)) {
+      // * nor is an edit still loading
+      ++this.messageEditingGeneration;
       return;
     }
 
-    const request = ++this.seq;
     const {peerId, threadId, monoforumThreadId} = this.chat;
     let {replyToMsgId, replyToQuote, replyToPeerId, replyToPollOption} = replyTo;
     replyToPeerId ??= this.chat.peerId;

@@ -74,7 +74,7 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, canWaitForOnline, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, canWaitForOnline, describePostLink, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
@@ -125,16 +125,10 @@ async function openForwardPopup(
   });
 
   const handleCopyLink = async() => {
-    const url = story ? story.link : await buildFragmentLinkURLOrReport(async() => {
-      const fromPeerIdStr = Object.keys(peerIdMids)[0];
-      const fromPeerId = fromPeerIdStr.toPeerId();
-      const mid = peerIdMids[fromPeerIdStr as any as number][0];
-      const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
-      const msgId = getServerMessageId(mid);
-      return username ?
-        {type: 2, username, messageId: BigInt(msgId)} :
-        {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)};
-    }, () => toastNew({langPackKey: 'Error.AnError'}));
+    const url = story ? story.link : await buildFragmentLinkURLOrReport(
+      () => describePostLink(peerIdMids, managers, getServerMessageId),
+      () => toastNew({langPackKey: 'Error.AnError'})
+    );
     if(!url) return;
 
     copyTextToClipboard(url);

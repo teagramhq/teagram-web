@@ -16,6 +16,7 @@ import type getMediaFromMessage from '@appManagers/utils/messages/getMediaFromMe
 import type {ChatRights} from '@appManagers/appChatsManager';
 import type {AppManagers} from '@lib/managers';
 import type {AppImManager} from '@lib/appImManager';
+import type getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import type wrapPeerTitle from '@components/wrappers/peerTitle';
 import type {toastNew} from '@components/toast';
 import type {i18n as translate, join as joinElements, LangPackKey, FormatterArguments} from '@lib/langPack';
@@ -135,6 +136,22 @@ export async function describeShared(
   }
 
   return {canCopyLink, messageCount, storyMedia, dropSource};
+}
+
+/** What "Copy Link" links to for a forwarded channel post */
+export async function describePostLink(
+  peerIdMids: Attached['forwarding'],
+  managers: AppManagers,
+  getServerId: typeof getServerMessageId
+) {
+  const fromPeerIdStr = Object.keys(peerIdMids)[0];
+  const fromPeerId = fromPeerIdStr.toPeerId();
+  const mid = peerIdMids[fromPeerIdStr as any as number][0];
+  const username = await managers.appPeersManager.getPeerUsername(fromPeerId);
+  const messageId = BigInt(getServerId(mid));
+  return username ?
+    {type: 2 as const, username, messageId} :
+    {type: 3 as const, channelId: BigInt(fromPeerId.toChatId()), messageId};
 }
 
 /** Whose the send menu's choices are, and whether sending there costs Stars */
