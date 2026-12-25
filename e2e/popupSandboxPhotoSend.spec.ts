@@ -504,7 +504,7 @@ const typeInComposer = (page: Page, text: string) => page.evaluate((text) => (wi
 const draftState = (page: Page) => page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
 
 /** Opens the popup over `draftInComposer`, with the encode of its PNG held until `finishEncoding`. */
-async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a draft', isPublic = false} = {}) {
+async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a draft', publicCommands = [] as string[]} = {}) {
   await openSandbox(page);
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
@@ -524,25 +524,30 @@ async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a dr
     }) as typeof create;
   });
   await draftInComposer(page, {editing});
-  await page.evaluate(({composer, editing, isPublic}) => {
+  await page.evaluate(({composer, editing, publicCommands}) => {
     const {input} = (window as any).chatStub;
     input.messageInputField.value = composer;
-    // `/secret` is a command only its bot is to see, until the bot says otherwise
-    (window as any).secretIsPublic = isPublic;
-    input.getEphemeralCommandResolution = (value: string) => value.startsWith('/secret') && !(window as any).secretIsPublic ?
-      {state: 'resolved', receiverId: 5} :
-      {state: 'none'};
+    // `/secret` and `/other` are commands only their bot is to see, until the bot says otherwise
+    (window as any).publicCommands = publicCommands;
+    const resolver = (isPublic: string[]) => (value: string) => {
+      const command = value.split(' ')[0];
+      return ['/secret', '/other'].includes(command) && !isPublic.includes(command) ?
+        {state: 'resolved', receiverId: 5} :
+        {state: 'none'};
+    };
+    input.getEphemeralCommandResolver = () => resolver((window as any).publicCommands);
+    input.getEphemeralCommandResolution = (value: string) => resolver((window as any).publicCommands)(value);
     input.verifyEphemeralCommand = () => true;
     if(editing) {
       input.editMsgId = 10;
       input.editMessage = {_: 'message', id: 10, mid: 10, pFlags: {}, media: {_: 'messageMediaPhoto'}};
     }
     (window as any).show();
-  }, {composer, editing, isPublic});
+  }, {composer, editing, publicCommands});
 }
 
-/** The bot changes who sees `/secret`, the text staying as it is. */
-const setSecretPublic = (page: Page, isPublic: boolean) => page.evaluate((isPublic) => (window as any).secretIsPublic = isPublic, isPublic);
+/** The bot changes which of its commands the whole group sees. */
+const setPublicCommands = (page: Page, ...commands: string[]) => page.evaluate((commands) => (window as any).publicCommands = commands, commands);
 
 /** Waits until the popup's setup is done but for the encode, which comes last. */
 const encodeStarted = (page: Page) => page.waitForFunction(() => !!(window as any).encodeStarted);
@@ -646,7 +651,7 @@ test('a photo picked for a private command goes to its bot alone', async({page})
 test('a private command its bot makes public while a photo is encoded keeps the popup shut', async({page}) => {
   await openWithEncodeHeld(page, {composer: '/secret'});
   await encodeStarted(page);
-  await setSecretPublic(page, true);
+  await setPublicCommands(page, '/secret');
   await page.evaluate(() => (window as any).finishEncoding());
 
   await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
@@ -662,7 +667,24 @@ test('a private command made public behind the open popup gets nothing from Send
   const popup = page.locator('.popup-new-media.active');
   await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
 
-  await setSecretPublic(page, true);
+  await setPublicCommands(page, '/secret');
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await expect(popup).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+});
+
+// the caption, not the text the photo was picked with, is what would reach the group
+test('another private command made public behind the open popup gets nothing from Send', async({page}) => {
+  await openWithEncodeHeld(page, {composer: '/secret'});
+  await encodeStarted(page);
+  await typeInComposer(page, '/other');
+  await page.evaluate(() => (window as any).finishEncoding());
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.input-message-input').first()).toHaveText('/other');
+
+  await setPublicCommands(page, '/other');
   await popup.locator('.btn-primary').first().click();
 
   await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
@@ -671,16 +693,18 @@ test('a private command made public behind the open popup gets nothing from Send
 });
 
 test('a command made private while a paid send waits posts nothing and reserves no Stars', async({page}) => {
-  await openWithEncodeHeld(page, {composer: '/secret', isPublic: true});
+  await openWithEncodeHeld(page, {composer: '/secret', publicCommands: ['/secret', '/other']});
   await page.evaluate(() => (window as any).finishEncoding());
   const popup = page.locator('.popup-new-media.active');
   await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
   await priceMessages(page, {skipped: true});
   await page.evaluate(() => (window as any).chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false));
+  // the caption sent is not the text the photo was picked with
+  await popup.locator('.input-message-input').first().fill('/other');
 
   await popup.locator('.btn-primary').first().click();
   await page.waitForFunction(() => !!(window as any).answerPaidCheck);
-  await setSecretPublic(page, false);
+  await setPublicCommands(page, '/secret');
   await page.evaluate(() => (window as any).answerPaidCheck());
   await page.waitForFunction(() => !!(window as any).sendSettled);
 

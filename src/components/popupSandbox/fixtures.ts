@@ -587,6 +587,7 @@ export const chatStub = {
     scheduleSending: undefined as any,
     isEphemeralComposerMode: () => false,
     getEphemeralCommandResolution: () => ({state: 'none'}) as any,
+    getEphemeralCommandResolver: () => () => ({state: 'none'}) as any,
     getCurrentInputAsDraft: () => undefined as any,
     canSaveDraft: () => true,
     canSendWhenOnline: () => false,

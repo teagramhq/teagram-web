@@ -191,14 +191,16 @@ export default function showNewMediaPopup(
   // * one bot or to everyone: nothing goes ahead once that has changed
   const chatMiddleware = chat.middlewareHelper.get();
   const {editMsgId} = chat.input;
-  // * the bot a command in the composer is private to, or why there is none
-  const audience = (text?: string) => {
-    const resolution = chat.input.getEphemeralCommandResolution(text || '');
-    return resolution.state === 'resolved' ? resolution.receiverId : resolution.state;
-  };
+  // * the bot a command is private to, or why there is none
+  const audienceOf = (resolution: ReturnType<Chat['input']['getEphemeralCommandResolution']>) =>
+    resolution.state === 'resolved' ? resolution.receiverId : resolution.state;
+  const audience = (text?: string) => audienceOf(chat.input.getEphemeralCommandResolution(text || ''));
+  // * the commands as they were when the files were picked: a bot can change who sees one while
+  // * the text, picked or written since, stays as it is
+  const resolveAsPicked = chat.input.getEphemeralCommandResolver();
+  const audienceKept = (text: string) => audience(text) === audienceOf(resolveAsPicked(text));
   const pickedText = (!ignoreInputValue && chat.input.getCurrentInputAsDraft()?.message) || '';
-  // * resolved now: a bot can change who sees its command while the text stays as it is
-  const pickedAudience = audience(pickedText);
+  const captionText = () => messageInputField ? getRichValueWithCaret(messageInputField.input, true, false).value : '';
   const origin = {peerId: chat.peerId, threadId: chat.threadId, monoforumThreadId: chat.monoforumThreadId};
   const sameTarget = () => chatMiddleware() && chat.input.editMsgId === editMsgId;
   const cancelSend = () => {
@@ -206,8 +208,8 @@ export default function showNewMediaPopup(
     context.destroy();
     return true;
   };
-  const stillAsPicked = () => sameTarget() && audience(pickedText) === pickedAudience;
-  const cancelIfTargetChanged = () => !stillAsPicked() && cancelSend();
+  const stillAsPicked = (caption = captionText()) => sameTarget() && audienceKept(pickedText) && audienceKept(caption);
+  const cancelIfTargetChanged = (caption?: string) => !stillAsPicked(caption) && cancelSend();
 
   const [show, setShow] = createSignal(false); // opens once the files have rendered
   const [titleContent, setTitleContent] = createSignal<HTMLElement>();
@@ -1001,7 +1003,7 @@ export default function showNewMediaPopup(
     const selectionChanged = () => selection.length !== willAttach.sendFileDetails.length ||
       selection.some(({params, cover}, idx) => params !== willAttach.sendFileDetails[idx] || cover !== params.cover);
     const dropChangedSelection = () => {
-      if(cancelIfTargetChanged()) return true;
+      if(cancelIfTargetChanged(caption)) return true;
       const changed = selectionChanged();
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
       return changed;
@@ -1076,7 +1078,7 @@ export default function showNewMediaPopup(
     }
 
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
-      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => stillAsPicked() && !selectionChanged()) :
+      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => stillAsPicked(caption) && !selectionChanged()) :
       undefined;
     if(preparedPaymentResult === PAYMENT_REJECTED) {
       dropChangedSelection(); // * says why, if that is what rejected it
@@ -1841,7 +1843,7 @@ export default function showNewMediaPopup(
    */
   function takeDraft() {
     const currentDraft = chat.input.getCurrentInputAsDraft();
-    if(audience(currentDraft?.message) !== pickedAudience) return false;
+    if(audience(currentDraft?.message) !== audienceOf(resolveAsPicked(pickedText))) return false;
 
     if(currentDraft?.rich_message) {
       // A media caption cannot carry rich_message. Keep the document in the composer.
