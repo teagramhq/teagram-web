@@ -601,7 +601,12 @@ export class AppDraftsManager extends AppManager {
       return;
     }
 
-    if(!this.getDraft(peerId, threadId)) this.setDraft(peerId, threadId, message, entities, richMessage, false);
+    if(this.getDraft(peerId, threadId)) {
+      this.log.warn('unsent text dropped: the chat has a newer draft', peerId);
+      return;
+    }
+
+    this.setDraft(peerId, threadId, message, entities, richMessage, false);
   }
 
   public setDraft(peerId: PeerId, threadId: number, message: string, entities?: MessageEntity[], richMessage?: RichMessage, force = true) {

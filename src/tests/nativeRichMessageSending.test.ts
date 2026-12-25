@@ -856,8 +856,11 @@ describe('native rich-message manager plumbing', () => {
     manager.restoreDraft(peerId, undefined, '', [], richMessage, 7 as PeerId);
     manager.restoreDraft(peerId, undefined, 'unsent later', [], undefined, 7 as PeerId);
 
-    // the dropped one is logged by its chat and why, never by its text
-    expect(warn).toHaveBeenCalledExactlyOnceWith('unsent text dropped: the slot holds another account', peerId);
+    // each dropped one is logged by its chat and why, never by its text
+    expect(warn.mock.calls).toEqual([
+      ['unsent text dropped: the slot holds another account', peerId],
+      ['unsent text dropped: the chat has a newer draft', peerId]
+    ]);
     const reopened = structuredClone(set.mock.calls[0][0].drafts);
     expect(set).toHaveBeenCalledTimes(1);
     expect(Object.values(reopened)).toEqual([expect.objectContaining({message: '', entities: undefined, rich_message: richMessage})]);
