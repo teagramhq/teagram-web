@@ -8,7 +8,8 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 /**
  * Leaves a group or a channel, and with `flush` clears what is left of it here as well: a basic
- * group stays in the list with its history once we have left it, a channel goes with the leave
+ * group stays in the list with its history once we have left it. A channel or a supergroup goes with
+ * the leave, and the server cannot clear one: no `flush` for those
  */
 export function leaveChat(peerId: PeerId, flush?: boolean) {
   const managers = bindManagersToSession(rootScope.managers);
@@ -18,6 +19,7 @@ export function leaveChat(peerId: PeerId, flush?: boolean) {
   // * we are out by then: a failed clearing is not a refused leave
   return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
     console.error('clear left chat error', error);
+    toastNew({langPackKey: 'Teagram.LeftGroupNotCleared'});
   }));
 }
 
@@ -241,7 +243,7 @@ export default async function showDeleteDialogPopup(
         buttons = [{
           langKey: 'DeleteChatUser',
           isDanger: true,
-          callback: (e, checkboxes) => callbackLeave(e, checkboxes, true)
+          callback: (e, checkboxes) => callbackLeave(e, checkboxes, peerType === 'group')
         }];
       }
 

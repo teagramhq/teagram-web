@@ -4732,6 +4732,7 @@ const lang = {
   'Teagram.Media.SelectionChanged': 'Attachments changed, so nothing was sent. Send again.',
   'Teagram.Story.ReactionNotSent': 'Reaction not sent. Try again.',
   'Teagram.DeleteGroupForEveryone': 'This deletes the group **%1$s** for all members.',
+  'Teagram.LeftGroupNotCleared': 'You left the group, but its history wasn\'t cleared.',
   'Teagram.Invite.Title': 'Invite friends',
   'Teagram.Invite.Title.SearchKeywords': 'invite, link, friends, sign up',
   'Teagram.Invite.About': 'Invite people you know to create an account on %s. Each invite link works once.',
