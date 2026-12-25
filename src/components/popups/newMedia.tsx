@@ -744,7 +744,7 @@ export default function showNewMediaPopup(
     } catch(err) {
       console.error('spoiler preview error', err);
       if(spoilerToggle) delete spoilerToggle.dataset.disabled;
-      if(!context.destroyed) toastFailedPhoto(item, item.width !== 0); // * 0: nothing decoded
+      if(!context.destroyed) deferred.toastFailedPhoto(item, item.width !== 0, toastNew); // * 0: nothing decoded
     } finally {
       preparingPhotos.delete(pending);
       if(!context.destroyed) updateConfirmLock();
@@ -949,7 +949,7 @@ export default function showNewMediaPopup(
 
     const failedPhoto = willAttach.sendFileDetails.find((params) => failedPhotos.has(params));
     if(failedPhoto) {
-      toastFailedPhoto(failedPhoto, !!failedPhoto.width);
+      deferred.toastFailedPhoto(failedPhoto, !!failedPhoto.width, toastNew);
       attachFiles(); // * tries again
       return;
     }
@@ -1182,15 +1182,6 @@ export default function showNewMediaPopup(
     // * on demand: the popup is part of the startup bundle, the encoding need not be
     const reencodePhoto = await import('@helpers/canvas/reencodePhoto').then((module) => module.default);
     return reencodePhoto(image, mimeType, file, asPhoto, objectURLs, scaleMediaElement, renderImageFromUrlPromise);
-  }
-
-  function toastFailedPhoto(params: SendFileParams, decoded: boolean) {
-    toastNew({
-      // * a photo that didn't decode has no size on screen, so there's nothing to remove it by
-      langPackKey: decoded ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
-      // * a saved GIF is a document, which keeps its name elsewhere
-      langPackArguments: [(params.file as File).name || (params.file as MyDocument).file_name]
-    });
   }
 
   // * the confirm button is locked while anything is still producing the file
@@ -1515,7 +1506,7 @@ export default function showNewMediaPopup(
         // * fails nothing above, and nothing else is known to be one
         if(!img.naturalWidth || getFileMimeType(file) !== 'image/gif') {
           failedPhotos.add(params);
-          if(!context.destroyed) toastFailedPhoto(params, !!img.naturalWidth);
+          if(!context.destroyed) deferred.toastFailedPhoto(params, !!img.naturalWidth, toastNew);
         }
       } finally {
         preparingPhotos.delete(params);

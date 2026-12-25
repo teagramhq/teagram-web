@@ -6,6 +6,7 @@ import type {RichMessageMediaInsertOptions, SendFileParams, WillAttachType} from
 import type wrapMediaSpoiler from '@components/wrappers/mediaSpoiler';
 import type wrapVideo from '@components/wrappers/video';
 import type {concealMediaSpoilerWithAnimation} from '@components/wrappers/mediaSpoiler';
+import type {toastNew} from '@components/toast';
 import type scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import type {MediaSize} from '@helpers/mediaSize';
 import type {renderImageFromUrlPromise} from '@helpers/dom/renderImageFromUrl';
@@ -251,6 +252,15 @@ export async function applyMediaSpoiler(options: {
     spoilerToggle.dataset.toggled = 'true';
     delete spoilerToggle.dataset.disabled;
   }
+}
+
+export function toastFailedPhoto(params: SendFileParams, decoded: boolean, toast: typeof toastNew) {
+  toast({
+    // * a photo that didn't decode has no size on screen, so there's nothing to remove it by
+    langPackKey: decoded ? 'Teagram.Media.PhotoPreparationFailed' : 'Teagram.Media.PhotoUnreadable',
+    // * a saved GIF is a document, which keeps its name elsewhere
+    langPackArguments: [(params.file as File).name || (params.file as MyDocument).file_name]
+  });
 }
 
 /** Puts a GIF declared as something else under its own type, its item emptied to be attached again. */
