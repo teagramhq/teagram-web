@@ -1358,8 +1358,7 @@ export class AppUsersManager extends AppManager {
     userId: UserId,
     first_name: string,
     last_name: string,
-    phone: string,
-    addPhonePrivacyException?: boolean
+    phone: string
   ) {
     /* if(!userId) {
       return this.importContacts([{
@@ -1373,8 +1372,7 @@ export class AppUsersManager extends AppManager {
       id: this.getUserInput(userId),
       first_name,
       last_name,
-      phone,
-      add_phone_privacy_exception: addPhonePrivacyException
+      phone
     }).then((updates) => {
       this.apiUpdatesManager.processUpdateMessage(updates, {override: true});
 

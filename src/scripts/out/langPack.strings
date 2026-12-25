@@ -14,7 +14,6 @@
 "FilterAllChannels" = "All Channels";
 "FilterAllBots" = "All Bots";
 "FilterPersonal" = "Personal";
-"EditContact.OriginalName" = "original name";
 "EditProfile.FirstNameLabel" = "Name";
 "EditProfile.BioLabel" = "Bio (optional)";
 "EditProfile.Username.Label" = "Username (optional)";
@@ -4373,8 +4372,6 @@
 "MessageTimer.ShortHours" = "%@h";
 "MessageContext.CopyMessageLink1" = "Copy Message Link";
 "Modal.Send" = "Send";
-"NewContact.Exception.ShareMyPhoneNumber" = "Share My Phone Number";
-"NewContact.Exception.ShareMyPhoneNumber.Desc" = "You can make your phone visible to %@.";
 "NewPoll.Anonymous" = "Anonymous Voting";
 "NewPoll.Explanation.Placeholder" = "Add an Explanation (Optional)";
 "NewPoll.OptionsAddOption" = "Add an Option";
