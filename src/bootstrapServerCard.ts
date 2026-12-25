@@ -184,6 +184,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let linkCount = 0;
   // the server the card is for, which a refused link is told for
   let cardHost: string;
+  // this page started to switch servers, so a previous one's worker may still control it
+  let switched = false;
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
   function linkOpened() {
@@ -428,7 +430,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
 
-      const previousId = read(ACTIVE_SERVER_ID_KEY) || 'default';
+      // kept past a failed switch: "Try again" reads the new id as the saved one
+      switched ||= (read(ACTIVE_SERVER_ID_KEY) || 'default') !== profile.id;
       // Another tab may have saved a server while this one was connecting: follow it.
       const followed = await writeChoice(attempt, host, profile.id, profile.server, initialChoice);
       if(!attempt.current()) return;
@@ -439,7 +442,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
 
       // the previous server's worker still controls this page: only a reload drops it
-      if(previousId !== profile.id && navigator.serviceWorker?.controller) {
+      if(switched && navigator.serviceWorker?.controller) {
         if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
           view.update({...base(), retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
           view.show();

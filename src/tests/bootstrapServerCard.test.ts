@@ -836,6 +836,29 @@ describe('a press whose switch could not be stored', () => {
     expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
     expect(takeUsernameToSubmit(OWN)).toBe('');
   });
+
+  const quotaError = () => new DOMException('full', 'QuotaExceededError');
+
+  it.each([
+    ['the server to connect to', () => mocks.storeSavedServerTarget.mockImplementationOnce(() => { throw quotaError(); })],
+    ['the username draft', () => refuseOnce('teagram.server-username-draft.v1')],
+    ['the checked server', () => refuseOnce('teagram.server-ready.v1')]
+  ])('still reloads away from the previous worker on "Try again", after storing %s failed', async(_name, refuse) => {
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    storeUsernameDraft(OWN, 'Alice_123');
+    refuse();
+    // the draft is taken on the way in, so there is a name to keep for the reload
+    await card.own(OWN, {resume: true});
+    expect(reload).not.toHaveBeenCalled();
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
 });
 
 describe('a chat link replaced on the card while it is being read', () => {
