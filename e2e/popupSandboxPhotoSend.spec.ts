@@ -271,6 +271,15 @@ test('a JPEG within the size limit goes as it is when the encoder cannot be load
   expect(refused).toBe(0); // it was never asked for
 });
 
+test('a JPEG within the size limit goes as it is when typed as a PNG and the encoder cannot be loaded', async({page}) => {
+  await page.route(/reencodePhoto/, (route) => route.abort());
+  const popup = await openSendPopup(page, [{name: 'photo.png', type: 'image/jpeg', declared: 'image/png'}]);
+  await popup.locator('.btn-primary').first().click();
+  const [photo] = await sentPictures(page);
+  // the very file that was picked, so its bytes are too
+  expect(photo).toMatchObject({width: 800, height: 600, unchanged: true});
+});
+
 test('a PNG named and typed as a JPEG is held back when the encoder cannot be loaded', async({page}) => {
   await page.route(/reencodePhoto/, (route) => route.abort());
   const popup = await openSendPopup(page, [misnamedPng]);

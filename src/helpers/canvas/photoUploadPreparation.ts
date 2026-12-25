@@ -30,8 +30,9 @@ export default function photoUploadPreparation(
 }
 
 /**
- * `photoUploadPreparation` for the file at hand. A name or a type can say JPEG of any bytes, and the
- * server reads the bytes. Apart from the encoder, so that a file that needs none never waits for it.
+ * `photoUploadPreparation` for the file at hand. A name or a type says nothing of the bytes, and the
+ * server reads the bytes, so a still photo is a JPEG only if it starts as one, whatever it is called.
+ * Apart from the encoder, so that a file that needs none never waits for it.
  */
 export async function readPhotoPreparation(
   image: HTMLImageElement,
@@ -39,9 +40,10 @@ export async function readPhotoPreparation(
   file: Blob,
   asPhoto: boolean
 ) {
-  if(asPhoto && mimeType === 'image/jpeg') {
+  if(asPhoto && mimeType !== 'image/gif') {
     const [first, second, third] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
-    if(first !== 0xff || second !== 0xd8 || third !== 0xff) mimeType = undefined;
+    if(first === 0xff && second === 0xd8 && third === 0xff) mimeType = 'image/jpeg';
+    else if(mimeType === 'image/jpeg') mimeType = undefined;
   }
 
   return photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, file.size, asPhoto);

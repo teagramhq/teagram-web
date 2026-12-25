@@ -136,6 +136,13 @@ describe('rich-message photo preparation', () => {
     expect(paints).toEqual([]);
   });
 
+  test('sends a JPEG named and typed as a PNG unchanged', async() => {
+    const file = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'photo.png', {type: 'image/png'});
+
+    await expect(prepareRichMediaUpload(file)).resolves.toMatchObject({file});
+    expect(paints).toEqual([]);
+  });
+
   test('encodes a PNG named and typed as a JPEG', async() => {
     const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'photo.jpg', {type: 'image/jpeg'});
 

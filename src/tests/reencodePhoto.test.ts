@@ -65,6 +65,13 @@ describe('reencodePhoto', () => {
     expect(image.src).toBe(PICKED);
   });
 
+  it.each(['image/png', 'image/webp'] as const)('leaves a JPEG declared %s as it is', async(mimeType) => {
+    const {result, image} = await run(() => true, undefined, {mimeType, head: JPEG_HEAD});
+
+    await expect(result).resolves.toBeUndefined();
+    expect(image.src).toBe(PICKED);
+  });
+
   it('lets the picture go once the image shows the encoded one', async() => {
     const {result, image, released} = await run(() => true);
 
