@@ -14,16 +14,17 @@ type InitWebGLArgs = {
   mediaType: MediaType;
   videoTime: number;
   waitToSeek?: boolean;
+  premultiplyAlpha?: boolean;
 
   middleware?: Middleware;
 };
 
-export async function initWebGL({gl, mediaSrc, mediaType, videoTime, waitToSeek, middleware}: InitWebGLArgs) {
+export async function initWebGL({gl, mediaSrc, mediaType, videoTime, waitToSeek, premultiplyAlpha, middleware}: InitWebGLArgs) {
   const isActive = () => (!middleware || middleware()) && gl && !gl.isContextLost();
   if(!isActive()) return;
   const loaded = await Promise.all([
     import('@components/mediaEditor/webgl/shaderSources'),
-    loadTexture({gl, mediaSrc, mediaType, videoTime, waitToSeek, middleware})
+    loadTexture({gl, mediaSrc, mediaType, videoTime, waitToSeek, premultiplyAlpha, middleware})
   ]).catch(error => {
     if(isActive()) throw error;
   });

@@ -51,8 +51,10 @@ export class AppEmojiManager extends AppManager {
 
   private getCustomEmojiDocumentsPromise: Promise<any>;
   private getCustomEmojiDocumentPromises: Map<DocId, CancellablePromise<MyDocument>> = new Map();
+  // * ids the server has answered without: asked once, not again for as long as the client runs
+  private absentCustomEmojis: Set<string> = new Set();
 
-  private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document: MyDocument}[]>} = {};
+  private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document?: MyDocument}[]>} = {};
 
   /* public getPopularEmoji() {
     return stateStorage.get('emojis_popular').then((popEmojis) => {
@@ -344,15 +346,35 @@ export class AppEmojiManager extends AppManager {
 
   public getCustomEmojiDocuments(docIds: DocId[]): Promise<MyDocument[]> {
     if(!docIds.length) return Promise.resolve([]);
-    return this.apiManager.invokeApi('messages.getCustomEmojiDocuments', {document_id: docIds}).then((documents) => {
-      return documents.map((doc) => {
+    return this.requestCustomEmojiDocuments(docIds).catch(() => {
+      return new Array(docIds.length).fill(undefined);
+    });
+  }
+
+  // * rejects when the request fails, unlike an id the server does not have
+  private requestCustomEmojiDocuments(docIds: DocId[]): Promise<MyDocument[]> {
+    const asked = docIds.filter((docId) => !this.absentCustomEmojis.has(String(docId)));
+    if(!asked.length) return Promise.resolve([]);
+
+    return this.apiManager.invokeApi('messages.getCustomEmojiDocuments', {document_id: asked}).then((documents) => {
+      const docs = documents.map((doc) => {
         return this.appDocsManager.saveDoc(doc, {
           type: 'customEmoji',
           docId: doc.id
         });
       });
-    }, () => {
-      return new Array(docIds.length).fill(undefined);
+
+      const answered = new Set(docs.filter(Boolean).map((doc) => String(doc.id)));
+      const absent = asked.filter((docId) => !answered.has(String(docId)));
+      if(absent.length) {
+        this.log.warn('no such custom emoji on the server', absent);
+        absent.forEach((docId) => this.absentCustomEmojis.add(String(docId)));
+      }
+
+      return docs;
+    }).catch((error) => {
+      this.log.error('custom emoji request failed', asked, error);
+      throw error;
     });
   }
 
@@ -371,11 +393,13 @@ export class AppEmojiManager extends AppManager {
       do {
         const ids = allIds.splice(0, 100);
         const promise = this.getCustomEmojiDocuments(ids).then((docs) => {
-          docs.forEach((doc, idx) => {
-            const docId = ids[idx];
+          // * the server leaves out ids it does not have, and a failed request has
+          // * none: every id asked for is still answered, with nothing
+          const docsById = new Map(docs.filter(Boolean).map((doc) => [String(doc.id), doc]));
+          ids.forEach((docId) => {
             const deferred = this.getCustomEmojiDocumentPromises.get(docId);
             this.getCustomEmojiDocumentPromises.delete(docId);
-            deferred.resolve(doc);
+            deferred.resolve(docsById.get(String(docId)));
           });
         });
 
@@ -413,6 +437,9 @@ export class AppEmojiManager extends AppManager {
   }
 
   public getEmojiGroups(type: EmojiGroupType) {
+    // * the same request and the same list, so one cache entry: whoever drops it drops it for both
+    if(type === 'stickers') type = 'esg';
+
     const pushPremiumGroup = (groups: EmojiGroup[]) => {
       if(groups.some((group) => group._ === 'emojiGroupPremium')) {
         return;
@@ -426,19 +453,30 @@ export class AppEmojiManager extends AppManager {
     };
 
     return this.emojiGroups[type] ??= this.apiManager.invokeApiSingleProcess({
-      method: type === 'esg' || type === 'stickers' ? 'messages.getEmojiGroups' : (type === 'status' ? 'messages.getEmojiStatusGroups' : 'messages.getEmojiProfilePhotoGroups'),
+      method: type === 'esg' ? 'messages.getEmojiGroups' : (type === 'status' ? 'messages.getEmojiStatusGroups' : 'messages.getEmojiProfilePhotoGroups'),
       params: {hash: 0},
       processResult: async(messagesEmojiGroups) => {
         assumeType<MessagesEmojiGroups.messagesEmojiGroups>(messagesEmojiGroups);
 
-        if(type === 'esg' || type === 'stickers') {
+        if(type === 'esg') {
           pushPremiumGroup(messagesEmojiGroups.groups);
         }
 
-        const documents = await Promise.all(messagesEmojiGroups.groups.map((emojiGroup) => this.getCustomEmojiDocument(emojiGroup.icon_emoji_id)));
-        return this.emojiGroups[type] = messagesEmojiGroups.groups.map((group, idx) => {
-          return {group, document: documents[idx]};
-        });
+        const {groups} = messagesEmojiGroups;
+        let documents: MyDocument[];
+        try {
+          documents = await this.requestCustomEmojiDocuments(groups.map((group) => group.icon_emoji_id));
+        } catch(error) {
+          // * keep the categories, and ask for their icons again next time
+          delete this.emojiGroups[type];
+          return groups.map((group): {group: EmojiGroup, document?: MyDocument} => ({group}));
+        }
+
+        // * a category is its icon: one the server does not have leaves nothing to show
+        const docsById = new Map(documents.filter(Boolean).map((doc) => [String(doc.id), doc]));
+        return this.emojiGroups[type] = groups.map((group) => {
+          return {group, document: docsById.get(String(group.icon_emoji_id))};
+        }).filter(({document}) => document);
       }
     });
   }

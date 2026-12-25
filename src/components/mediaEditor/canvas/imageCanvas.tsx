@@ -52,7 +52,14 @@ export default function ImageCanvas() {
   const middleware = createMiddleware().get();
 
   async function init() {
-    const payload = await initWebGL({gl, mediaSrc, mediaType, videoTime: mediaState.currentVideoTime, middleware});
+    const payload = await initWebGL({
+      gl,
+      mediaSrc,
+      mediaType,
+      videoTime: mediaState.currentVideoTime,
+      premultiplyAlpha: !isEditingForAvatar,
+      middleware
+    });
     if(!middleware() || !payload) return;
 
     batch(() => {

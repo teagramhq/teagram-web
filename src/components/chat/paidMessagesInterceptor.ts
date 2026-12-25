@@ -83,7 +83,7 @@ export default class PaidMessagesInterceptor {
    * The starsAmount better be provided by this interceptor and then passed manually to the send method
    * to make sure we don't accidentally send stars in a case that might have not been handled
    */
-  public async prepareStarsForPayment(messageCount: number): Promise<PreparedPaymentResult> {
+  public async prepareStarsForPayment(messageCount: number, isStillWanted?: () => boolean): Promise<PreparedPaymentResult> {
     const {peerId, starsAmount} = this.chat
 
     if(!starsAmount) return;
@@ -97,7 +97,7 @@ export default class PaidMessagesInterceptor {
       return PAYMENT_REJECTED;
     }
 
-    const userConfirmation = await PaidMessagesInterceptor.checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain: true});
+    const userConfirmation = await PaidMessagesInterceptor.checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain: true, isStillWanted});
     if(userConfirmation === UserConfirmationResult.Rejected) return PAYMENT_REJECTED;
 
     const canUndo = (
@@ -156,7 +156,11 @@ export default class PaidMessagesInterceptor {
     return {starsAmount, canUndo: false};
   }
 
-  private static async checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain}: PassedDownArgs & {withDontShowAgain: boolean}) {
+  /**
+   * `isStillWanted` is asked once there is an answer: a send dropped by then is rejected before
+   * anything is reserved, having no message to release it, and before "Don't ask again" is kept.
+   */
+  private static async checkIfUserReallyWantsToPay({peerId, messageCount, starsAmount, withDontShowAgain, isStillWanted}: PassedDownArgs & {withDontShowAgain: boolean, isStillWanted?: () => boolean}) {
     const totalStarsAmount = starsAmount * messageCount;
 
     let onNotShowAgain = noop;
@@ -166,7 +170,9 @@ export default class PaidMessagesInterceptor {
       const {dontShowPaidMessageWarningFor = []} = await rootScope.managers.appStateManager.getState();
       const shouldShowWarning = !dontShowPaidMessageWarningFor.includes(peerId);
 
-      if(!shouldShowWarning) return UserConfirmationResult.Skipped;
+      if(!shouldShowWarning) {
+        return isStillWanted?.() === false ? UserConfirmationResult.Rejected : UserConfirmationResult.Skipped;
+      }
 
       onNotShowAgain = () => {
         const [, setAppState] = useAppState();
@@ -196,6 +202,7 @@ export default class PaidMessagesInterceptor {
         }
       });
 
+      if(isStillWanted?.() === false) return UserConfirmationResult.Rejected;
       if(withDontShowAgain && dontShowAgain) onNotShowAgain();
     }
     catch

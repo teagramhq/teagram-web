@@ -8,41 +8,11 @@
 import OggOpusWriter from './oggOpusWriter';
 import isNativeVoiceRecorderSupported from './isNativeSupported';
 import getStream from '@lib/calls/helpers/getStream';
+import {VOICE_CAPTURE_PROCESSOR} from '@helpers/voiceRecorder/voiceCaptureProtocol';
+import voiceCaptureWorkletUrl from '@helpers/voiceRecorder/voiceCapture.worklet.ts?worker&url';
 
 export {isNativeVoiceRecorderSupported};
 
-const WORKLET_SOURCE = `
-class VoiceCaptureProcessor extends AudioWorkletProcessor {
-  constructor(options) {
-    super();
-    const opts = (options && options.processorOptions) || {};
-    this.bufferSize = opts.bufferSize || 2048;
-    this.buffer = new Float32Array(this.bufferSize);
-    this.bufferIndex = 0;
-  }
-  process(inputs) {
-    const input = inputs[0];
-    if(!input || !input[0] || input[0].length === 0) return true;
-    const channel = input[0];
-    let i = 0;
-    while(i < channel.length) {
-      const remaining = this.bufferSize - this.bufferIndex;
-      const toCopy = remaining < (channel.length - i) ? remaining : (channel.length - i);
-      this.buffer.set(channel.subarray(i, i + toCopy), this.bufferIndex);
-      this.bufferIndex += toCopy;
-      i += toCopy;
-      if(this.bufferIndex === this.bufferSize) {
-        this.port.postMessage(this.buffer.slice(0));
-        this.bufferIndex = 0;
-      }
-    }
-    return true;
-  }
-}
-registerProcessor('voice-capture-processor', VoiceCaptureProcessor);
-`;
-
-const WORKLET_PROCESSOR_NAME = 'voice-capture-processor';
 const WORKLET_BUFFER_SIZE = 2048;
 const ENCODER_SAMPLE_RATE = 48000;
 const DEFAULT_BITRATE = 32000;
@@ -73,6 +43,9 @@ export default class NativeVoiceRecorder {
   };
 
   private stream: MediaStream;
+  // A start() under way. stop() calls it off, and what it holds is let go there
+  // and then, however long its worklet takes to load.
+  private pendingStart: {canceled?: boolean, release?: () => Promise<void>};
   private audioContext: AudioContext;
   private workletNode: AudioWorkletNode;
   private encoder: AudioEncoder;
@@ -102,58 +75,80 @@ export default class NativeVoiceRecorder {
 
   public async start(): Promise<void> {
     if(this.state !== 'inactive') return;
+    const pending: NativeVoiceRecorder['pendingStart'] = this.pendingStart = {};
 
     // Reuse the call stack's getUserMedia chokepoint: if the selected mic is
     // gone it strips the deviceId, clears the stale appSettings.callDevices.
     // microphoneId and retries on the OS default — same self-healing as calls.
-    this.stream = await getStream({audio: this.config.mediaTrackConstraints});
-
-    this.audioContext = new AudioContext({sampleRate: this.config.encoderSampleRate});
-    this.sourceNode = this.audioContext.createMediaStreamSource(this.stream);
-
-    const blob = new Blob([WORKLET_SOURCE], {type: 'application/javascript'});
-    const workletUrl = URL.createObjectURL(blob);
-    try {
-      await this.audioContext.audioWorklet.addModule(workletUrl);
-    } finally {
-      URL.revokeObjectURL(workletUrl);
+    const stream = await getStream({audio: this.config.mediaTrackConstraints});
+    if(pending.canceled) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
     }
 
-    this.workletNode = new AudioWorkletNode(this.audioContext, WORKLET_PROCESSOR_NAME, {
-      numberOfInputs: 1,
-      numberOfOutputs: 1,
-      outputChannelCount: [this.config.numberOfChannels],
-      processorOptions: {bufferSize: WORKLET_BUFFER_SIZE}
-    });
+    this.stream = stream;
+    pending.release = () => this.abortStart();
 
-    this.writer = new OggOpusWriter({
-      channels: this.config.numberOfChannels,
-      inputSampleRate: this.config.encoderSampleRate
-    });
+    try {
+      this.audioContext = new AudioContext({sampleRate: this.config.encoderSampleRate});
+      this.sourceNode = this.audioContext.createMediaStreamSource(this.stream);
 
-    this.encoder = new AudioEncoder({
-      output: (chunk, metadata) => this.onEncoderChunk(chunk, metadata),
-      error: (err) => console.error('[NativeVoiceRecorder] encoder error:', err)
-    });
+      await this.audioContext.audioWorklet.addModule(voiceCaptureWorkletUrl);
+      if(pending.canceled) return;
 
-    this.encoder.configure({
-      codec: 'opus',
-      sampleRate: this.config.encoderSampleRate,
-      numberOfChannels: this.config.numberOfChannels,
-      bitrate: this.config.encoderBitRate
-    });
+      this.workletNode = new AudioWorkletNode(this.audioContext, VOICE_CAPTURE_PROCESSOR, {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [this.config.numberOfChannels],
+        processorOptions: {bufferSize: WORKLET_BUFFER_SIZE}
+      });
 
-    this.workletNode.port.onmessage = (e: MessageEvent<Float32Array>) => this.onWorkletMessage(e.data);
+      this.writer = new OggOpusWriter({
+        channels: this.config.numberOfChannels,
+        inputSampleRate: this.config.encoderSampleRate
+      });
 
-    this.sourceNode.connect(this.workletNode);
-    // AudioWorkletNode needs a downstream consumer for process() to be called;
-    // outputs are silent (we never write to them).
-    this.workletNode.connect(this.audioContext.destination);
+      this.encoder = new AudioEncoder({
+        output: (chunk, metadata) => this.onEncoderChunk(chunk, metadata),
+        error: (err) => console.error('[NativeVoiceRecorder] encoder error:', err)
+      });
 
+      this.encoder.configure({
+        codec: 'opus',
+        sampleRate: this.config.encoderSampleRate,
+        numberOfChannels: this.config.numberOfChannels,
+        bitrate: this.config.encoderBitRate
+      });
+
+      this.workletNode.port.onmessage = (e: MessageEvent<Float32Array>) => this.onWorkletMessage(e.data);
+
+      this.sourceNode.connect(this.workletNode);
+      // AudioWorkletNode needs a downstream consumer for process() to be called;
+      // outputs are silent (we never write to them).
+      this.workletNode.connect(this.audioContext.destination);
+    } catch(err) {
+      // a called off start has its context closed under it: nothing to report
+      if(pending.canceled) return;
+      this.pendingStart = undefined;
+      await this.abortStart();
+      throw err;
+    }
+
+    this.pendingStart = undefined;
     this.state = 'recording';
     this.encoderTimestampUs = 0;
     this.opusHeadCaptured = false;
     this.onstart();
+  }
+
+  // A recording that could not start holds on to nothing, the microphone first.
+  private async abortStart() {
+    this.stream.getTracks().forEach((t) => t.stop());
+    if(this.encoder && this.encoder.state !== 'closed') {
+      this.encoder.close();
+    }
+
+    await this.audioContext?.close().catch((err) => console.error('[NativeVoiceRecorder] close error:', err));
   }
 
   private onWorkletMessage(samples: Float32Array) {
@@ -225,7 +220,16 @@ export default class NativeVoiceRecorder {
   }
 
   public async stop(): Promise<void> {
-    if(this.state === 'inactive') return;
+    if(this.state === 'inactive') {
+      const pending = this.pendingStart;
+      if(pending && !pending.canceled) {
+        pending.canceled = true;
+        await pending.release?.();
+      }
+
+      return;
+    }
+
     this.state = 'inactive';
 
     try {

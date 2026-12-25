@@ -120,7 +120,14 @@ export async function createFinalResult(): Promise<MediaEditorFinalResult> {
     preserveDrawingBuffer: true
   });
 
-  const payload = await initWebGL({gl, mediaSrc, mediaType, videoTime: mediaState.videoCropStart, waitToSeek: false});
+  const payload = await initWebGL({
+    gl,
+    mediaSrc,
+    mediaType,
+    videoTime: mediaState.videoCropStart,
+    waitToSeek: false,
+    premultiplyAlpha: !context.isEditingForAvatar
+  });
 
   // No modifications to a video: return the original blob and skip the render pipeline.
   // The animated preview is still produced so the caller can animate it into the target slot.
