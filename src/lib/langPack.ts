@@ -156,13 +156,14 @@ namespace I18n {
   let forcedRTL: boolean = Modes.rtl || undefined;
   // * whether forceRTL decided it: the kept rtl flag then leaves it alone
   let forcedRTLByCall = false;
-  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again
+  // * the direction of the language applied last, which a forced one stands over
+  let languageRTL: boolean;
+  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again.
+  // * Set before this module loads, they are applied at once, so what this reads is declared above
   onKeptFlagsApplied(() => {
     if(!forcedRTLByCall) forcedRTL = Modes.rtl || undefined;
     if(languageRTL !== undefined) applyDirection(lastRequestedLangCode, languageRTL);
   });
-  // * the direction of the language applied last, which a forced one stands over
-  let languageRTL: boolean;
 
   /** Overrides the language's direction until called with `undefined` (the popup sandbox's switch). */
   export function forceRTL(rtl: boolean | undefined) {
