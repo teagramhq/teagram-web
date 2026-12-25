@@ -472,6 +472,23 @@ describe('a link for a third server, opened while another server is being select
     expectSelectionOver(dependencies);
   });
 
+  it.each([
+    ['for a third server, and the address is cleared', THIRD, ''],
+    ['for a third server, and a chat is opened', THIRD, '#@someone'],
+    ['for Teagram\'s server, and the address is cleared', chatLink(OWN), '']
+  ])('goes on when a link %s before the link is read', async(_name, opened, then) => {
+    const {dependencies, answer} = await switching('match');
+
+    openInAddressBar(opened);
+    openInAddressBar(then);
+    answer();
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
   it('leaves the selection of the server the link names', async() => {
     const {dependencies, answer} = await switching('match');
 

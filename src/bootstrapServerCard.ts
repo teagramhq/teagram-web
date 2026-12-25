@@ -198,7 +198,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       return;
     }
     linkPending = readLinkHost(fragment).then((host) => {
-      if(own !== linkCount || !host) return;
+      // not one that a newer link replaced, or that has left the address since. An invite never
+      // stays there: it is current while it is still held
+      const current = location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
+      if(own !== linkCount || !host || !current) return;
       if(host === DEFAULT_SERVER_HOST) forTeagram();
       else if(card && !card.view.gone) onOtherLink(host, fragment);
     }, reportUnreadLink);
