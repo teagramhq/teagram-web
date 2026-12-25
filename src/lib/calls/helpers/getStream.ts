@@ -1,4 +1,4 @@
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 import {appSettings, setAppSettings} from '@stores/appSettings';
 import {logger} from '@lib/logger';
 

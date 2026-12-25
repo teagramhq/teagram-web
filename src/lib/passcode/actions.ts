@@ -1,4 +1,5 @@
 import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import settleAll from '@helpers/settleAll';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
@@ -102,6 +103,7 @@ export function usePasscodeActions() {
   }
 
   async function enablePasscodeLocked(passcode: string) {
+    const managers = bindManagersToSession(rootScope.managers);
     const {verificationHash, verificationSalt, encryptionSalt, encryptionKey} =
       await createEncryptionArtifactsForPasscode(passcode);
 
@@ -225,7 +227,7 @@ export function usePasscodeActions() {
     const [, setAppSettings] = useAppSettings();
     try {
       await setAppSettings('passcode', 'enabled', true);
-      const state = await rootScope.managers.appStateManager.getState();
+      const state = await managers.appStateManager.getState();
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
       await commonStateStorage.setDurably({settings: state.settings});
       EncryptionKeyStore.save(encryptionKey);

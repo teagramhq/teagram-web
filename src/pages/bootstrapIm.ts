@@ -1,4 +1,5 @@
 import blurActiveElement from '@helpers/dom/blurActiveElement';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import loadFonts from '@helpers/dom/loadFonts';
 import {doubleRaf} from '@helpers/schedulers';
 import isNativeVoiceRecorderSupported from '@helpers/voiceRecorder/isNativeSupported';
@@ -26,7 +27,8 @@ export async function bootstrapIm(): Promise<void> {
   if(bootstrapped) return;
   bootstrapped = true;
 
-  const pushAuthState = () => rootScope.managers.appStateManager.pushToState('authState', {_: 'authStateSignedIn'});
+  const managers = bindManagersToSession(rootScope.managers);
+  const pushAuthState = () => managers.appStateManager.pushToState('authState', {_: 'authStateSignedIn'});
   await (
     import.meta.env.VITE_PERF_TRACE === '1' ?
       performancePhaseTrace.track('main.bootstrapIm.authState', pushAuthState) :
@@ -47,7 +49,7 @@ export async function bootstrapIm(): Promise<void> {
   const recorderImport: Promise<{default: unknown} | null> = import.meta.env.VITE_PERF_TRACE === '1' ?
     performancePhaseTrace.track('main.bootstrapIm.recorder.import', loadRecorder) :
     loadRecorder();
-  const importAppDialogsManager = () => import('@lib/appDialogsManager');
+  const importAppDialogsManager = () => importAppTopLevel();
   const appDialogsManagerImport = import.meta.env.VITE_PERF_TRACE === '1' ?
     performancePhaseTrace.track('main.bootstrapIm.appDialogsManager.import', importAppDialogsManager) :
     importAppDialogsManager();
@@ -70,7 +72,7 @@ export async function bootstrapIm(): Promise<void> {
     fontsPromise,
     videoFrameCallbackPolyfillImport
   ]);
-  const [{default: appDialogsManager}, recorder] = await (
+  const [appDialogsManager, recorder] = await (
     import.meta.env.VITE_PERF_TRACE === '1' ?
       performancePhaseTrace.track('main.bootstrapIm.dependencies.wait', loadBootstrapDependencies) :
       loadBootstrapDependencies()
@@ -82,7 +84,7 @@ export async function bootstrapIm(): Promise<void> {
   const mountChatlist = () => appDialogsManager.start();
   if(import.meta.env.VITE_PERF_TRACE === '1') {
     const startedAtEpochMs = performance.timeOrigin + performance.now();
-    void rootScope.managers.apiManager.startFirstDialogsDispatchTrace(startedAtEpochMs).catch((error) => {
+    void managers.apiManager.startFirstDialogsDispatchTrace(startedAtEpochMs).catch((error) => {
       log.error('Failed to start first dialogs dispatch trace', error);
     });
     performancePhaseTrace.track('main.chatlist.mount', mountChatlist);
@@ -107,9 +109,26 @@ export async function bootstrapIm(): Promise<void> {
 
   // Tear down the auth UI 1s after IM appears — same delay the legacy
   // `pageIm.onFirstMount` used so the cross-fade looks right.
-  setTimeout(() => {
-    disposeActiveAuthFlow();
-  }, 1000);
+  disposeActiveAuthFlow(1000);
+}
+
+let topLevel: Promise<typeof import('@lib/appDialogsManager')['default']>;
+
+/**
+ * The app's top level, and what <SolidJSHotReloadGuardProvider> hands down of it registered (src/index.ts lets the
+ * provider fill it so before the app is up). Once, every caller waiting for the same load - and again after one that
+ * failed. One after the other: two graphs that enter the app's import cycle at once race for its evaluation order (a
+ * class can then be evaluated before the one it extends)
+ */
+export function importAppTopLevel() {
+  return topLevel ??= (async() => {
+    const {default: appDialogsManager} = await import('@lib/appDialogsManager');
+    await import('@lib/solidjs/hotReloadGuardValue');
+    return appDialogsManager;
+  })().catch((err) => {
+    topLevel = undefined;
+    throw err;
+  });
 }
 
 export default bootstrapIm;

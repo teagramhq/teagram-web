@@ -1,6 +1,6 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
-vi.mock('@config/modes', () => ({default: {test: false}}));
+vi.mock('@config/modes', () => ({default: {test: false}, onKeptFlagsApplied: () => {}}));
 
 import LocalStorageController from '@lib/localStorage';
 

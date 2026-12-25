@@ -15,16 +15,22 @@ import AppStateManager from '@appManagers/appStateManager';
 import rootScope from '@lib/rootScope';
 import AccountController from '@lib/accounts/accountController';
 import pushSingleManager from '@appManagers/pushSingleManager';
-import Modes from '@config/modes';
+import Modes, {onKeptFlagsApplied} from '@config/modes';
 import SuperMessagePort from '@lib/superMessagePort';
 import objectUrlRegistry from '@lib/mainWorker/objectUrlRegistry';
 import {makeObjectUrlOwner, parseObjectUrlOwner} from '@helpers/objectUrlUtils';
 import {releaseSharedObjectURLsWhere} from '@lib/mainWorker/sharedObjectUrlCache';
+import {logger} from '@lib/logger';
 
 type Managers = Awaited<ReturnType<typeof createManagers>>;
+const log = logger('AppManagersManager');
 
 // for testing cases without video streaming
-const CAN_USE_SERVICE_WORKER = !Modes.noServiceWorker;
+let CAN_USE_SERVICE_WORKER = !Modes.noServiceWorker;
+// * follows the kept flags once the page's server is set (onKeptFlagsApplied)
+onKeptFlagsApplied(() => {
+  CAN_USE_SERVICE_WORKER = !Modes.noServiceWorker;
+});
 
 type ManagersByAccount = Record<ActiveAccountNumber, Managers>;
 type StateManagersByAccount = Record<ActiveAccountNumber, AppStateManager>;
@@ -39,6 +45,8 @@ type ThreadedSharedWorker = {
 
 export class AppManagersManager {
   private managersByAccount: Promise<ManagersByAccount> | ManagersByAccount;
+  private managerPromisesByAccount: Partial<Record<ActiveAccountNumber, Promise<Managers>>> = {};
+  private resolveManagerCreation: <T>(managers: T | Promise<T>) => T | Promise<T> = (managers) => managers;
   public readonly stateManagersByAccount: StateManagersByAccount;
   private threadedSharedWorkers: {[type in ThreadedWorkerType]?: ThreadedSharedWorker};
 
@@ -96,7 +104,8 @@ export class AppManagersManager {
     })
   }
 
-  public start() {
+  public start(resolveManagerCreation: <T>(managers: T | Promise<T>) => T | Promise<T>) {
+    this.resolveManagerCreation = resolveManagerCreation;
     const port = MTProtoMessagePort.getInstance<false>();
 
     port.addEventListener('manager', ({name, method, args, accountNumber}) => {
@@ -156,13 +165,17 @@ export class AppManagersManager {
     });
 
     rootScope.addEventListener('account_logged_in', async({accountNumber, userId, isNewAccount}) => {
-      for(let i = 1; i < accountNumber; i++) {
-        const otherAccountNumber = i as ActiveAccountNumber;
-        const accountData = await AccountController.get(otherAccountNumber);
-        if(accountData.userId === userId && !isNewAccount) {
-          const managersByAccount = await this.getManagersByAccount();
-          managersByAccount[accountNumber].apiManager.logOut(otherAccountNumber);
-        }
+      // * a new account goes to the first free slot, and Web A leaves gaps: the same one may be after it
+      const existing = (await AccountController.getAccounts()).find(([otherAccountNumber, accountData]) => {
+        return otherAccountNumber !== accountNumber && accountData.userId === userId && !isNewAccount;
+      });
+      if(existing) {
+        const [otherAccountNumber] = existing;
+        const managersByAccount = await this.getManagersByAccount();
+        if(!(await AccountController.holds(otherAccountNumber, userId.toPeerId(false)))) return;
+        // * the account it duplicates is where the sign-out's shift leaves it, which Web A's slots can make other than one down
+        managersByAccount[accountNumber].apiManager.logOut(otherAccountNumber)
+        .catch((error) => log.error('Could not sign out the duplicate account', error));
       }
     });
 
@@ -176,45 +189,69 @@ export class AppManagersManager {
     });
   }
 
-  private async createManagers() {
-    const promises = ([1, 2, 3, 4] as ActiveAccountNumber[]).map(async(accountNumber) => {
-      const finishStartup = performancePhaseTrace.start('worker.account.startup', {accountNumber});
-      const stateManager = this.stateManagersByAccount[accountNumber]
-      const appStoragesManager = new AppStoragesManager(accountNumber, stateManager.resetStoragesPromise);
-
-      try {
-        const finishStorageLoad = performancePhaseTrace.start('worker.storage.load', {accountNumber});
-        const storageLoad = appStoragesManager.loadStorages().finally(finishStorageLoad);
-        // In Modes.noWorker the crypto worker is never spawned — the registry
-        // is imported into the main realm and cryptoMessagePort short-circuits
-        // same-realm callers via invokeCryptoNew's early-out. There's nothing
-        // to wait for and the threadedPort handshake never resolves, so skip.
-        const finishCryptoReady = performancePhaseTrace.start('worker.crypto.ready', {accountNumber});
-        const cryptoReady = (Modes.noWorker ? Promise.resolve() : this.threadedSharedWorkers.crypto.promise).finally(finishCryptoReady);
-        await Promise.all([storageLoad, cryptoReady]);
-
-        const finishManagerCreation = performancePhaseTrace.start('worker.managers.create', {accountNumber});
-        const managers = await createManagers(
-          appStoragesManager,
-          stateManager,
-          accountNumber,
-          stateManager.userId
-        ).finally(finishManagerCreation);
-
-        return [accountNumber, managers] as const;
-      } finally {
-        finishStartup();
+  private createManagers() {
+    const promises = ([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => {
+      const managerPromises = this.managerPromisesByAccount ??= {};
+      let promise = managerPromises[accountNumber];
+      if(!promise) {
+        promise = this.createManagersForAccount(accountNumber);
+        managerPromises[accountNumber] = promise;
+        void promise.catch(() => {
+          if(managerPromises[accountNumber] === promise) {
+            delete managerPromises[accountNumber];
+          }
+        });
       }
+
+      return promise.then((managers) => [accountNumber, managers] as const);
     });
 
-    const accountNumberToManagersPairs = await Promise.all(promises);
-    this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount;
+    const creation = Promise.all(promises).then((accountNumberToManagersPairs) =>
+      this.managersByAccount = Object.fromEntries(accountNumberToManagersPairs) as ManagersByAccount
+    );
+    return this.resolveManagerCreation(creation) as Promise<ManagersByAccount>;
+  }
 
-    return this.managersByAccount;
+  private async createManagersForAccount(accountNumber: ActiveAccountNumber): Promise<Managers> {
+    const finishStartup = performancePhaseTrace.start('worker.account.startup', {accountNumber});
+    const stateManager = this.stateManagersByAccount[accountNumber]
+    const appStoragesManager = new AppStoragesManager(accountNumber, stateManager.resetStoragesPromise);
+
+    try {
+      const finishStorageLoad = performancePhaseTrace.start('worker.storage.load', {accountNumber});
+      const storageLoad = appStoragesManager.loadStorages().finally(finishStorageLoad);
+      // In Modes.noWorker the crypto worker is never spawned — the registry
+      // is imported into the main realm and cryptoMessagePort short-circuits
+      // same-realm callers via invokeCryptoNew's early-out. There's nothing
+      // to wait for and the threadedPort handshake never resolves, so skip.
+      const finishCryptoReady = performancePhaseTrace.start('worker.crypto.ready', {accountNumber});
+      const cryptoPromise = this.threadedSharedWorkers.crypto.promise;
+      const cryptoReady = (Modes.noWorker || !cryptoPromise ? Promise.resolve() : cryptoPromise).finally(finishCryptoReady);
+      await Promise.all([storageLoad, cryptoReady]);
+
+      const finishManagerCreation = performancePhaseTrace.start('worker.managers.create', {accountNumber});
+      return await createManagers(
+        appStoragesManager,
+        stateManager,
+        accountNumber,
+        stateManager.userId
+      ).finally(finishManagerCreation);
+    } finally {
+      finishStartup();
+    }
   }
 
   public getManagersByAccount() {
-    return this.managersByAccount ??= this.createManagers();
+    const managersByAccount = this.managersByAccount ??= this.createManagers();
+    if(managersByAccount instanceof Promise) {
+      void managersByAccount.catch(() => {
+        if(this.managersByAccount === managersByAccount) {
+          this.managersByAccount = undefined;
+        }
+      });
+    }
+
+    return managersByAccount;
   }
 
   // * For diagnostics only (see memoryStats): reading a report must never be what CREATES the

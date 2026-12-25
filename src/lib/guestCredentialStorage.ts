@@ -24,8 +24,10 @@ export async function clearGuestCredentialsForAccount(
     const sameAccountNumber = accountNumber !== undefined && record.accountNumber === accountNumber;
     const sameAccount = accountNumber !== undefined && record.accountNumber === accountNumber &&
       (userId === undefined || record.accountUserId === undefined);
+    // A slot can move before its credential record does; a bound user ID stays authoritative.
+    const sameAccountNumberAndUser = sameAccountNumber && (record.accountUserId === undefined || sameUser);
     // Legacy records without a slot still use their user ID for cleanup.
-    const matches = accountNumberOnly ? sameAccountNumber || (record.accountNumber === undefined && sameUser) : sameUser || sameAccount;
+    const matches = accountNumberOnly ? sameAccountNumberAndUser || (record.accountNumber === undefined && sameUser) : sameUser || sameAccount;
     return !matches;
   });
 

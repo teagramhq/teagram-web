@@ -3,7 +3,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 // * MOUNT_CLASS_TO is how the registry is reachable from a test, exactly as it is from the console
 const ctx = vi.hoisted(() => ({}) as any);
 
-vi.mock('@config/debug', () => ({default: false, MOUNT_CLASS_TO: ctx}));
+vi.mock('@config/debug', () => ({DEBUG: false, MOUNT_CLASS_TO: ctx}));
 vi.mock('@environment/touchSupport', () => ({default: false}));
 vi.mock('@environment/overlayScrollSupport', () => ({IS_OVERLAY_SCROLL_SUPPORTED: () => true}));
 vi.mock('@environment/userAgent', () => ({IS_MOBILE_SAFARI: false, IS_SAFARI: false, IS_FIREFOX: false}));

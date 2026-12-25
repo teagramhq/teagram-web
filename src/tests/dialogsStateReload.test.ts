@@ -10,7 +10,8 @@ let AppDialogsManager: typeof import('@lib/appDialogsManager')['AppDialogsManage
 const REAL_MODULES = new Set(['@helpers/cancellablePromise', '@helpers/middleware', '@helpers/middlewarePromise', '@helpers/noop']);
 
 const MOCKS: Record<string, () => object> = {
-  '@config/debug': () => ({default: false, MOUNT_CLASS_TO: {}}),
+  '@config/debug': () => ({DEBUG: false, default: false, MOUNT_CLASS_TO: {}}),
+  '@lib/accounts/bindManagersToAccount': () => ({bindManagersToSession: (managers: object) => managers}),
   '@stores/folders': () => ({default: () => ({onClick: () => () => {}, hydrateFilters: async() => {}})})
 };
 

@@ -12,7 +12,7 @@ import bytesCmpConstTime from '@helpers/bytes/bytesCmpConstTime';
 import {MessageKeyUtils} from '@lib/mtproto/messageKeyUtils';
 import {TLDeserialization} from '@lib/mtproto/tl_utils';
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
-import {ActiveAccountNumber} from '@lib/accounts/types';
+import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import bytesToBase64 from '@helpers/bytes/bytesToBase64';
 import AccountController from '@lib/accounts/accountController';
 import bytesFromHex from '@helpers/bytes/bytesFromHex';
@@ -21,8 +21,11 @@ import rootScope from '@lib/rootScope';
 export type PushKey = {
   key: Uint8Array,
   id: Uint8Array,
-  idBase64?: string
+  idBase64: string,
+  accountNumber: ActiveAccountNumber
 };
+
+export type PushKeyId = [keyIdBase64: string, accountNumber: ActiveAccountNumber];
 
 export class PushSingleManager {
   private log: ReturnType<typeof logger>;
@@ -40,7 +43,11 @@ export class PushSingleManager {
   }
 
   private getKeys(): Promise<PushKey[]> {
-    return this.keys ??= Promise.all([
+    if(this.keys) {
+      return this.keys;
+    }
+
+    const attempt = Promise.all([
       DeferredIsUsingPasscode.isUsingPasscode(),
       this.getLoggedInAccounts()
     ]).then(([isUsingPasscode, accounts]) => {
@@ -48,10 +55,17 @@ export class PushSingleManager {
         return this.getKeyForAccountNumber(accountNumber, isUsingPasscode);
       }));
     });
+    this.keys = attempt;
+    void attempt.catch(() => {
+      if(this.keys === attempt) {
+        this.keys = undefined;
+      }
+    });
+    return attempt;
   }
 
-  private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean): Promise<PushKey> {
-    const accountData = await AccountController.get(accountNumber);
+  private async getKeyForAccountNumber(accountNumber: ActiveAccountNumber, isUsingPasscode: boolean, accountData?: AccountSessionData): Promise<PushKey> {
+    accountData ??= await AccountController.get(accountNumber);
     const key = isUsingPasscode ? bytesFromHex(accountData.push_key) : new Uint8Array();
     const keyHash = key.length ? await CryptoWorker.invokeCrypto('sha1', key) : new Uint8Array(),
       keyId = keyHash.slice(-8);
@@ -62,11 +76,20 @@ export class PushSingleManager {
     .replace(/=+$/, '')
     .slice(0, -1);
 
-    return {key: key, id: keyId, idBase64: keyIdBase64};
+    return {key, id: keyId, idBase64: keyIdBase64, accountNumber};
   }
 
-  public getKeysIdsBase64(): Promise<string[]> {
-    return this.getKeys().then((keys) => keys.map((key) => key.idBase64));
+  public async getKeysIdsWithAccounts(freshFor?: ActiveAccountNumber): Promise<PushKeyId[]> {
+    // Registration keys may outlive a slot change in another tab. Clicks need the current owner.
+    if(freshFor) {
+      if(!await DeferredIsUsingPasscode.isUsingPasscode()) return [];
+      const account = await AccountController.get(freshFor, true);
+      if(!account.push_key || !AccountController.isSignedIn(account)) return [];
+      const key = await this.getKeyForAccountNumber(freshFor, true, account);
+      return [[key.idBase64, freshFor]];
+    }
+
+    return (await this.getKeys()).map(({idBase64, accountNumber}) => [idBase64, accountNumber]);
   }
 
   public registerAgain() {
@@ -88,11 +111,11 @@ export class PushSingleManager {
       managers: typeof managersByAccount[keyof typeof managersByAccount]
     }[] = [];
 
-    Object.values(managersByAccount).forEach((managers, idx) => {
+    Object.entries(managersByAccount).forEach(([accountNumber, managers]) => {
       const peerId = managers.appPeersManager.peerId;
       if(!!peerId) {
         out.push({
-          accountNumber: idx + 1 as ActiveAccountNumber,
+          accountNumber: +accountNumber as ActiveAccountNumber,
           userId: peerId.toUserId(),
           managers
         });
@@ -209,7 +232,10 @@ export class PushSingleManager {
     const length = deserializer.fetchInt('length');
     const data = deserializer.fetchStringWithLength(length, 'data');
 
-    return JSON.parse(data);
+    return {
+      ...JSON.parse(data),
+      accountNumber: pushKey.accountNumber
+    };
   }
 }
 

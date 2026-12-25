@@ -8,7 +8,6 @@
 import type {PushNotificationObject} from '@lib/serviceWorker/push';
 import type {ServicePushPingTaskPayload} from '@lib/serviceWorker/serviceMessagePort';
 import type {NotificationSettings} from '@lib/uiNotificationsManager';
-import type {ActiveAccountNumber} from '@lib/accounts/types';
 import type ServiceMessagePort from '@lib/serviceWorker/serviceMessagePort';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {logger} from '@lib/logger';
@@ -35,7 +34,7 @@ export type PushSubscriptionNotify = {
 const PING_PUSH_INTERVAL = 10000;
 
 export class WebPushApiManager extends EventListenerBase<{
-  push_notification_click: (n: PushNotificationObject) => void
+  push_notification_click: (n: PushNotificationObject) => MaybePromise<boolean>
 }> {
   public isAvailable = true;
   private localNotificationsAvailable = true;
@@ -162,26 +161,34 @@ export class WebPushApiManager extends EventListenerBase<{
       );
     }
 
-    const accounts: ServicePushPingTaskPayload['accounts'] = {};
-    const [userIds, keysIdsBase64] = await Promise.all([
-      AccountController.getUserIds(),
-      apiManagerProxy.pushSingleManager.getKeysIdsBase64()
-    ]);
-    userIds.forEach((userId, accountNumber) => {
-      accounts[(accountNumber + 1) as ActiveAccountNumber] = userId;
-    });
+    try {
+      const accounts: ServicePushPingTaskPayload['accounts'] = {};
+      const [signedInAccounts, keysIdsWithAccounts] = await Promise.all([
+        AccountController.getAccounts(),
+        apiManagerProxy.pushSingleManager.getKeysIdsWithAccounts()
+      ]);
+      const keysIdsBase64 = keysIdsWithAccounts.map(([keyIdBase64]) => keyIdBase64);
+      signedInAccounts.forEach(([accountNumber, accountData]) => {
+        accounts[accountNumber] = accountData.userId;
+      });
 
-    const payload: ServicePushPingTaskPayload = {
-      localNotifications: this.localNotificationsAvailable,
-      lang: lang,
-      settings: this.settings,
-      accounts,
-      keysIdsBase64
-    };
+      const payload: ServicePushPingTaskPayload = {
+        localNotifications: this.localNotificationsAvailable,
+        lang: lang,
+        settings: this.settings,
+        accounts,
+        keysIdsBase64,
+        keysIdsWithAccounts
+      };
 
-    this.serviceMessagePort.invokeVoid('pushPing', payload);
-
-    this.isAliveTO = setTimeout(this.isAliveNotify, PING_PUSH_INTERVAL);
+      this.serviceMessagePort.invokeVoid('pushPing', payload);
+    } catch(error) {
+      this.log.error('failed to send push ping', error);
+    } finally {
+      if(this.isAvailable && !singleInstance.deactivatedReason) {
+        this.isAliveTO = setTimeout(this.isAliveNotify, PING_PUSH_INTERVAL);
+      }
+    }
   }
 
   public setSettings(newSettings: WebPushApiManager['settings']) {
@@ -206,10 +213,10 @@ export class WebPushApiManager extends EventListenerBase<{
     this.serviceMessagePort.addEventListener('pushClick', (payload) => {
       if(singleInstance.deactivatedReason) {
         appNavigationController.reload();
-        return;
+        return false;
       }
 
-      this.dispatchEvent('push_notification_click', payload);
+      return Promise.all(this.dispatchResultableEvent('push_notification_click', payload)).then((results) => results.some(Boolean));
     });
 
     navigator.serviceWorker.ready.then(this.isAliveNotify);

@@ -14,7 +14,37 @@
  * module reachable only from the main entry keeps exportLogs out of worker graphs.
  */
 
-import {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
+import Modes, {getKeptFlags, isFlagInURL, onKeptFlagsApplied} from '@config/modes';
+import {scopeServerStorageKey} from '@config/serverContext';
+import {setLogBufferEnabled} from './logsBuffer';
+
+/** Applies a saved log-collection change to this tab and its workers. */
+export function applyLogsCollected(collected: boolean) {
+  Modes.logs = collected;
+  const enabled = DEBUG || collected;
+  setLogBufferEnabled(enabled);
+
+  const apiManagerProxy = MOUNT_CLASS_TO.apiManagerProxy;
+  if(!Modes.noWorker) apiManagerProxy?.invokeVoid('setLogBufferEnabled', enabled);
+  apiManagerProxy?.serviceMessagePort?.invokeVoid('setLogBufferEnabled', enabled);
+}
+
+onKeptFlagsApplied(() => {
+  const storageKey = scopeServerStorageKey('experimental_flags');
+  const reconcileLogsCollected = () => {
+    const collected = getKeptFlags().has('logs') || isFlagInURL('logs');
+    if(Modes.logs === collected) return;
+    applyLogsCollected(collected);
+    window.dispatchEvent(new Event('teagram:kept-logs-changed'));
+  };
+
+  reconcileLogsCollected();
+  window.addEventListener('storage', (event) => {
+    if(event.key !== null && event.key !== storageKey) return;
+    reconcileLogsCollected();
+  });
+});
 
 if(MOUNT_CLASS_TO) {
   MOUNT_CLASS_TO.downloadLogs = (filename?: string) => import('./exportLogs').then((m) => m.downloadLogs(filename));

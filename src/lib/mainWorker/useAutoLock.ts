@@ -2,7 +2,7 @@
 import {createEffect, createRoot, createSignal, onCleanup} from 'solid-js';
 
 import accumulate from '@helpers/array/accumulate';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 
 import commonStateStorage from '@lib/commonStateStorage';
 import {isPasscodeStoragePersisted, log} from '@lib/passcode/storageLock';

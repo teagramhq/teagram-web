@@ -102,7 +102,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
     return;
   }
 
-  let result: 'added' | 'limit' | 'max' | 'handoff-failed';
+  let result: 'added' | 'limit' | 'max' | 'handoff-failed' | 'failed';
   try {
     const {default: appSidebarLeft} = await import('@components/sidebarLeft');
     result = await appSidebarLeft.addAccount(undefined, source === 'legacy', undefined, inviteHandoff);

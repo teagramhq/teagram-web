@@ -1001,16 +1001,21 @@ async function signIn(page: Page, origin: string) {
   await expect(passwordInput).toBeVisible({timeout: 30_000});
   await passwordInput.fill(password!);
   await auth.getByRole('button', {name: 'Next'}).click();
-  await expect(page.locator('#page-chats #chatlist-container .chatlist-chat').first()).toBeVisible({timeout: 120_000});
+  await waitForLiveChatList(page);
+}
+
+async function waitForLiveChatList(page: Page) {
+  const timeout = 120_000;
+  const liveRows = page.locator(
+    '#page-chats #folders-container .chatlist-chat:visible, #page-chats #chatlist-container .chatlist-chat:visible'
+  );
+  await expect.poll(() => liveRows.evaluateAll((rows) => rows.some((row) => !row.closest('.chat-page-snapshot'))), {timeout}).toBe(true);
+  await expect(page.locator('.chat-page-snapshot')).toHaveCount(0, {timeout});
 }
 
 async function waitForChatList(page: Page): Promise<FirstVisibleChatListBoundary> {
   const firstVisible = await waitForFirstVisibleChatList(page);
-  const timeout = 120_000;
-  await expect(page.locator('.chat-page-snapshot')).toHaveCount(0, {timeout});
-  await expect(page.locator(
-    '#page-chats #folders-container .chatlist-chat:visible, #page-chats #chatlist-container .chatlist-chat:visible'
-  ).first()).toBeVisible({timeout});
+  await waitForLiveChatList(page);
   return firstVisible;
 }
 
@@ -1041,6 +1046,25 @@ async function prepareColdChatOpenStartState(page: Page, fixture: Fixture) {
     const appImManager = (window as any).appImManager;
     if(appImManager.chat?.peerId) await appImManager.setPeer({});
     if(appImManager.chat?.peerId) throw new Error(`chat-open start state still has active peer ${appImManager.chat.peerId}`);
+  }, fixture.partner);
+  await page.evaluate(async(peerId) => {
+    const managers = (window as any).rootScope.managers;
+    const response = await managers.apiManager.invokeApi('messages.getDialogs', {
+      folder_id: 0,
+      offset_date: 0,
+      offset_id: 0,
+      offset_peer: {_: 'inputPeerEmpty'},
+      limit: 30,
+      hash: '0'
+    });
+    const responsePeerIds = response.dialogs?.map((dialog: any) => {
+      const peer = dialog.peer;
+      return peer?.user_id ?? peer?.chat_id ?? peer?.channel_id;
+    }) ?? [];
+    if(!responsePeerIds.some((responsePeerId: number) => String(responsePeerId) === String(peerId))) {
+      throw new Error(`fixture partner ${peerId} is missing from the first server dialog page (${response._}; ${responsePeerIds.join(',')})`);
+    }
+    await managers.dialogsStorage.applyDialogs(response, undefined, new Set([peerId]));
   }, fixture.partner);
   await waitForPartnerDialogHistoryPrefetch(page, fixture.partner, false);
   await page.evaluate(async(peerId) => {
@@ -1940,6 +1964,28 @@ test.beforeAll(async({browser}) => {
   // Like head and base, the pre-178 build signs in on its own origin and keeps the browser storage it wrote.
   if(report.requireBase) {
     firstStickerPinnedRun = await prepareVariant(browser, 'base', process.env.PERF_STICKER_BASE_ORIGIN!);
+  }
+});
+
+test('populated chat snapshot does not fetch the empty chat illustration', async({browser}) => {
+  const run = preparedVariants['1x'].head!;
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    viewport: {width: 1280, height: 800},
+    storageState: run.storageState
+  });
+  try {
+    const page = await context.newPage();
+    const requests = {value: 0};
+    await installInstrumentation(page, requests, run.origin);
+    await page.goto(run.origin, {waitUntil: 'domcontentloaded'});
+    const firstVisibleChatList = await waitForChatList(page);
+    expect(firstVisibleChatList.source).toBe('snapshot');
+    const emptyChatsImageWasRequested = await page.evaluate(() => (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+      .some((entry) => entry.name.endsWith('/assets/img/EmptyChats.svg')));
+    expect(emptyChatsImageWasRequested, 'a populated snapshot should not fetch the empty chat-list illustration').toBe(false);
+  } finally {
+    await context.close();
   }
 });
 

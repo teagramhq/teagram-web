@@ -6,7 +6,7 @@ import type {UserTyping} from '@appManagers/appProfileManager';
 import type {MyDraftMessage} from '@appManagers/appDraftsManager';
 import type {ConnectionStatusChange} from '@lib/mtproto/connectionStatus';
 import type {GroupCallId} from '@appManagers/appGroupCallsManager';
-import type {AppManagers} from '@lib/managers';
+import type {TabManagers} from '@lib/managers';
 import type {GlobalNotifySettingsKey, StateSettings} from '@config/state';
 import type {Progress} from '@lib/appDownloadManager';
 import type {CallId} from '@appManagers/appCallsManager';
@@ -23,6 +23,7 @@ import type {UnconfirmedAuthorization} from '@appManagers/appAccountManager';
 import type {ActiveAccountNumber} from '@lib/accounts/types';
 import type {BotConnectionReview} from '@appManagers/appBusinessManager';
 import type {StreamedMessageDraft, StreamedMessageDraftRemovalReason} from '@appManagers/utils/messages/streamedMessageDrafts';
+import type {LoggingOutPayload} from '@config/broadcastChannel';
 import {NULL_PEER_ID, UserAuth} from '@appManagers/constants';
 import EventListenerBase, {EventListenerListeners} from '@helpers/eventListenerBase';
 import {MOUNT_CLASS_TO} from '@config/debug';
@@ -33,6 +34,7 @@ export type BroadcastEvents = {
   'chat_update': ChatId,
   'chat_toggle_forum': {chatId: ChatId, enabled: boolean},
   'chat_participant': Update.updateChannelParticipant,
+  'chat_participant_rank': {chatId: ChatId, userId: UserId, rank: string},
   'chat_participation': {chatId: ChatId, left: boolean},
   'chat_requests': {requestsPending: number, recentRequesters: UserId[], chatId: ChatId}
 
@@ -124,6 +126,7 @@ export type BroadcastEvents = {
   'story_album_created': {peerId: PeerId, albumId: number, albums: StoryAlbum[]},
   'story_album_updated': {peerId: PeerId, albumId: number, addStories?: StoryItem.storyItem[], deleteStories?: number[], albums: StoryAlbum[]},
   'story_album_deleted': {peerId: PeerId, albumId: number, albums: StoryAlbum[]},
+  'story_albums_updated': {peerId: PeerId, albums: StoryAlbum[]},
 
   'replies_updated': Message.message,
   'replies_short_update': Message.message,
@@ -212,7 +215,7 @@ export type BroadcastEvents = {
 
   'service_notification': Update.updateServiceNotification,
 
-  'logging_out': {accountNumber?: ActiveAccountNumber, migrateTo?: ActiveAccountNumber},
+  'logging_out': LoggingOutPayload,
 
   'payment_sent': {peerId: PeerId, mid: number, receiptMessage: Message.messageService},
 
@@ -234,6 +237,8 @@ export type BroadcastEvents = {
   'managers_ready': void, // ! inner
 
   'account_logged_in': {accountNumber: ActiveAccountNumber, userId: UserId, isNewAccount?: boolean},
+  // * tab-local: this tab now shows another signed-in account, its mirrors and state already in place
+  'account_switched': {from: ActiveAccountNumber, to: ActiveAccountNumber},
 
   'resizing_left_sidebar': void,
   'right_sidebar_toggle': boolean,
@@ -294,7 +299,7 @@ export class RootScope extends EventListenerBase<BroadcastEventsListeners> {
   private broadcastEventCollector?: Array<{name: string, args: any[]}>;
   public myId: PeerId;
   private connectionStatus: {[name: string]: ConnectionStatusChange};
-  public managers: AppManagers;
+  public managers: TabManagers;
   public premium: boolean;
 
   constructor() {
@@ -363,6 +368,19 @@ export class RootScope extends EventListenerBase<BroadcastEventsListeners> {
     ...args: ArgumentTypes<L[T]>
   ) {
     super.dispatchEvent(name, ...args);
+  }
+
+  /**
+   * About what belongs to an account the tab may no longer show (a call's): this tab hears it at once, the
+   * other tabs as that account's - `dispatchEvent` would name the account the tab shows.
+   */
+  public dispatchEventOfAccount<T extends keyof BroadcastEventsListeners>(
+    accountNumber: ActiveAccountNumber,
+    name: T,
+    ...args: ArgumentTypes<BroadcastEventsListeners[T]>
+  ) {
+    super.dispatchEvent(name, ...args);
+    MTProtoMessagePort.getInstance().invokeVoid('event', {name, args, accountNumber});
   }
 }
 

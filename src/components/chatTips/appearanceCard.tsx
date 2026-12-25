@@ -83,10 +83,12 @@ export default function AppearanceTipCard() {
       title={i18n('ChatTips.Appearance')}
       buttons={buttons()}
       contentTitle={i18n('ColorTheme')}
-      description={i18n('ChatTips.Appearance.Description', [anchorCallback(async() => {
-        const {AppGeneralSettingsTab} = await import('@components/solidJsTabs/tabs');
-        openSettingsTab(appSidebarLeft, AppGeneralSettingsTab);
-      })])}
+      description={i18n('ChatTips.Appearance.Description', [
+        anchorCallback(async() => {
+          const {AppGeneralSettingsTab} = await import('@components/solidJsTabs/tabs');
+          openSettingsTab(appSidebarLeft, AppGeneralSettingsTab);
+        })
+      ])}
     >
       <ChatThemesPicker
         class={styles.themes}

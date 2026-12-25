@@ -6,7 +6,8 @@ import {
 } from '@config/serverHost';
 import {
   capturePrivateUsernameInviteFragment,
-  PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX
+  PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX,
+  reserveInviteSlot
 } from '@helpers/capturePrivateUsernameInvite';
 import {getReservedInviteAccountProfileRejection} from '@lib/reservedInviteAccountProfile';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/capturePrivateUsernameInvite';
@@ -56,7 +57,11 @@ export async function startPrivateUsernameInviteHandoff() {
   try {
     const {capturePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
     const activeHost = (runtime as {__TEAGRAM_ACTIVE_SERVER_HOST__?: string}).__TEAGRAM_ACTIVE_SERVER_HOST__;
-    return await capturePrivateUsernameInviteAccountHandoff(capturePrivateUsernameInviteFragment, window, activeHost);
+    // * an accepted invite keeps its slot reserved from here on: the handoff has cleared the window name it came in with
+    return await capturePrivateUsernameInviteAccountHandoff((fragment) => {
+      reserveInviteSlot();
+      capturePrivateUsernameInviteFragment(fragment);
+    }, window, activeHost);
   } catch(error) {
     console.error('could not start private username invite handoff', error);
     return false;

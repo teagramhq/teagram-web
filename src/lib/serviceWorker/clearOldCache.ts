@@ -1,4 +1,4 @@
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import formatBytesPure from '@helpers/formatBytesPure';
 import pause from '@helpers/schedulers/pause';
 import commonStateStorage from '@lib/commonStateStorage';

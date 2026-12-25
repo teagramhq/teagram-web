@@ -179,6 +179,13 @@ declare global {
     | 'ERROR_EMPTY'
     | 'MTPROTO_CLUSTER_INVALID'
     | 'BOT_PRECHECKOUT_TIMEOUT'
+    | 'BOT_PRECHECKOUT_FAILED'
+    | 'PAYMENT_FAILED'
+    | 'REQUESTED_INFO_INVALID'
+    | 'SHIPPING_OPTION_INVALID'
+    | 'SHIPPING_NOT_AVAILABLE'
+    | 'PAYMENT_CREDENTIALS_INVALID'
+    | 'PAYMENT_CREDENTIALS_ID_INVALID'
     | 'TMP_PASSWORD_INVALID'
     | 'PASSWORD_HASH_INVALID'
     | 'CHANNEL_PRIVATE'
@@ -222,6 +229,7 @@ declare global {
     | 'REACTION_INVALID'
     | 'INVITE_HASH_EXPIRED'
     | 'PHONE_NOT_OCCUPIED'
+    | 'PHONE_NUMBER_INVALID'
     | 'PARTICIPANT_ID_INVALID'
     | 'PREMIUM_ACCOUNT_REQUIRED'
     | 'BOOST_NOT_MODIFIED'
@@ -312,6 +320,19 @@ declare global {
     handled?: boolean,
     authKeyRecoveryId?: number,
     originalError?: any,
+    /** a send that failed with its message already in the chat, or offered for a retry */
+    queued?: boolean,
+    /** what of a text reached no message, when it failed to send */
+    unsent?: UnsentText,
+    /** which messages of a forward settled once queued got none */
+    unsentMids?: number[],
+  };
+
+  type UnsentText = {
+    text: string,
+    entities?: import('@layer').MessageEntity[],
+    /** how many messages it would have been */
+    messages: number
   };
 
   // read it through getElectronHelpers() from @helpers/electronHelpers — a bare `typeof` check also

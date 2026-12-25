@@ -22,7 +22,8 @@ export function rewritePrivateWorkerImports(source: string, base: string) {
 
 export async function createPrivateWorkerBlobURL(url: string | URL, serverId?: string, target?: unknown) {
   const entryUrl = new URL(url + '', location.href).href;
-  let source = '';
+  // * the flags of the entry URL: the worker's own location has none (Modes reads them from here)
+  let source = `globalThis.__TEAGRAM_WORKER_SEARCH__=${JSON.stringify(new URL(entryUrl).search)};\n`;
   if(serverId && target) {
     source += `globalThis.__TEAGRAM_ACTIVE_SERVER_ID__=${JSON.stringify(serverId)};globalThis.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON.parse(${JSON.stringify(JSON.stringify(target))});\n`;
   }

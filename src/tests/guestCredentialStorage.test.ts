@@ -1,4 +1,5 @@
 import {beforeEach, describe, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
 import type {GuestCredentialRecord} from '@lib/guestAccountTypes';
 import {createGuestAccountLifecycle, type GuestAccountLifecycleDependencies} from '@lib/guestAccountLifecycle';
 
@@ -10,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   hasUserIdInOtherAccounts: vi.fn(async(accountNumber: number, userId: number) => Object.entries(mocks.accountData)
   .some(([otherAccountNumber, accountData]) => Number(otherAccountNumber) !== accountNumber &&
     String(accountData.userId) === String(userId))),
-  clearAccountLocalState: vi.fn(async(accountNumber: number) => {
+  clearAccountLocalState: vi.fn(async(accountNumber: number, options?: {beforeClear?: () => Promise<void>}) => {
+    await options?.beforeClear?.();
     for(let current = accountNumber; current < 4; ++current) {
       mocks.accountData[current] = mocks.accountData[current + 1];
     }
@@ -27,12 +29,18 @@ vi.mock('@lib/sessionStorage', () => ({default: {get: mocks.get, set: mocks.set,
 vi.mock('@lib/accounts/accountController', () => ({default: {
   getTotalAccounts: mocks.getTotalAccounts,
   get: mocks.getAccount,
-  hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts
+  hasUserIdInOtherAccounts: mocks.hasUserIdInOtherAccounts,
+  holds: vi.fn(async() => true),
+  whenUpdated: vi.fn(async() => {})
 }}));
-vi.mock('@lib/guestAccountLocalCleanup', () => ({
-  clearGuestAccountLocalState: mocks.clearAccountLocalState,
-  clearInvalidatedGuestAccount: vi.fn()
-}));
+vi.mock('@lib/guestAccountLocalCleanup', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@lib/guestAccountLocalCleanup')>();
+  return {
+    ...actual,
+    clearGuestAccountLocalState: mocks.clearAccountLocalState,
+    clearInvalidatedGuestAccount: vi.fn()
+  };
+});
 vi.mock('@lib/guestCredentialBroadcast', () => ({notifyGuestCredentialInvalidation: mocks.notify}));
 vi.mock('@lib/chatPageSnapshot', async(importOriginal) => ({
   ...await importOriginal<typeof import('@lib/chatPageSnapshot')>(),
@@ -62,8 +70,11 @@ beforeEach(() => {
 });
 
 describe('guest credential cleanup', () => {
-  it('preserves and reauthenticates a slot-two guest after stale slot-one logout', async() => {
-    const user = {_: 'user', id: 17} as any;
+  it.each([
+    {scenario: 'same-user', guestUserId: 17, hasLaterDuplicate: false},
+    {scenario: 'different-user', guestUserId: 42, hasLaterDuplicate: true}
+  ])('preserves and reauthenticates a slot-two $scenario guest after stale slot-one logout', async({guestUserId, hasLaterDuplicate}) => {
+    const user = {_: 'user', id: guestUserId} as any;
     const identity = {serverId: 'custom-server-a', keyFingerprint: 'pinned-key-a'};
     const sentCode = {_: 'auth.sentCode', phone_code_hash: 'code-hash'};
     let accountNumber: 1 | 2 = 2;
@@ -98,11 +109,12 @@ describe('guest credential cleanup', () => {
     const lifecycle = createGuestAccountLifecycle(dependencies);
 
     await expect(lifecycle.create()).resolves.toMatchObject({kind: 'authorized', user});
-    expect(mocks.records[0]).toMatchObject({accountNumber: 2, accountUserId: 17});
+    expect(mocks.records[0]).toMatchObject({accountNumber: 2, accountUserId: guestUserId});
 
     mocks.accountData = {
       1: {userId: 17, dc1_auth_key: 'stale-auth-key'},
-      2: {userId: 17, newAccountUserId: 17, dc1_auth_key: 'new-auth-key'}
+      2: {userId: guestUserId, newAccountUserId: guestUserId, dc1_auth_key: 'guest-auth-key'},
+      ...(hasLaterDuplicate ? {4: {userId: 17, dc1_auth_key: 'account-a-auth-key'}} : {})
     };
     const manager = Object.create(ApiManager.prototype) as ApiManager;
     Object.assign(manager, {
@@ -110,7 +122,7 @@ describe('guest credential cleanup', () => {
       baseDcId: 2,
       invokeApi: vi.fn(async() => undefined),
       log: {error: vi.fn()},
-      rootScope: {dispatchEvent: vi.fn()}
+      rootScope: {myId: 17, dispatchEvent: vi.fn()}
     });
 
     vi.useFakeTimers();
@@ -121,10 +133,23 @@ describe('guest credential cleanup', () => {
       vi.useRealTimers();
     }
 
-    expect(mocks.records).toHaveLength(1);
+    expect(mocks.clearAccountLocalState).toHaveBeenCalledOnce();
+    expect(mocks.get).toHaveBeenCalledWith('guestCredentials', false);
     expect(mocks.hasUserIdInOtherAccounts).toHaveBeenCalledWith(1, 17);
-    expect(mocks.accountData[1]).toMatchObject({userId: 17, newAccountUserId: 17});
+    expect(mocks.records).toEqual([guest(`guest_${'a'.repeat(16)}`, guestUserId, 2)]);
+    expect(mocks.accountData[1]).toMatchObject({userId: guestUserId, newAccountUserId: guestUserId});
     expect(mocks.accountData[2]).toBeUndefined();
+
+    if(hasLaterDuplicate) {
+      expect(mocks.accountData[3]).toMatchObject({userId: 17});
+
+      // Account A is still in slot 3. Signing into it in slot 2 must not clear G's
+      // record just because that record still names its old slot.
+      await clearGuestCredentialsForAccount(17, 2, true);
+      expect(mocks.records).toEqual([guest(`guest_${'a'.repeat(16)}`, guestUserId, 2)]);
+    } else {
+      expect(mocks.accountData[3]).toBeUndefined();
+    }
 
     accountNumber = 1;
     await expect(lifecycle.reauthenticate()).resolves.toMatchObject({kind: 'authorized', user});

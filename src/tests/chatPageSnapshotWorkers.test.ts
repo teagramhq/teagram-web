@@ -1,4 +1,5 @@
 import {expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
 import {getCommonDatabaseState} from '@config/databases/state';
 import IDBStorage from '@lib/files/idb';
 
@@ -309,10 +310,12 @@ it.each(['logout', 'reset'])('rejects an old worker write after %s invalidation'
   let operation: Promise<unknown>;
   if(action === 'logout') {
     vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
-    vi.spyOn(AccountController, 'get').mockResolvedValue({});
+    vi.spyOn(AccountController, 'get').mockResolvedValue({userId: 123 as PeerId} as any);
+    vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
     const manager = Object.create(ApiManager.prototype) as any;
     Object.assign(manager, {
       accountNumber: 1,
+      rootScope: {myId: 123 as PeerId, dispatchEvent: vi.fn()},
       clearAccountLocally: async() => { signalStarted(); await barrier; }
     });
     operation = manager.logOut();

@@ -6,7 +6,7 @@
  */
 
 import {Database} from '@config/databases';
-import DEBUG, {MOUNT_CLASS_TO} from '@config/debug';
+import {DEBUG, MOUNT_CLASS_TO} from '@config/debug';
 // import DATABASE_SESSION from "@config/databases/session";
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import {IS_WORKER} from '@helpers/context';

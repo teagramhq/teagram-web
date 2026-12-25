@@ -140,7 +140,10 @@ vi.mock('@components/emoticonsDropdown', () => {
 
   return {default: {}, EmoticonsDropdown: EmoticonsDropdownMock};
 });
-vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: vi.fn()}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({
+  default: vi.fn(),
+  hotReloadGuard: {showPremiumPopup: mocks.premiumShow, showStarGiftInfoPopup: vi.fn()}
+}));
 vi.mock('@components/popups', () => ({default: mocks.PopupElementMock}));
 vi.mock('@components/popups/premium', () => ({default: mocks.premiumShow}));
 vi.mock('@components/popups/starGiftInfo', () => ({default: vi.fn()}));

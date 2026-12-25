@@ -1,4 +1,4 @@
-import type {AppManagers} from '@lib/managers';
+import type {ReadingManagers} from '@lib/managers';
 import wrapSingleEmoji from '@lib/richTextProcessor/wrapSingleEmoji';
 import {lazy, Match, onMount, Suspense, Switch} from 'solid-js';
 
@@ -6,7 +6,7 @@ const EmojiDocumentIcon = lazy(() => import('@components/emojiDocumentIcon'));
 
 
 export default function FolderAnimatedIcon(props: {
-  managers: AppManagers;
+  managers: ReadingManagers;
   docId?: DocId;
   emoji?: string;
   color: string;
