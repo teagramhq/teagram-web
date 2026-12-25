@@ -26,7 +26,7 @@ import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInvi
 import {getRefusedServerLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
-import {createBootSignInCard, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
+import {createBootSignInCard, isolate, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
 import {showBootDialog} from '@/pages/bootDialog';
 import styles from '@/pages/authFlow.module.scss';
 
@@ -120,7 +120,7 @@ function withChoiceLock(write: () => void | Promise<void>): Promise<void> | void
 function paragraph(content: (string | Node)[]) {
   const element = document.createElement('p');
   element.className = styles.serverSelectionPopupParagraph;
-  element.append(...content);
+  element.append(isolate(content));
   return element;
 }
 
@@ -262,7 +262,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const otherServerLink = (): BootCardState['foot'] => dependencies.addingAccount() ? undefined : 'Teagram.Server.UseAnother';
 
   // The server passed and the app did not load, say after a release replaced its files. A failed
-  // import is not fetched again, so "Try again" reloads, straight into the app.
+  // import is not fetched again, so "Try again" reloads into the app.
   async function startApp(host: string, id: string, discovered: DiscoveredServer, submitted: () => boolean) {
     appHost = host;
     try {
@@ -303,11 +303,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // T1, T4, T5 and T6: the page connects by itself, and says so only in answer to a press.
   // `baseline` is the choice the page started with; another tab may have saved one since
-  async function own(host: string, options: {pressed?: boolean, delay?: number, register?: boolean, submit?: boolean, baseline?: string} = {}) {
+  async function own(host: string, options: {pressed?: boolean, delay?: number, register?: boolean, submit?: boolean, baseline?: string, resume?: boolean} = {}) {
     const {view} = await getCard();
     const attempt = begin();
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
     let submit = !!options.submit;
+    // what the card held before it reloaded the page: the name "Next" sent, else a draft
+    if(options.resume) {
+      const sent = takeUsernameToSubmit(host);
+      view.username = sent || takeUsernameDraft(host);
+      submit ||= !!sent;
+    }
     let connected = false;
     // as at startup: under server.teagram.io, a link without a host is refused
     const refuses = host !== DEFAULT_SERVER_HOST;

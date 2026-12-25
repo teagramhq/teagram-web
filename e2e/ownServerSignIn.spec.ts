@@ -631,6 +631,23 @@ function hostedInvite(host: string) {
   return Buffer.from([0x65, bytes.length, ...bytes, ...Buffer.from(INVITE_SECRET, 'hex')]).toString('base64url');
 }
 
+test('a start right after a reload is blocked when the server now shows an unlisted key', async({page}, testInfo) => {
+  const options: MockOptions = {api: {registrationMode: 'open'}};
+  const seen = await openWeb(page, testInfo, options);
+  await appTookOver(page);
+  // a reload cuts off what the app still loads on demand
+  await page.waitForLoadState('networkidle');
+  const sockets = seen.sockets.length;
+
+  // the stored server data still holds the listed key
+  options.key = OTHER_KEY;
+  await page.evaluate(() => sessionStorage.setItem('teagram.server-ready.v1', 'web.teagram.io'));
+  await page.reload({waitUntil: 'domcontentloaded'});
+
+  await expect(card(page).getByRole('alert')).toContainText('doesn\'t match the one this page expects', {timeout: 60_000});
+  expect(seen.sockets.length).toBe(sockets);
+});
+
 test('a chat link that names web.teagram.io, opened while another server is checked, cancels the switch', async({page}, testInfo) => {
   // type 4, its host in base 40 before the hash
   const chat = Buffer.from(hostedInvite('web.teagram.io'), 'base64url');

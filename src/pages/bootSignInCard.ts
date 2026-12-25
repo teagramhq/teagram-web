@@ -1,5 +1,6 @@
 import {putPreloader} from '@components/putPreloader';
 import {getBootShell, type BootShellString} from '@config/bootShell';
+import Modes from '@config/modes';
 import themeController from '@helpers/themeController';
 import {setAppSettingsSilent} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
@@ -49,12 +50,25 @@ export async function loadBootText(): Promise<BootText> {
   };
 }
 
+// A string the saved pack lacks is English, also on a right-to-left card: each keeps its own direction
+export function isolate(content: (string | Node)[]) {
+  const element = document.createElement('bdi');
+  element.append(...content);
+  return element;
+}
+
 function applyBootTheme() {
   const {cssText, night, rtl} = getBootShell();
   const root = document.documentElement;
-  if(rtl) {
+  if(rtl || Modes.rtl) {
     root.dir = 'rtl';
     root.classList.add('is-rtl');
+  }
+  // as the app does once it loads: the focus rings hang on the class, and pinch zoom comes back
+  if(Modes.a11y) {
+    root.classList.add('a11y');
+    const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    if(viewport) viewport.content = viewport.content.replace(/,(maximum-scale=1|user-scalable=no)/g, '');
   }
 
   if(cssText) {
@@ -98,7 +112,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   applyBootTheme();
   let state: BootCardState = {};
 
-  const shell = document.createElement('div');
+  const shell = document.createElement('main');
   shell.id = 'auth-pages';
   shell.className = `whole ${styles.host}`;
   shell.innerHTML = `<div class="scrollable scrollable-y no-scrollbar ${styles.scrollable}">
@@ -199,7 +213,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   function render() {
     const line = (element: HTMLElement, content?: BootCardLine) => {
       element.hidden = !content;
-      element.replaceChildren(...(content ? text(content.key, ...content.args?.slice() || []) : []));
+      element.replaceChildren(...(content ? [isolate(text(content.key, ...content.args?.slice() || []))] : []));
     };
 
     serverLine.hidden = !state.serverLine;

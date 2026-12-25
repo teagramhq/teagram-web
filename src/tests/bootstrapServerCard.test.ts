@@ -1,6 +1,6 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {OwnServerKeyError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
-import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 
 const mocks = vi.hoisted(() => ({
   resolveServerProfile: vi.fn(),
@@ -690,6 +690,50 @@ describe('a slow return visit to another server', () => {
 
     expect(hostField().readOnly).toBe(false);
     expect(button('Try again')).toBeDefined();
+  });
+});
+
+describe('a start of Teagram\'s server after a reload', () => {
+  // the app's card, which records what is sent from it
+  function appCard(sent: (name: string) => void) {
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Username');
+    field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
+    app.append(field);
+    document.body.append(app);
+    return field;
+  }
+
+  it('stops at a key that is not listed, before any socket, and keeps the name', async() => {
+    storeUsernameToSubmit(OWN, 'Alice_123');
+    mocks.resolveServerProfile.mockRejectedValue(new OwnServerKeyError('b'.repeat(64)));
+    const {card, dependencies} = await setup();
+
+    await card.own(OWN, {resume: true});
+
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(root().textContent).toContain('doesn\'t match the one this page expects');
+    expect(username().value).toBe('Alice_123');
+  });
+
+  it.each([
+    ['sends the name "Next" carried', storeUsernameToSubmit, 1],
+    ['fills in a draft without sending it', storeUsernameDraft, 0]
+  ])('%s', async(_name, store, sends) => {
+    store(OWN, 'Alice_123');
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    const sent = vi.fn();
+    let field: HTMLInputElement;
+    dependencies.startApp.mockImplementation(async() => { field = appCard(sent); });
+
+    await card.own(OWN, {resume: true});
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).toHaveBeenCalledTimes(sends);
   });
 });
 

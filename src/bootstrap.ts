@@ -520,13 +520,16 @@ async function boot() {
       sessionStorage.removeItem(SERVER_CHANGE_KEY);
     } catch{}
 
-    if(savedChoice && readyChoice === savedChoice && !changeChoice) {
-      // for Teagram's server this holds back stored data whose key is no longer listed
-      const discovered = savedHost ? getSavedServerTarget(savedHost) : undefined;
+    // the card checked this server and reloaded the page
+    const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;
+    if(resume) {
+      try {
+        sessionStorage.removeItem(SERVER_READY_KEY);
+      } catch{}
+      // Only another server starts from stored data. Teagram's is asked for its key on every start,
+      // so that one that is no longer listed is stopped before any socket opens.
+      const discovered = savedHost && !isOwnServerHost(savedHost) ? getSavedServerTarget(savedHost) : undefined;
       if(discovered) {
-        try {
-          sessionStorage.removeItem(SERVER_READY_KEY);
-        } catch{}
         await startServerApp(savedHost, localStorage.getItem(ACTIVE_SERVER_ID_KEY) || getServerProfileId(savedHost, discovered.id), discovered);
         return;
       }
@@ -538,7 +541,8 @@ async function boot() {
     } else if(!savedChoice || isOwnServerHost(savedHost)) {
       await card.own(savedHost || DEFAULT_SERVER_HOST, {
         baseline: savedChoice,
-        delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0
+        delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0,
+        resume
       });
     } else {
       await card.saved(savedHost || savedChoice, 1000, savedChoice);

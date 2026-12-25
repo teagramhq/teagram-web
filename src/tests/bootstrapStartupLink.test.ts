@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {SERVER_CHANGE_KEY, SERVER_CHOICE_KEY} from '@config/serverSelection';
+import {SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY} from '@config/serverSelection';
 
 const mocks = vi.hoisted(() => ({
   // run once, as the startup link is validated or decoded
@@ -7,14 +7,18 @@ const mocks = vi.hoisted(() => ({
   duringDecode: undefined as () => void,
   route: vi.fn(async() => {}),
   saved: vi.fn(async() => {}),
-  change: vi.fn(async() => {})
+  change: vi.fn(async() => {}),
+  own: vi.fn(async() => {}),
+  getSavedServerTarget: vi.fn()
 }));
 
 vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: async(): Promise<undefined> => undefined}));
 vi.mock('@config/serverSelection', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverSelection')>(),
-  isServerSelectionOrigin: (host: string) => host !== 'chat.example'
+  isServerSelectionOrigin: (host: string) => host !== 'chat.example',
+  getSavedServerTarget: mocks.getSavedServerTarget
 }));
+vi.mock('../index', () => ({}));
 vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@helpers/validateFragmentLink')>();
   const run = (key: 'duringValidation' | 'duringDecode') => {
@@ -37,7 +41,7 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
   };
 });
 vi.mock('@lib/crossServerFragmentBoot', () => ({routeHostedStartupFragment: mocks.route}));
-vi.mock('../bootstrapServerCard', () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change})}));
+vi.mock('../bootstrapServerCard', () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change, own: mocks.own})}));
 
 // version 1, type 4 (chat invite); a host, in base 40, is named before the hash
 function chatLink(host?: string) {
@@ -119,5 +123,50 @@ describe('a startup link replaced while it is read, with another server saved', 
     expect(sessionStorage.getItem(REFUSED)).toBeNull();
     expect(mocks.change).toHaveBeenCalledOnce();
     expect(sessionStorage.getItem(SERVER_CHANGE_KEY)).toBeNull();
+  }, 60_000);
+});
+
+describe('a start right after the server card reloaded the page', () => {
+  const stored = (host: string) => ({
+    host,
+    id: 'custom-' + 'a'.repeat(64),
+    target: {mode: 'private', endpoint: `wss://${host}/apiws`},
+    pin: {host, endpoint: `wss://${host}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  });
+
+  function reloadedFor(host: string) {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    sessionStorage.setItem(SERVER_READY_KEY, host);
+    mocks.getSavedServerTarget.mockReturnValue(stored(host));
+  }
+
+  afterEach(() => {
+    mocks.own.mockClear();
+    delete (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__;
+    mocks.getSavedServerTarget.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each(['web.teagram.io', 'server.teagram.io'])('asks %s for its key instead of starting from what is stored', async(host) => {
+    reloadedFor(host);
+
+    await start();
+
+    // set only as the app is started
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBeUndefined();
+    expect(mocks.own).toHaveBeenCalledWith(host, expect.objectContaining({resume: true}));
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
+  }, 60_000);
+
+  it('starts another server from what is stored', async() => {
+    reloadedFor('other.example');
+
+    await start();
+
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe('other.example');
+    expect(mocks.own).not.toHaveBeenCalled();
   }, 60_000);
 });
