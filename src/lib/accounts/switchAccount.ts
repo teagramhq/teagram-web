@@ -252,11 +252,6 @@ export async function switchInPlace(from: ActiveAccountNumber, to: ActiveAccount
 
 // * the reload into the account: what a switch in place cannot do, or failed doing
 async function reloadIntoAccount(accountNumber: ActiveAccountNumber, from: ActiveAccountNumber, {expectedUserId, verifyKey}: SwitchAccountOptions) {
-  // * the reloaded tab has to find the passcode key again, unless another tab is there to hand it over
-  if(await DeferredIsUsingPasscode.isUsingPasscode() && apiManagerProxy.getOpenTabsCount() <= 1) {
-    await saveEncryptionKeyForHandoff();
-  }
-
   // Recovery may follow a partial switch. Never reload into a replacement account.
   try {
     const keyMoved = verifyKey && !await verifyKey();
@@ -271,6 +266,11 @@ async function reloadIntoAccount(accountNumber: ActiveAccountNumber, from: Activ
   if(accountNumber === from) {
     // Dismissal must also recover the tab after a partially completed switch.
     await showSwitchFailure({langKey: 'BotWebViewReloadPage', isCancel: true}).catch(noop);
+  }
+  // * the reloaded tab has to find the passcode key again, unless another tab is there to hand it over.
+  // * Saved only once nothing waits on the user: a lock reloads the tab, which would take the key
+  if(await DeferredIsUsingPasscode.isUsingPasscode() && apiManagerProxy.getOpenTabsCount() <= 1) {
+    await saveEncryptionKeyForHandoff();
   }
   changeAccount(accountNumber);
 }

@@ -24,7 +24,9 @@ const mocks = vi.hoisted(() => ({
   createAccountUrl: vi.fn(() => new URL('/?account=2', 'https://app.test')),
   setCurrentAccount: vi.fn(),
   bindManagers: vi.fn(),
-  replaceAppState: vi.fn()
+  replaceAppState: vi.fn(),
+  isUsingPasscode: vi.fn(async() => false),
+  saveEncryptionKey: vi.fn()
 }));
 
 vi.mock('@config/debug', async(importOriginal) => ({...await importOriginal<typeof import('@config/debug')>(), MOUNT_CLASS_TO: undefined}));
@@ -46,6 +48,7 @@ vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: mo
 vi.mock('@stores/appState', () => ({replaceAppStateSilent: mocks.replaceAppState}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {
   switchAccount: mocks.switchAccount,
+  getOpenTabsCount: () => 1,
   pushSingleManager: {getKeysIdsWithAccounts: mocks.getKeysIdsWithAccounts}
 }}));
 vi.mock('@helpers/toggleStorages', () => ({default: vi.fn()}));
@@ -77,8 +80,8 @@ vi.mock('@components/mediaEditor/openEditors', () => ({closeAllMediaEditors: vi.
 vi.mock('@components/slider', () => ({whenTabsDestroyed: Promise.resolve()}));
 vi.mock('@helpers/contextMenuController', () => ({default: {close: vi.fn()}}));
 vi.mock('@helpers/tooltipController', () => ({default: {closeAll: vi.fn()}}));
-vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: async() => false}}));
-vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: vi.fn()}));
+vi.mock('@lib/passcode/deferredIsUsingPasscode', () => ({default: {isUsingPasscode: mocks.isUsingPasscode}}));
+vi.mock('@lib/passcode/keyHandoff', () => ({saveEncryptionKeyForHandoff: mocks.saveEncryptionKey}));
 vi.mock('@components/wrappers/getPeerTitle', () => ({default: vi.fn(() => Promise.resolve('Account'))}));
 vi.mock('@lib/langPack', () => ({i18n: vi.fn(() => 'Switched')}));
 vi.mock('@lib/logger', () => ({logger: () => ({warn: mocks.logWarn, error: mocks.logError})}));
@@ -224,6 +227,7 @@ test('a failed key check explains the fallback before reloading the source accou
   const verifyKey = vi.fn().mockRejectedValueOnce(error);
   let dismiss!: () => void;
   mocks.confirmationPopup.mockImplementationOnce(() => new Promise<void>((_, reject) => dismiss = reject));
+  mocks.isUsingPasscode.mockResolvedValueOnce(true);
   const switching = switchAccount(2, {verifyKey});
   await vi.waitFor(() => expect(mocks.logError).toHaveBeenCalledWith('could not verify reload recipient', 2, error));
   expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
@@ -231,9 +235,13 @@ test('a failed key check explains the fallback before reloading the source accou
     descriptionLangKey: 'MultiAccount.SwitchFailed'
   }));
   expect(mocks.changeAccount).not.toHaveBeenCalled();
+  // a lock reloads the tab, which would take a key stored while the popup is up
+  expect(mocks.saveEncryptionKey).not.toHaveBeenCalled();
   dismiss();
   await expect(switching).resolves.toBe(false);
   expect(mocks.changeAccount).toHaveBeenCalledExactlyOnceWith(1);
+  expect(mocks.saveEncryptionKey).toHaveBeenCalledOnce();
+  expect(mocks.saveEncryptionKey).toHaveBeenCalledBefore(mocks.changeAccount);
 });
 
 test.each(['replaced', 'unreadable'])('reload recovery returns to the original account when the recipient is %s', async(reason) => {
