@@ -449,8 +449,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
 
-      // the previous server's worker still controls this page: only a reload drops it
-      if(controlledByAnotherServer(profile.id)) {
+      // The previous server's worker still controls this page: only a reload drops it. Once: a page
+      // that was just reloaded goes on, as the app refuses such a worker itself
+      if(!options.resume && controlledByAnotherServer(profile.id)) {
         if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
           view.update({...base(), retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
           view.show();

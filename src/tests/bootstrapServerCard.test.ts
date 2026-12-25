@@ -848,10 +848,13 @@ describe('a press whose switch could not be stored', () => {
     Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
     mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
     const {card, dependencies} = await setup();
-    storeUsernameDraft(OWN, 'Alice_123');
+    // typed while the page connects, so there is a name to keep for the reload
+    dependencies.probeWebSocket.mockImplementationOnce(async() => {
+      type(username(), 'Alice_123');
+      return true;
+    });
     refuse();
-    // the draft is taken on the way in, so there is a name to keep for the reload
-    await card.own(OWN, {resume: true});
+    await card.own(OWN);
     expect(reload).not.toHaveBeenCalled();
 
     press('Try again');
@@ -1299,6 +1302,18 @@ describe('the worker that controls the page', () => {
 
     expect(reload).toHaveBeenCalledOnce();
     expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
+  // a reload that did not drop it must not be followed by another, and another
+  it('is not left by a second reload, on the page that was just reloaded', async() => {
+    controlledBy(ID);
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+
+    await card.own(OWN, {resume: true});
+
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it.each([
