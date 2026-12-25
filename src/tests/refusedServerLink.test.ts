@@ -1,5 +1,6 @@
 import {dropWaitingLink, getRefusedServerLink, refuseOpenedLinks, refuseServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import {capturePrivateUsernameInviteFragment, getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {chatLink, inviteLink} from './helpers/fragmentLink';
 
 describe('a refused link', () => {
   afterEach(() => {
@@ -43,17 +44,6 @@ describe('a refused link', () => {
   });
 });
 
-// version 1, type 5, naming its host: the host in base 40, then the secret
-function invite(host: string) {
-  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
-  let value = BigInt(0);
-  for(const character of host) value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
-  const bytes: number[] = [];
-  for(; value > BigInt(0); value >>= BigInt(8)) bytes.unshift(Number(value & BigInt(255)));
-  return '#~' + btoa(String.fromCharCode(0x65, bytes.length, ...bytes, ...new Array(32).fill(0xbb)))
-  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 const HOSTLESS = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
 describe('a link dropped before another server is contacted', () => {
@@ -64,7 +54,7 @@ describe('a link dropped before another server is contacted', () => {
 
   it.each([
     ['without a host', HOSTLESS],
-    ['that names web.teagram.io', invite('web.teagram.io')]
+    ['that names web.teagram.io', inviteLink('web.teagram.io')]
   ])('takes an invite %s out of memory', async(_name, fragment) => {
     capturePrivateUsernameInviteFragment(fragment);
 
@@ -76,7 +66,7 @@ describe('a link dropped before another server is contacted', () => {
 
   it('leaves a link that arrives while the waiting invite is read', async() => {
     history.replaceState(null, '', `/${chatLink()}`);
-    capturePrivateUsernameInviteFragment(invite('web.teagram.io'));
+    capturePrivateUsernameInviteFragment(inviteLink('web.teagram.io'));
 
     const dropped = dropWaitingLink('chat.example');
     history.replaceState(null, '', `/${chatLink('third.example')}`);
@@ -88,7 +78,7 @@ describe('a link dropped before another server is contacted', () => {
   });
 
   it('keeps an invite for a third server', async() => {
-    const fragment = invite('other.example');
+    const fragment = inviteLink('other.example');
     capturePrivateUsernameInviteFragment(fragment);
 
     await dropWaitingLink('chat.example');
@@ -98,7 +88,7 @@ describe('a link dropped before another server is contacted', () => {
   });
 
   it('takes a capture that startup rejected, whatever it names', async() => {
-    const fragment = invite('other.example');
+    const fragment = inviteLink('other.example');
     capturePrivateUsernameInviteFragment(fragment);
 
     await dropWaitingLink('server.teagram.io', false, fragment);
@@ -107,18 +97,6 @@ describe('a link dropped before another server is contacted', () => {
     expect(getRefusedServerLink('server.teagram.io', true)).toBe('Teagram.Server.LinkUnopened');
   });
 });
-
-// version 1, type 4 (chat invite); a host, in base 40, is named before the hash
-function chatLink(host?: string) {
-  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
-  let value = BigInt(0);
-  for(const character of host || '') value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
-  const name: number[] = [];
-  for(; value > BigInt(0); value >>= BigInt(8)) name.unshift(Number(value & BigInt(255)));
-  const bytes = host ? [0x64, name.length, ...name] : [0x44];
-  return '#~' + btoa(String.fromCharCode(...bytes, ...new Array(16).fill(0xbb)))
-  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
 
 describe('a chat link opened once the app runs on another server', () => {
   let stop: () => void;
@@ -200,10 +178,10 @@ describe('a chat link opened once the app runs on another server', () => {
     it('is left to a newer invite, which the capture takes', async() => {
       open('chat.example', chatLink());
       history.replaceState(null, '', '/');
-      capturePrivateUsernameInviteFragment(invite('other.example'));
+      capturePrivateUsernameInviteFragment(inviteLink('other.example'));
       await settle();
 
-      expect(getCapturedPrivateUsernameInvite()).toBe(invite('other.example'));
+      expect(getCapturedPrivateUsernameInvite()).toBe(inviteLink('other.example'));
       expect(told).not.toHaveBeenCalled();
     });
 
@@ -237,4 +215,35 @@ describe('a chat link opened once the app runs on another server', () => {
     expect(told).not.toHaveBeenCalled();
     expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
+});
+
+describe('a chat link opened when the link decoder does not load', () => {
+  afterEach(() => {
+    vi.doUnmock('@lib/fragmentLink');
+    vi.restoreAllMocks();
+    history.replaceState(null, '', '/');
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ['that names a host', chatLink('web.teagram.io')],
+    ['without a host', chatLink()]
+  ])('takes one %s out of the address and says so', async(_name, hash) => {
+    vi.resetModules();
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+    const fresh = await import('@helpers/refusedServerLink');
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const told = vi.fn();
+    const stop = fresh.refuseOpenedLinks('chat.example');
+    fresh.subscribeToRefusedServerLink(told);
+
+    history.replaceState(null, '', `/${hash}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(location.hash).toBe('');
+    expect(fresh.getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    expect(logged).toHaveBeenCalled();
+    stop();
+  }, 60_000);
 });

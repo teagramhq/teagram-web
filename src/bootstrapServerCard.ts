@@ -213,7 +213,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       forTeagram();
       return;
     }
-    linkPending = readLinkHost(fragment).then((host) => {
+    const read = (host?: string) => {
       // not one that a newer link replaced, or that has left the address since. An invite never
       // stays there: it is current while it is still held
       const current = location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
@@ -222,6 +222,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!host) return refuseUnread(fragment);
       if(host === DEFAULT_SERVER_HOST) forTeagram();
       else if(card && !card.view.gone) onOtherLink(host, fragment);
+    };
+    linkPending = readLinkHost(fragment).then(read, (error) => {
+      reportUnreadLink(error);
+      // Whose link it is can't be told, so on another server's card it can't stay in the address.
+      // Teagram's app reads it for itself, and an invite is held, which "Next" asks about
+      if(own === linkCount && location.hash === fragment && cardHost !== DEFAULT_SERVER_HOST) return refuseUnread(fragment);
     }).catch(reportUnreadLink);
   }
 
@@ -284,6 +290,27 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   const otherServerLink = (): BootCardState['foot'] => dependencies.addingAccount() ? undefined : 'Teagram.Server.UseAnother';
+
+  // The choice, written under the lock. `keep` stores what has to survive the reload, before anything
+  // else is. Answers a server another tab saved meanwhile, which is followed instead
+  async function writeChoice(attempt: Attempt, host: string, id: string, server: DiscoveredServer, baseline: string, keep?: () => boolean) {
+    let followed = '';
+    await withChoiceLock(async() => {
+      if(!attempt.current()) return;
+      followed = savedElsewhere(baseline, host);
+      if(followed) return;
+      // first: a profile saved over a worker that stayed would pass for the active one on a retry
+      if((read(ACTIVE_SERVER_ID_KEY) || 'default') !== id) await dependencies.unregisterServiceWorkers();
+      // a link that arrived while this one waited for its turn may replace it
+      await settleLinks();
+      if(!attempt.current()) return;
+      if(keep && !keep()) throw new Error('Could not keep the username');
+      localStorage.setItem(SERVER_CHOICE_KEY, host);
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
+      storeSavedServerTarget(server);
+    });
+    return followed;
+  }
 
   // The server passed and the app did not load, say after a release replaced its files. A failed
   // import is not fetched again, so "Try again" reloads into the app.
@@ -402,24 +429,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!attempt.current()) return;
 
       const previousId = read(ACTIVE_SERVER_ID_KEY) || 'default';
-      let followed = '';
       // Another tab may have saved a server while this one was connecting: follow it.
-      const save = async() => {
-        if(!attempt.current()) return;
-        followed = savedElsewhere(initialChoice, host);
-        if(followed) return;
-        // first: a profile saved over a worker that stayed would pass for the active one on a retry
-        if(previousId !== profile.id) {
-          await dependencies.unregisterServiceWorkers();
-        }
-        // a link that arrived while this one waited for its turn may replace it
-        await settleLinks();
-        if(!attempt.current()) return;
-        localStorage.setItem(SERVER_CHOICE_KEY, host);
-        localStorage.setItem(ACTIVE_SERVER_ID_KEY, profile.id);
-        storeSavedServerTarget(profile.server);
-      };
-      await withChoiceLock(save);
+      const followed = await writeChoice(attempt, host, profile.id, profile.server, initialChoice);
       if(!attempt.current()) return;
 
       if(followed) {
@@ -587,24 +598,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     }
 
     async function save(host: string, server: DiscoveredServer, attempt: Attempt, pressed: Pressed, baseline: string) {
-      const id = getServerProfileId(host, server.id);
-      let followed = '';
       try {
-        await withChoiceLock(async() => {
-          if(!attempt.current()) return;
-          followed = savedElsewhere(baseline, host);
-          if(followed) return;
-          if((read(ACTIVE_SERVER_ID_KEY) || 'default') !== id) {
-            await dependencies.unregisterServiceWorkers();
-          }
-          // a link that arrived while this one waited for its turn may replace it
-          await settleLinks();
-          if(!attempt.current()) return;
-          if(!keepUsername(host, pressed)) throw new Error('Could not keep the username');
-          localStorage.setItem(SERVER_CHOICE_KEY, host);
-          localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
-          storeSavedServerTarget(server);
-        });
+        const id = getServerProfileId(host, server.id);
+        const followed = await writeChoice(attempt, host, id, server, baseline, () => keepUsername(host, pressed));
         if(!attempt.current() || followed) {
           takeUsernameToSubmit(host);
           if(followed && attempt.current()) await follow(followed);

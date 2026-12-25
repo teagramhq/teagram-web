@@ -11,7 +11,15 @@ const loadDecoder = () => import('@lib/fragmentLink');
 
 // Whether a refused code can be read at all; which line the refusal shows depends on it.
 export async function isReadableFragment(fragment: string) {
-  const {decodeFragmentLink, FragmentLinkError} = await loadDecoder().catch(loadDecoder);
+  let decoder: Awaited<ReturnType<typeof loadDecoder>>;
+  try {
+    decoder = await loadDecoder().catch(loadDecoder);
+  } catch(error) {
+    // a decoder that does not load reads nothing, and the link is refused all the same
+    log.error('loading the link decoder failed', error);
+    return false;
+  }
+  const {decodeFragmentLink, FragmentLinkError} = decoder;
   try {
     decodeFragmentLink(fragment);
     return true;

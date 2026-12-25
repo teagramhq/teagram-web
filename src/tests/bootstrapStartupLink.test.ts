@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY} from '@config/serverSelection';
+import {chatLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   // run once, as the startup link is validated or decoded
@@ -42,17 +43,6 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
 });
 vi.mock('@lib/crossServerFragmentBoot', () => ({routeHostedStartupFragment: mocks.route}));
 vi.mock('../bootstrapServerCard', () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change, own: mocks.own})}));
-
-// version 1, type 4 (chat invite); a host, in base 40, is named before the hash
-function chatLink(host?: string) {
-  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
-  let value = BigInt(0);
-  for(const character of host || '') value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
-  const name: number[] = [];
-  for(; value > BigInt(0); value >>= BigInt(8)) name.unshift(Number(value & BigInt(255)));
-  const bytes = host ? [0x64, name.length, ...name] : [0x44];
-  return '#~' + Buffer.from([...bytes, ...new Array(16).fill(0xbb)]).toString('base64url');
-}
 
 const OLDER = chatLink();
 const THIRD = chatLink('third.example');

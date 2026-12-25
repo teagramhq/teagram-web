@@ -1,6 +1,7 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {OwnServerKeyError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+import {chatLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   resolveServerProfile: vi.fn(),
@@ -27,18 +28,6 @@ const OWN = 'web.teagram.io';
 const ID = 'custom-' + 'a'.repeat(64);
 const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
-// version 1; a host, in base 40, is named before the data: type 4 is a chat invite, type 5 an invite
-function link(type: 4 | 5, host?: string) {
-  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
-  let value = BigInt(0);
-  for(const character of host || '') value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
-  const name: number[] = [];
-  for(; value > BigInt(0); value >>= BigInt(8)) name.unshift(Number(value & BigInt(255)));
-  const bytes = host ? [0x60 + type, name.length, ...name] : [0x40 + type];
-  return '#~' + btoa(String.fromCharCode(...bytes, ...new Array(type === 4 ? 16 : 32).fill(0xbb)))
-  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-const chatLink = (host?: string) => link(4, host);
 
 function openInAddressBar(hash: string) {
   (location as any).hash = hash;
@@ -467,7 +456,7 @@ describe('a link for a third server, opened while another server is being select
 
   it('does the same for an invite', async() => {
     const {dependencies, capture, answer} = await switching();
-    const invite = link(5, 'third.example');
+    const invite = inviteLink('third.example');
 
     expect(capture.capturePrivateUsernameInviteFragment(invite)).toBe(true);
     answer();
@@ -760,7 +749,7 @@ describe('a link for a third server, opened on the way back to Teagram\'s', () =
 
   it('keeps the saved server and routes an invite, which stays held', async() => {
     const {dependencies, capture, answer} = await leaving();
-    const invite = link(5, 'third.example');
+    const invite = inviteLink('third.example');
 
     capture.capturePrivateUsernameInviteFragment(invite);
     answer();
@@ -1356,6 +1345,41 @@ describe('a link parser that does not load', () => {
 
     press('Try again');
     expect(reload).toHaveBeenCalledOnce();
+  });
+
+  async function opened(start: (card: Awaited<ReturnType<typeof setup>>['card']) => void, hash: string) {
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const context = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    context.dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    start(context.card);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    openInAddressBar(hash);
+    return {...context, replaced};
+  }
+
+  it.each([
+    ['that names a host', chatLink(OWN)],
+    ['without a host', chatLink()]
+  ])('refuses a chat link %s on another server\'s card', async(_name, hash) => {
+    saveOther();
+
+    const {replaced} = await opened((card) => void card.saved(OTHER, 0, OTHER), hash);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(replaced).toHaveBeenCalledWith(history.state, '', '/');
+  });
+
+  it('leaves a chat link that names a host to the app of Teagram\'s server', async() => {
+    const {dependencies, replaced} = await opened((card) => void card.own(OWN), chatLink(OWN));
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not read the waiting link', expect.anything()));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(dependencies.dropWaitingLink).not.toHaveBeenCalled();
+    expect(replaced).not.toHaveBeenCalled();
   });
 
   it('discards the link before it follows another tab\'s server', async() => {

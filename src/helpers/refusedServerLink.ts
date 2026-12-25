@@ -50,8 +50,11 @@ export function subscribeToRefusedServerLink(listener: () => void) {
 // `#~Y` and `#~Z` codes name their host; any other is Teagram's server's
 export const namesLinkHost = (fragment: string) => /^#~[YZ]/.test(fragment);
 
+const loadDecoder = () => import('@lib/fragmentLink');
+
+// Rejects when the decoder does not load, also on a second try; `undefined` is a link it can't read
 export async function readLinkHost(fragment: string) {
-  const {decodeFragmentLink} = await import('@lib/fragmentLink');
+  const {decodeFragmentLink} = await loadDecoder().catch(loadDecoder);
   try {
     return decodeFragmentLink(fragment).host;
   } catch(error) {
@@ -81,7 +84,8 @@ export async function dropWaitingLink(host: string, unreadable?: boolean, reject
 
 async function refuseOpenedLink(server: string, hash: string, latest: () => boolean) {
   // one that names another server is the app's; one that can't be read is nobody's, and is told
-  const host = namesLinkHost(hash) && await readLinkHost(hash);
+  const unread = (error: unknown): undefined => void console.error('Could not read the opened link', error) as undefined;
+  const host = namesLinkHost(hash) && await readLinkHost(hash).catch(unread);
   if(host && host !== DEFAULT_SERVER_HOST) return;
   const {isReadableFragment} = await import('@helpers/validateFragmentLink');
   const unreadable = !await isReadableFragment(hash);
