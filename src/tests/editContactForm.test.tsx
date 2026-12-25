@@ -4,6 +4,8 @@ import '@helpers/peerIdPolyfill';
 import ListenerSetter from '@helpers/listenerSetter';
 import {simulateClickEvent} from '@helpers/dom/clickEvent';
 import EditContact from '@components/sidebarRight/tabs/editContact';
+import {AppUsersManager} from '@appManagers/appUsersManager';
+import SearchIndex from '@lib/searchIndex';
 
 const mocks = vi.hoisted(() => ({
   tab: undefined as any,
@@ -41,15 +43,62 @@ const USER_ID = 2;
 
 let dispose: () => void;
 
-/** The form as the tab opens it, over a server that keeps contacts but no notes. */
-async function openForm({isContact, addContactError}: {isContact: boolean, addContactError?: Error}) {
-  const requests: string[] = [];
-  const request = async(method: string, error?: Error) => {
-    requests.push(method);
-    if(error) throw error;
+/** A server that stores who is a contact, and knows no contact notes. */
+function createServer({isContact = false, refuseAdd = false} = {}) {
+  const contacts = new Set<UserId>(isContact ? [USER_ID] : []);
+  const requests: Array<{method: string, params?: any}> = [];
+  // another account's phone is never sent
+  const user = () => ({
+    _: 'user', id: USER_ID, access_hash: '2', first_name: 'Test', last_name: 'Two',
+    pFlags: contacts.has(USER_ID) ? {contact: true} : {}
+  });
+
+  const invokeApi = async(method: string, params?: any): Promise<any> => {
+    requests.push({method, params});
+    if(method === 'contacts.addContact' && !refuseAdd) {
+      contacts.add(params.id.user_id);
+      return {_: 'updates', updates: [], users: [], chats: []};
+    }
+
+    if(method === 'contacts.getContacts') {
+      return {
+        _: 'contacts.contacts',
+        contacts: [...contacts].map((user_id) => ({_: 'contact', user_id})),
+        users: contacts.size ? [user()] : []
+      };
+    }
+
+    throw new Error('METHOD_NOT_FOUND');
   };
 
-  const addContact = vi.fn((..._args: any[]) => request('contacts.addContact', addContactError));
+  return {invokeApi, requests, user};
+}
+
+/** The users manager of a freshly loaded page: nothing cached, everything asked of the server. */
+function loadUsersManager(server: ReturnType<typeof createServer>, cached: any[] = []) {
+  const manager = new AppUsersManager();
+  Object.assign(manager, {
+    users: Object.fromEntries(cached.map((user) => [user.id, user])),
+    usernames: {},
+    contactsList: new Set(),
+    contactsIndex: new SearchIndex<UserId>(),
+    apiManager: {invokeApi: server.invokeApi},
+    apiUpdatesManager: {processUpdateMessage: () => {}},
+    appProfileManager: {refreshPeerSettingsIfNeeded: () => {}},
+    appStateManager: {pushToState: () => {}},
+    peersStorage: {requestPeer: () => {}},
+    rootScope: {myId: (1 as UserId).toPeerId(false), dispatchEvent: () => {}},
+    mirrorUser: () => {},
+    checkPremium: () => {},
+    setUserToStateIfNeeded: () => {}
+  });
+
+  return manager;
+}
+
+/** The form as the tab opens it for a user the page already knows. */
+async function openForm(options?: Parameters<typeof createServer>[0]) {
+  const server = createServer(options);
 
   const container = document.createElement('div');
   const content = document.createElement('div');
@@ -68,18 +117,13 @@ async function openForm({isContact, addContactError}: {isContact: boolean, addCo
     listenerSetter: new ListenerSetter(),
     middlewareHelper: {get: () => Object.assign(() => true, {onClean: () => {}, onDestroy: () => {}, create: () => ({get: () => () => true, destroy: () => {}})})},
     managers: {
-      appUsersManager: {
-        isContact: async() => isContact,
-        getUser: async() => ({_: 'user', id: USER_ID, first_name: 'Test', last_name: 'Two', phone: '', pFlags: {}}),
-        addContact,
-        deleteContacts: async() => {}
-      },
+      appUsersManager: loadUsersManager(server, [server.user()]),
       appPrivacyManager: {
         getPrivacy: async() => [{_: 'privacyValueDisallowAll'}]
       },
       appProfileManager: {
         getProfile: async() => ({}),
-        updateUserNote: () => request('contacts.updateContactNote', new Error('METHOD_NOT_FOUND'))
+        updateUserNote: () => server.invokeApi('contacts.updateContactNote')
       },
       appNotificationsManager: {
         isPeerLocalMuted: async() => false
@@ -91,7 +135,7 @@ async function openForm({isContact, addContactError}: {isContact: boolean, addCo
   await mocks.collected;
 
   const saveButton = () => container.querySelector<HTMLButtonElement>('.btn-corner.is-visible');
-  return {container, requests, addContact, saveButton, close: mocks.tab.close};
+  return {container, server, saveButton, close: mocks.tab.close};
 }
 
 describe('the contact form', () => {
@@ -101,17 +145,22 @@ describe('the contact form', () => {
     mocks.toastNew.mockClear();
   });
 
-  it('adds a contact with one request to a server that keeps no notes', async() => {
-    const {container, requests, addContact, saveButton, close} = await openForm({isContact: false});
+  it('adds a contact with one request, and Contacts lists it after a reload', async() => {
+    const {container, server, saveButton, close} = await openForm();
 
     simulateClickEvent(saveButton());
 
     await vi.waitFor(() => expect(close).toHaveBeenCalled());
-    expect(requests).toEqual(['contacts.addContact']);
-    expect(addContact).toHaveBeenCalledWith(USER_ID, 'Test', 'Two', '');
+    // the person's own name, and no phone privacy exception
+    expect(server.requests).toEqual([{
+      method: 'contacts.addContact',
+      params: {id: {_: 'inputUser', user_id: USER_ID, access_hash: '2'}, first_name: 'Test', last_name: 'Two'}
+    }]);
     expect(mocks.toastNew).not.toHaveBeenCalled();
     // nothing is offered that the server would drop: no name, note or share-phone field
     expect(container.querySelectorAll('input, [contenteditable="true"]')).toHaveLength(0);
+
+    expect(await loadUsersManager(server).getContacts()).toEqual([USER_ID]);
   });
 
   it('offers an existing contact nothing to save', async() => {
@@ -128,10 +177,7 @@ describe('the contact form', () => {
   });
 
   it('stays open with a working button when the contact cannot be added', async() => {
-    const {requests, saveButton, close} = await openForm({
-      isContact: false,
-      addContactError: new Error('INTERNAL')
-    });
+    const {server, saveButton, close} = await openForm({refuseAdd: true});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
     simulateClickEvent(saveButton());
@@ -141,6 +187,7 @@ describe('the contact form', () => {
     expect(saveButton().hasAttribute('disabled')).toBe(false);
 
     simulateClickEvent(saveButton());
-    await vi.waitFor(() => expect(requests).toEqual(['contacts.addContact', 'contacts.addContact']));
+    await vi.waitFor(() => expect(server.requests.map(({method}) => method))
+    .toEqual(['contacts.addContact', 'contacts.addContact']));
   });
 });
