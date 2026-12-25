@@ -1,79 +1,110 @@
-# Teagram Web
+<p align="center">
+  <img src="https://raw.githubusercontent.com/teagramhq/.github/main/assets/brand/png/t-primary-256.png" width="128" height="128" alt="Teagram logo">
+</p>
 
-Teagram Web is a web client that supports private builds for the Teagram server. Accounts use a username and password only; phone and QR sign-in are not supported.
+<h1 align="center">Teagram Web</h1>
 
-### Creating an account
+<p align="center">The web client for Teagram, self-hosted messaging that speaks the Telegram protocol.</p>
 
-On a private Teagram Web build, start at the sign-in page and choose **Create account**. Enter a username, display name, password, and password confirmation. On an invite-only server, enter the invite secret as well. Choose **Create account** to submit; the account is signed in when setup completes, and the username and password are used for future sign-ins.
+<p align="center">
+  <a href="https://teagram.io">teagram.io</a> ·
+  <a href="https://web.teagram.io">Open Teagram Web</a> ·
+  <a href="https://github.com/teagramhq/teagram-server">Server</a> ·
+  <a href="https://github.com/teagramhq/teagram-web">Web client</a> ·
+  <a href="https://github.com/teagramhq/teagram-desktop">Mac app</a>
+</p>
 
-Account creation depends on the server's `TG_REGISTRATION` setting. `closed` disables sign-up, `invite` requires an invite secret, and `open` allows sign-up without one. The development server keeps `TG_REGISTRATION` set to `open`.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/teagram-windows-dark.png">
+    <img src="docs/assets/teagram-windows-light.png" width="830" alt="Teagram for Mac and Teagram Web side by side, both showing the group chat Tea club.">
+  </picture>
+</p>
 
+## Status
 
-### Developing
-Install dependencies with:
-```lang=bash
+Teagram is in early development. Expect breaking changes, and don't rely on it for anything important yet.
+
+Voice and video calls and stories are not supported.
+
+## Get started
+
+- [Open Teagram Web](https://web.teagram.io) in your browser. A new account there needs an invite.
+- [Run your own server](https://github.com/teagramhq/teagram-server/blob/main/docs/self-hosting.md), then [build the client for it](#build).
+
+## Features
+
+- Sign-in with a username and password, no phone number. Phone and QR sign-in are not supported.
+- Private chats, groups and channels, with reactions, polls, folders and search.
+- Photos, files, stickers and custom emoji.
+
+## Build
+
+You need Git, curl, OpenSSL, the Node.js and pnpm versions named in [package.json](package.json), and a Teagram server reachable over HTTPS.
+
+```bash
+git clone https://github.com/teagramhq/teagram-web.git
+cd teagram-web
 pnpm install
 ```
-This will install all the needed dependencies.
 
-#### Regenerating icons
+`pnpm start` without a target runs upstream's client against Telegram's servers, not yours. To use your server, set all three target settings:
 
-`pnpm generate-icons` opens IcoMoon through Playwright. `pnpm install` does not install the Chromium browser binary, so install it once before regenerating icons:
-```bash
-pnpm exec playwright install chromium
-pnpm generate-icons
-```
+| Setting | Value |
+|---|---|
+| `MTPROTO_TARGET_MODE` | `private` |
+| `MTPROTO_PRIVATE_ENDPOINT` | The server's WebSocket address, such as `wss://server.example.net/apiws` |
+| `MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE` | A PEM file with the server's public key |
 
-#### Running web-server
-Run `pnpm start` to start the web server and the livereload task. With no private MTProto target configured, it runs the stock Telegram client against Telegram's DCs and emits no private manifest. Only private mode targets the Teagram server.
-Open http://localhost:8080/ in your browser.
-
-
-#### Running in production
-
-Build the reviewed private deployment artifact with `pnpm run build:deployment-artifact`. Production Vite builds without a valid private target fail closed; the verified `dist-private/` output is the only bundle accepted by the Telegram Web serving image.
-
-#### Building a private MTProto artifact
-
-Private artifacts are selected explicitly with these environment variables:
+The key file holds exactly one 2048-bit RSA public key with exponent 65537, as `PUBLIC KEY` or `RSA PUBLIC KEY`, and no private key material. A Teagram server publishes its key, so you can create the file from it. Replace `server.example.net` with your server's name here and below:
 
 ```bash
-MTPROTO_TARGET_MODE=private
-MTPROTO_PRIVATE_ENDPOINT=wss://mtproto.example.test:2443/apiws
-MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE=/path/to/public-key.pem
+curl -fsS https://server.example.net/.well-known/teagramd/client |
+  node -p 'JSON.parse(require("fs").readFileSync(0)).mtproto.rsa_spki' |
+  base64 -d | openssl pkey -pubin -inform DER -out server-public.pem
 ```
 
-The endpoint must be a normalized `wss://` URL outside `telegram.org` and its subdomains, and must target the Teagram server. The key file must contain exactly one 2048-bit RSA public key with exponent 65537 in either `RSA PUBLIC KEY` (PKCS#1) or `PUBLIC KEY` (SPKI) PEM format. It must not contain private key material.
+### Run it in the browser
 
-Build the artifact with the same Vite command used by the project, for example:
+Add `http://localhost:8080` to the server's `TG_WEBSOCKET_ALLOWED_ORIGINS` and restart the server. Then start the client:
 
 ```bash
 MTPROTO_TARGET_MODE=private \
-MTPROTO_PRIVATE_ENDPOINT=wss://mtproto.example.test:2443/apiws \
-MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE=/path/to/public-key.pem \
+MTPROTO_PRIVATE_ENDPOINT=wss://server.example.net/apiws \
+MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE=server-public.pem \
+pnpm start
+```
+
+Open http://localhost:8080.
+
+### Build it for your server
+
+```bash
+MTPROTO_TARGET_MODE=private \
+MTPROTO_PRIVATE_ENDPOINT=wss://server.example.net/apiws \
+MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE=server-public.pem \
 pnpm exec vite build --outDir dist-private
 ```
 
-The build fails closed when target validation or the production-bundle audit fails. The audit rejects Telegram MTProto hostnames and IPs, HTTP MTProto transports, Telegram or test RSA keys, and additional WSS targets. A successful private artifact contains a restrictive CSP and the `mtproto-target.json` sidecar with only `mode`, normalized `endpoint`, RSA `fingerprint`, `sourceCommit`, and the completed artifact `artifactDigest`. The digest excludes the sidecar itself. Verify an existing output with `MTPROTO_TARGET_MODE=private pnpm run check-bundle -- dist-private`; private mode fails if the sidecar is missing.
+Serve `dist-private/` over HTTPS and add that address's origin to `TG_WEBSOCKET_ALLOWED_ORIGINS`. The server and key are fixed at build time: to change either, build again.
 
-Do not edit the sidecar or swap endpoints and keys in an existing output. Build a new artifact with the desired three variables. Production builds fail closed when the private target is missing or invalid. For the deployment artifact, use `pnpm run build:deployment-artifact`; it loads the checked-in reviewed target, verifies its key hash, builds into `dist-private`, and verifies the result.
+## Documentation
 
-The `Private MTProto Artifact Request` workflow is the data-only manual entry point. It accepts a target ref as input and records it without checking out code or installing dependencies. The trusted `Private MTProto Artifact Publication` workflow receives only successful requests from the reviewed `master` workflow, resolves `refs/heads/master` or an exact release tag listed with its reviewed commit in `ci/private-artifact-reviewed-release-refs.json`, and rejects every other ref before dependency installation. It snapshots the reviewed target attestation and public key before the build, checks out only the allowlisted commit, and re-verifies the downloaded bundle, sidecar digest, source commit, CSP, and snapshot in an isolated publisher before upload. Changing the workflow definition, target, public-key bytes, or source commit without passing the reviewed request and snapshot checks fails closed.
+| Document | Contents |
+|---|---|
+| [Private builds](docs/private-build.md) | What a build for your server checks and contains, and how to create an account on it |
+| [Development](docs/development.md) | Icons, debugging options, storage snapshots and the icon preview |
+| [Storage snapshots](snapshot-server/README.md) | The `snapshot-server` mini-app |
+| [Self-hosting a server](https://github.com/teagramhq/teagram-server/blob/main/docs/self-hosting.md) | Running Teagram Server on your own host |
 
-### Running in docker
+To see every icon, call `showIconLibrary()` in the browser console. Report bugs in the [issue tracker](https://github.com/teagramhq/teagram-web/issues).
 
-#### Developing: 
-* Install dependencies `docker-compose up tweb.dependencies`.
-* Run develop container `docker-compose up tweb.develop `.
-* Open http://localhost:8080/ in your browser. 
+## License
 
-#### Production:
-* Run `docker-compose up tweb.production -d` nginx image and container to serve the build
-* Open http://localhost:80/ in your browser.
+Teagram Web is based on [Telegram Web K](https://github.com/morethanwords/tweb). The source code is licensed under [GPL-3.0](LICENSE).
 
-You can use `docker build -f ./.docker/Dockerfile_production -t {dockerhub-username}/{imageName}:{latest} .` to build your production ready image.
+### Bundled dependencies
 
-### Dependencies
 * [BigInteger.js](https://github.com/peterolson/BigInteger.js) ([Unlicense](https://github.com/peterolson/BigInteger.js/blob/master/LICENSE))
 * [fflate](https://github.com/101arrowz/fflate) ([MIT License](https://github.com/101arrowz/fflate/blob/master/LICENSE))
 * [cryptography](https://github.com/spalt08/cryptography) ([Apache License 2.0](https://github.com/spalt08/cryptography/blob/master/LICENSE))
@@ -85,25 +116,11 @@ You can use `docker build -f ./.docker/Dockerfile_production -t {dockerhub-usern
 * [Prism](https://github.com/PrismJS/prism) ([MIT License](https://github.com/PrismJS/prism/blob/master/LICENSE))
 * [Solid](https://github.com/solidjs/solid) ([MIT License](https://github.com/solidjs/solid/blob/main/LICENSE))
 * [TinyLD](https://github.com/komodojp/tinyld) ([MIT License](https://github.com/komodojp/tinyld/blob/develop/license))
-* [libwebp.js](https://libwebpjs.appspot.com/)
+* [libwebp.js](https://libwebpjs.hohenlimburg.org/)
 * fastBlur
 * [Mediabunny](https://github.com/Vanilagy/mediabunny) ([Mozilla Public License 2.0](https://github.com/Vanilagy/mediabunny/blob/main/LICENSE))
 * [Temml](https://github.com/ronkok/Temml) ([MIT License](https://github.com/ronkok/Temml/blob/main/LICENSE))
 
-### Debugging
+## Not affiliated with Telegram
 
-Private deployment builds omit source maps. The only production build that emits them is the isolated CI source-map audit, whose temporary output is removed after the audit. Use `debug=1` for additional logging or `noSharedWorker=1` to disable the Shared Worker while debugging locally.
-
-#### Taking local storage snapshots
-You can also take and load snapshots of the local storage and indexed DB using the `./snapshot-server` [mini-app](/snapshot-server/README.md). Check the `README.md` under this folder for more details.
-
-#### Preview all icons
-You can see all the available svg icons by calling the `showIconLibrary()` global function in the browser's console.
-
-### Troubleshooting
-
-Report bugs through the [Teagram Web issue tracker](https://github.com/teagramhq/teagram-web/issues).
-
-### Licensing
-
-The source code is licensed under GPL v3. License is available [here](/LICENSE).
+Teagram is an independent project. It is not affiliated with, endorsed by or connected to Telegram. "Telegram" is a trademark of its owner, used here only to describe protocol compatibility.
