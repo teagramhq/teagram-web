@@ -46,4 +46,17 @@ describe('NativeVoiceRecorder start', () => {
     expect(onstart).not.toHaveBeenCalled();
     expect(recorder.state).toBe('inactive');
   });
+
+  test('logs a context that does not close and still rejects with the start error', async() => {
+    const error = new Error('no worklet');
+    const closeError = new Error('no close');
+    addModule.mockRejectedValue(error);
+    close.mockRejectedValueOnce(closeError);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(new NativeVoiceRecorder().start()).rejects.toBe(error);
+
+    expect(log).toHaveBeenCalledWith('[NativeVoiceRecorder] close error:', closeError);
+    log.mockRestore();
+  });
 });

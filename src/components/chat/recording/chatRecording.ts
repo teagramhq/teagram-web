@@ -1113,6 +1113,7 @@ export default class ChatRecording {
 
       this.startRecordingTimerLoop();
     }).catch((e: Error) => {
+      console.error('Recorder start error:', e, e.name, e.message);
       switch(e.name as string) {
         case 'NotAllowedError': {
           toastNew({langPackKey: 'NoMicrophoneAccess'});
@@ -1127,7 +1128,6 @@ export default class ChatRecording {
         }
 
         default:
-          console.error('Recorder start error:', e, e.name, e.message);
           toastNew({langPackKey: 'Error.AnError'});
           break;
       }

@@ -132,7 +132,7 @@ export default class NativeVoiceRecorder {
       this.encoder.close();
     }
 
-    await this.audioContext?.close().catch(() => {});
+    await this.audioContext?.close().catch((err) => console.error('[NativeVoiceRecorder] close error:', err));
   }
 
   private onWorkletMessage(samples: Float32Array) {
