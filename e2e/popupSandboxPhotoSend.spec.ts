@@ -504,7 +504,7 @@ const typeInComposer = (page: Page, text: string) => page.evaluate((text) => (wi
 const draftState = (page: Page) => page.evaluate(() => ({...(window as any).drafts, value: (window as any).chatStub.input.messageInputField.value}));
 
 /** Opens the popup over `draftInComposer`, with the encode of its PNG held until `finishEncoding`. */
-async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a draft'} = {}) {
+async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a draft', isPublic = false} = {}) {
   await openSandbox(page);
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
@@ -524,11 +524,12 @@ async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a dr
     }) as typeof create;
   });
   await draftInComposer(page, {editing});
-  await page.evaluate(({composer, editing}) => {
+  await page.evaluate(({composer, editing, isPublic}) => {
     const {input} = (window as any).chatStub;
     input.messageInputField.value = composer;
-    // `/secret` is a command only its bot is to see
-    input.getEphemeralCommandResolution = (value: string) => value.startsWith('/secret') ?
+    // `/secret` is a command only its bot is to see, until the bot says otherwise
+    (window as any).secretIsPublic = isPublic;
+    input.getEphemeralCommandResolution = (value: string) => value.startsWith('/secret') && !(window as any).secretIsPublic ?
       {state: 'resolved', receiverId: 5} :
       {state: 'none'};
     input.verifyEphemeralCommand = () => true;
@@ -537,8 +538,11 @@ async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a dr
       input.editMessage = {_: 'message', id: 10, mid: 10, pFlags: {}, media: {_: 'messageMediaPhoto'}};
     }
     (window as any).show();
-  }, {composer, editing});
+  }, {composer, editing, isPublic});
 }
+
+/** The bot changes who sees `/secret`, the text staying as it is. */
+const setSecretPublic = (page: Page, isPublic: boolean) => page.evaluate((isPublic) => (window as any).secretIsPublic = isPublic, isPublic);
 
 /** Waits until the popup's setup is done but for the encode, which comes last. */
 const encodeStarted = (page: Page) => page.waitForFunction(() => !!(window as any).encodeStarted);
@@ -637,6 +641,53 @@ test('a photo picked for a private command goes to its bot alone', async({page})
 
   await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
   expect(await sends(page)).toEqual([{method: 'sendGrouped', ephemeralReceiverId: 5}]);
+});
+
+test('a private command its bot makes public while a photo is encoded keeps the popup shut', async({page}) => {
+  await openWithEncodeHeld(page, {composer: '/secret'});
+  await encodeStarted(page);
+  await setSecretPublic(page, true);
+  await page.evaluate(() => (window as any).finishEncoding());
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await page.waitForTimeout(500);
+  await expect(page.locator('.popup-new-media.active')).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+  expect(await draftState(page)).toEqual({composer: 0, saved: [], value: '/secret'});
+});
+
+test('a private command made public behind the open popup gets nothing from Send', async({page}) => {
+  await openWithEncodeHeld(page, {composer: '/secret'});
+  await page.evaluate(() => (window as any).finishEncoding());
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
+
+  await setSecretPublic(page, true);
+  await popup.locator('.btn-primary').first().click();
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await expect(popup).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+});
+
+test('a command made private while a paid send waits posts nothing and reserves no Stars', async({page}) => {
+  await openWithEncodeHeld(page, {composer: '/secret', isPublic: true});
+  await page.evaluate(() => (window as any).finishEncoding());
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-item-media img')).toHaveCount(1);
+  await priceMessages(page, {skipped: true});
+  await page.evaluate(() => (window as any).chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false));
+
+  await popup.locator('.btn-primary').first().click();
+  await page.waitForFunction(() => !!(window as any).answerPaidCheck);
+  await setSecretPublic(page, false);
+  await page.evaluate(() => (window as any).answerPaidCheck());
+  await page.waitForFunction(() => !!(window as any).sendSettled);
+
+  await expect(page.locator('.toast.is-visible')).toHaveText(chatChanged);
+  await expect(popup).toHaveCount(0);
+  expect(await sends(page)).toEqual([]);
+  expect(await page.evaluate(() => (window as any).balance())).toBe(1000);
 });
 
 test('an edit cancelled while its new photo is encoded posts nothing', async({page}) => {

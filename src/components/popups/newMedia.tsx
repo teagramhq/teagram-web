@@ -196,7 +196,9 @@ export default function showNewMediaPopup(
     const resolution = chat.input.getEphemeralCommandResolution(text || '');
     return resolution.state === 'resolved' ? resolution.receiverId : resolution.state;
   };
-  const pickedText = !ignoreInputValue && chat.input.getCurrentInputAsDraft()?.message;
+  const pickedText = (!ignoreInputValue && chat.input.getCurrentInputAsDraft()?.message) || '';
+  // * resolved now: a bot can change who sees its command while the text stays as it is
+  const pickedAudience = audience(pickedText);
   const origin = {peerId: chat.peerId, threadId: chat.threadId, monoforumThreadId: chat.monoforumThreadId};
   const sameTarget = () => chatMiddleware() && chat.input.editMsgId === editMsgId;
   const cancelSend = () => {
@@ -204,7 +206,8 @@ export default function showNewMediaPopup(
     context.destroy();
     return true;
   };
-  const cancelIfTargetChanged = () => !sameTarget() && cancelSend();
+  const stillAsPicked = () => sameTarget() && audience(pickedText) === pickedAudience;
+  const cancelIfTargetChanged = () => !stillAsPicked() && cancelSend();
 
   const [show, setShow] = createSignal(false); // opens once the files have rendered
   const [titleContent, setTitleContent] = createSignal<HTMLElement>();
@@ -1073,7 +1076,7 @@ export default function showNewMediaPopup(
     }
 
     const preparedPaymentResult = !isEphemeral && !input.editMsgId ?
-      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => sameTarget() && !selectionChanged()) :
+      await input.paidMessageInterceptor.prepareStarsForPayment(starsState.totalMessages(), () => stillAsPicked() && !selectionChanged()) :
       undefined;
     if(preparedPaymentResult === PAYMENT_REJECTED) {
       dropChangedSelection(); // * says why, if that is what rejected it
@@ -1838,7 +1841,7 @@ export default function showNewMediaPopup(
    */
   function takeDraft() {
     const currentDraft = chat.input.getCurrentInputAsDraft();
-    if(audience(currentDraft?.message) !== audience(pickedText || '')) return false;
+    if(audience(currentDraft?.message) !== pickedAudience) return false;
 
     if(currentDraft?.rich_message) {
       // A media caption cannot carry rich_message. Keep the document in the composer.
