@@ -3,6 +3,7 @@ import {MAX_EDITABLE_VIDEO_SIZE} from '@components/mediaEditor/support';
 import {IS_MOV_SUPPORTED} from '@environment/videoSupport';
 import scaleMediaElement from '@helpers/canvas/scaleMediaElement';
 import reencodePhoto from '@helpers/canvas/reencodePhoto';
+import {readMislabeledGif} from '@helpers/canvas/photoUploadPreparation';
 import getFileMimeType from '@helpers/files/getFileMimeType';
 import getGifDuration from '@helpers/getGifDuration';
 import gifToVideo, {canConvertGifToVideo} from '@helpers/gifToVideo';
@@ -128,6 +129,9 @@ async function prepareAudio(file: File): Promise<SendFileDetails> {
 }
 
 async function prepareImage(file: File): Promise<SendFileDetails> {
+  const gif = await readMislabeledGif(file);
+  if(gif) return prepareGif(gif);
+
   const objectURLs = new ObjectURLScope();
   const objectUrl = objectURLs.create(file);
   const image = new Image();

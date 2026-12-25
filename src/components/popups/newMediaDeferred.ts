@@ -19,6 +19,7 @@ import type {ThumbCache} from '@lib/storages/thumbs';
 import {getPreviewBytesFromURL} from '@helpers/bytes/getPreviewURLFromBytes';
 import {makeMediaSize} from '@helpers/mediaSize';
 import {THUMB_TYPE_FULL} from '@appManagers/constants';
+import {readMislabeledGif} from '@helpers/canvas/photoUploadPreparation';
 
 // * asked before the encoder is loaded, which a file that goes as it is never needs
 export {readPhotoPreparation} from '@helpers/canvas/photoUploadPreparation';
@@ -250,6 +251,17 @@ export async function applyMediaSpoiler(options: {
     spoilerToggle.dataset.toggled = 'true';
     delete spoilerToggle.dataset.disabled;
   }
+}
+
+/** Puts a GIF declared as something else under its own type, its item emptied to be attached again. */
+export async function retypeGif(files: File[], params: SendFileParams) {
+  const gif = await readMislabeledGif(params.file as File);
+  if(!gif) return false;
+  const index = files.indexOf(params.file as File);
+  if(index !== -1) files[index] = gif;
+  params.file = gif;
+  params.itemDiv.replaceChildren();
+  return true;
 }
 
 /** The message a file is previewed as when it is sent as a file. */

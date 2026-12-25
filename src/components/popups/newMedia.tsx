@@ -1487,10 +1487,14 @@ export default function showNewMediaPopup(
       const url = params.objectURL = params.objectURLs.create(file);
       preparingPhotos.add(params);
       updateConfirmLock();
+      let retyped: boolean;
       try {
         await renderImageFromUrlPromise(img, url);
         // * it settles for a file the browser can't decode too
         if(!img.naturalWidth) throw new Error('image did not decode');
+
+        // * a GIF keeps its animation whatever it is called
+        retyped = await deferred.retypeGif(files, params);
 
         const mimeType = getFileMimeType(params.file) as MTMimeType;
         const scaled = await scaleImageForTelegram(img, mimeType, file, params.objectURLs, true);
@@ -1511,6 +1515,9 @@ export default function showNewMediaPopup(
         preparingPhotos.delete(params);
         if(!context.destroyed) updateConfirmLock();
       }
+
+      // * out of the try: what fails from here is the GIF's own, not the photo's
+      if(retyped) return attachMedia(params);
 
       params.width = img.naturalWidth;
       params.height = img.naturalHeight;

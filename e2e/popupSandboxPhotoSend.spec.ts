@@ -170,6 +170,41 @@ test('a popup closed while Send is checking sends nothing, and says nothing', as
   expect(await page.locator('.toast.is-visible').count()).toBe(0);
 });
 
+// two frames, 8 by 8 px
+const ANIMATED_GIF = 'R0lGODlhCAAIAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAACAAIAAACMQRBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEAUAIfkEABQAAAAsAAAAAAgACAAAAjEMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAFADs=';
+
+test('a GIF named and typed as a JPEG goes out as an animation', async({page}) => {
+  await openSandbox(page);
+  await page.evaluate(async(base64) => {
+    const popupPath = '/src/components/popups/newMedia.tsx';
+    const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
+    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
+    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    chatStub.input.verifyEphemeralCommand = () => true;
+    chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
+    const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+    showNewMediaPopup(chatStub, [new File([bytes], 'photo.jpg', {type: 'image/jpeg'})], 'media');
+  }, ANIMATED_GIF);
+
+  const popup = page.locator('.popup-new-media.active');
+  await expect(popup.locator('.popup-title')).toHaveText('Send Video'); // a GIF is titled as one
+  // nothing was held back
+  expect(await page.locator('.toast.is-visible').count()).toBe(0);
+  const send = popup.locator('.btn-primary').first();
+  await expect(send).toBeEnabled();
+  await send.click();
+
+  await page.waitForFunction(() => window.popupSandbox.calls().some(({method}) => method === 'sendGrouped'));
+  const sent = await page.evaluate(() => {
+    const {args} = window.popupSandbox.calls().find(({method}) => method === 'sendGrouped');
+    const {file, isAnimated} = (args[0] as any).sendFileDetails[0];
+    return {type: file.type as string, isAnimated: isAnimated as boolean};
+  });
+  expect(sent.isAnimated).toBe(true);
+  // a silent video where the browser can make one, else the GIF itself
+  expect(['video/mp4', 'image/gif']).toContain(sent.type);
+});
+
 test('a PNG that cannot be encoded is held back, and Send tries it again', async({page}) => {
   const popup = await openSendPopup(page, [{name: 'screenshot.png', type: 'image/png'}], {failEncoding: true});
   const send = popup.locator('.btn-primary').first();

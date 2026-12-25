@@ -48,3 +48,14 @@ export async function readPhotoPreparation(
 
   return photoUploadPreparation(image.naturalWidth, image.naturalHeight, mimeType, file.size, asPhoto);
 }
+
+/**
+ * A GIF declared as something else, under its own type: it is to keep its animation, which encoding
+ * it as a still photo would lose. Nothing for every other file.
+ */
+export async function readMislabeledGif(file: File) {
+  if(file.type === 'image/gif') return;
+  const [first, second, third] = new Uint8Array(await file.slice(0, 3).arrayBuffer());
+  if(first !== 0x47 || second !== 0x49 || third !== 0x46) return; // * "GIF"
+  return new File([file], file.name, {type: 'image/gif', lastModified: file.lastModified});
+}

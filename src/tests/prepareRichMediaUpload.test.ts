@@ -6,6 +6,8 @@ const apiManagerProxyMocks = vi.hoisted(() => ({
 vi.mock('@environment/webpSupport', () => ({default: false}));
 vi.mock('@environment/videoSupport', () => ({IS_MOV_SUPPORTED: false}));
 vi.mock('@lib/apiManagerProxy', () => ({default: apiManagerProxyMocks}));
+// it reads the picture's blob back over the network, which jsdom has none of
+vi.mock('@helpers/getGifDuration', () => ({default: () => Promise.resolve(1)}));
 
 import prepareRichMediaUpload from '@components/chat/inputEditor/prepareRichMediaUpload';
 
@@ -150,6 +152,17 @@ describe('rich-message photo preparation', () => {
 
     expect(prepared.file).not.toBe(file);
     expect(paints).toEqual(['fill #fff 0 0 800 600', 'draw']);
+  });
+
+  test('sends a GIF named and typed as a JPEG as an animation', async() => {
+    const file = new File(['GIF89a'], 'photo.jpg', {type: 'image/jpeg'});
+
+    const prepared = await prepareRichMediaUpload(file);
+
+    expect(prepared).toMatchObject({isAnimated: true});
+    expect((prepared.file as File).type).toBe('image/gif');
+    expect((prepared.file as File).name).toBe('photo.jpg');
+    expect(paints).toEqual([]);
   });
 
   test('keeps a PNG sent as a file as it is', async() => {
