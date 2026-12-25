@@ -122,6 +122,12 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
   return seen;
 }
 
+// A test may end while the app still loads. What the proxy above is answering then is given up,
+// which is not the test's failure.
+test.afterEach(async({page}) => {
+  await page.context().unrouteAll({behavior: 'ignoreErrors'});
+});
+
 function mockApi(api: {registrationMode: string, humanCheck?: boolean}) {
   Object.defineProperty(window, 'apiManagerProxy', {
     configurable: true,
@@ -650,8 +656,6 @@ test('a start right after a reload is blocked when the server now shows an unlis
   const options: MockOptions = {api: {registrationMode: 'open'}};
   const seen = await openWeb(page, testInfo, options);
   await appTookOver(page);
-  // a reload cuts off what the app still loads on demand
-  await page.waitForLoadState('networkidle');
   const sockets = seen.sockets.length;
 
   // the stored server data still holds the listed key
@@ -767,8 +771,6 @@ for(const action of ['Next', 'Create account']) {
       await expect(card(page).getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 90_000});
       await expect(username(page)).toHaveValue(USERNAME);
     }
-    // the app is still loading through the mock
-    await page.context().unrouteAll({behavior: 'ignoreErrors'});
   });
 }
 
