@@ -30,6 +30,7 @@ import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
 import classNames from '@helpers/string/classNames';
 import {formatFullSentTime, formatTime} from '@helpers/date';
 import noop from '@helpers/noop';
+import debounce from '@helpers/schedulers/debounce';
 import type {ActiveGroupCallEntry} from '@appManagers/appGroupCallsManager';
 import {i18n} from '@lib/langPack';
 import {logger} from '@lib/logger';
@@ -307,8 +308,10 @@ const Calls = () => {
 
       addMessages(found.filter(isCallLogMessage));
     }, (error) => {
-      // A failed page must not latch the list — the next scroll retries.
+      // The list does not ask again by itself: one too short to fill the screen
+      // would do so without end. The user's next scroll does.
       log.error('loading the call log failed', error);
+      tab.scrollable.onScrolledBottom = null;
     }).finally(() => {
       loading = false;
       if(!loaded()) {
@@ -385,6 +388,19 @@ const Calls = () => {
 
     tab.scrollable.onScrolledBottom = loadMore;
     loadMore();
+
+    // A list too short to overflow fires no `scroll`, so the wheel and the
+    // finger are listened to as well. Once per gesture, or a refusal arriving
+    // while it still goes on would be followed by another request.
+    const onUserScroll = debounce(() => {
+      if(!loaded()) {
+        tab.scrollable.onScrolledBottom = loadMore;
+        tab.scrollable.checkForTriggers();
+      }
+    }, 300, true, false);
+    (['scroll', 'wheel', 'touchmove'] as const).forEach((event) => {
+      tab.listenerSetter.add(tab.scrollable.container)(event, () => void onUserScroll(), {passive: true});
+    });
 
     // The first page is collected by the slider, so it resolves while the tab
     // is still off screen — the `checkForTriggers` in `loadMore`'s `finally`
