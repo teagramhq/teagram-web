@@ -3,6 +3,7 @@ import {FormatterArguments, LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import showPeerPopup, {PopupPeerButtonCallbackCheckboxes, PopupPeerOptions} from '@components/popups/peer';
+import {toastNew} from '@components/toast';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 /**
@@ -44,10 +45,22 @@ export default async function showDeleteDialogPopup(
     onSelect && onSelect(promise);
   }; */
 
+  // * a refusal is told here: most callers wait for nothing
+  const onChatRequest = (promise: Promise<any>) => {
+    promise.catch((error) => {
+      console.error('leave or delete chat error', error);
+      toastNew({langPackKey: 'Error.AnError'});
+    });
+    onSelect?.(promise);
+  };
+
   const callbackLeave = (e: MouseEvent, checked: PopupPeerButtonCallbackCheckboxes, flush = checkboxes && !!checked.size) => {
     // * leaves whether or not anyone wants the request: `onSelect?.(leaveChat())` skipped it without one
-    const promise = leaveChat(peerId, flush);
-    onSelect?.(promise);
+    onChatRequest(leaveChat(peerId, flush));
+  };
+
+  const callbackDeleteForAll = () => {
+    onChatRequest(managers.appChatsManager.delete(peerId.toChatId()));
   };
 
   const callbackDelete = (e: MouseEvent, checked: PopupPeerButtonCallbackCheckboxes) => {
@@ -62,11 +75,7 @@ export default async function showDeleteDialogPopup(
     } else if(peerId.isUser()) {
       promise = managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: checkboxes ? !!checked.size : undefined});
     } else {
-      if(checked.size) {
-        promise = managers.appChatsManager.delete(peerId.toChatId());
-      } else {
-        return callbackLeave(e, checked);
-      }
+      return checked.size ? callbackDeleteForAll() : callbackLeave(e, checked);
     }
 
     onSelect?.(promise);
@@ -203,15 +212,22 @@ export default async function showDeleteDialogPopup(
         }];
       } else if(/* actionType === 'delete' &&  */await managers.appChatsManager.hasRights(peerId.toChatId(), 'delete_chat')) {
         title = 'DeleteMegaMenu';
-        description = 'AreYouSureDeleteAndExit';
+        // * the server does not let the creator of a basic group leave it: deleting it is all there is
+        const isBasicGroup = peerType === 'group';
+        if(isBasicGroup) {
+          description = 'Teagram.DeleteGroupForEveryone';
+          descriptionArgs = [peerTitleElement];
+        } else {
+          description = 'AreYouSureDeleteAndExit';
+          checkboxes = [{
+            text: 'DeleteChat.DeleteGroupForAll'
+          }];
+        }
+
         buttons = [{
           langKey: 'DeleteMegaMenu',
           isDanger: true,
-          callback: callbackDelete
-        }];
-
-        checkboxes = [{
-          text: 'DeleteChat.DeleteGroupForAll'
+          callback: isBasicGroup ? callbackDeleteForAll : callbackDelete
         }];
       } else {
         title = 'LeaveMegaMenu';
