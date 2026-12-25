@@ -43,6 +43,8 @@ export type ServerCardDependencies = {
   dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<void>,
   // a tab that adds an account uses the server the first one does
   addingAccount: () => boolean,
+  // the invite held when this card was asked for
+  startupInvite?: string,
   startApp: (host: string, id: string, discovered: DiscoveredServer) => Promise<void>
 };
 
@@ -216,8 +218,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     location.reload();
   }
 
-  // one that names a host is for Teagram's server only when that host is it
-  function whenRead(fragment: string, forTeagram: () => void) {
+  // one that names a host is for Teagram's server only when that host is it. `asked` is one for
+  // another server that was already asked about, which is not asked about again
+  function whenRead(fragment: string, forTeagram: () => void, asked?: boolean) {
     const own = ++linkCount;
     if(!namesLinkHost(fragment)) {
       forTeagram();
@@ -231,7 +234,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
       if(host === DEFAULT_SERVER_HOST) forTeagram();
-      else if(card && !card.view.gone) onOtherLink(host, fragment);
+      else if(!asked && card && !card.view.gone) onOtherLink(host, fragment);
     };
     linkPending = readLinkHost(fragment).then(read, (error) => {
       reportUnreadLink(error);
@@ -263,8 +266,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, linkOpened));
-  window.addEventListener('hashchange', () => {
+  // one for another server stays held while it is handed over
+  let heardInvite = dependencies.startupInvite;
+
+  function readAddressLink() {
     if(!location.hash.startsWith('#~')) return;
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
@@ -272,7 +277,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) getCapturedPrivateUsernameInvite(true);
       linkOpened();
     });
+  }
+
+  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+    heardInvite = fragment;
+    whenRead(fragment, linkOpened);
   });
+  window.addEventListener('hashchange', readAddressLink);
+
+  // A link opened while the card was loading, which nothing listened for. With another server
+  // saved, startup leaves none for Teagram's server behind, so what is here is newer
+  function readMissedLink() {
+    const invite = getCapturedPrivateUsernameInvite();
+    if(location.hash.startsWith('#~')) readAddressLink();
+    else if(invite) whenRead(invite, linkOpened, invite === heardInvite);
+  }
 
   async function getCard() {
     if(card) return card;
@@ -336,8 +355,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const own = isOwnServerHost(host);
       // an invite from a link lives only in this document, so the reload drops it
       const invite = getCapturedPrivateUsernameInvite() !== undefined;
+      // the name as it was sent: one edited since stays a draft
+      const sent = submitted() ? view.username : '';
       onSubmit = () => {
-        if(!(submitted() ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
+        if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
           view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
           return;
         }
@@ -383,11 +404,19 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const refuses = host !== DEFAULT_SERVER_HOST;
     const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refusedLine(host)});
     const waiting = () => view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
+    // the name "Next" was waiting to send when the connection failed
+    let unsent = '';
+    const offerRetry = (key: BootShellString) => {
+      unsent = submit ? view.username : '';
+      view.update({...base(), retry: true, error: {key}});
+      view.show();
+    };
 
     onSubmit = () => {
       if(view.state.retry) {
-        // a failed connection does not take back "Next" or "Create account"
-        void own(host, {pressed: true, register: options.register, submit: submit && !!view.username, baseline: initialChoice});
+        // a failed connection does not take back "Next" or "Create account", an edit of the name does
+        const submit = !!unsent && view.username === unsent;
+        void own(host, {pressed: true, register: options.register, submit, baseline: initialChoice});
         return;
       }
       submit = true;
@@ -426,10 +455,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     else view.update(base());
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
-    // one that arrived while the card was still loading
-    if(refuses && getCapturedPrivateUsernameInvite()?.startsWith('#~R')) onLink();
+    if(refuses) readMissedLink();
 
     try {
+      // no server is contacted while a link that has to be dropped is still in the address
+      await settleLinks();
+      if(!attempt.current()) return;
       const profile = await resolveServerProfile(host, fetch, attempt.signal);
       if(!attempt.current()) return;
       await settleLinks();
@@ -453,8 +484,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // that was just reloaded goes on, as the app refuses such a worker itself
       if(!options.resume && controlledByAnotherServer(profile.id)) {
         if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
-          view.update({...base(), retry: true, error: {key: 'Teagram.Server.SaveFailed'}});
-          view.show();
+          offerRetry('Teagram.Server.SaveFailed');
           return;
         }
         try {
@@ -480,8 +510,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         error instanceof Error && /safely confirm/.test(error.message) ? 'Teagram.Server.PinUnavailable' :
           error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError' ? 'Teagram.Server.SaveFailed' :
             'Teagram.Server.OwnUnreachable';
-      view.update({...base(), retry: true, error: {key}});
-      view.show();
+      offerRetry(key);
     }
   }
 
@@ -760,9 +789,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await save(host, server, attempt, pressed, baseline);
     }
 
-    // a check the page started by itself asked for nothing, so its "Try again" only keeps a draft
+    // "Try again" sends a name only as it was pressed with: one edited since, or typed after a check
+    // the page started by itself, stays a draft
     function press(register: boolean): Pressed {
-      return asked = {register, name: !view.state.retry || asked.name ? view.username : ''};
+      return asked = {register, name: !view.state.retry || view.username === asked.name ? view.username : ''};
     }
 
     async function submit(register: boolean) {
@@ -870,11 +900,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     view.host = options.value || '';
     view.update(idle());
     dependencies.setServerSelectionPolicy();
-    // one that arrived while the card was still loading
-    if(getCapturedPrivateUsernameInvite()?.startsWith('#~R') && savedOtherServer()) onLink();
-    // Nothing listened for one in the address then. With another server saved, startup leaves no
-    // link for Teagram's server there, so it is newer. A linked server's tab carries its app's own
-    else if(!fixed && saved && !isOwnServerHost(saved) && location.hash.startsWith('#~')) whenRead(location.hash, linkOpened);
+    // a linked server's tab carries its app's own link in the address
+    if(!fixed && savedOtherServer()) readMissedLink();
     return {view, check, show: () => view.show(options.delay)};
   }
 

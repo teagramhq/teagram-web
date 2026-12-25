@@ -248,6 +248,84 @@ describe('a tab opened for a linked server', () => {
   });
 });
 
+// the app's card, which records the name it starts with and what is sent from it
+function appCard(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+  const sent = vi.fn();
+  const field = document.createElement('input');
+  dependencies.startApp.mockImplementation(async() => {
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    field.setAttribute('aria-label', 'Username');
+    field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
+    app.append(field);
+    document.body.append(app);
+  });
+  return {sent, field};
+}
+
+describe('a name edited before "Try again"', () => {
+  it('stays a draft on the server field', async() => {
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    type(username(), 'Bobby_123');
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('');
+    expect(takeUsernameDraft(OTHER)).toBe('Bobby_123');
+  });
+
+  it.each([
+    ['stays a draft', 'Bobby_123', 0],
+    ['is sent once when it was not edited', 'Alice_123', 1]
+  ])('%s on the card of Teagram\'s server', async(_name, name, sends) => {
+    let fail: () => void;
+    mocks.resolveServerProfile.mockImplementationOnce(() => new Promise((_resolve, reject) => {
+      fail = () => reject(new Error('offline'));
+    })).mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    const {sent, field} = appCard(dependencies);
+    void card.own(OWN);
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    type(username(), 'Alice_123');
+    press('Next');
+    fail();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    type(username(), name);
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(field.value).toBe(name));
+    expect(sent).toHaveBeenCalledTimes(sends);
+  });
+
+  it('stays a draft after the app failed to load', async() => {
+    let answer: () => void;
+    mocks.resolveServerProfile.mockImplementation(() => new Promise((resolve) => answer = () => resolve(profile(OWN))));
+    const {card, dependencies} = await setup();
+    dependencies.startApp.mockRejectedValue(new TypeError('chunk'));
+    const connecting = card.own(OWN);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    type(username(), 'Alice_123');
+    press('Next');
+    answer();
+    await connecting;
+    type(username(), 'Bobby_123');
+
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(takeUsernameToSubmit(OWN)).toBe('');
+    expect(takeUsernameDraft(OWN)).toBe('Bobby_123');
+  });
+});
+
 describe('the username on the server field', () => {
   it('is not sent when "Next" was pressed with an empty field', async() => {
     const discovery = later<ReturnType<typeof profile>>();
@@ -291,21 +369,6 @@ describe('a saved server that did not answer at first', () => {
     await context.card.saved(OTHER, 0);
     type(username(), 'Alice_123');
     return context;
-  }
-
-  // the app's card, which records the name it starts with and what is sent from it
-  function appCard(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
-    const sent = vi.fn();
-    const field = document.createElement('input');
-    dependencies.startApp.mockImplementation(async() => {
-      const app = document.createElement('main');
-      app.id = 'auth-pages';
-      field.setAttribute('aria-label', 'Username');
-      field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
-      app.append(field);
-      document.body.append(app);
-    });
-    return {sent, field};
   }
 
   it('keeps the name as a draft until "Next" after "Try again"', async() => {

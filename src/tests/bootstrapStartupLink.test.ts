@@ -1,14 +1,18 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY} from '@config/serverSelection';
-import {chatLink} from './helpers/fragmentLink';
+import {chatLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   // run once, as the startup link is validated or decoded
   duringValidation: undefined as () => void,
   duringDecode: undefined as () => void,
   route: vi.fn(async() => {}),
+  // asked for by the server card, once startup is over
+  routeAgain: vi.fn(async(_fragment: string) => true),
   saved: vi.fn(async() => {}),
   resolveServerProfile: vi.fn(),
+  // set for the real server card: run while its chunk loads, when nothing listens for links yet
+  whileCardLoads: undefined as () => void,
   change: vi.fn(async() => {}),
   own: vi.fn(async() => {}),
   getSavedServerTarget: vi.fn()
@@ -44,9 +48,19 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
     }
   };
 });
-vi.mock('@lib/crossServerFragmentBoot', () => ({routeHostedStartupFragment: mocks.route}));
-const cardMock = () => ({createServerCard: () => ({saved: mocks.saved, change: mocks.change, own: mocks.own})});
-vi.mock('../bootstrapServerCard', () => cardMock());
+vi.mock('@lib/crossServerFragmentBoot', () => ({
+  routeHostedStartupFragment: mocks.route,
+  createBootCrossServerRouter: () => ({route: mocks.routeAgain})
+}));
+vi.mock('../bootstrapServerCard', () => ({
+  createServerCard: (dependencies: any) => {
+    const loading = mocks.whileCardLoads;
+    if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own};
+    loading();
+    return vi.importActual<typeof import('../bootstrapServerCard')>('../bootstrapServerCard')
+    .then(({createServerCard}) => createServerCard(dependencies));
+  }
+}));
 
 const OLDER = chatLink();
 const THIRD = chatLink('third.example');
@@ -153,7 +167,7 @@ describe('a startup link replaced while it is read, with another server saved', 
 
 describe('a link opened while the server card loads, with another server saved', () => {
   afterEach(() => {
-    vi.doMock('../bootstrapServerCard', () => cardMock());
+    mocks.whileCardLoads = undefined;
     mocks.resolveServerProfile.mockReset();
     document.body.replaceChildren();
     localStorage.clear();
@@ -161,26 +175,63 @@ describe('a link opened while the server card loads, with another server saved',
     open('');
   });
 
-  it('leaves the address and is refused before that server is contacted', async() => {
-    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
-    // nothing listens for it yet
-    vi.doMock('../bootstrapServerCard', async() => {
-      open(OLDER);
-      return vi.importActual('../bootstrapServerCard');
-    });
-    let atDiscovery: string;
+  const REFUSED_LINE = ['Teagram.Server.LinkRefused', 'This link is for Teagram\'s server'] as const;
+  const UNOPENED_LINE = ['Teagram.Server.LinkUnopened', 'This link couldn\'t be opened in this browser.'] as const;
+
+  it.each([
+    ['a chat link', 'chat.example', OLDER, REFUSED_LINE],
+    ['a chat link', 'server.teagram.io', OLDER, UNOPENED_LINE],
+    ['an invite', 'chat.example', INVITE, REFUSED_LINE],
+    ['an invite', 'server.teagram.io', INVITE, UNOPENED_LINE],
+    ['an invite that names web.teagram.io', 'chat.example', inviteLink('web.teagram.io'), REFUSED_LINE],
+    ['an invite that names web.teagram.io', 'server.teagram.io', inviteLink('web.teagram.io'), UNOPENED_LINE]
+  ])('drops %s and says so before %s is contacted', async(_name, host, link, [key, line]) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => {
+      // an invite is taken out of the address as it is captured
+      if(!capture.capturePrivateUsernameInviteFragment(link)) open(link);
+    };
+    let atDiscovery: string[];
     mocks.resolveServerProfile.mockImplementation(() => {
-      atDiscovery = location.hash;
+      atDiscovery = [location.hash, capture.getCapturedPrivateUsernameInvite()];
       return new Promise(() => {});
     });
 
-    void start();
+    void start((_capture) => capture = _capture);
 
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled(), {timeout: 30_000});
-    expect(atDiscovery).toBe('');
-    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkRefused', host: 'chat.example'});
+    expect(atDiscovery).toEqual(['', undefined]);
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key, host});
     // the card shows after a moment
-    await vi.waitFor(() => expect(document.body.textContent).toContain('This link is for Teagram\'s server'), {timeout: 5_000});
+    await vi.waitFor(() => expect(document.body.textContent).toContain(line), {timeout: 5_000});
+  }, 60_000);
+
+  // one for a third server stays held until it is handed over, so what startup saw is not asked twice
+  it.each([
+    ['startup has already asked about', true, 0],
+    ['was opened while the card loaded', false, 1]
+  ])('asks once, on the server field, about an invite for a third server that %s', async(_name, atStartup, asks) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'chat.example');
+    const invite = inviteLink('third.example');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => {
+      if(!atStartup) capture.capturePrivateUsernameInviteFragment(invite);
+    };
+    mocks.route.mockClear();
+    mocks.routeAgain.mockClear();
+
+    void start((_capture) => {
+      capture = _capture;
+      if(atStartup) capture.capturePrivateUsernameInviteFragment(invite);
+    });
+
+    await vi.waitFor(() => expect(document.querySelector('input[aria-label="Server address"]')).not.toBeNull(), {timeout: 30_000});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.route).toHaveBeenCalledTimes(atStartup ? 1 : 0);
+    expect(mocks.routeAgain).toHaveBeenCalledTimes(asks);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
   }, 60_000);
 });
 

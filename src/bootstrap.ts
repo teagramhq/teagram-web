@@ -242,7 +242,10 @@ async function startServerApp(host: string, id: string, discovered: DiscoveredSe
 let serverCard: Promise<ServerCard>;
 
 function getServerCard() {
+  // startup has dealt with an invite held by now; the card looks for newer ones once it has loaded
+  const startupInvite = getCapturedPrivateUsernameInvite();
   return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
+    startupInvite,
     setServerSelectionPolicy,
     probeWebSocket,
     unregisterServiceWorkers,
