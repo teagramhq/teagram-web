@@ -27,17 +27,18 @@ const OWN = 'web.teagram.io';
 const ID = 'custom-' + 'a'.repeat(64);
 const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 
-// version 1, type 4 (chat invite); a host, in base 40, is named before the hash
-function chatLink(host?: string) {
+// version 1; a host, in base 40, is named before the data: type 4 is a chat invite, type 5 an invite
+function link(type: 4 | 5, host?: string) {
   const alphabet = '0123456789abcdefghijklmnopqrstuvwxyz-._:';
   let value = BigInt(0);
   for(const character of host || '') value = value * BigInt(40) + BigInt(alphabet.indexOf(character) + 1);
   const name: number[] = [];
   for(; value > BigInt(0); value >>= BigInt(8)) name.unshift(Number(value & BigInt(255)));
-  const bytes = host ? [0x64, name.length, ...name] : [0x44];
-  return '#~' + btoa(String.fromCharCode(...bytes, ...new Array(16).fill(0xbb)))
+  const bytes = host ? [0x60 + type, name.length, ...name] : [0x40 + type];
+  return '#~' + btoa(String.fromCharCode(...bytes, ...new Array(type === 4 ? 16 : 32).fill(0xbb)))
   .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+const chatLink = (host?: string) => link(4, host);
 
 function openInAddressBar(hash: string) {
   (location as any).hash = hash;
@@ -84,6 +85,7 @@ async function setup() {
     unregisterServiceWorkers: vi.fn(async() => {}),
     dropWaitingLink: vi.fn(async() => { capture.getCapturedPrivateUsernameInvite(true); }),
     addingAccount: vi.fn(() => false),
+    routeLink: vi.fn(async(_fragment: string) => true),
     startApp: vi.fn(async(): Promise<void> => {})
   };
   return {card: createServerCard(dependencies), dependencies, capture};
@@ -402,16 +404,98 @@ describe('a link that names web.teagram.io, opened while another server is check
 
     await expectOwn(dependencies);
   });
+});
 
-  it('leaves a link for a third server to the app', async() => {
-    const {dependencies, other} = await switching();
+describe('a link for a third server, opened while another server is being selected', () => {
+  const THIRD = chatLink('third.example');
 
-    openInAddressBar(chatLink('third.example'));
-    other.resolve(profile(OTHER));
+  async function switching(pinState: 'match' | 'first-use' = 'first-use') {
+    const other = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(other.promise);
+    const context = await setup();
+    await context.card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    return {...context, answer: () => other.resolve(profile(OTHER, pinState))};
+  }
+
+  function expectSelectionOver(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    expect(mocks.writeServerPin).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(username().value).toBe('Alice_123');
+    expect(username().readOnly).toBe(false);
+    expect(hostField().value).toBe(OTHER);
+    expect(button('Next').disabled).toBe(false);
+  }
+
+  it('ends the selection and routes the link', async() => {
+    const {dependencies, answer} = await switching();
+
+    openInAddressBar(THIRD);
+    answer();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(THIRD));
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expectSelectionOver(dependencies);
+  });
+
+  it('does the same for an invite', async() => {
+    const {dependencies, capture, answer} = await switching();
+    const invite = link(5, 'third.example');
+
+    expect(capture.capturePrivateUsernameInviteFragment(invite)).toBe(true);
+    answer();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(invite));
+    expectSelectionOver(dependencies);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+  });
+
+  it('writes nothing when it arrives as the choice is about to be saved', async() => {
+    queueLocks();
+    const holder = later<void>();
+    void navigator.locks.request('teagram.server-choice.v1', () => holder.promise);
+    const {dependencies, answer} = await switching('match');
+    answer();
+    await vi.waitFor(() => expect(navigator.locks.request).toHaveBeenCalledTimes(2));
+
+    openInAddressBar(THIRD);
+    holder.resolve();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(THIRD));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectSelectionOver(dependencies);
+  });
+
+  it('leaves the selection of the server the link names', async() => {
+    const {dependencies, answer} = await switching('match');
+
+    openInAddressBar(chatLink(OTHER));
+    answer();
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
-    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
+  });
+
+  it('leaves the connection to the saved server, whose app routes it', async() => {
+    saveOther();
+    const saved = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(saved.promise);
+    const {card, dependencies} = await setup();
+    const checking = card.saved(OTHER, 0, OTHER);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(THIRD);
+    saved.resolve(profile(OTHER));
+    await checking;
+
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
   });
 });
 

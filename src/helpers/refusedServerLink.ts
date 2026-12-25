@@ -47,14 +47,17 @@ export function subscribeToRefusedServerLink(listener: () => void) {
 // `#~Y` and `#~Z` codes name their host; any other is Teagram's server's
 export const namesLinkHost = (fragment: string) => /^#~[YZ]/.test(fragment);
 
-export async function isForTeagramServer(fragment: string) {
-  if(!namesLinkHost(fragment)) return true;
+export async function readLinkHost(fragment: string) {
   const {decodeFragmentLink} = await import('@lib/fragmentLink');
   try {
-    return decodeFragmentLink(fragment).host === DEFAULT_SERVER_HOST;
+    return decodeFragmentLink(fragment).host;
   } catch{
-    return false;
+    return;
   }
+}
+
+export async function isForTeagramServer(fragment: string) {
+  return !namesLinkHost(fragment) || await readLinkHost(fragment) === DEFAULT_SERVER_HOST;
 }
 
 // A link for Teagram's server, when another server is used instead, is dropped: its code leaves the

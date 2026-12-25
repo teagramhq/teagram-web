@@ -650,6 +650,28 @@ test('a chat link that names web.teagram.io, opened while another server is chec
   expect(seen.sockets).not.toContain(OTHER_HOST);
 });
 
+test('a chat link for a third server, opened while another server is checked, ends the switch and asks', async({page}, testInfo) => {
+  // type 4, naming the host: the same bytes as an invite up to the hash
+  const invite = Buffer.from(hostedInvite('third.example.test'), 'base64url');
+  const named = Buffer.from([0x64, ...invite.subarray(1, 2 + invite[1]), ...Buffer.alloc(16, 0xcd)]).toString('base64url');
+  const seen = await openWeb(page, testInfo, {discoveryDelay: 4000, api: {registrationMode: 'open'}});
+  await useAnother(page).click();
+  await serverField(page).fill(OTHER_HOST);
+  await serverField(page).press('Enter');
+  await expect(card(page).getByRole('button', {name: /Checking/})).toBeVisible();
+
+  await page.evaluate((hash) => { location.hash = hash; }, `#~${named}`);
+
+  const ask = page.getByRole('dialog', {name: 'Open link on another server'});
+  await expect(ask.getByText('third.example.test', {exact: true})).toBeVisible({timeout: 30_000});
+  // longer than the check it replaced would have taken
+  await page.waitForTimeout(6000);
+  await expect(page.getByRole('dialog', {name: 'Confirm this server'})).toHaveCount(0);
+  expect(seen.sockets).not.toContain(OTHER_HOST);
+  expect(seen.requests.join('\n')).not.toContain('third.example.test');
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).not.toBe(OTHER_HOST);
+});
+
 for(const saved of [OTHER_HOST, 'server.teagram.io']) {
   for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
     test(`an invite ${kind} is refused with ${saved} saved and reaches no form`, async({page}, testInfo) => {

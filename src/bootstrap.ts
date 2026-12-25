@@ -256,6 +256,7 @@ function getServerCard() {
     setServerSelectionPolicy,
     probeWebSocket,
     unregisterServiceWorkers,
+    routeLink: routeCrossServerFragmentFromBootstrap,
     dropWaitingLink,
     addingAccount: () => getCurrentAccount() !== 1,
     startApp: startServerApp
