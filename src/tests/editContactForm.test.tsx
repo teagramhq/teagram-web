@@ -117,6 +117,7 @@ describe('the contact form', () => {
   it('offers an existing contact nothing to save', async() => {
     const {container, saveButton} = await openForm({isContact: true});
 
+    expect(container.querySelector('.avatar-edit .avatar-placeholder')).not.toBeNull();
     expect(saveButton()).toBeNull();
     expect(container.querySelectorAll('input[type="text"], [contenteditable="true"]')).toHaveLength(0);
     expect(container.querySelector('.profile-name').textContent).toBe('Test Two');
