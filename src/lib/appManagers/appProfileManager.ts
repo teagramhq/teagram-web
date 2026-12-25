@@ -7,7 +7,7 @@
 
 import type {MyTopPeer} from '@appManagers/appUsersManager';
 import tsNow from '@helpers/tsNow';
-import {ChannelParticipantsFilter, ChannelsChannelParticipants, ChannelParticipant, Chat, ChatFull, ChatParticipants, ChatPhoto, ExportedChatInvite, InputChannel, InputFile, InputPhoto, SendMessageAction, Update, UserFull, Photo, PhotoSize, Updates, ChatParticipant, PeerSettings, SendAsPeer, InputGroupCall, Birthday, TextWithEntities, UsersUserFull, MessagesChatFull, ProfileTab, Document, InputCollectible} from '@layer';
+import {ChannelParticipantsFilter, ChannelsChannelParticipants, ChannelParticipant, Chat, ChatFull, ChatParticipants, ChatPhoto, ExportedChatInvite, InputChannel, InputFile, InputPhoto, SendMessageAction, Update, UserFull, Photo, PhotoSize, Updates, ChatParticipant, PeerSettings, SendAsPeer, InputGroupCall, Birthday, UsersUserFull, MessagesChatFull, ProfileTab, Document, InputCollectible} from '@layer';
 import SearchIndex from '@lib/searchIndex';
 import {AppManager} from '@appManagers/manager';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
@@ -1672,24 +1672,6 @@ export class AppProfileManager extends AppManager {
         if(!updates) return
 
         this.apiUpdatesManager.processUpdateMessage(updates);
-      }
-    });
-  }
-
-  public updateUserNote(userId: UserId, note: TextWithEntities) {
-    return this.apiManager.invokeApiSingleProcess({
-      method: 'contacts.updateContactNote',
-      params: {
-        id: this.appUsersManager.getUserInput(userId),
-        note: note
-      },
-      processResult: (result) => {
-        if(!result) return
-
-        this.modifyCachedFullUser(userId, (userFull) => {
-          userFull.note = note.text === '' ? undefined : note;
-          return true;
-        });
       }
     });
   }
