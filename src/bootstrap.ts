@@ -25,7 +25,7 @@ import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import '@/materialize.scss';
 import '@/scss/style.scss';
-import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 import {dropWaitingLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {storeUsernameDraft} from '@helpers/serverUsername';
@@ -240,12 +240,12 @@ async function startServerApp(host: string, id: string, discovered: DiscoveredSe
 }
 
 let serverCard: Promise<ServerCard>;
+// the captures startup has read, so that the card asks about no invite twice
+let startupCaptures: number;
 
 function getServerCard() {
-  // startup has dealt with an invite held by now; the card looks for newer ones once it has loaded
-  const startupInvite = getCapturedPrivateUsernameInvite();
   return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
-    startupInvite,
+    startupCaptures,
     setServerSelectionPolicy,
     probeWebSocket,
     unregisterServiceWorkers,
@@ -451,10 +451,11 @@ async function boot() {
   const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
 
   const config = await fetchTeagramDeploymentConfig();
-  const address = location.hash;
+  let address = location.hash;
   // an invite leaves the address as it is captured: a link still there is newer, and replaces it
   if(address.startsWith('#~')) getCapturedPrivateUsernameInvite(true);
-  const capturedFragment = getCapturedPrivateUsernameInvite();
+  let capturedFragment = getCapturedPrivateUsernameInvite();
+  startupCaptures = getPrivateUsernameInviteCaptureCount();
   const startupFragment = address.startsWith('#~') ? address :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   // the latest link wins: one replaced while it is read is left, and startup begins with the newer one
@@ -519,6 +520,9 @@ async function boot() {
     } catch(error) {
       console.error('Could not forget the server change', error);
     }
+
+    // the closure above would otherwise keep a link's code in memory while the page connects
+    address = capturedFragment = undefined;
 
     // the card checked this server and reloaded the page
     const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;

@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   forgetServer: vi.fn(),
   writeServerPin: vi.fn(),
   storeSavedServerTarget: vi.fn(),
+  // the card's strings are not there until it settles
+  strings: undefined as Promise<void>,
   showBootDialog: vi.fn()
 }));
 
@@ -19,6 +21,10 @@ vi.mock('@config/serverSelection', async(importOriginal) => ({
   storeSavedServerTarget: mocks.storeSavedServerTarget
 }));
 vi.mock('@/pages/bootDialog', () => ({showBootDialog: mocks.showBootDialog}));
+vi.mock('@/pages/bootSignInCard', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@/pages/bootSignInCard')>();
+  return {...actual, loadBootText: async() => (await mocks.strings, actual.loadBootText())};
+});
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('@components/putPreloader', () => ({putPreloader: (element: Element) => element.append(document.createElement('svg'))}));
 vi.mock('@environment/touchSupport', () => ({default: true}));
@@ -129,7 +135,8 @@ afterEach(() => {
   document.body.classList.remove('has-auth-pages');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  Object.values(mocks).forEach((mock) => mock.mockReset());
+  Object.values(mocks).forEach((mock) => (mock as ReturnType<typeof vi.fn>)?.mockReset?.());
+  mocks.strings = undefined;
 });
 
 function saveOther() {
@@ -675,6 +682,57 @@ describe('a link opened while the server field is idle', () => {
     await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(chatLink('third.example')));
     // the card keeps saying why the saved server is not there
     expect(button('Try again')).toBeDefined();
+  });
+});
+
+describe('a link opened while the strings of "Use another server" load', () => {
+  // the server field as the first card of the page, with a link opened before it is there
+  async function opening(saved: string, open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+    if(saved) localStorage.setItem(SERVER_CHOICE_KEY, saved);
+    const strings = later<void>();
+    mocks.strings = strings.promise;
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const context = await setup();
+    const changing = context.card.change(saved || undefined);
+    open(context.capture);
+    // the link is read before the card is there
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    strings.resolve();
+    await changing;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return context;
+  }
+
+  it.each(['', OWN, OTHER])('asks once about an invite for a third server, with "%s" saved', async(saved) => {
+    const invite = inviteLink('third.example');
+    const {dependencies} = await opening(saved, (capture) => capture.capturePrivateUsernameInviteFragment(invite));
+
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    expect(dependencies.routeLink).toHaveBeenCalledWith(invite);
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+  });
+
+  it.each(['', OWN, OTHER])('asks once about a chat link for a third server, with "%s" saved', async(saved) => {
+    const {dependencies} = await opening(saved, () => openInAddressBar(chatLink('third.example')));
+
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+  });
+
+  it('takes a newer link for Teagram\'s server there, also with web.teagram.io saved', async() => {
+    await opening(OWN, () => openInAddressBar(chatLink()));
+
+    expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything());
+  });
+
+  it('leaves the link that the page started with to its app, with web.teagram.io saved', async() => {
+    (location as any).hash = chatLink();
+
+    await opening(OWN, () => {});
+
+    expect(location.hash).toBe(chatLink());
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+    expect(hostField()).not.toBeNull();
   });
 });
 
@@ -1591,6 +1649,10 @@ describe('a link parser that does not load', () => {
   it('leaves "Try again", which reloads, and does not contact the server', async() => {
     const {card, capture} = await failing();
     await card.change();
+    // the field reads the held link as it opens. Wait for that: vitest hands a second import of a
+    // failing mock the real module while the first is pending, which no browser does
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not read the waiting link', expect.anything()));
+    vi.mocked(console.error).mockClear();
     type(hostField(), OTHER);
 
     press('Next');

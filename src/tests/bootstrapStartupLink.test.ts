@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   saved: vi.fn(async() => {}),
   resolveServerProfile: vi.fn(),
   // set for the real server card: run while its chunk loads, when nothing listens for links yet
-  whileCardLoads: undefined as () => void,
+  whileCardLoads: undefined as (dependencies: object) => void,
   change: vi.fn(async() => {}),
   own: vi.fn(async() => {}),
   getSavedServerTarget: vi.fn()
@@ -56,7 +56,7 @@ vi.mock('../bootstrapServerCard', () => ({
   createServerCard: (dependencies: any) => {
     const loading = mocks.whileCardLoads;
     if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own};
-    loading();
+    loading(dependencies);
     return vi.importActual<typeof import('../bootstrapServerCard')>('../bootstrapServerCard')
     .then(({createServerCard}) => createServerCard(dependencies));
   }
@@ -216,7 +216,9 @@ describe('a link opened while the server card loads, with another server saved',
     sessionStorage.setItem(SERVER_CHANGE_KEY, 'chat.example');
     const invite = inviteLink('third.example');
     let capture: typeof import('@helpers/capturePrivateUsernameInvite');
-    mocks.whileCardLoads = () => {
+    let given: unknown[];
+    mocks.whileCardLoads = (dependencies) => {
+      given = Object.values(dependencies);
       if(!atStartup) capture.capturePrivateUsernameInviteFragment(invite);
     };
     mocks.route.mockClear();
@@ -232,6 +234,8 @@ describe('a link opened while the server card loads, with another server saved',
     expect(mocks.route).toHaveBeenCalledTimes(atStartup ? 1 : 0);
     expect(mocks.routeAgain).toHaveBeenCalledTimes(asks);
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+    // the card is given no copy of the code
+    expect(given).not.toContain(invite);
   }, 60_000);
 });
 

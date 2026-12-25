@@ -23,7 +23,11 @@ import {
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import {isServiceWorkerForServer} from '@config/serverContext';
 import type {BootShellString} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
+import {
+  getCapturedPrivateUsernameInvite,
+  getPrivateUsernameInviteCaptureCount,
+  subscribeToCapturedPrivateUsernameInviteFragment
+} from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
@@ -43,8 +47,8 @@ export type ServerCardDependencies = {
   dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<void>,
   // a tab that adds an account uses the server the first one does
   addingAccount: () => boolean,
-  // the invite held when this card was asked for
-  startupInvite?: string,
+  // how many invites had been captured when startup read them
+  startupCaptures?: number,
   startApp: (host: string, id: string, discovered: DiscoveredServer) => Promise<void>
 };
 
@@ -199,6 +203,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
   function linkOpened() {
+    if(!card) missed = true;
     if(!card || card.view.gone) return;
     const other = appHost && appHost !== DEFAULT_SERVER_HOST ? appHost : undefined;
     if(other) void dependencies.dropWaitingLink(other);
@@ -218,9 +223,22 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     location.reload();
   }
 
-  // one that names a host is for Teagram's server only when that host is it. `asked` is one for
-  // another server that was already asked about, which is not asked about again
-  function whenRead(fragment: string, forTeagram: () => void, asked?: boolean) {
+  // An invite for another server stays held while it is handed over, so what has been asked about is
+  // remembered, by its capture: the code itself stays nowhere once the invite is dropped
+  let askedCapture = dependencies.startupCaptures;
+  const isInvite = (fragment: string) => getCapturedPrivateUsernameInvite() === fragment;
+  const asked = (fragment: string) => isInvite(fragment) && askedCapture === getPrivateUsernameInviteCaptureCount();
+  // a link opened with no card there yet to take it
+  let missed = false;
+
+  function routeElsewhere(fragment: string) {
+    if(asked(fragment)) return;
+    if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
+    void dependencies.routeLink(fragment).catch((error) => console.error('Could not open the link', error));
+  }
+
+  // one that names a host is for Teagram's server only when that host is it
+  function whenRead(fragment: string, forTeagram: () => void) {
     const own = ++linkCount;
     if(!namesLinkHost(fragment)) {
       forTeagram();
@@ -234,7 +252,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
       if(host === DEFAULT_SERVER_HOST) forTeagram();
-      else if(!asked && card && !card.view.gone) onOtherLink(host, fragment);
+      else if(!asked(fragment) && card && !card.view.gone) onOtherLink(host, fragment);
     };
     linkPending = readLinkHost(fragment).then(read, (error) => {
       reportUnreadLink(error);
@@ -266,31 +284,29 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  // one for another server stays held while it is handed over
-  let heardInvite = dependencies.startupInvite;
-
-  function readAddressLink() {
+  function readAddressLink(forTeagram = linkOpened) {
     if(!location.hash.startsWith('#~')) return;
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
     whenRead(location.hash, () => {
       if(card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) getCapturedPrivateUsernameInvite(true);
-      linkOpened();
+      forTeagram();
     });
   }
 
-  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
-    heardInvite = fragment;
-    whenRead(fragment, linkOpened);
-  });
-  window.addEventListener('hashchange', readAddressLink);
+  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, linkOpened));
+  window.addEventListener('hashchange', () => readAddressLink());
 
-  // A link opened while the card was loading, which nothing listened for. With another server
-  // saved, startup leaves none for Teagram's server behind, so what is here is newer
-  function readMissedLink() {
+  // What no handler took: a link opened while the card's chunk or its strings loaded. One for
+  // Teagram's server is acted on only when it is newer than startup, and is otherwise its app's
+  function readMissedLink(newer: boolean) {
+    const forTeagram = () => {
+      if(newer) linkOpened();
+    };
     const invite = getCapturedPrivateUsernameInvite();
-    if(location.hash.startsWith('#~')) readAddressLink();
-    else if(invite) whenRead(invite, linkOpened, invite === heardInvite);
+    if(location.hash.startsWith('#~')) readAddressLink(forTeagram);
+    else if(invite && !asked(invite)) whenRead(invite, forTeagram);
+    missed = false;
   }
 
   async function getCard() {
@@ -436,7 +452,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     onOtherLink = (_linkHost, fragment) => {
       if(connected || !left || isOwnServerHost(left)) return;
       begin();
-      void change(left).then(() => dependencies.routeLink(fragment))
+      void change(left).then(() => routeElsewhere(fragment))
       .catch((error) => console.error('Could not open the link', error));
     };
     onLink = () => {
@@ -455,7 +471,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     else view.update(base());
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
-    if(refuses) readMissedLink();
+    // under server.teagram.io, one that waits is dropped before it is contacted
+    if(refuses) readMissedLink(true);
+    // otherwise the app reads what is there
+    else missed = false;
 
     try {
       // no server is contacted while a link that has to be dropped is still in the address
@@ -893,15 +912,16 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         checking = '';
         view.update(idle());
       }
-      void dependencies.routeLink(fragment).catch((error) => console.error('Could not open the link', error));
+      routeElsewhere(fragment);
     };
 
     begin();
     view.host = options.value || '';
     view.update(idle());
     dependencies.setServerSelectionPolicy();
-    // a linked server's tab carries its app's own link in the address
-    if(!fixed && savedOtherServer()) readMissedLink();
+    // A linked server's tab carries its app's own link in the address. With another server saved,
+    // startup leaves no link for Teagram's server behind, so one found here is newer
+    if(!fixed) readMissedLink(missed || !!savedOtherServer());
     return {view, check, show: () => view.show(options.delay)};
   }
 

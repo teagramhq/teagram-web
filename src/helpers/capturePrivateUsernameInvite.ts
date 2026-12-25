@@ -35,12 +35,15 @@ export type PrivateUsernameInviteAccountProfileContext = {
 const runtime = window as any;
 const historyRuntime = history as any;
 let capturedInviteFragment: string | undefined;
+// tells one capture from another without keeping its code
+let captureCount = 0;
 const capturedInviteFragmentListeners = new Set<(fragment: string) => void>();
 
 export function capturePrivateUsernameInviteFragment(fragment: string) {
   if(!V1_INVITE_PREFIX.test(fragment)) return false;
 
   capturedInviteFragment = fragment;
+  captureCount++;
   runtime.__teagramPrivateUsernameInvitePending = true;
   capturedInviteFragmentListeners.forEach((listener) => listener(fragment));
   return true;
@@ -57,6 +60,7 @@ inviteSlotReserved = hasStoredInviteSecret;
 if(hasInviteFragment) {
   history.replaceState(history.state, '', location.href.slice(0, -fragment.length));
   capturedInviteFragment = fragment;
+  captureCount++;
 }
 
 if(!historyRuntime[HISTORY_CAPTURE_INSTALLED_KEY]) {
@@ -144,6 +148,8 @@ export function subscribeToCapturedPrivateUsernameInviteFragment(listener: (frag
   capturedInviteFragmentListeners.add(listener);
   return () => capturedInviteFragmentListeners.delete(listener);
 }
+
+export const getPrivateUsernameInviteCaptureCount = () => captureCount;
 
 export function getCapturedPrivateUsernameInvite(consume = false) {
   const fragment = capturedInviteFragment;
