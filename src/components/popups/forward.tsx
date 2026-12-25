@@ -1,6 +1,7 @@
 import type {ChatRights} from '@appManagers/appChatsManager';
-import flatten from '@helpers/array/flatten';
-import appImManager from '@lib/appImManager';
+import type {AppManagers} from '@lib/managers';
+import type {AccountSession} from '@lib/accounts/getCurrentAccount';
+import splitStringByLength from '@helpers/string/splitStringByLength';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
 import showPickUserPopup from '@components/popups/pickUser';
@@ -10,7 +11,8 @@ import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {i18n, join} from '@lib/langPack';
 import {useAppConfig, useIsFrozen} from '@stores/appState';
-import {Message, User} from '@layer';
+import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
+import {getChatInputEditor} from '@components/chat/inputEditor/registry';
 import {createMemo, createRoot, Show} from 'solid-js';
 import {createStore} from 'solid-js/store';
 import Animated from '@helpers/solid/animations';
@@ -24,99 +26,73 @@ import SendMenu from '@components/chat/sendContextMenu';
 import showScheduleSendingPopup from '@components/popups/scheduleSendingPopup';
 import {getMiddleware} from '@helpers/middleware';
 import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 
-async function resolveChatRightsActions(peerIdMids: {[fromPeerId: PeerId]: number[]}): Promise<ChatRights[]> {
-  const messagesPromises = Object.keys(peerIdMids).map((peerId) => {
-    const mids = peerIdMids[peerId as any as number];
-    return mids.map((mid) => {
-      return rootScope.managers.appMessagesManager.getMessageByPeer(peerId.toPeerId(), mid);
-    });
-  });
-
-  const messages = await Promise.all(flatten(messagesPromises));
-  const actions: Set<ChatRights> = new Set();
-  messages.forEach((message) => {
-    if(!message) {
-      return;
-    }
-
-    const media = getMediaFromMessage(message);
-    let action: ChatRights;
-    if(!media) {
-      if(message.viaBotId) {
-        action = 'send_inline';
-      } else {
-        action = 'send_plain';
-      }
-    } else {
-      if(media._ === 'webPage') {
-        action = 'embed_links';
-      } else if(media._ === 'photo') {
-        action = 'send_photos';
-      } else if(media._ === 'game') {
-        action = 'send_games';
-      } else {
-        switch(media.type) {
-          case 'audio':
-            action = 'send_audios';
-            break;
-          case 'gif':
-            action = 'send_gifs';
-            break;
-          case 'round':
-            action = 'send_roundvideos';
-            break;
-          case 'sticker':
-            action = 'send_stickers';
-            break;
-          case 'voice':
-            action = 'send_voices';
-            break;
-          case 'video':
-            action = 'send_videos';
-            break;
-          default:
-            action = 'send_docs';
-            break;
-        }
-      }
-    }
-
-    if(action) {
-      actions.add(action);
-    }
-  });
-
-  return Array.from(actions);
-}
+/**
+ * A story shared instead of messages: it goes after the comment, as iOS and tdesktop send it, and
+ * counts as one message.
+ */
+export type ForwardPopupStory = {
+  peerId: PeerId,
+  id: number,
+  /** what "Copy Link" copies while nobody is picked; without it there is no such button */
+  link?: string,
+  /** shows where the story went, in place of the toast */
+  onSent?: (text: HTMLElement) => void
+};
 
 export default async function showForwardPopup(
   peerIdMids?: {[fromPeerId: PeerId]: number[]},
   _onSelect?: (peerId: PeerId, threadId?: number) => Promise<void> | void,
   noTopics?: boolean,
-  onClose?: () => void
+  onClose?: () => void,
+  story?: ForwardPopupStory
 ) {
-  const chatRightsActions = peerIdMids ? await resolveChatRightsActions(peerIdMids) : [];
+  const managers = bindManagersToSession(rootScope.managers);
+  const session = getManagersSession(managers);
+  try {
+    await openForwardPopup(session, managers, peerIdMids, _onSelect, noTopics, onClose, story);
+  } catch(error) {
+    // * no picker came up. An account left behind has nobody to tell
+    if(!isSessionLeaving(session)) {
+      console.error(error);
+      toastNew({langPackKey: 'Error.AnError'});
+    }
+
+    onClose?.();
+  }
+}
+
+async function openForwardPopup(
+  session: AccountSession,
+  managers: AppManagers,
+  peerIdMids: {[fromPeerId: PeerId]: number[]},
+  _onSelect: (peerId: PeerId, threadId?: number) => Promise<void> | void,
+  noTopics: boolean,
+  onClose: () => void,
+  story: ForwardPopupStory
+) {
+  const {default: ForwardUnsent, canWaitForOnline, describePostLink, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
   }
 
-  let canCopyLink = false, messageCount = 0;
-  if(peerIdMids) {
-    for(const fromPeerId in peerIdMids) {
-      const mids = peerIdMids[fromPeerId];
-      messageCount += mids.length;
-    }
+  const {canCopyLink, messageCount, storyMedia, dropSource} = await describeShared(peerIdMids, story, managers);
 
-    const fromPeerIdStr = Object.keys(peerIdMids)[0];
-    const fromPeerId = fromPeerIdStr.toPeerId();
-    const mid = peerIdMids[fromPeerIdStr as any as number][0];
-    const firstMessage = await rootScope.managers.appMessagesManager.getMessageByPeer(fromPeerId, mid) as Message.message;
-    canCopyLink = !!firstMessage?.pFlags?.post;
+  const {message_length_max: MAX_MESSAGE_LENGTH} = await managers.apiManager.getConfig();
+  const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
+  // * another account may be shown by now: the messages and the story are not its to send
+  if(isSessionLeaving(session)) {
+    onClose?.();
+    return;
   }
 
-  const {message_length_max: MAX_MESSAGE_LENGTH} = await rootScope.managers.apiManager.getConfig();
-  const {default: InputFieldMessage} = await import('@components/inputFieldMessage');
+  const unsent = new ForwardUnsent(() => inputField, getRichValueWithCaret, splitStringByLength, getChatInputEditor);
+  // * another account may be shown by now
+  const isLeft = () => isSessionLeaving(session);
 
   const listenerSetter = new ListenerSetter();
   const sendMenuMiddleware = getMiddleware();
@@ -127,7 +103,7 @@ export default async function showForwardPopup(
 
   // eslint-disable-next-line prefer-const -- referenced by starsState memo created before the popup handle is assigned
   let handle: ReturnType<typeof showPickUserPopup>;
-  let finalizingThroughButton = false;
+  let finalizingThroughButton = false, closed: boolean;
 
   let starsStateDispose: () => void;
   const starsState = createRoot((dispose) => {
@@ -139,43 +115,20 @@ export default async function showForwardPopup(
       starsTick: 0
     });
 
-    const messageMsgCount = createMemo(() => {
-      const len = store.messageLength;
-      if(!len) return 0;
-      return Math.max(1, Math.ceil(len / MAX_MESSAGE_LENGTH));
-    });
-
-    const totalMessages = createMemo(() => messageCount + messageMsgCount());
-
     const totalStars = createMemo(() => {
-      store.starsTick;
-      const msgs = totalMessages();
-      if(!msgs) return 0;
-      const map = handle?.selector?.starsAmountByPeer;
-      if(!map) return 0;
-      const peers = store.selectedPeers;
-      if(!peers.length) return 0;
-      let sum = 0;
-      for(const peerId of peers) {
-        sum += (map.get(peerId) || 0) * msgs;
-      }
-      return sum;
+      store.starsTick; // * an edit can leave the length as it was
+      const fieldCount = store.messageLength && unsent.countField(MAX_MESSAGE_LENGTH);
+      return unsent.countStars(handle?.selector?.starsAmountByPeer, store.selectedPeers, messageCount + fieldCount, fieldCount, MAX_MESSAGE_LENGTH);
     });
 
     return {store, set, totalStars};
   });
 
   const handleCopyLink = async() => {
-    const url = await buildFragmentLinkURLOrReport(async() => {
-      const fromPeerIdStr = Object.keys(peerIdMids)[0];
-      const fromPeerId = fromPeerIdStr.toPeerId();
-      const mid = peerIdMids[fromPeerIdStr as any as number][0];
-      const username = await rootScope.managers.appPeersManager.getPeerUsername(fromPeerId);
-      const msgId = getServerMessageId(mid);
-      return username ?
-        {type: 2, username, messageId: BigInt(msgId)} :
-        {type: 3, channelId: BigInt(fromPeerId.toChatId()), messageId: BigInt(msgId)};
-    }, () => toastNew({langPackKey: 'Error.AnError'}));
+    const url = story ? story.link : await buildFragmentLinkURLOrReport(
+      () => describePostLink(peerIdMids, managers, getServerMessageId),
+      () => toastNew({langPackKey: 'Error.AnError'})
+    );
     if(!url) return;
 
     copyTextToClipboard(url);
@@ -183,61 +136,75 @@ export default async function showForwardPopup(
     handle.hide();
   };
 
+  const report = (batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
+    // * what this press asked for is used up: the next tap is a tap again
+    finalizingThroughButton = silent = false;
+    scheduleDate = scheduleRepeatPeriod = undefined;
+
+    return unsent.finish(
+      handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids}, story, messageCount, rootScope.myId,
+      isLeft, () => closed,
+      (length) => {
+        if(length !== undefined) starsState.set('messageLength', length);
+        starsState.set('starsTick', (t) => t + 1);
+      },
+      dropSource, wrapPeerTitle, i18n, join, toastNew
+    );
+  };
+
   const processSingle = async({
+    key,
     peerId,
     threadId,
     monoforumThreadId
   }: {
+    key: string,
     peerId: number,
     threadId?: number,
     monoforumThreadId?: number
-  }, openChat: boolean) => {
-    if(_onSelect) {
-      const res = _onSelect(peerId);
-      if(res instanceof Promise) {
-        await res;
-      }
-    }
-
-    let success: boolean;
-    if(openChat) {
-      await appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
-      appImManager.chat.input.initMessagesForward(peerIdMids);
-    } else {
-      const result = await ChatInput.sendMessageWithForward({
-        inputField,
-        sendingParams: {
-          peerId,
-          threadId,
-          silent: silent || undefined,
-          scheduleDate: scheduleDate || undefined,
-          scheduleRepeatPeriod: scheduleRepeatPeriod || undefined
-        },
-        forwarding: peerIdMids,
-        slowModeParams: {
-          peerId,
-          element: btnRef,
-          managers: rootScope.managers
-        }
-      });
-
-      success = !!result;
-    }
-
-    return success;
+  }) => {
+    await _onSelect?.(peerId);
+    return unsent.send(key, (leftover) => ChatInput.sendMessageWithForward({
+      inputField,
+      keepForwardSources: true,
+      sendingParams: {
+        peerId,
+        threadId,
+        // * the direct messages thread picked: a shared story has always gone there, a forward is
+        // * left as it was
+        replyToMonoforumPeerId: storyMedia ? monoforumThreadId : undefined,
+        silent: silent || undefined,
+        scheduleDate: scheduleDate || undefined,
+        scheduleRepeatPeriod: scheduleRepeatPeriod || undefined
+      },
+      forwarding: peerIdMids,
+      media: storyMedia,
+      slowModeParams: {
+        peerId,
+        // * a story picked with one click while "Copy Link" stands in for the field: the hint goes over that
+        element: btnRef?.isConnected ? btnRef : copyLinkRef,
+        managers
+      },
+      ...leftover
+    }));
   };
 
+  // * what is taken off over the topics of a forum stays on the list behind them until they are left
+  const getPicked = () => {
+    const selectors = handle?.selectors;
+    return selectors?.[selectors.length - 1]?.getSelected() ?? [];
+  };
+
+  const getPickedPeers = () => getPicked().filter((k): k is PeerId => k.isPeerId());
+
   const updateSendMenuPeerParams = () => {
-    if(!sendMenu) return;
-    const selected = handle?.selector?.getSelected() ?? [];
-    const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-    const allSelf = peerIds.length > 0 && peerIds.every((p) => p === rootScope.myId);
-    const peerId = allSelf ?
-      rootScope.myId :
-      (peerIds.find((p) => p !== rootScope.myId) ?? rootScope.myId);
-    const map = handle?.selector?.starsAmountByPeer;
-    const isPaid = map ? peerIds.some((p) => (map.get(p) || 0) > 0) : false;
-    sendMenu.setPeerParams({peerId, isPaid});
+    sendMenu?.setPeerParams(getSendMenuPeer(getPickedPeers(), rootScope.myId, handle?.selector?.starsAmountByPeer));
+  };
+
+  // * a send through the button or its menu goes at once, to whatever is picked
+  const press = () => {
+    finalizingThroughButton = true;
+    handle.finalize();
   };
 
   const setupSendMenu = (btn: HTMLElement) => {
@@ -247,115 +214,63 @@ export default async function showForwardPopup(
     sendMenu = new SendMenu({
       onSilentClick: () => {
         silent = true;
-        finalizingThroughButton = true;
-        handle.finalize();
+        press();
       },
       onScheduleClick: () => {
         showScheduleSendingPopup({
           onPick: (timestamp, repeatPeriod) => {
             scheduleDate = timestamp;
             scheduleRepeatPeriod = repeatPeriod;
-            finalizingThroughButton = true;
-            handle.finalize();
+            press();
           },
           canSendWhenOnline: false
         });
       },
       onSendWhenOnlineClick: () => {
         scheduleDate = SEND_WHEN_ONLINE_TIMESTAMP;
-        finalizingThroughButton = true;
-        handle.finalize();
+        press();
       },
-      canSendWhenOnline: async() => {
-        const selected = handle?.selector?.getSelected() ?? [];
-        const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-        if(peerIds.length !== 1) return false;
-        const peerId = peerIds[0];
-        if(peerId === rootScope.myId || !peerId.isUser()) return false;
-        if(!(await rootScope.managers.appUsersManager.isUserOnlineVisible(peerId.toUserId()))) {
-          return false;
-        }
-        const user = await rootScope.managers.appUsersManager.getUser(peerId.toUserId()) as User.user;
-        if(user?.pFlags?.bot) return false;
-        return user?.status?._ !== 'userStatusOnline';
-      },
+      canSendWhenOnline: () => canWaitForOnline(getPickedPeers(), rootScope.myId, managers),
       middleware: sendMenuMiddleware.get(),
       openSide: 'top-left',
       onContextElement: btn,
-      onOpen: () => {
-        const peerIds = (handle?.selector?.getSelected() ?? []).filter((k) => k.isPeerId());
-        return peerIds.length > 0;
-      }
+      onOpen: () => getPickedPeers().length > 0
     });
 
     updateSendMenuPeerParams();
   };
 
-  const resetSendOptions = () => {
-    silent = false;
-    scheduleDate = undefined;
-    scheduleRepeatPeriod = undefined;
-  };
+  const openPicked = (chosen: {key: string, peerId: PeerId}[], open: () => unknown) =>
+    unsent.open(handle, chosen, open, isLeft, () => closed, toastNew);
 
   let onSelect: Parameters<typeof showPickUserPopup>[0]['onSelect'];
   if(!peerIdMids && _onSelect) {
-    onSelect = (chosen) => _onSelect(chosen[0].peerId, chosen[0].threadId);
+    onSelect = (chosen) => openPicked(chosen, () => _onSelect(chosen[0].peerId, chosen[0].threadId));
   } else {
     onSelect = async(chosen) => {
-      const sentToPeerIds: Set<PeerId> = new Set();
-      const succeeded: Array<typeof chosen[0]> = [];
       const isSavedMessagesNoText = chosen.length === 1 &&
         chosen[0].peerId === rootScope.myId &&
         !starsState.store.messageLength;
-      const openChat = chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
-      for(const item of chosen) {
-        const success = await processSingle(
-          item,
-          openChat
-        );
-
-        if(success) {
-          sentToPeerIds.add(item.peerId);
-          succeeded.push(item);
-        }
-      }
-
-      if(sentToPeerIds.size === 1 && [...sentToPeerIds.values()][0] === rootScope.myId) {
-        toastNew({
-          langPackKey: messageCount > 1 ? 'FwdMessagesToSavedMessages' : 'FwdMessageToSavedMessages'
-        });
-      } else if(sentToPeerIds.size) {
-        const peerTitles = sentToPeerIds.size <= 3 ? await Promise.all(Array.from(sentToPeerIds).map((peerId) => {
-          return wrapPeerTitle({peerId, dialog: true});
-        })) : [];
-
-        const boldPeerTitles = peerTitles.map((element) => {
-          const b = document.createElement('b');
-          b.append(element);
-          return b;
-        });
-        toastNew({
-          langPackKey: messageCount === 1 ? 'FwdMessageTo' : 'FwdMessagesTo',
-          langPackArguments: peerTitles.length ? [join(boldPeerTitles)] : [i18n('FwdMessagesToChats', [sentToPeerIds.size])]
+      // * a story has no composer to wait in: it goes at once, as it did from a single pick
+      const openChat = !story && chosen.length === 1 && !finalizingThroughButton && !isSavedMessagesNoText;
+      if(openChat) {
+        return openPicked(chosen, async() => {
+          if(!await forwardInto(hotReloadGuard.appImManager, chosen[0], peerIdMids, isLeft)) return;
+          // * told once the composer holds the forward: a chat that did not open leaves it to be taken back
+          await _onSelect?.(chosen[0].peerId);
         });
       }
 
-      // * deselect failed
-      if(!openChat && succeeded.length !== chosen.length) {
-        handle.selector.removeBatch(succeeded.map(({key}) => key));
-        throw new Error();
-      }
+      return unsent.sendEach(handle, chosen, processSingle, report);
     };
   }
 
-  let btnRef: HTMLElement, inputField: InputFieldAnimated;
+  let btnRef: HTMLElement, copyLinkRef: HTMLElement, inputField: InputFieldAnimated;
   handle = showPickUserPopup({
     peerType: ['dialogs', 'contacts'],
     onSelect,
     onChange: () => {
-      const selected = handle.selector.getSelected() ?? [];
-      const peerIds = selected.filter((k): k is PeerId => k.isPeerId());
-      starsState.set('selectedPeers', peerIds);
+      starsState.set('selectedPeers', getPickedPeers());
       updateSendMenuPeerParams();
     },
     multiSelect: 'hidden',
@@ -395,19 +310,21 @@ export default async function showForwardPopup(
                       setupSendMenu(ref);
                     },
                     onClick: () => {
-                      resetSendOptions();
-                      finalizingThroughButton = true;
-                      handle.finalize();
+                      // * the chats still to go take the options of the press under way
+                      if(!unsent.sending) press();
                     }
                   }}
                   ref={(ref) => inputField = ref}
                   listenerSetter={listenerSetter}
-                  onInput={(_hasValue, length) => starsState.set('messageLength', length)}
+                  onInput={(_hasValue, length) => {
+                    starsState.set('messageLength', length);
+                    starsState.set('starsTick', (t) => t + 1);
+                  }}
                   stars={starsState.totalStars}
                 />
               }
             >
-              <PopupElement.FooterButton callback={handleCopyLink}>
+              <PopupElement.FooterButton ref={(ref) => copyLinkRef = ref} callback={handleCopyLink}>
                 {i18n('CopyLink')}
               </PopupElement.FooterButton>
             </Show>
@@ -416,11 +333,12 @@ export default async function showForwardPopup(
       );
     },
     onClose: () => {
+      closed = true;
       listenerSetter.removeAll();
       sendMenuMiddleware.destroy();
       starsStateDispose?.();
       handle.selector && (handle.selector.onStarsAmountUpdate = undefined);
-      onClose?.();
+      onClose && unsent.afterOpening(onClose);
     },
     btnConfirmOnEnter: () => btnRef
   });

@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import {beginChatPageSnapshotInvalidation, beginChatPageSnapshotShift, captureChatPageSnapshotEpoch, chatPageSnapshotGeneration, disableChatPageSnapshots, enableChatPageSnapshots, finishChatPageSnapshotInvalidation, finishChatPageSnapshotShift, forgetLoadedChatPageSnapshot, getChatPageKey, getChatPageKeyFromAccount, loadChatPageSnapshot, readChatPageSnapshot, writeChatPageSnapshot} from '@lib/chatPageSnapshot';
 import AccountController from '@lib/accounts/accountController';
@@ -117,9 +118,14 @@ describe('chat page snapshot storage', () => {
     await writeChatPageSnapshot(key, rows, epoch);
     const generation = chatPageSnapshotGeneration(1);
     vi.spyOn(AccountController, 'getTotalAccounts').mockResolvedValue(1);
-    vi.spyOn(AccountController, 'get').mockResolvedValue({});
+    vi.spyOn(AccountController, 'get').mockResolvedValue({userId: 123 as PeerId} as any);
+    vi.spyOn(AccountController, 'holds').mockResolvedValue(true);
     const manager = Object.create(ApiManager.prototype) as any;
-    Object.assign(manager, {accountNumber: 1, clearAccountLocally: async() => {}});
+    Object.assign(manager, {
+      accountNumber: 1,
+      rootScope: {myId: 123 as PeerId, dispatchEvent: vi.fn()},
+      clearAccountLocally: async() => {}
+    });
     await manager.logOut();
     await writeChatPageSnapshot(key, rows, epoch, generation);
     await loadChatPageSnapshot(key);

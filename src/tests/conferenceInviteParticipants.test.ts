@@ -15,9 +15,10 @@ vi.mock('@lib/calls/groupCallsController', () => ({
   default: groupCallsControllerMock
 }));
 
-vi.mock('@components/wrappers/peerTitle', () => ({
-  default: ({peerId}: {peerId: PeerId}) => Promise.resolve(document.createTextNode('peer' + peerId))
-}));
+const peerTitleMock = vi.hoisted(() => vi.fn(({peerId}: {peerId: PeerId}) =>
+  Promise.resolve(document.createTextNode('peer' + peerId))));
+
+vi.mock('@components/wrappers/peerTitle', () => ({default: peerTitleMock}));
 
 vi.mock('@components/toast', () => ({
   toast: toastMock
@@ -92,6 +93,21 @@ describe('conference invite outcomes', () => {
     expect(result).toEqual(createConferenceInviteResult());
   });
 
+  it('logs rejected invite outcomes when their picker session has ended', async() => {
+    const reason = new Error('offline');
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    groupCallsControllerMock.inviteConferenceParticipant.mockRejectedValue(reason);
+    let isAlive = true;
+
+    const inviting = inviteConferenceParticipants([ALICE, BOB], {isAlive: () => isAlive});
+    isAlive = false;
+    const result = await inviting;
+
+    expect(result).toEqual(createConferenceInviteResult());
+    expect(logError).toHaveBeenNthCalledWith(1, 'invite conference participant failed', reason, ALICE);
+    expect(logError).toHaveBeenNthCalledWith(2, 'invite conference participant failed', reason, BOB);
+  });
+
   it('reports the whole batch in one toast, naming a lone person', async() => {
     const result = createConferenceInviteResult();
     result.invited.push(ALICE);
@@ -120,5 +136,23 @@ describe('conference invite outcomes', () => {
 
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(lines(toastMock.mock.calls[0][0])).toEqual(['ConferenceCall.Invite.DoneMany']);
+  });
+
+  it('does not show invite results when the picker session changes during name lookup', async() => {
+    let finishName!: (title: Text) => void;
+    peerTitleMock.mockReturnValueOnce(new Promise<Text>((resolve) => {
+      finishName = resolve;
+    }));
+    const result = createConferenceInviteResult();
+    result.invited.push(ALICE);
+    let isStillWanted = true;
+
+    const showing = showConferenceInviteResultToast(result, () => isStillWanted);
+    await vi.waitFor(() => expect(peerTitleMock).toHaveBeenCalledOnce());
+    isStillWanted = false;
+    finishName(document.createTextNode('Alice from the wrong account'));
+    await showing;
+
+    expect(toastMock).not.toHaveBeenCalled();
   });
 });

@@ -34,6 +34,9 @@ vi.mock('@components/generateTitleIcons', () => ({default: vi.fn()}));
 vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
 
 import {importChatInvite} from '@/components/popups/joinChatInvite';
+import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+
+registerHotReloadGuard({appImManager: {open: mocks.open, openJoinChatWebView: mocks.openJoinChatWebView} as any});
 
 describe('v1 join confirmation results', () => {
   beforeEach(() => {

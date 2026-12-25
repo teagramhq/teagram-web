@@ -6,14 +6,21 @@ const mocks = vi.hoisted(() => ({
   autoGuest: true,
   isCurrentAccountGuest: vi.fn(),
   markAutoGuestAttempted: vi.fn(),
-  accountLoggedInListener: undefined as ((payload: {accountNumber: number, userId: number}) => void) | undefined,
+  listeners: new Map<string, (payload: any) => void>(),
   addEventListener: vi.fn((event: string, listener: (payload: any) => void) => {
-    if(event === 'account_logged_in') mocks.accountLoggedInListener = listener;
+    mocks.listeners.set(event, listener);
   }),
   removeEventListener: vi.fn((event: string, listener: (payload: any) => void) => {
-    if(event === 'account_logged_in' && mocks.accountLoggedInListener === listener) mocks.accountLoggedInListener = undefined;
+    if(mocks.listeners.get(event) === listener) mocks.listeners.delete(event);
   })
 }));
+
+// * a check whose answer the test decides, and when
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => { resolve = resolvePromise; });
+  return {promise, resolve};
+}
 
 vi.mock('@components/sidebarLeft/pendingSuggestionItem', () => {
   const Suggestion = (props: any) => <div class={props.class}>{props.children}</div>;
@@ -50,7 +57,7 @@ describe('demo guest banner', () => {
     mocks.markAutoGuestAttempted.mockReset();
     mocks.addEventListener.mockClear();
     mocks.removeEventListener.mockClear();
-    mocks.accountLoggedInListener = undefined;
+    mocks.listeners.clear();
     document.body.replaceChildren();
   });
 
@@ -95,9 +102,49 @@ describe('demo guest banner', () => {
     expect(document.body.textContent).not.toContain('Demo server: you\'re a guest.');
 
     mocks.isCurrentAccountGuest.mockResolvedValue(true);
-    mocks.accountLoggedInListener?.({accountNumber: 1, userId: 42});
+    mocks.listeners.get('account_logged_in')?.({accountNumber: 1, userId: 42});
 
     await vi.waitFor(() => expect(document.body.textContent).toContain('Demo server: you\'re a guest.'));
     expect(mocks.markAutoGuestAttempted).toHaveBeenCalledOnce();
+  });
+
+  it('hides the guest notice when the tab switches to a regular account', async() => {
+    dispose = render(() => <DemoGuestBanner/>, document.body);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Demo server: you\'re a guest.'));
+
+    mocks.isCurrentAccountGuest.mockResolvedValue(false);
+    mocks.listeners.get('account_switched')?.({from: 1, to: 2});
+
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Demo server: you\'re a guest.'));
+  });
+
+  it('shows the guest notice when the tab switches to a guest account', async() => {
+    mocks.isCurrentAccountGuest.mockResolvedValue(false);
+    dispose = render(() => <DemoGuestBanner/>, document.body);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.body.textContent).not.toContain('Demo server: you\'re a guest.');
+
+    mocks.isCurrentAccountGuest.mockResolvedValue(true);
+    mocks.listeners.get('account_switched')?.({from: 1, to: 2});
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Demo server: you\'re a guest.'));
+    expect(mocks.markAutoGuestAttempted).toHaveBeenCalledOnce();
+  });
+
+  it('drops the answer about the account the tab left, when the switch has checked the next one', async() => {
+    dispose = render(() => <DemoGuestBanner/>, document.body);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Demo server: you\'re a guest.'));
+
+    // * the check of the account being left is still out when the tab switches to a regular one
+    const leftAccount = deferred<boolean>();
+    mocks.isCurrentAccountGuest.mockReturnValueOnce(leftAccount.promise);
+    mocks.listeners.get('account_switched')?.({from: 1, to: 2});
+    mocks.isCurrentAccountGuest.mockResolvedValueOnce(false);
+    mocks.listeners.get('account_switched')?.({from: 2, to: 3});
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain('Demo server: you\'re a guest.'));
+
+    leftAccount.resolve(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.body.textContent).not.toContain('Demo server: you\'re a guest.');
   });
 });

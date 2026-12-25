@@ -2,6 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 const activeServer = vi.hoisted(() => ({id: 'server-a'}));
 const windowClients = vi.hoisted(() => ({value: [] as any[]}));
+const handshake = vi.hoisted(() => ({onMessage: undefined as ((event: {data: unknown}) => void) | undefined}));
 
 vi.mock('@config/serverContext', async(importOriginal) => {
   const actual = await importOriginal<typeof import('@config/serverContext')>();
@@ -76,6 +77,7 @@ describe('service worker server gate', () => {
     vi.resetModules();
     activeServer.id = 'server-a';
     windowClients.value = [];
+    handshake.onMessage = undefined;
     workerContext = {
       listeners: new Map(),
       addEventListener(type, callback, options) {
@@ -92,7 +94,13 @@ describe('service worker server gate', () => {
 
     vi.stubGlobal('self', workerContext);
     vi.stubGlobal('MessageChannel', class {
-      port1 = {};
+      port1 = {
+        addEventListener: (_type: string, callback: (event: {data: unknown}) => void) => {
+          handshake.onMessage = callback;
+        },
+        start: vi.fn(),
+        close: vi.fn()
+      };
       port2 = {};
     });
 
@@ -102,8 +110,48 @@ describe('service worker server gate', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it('warns when a client never answers the startup handshake', async() => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-timeout', postMessage: vi.fn()} as any;
+    const result = serviceWorker.getClientServerId(client);
+
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(result).resolves.toEqual({serverId: undefined, failureReason: 'timed out after 5 seconds'});
+    expect(warn).toHaveBeenCalledWith('client server handshake failed', client.id, 'timed out after 5 seconds', undefined);
+  });
+
+  it('warns when postMessage throws during the startup handshake', async() => {
+    const error = new Error('window became unavailable');
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-unavailable', postMessage: vi.fn(() => { throw error; })} as any;
+
+    await expect(serviceWorker.getClientServerId(client)).resolves.toEqual({
+      serverId: undefined,
+      failureReason: 'postMessage failed'
+    });
+    expect(warn).toHaveBeenCalledWith('client server handshake failed', client.id, 'postMessage failed', error);
+  });
+
+  it('warns when the startup handshake reports a different server', async() => {
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    const client = {id: 'window-foreign', postMessage: vi.fn()} as any;
+    const result = serviceWorker.getClientServerId(client);
+
+    handshake.onMessage?.({data: {accepted: true, serverId: 'server-b'}});
+
+    await expect(result).resolves.toEqual({
+      serverId: 'server-b',
+      failureReason: 'server mismatch: expected server-a, received server-b'
+    });
+    expect(warn).toHaveBeenCalledWith(
+      'client server handshake failed', client.id, 'server mismatch: expected server-a, received server-b', undefined
+    );
   });
 
   it('does not connect a window whose hello identifies another server', async() => {
@@ -121,6 +169,41 @@ describe('service worker server gate', () => {
 
     expect(connectedWindows.has(client.id)).toBe(false);
     expect(serviceWorker.serviceMessagePort.invokeVoid).not.toHaveBeenCalledWith('hello', expect.anything(), client);
+  });
+
+  it('does not take the account a window of another server reports', async() => {
+    const {connectedServerIds} = await import('@lib/serviceWorker/connectedServers');
+    const {default: getClientAccount} = await import('@lib/serviceWorker/clientAccounts');
+    const foreign = {id: 'window-b', frameType: 'top-level', url: 'https://web.teagram.io/?account=1'};
+    const own = {id: 'window-a', frameType: 'top-level', url: 'https://web.teagram.io/?account=1'};
+    connectedServerIds.set(foreign.id, 'server-b');
+    connectedServerIds.set(own.id, 'server-a');
+
+    const listeners = (serviceWorker.serviceMessagePort as any).listeners.tabAccount as Set<{callback: Function}>;
+    const [listener] = listeners;
+    if(!listener) throw new Error('service worker tabAccount handler was not registered');
+    listener.callback({accountNumber: 2, userId: 200}, foreign);
+    listener.callback({accountNumber: 2, userId: 200}, own);
+
+    expect(await getClientAccount(own as any)).toBe(2);
+    const warn = vi.spyOn(serviceWorker.log, 'warn');
+    listener.callback(3, own);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('tabAccount'), own.id);
+    expect(await getClientAccount(own as any)).toBe(2);
+    // * no report taken: the account falls back to the url's, after the answer timeout
+    expect(await getClientAccount(foreign as any)).toBe(1);
+  });
+
+  it('takes a ping over the port sent to a window for that window', async() => {
+    const {getPingClient} = await import('@lib/serviceWorker/pingClients');
+    const client = {id: 'window-a', frameType: 'top-level'};
+    sendWorkerMessage({type: 'teagram:server-handshake', serverId: 'server-a'}, client);
+    sendWorkerMessage({type: 'teagram:server-handshake-ack', serverId: 'server-a'}, client);
+
+    const attachPort = serviceWorker.serviceMessagePort.attachPort as any;
+    expect(attachPort).toHaveBeenCalledTimes(1);
+    const [port] = attachPort.mock.calls[0];
+    expect(getPingClient(port)).toBe(client);
   });
 
   it('broadcasts only to windows recorded as connected', async() => {

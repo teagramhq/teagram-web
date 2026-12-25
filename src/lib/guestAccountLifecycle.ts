@@ -18,6 +18,7 @@ export {createGuestAccountServerLock} from '@lib/guestAccountLock';
 export {isCurrentAccountGuest} from '@lib/currentGuestAccountSnapshotIdentity';
 
 const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567';
+const ACCOUNT_NUMBERS: ActiveAccountNumber[] = [1, 2, 3, 4];
 
 export type GuestAccountLifecycleResult =
   | {kind: 'authorized', user: User, username: string}
@@ -34,6 +35,14 @@ export type GuestAccountLifecycleResult =
   | {kind: 'cancelled'}
   | {kind: 'error', errorType?: string};
 
+/** The slot and the account in it that a sign-out was confirmed for: it does nothing when the tab is on another one by the time it runs */
+export type GuestAccountSession = {
+  accountNumber: ActiveAccountNumber,
+  accountUserId?: PeerId,
+  // * true once the tab has left that session, for good: a switch back to the same account is a new session
+  isLeaving?: () => boolean
+};
+
 export type GuestCredentialPair = {
   username: string,
   password: string
@@ -46,7 +55,7 @@ export type GuestAccountLifecycleDependencies = {
   getAccountUserId: (accountNumber: ActiveAccountNumber) => Promise<PeerId | undefined>,
   readCredentials: () => Promise<GuestCredentialRecords | undefined>,
   writeCredentials: (records: GuestCredentialRecords) => Promise<void>,
-  clearInvalidatedAccount: (accountNumber: ActiveAccountNumber, userId?: PeerId) => Promise<void>,
+  clearInvalidatedAccount: (accountNumber: ActiveAccountNumber, userId: PeerId | undefined, expectedSlotUserId: PeerId | undefined) => Promise<void>,
   withServerLock: <T>(name: string, callback: () => Promise<T>) => Promise<T>,
   generateCredentials?: () => GuestCredentialPair,
   invokeApi: (method: any, params?: any, options?: any) => Promise<any>,
@@ -140,8 +149,27 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
   async function clearInvalidatedRecord(record: GuestCredentialRecord, context: GuestAccountContext, cancelled: {value: boolean}) {
     await assertContext(context, context.accountUserId, cancelled);
     record.password = '';
-    await dependencies.clearInvalidatedAccount(context.accountNumber, record.accountUserId ?? context.accountUserId);
+    await dependencies.clearInvalidatedAccount(
+      context.accountNumber,
+      record.accountUserId ?? context.accountUserId,
+      context.accountUserId
+    );
     notifyInvalidation(context.serverId);
+  }
+
+  // * the accounts signed in on the other slots: a guest one of them holds is that slot's, whatever its record says
+  async function activeUserIdsElsewhere(accountNumber: ActiveAccountNumber) {
+    const userIds = await Promise.all(ACCOUNT_NUMBERS
+    .filter((otherAccountNumber) => otherAccountNumber !== accountNumber)
+    .map((otherAccountNumber) => dependencies.getAccountUserId(otherAccountNumber)));
+    return userIds.filter((userId): userId is PeerId => userId !== undefined);
+  }
+
+  // * the other slots are read only when a guest of this server could be one of theirs: an unbound slot with a guest on record
+  async function chooseRecordFor(records: GuestCredentialRecords, context: GuestAccountContext) {
+    const mayBeElsewhere = context.accountUserId === undefined &&
+      matchingRecords(records, context).some((record) => record.accountUserId !== undefined);
+    return chooseRecord(records, context, mayBeElsewhere ? await activeUserIdsElsewhere(context.accountNumber) : []);
   }
 
   function isContextCurrent(context: GuestAccountContext) {
@@ -181,7 +209,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
 
     const records = await readRecords();
     if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-    let record = chooseRecord(records, context);
+    let record = await chooseRecordFor(records, context);
     const resumingStoredRecord = !!record;
     if(record?.status === 'committed') {
       return {kind: 'existing', username: record.username, userId: record.accountUserId} as const;
@@ -191,13 +219,8 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
     }
 
     if(!record) {
-      const scoped = matchingRecords(records, identity);
-      if(scoped.length) {
-        const existing = accountUserId === undefined ? scoped[0] :
-          scoped.find((candidate) => sameUserId(candidate.accountUserId, accountUserId));
-        if(!existing) return {kind: 'accountInUse'} as const;
-        return {kind: 'existing', username: existing.username, userId: existing.accountUserId} as const;
-      }
+      // * a guest of this server that this slot does not hold is signed in elsewhere: neither resumed nor replaced here
+      if(matchingRecords(records, identity).length) return {kind: 'accountInUse'} as const;
       const generated = generate();
       record = {
         version: 1,
@@ -418,7 +441,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
           if(!isContextCurrent(context)) return {kind: 'cancelled'} as const;
           const records = await readRecords();
           if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-          const record = chooseRecord(records, context);
+          const record = await chooseRecordFor(records, context);
           if(!record) {
             return accountUserId !== undefined && matchingRecords(records, identity).length ?
               {kind: 'accountInUse'} as const : {kind: 'noGuest'} as const;
@@ -505,7 +528,7 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
       }
     },
 
-    async forget() {
+    async forget(expected?: GuestAccountSession) {
       let identity: GuestServerIdentity;
       try {
         identity = dependencies.getServerIdentity();
@@ -519,19 +542,29 @@ export function createGuestAccountLifecycle(dependencies: GuestAccountLifecycleD
           const accountUserId = await dependencies.getAccountUserId(accountNumber);
           const context: GuestAccountContext = {...identity, accountNumber, accountUserId};
           if(!isContextCurrent(context)) return {kind: 'cancelled'} as const;
+          // * the tab may have switched accounts since the sign-out was confirmed: that guest is not this one to forget
+          if(expected && (expected.accountNumber !== accountNumber || !sameUserId(expected.accountUserId, accountUserId))) {
+            return {kind: 'cancelled'} as const;
+          }
           const records = await readRecords();
           if(cancelled.value || !isContextCurrent(context)) return {kind: 'cancelled'} as const;
-          const record = chooseRecord(records, context);
+          const record = await chooseRecordFor(records, context);
           if(!record) return {kind: 'noGuest'} as const;
+          // * the slot and user can match again after a switch away and back while the lock was pending: the session is what counts
+          if(expected?.isLeaving?.()) return {kind: 'cancelled'} as const;
           cancelled.record = record;
           const targetAccount = accountUserId !== undefined && sameUserId(accountUserId, record.accountUserId) ?
             context.accountNumber : record.accountUserId === undefined && accountUserId === undefined &&
               record.accountNumber === context.accountNumber ? context.accountNumber : undefined;
           const remaining = records.filter((candidate) => candidate !== record);
-          await dependencies.writeCredentials(remaining);
+          if(dependencies.logOut && targetAccount !== undefined) {
+            // * the account worker removes signed-in credentials inside its slot-locked logout cleanup
+            await dependencies.logOut(targetAccount);
+          } else {
+            await dependencies.writeCredentials(remaining);
+          }
           record.password = '';
           notifyInvalidation(identity.serverId);
-          if(dependencies.logOut && targetAccount !== undefined) await dependencies.logOut(targetAccount);
           return {kind: 'forgotten'} as const;
         });
       } catch(error) {
@@ -547,7 +580,11 @@ export type GuestAccountManagers = {
     invokeApi: (method: any, params?: any, options?: any) => Promise<any>,
     setUser: (user: User, isNewAccount: boolean) => Promise<void>,
     logOut: () => Promise<unknown>,
-    clearInvalidatedGuestAccount: (accountNumber: ActiveAccountNumber, userId?: PeerId) => Promise<void>
+    clearInvalidatedGuestAccount: (
+      accountNumber: ActiveAccountNumber,
+      userId: PeerId | undefined,
+      expectedSlotUserId: PeerId | undefined
+    ) => Promise<void>
   },
   passwordManager: {
     getState: () => Promise<AccountPassword>,
@@ -559,6 +596,8 @@ export type GuestAccountManagers = {
 export function createCurrentGuestAccountLifecycle(
   managers: GuestAccountManagers,
   options: {
+    /** The slot the sign-in screens are for; the tab's own account when there is none. An account added over another's app is not the tab's. */
+    accountNumber?: ActiveAccountNumber,
     requestTurnstile?: RequestTurnstileChallenge,
     turnstileSiteKey?: string,
     requestTermsAcceptance?: (terms: HelpTermsOfService) => Promise<boolean>
@@ -575,14 +614,15 @@ export function createCurrentGuestAccountLifecycle(
   return createGuestAccountLifecycle({
     getServerIdentity: getActiveGuestServerIdentity,
     isServerIdentityCurrent: isGuestServerIdentityCurrent,
-    getCurrentAccountNumber: getCurrentAccount,
+    getCurrentAccountNumber: () => options.accountNumber ?? getCurrentAccount(),
     getAccountUserId: async(accountNumber) => (await AccountController.get(accountNumber)).userId,
     readCredentials: () => sessionStorage.get('guestCredentials', false),
     writeCredentials: saveGuestCredentials,
     withServerLock: createGuestAccountServerLock,
     invokeApi: (method, params, invokeOptions) => apiManager.invokeApi(method, params, invokeOptions),
     setUser: (user, isNewAccount) => apiManager.setUser(user, isNewAccount),
-    clearInvalidatedAccount: (accountNumber, userId) => apiManager.clearInvalidatedGuestAccount(accountNumber, userId),
+    clearInvalidatedAccount: (accountNumber, userId, expectedSlotUserId) =>
+      apiManager.clearInvalidatedGuestAccount(accountNumber, userId, expectedSlotUserId),
     updatePasswordSettings: (password) => passwordManager.updateSettings({newPassword: password}),
     verifyPassword: async(password) => {
       const proof = await getPasswordProof(password);

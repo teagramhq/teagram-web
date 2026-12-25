@@ -9,12 +9,13 @@ describe('first inbound private messages', () => {
   beforeAll(async() => {
     client = await createTestClient({
       seed: {userId: 990100, dcId: 2, authKeys: {}},
-      testDc: true
+      testDc: true,
+      localDialogs: true
     });
   }, 60_000);
 
-  afterAll(() => {
-    client?.dispose();
+  afterAll(async() => {
+    await client?.disposeAndWaitForStorage();
   });
 
   afterEach(() => {
@@ -262,6 +263,7 @@ describe('first inbound private messages', () => {
       state: {idleStartTime: 0},
       source: undefined
     });
+    const routeNotification = vi.spyOn(notifications, 'routeNotification');
     vi.spyOn(port, 'invokeVoid').mockImplementation(() => undefined);
 
     users.saveApiUsers([{
@@ -325,6 +327,9 @@ describe('first inbound private messages', () => {
       expect(updatesState.pts).toBe(2);
       const dialog = client.managers.dialogsStorage.getDialogOnly(peerId);
       expect((messages.getMessageByPeer(peerId, dialog!.top_message) as Message.message).message).toBe('Hello after a missed update');
+      // * the notification runs on a timer, which must not outlive this test's mocks
+      await vi.waitFor(() => expect(routeNotification).toHaveBeenCalledTimes(1));
+      await routeNotification.mock.results[0].value;
     } finally {
       apiManager.invokeApi = originalInvoke;
       updatesState.pts = originalPts;

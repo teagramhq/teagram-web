@@ -1,6 +1,6 @@
 import {createEffect, createSignal, Show} from 'solid-js';
 import {Portal} from 'solid-js/web';
-import DEBUG from '@config/debug';
+import {DEBUG} from '@config/debug';
 import useIsConfirmationNeededOnClose from '@hooks/useIsConfirmationNeededOnClose';
 import {logger} from '@lib/logger';
 import SaveButton from '@components/saveButton';

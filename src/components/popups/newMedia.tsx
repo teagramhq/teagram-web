@@ -68,6 +68,7 @@ import {ChatType} from '@components/chat/chatType';
 import pause from '@helpers/schedulers/pause';
 import {Accessor, createMemo, createRoot, createSignal, onCleanup, onMount, Setter, Signal, useContext} from 'solid-js';
 import SelectedEffect from '@components/chat/selectedEffect';
+import {unwrapSolidElement} from '@helpers/solid/wrapSolidComponent';
 import showMakePaidPopup from '@components/popups/makePaid';
 import paymentsWrapCurrencyAmount from '@helpers/paymentsWrapCurrencyAmount';
 import Icon from '@components/icon';
@@ -559,7 +560,7 @@ export default function showNewMediaPopup(
         const [effect, setEffect] = createSignal<DocId>();
         effectAccessor = effect;
         setEffectAccessor = setEffect;
-        btnConfirm.append(SelectedEffect({effect: effectAccessor}) as HTMLElement);
+        btnConfirm.append(unwrapSolidElement(SelectedEffect({effect: effectAccessor})) as HTMLElement);
       });
 
       const sendMenu = new SendContextMenu({
@@ -1009,6 +1010,11 @@ export default function showNewMediaPopup(
       if(changed) toastNew({langPackKey: 'Teagram.Media.SelectionChanged'});
       return changed;
     };
+
+    // * what the field it came from asks before a reply goes (Stealth Mode over a story)
+    if(!isEditing() && !(await input.isSendingConfirmed())) {
+      return;
+    }
 
     if(!richMessageInsert && !isEditing() && !isEphemeral && await isSlowModeActive()) {
       return;
@@ -1574,6 +1580,8 @@ export default function showNewMediaPopup(
             btnConfirm.disabled = true;
 
             const {openMediaEditorFromMedia} = await import('../mediaEditor');
+            // * the popup can be gone by the time the editor loads (closed, the account switched)
+            if(context.destroyed) return;
 
             isMediaEditorOpen = true;
             const mediaSrc = params.objectURLs.create(file);

@@ -94,11 +94,15 @@ export class AppStoragesManager extends AppManager {
     return settleAll(([1, 2, 3, 4] as ActiveAccountNumber[]).map((accountNumber) => this.clearAllStoresForAccount(accountNumber)));
   }
 
-  public static async shiftStorages(upTo: ActiveAccountNumber) {
-    for(let i = upTo; i <= MAX_ACCOUNTS; i++) {
-      await this.clearAllStoresForAccount(i);
-      if(i < MAX_ACCOUNTS) {
-        await this.moveAccountStorages((i + 1) as ActiveAccountNumber, i as ActiveAccountNumber);
+  /**
+   * Moves the databases of `slots` (see AccountController.getOwnSlotsFrom) along with their accounts: each takes the
+   * database of the next slot in the list, and the last one is cleared. Other slots, Web A's, keep theirs
+   */
+  public static async shiftStorages(slots: ActiveAccountNumber[]) {
+    for(let index = 0; index < slots.length; index++) {
+      await this.clearAllStoresForAccount(slots[index]);
+      if(index + 1 < slots.length) {
+        await this.moveAccountStorages(slots[index + 1], slots[index]);
       }
     }
   }

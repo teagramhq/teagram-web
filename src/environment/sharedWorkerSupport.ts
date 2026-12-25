@@ -1,5 +1,7 @@
-import Modes from '@config/modes';
+import Modes, {onKeptFlagsApplied} from '@config/modes';
 
-const IS_SHARED_WORKER_SUPPORTED = typeof(SharedWorker) !== 'undefined' && !Modes.noSharedWorker/*  && false */;
-
-export default IS_SHARED_WORKER_SUPPORTED;
+// * live: it follows the kept flags once the page's server is set (onKeptFlagsApplied), and importers read it at call time
+export let IS_SHARED_WORKER_SUPPORTED = typeof(SharedWorker) !== 'undefined' && !Modes.noSharedWorker/*  && false */;
+onKeptFlagsApplied(() => {
+  IS_SHARED_WORKER_SUPPORTED = typeof(SharedWorker) !== 'undefined' && !Modes.noSharedWorker;
+});

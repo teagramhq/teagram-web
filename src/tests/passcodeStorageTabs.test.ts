@@ -644,7 +644,7 @@ describe('logging out of everything', () => {
     const after = await openTab({passcode: false});
     expect(await storedCiphertext(after)).toBeUndefined();
     expect(await after.metadata.get('passcode')).toBeFalsy();
-    expect(dispatch).toHaveBeenCalledWith('logging_out', {});
+    expect(dispatch).toHaveBeenCalledWith('logging_out', {eventId: expect.any(String)});
     expect(invalidated).toHaveBeenCalled();
   });
 });
@@ -758,7 +758,7 @@ describe('a tab that believes the passcode is off while another one logs out of 
     const caches = createGate();
     vi.spyOn(CacheStorageController, 'deleteAllStorages').mockImplementation(caches.pass as any);
 
-    const logout = clearGuestAccountLocalState(1, 1);
+    const logout = clearGuestAccountLocalState(1);
     await caches.arrived;
     // * everything that does not wait for the caches has been cleared by now
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -1267,7 +1267,7 @@ describe('a tab that still believes the passcode is off', () => {
 
     expect(decryptForTest(await enable(KEY), KEY)).toEqual({});
     const {clearGuestAccountLocalState} = await import('@lib/guestAccountLocalCleanup');
-    await clearGuestAccountLocalState(1, 1);
+    await clearGuestAccountLocalState(1);
 
     expect(decryptForTest(await enable(NEXT_KEY), NEXT_KEY)).toEqual({});
   });

@@ -6,6 +6,7 @@
  */
 
 import type {ActiveAccountNumber} from '@lib/accounts/types';
+import type {PushKeyId} from '@appManagers/pushSingleManager';
 import {Database} from '@config/databases';
 import {CommonDatabase, getCommonDatabaseState} from '@config/databases/state';
 import {NOTIFICATION_BADGE_PATH, NOTIFICATION_ICON_PATH} from '@config/notifications';
@@ -15,6 +16,10 @@ import IDBStorage from '@lib/files/idb';
 import {log, serviceMessagePort} from '@lib/serviceWorker/index.service';
 import {ServicePushPingTaskPayload} from '@lib/serviceWorker/serviceMessagePort';
 import {CURRENT_ACCOUNT_QUERY_PARAM} from '@lib/accounts/constants';
+import getClientAccount, {getClientUserId} from '@lib/serviceWorker/clientAccounts';
+import {connectedServerIds} from '@lib/serviceWorker/connectedServers';
+import {getPingClient} from '@lib/serviceWorker/pingClients';
+import {getActiveServerId} from '@config/serverContext';
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import EncryptionKeyStore from '@lib/passcode/keyStore';
 import pause from '@helpers/schedulers/pause';
@@ -55,11 +60,17 @@ export type PushNotificationObject = {
   action?: 'mute1d' | 'push_settings',
   accountNumber: ActiveAccountNumber,
   p?: string,
-  keyIdBase64?: string
+  keyIdBase64?: string,
+  clickId?: string,
+  switchFailed?: boolean,
+  deliveryExpiresAt?: number,
+  clickOrder?: number
 };
 
 class SomethingGetter<T extends Database<any>, Storage extends Record<string, any>> {
   private cache: Partial<Storage> = {};
+  private dirty = new Set<keyof Storage>();
+  private writes = new Map<keyof Storage, Promise<unknown>>();
   private storage: IDBStorage<T>;
 
   constructor(
@@ -83,7 +94,7 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
     }
 
     const promise = this.storage.get(key as string) as Promise<Storage[T]>;
-    return promise.then((value) => value, () => undefined as Storage[T]).then((value) => {
+    return promise.then((value) => {
       if(this.cache.hasOwnProperty(key)) {
         return this.cache[key];
       }
@@ -91,6 +102,9 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
       value ??= this.getDefault(key);
 
       return this.cache[key] = value;
+    }, (error) => {
+      log.error('push storage read failed', key, error);
+      throw error;
     });
   }
 
@@ -103,18 +117,33 @@ class SomethingGetter<T extends Database<any>, Storage extends Record<string, an
     return value;
   }
 
+  public isDirty<T extends keyof Storage>(key: T) {
+    return this.dirty.has(key);
+  }
+
   public async set<T extends keyof Storage>(key: T, value: Storage[T]) {
-    const cached = this.cache[key] ?? this.defaults[key];
-    if(deepEqual(cached, value)) {
+    const hasCached = this.cache.hasOwnProperty(key);
+    if(hasCached && deepEqual(this.cache[key], value) && !this.dirty.has(key)) {
       return;
     }
 
     this.cache[key] = value;
+    this.dirty.add(key);
+
+    const previous = this.writes.get(key);
+    const write = (previous ? previous.catch(() => {}) : Promise.resolve())
+    .then(() => this.storage.save(key as string, value));
+    this.writes.set(key, write);
 
     try {
-      this.storage.save(key as string, value);
-    } catch(err) {
-
+      await write;
+      if(this.writes.get(key) === write && deepEqual(this.cache[key], value)) {
+        this.dirty.delete(key);
+      }
+    } finally {
+      if(this.writes.get(key) === write) {
+        this.writes.delete(key);
+      }
     }
   }
 }
@@ -124,7 +153,8 @@ type PushStorage = {
   push_lang: Partial<ServicePushPingTaskPayload['lang']>
   push_settings: Partial<ServicePushPingTaskPayload['settings']>
   push_accounts: ServicePushPingTaskPayload['accounts'],
-  push_keys_ids_base64: string[]
+  push_keys_ids_base64: string[],
+  push_keys_ids_with_accounts: ServicePushPingTaskPayload['keysIdsWithAccounts']
 };
 
 const defaults: PushStorage = {
@@ -137,15 +167,73 @@ const defaults: PushStorage = {
   },
   push_settings: {},
   push_accounts: {},
-  push_keys_ids_base64: []
+  push_keys_ids_base64: [],
+  push_keys_ids_with_accounts: []
 };
 
 const getter = new SomethingGetter<CommonDatabase, PushStorage>(getCommonDatabaseState(), 'session', defaults);
+let volatilePushAccounts: PushStorage['push_accounts'];
 
-// fill cache
-for(const i in defaults) {
-  getter.get(i as keyof PushStorage);
+const NOTIFICATION_CLICK_ACK_TIMEOUT_MS = 10_000;
+
+async function setPushStorage<T extends keyof PushStorage>(key: T, value: PushStorage[T]) {
+  try {
+    await getter.set(key, value);
+  } catch(error) {
+    log.warn('push routing state persistence failed', key, error);
+  }
 }
+
+function resolveNotificationAccount(
+  data: PushNotificationObject,
+  accounts: PushStorage['push_accounts'],
+  keysIdsBase64: PushStorage['push_keys_ids_base64'],
+  keysIdsWithAccounts: PushStorage['push_keys_ids_with_accounts']
+) {
+  const userRecipient = data.user_id === undefined || data.user_id === 0 ? undefined :
+    Object.entries(accounts).find(([, userId]) => String(userId) === String(data.user_id))?.[0];
+  let keyRecipient: string | number;
+  if(data.keyIdBase64) {
+    keyRecipient = keysIdsWithAccounts.find(([keyId]) => keyId === data.keyIdBase64)?.[1];
+    if(keyRecipient === undefined) {
+      const keyIndex = keysIdsBase64.indexOf(data.keyIdBase64);
+      keyRecipient = keyIndex === -1 ? undefined : Object.keys(accounts)[keyIndex];
+    }
+  }
+
+  if(userRecipient !== undefined && keyRecipient !== undefined && +userRecipient !== +keyRecipient) {
+    log.warn('notification user and key slots conflict', +userRecipient, +keyRecipient);
+    return 'conflict';
+  }
+
+  const recipient = userRecipient ?? keyRecipient;
+  return recipient === undefined ? undefined : +recipient as ActiveAccountNumber;
+}
+
+function getNotificationUserId(
+  data: PushNotificationObject,
+  accountNumber: ActiveAccountNumber,
+  accounts: PushStorage['push_accounts']
+) {
+  return data.user_id && data.user_id !== 0 ? data.user_id : accounts[accountNumber];
+}
+
+function invokeNotificationClick(data: PushNotificationObject, target: MessageEventSource | WindowClient) {
+  data.deliveryExpiresAt = Date.now() + NOTIFICATION_CLICK_ACK_TIMEOUT_MS;
+  let timeoutId: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error('notification click acknowledgement timed out')),
+      NOTIFICATION_CLICK_ACK_TIMEOUT_MS);
+  });
+
+  return Promise.race([
+    serviceMessagePort.invoke('pushClick', data, false, target as any, undefined, NOTIFICATION_CLICK_ACK_TIMEOUT_MS),
+    timeout
+  ]).finally(() => clearTimeout(timeoutId));
+}
+
+// Failed warm-up reads are logged and left uncached for the next event.
+void Promise.allSettled(Object.keys(defaults).map((key) => getter.get(key as keyof PushStorage)));
 
 async function handlePushNotificationObject(obj: PushNotificationObject) {
   const copy = JSON.parse(JSON.stringify(obj));
@@ -161,8 +249,8 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
 
     const [muteUntil, settings, lang, windowClients] = await Promise.all([
       getter.get('push_mute_until'),
-      getter.get('push_settings'),
-      getter.get('push_lang'),
+      Promise.resolve(getter.get('push_settings')).catch(() => ({nopreview: true})),
+      Promise.resolve(getter.get('push_lang')).catch(() => defaults.push_lang),
       getWindowClients()
     ]);
     _lang = lang;
@@ -216,6 +304,20 @@ async function handlePushNotificationObject(obj: PushNotificationObject) {
 
 (ctx as any).handlePushNotificationObject = handlePushNotificationObject;
 
+async function findPushKey(p: string): Promise<PushKeyId | undefined> {
+  const [keys, keysWithAccounts] = await Promise.all([
+    getter.get('push_keys_ids_base64'),
+    getter.get('push_keys_ids_with_accounts')
+  ]);
+  const mapped = keysWithAccounts.find(([key]) => p.startsWith(key));
+  if(mapped) return mapped;
+
+  const index = keys.findIndex((key) => p.startsWith(key));
+  if(index === -1) return;
+  const accounts = await getter.get('push_accounts');
+  return [keys[index], +(Object.keys(accounts)[index] ?? index + 1) as ActiveAccountNumber];
+}
+
 function onPushEvent(event: PushEvent) {
   const obj: EncryptedPushNotificationObject | PushNotificationObject = event.data.json();
   if(!('p' in obj)) {
@@ -233,8 +335,7 @@ function onPushEvent(event: PushEvent) {
     description: '',
     title: '',
     mute: '0',
-    user_id: 0,
-    accountNumber: 1
+    accountNumber: undefined
   };
 
   log('encrypted push', obj);
@@ -246,26 +347,30 @@ function onPushEvent(event: PushEvent) {
     return;
   }
 
-  const keysIdsBase64 = getter.getCached('push_keys_ids_base64');
-  const keyIndex = keysIdsBase64?.findIndex((key) => p.startsWith(key)) ?? -1;
-  if(keyIndex === -1) {
-    log('no key');
-    event.waitUntil(handlePushNotificationObject(emptyNotification));
-    return;
-  }
+  event.waitUntil((async() => {
+    // A failed read is already logged. Leave the notification untargeted until a later push can read the map.
+    const key = await findPushKey(p).catch((): undefined => undefined);
+    if(!key) {
+      log('no key');
+      return handlePushNotificationObject(emptyNotification);
+    }
 
-  const keyIdBase64 = keysIdsBase64[keyIndex];
-  emptyNotification.accountNumber = keyIndex + 1 as ActiveAccountNumber;
-  emptyNotification.p = p;
-  emptyNotification.keyIdBase64 = keyIdBase64;
-  event.waitUntil(
-    serviceMessagePort.invoke('decryptPush', {p, keyIdBase64}, undefined, undefined, undefined, 1000)
-    .catch((err) => {
+    const [keyIdBase64, accountNumber] = key;
+    emptyNotification.accountNumber = accountNumber;
+    emptyNotification.p = p;
+    emptyNotification.keyIdBase64 = keyIdBase64;
+
+    let notification: PushNotificationObject;
+    try {
+      notification = await serviceMessagePort.invoke('decryptPush', {p, keyIdBase64}, undefined, undefined, undefined, 1000);
+    } catch(err) {
       log.error('decryptPush error', err);
-      return emptyNotification;
-    })
-    .then(handlePushNotificationObject)
-  );
+      notification = emptyNotification;
+    }
+
+    notification.keyIdBase64 ||= keyIdBase64;
+    await handlePushNotificationObject(notification);
+  })());
 }
 
 async function isPasscodeLocked() {
@@ -288,7 +393,7 @@ function onNotificationClick(event: NotificationEvent) {
   const action = event.action as PushNotificationObject['action'];
   if(action === 'mute1d' && userInvisibleIsSupported()) {
     log('[SW] mute for 1d');
-    getter.set('push_mute_until', Date.now() + 86400e3);
+    event.waitUntil(setPushStorage('push_mute_until', Date.now() + 86400e3));
     return;
   }
 
@@ -297,61 +402,216 @@ function onNotificationClick(event: NotificationEvent) {
     return;
   }
 
+  // * clicks can overlap while the tabs' accounts are looked up: the order tells which one is newer
+  const clickOrder = ++lastClickId;
+  const clickId = `${Date.now().toString(36)}-${clickOrder}-${Math.random().toString(36).slice(2)}`;
+  data.action = action;
+  data.clickId = clickId;
+  data.clickOrder = clickOrder;
+
+  const settingsPromise = Promise.resolve(getter.get('push_settings')).catch(() => defaults.push_settings);
   const promise = Promise.all([
     ctx.clients.matchAll({type: 'window'}),
-    getter.get('push_settings'),
+    settingsPromise,
     getter.get('push_accounts'),
+    getter.get('push_keys_ids_base64'),
+    getter.get('push_keys_ids_with_accounts'),
     isPasscodeLocked()
-  ]).then(([clientList, settings, accounts, isLocked]) => {
-    data.action = action;
-    for(const _accountNumber in accounts) { // * find correct account number for this notification
-      const accountNumber = +_accountNumber as ActiveAccountNumber;
-      if(accounts[accountNumber] === data.user_id) {
-        data.accountNumber = accountNumber;
-        break;
-      }
+  ]).catch(async(error) => {
+    // A verified tab's next ping can supply the missing routing data.
+    if(data.user_id || data.keyIdBase64) {
+      setPendingNotification(data, clickId);
+      await openPendingNotification(data, clickId, (await settingsPromise).baseUrl);
+    } else if(ctx.clients.openWindow) {
+      const settings = await settingsPromise;
+      const url = new URL(settings.baseUrl || defaultBaseUrl);
+      url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+      await ctx.clients.openWindow(url);
     }
+    throw error;
+  }).then(async([clientList, settings, accounts, keysIdsBase64, keysIdsWithAccounts, isLocked]) => {
+    const accountsForRouting = volatilePushAccounts ?? accounts;
+    const recipientAccountNumber = resolveNotificationAccount(data, accountsForRouting, keysIdsBase64, keysIdsWithAccounts);
+    if(recipientAccountNumber === 'conflict') {
+      data.switchFailed = true;
+      setPendingNotification(data, clickId);
+      if(pendingNotification !== data || pendingNotificationClickId !== clickId) {
+        return;
+      }
 
-    pendingNotification = data;
+      const activeServerId = getActiveServerId();
+      const client = clientList.find((candidate) => 'focus' in candidate && connectedServerIds.get(candidate.id) === activeServerId);
+      if(client && 'focus' in client) {
+        if(!claimNotificationClickDelivery(clickId)) {
+          return;
+        }
+
+        client.focus();
+        try {
+          const accepted = await invokeNotificationClick(data, client);
+          if(accepted !== false && pendingNotification === data && pendingNotificationClickId === clickId) {
+            pendingNotification = undefined;
+            pendingNotificationOpenedClientId = undefined;
+            return;
+          }
+        } catch(error) {
+          log.warn('notification click failure notice delivery failed', client.id, error);
+        } finally {
+          notificationClickDeliveries.delete(clickId);
+        }
+      }
+
+      await openPendingNotification(data, clickId, settings.baseUrl);
+      return;
+    }
+    if(recipientAccountNumber === undefined) {
+      if(data.user_id !== undefined || data.keyIdBase64) {
+        // * the saved map is not current yet; a later ping can resolve the stable recipient
+        setPendingNotification(data, clickId);
+        if(pendingNotification !== data || !ctx.clients.openWindow) {
+          return;
+        }
+
+        const url = new URL(settings.baseUrl || defaultBaseUrl);
+        url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+        const openedClient = await ctx.clients.openWindow(url);
+        if(openedClient && pendingNotification === data && pendingNotificationClickId === clickId) {
+          pendingNotificationOpenedClientId = openedClient.id;
+        }
+      } else {
+        if(ctx.clients.openWindow) {
+          const url = new URL(settings.baseUrl || defaultBaseUrl);
+          url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+          await ctx.clients.openWindow(url);
+        }
+      }
+      return;
+    }
+    data.accountNumber = recipientAccountNumber;
+
+    // * all at once: a tab that has not said its account yet is waited for, and the focus must come soon.
+    // * The click stays here meanwhile: a tab pinging in that time would take it as pending
+    const clientAccounts = await Promise.all(clientList.map((client) => getClientAccount(client)));
     for(let i = 0; i < clientList.length; ++i) {
       const client = clientList[i];
       if(!('focus' in client)) {
         continue;
       }
 
+      // * a window that has not proven it belongs to this server is not routed to
+      const clientServerId = connectedServerIds.get(client.id);
+      const activeServerId = getActiveServerId();
+      if(clientServerId !== activeServerId) {
+        log.warn('notification click refused for unverified window', client.id, clientServerId, activeServerId);
+        continue;
+      }
+
       // * verify account number
-      const url = new URL(client.url);
-      if((+url.searchParams.get(CURRENT_ACCOUNT_QUERY_PARAM) || 1) !== data.accountNumber) {
+      if(clientAccounts[i] !== data.accountNumber) {
+        continue;
+      }
+
+      if(isLocked) { // * wait until app is unlocked: the tab pings for it then
+        client.focus();
+        setPendingNotification(data, clickId);
+        return;
+      }
+
+      const recipientUserId = getNotificationUserId(data, data.accountNumber, accountsForRouting);
+      const clientUserId = getClientUserId(client.id);
+      if(
+        recipientUserId === undefined ||
+        clientUserId === undefined ||
+        String(clientUserId) !== String(recipientUserId)
+      ) {
         continue;
       }
 
       client.focus();
-      if(isLocked) { // * wait until app is unlocked
+
+      setPendingNotification(data, clickId);
+      if(!claimNotificationClickDelivery(clickId)) {
         return;
       }
 
-      serviceMessagePort.invokeVoid('pushClick', pendingNotification, client);
-      pendingNotification = undefined;
+      try {
+        const accepted = await invokeNotificationClick(data, client);
+        if(accepted !== false && pendingNotificationClickId === clickId) {
+          pendingNotification = undefined;
+          pendingNotificationOpenedClientId = undefined;
+        }
+      } catch(error) {
+        log.warn('notification click delivery failed', client.id, error);
+      } finally {
+        notificationClickDeliveries.delete(clickId);
+      }
       return;
     }
 
+    // * for the tab opened now, or the next one to ping
+    setPendingNotification(data, clickId);
     if(ctx.clients.openWindow) {
       const url = new URL(settings.baseUrl || defaultBaseUrl);
       if(data.accountNumber && data.accountNumber > 1) { // * set account number
         url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, data.accountNumber + '');
+      } else {
+        url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
       }
 
-      return ctx.clients.openWindow(url);
+      const openedClient = await ctx.clients.openWindow(url);
+      if(openedClient && pendingNotification === data && pendingNotificationClickId === clickId) {
+        pendingNotificationOpenedClientId = openedClient.id;
+      }
+      return openedClient;
     }
   }).catch((error) => {
-    log.error('Clients.matchAll error', error);
+    log.error('notification click routing failed', error);
   })
 
   event.waitUntil(promise);
 }
 
+async function openPendingNotification(data: PushNotificationObject, clickId: string, baseUrl = defaultBaseUrl) {
+  if(pendingNotification !== data || pendingNotificationClickId !== clickId || !ctx.clients.openWindow) {
+    return;
+  }
+
+  const url = new URL(baseUrl);
+  url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+  const openedClient = await ctx.clients.openWindow(url);
+  if(openedClient && pendingNotification === data && pendingNotificationClickId === clickId) {
+    pendingNotificationOpenedClientId = openedClient.id;
+  }
+}
+
 const notifications: Set<Notification> = new Set();
-let pendingNotification: PushNotificationObject;
+let pendingNotification: PushNotificationObject, pendingNotificationClickId = '', pendingNotificationOpenedClientId: string, lastClickId = 0;
+const notificationClickDeliveries = new Set<string>();
+
+function claimNotificationClickDelivery(clickId: string) {
+  if(notificationClickDeliveries.has(clickId)) {
+    return false;
+  }
+
+  notificationClickDeliveries.add(clickId);
+  return true;
+}
+
+// * a click left for a tab to ping for: an older one does not take the place of a newer
+function setPendingNotification(data: PushNotificationObject, clickId: string) {
+  if(pendingNotification && (pendingNotification.clickOrder || 0) > (data.clickOrder || 0)) {
+    return;
+  }
+
+  if(pendingNotification && pendingNotificationClickId === clickId) {
+    return;
+  }
+
+  pendingNotification = data;
+  pendingNotificationClickId = clickId;
+  pendingNotification.clickId = clickId;
+  pendingNotificationOpenedClientId = undefined;
+}
 function pushToNotifications(notification: Notification) {
   if(!notifications.has(notification)) {
     notifications.add(notification);
@@ -486,29 +746,153 @@ export async function canSaveAccounts() {
   return !isUsingPasscode/*  || !!encryptionKey */;
 }
 
+// * a click left for a tab of its account: a tab of another account that pings takes nothing and the click stays
+async function deliverPendingNotification(
+  source: MessageEventSource,
+  payload: ServicePushPingTaskPayload
+) {
+  const pending = pendingNotification;
+  const clickId = pendingNotificationClickId;
+  if(!pending || !claimNotificationClickDelivery(clickId)) {
+    return;
+  }
+
+  return deliverPendingNotificationOnce(source, payload, pending, clickId).finally(() => {
+    notificationClickDeliveries.delete(clickId);
+  });
+}
+
+async function deliverPendingNotificationOnce(
+  source: MessageEventSource,
+  payload: ServicePushPingTaskPayload,
+  pending: PushNotificationObject,
+  clickId: string
+) {
+  // * a ping over a port is from the tab the port was sent to: that tab's account is the one that counts
+  const pingClient = getPingClient(source);
+  // * a window that has not proven it belongs to this server gets no notification-click routing
+  const clientServerId = connectedServerIds.get(pingClient.id);
+  const activeServerId = getActiveServerId();
+  if(clientServerId !== activeServerId) {
+    log.warn('notification click refused for unverified window', pingClient.id, clientServerId, activeServerId);
+    return;
+  }
+
+  if(pending.switchFailed) {
+    try {
+      const accepted = await invokeNotificationClick(pending, source);
+      if(accepted !== false && pendingNotification === pending && pendingNotificationClickId === clickId) {
+        pendingNotification = undefined;
+        pendingNotificationOpenedClientId = undefined;
+      }
+    } catch(error) {
+      log.warn('notification click failure notice delivery failed', pingClient.id, error);
+    }
+    return;
+  }
+
+  const accounts = payload.accounts || {};
+  const recipientAccountNumber = resolveNotificationAccount(
+    pending,
+    accounts,
+    payload.keysIdsBase64 || [],
+    payload.keysIdsWithAccounts || []
+  );
+  if(recipientAccountNumber === 'conflict') {
+    pending.switchFailed = true;
+    try {
+      const accepted = await invokeNotificationClick(pending, source);
+      if(accepted !== false && pendingNotification === pending && pendingNotificationClickId === clickId) {
+        pendingNotification = undefined;
+        pendingNotificationOpenedClientId = undefined;
+      }
+    } catch(error) {
+      log.warn('notification click failure notice delivery failed', pingClient.id, error);
+    }
+    return;
+  }
+  if(recipientAccountNumber === undefined) {
+    pending.accountNumber = undefined;
+    return;
+  }
+  pending.accountNumber = recipientAccountNumber;
+
+  const accountNumber = await getClientAccount(pingClient);
+  if(pendingNotification !== pending || pendingNotificationClickId !== clickId) {
+    return;
+  }
+
+  if(accountNumber !== recipientAccountNumber) {
+    if(pendingNotificationOpenedClientId === pingClient.id && 'navigate' in pingClient) {
+      const url = new URL(pingClient.url);
+      if(recipientAccountNumber > 1) {
+        url.searchParams.set(CURRENT_ACCOUNT_QUERY_PARAM, recipientAccountNumber + '');
+      } else {
+        url.searchParams.delete(CURRENT_ACCOUNT_QUERY_PARAM);
+      }
+      try {
+        await (pingClient as WindowClient).navigate(url.href);
+      } catch(error) {
+        log.warn('notification click navigation failed', pingClient.id, recipientAccountNumber, error);
+      }
+    }
+    return;
+  }
+
+  const recipientUserId = getNotificationUserId(pending, recipientAccountNumber, accounts);
+  const clientUserId = getClientUserId(pingClient.id);
+  if(
+    recipientUserId === undefined ||
+    clientUserId === undefined ||
+    String(clientUserId) !== String(recipientUserId)
+  ) {
+    return;
+  }
+
+  try {
+    const accepted = await invokeNotificationClick(pending, source);
+    if(accepted !== false && pendingNotification === pending && pendingNotificationClickId === clickId) {
+      pendingNotification = undefined;
+      pendingNotificationOpenedClientId = undefined;
+    }
+  } catch(error) {
+    log.warn('notification click delivery failed', pingClient.id, error);
+  }
+}
+
 export async function onPing(payload: ServicePushPingTaskPayload, source?: MessageEventSource) {
   localNotificationsAvailable = payload.localNotifications;
+  volatilePushAccounts = payload.accounts || defaults.push_accounts;
 
-  if(pendingNotification && source) {
-    serviceMessagePort.invokeVoid('pushClick', pendingNotification, source);
-    pendingNotification = undefined;
+  const writes: Promise<void>[] = [];
+  if(getter.isDirty('push_mute_until')) {
+    writes.push(setPushStorage('push_mute_until', getter.getCached('push_mute_until')));
   }
 
   if(payload.lang) {
-    getter.set('push_lang', payload.lang);
+    writes.push(setPushStorage('push_lang', payload.lang));
   }
 
   if(payload.settings) {
-    getter.set('push_settings', payload.settings);
+    writes.push(setPushStorage('push_settings', payload.settings));
   }
 
   const canSave = await canSaveAccounts();
-  getter.set('push_accounts', (canSave && payload.accounts) || defaults.push_accounts);
-  getter.set('push_keys_ids_base64', payload.keysIdsBase64 || defaults.push_keys_ids_base64);
+  writes.push(
+    setPushStorage('push_accounts', (canSave && payload.accounts) || defaults.push_accounts),
+    setPushStorage('push_keys_ids_base64', payload.keysIdsBase64 || defaults.push_keys_ids_base64),
+    setPushStorage('push_keys_ids_with_accounts', payload.keysIdsWithAccounts || defaults.push_keys_ids_with_accounts)
+  );
+  await Promise.all(writes);
+
+  if(pendingNotification && source && !await isPasscodeLocked()) {
+    await deliverPendingNotification(source, payload);
+  }
 }
 
 export function resetPushAccounts() {
-  getter.set('push_accounts', defaults.push_accounts);
+  volatilePushAccounts = defaults.push_accounts;
+  void setPushStorage('push_accounts', defaults.push_accounts);
 }
 
 const ignoreMessages: Map<string, number> = new Map();

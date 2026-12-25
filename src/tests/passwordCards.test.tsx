@@ -39,7 +39,8 @@ vi.mock('@/pages/authFlow', () => ({
       appStateManager: {pushToState: mocks.pushToState}
     },
     navigate: mocks.navigate,
-    toIm: mocks.toIm
+    toIm: mocks.toIm,
+    isLeaving: () => false
   })
 }));
 

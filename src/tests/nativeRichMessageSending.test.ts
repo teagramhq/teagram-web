@@ -834,6 +834,39 @@ describe('native rich-message manager plumbing', () => {
     expect(manager.getDraft(peerId).rich_message.photos).toEqual([savedPhoto]);
   });
 
+  test('keeps an unsent media-only message as a draft of its account, unless one was written since', () => {
+    const manager = new AppDraftsManager();
+    const photo = {_: 'photo', id: 200} as any;
+    const richMessage = {_: 'richMessage', pFlags: {}, documents: [] as any[], photos: [photo], blocks: [
+      {_: 'pageBlockPhoto', pFlags: {}, photo_id: 200, caption: {_: 'pageCaption', text: {_: 'textEmpty'}, credit: {_: 'textEmpty'}}}
+    ]} as any;
+    const set = vi.fn();
+    const warn = vi.fn();
+    Object.assign(manager as any, {
+      appDocsManager: {saveDoc: (value: any) => value},
+      appPhotosManager: {savePhoto: (value: any) => value},
+      appStateManager: {storage: {set}},
+      rootScope: {dispatchEvent: vi.fn(), myId: 7},
+      log: {warn},
+      drafts: {}
+    });
+
+    // the slot holds another account by now
+    manager.restoreDraft(peerId, undefined, 'not theirs', [], undefined, 8 as PeerId);
+    manager.restoreDraft(peerId, undefined, '', [], richMessage, 7 as PeerId);
+    manager.restoreDraft(peerId, undefined, 'unsent later', [], undefined, 7 as PeerId);
+
+    // each dropped one is logged by its chat and why, never by its text
+    expect(warn.mock.calls).toEqual([
+      ['unsent text dropped: the slot holds another account', peerId],
+      ['unsent text dropped: the chat has a newer draft', peerId]
+    ]);
+    const reopened = structuredClone(set.mock.calls[0][0].drafts);
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(Object.values(reopened)).toEqual([expect.objectContaining({message: '', entities: undefined, rich_message: richMessage})]);
+    expect(manager.getDraft(peerId).rich_message.photos).toEqual([photo]);
+  });
+
   test('retries an equal locally-persisted draft after a failed cloud save', async() => {
     const manager = new AppDraftsManager();
     const richMessage = makeRichMessage();
@@ -1096,5 +1129,68 @@ describe('native rich-message manager plumbing', () => {
     expect(restoredPhoto._).toBe('photo');
     if(restoredPhoto._ !== 'photo') throw new Error('Expected persisted photo');
     expect(Array.from(restoredPhoto.file_reference)).toEqual([2]);
+  });
+});
+
+describe('text split into several messages', () => {
+  test.each([
+    {name: 'one later part', failures: [false, true, false], unsent: {text: 'def ', messages: 1}},
+    {name: 'two later parts', failures: [false, true, true], unsent: {text: 'def ghi', messages: 2}}
+  ])('names only the text that reached no message when $name fails', async({failures, unsent}) => {
+    const {manager} = makeMessagesManager();
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    for(const failed of failures) {
+      if(failed) check.mockRejectedValueOnce({type: 'OFFLINE'});
+      else check.mockResolvedValueOnce(options);
+    }
+
+    await expect(manager.sendText({peerId, text: 'abc def ghi'})).rejects.toEqual({
+      type: 'OFFLINE',
+      unsent: {...unsent, entities: []}
+    });
+  });
+
+  test('names the unsent part while the queued ones are still on their way', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    check.mockResolvedValueOnce(options).mockRejectedValueOnce({type: 'OFFLINE'});
+
+    let failure: unknown;
+    void manager.sendText({peerId, text: 'abc def ghi'}).catch((error) => failure = error);
+    await vi.waitFor(() => expect(failure).toEqual({type: 'OFFLINE', unsent: {text: 'def ', entities: [], messages: 1}}));
+    expect(invokeApiAfter).toHaveBeenCalledTimes(2);
+  });
+
+  test('hands back only the unsent text while a queued dice part is still on its way', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+    const check = vi.mocked(manager.checkSendOptions);
+    const options = await check({} as any);
+    // the parts are checked in turn, the die once more as the dice it is sent as: only 'def' fails
+    check.mockResolvedValueOnce(options).mockResolvedValueOnce(options).mockRejectedValueOnce({type: 'OFFLINE'});
+
+    let failure: unknown;
+    void manager.sendText({peerId, text: 'abc 🎲 def'}).catch((error) => failure = error);
+    await vi.waitFor(() => expect(failure).toEqual({type: 'OFFLINE', unsent: {text: 'def', entities: [], messages: 1}}));
+    expect(invokeApiAfter.mock.calls.map(([method]) => method)).toEqual(['messages.sendMessage', 'messages.sendMedia']);
+  });
+
+  test('settles once queued when asked to, without waiting for the server', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+    await manager.sendText({peerId, text: 'abc', settleOnQueued: true});
+    expect(invokeApiAfter).toHaveBeenCalledTimes(1);
+  });
+
+  test('queues every part of an over-limit text before settling once queued', async() => {
+    const {invokeApiAfter, manager} = makeMessagesManager();
+    invokeApiAfter.mockReturnValue(new Promise(() => {}));
+
+    await manager.sendText({peerId, text: 'abc def ghi', settleOnQueued: true});
+    expect(invokeApiAfter.mock.calls.map(([, {message}]) => message.trim())).toEqual(['abc', 'def', 'ghi']);
   });
 });

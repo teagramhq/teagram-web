@@ -1,4 +1,4 @@
-import Modes from '@config/modes';
+import Modes, {onKeptFlagsApplied} from '@config/modes';
 
 export const IS_BETA = import.meta.env.DEV;
 // True only under the authorized local preview (the flag is injected by
@@ -11,10 +11,13 @@ export const IS_PREVIEW = !!import.meta.env.VITE_PREVIEW;
 export const IS_POPUP_SANDBOX = (IS_BETA || IS_PREVIEW) &&
   typeof(location) !== 'undefined' &&
   new URLSearchParams(location.search).has('popups');
-export const DEBUG = (IS_BETA || Modes.debug)/*  && false */;
+// * live: it follows the kept flags once the page's server is set (onKeptFlagsApplied), and importers read it at call time
+export let DEBUG = (IS_BETA || Modes.debug)/*  && false */;
+onKeptFlagsApplied(() => {
+  DEBUG = IS_BETA || Modes.debug;
+});
 const ctx: any = typeof(window) !== 'undefined' ? window : self;
 export const MOUNT_CLASS_TO: any = DEBUG || true/*  && false */ ? ctx : {};
-export default DEBUG;
 
 // let m = DEBUG;
 /* if(!DEBUG) {

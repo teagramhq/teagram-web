@@ -456,6 +456,26 @@ test('rejects a Turnstile CSP that adds a source after frame-ancestors none', as
   });
 });
 
+test('rejects a Turnstile CSP whose first frame-ancestors is permissive', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors https://attacker.example; frame-ancestors 'none'"}});
+  });
+});
+
+test('rejects a Turnstile CSP that repeats frame-ancestors none', async () => {
+  await withArtifact(async ({root, manifestPath}) => {
+    await withOrigin(root, async (url) => {
+      const result = await runSmoke(url, manifestPath);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /\/turnstile is missing the Turnstile security headers/);
+    }, {turnstileHeaders: {...turnstileHeaders, 'content-security-policy': "default-src 'self'; frame-ancestors 'none'; frame-ancestors 'none'"}});
+  });
+});
+
 test('rejects a Turnstile CSP that differs from the CSP of turnstile.html', async () => {
   await withArtifact(async ({root, manifestPath}) => {
     await withOrigin(root, async (url) => {

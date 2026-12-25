@@ -5,7 +5,6 @@ import contextMenuController from '@helpers/contextMenuController';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import {fastRaf} from '@helpers/schedulers';
 import pause from '@helpers/schedulers/pause';
-import appImManager from '@lib/appImManager';
 import {i18n, LangPackKey} from '@lib/langPack';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
 import {emojiFromCodePoints} from '@vendor/emoji';
@@ -20,7 +19,7 @@ import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 import wrapSingleEmoji from '@lib/richTextProcessor/wrapSingleEmoji';
 import {attachClickEvent, simulateClickEvent} from '@helpers/dom/clickEvent';
 import {makeMediaSize} from '@helpers/mediaSize';
-import {AppManagers} from '@lib/managers';
+import {ReadingManagers} from '@lib/managers';
 import VisibilityIntersector, {OnVisibilityChangeItem} from '@components/visibilityIntersector';
 import mediaSizes from '@helpers/mediaSizes';
 import {StickerSet} from '@layer';
@@ -64,7 +63,12 @@ import showLazyTonePicker from '@components/emoticonsDropdown/lazyTonePicker';
 import {hasLoadedURL, markLoadedURL} from '@helpers/dom/loadedUrlCache';
 import createLazyEmojiImages from '@helpers/lazyEmojiImages';
 import LazyLoadQueue from '@components/lazyLoadQueue';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
+
+// * the fade of an emoji in over its placeholder (base.scss .super-emoji)
+const EMOJI_FADE_TIME = 200;
 
 export function appendEmoji(_emoji: AppEmoji, options: {
   unify?: boolean,
@@ -119,14 +123,20 @@ export function appendEmoji(_emoji: AppEmoji, options: {
       const placeholder = document.createElement('span');
       placeholder.classList.add('emoji-placeholder');
 
-      if(liteMode.isAvailable('animations')) {
+      // * the fade's transition is there for the fade alone - a transition starts from the style the
+      // * change itself brings - and the placeholder goes once it has faded: what every tile of the
+      // * panel carries is paid each time the panel is hidden
+      const fade = liteMode.isAvailable('animations');
+      if(fade) {
         image.style.opacity = '0';
         placeholder.style.opacity = '1';
       }
 
       image.addEventListener('load', () => {
         fastRaf(() => {
-          if(liteMode.isAvailable('animations')) {
+          if(fade) {
+            image.classList.add('is-fading');
+            placeholder.classList.add('is-fading');
             image.style.opacity = '';
             placeholder.style.opacity = '';
           }
@@ -134,6 +144,11 @@ export function appendEmoji(_emoji: AppEmoji, options: {
           spanEmoji.classList.remove('empty');
 
           markLoadedURL(image.getAttribute('src'));
+
+          setTimeout(() => {
+            image.classList.remove('is-fading');
+            placeholder.remove();
+          }, fade ? EMOJI_FADE_TIME + 50 : 0);
         });
       }, {once: true});
 
@@ -254,7 +269,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
   public initPromise: Promise<void>;
 
   constructor(options: {
-    managers: AppManagers,
+    managers: ReadingManagers,
     isStandalone?: boolean,
     noRegularEmoji?: boolean,
     noSearchGroups?: boolean,
@@ -498,6 +513,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
   }
 
   public init() {
+    const managers = bindManagersToSession(this.managers);
     super.init();
     this.init = undefined;
 
@@ -587,18 +603,18 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
     const mainSetsResult = this.mainSets?.();
     const promise = Promise.all([
       !this.preloaderDelay ? undefined : pause(this.preloaderDelay),
-      !this.noRegularEmoji && this.managers.appEmojiManager.getRecentEmojis('native'),
-      !this.isStandalone && this.managers.appEmojiManager.getRecentEmojis('custom'),
+      !this.noRegularEmoji && managers.appEmojiManager.getRecentEmojis('native'),
+      !this.isStandalone && managers.appEmojiManager.getRecentEmojis('custom'),
       !this.noPacks && (
-        this.canUsePremiumEmojiAlways ? this.managers.appEmojiManager.getCustomEmojis() :
+        this.canUsePremiumEmojiAlways ? managers.appEmojiManager.getCustomEmojis() :
         Promise.resolve(apiManagerProxy.isPremiumFeaturesHidden()).then((isPremiumPurchaseHidden) => {
-          return isPremiumPurchaseHidden ? undefined : this.managers.appEmojiManager.getCustomEmojis();
+          return isPremiumPurchaseHidden ? undefined : managers.appEmojiManager.getCustomEmojis();
         })
       ),
       mainSetsResult && Promise.all(Array.isArray(mainSetsResult) ? mainSetsResult : [mainSetsResult]),
       this.additionalSets?.(),
       this.additionalLocalStickerSet?.(),
-      !this.noRegularEmoji && this.managers.appEmojiManager.getEmojiVariants()
+      !this.noRegularEmoji && managers.appEmojiManager.getEmojiVariants()
     ]).then(([_, recent, recentCustom, sets, mainSets, additionalSets, additionalLocalStickerSet, emojiVariants]) => {
       this.emojiVariants = emojiVariants || {};
       this.applySavedEmojiVariants();
@@ -1248,7 +1264,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
       if(showToast) {
         const a = anchorCallback(() => {
           hideToast();
-          appImManager.openPremiumBot();
+          hotReloadGuard.appImManager.openPremiumBot();
         });
         toastNew({
           langPackKey: 'CustomEmoji.PremiumAlert',

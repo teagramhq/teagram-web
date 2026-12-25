@@ -31,7 +31,8 @@ vi.mock('@components/chat/bubbleParts/solidMessageText', () => ({
 }));
 
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({
-  default: (props: {children: JSX.Element}) => props.children
+  default: (props: {children: JSX.Element}) => props.children,
+  hotReloadGuard: {openInstantViewInAppBrowser: richMessageMocks.openInstantView}
 }));
 
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({

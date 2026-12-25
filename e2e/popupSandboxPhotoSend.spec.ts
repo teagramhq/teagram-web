@@ -7,8 +7,8 @@ import {test} from './workerContext';
 // * `declared` is the type the file says it is, where that is not what its bytes are
 type Picture = {name: string, type: string, declared?: string, broken?: boolean};
 
-async function openSandbox(page: Page) {
-  await page.goto('/?popups=1');
+async function openSandbox(page: Page, server = '/') {
+  await page.goto(server + '?popups=1');
   await page.waitForFunction(() => !!window.popupSandbox, null, {timeout: 90_000});
   await page.evaluate(() => window.popupSandbox.ready());
 }
@@ -19,8 +19,8 @@ async function openSendPopup(page: Page, pictures: Picture[], {failEncoding = fa
   await page.evaluate(async({pictures, failEncoding, width, height, type}) => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+    const {chatStub} = await window.e2eImport(fixturesPath);
     chatStub.input.verifyEphemeralCommand = () => true;
     chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
 
@@ -173,6 +173,10 @@ test('a popup closed while Send is checking sends nothing, and says nothing', as
 // two frames, 8 by 8 px
 const ANIMATED_GIF = 'R0lGODlhCAAIAIAAAP8AAAAA/yH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAACAAIAAACMQRBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEARBEAUAIfkEABQAAAAsAAAAAAgACAAAAjEMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAMwzAFADs=';
 
+// * a module can be stood in for only where it is served on its own: the bundling server of the popup
+// * suites keeps another that does, and names it here
+const moduleTest = test.extend<{modulesURL: string}>({modulesURL: [undefined, {option: true}]});
+
 // * whether a video can be made of a GIF, and of one this small, differs between browsers
 const standInForConverter = (page: Page, canConvert: boolean) => page.route(/helpers\/gifToVideo/, (route) => route.fulfill({
   contentType: 'text/javascript',
@@ -188,14 +192,14 @@ for(const [canConvert, type, shown, how] of [
   [true, 'video/mp4', 'video', 'made a video'],
   [false, 'image/gif', 'img', 'as itself where no video can be made']
 ] as const) {
-  test(`a GIF named and typed as a JPEG goes out as an animation, ${how}`, async({page}) => {
+  moduleTest(`a GIF named and typed as a JPEG goes out as an animation, ${how}`, async({page, modulesURL}) => {
     await standInForConverter(page, canConvert);
-    await openSandbox(page);
+    await openSandbox(page, modulesURL);
     await page.evaluate(async(base64) => {
       const popupPath = '/src/components/popups/newMedia.tsx';
       const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-      const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-      const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+      const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+      const {chatStub} = await window.e2eImport(fixturesPath);
       chatStub.input.verifyEphemeralCommand = () => true;
       chatStub.input.showSlowModeTooltipIfNeeded = () => Promise.resolve(false);
       const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -290,6 +294,25 @@ test('a PNG pasted while Send is still checking is not sent as it was', async({p
 
   const sent = await sentPictures(page);
   expect(sent.map(({type}) => type)).toEqual(['image/jpeg', 'image/jpeg']);
+});
+
+// the field it came from may ask first, and for as long as the user takes to answer
+test('a PNG pasted while Send is still checking with the field it came from is not sent as it was', async({page}) => {
+  const popup = await openSendPopup(page, [{name: 'photo.jpg', type: 'image/jpeg'}]);
+
+  await page.evaluate(() => {
+    const {input} = (window as any).chatStub;
+    input.isSendingConfirmed = () => new Promise((resolve) => (window as any).confirmSending = () => resolve(true));
+    input.resetSendingFlags = () => (window as any).sendSettled = true;
+  });
+  await popup.locator('.btn-primary').first().click();
+  await page.waitForFunction(() => !!(window as any).confirmSending);
+  await pastePng(page);
+  await page.evaluate(() => (window as any).confirmSending());
+
+  await page.waitForFunction(() => !!(window as any).sendSettled);
+  expect(await hasSent(page)).toBe(false);
+  await expect(page.locator('.toast.is-visible')).toHaveText('Attachments changed, so nothing was sent. Send again.');
 });
 
 test('a JPEG over the size limit that cannot be resized is held back', async({page}) => {
@@ -553,8 +576,8 @@ test('a saved GIF whose spoiler preview fails is named in the message', async({p
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-    const {chatStub, documents} = await import(/* @vite-ignore */ fixturesPath);
+    const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+    const {chatStub, documents} = await window.e2eImport(fixturesPath);
     window.createImageBitmap = (() => Promise.reject(new Error('no preview'))) as typeof window.createImageBitmap;
     const gif = {
       ...documents.sticker,
@@ -610,7 +633,7 @@ test('the popup waits for its spoiler and file previews to load before it opens'
 /** How many dialogs hold the chat behind them back. */
 const overlays = (page: Page) => page.evaluate(async() => {
   const path = '/src/helpers/overlayCounter.ts';
-  const {default: overlayCounter} = await import(/* @vite-ignore */ path);
+  const {default: overlayCounter} = await window.e2eImport(path);
   return overlayCounter.overlaysActive as number;
 });
 
@@ -627,7 +650,7 @@ for(const type of ['media', 'document']) {
     expect(await overlays(page)).toBe(0);
     await page.evaluate(async() => {
       const path = '/src/components/confirmationPopup.ts';
-      const {default: confirmationPopup} = await import(/* @vite-ignore */ path);
+      const {default: confirmationPopup} = await window.e2eImport(path);
       confirmationPopup({titleLangKey: 'ConfirmPayment', button: {langKey: 'OK'}}).catch(() => {});
     });
     await expect(page.locator('.popup-confirmation.active')).toHaveCount(1);
@@ -641,12 +664,12 @@ for(const type of ['media', 'document']) {
  */
 const draftInComposer = (page: Page, {editing = false} = {}) => page.evaluate(async(editing) => {
   const rootScopePath = '/src/lib/rootScope.ts';
-  const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
+  const {default: rootScope} = await window.e2eImport(rootScopePath);
   const {managers} = rootScope;
   const drafts = (window as any).drafts = {composer: 0, saved: [] as string[]};
   const appDraftsManager = {syncDraft: ({localDraft}: {localDraft: {message: string}}) => Promise.resolve(void drafts.saved.push(localDraft.message))};
   const popupPath = '/src/components/popups/indexTsx.tsx';
-  const {default: PopupElement} = await import(/* @vite-ignore */ popupPath);
+  const {default: PopupElement} = await window.e2eImport(popupPath);
   // popups keep managers of their own
   PopupElement.MANAGERS = rootScope.managers = new Proxy(managers, {
     get: (target, key) => key === 'appDraftsManager' ? appDraftsManager : (target as any)[key]
@@ -667,8 +690,8 @@ async function openWithEncodeHeld(page: Page, {editing = false, composer = 'a dr
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+    const {chatStub} = await window.e2eImport(fixturesPath);
     (window as any).chatStub = chatStub;
     const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -964,7 +987,7 @@ test('a photo a group does not allow is not sent', async({page}) => {
 
   await page.evaluate(async() => {
     const rootScopePath = '/src/lib/rootScope.ts';
-    const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
+    const {default: rootScope} = await window.e2eImport(rootScopePath);
     const {managers} = rootScope;
     const appChatsManager = {hasRights: (_chatId: number, action: string) => Promise.resolve(action !== 'send_photos')};
     rootScope.managers = new Proxy(managers, {
@@ -985,8 +1008,8 @@ test('a PNG goes into a rich message as an uploaded JPEG', async({page}) => {
   await page.evaluate(async() => {
     const popupPath = '/src/components/popups/newMedia.tsx';
     const fixturesPath = '/src/components/popupSandbox/fixtures.ts';
-    const {default: showNewMediaPopup} = await import(/* @vite-ignore */ popupPath);
-    const {chatStub} = await import(/* @vite-ignore */ fixturesPath);
+    const {default: showNewMediaPopup} = await window.e2eImport(popupPath);
+    const {chatStub} = await window.e2eImport(fixturesPath);
     const canvas = Object.assign(document.createElement('canvas'), {width: 800, height: 600});
     canvas.getContext('2d').fillRect(400, 0, 400, 600);
     const blob = await new Promise<Blob>((resolve) => canvas.toBlob(resolve, 'image/png'));
@@ -1016,9 +1039,9 @@ async function priceMessages(page: Page, {skipped}: {skipped: boolean}) {
     const rootScopePath = '/src/lib/rootScope.ts';
     const interceptorPath = '/src/components/chat/paidMessagesInterceptor.ts';
     const starsPath = '/src/stores/stars.ts';
-    const {default: rootScope} = await import(/* @vite-ignore */ rootScopePath);
-    const {default: PaidMessagesInterceptor} = await import(/* @vite-ignore */ interceptorPath);
-    const {default: useStars} = await import(/* @vite-ignore */ starsPath);
+    const {default: rootScope} = await window.e2eImport(rootScopePath);
+    const {default: PaidMessagesInterceptor} = await window.e2eImport(interceptorPath);
+    const {default: useStars} = await window.e2eImport(starsPath);
 
     const chat = (window as any).chatStub;
     const {managers} = rootScope;
@@ -1177,13 +1200,12 @@ test('the media editor puts half-transparent colours of a PNG on white', async({
   await openSandbox(page);
 
   const pixels = await page.evaluate(async() => {
-    const webglPath = '/src/components/mediaEditor/webgl';
     const renderPath = '/src/components/mediaEditor/finalRender/renderToImage.ts';
     const adjustmentsPath = '/src/components/mediaEditor/adjustments.ts';
-    const {initWebGL} = await import(/* @vite-ignore */ `${webglPath}/initWebGL.ts`);
-    const {draw} = await import(/* @vite-ignore */ `${webglPath}/draw.ts`);
-    const {default: renderToImage} = await import(/* @vite-ignore */ renderPath);
-    const {adjustmentsConfig} = await import(/* @vite-ignore */ adjustmentsPath);
+    const {initWebGL} = await window.e2eImport('/src/components/mediaEditor/webgl/initWebGL.ts');
+    const {draw} = await window.e2eImport('/src/components/mediaEditor/webgl/draw.ts');
+    const {default: renderToImage} = await window.e2eImport(renderPath);
+    const {adjustmentsConfig} = await window.e2eImport(adjustmentsPath);
 
     const makeCanvas = () => Object.assign(document.createElement('canvas'), {width: 30, height: 10});
 

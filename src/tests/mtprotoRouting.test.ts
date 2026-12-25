@@ -216,6 +216,8 @@ describe('private embedded target runtime routing', () => {
       dc1_server_salt: '11'.repeat(8)
     } as any);
     vi.spyOn(privateSessionStorage, 'get').mockResolvedValue(undefined as any);
+    // getNetworker does not await this write: unmocked, it opens IndexedDB and logs after the file has ended
+    vi.spyOn(PrivateAccountController, 'update').mockResolvedValue(undefined as any);
 
     await expect(manager.getNetworker(1)).resolves.toBe(networker);
 
