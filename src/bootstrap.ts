@@ -26,7 +26,7 @@ import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
-import {dropWaitingLink, refuseOpenedLinks} from '@helpers/refusedServerLink';
+import {dropWaitingLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {storeUsernameDraft} from '@helpers/serverUsername';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
@@ -471,12 +471,14 @@ async function boot() {
       invite !== undefined && invite !== capturedFragment;
   };
   let rejectedStartupFragment = false;
+  let unreadStartupFragment = false;
   if(startupFragment) {
     const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     const valid = await validation;
     if(replaced()) return boot();
     rejectedStartupFragment = !valid;
+    unreadStartupFragment = valid === undefined;
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
@@ -514,6 +516,9 @@ async function boot() {
       const unreadable = fragment.startsWith('#~') && !await isReadableFragment(fragment);
       if(replaced()) return boot();
       await dropWaitingLink(savedHost, unreadable, fragment);
+    } else if(unreadStartupFragment) {
+      // Teagram's server keeps quiet about a link it rejects, but not about one it never read
+      refuseServerLink('Teagram.Server.LinkUnopened', DEFAULT_SERVER_HOST);
     }
     // only now, so that starting again with a newer link keeps a server change under way
     try {

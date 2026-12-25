@@ -9,16 +9,19 @@ export const mayLoadFragmentDecoder = (fragment: string) => /^#~(?!(?:[A-P]|[a-z
 const log = logger('BOOT');
 const loadDecoder = () => import('@lib/fragmentLink');
 
+// Retried once. Without a decoder nothing is read, and startup goes on as for a link that can't be
+async function tryLoadDecoder() {
+  try {
+    return await loadDecoder().catch(loadDecoder);
+  } catch(error) {
+    log.error('loading the link decoder failed', error);
+  }
+}
+
 // Whether a refused code can be read at all; which line the refusal shows depends on it.
 export async function isReadableFragment(fragment: string) {
-  let decoder: Awaited<ReturnType<typeof loadDecoder>>;
-  try {
-    decoder = await loadDecoder().catch(loadDecoder);
-  } catch(error) {
-    // a decoder that does not load reads nothing, and the link is refused all the same
-    log.error('loading the link decoder failed', error);
-    return false;
-  }
+  const decoder = await tryLoadDecoder();
+  if(!decoder) return false;
   const {decodeFragmentLink, FragmentLinkError} = decoder;
   try {
     decodeFragmentLink(fragment);
@@ -54,15 +57,18 @@ export async function validateStartupFragment(fragment: string, config: TeagramD
   return validateFragmentLink(fragment, isDefaultServer);
 }
 
-export async function clearIfCurrent(fragment: string, validation: Promise<boolean>) {
+export async function clearIfCurrent(fragment: string, validation: Promise<boolean | undefined>) {
   if(!await validation && location.hash === fragment) {
     history.replaceState(history.state, '', `${location.pathname}${location.search}`);
   }
 }
 
+// `undefined` is a link that was not read, as the decoder did not load: it is rejected all the same
 export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
-  const {decodeFragmentLink, FragmentLinkError, isDispatchableFragment} = await loadDecoder().catch(loadDecoder);
+  const decoder = await tryLoadDecoder();
+  if(!decoder) return;
+  const {decodeFragmentLink, FragmentLinkError, isDispatchableFragment} = decoder;
   let link;
   try {
     link = decodeFragmentLink(fragment);

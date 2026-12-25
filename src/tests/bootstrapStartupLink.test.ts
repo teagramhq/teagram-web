@@ -147,6 +147,42 @@ describe('a startup link replaced while it is read, with another server saved', 
   }, 60_000);
 });
 
+describe('a startup link whose decoder does not load', () => {
+  beforeEach(() => {
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+  });
+
+  afterEach(() => {
+    vi.doUnmock('@lib/fragmentLink');
+    vi.restoreAllMocks();
+    mocks.saved.mockClear();
+    mocks.own.mockClear();
+    document.body.replaceChildren();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['another server is saved', 'chat.example', chatLink(), 'chat.example', 'saved'],
+    ['another server is saved, and it names a host', 'chat.example', chatLink('web.teagram.io'), 'chat.example', 'saved'],
+    ['no server is saved', '', chatLink(), 'web.teagram.io', 'own'],
+    ['Teagram\'s server is saved, and it names a host', 'web.teagram.io', chatLink('web.teagram.io'), 'web.teagram.io', 'own']
+  ] as const)('leaves the address, is told, and startup goes on when %s', async(_name, choice, hash, host, card) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    if(choice) localStorage.setItem(SERVER_CHOICE_KEY, choice);
+    open(hash);
+
+    await start();
+
+    expect(document.body.textContent).not.toContain('Could not start');
+    expect(location.hash).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host});
+    expect(mocks[card]).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalled();
+  }, 60_000);
+});
+
 describe('a start right after the server card reloaded the page', () => {
   const stored = (host: string) => ({
     host,
