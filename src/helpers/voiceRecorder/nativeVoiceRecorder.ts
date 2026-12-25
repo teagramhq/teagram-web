@@ -43,6 +43,9 @@ export default class NativeVoiceRecorder {
   };
 
   private stream: MediaStream;
+  // A start() under way. stop() calls it off, and what it holds is let go there
+  // and then, however long its worklet takes to load.
+  private pendingStart: {canceled?: boolean, release?: () => Promise<void>};
   private audioContext: AudioContext;
   private workletNode: AudioWorkletNode;
   private encoder: AudioEncoder;
@@ -72,17 +75,26 @@ export default class NativeVoiceRecorder {
 
   public async start(): Promise<void> {
     if(this.state !== 'inactive') return;
+    const pending: NativeVoiceRecorder['pendingStart'] = this.pendingStart = {};
 
     // Reuse the call stack's getUserMedia chokepoint: if the selected mic is
     // gone it strips the deviceId, clears the stale appSettings.callDevices.
     // microphoneId and retries on the OS default — same self-healing as calls.
-    this.stream = await getStream({audio: this.config.mediaTrackConstraints});
+    const stream = await getStream({audio: this.config.mediaTrackConstraints});
+    if(pending.canceled) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    this.stream = stream;
+    pending.release = () => this.abortStart();
 
     try {
       this.audioContext = new AudioContext({sampleRate: this.config.encoderSampleRate});
       this.sourceNode = this.audioContext.createMediaStreamSource(this.stream);
 
       await this.audioContext.audioWorklet.addModule(voiceCaptureWorkletUrl);
+      if(pending.canceled) return;
 
       this.workletNode = new AudioWorkletNode(this.audioContext, VOICE_CAPTURE_PROCESSOR, {
         numberOfInputs: 1,
@@ -115,10 +127,14 @@ export default class NativeVoiceRecorder {
       // outputs are silent (we never write to them).
       this.workletNode.connect(this.audioContext.destination);
     } catch(err) {
+      // a called off start has its context closed under it: nothing to report
+      if(pending.canceled) return;
+      this.pendingStart = undefined;
       await this.abortStart();
       throw err;
     }
 
+    this.pendingStart = undefined;
     this.state = 'recording';
     this.encoderTimestampUs = 0;
     this.opusHeadCaptured = false;
@@ -204,7 +220,16 @@ export default class NativeVoiceRecorder {
   }
 
   public async stop(): Promise<void> {
-    if(this.state === 'inactive') return;
+    if(this.state === 'inactive') {
+      const pending = this.pendingStart;
+      if(pending && !pending.canceled) {
+        pending.canceled = true;
+        await pending.release?.();
+      }
+
+      return;
+    }
+
     this.state = 'inactive';
 
     try {

@@ -1050,7 +1050,8 @@ export default class ChatRecording {
       this.recorder.config.mediaTrackConstraints = microphoneId ? {deviceId: {exact: microphoneId}} : true;
     }
 
-    this.recorder.start().then(() => {
+    // * returned, so that nothing else starts until this one is over
+    return this.recorder.start().then(() => {
       // * the chat went while the microphone was being asked for: it is let go at once, nothing recorded
       if(this.destroyed) {
         this.recordCanceled = true;
@@ -1365,6 +1366,9 @@ export default class ChatRecording {
     // microphone - or the camera - go, which nothing else would.
     if(this.active) {
       this.onCancelRecordClick();
+    } else {
+      // one still starting may hold the microphone already
+      this.recorder?.stop();
     }
 
     // The round-preview element lives on <body>, outside the input subtree, so

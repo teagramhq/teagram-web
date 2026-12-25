@@ -59,4 +59,35 @@ describe('NativeVoiceRecorder start', () => {
     expect(log).toHaveBeenCalledWith('[NativeVoiceRecorder] close error:', closeError);
     log.mockRestore();
   });
+
+  test('lets a microphone granted after the start was called off go at once', async() => {
+    let grant: () => void;
+    vi.stubGlobal('navigator', {mediaDevices: {getUserMedia: () => new Promise((resolve) => {
+      grant = () => resolve({getTracks: () => [track]});
+    })}});
+    const recorder = new NativeVoiceRecorder();
+    const started = recorder.start();
+
+    await recorder.stop();
+    grant();
+    await started;
+
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(addModule).not.toHaveBeenCalled();
+    expect(recorder.state).toBe('inactive');
+  });
+
+  test('says nothing of a worklet that fails after the start was called off', async() => {
+    let fail: (error: Error) => void;
+    addModule.mockImplementation(() => new Promise((resolve, reject) => fail = reject));
+    const recorder = new NativeVoiceRecorder();
+    const started = recorder.start();
+    await vi.waitFor(() => expect(addModule).toHaveBeenCalled());
+
+    await recorder.stop();
+    fail(new DOMException('closed', 'AbortError'));
+
+    await expect(started).resolves.toBeUndefined();
+    expect(close).toHaveBeenCalledOnce();
+  });
 });
