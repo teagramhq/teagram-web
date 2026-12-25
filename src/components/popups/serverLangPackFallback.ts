@@ -9,14 +9,29 @@ function needsLocalFallback(string: LangPackString | undefined, key: string) {
   return !string || (string._ === 'langPackString' && (!string.value || string.value === key));
 }
 
-export async function ensureServerLangPackFallbacks() {
+export function ensureServerLangPackFallbacks() {
+  return ensureLangPackFallbacks((key) => key.startsWith(SERVER_LANG_PACK_PREFIX));
+}
+
+/** Words `key` from the bundled pack where the cached one lacks it: false when neither has it */
+export async function ensureLangPackString(key: LangPackKey) {
+  try {
+    await ensureLangPackFallbacks((wanted) => wanted === key);
+  } catch(error) {
+    console.error(error);
+  }
+
+  return !needsLocalFallback(I18n.strings.get(key), key);
+}
+
+async function ensureLangPackFallbacks(isWanted: (key: string) => boolean) {
   const cachedPack = await I18n.getCacheLangPack(true);
   const localPack = await I18n.loadLocalLangPack();
   const cachedStrings = new Map(cachedPack?.strings.map((string) => [string.key, string]));
-  const localServerStrings = localPack.strings.filter(({key}) => key.startsWith(SERVER_LANG_PACK_PREFIX));
-  const localStrings = new Map(localServerStrings.map((string) => [string.key, string]));
+  const wantedStrings = localPack.strings.filter(({key}) => isWanted(key));
+  const localStrings = new Map(wantedStrings.map((string) => [string.key, string]));
 
-  for(const {key} of localServerStrings) {
+  for(const {key} of wantedStrings) {
     const cachedString = cachedStrings.get(key);
     const activeString = I18n.strings.get(key as LangPackKey);
     if(needsLocalFallback(activeString, key)) {
@@ -25,7 +40,7 @@ export async function ensureServerLangPackFallbacks() {
   }
 
   if(!cachedPack) return;
-  const fallbackStrings = localServerStrings.filter(({key}) => needsLocalFallback(cachedStrings.get(key), key));
+  const fallbackStrings = wantedStrings.filter(({key}) => needsLocalFallback(cachedStrings.get(key), key));
   if(!fallbackStrings.length) return;
 
   const fallbackKeys = new Set(fallbackStrings.map(({key}) => key));

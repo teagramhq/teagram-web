@@ -126,6 +126,18 @@ defineStories('Confirmations', [
     }
   },
   {
+    id: 'deleteDialog/basic-group-creator',
+    title: 'Delete group — basic group creator',
+    managers: {
+      appPeersManager: {isSavedDialog: () => false, getDialogType: () => 'group'},
+      appChatsManager: {hasRights: () => true}
+    },
+    open: async(ctx) => {
+      const {default: showDeleteDialogPopup} = await import('@components/popups/deleteDialog');
+      showDeleteDialogPopup(ctx.peer('group'));
+    }
+  },
+  {
     id: 'sendNow/one',
     title: 'Send scheduled message now',
     open: async(ctx) => {

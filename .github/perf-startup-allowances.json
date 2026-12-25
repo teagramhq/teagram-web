@@ -38,5 +38,10 @@
     "bytes": 3980,
     "reason": "Web performance at scale run 50972405050 measured 2,838 B of chat-list growth at c5f6fd0 (4,483,400 to 4,486,238 B): the cross-tab passcode storage lock, the re-read of the stored record before each write, rejecting failed passcode writes the compare-and-write restore after a failed migration, rejecting saves when the lock is refused and treating a pending passcode setup as on. A local private build adds 273 B for comparing the record before a passcode removal deletes it and rejecting a write when the passcode mode cannot be read, and 322 B for keeping the last record read or written so an unchanged one is not decrypted again. Web performance at scale at 739952c measured 3,386 B; local private builds of the next change add at most 228 B across the startup chunks for dropping the cached values of a refused write and waiting for every clear of a logout. Web performance at scale at b087f23 measured 3,959 B with the passcode mode of the settings taken from the disk on every read and write; later changes brought it to 3,958 B at 13d9266, and a local private build takes 66 B off for writing over the last record without reading and serializing it whole. Within the 4,000 B policy cap",
     "issue": "MAIN-5169"
+  },
+  {
+    "bytes": 800,
+    "reason": "Deleting a basic group for everyone must never be offered without its warning, so the delete dialog words it, and the left-but-not-cleared toast, from the bundle when the cached language pack lacks them. Local private builds put the chat-list chunks about 770 B over the base",
+    "issue": "MAIN-5641"
   }
 ]

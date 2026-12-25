@@ -12,6 +12,11 @@ const failed = (langPackKey: LangPackKey) => (error: unknown) => {
   toastNew({langPackKey});
 };
 
+// * a cached language pack can be older than the bundle, and then a string added since reads as its key
+const hasString = (key: LangPackKey) => import('@components/popups/serverLangPackFallback')
+.then((fallback) => fallback.ensureLangPackString(key))
+.catch(() => false);
+
 /**
  * Leaves a group or a channel, and with `flush` clears what is left of it here as well: a basic
  * group stays in the list with its history once we have left it. A channel or a supergroup goes with
@@ -23,7 +28,10 @@ export function leaveChat(peerId: PeerId, flush?: boolean) {
   if(!flush) return promise;
 
   // * we are out by then: a failed clearing is not a refused leave
-  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch(failed('Teagram.LeftNotCleared')));
+  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch(async(error) => {
+    const langPackKey: LangPackKey = 'Teagram.LeftNotCleared';
+    failed(await hasString(langPackKey) ? langPackKey : 'Error.AnError')(error);
+  }));
 }
 
 export default async function showDeleteDialogPopup(
@@ -221,6 +229,11 @@ export default async function showDeleteDialogPopup(
         title = 'DeleteMegaMenu';
         // * the server does not let the creator of a basic group leave it: deleting it is all there is
         const isBasicGroup = peerType === 'group';
+        // * never offered without the words that say the group goes for everyone
+        if(isBasicGroup && !await hasString('Teagram.DeleteGroupForEveryone')) {
+          return failed('Error.AnError')('no warning to delete the group with');
+        }
+
         if(isBasicGroup) {
           description = 'Teagram.DeleteGroupForEveryone';
           descriptionArgs = [peerTitleElement];
