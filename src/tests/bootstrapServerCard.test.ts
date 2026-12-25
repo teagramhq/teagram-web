@@ -1248,6 +1248,75 @@ describe('"Create account" through the reload that drops another server\'s worke
   });
 });
 
+describe('"Use another server" from Settings on a second account slot', () => {
+  it.each([
+    ['Teagram\'s', OWN],
+    ['another', OTHER]
+  ])('lets the host be changed from %s server', async(_name, saved) => {
+    const {card, dependencies} = await setup();
+    // the tab is on the second slot, as for an account being added
+    dependencies.addingAccount.mockReturnValue(true);
+
+    await card.change(saved);
+
+    expect(hostField().readOnly).toBe(false);
+    expect(button('Use Teagram\'s server')).toBeDefined();
+  });
+});
+
+describe('the worker that controls the page', () => {
+  function controlledBy(serverId: string) {
+    const scriptURL = `https://web.teagram.io/sw.js?__tg_server=${serverId}`;
+    Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {scriptURL}}});
+  }
+
+  it('is left by a reload, when another tab saved Teagram\'s server during the probe', async() => {
+    saveOther();
+    controlledBy(ID);
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    dependencies.probeWebSocket.mockImplementation(async() => {
+      localStorage.setItem(SERVER_CHOICE_KEY, OWN);
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, 'default');
+      return true;
+    });
+
+    await card.own(OWN, {baseline: OTHER});
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    // or one registered late for the previous server would control the next page too
+    expect(dependencies.unregisterServiceWorkers).toHaveBeenCalledOnce();
+  });
+
+  it('is left by a reload, when the saved server is another one\'s', async() => {
+    saveOther();
+    controlledBy('default');
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const {card, dependencies} = await setup();
+
+    await card.saved(OTHER, 0);
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Teagram\'s', 'default', (card: Awaited<ReturnType<typeof setup>>['card']) => card.own(OWN)],
+    ['the saved', ID, (card: Awaited<ReturnType<typeof setup>>['card']) => card.saved(OTHER, 0)]
+  ])('stays when it is %s server\'s', async(_name, id, connect) => {
+    if(id === ID) saveOther();
+    controlledBy(id);
+    mocks.resolveServerProfile.mockResolvedValue(profile(id === ID ? OTHER : OWN));
+    const {card, dependencies} = await setup();
+
+    await connect(card);
+
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
 describe('adding an account', () => {
   async function adding() {
     const context = await setup();
