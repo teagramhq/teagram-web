@@ -88,6 +88,7 @@ async function setup(atStartup?: (capture: typeof import('@helpers/capturePrivat
     dropWaitingLink: vi.fn(async() => { capture.getCapturedPrivateUsernameInvite(true); }),
     addingAccount: vi.fn(() => false),
     routeLink: vi.fn(async(_fragment: string) => true),
+    inviteHandedOver: vi.fn(async() => true),
     startApp: vi.fn(async(): Promise<void> => {})
   };
   return {card: createServerCard(dependencies), dependencies, capture};
@@ -899,13 +900,14 @@ describe('a link for a third server, after another tab saved a server during the
     ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(third); }]
   ] as const;
 
-  async function connecting(route?: (dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) => void) {
-    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? new Promise(() => {}) : Promise.resolve(profile(host)));
+  async function connecting(route?: (dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) => void, elsewhere = saveOther) {
+    // the first connection is still being made when the link arrives
+    mocks.resolveServerProfile.mockReturnValueOnce(new Promise(() => {})).mockImplementation(async(host: string) => profile(host));
     const context = await setup();
     route?.(context.dependencies);
     void context.card.own(OWN);
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
-    saveOther();
+    elsewhere();
     return context;
   }
 
@@ -951,7 +953,7 @@ describe('a link for a third server, after another tab saved a server during the
   });
 
   // the real router on a panel whose "Confirm and open" the test presses
-  async function confirming(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+  async function confirming(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void, elsewhere?: () => void) {
     const transfer = later<boolean>();
     const transferTo = vi.fn(() => transfer.promise);
     vi.doMock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
@@ -965,7 +967,7 @@ describe('a link for a third server, after another tab saved a server during the
     // the stubbed location does not follow the address
     vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
     let confirm: () => void;
-    const context = await connecting();
+    const context = await connecting(undefined, elsewhere);
     (location as any).href = 'https://web.teagram.io/';
     const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
     const router = createBootCrossServerRouter(OWN, {
@@ -977,6 +979,7 @@ describe('a link for a third server, after another tab saved a server during the
       addError: () => {}
     });
     context.dependencies.routeLink.mockImplementation((fragment) => router.route(fragment, true));
+    context.dependencies.inviteHandedOver.mockImplementation(() => router.handedOver());
     open(context.capture);
     await vi.waitFor(() => expect(confirm).toBeDefined());
     confirm();
@@ -1005,6 +1008,59 @@ describe('a link for a third server, after another tab saved a server during the
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(reload).not.toHaveBeenCalled();
     expect(context.dependencies.startApp).toHaveBeenCalledOnce();
+  });
+
+  // only a reload ends the hold of a worker left from a server used before
+  describe.each([
+    ['a server saved in another tab', saveOther],
+    ['Teagram\'s own server', () => {}]
+  ])('connecting %s under the worker of an earlier one', (_name, elsewhere) => {
+    async function held() {
+      Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+      const context = await confirming(links[1][1], elsewhere);
+      await vi.waitFor(() => expect(context.dependencies.inviteHandedOver).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(reload).not.toHaveBeenCalled();
+      return context;
+    }
+
+    it('reloads only once the invite has arrived in its tab', async() => {
+      const {transfer} = await held();
+
+      transfer.resolve(true);
+
+      await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    });
+
+    it('leaves the reload to "Try again" when the invite did not arrive', async() => {
+      const {transfer} = await held();
+
+      transfer.resolve(false);
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+      expect(reload).not.toHaveBeenCalled();
+      press('Try again');
+
+      expect(reload).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('follows a save found by the connection only once an invite has arrived', async() => {
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    const {card, dependencies} = await setup();
+    const transfer = later<boolean>();
+    dependencies.inviteHandedOver.mockReturnValue(transfer.promise);
+    dependencies.probeWebSocket.mockImplementationOnce(async() => {
+      saveOther();
+      return true;
+    });
+
+    const connecting = card.own(OWN);
+    await vi.waitFor(() => expect(dependencies.inviteHandedOver).toHaveBeenCalled());
+    expect(reload).not.toHaveBeenCalled();
+    transfer.resolve(true);
+    await connecting;
+
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 

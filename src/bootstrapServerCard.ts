@@ -52,6 +52,8 @@ export type ServerCardDependencies = {
   unregisterServiceWorkers: (serverId?: string) => Promise<void>,
   // asks on its own panel about a link that names another server
   routeLink: (fragment: string) => Promise<unknown>,
+  // once no invite is being handed from this page any more: `false` when one did not arrive
+  inviteHandedOver?: () => Promise<boolean>,
   // drops the link waiting for Teagram's server, before `host` is contacted
   dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<void>,
   // a tab that adds an account uses the server the first one does
@@ -230,7 +232,22 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // whose link it is can't be told: it goes, so the reload hands that server nothing
       await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
     }
-    location.reload();
+    if(await mayReload()) location.reload();
+  }
+
+  // A reload cuts off an invite that is still being handed from this page to its new tab, and one
+  // that failed is tried again from here. So a reload the page starts by itself waits for it, and
+  // after a failure is left to the visitor, as "Try again"
+  async function mayReload() {
+    const own = controller;
+    const arrived = await dependencies.inviteHandedOver?.();
+    // a newer action has taken over by now
+    if(controller !== own) return false;
+    if(arrived !== false) return true;
+    onSubmit = () => location.reload();
+    card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true});
+    card.view.show();
+    return false;
   }
 
   // An invite for another server stays held while it is handed over, so what has been asked about is
@@ -610,6 +627,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // The previous server's worker still controls this page: only a reload drops it. Once: a page
       // that was just reloaded goes on, as the app refuses such a worker itself
       if(!options.resume && controlledByAnotherServer(profile.id)) {
+        if(!await mayReload()) return;
         if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
           offerRetry('Teagram.Server.SaveFailed');
           return;
@@ -792,6 +810,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         fail('Teagram.Server.SaveFailed');
         return;
       }
+      if(!await mayReload()) return;
+      // the name as it stands by now
+      keepUsername(host, pressed);
       location.reload();
     }
 

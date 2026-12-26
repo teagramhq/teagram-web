@@ -36,6 +36,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     }
   }
 
+  // the invites handed from this page to their new tabs, by link: a new try replaces one that failed
+  const handovers = new Map<string, Promise<boolean>>();
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
   const pendingTransferFailures: PendingTransferFailure[] = [];
@@ -152,11 +154,12 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         const finishTransfer = (transferred: boolean) => {
           if(transferred) clearSourceHash(fragment);
           else reportTransferFailure();
+          return transferred;
         };
-        void inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
+        handovers.set(fragment, inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
           console.error('invite account handoff failed', error);
-          finishTransfer(false);
-        });
+          return finishTransfer(false);
+        }));
         return;
       } else {
         context.targetWindow.location.replace(targetUrl.href);
@@ -195,7 +198,9 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   });
   retryRoute = (fragment) => { void router.route(fragment, true); };
   router.listen(window);
-  return router;
+  // resolves to whether every invite arrived, which this page must be there for
+  const handedOver = async() => (await Promise.all(Array.from(handovers.values()))).every(Boolean);
+  return Object.assign(router, {handedOver});
 }
 
 export async function routeHostedStartupFragment(

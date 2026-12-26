@@ -63,7 +63,7 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
 });
 vi.mock('@lib/crossServerFragmentBoot', () => ({
   routeHostedStartupFragment: mocks.route,
-  createBootCrossServerRouter: () => ({route: mocks.routeAgain})
+  createBootCrossServerRouter: () => ({route: mocks.routeAgain, handedOver: async() => true})
 }));
 vi.mock('../bootstrapServerCard', () => ({
   createServerCard: (dependencies: any) => {

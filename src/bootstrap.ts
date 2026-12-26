@@ -82,7 +82,7 @@ async function rejectPendingPrivateUsernameInviteHandoff(
   return reject(reason);
 }
 
-type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void};
+type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void, handedOver: () => Promise<boolean>};
 let crossServerRouter: CrossServerRouter | undefined;
 let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
 
@@ -275,6 +275,7 @@ function getServerCard() {
     probeWebSocket,
     unregisterServiceWorkers,
     routeLink: routeCrossServerFragmentFromBootstrap,
+    inviteHandedOver: () => crossServerRouter?.handedOver() ?? Promise.resolve(true),
     dropWaitingLink,
     addingAccount: () => getCurrentAccount() !== 1,
     startApp: startServerApp
