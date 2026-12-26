@@ -456,7 +456,7 @@ async function boot() {
   if(address.startsWith('#~')) getCapturedPrivateUsernameInvite(true);
   let capturedFragment = getCapturedPrivateUsernameInvite();
   startupCaptures = getPrivateUsernameInviteCaptureCount();
-  const startupFragment = address.startsWith('#~') ? address :
+  let startupFragment = address.startsWith('#~') ? address :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   // the latest link wins: one replaced while it is read is left, and startup begins with the newer one
   const replaced = () => {
@@ -486,6 +486,8 @@ async function boot() {
   }
 
   if(config) {
+    // as below
+    address = startupFragment = capturedFragment = undefined;
     await bootConfiguredServer(config, deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined);
     return;
   }
@@ -502,7 +504,7 @@ async function boot() {
     const savedHost = normalizeChoice(savedChoice);
 
     // With another server saved, a link without a host is refused before anything connects.
-    const captured = getCapturedPrivateUsernameInvite();
+    let captured = getCapturedPrivateUsernameInvite();
     if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const {isReadableFragment} = await import('@helpers/validateFragmentLink');
@@ -521,8 +523,9 @@ async function boot() {
       console.error('Could not forget the server change', error);
     }
 
-    // the closure above would otherwise keep a link's code in memory while the page connects
-    address = capturedFragment = undefined;
+    // boot() stays suspended while the page connects, and keeps in memory what it still holds: a
+    // link's code goes first
+    address = startupFragment = capturedFragment = captured = undefined;
 
     // the card checked this server and reloaded the page
     const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;
