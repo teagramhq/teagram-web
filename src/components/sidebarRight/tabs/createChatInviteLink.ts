@@ -47,8 +47,8 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
       answered = true;
       setLink(newLink);
     }, (error: ApiError) => {
-      // * the type only, here and below: no invite link is logged
-      log.error('invite link not loaded', error?.type);
+      // * the type or name only, here and below: no invite link is logged
+      log.error('invite link not loaded', error?.type ?? error?.name);
       toastNew({langPackKey: 'Error.AnError'});
     });
   };
@@ -73,7 +73,7 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
     setRevoking(true);
     const result = await managers.appProfileManager.revokeChatInviteLink(chatId, shown, makingPrivate)
     .catch((error: ApiError): undefined => {
-      log.error('invite link not revoked', error?.type);
+      log.error('invite link not revoked', error?.type ?? error?.name);
     });
     setRevoking(false);
 
@@ -83,8 +83,9 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
         setLink(result.link);
         break;
       case 'created':
+      case 'none':
         rootScope.dispatchEventSingle('chat_invite_link_revoked', {chatId, olderLink: undefined});
-        setLink(result.link);
+        setLink(result.kind === 'created' ? result.link : undefined);
         break;
       case 'failed':
         setLink(undefined);

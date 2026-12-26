@@ -1060,6 +1060,48 @@ describe('invite link logging', () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  function loggedError(value: unknown) {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    logger('WALK-TEST', LogTypes.Error, true).error('x', value);
+    return consoleError.mock.calls[0];
+  }
+
+  it('cuts the link out of an argument that holds itself', () => {
+    const value: any = {text: LINK, list: [] as unknown[], map: new Map()};
+    value.self = value;
+    value.list.push(value);
+    value.map.set('back', value);
+
+    const written = loggedError(value).slice(-1)[0];
+
+    expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
+    expect(written.self).toBe(written);
+    expect(written.list[0]).toBe(written);
+    expect(written.map.get('back')).toBe(written);
+    expect(value.text).toBe(LINK);
+    expect(value.self).toBe(value);
+  });
+
+  it('cuts the link out from however deep it is', () => {
+    let value: any = {text: LINK};
+    for(let level = 0; level < 11; ++level) value = {inner: value};
+
+    let written = loggedError(value).slice(-1)[0];
+    for(let level = 0; level < 11; ++level) written = written.inner;
+
+    expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
+  });
+
+  it('names what stopped an argument from being read, and writes none of it', () => {
+    const written = loggedError({
+      get broken(): string {
+        throw new TypeError(LINK);
+      }
+    });
+
+    expect(written.slice(-2)).toEqual(['[unreadable]', 'TypeError']);
+  });
+
   it.each([
     ['contacts.getContactsByIds', 'id'],
     ['messages.getCustomEmojiDocuments', 'document_id']

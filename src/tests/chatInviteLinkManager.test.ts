@@ -247,6 +247,21 @@ describe('chat invite link revocation', () => {
     expect(log.error.mock.calls).toEqual([[expect.any(String), 'FLOOD_WAIT_60']]);
   });
 
+  it('logs the name of a failure that has no type', async() => {
+    const {manager, server, log} = setup({link: OLD});
+    server.create = () => Promise.reject(new TypeError(OLD));
+
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({kind: 'failed'});
+    expect(log.error.mock.calls).toEqual([[expect.any(String), 'TypeError']]);
+  });
+
+  it('reports that none was made of a public chat', async() => {
+    const {manager, exports} = setup({link: OLD, usernames: ['public']});
+
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({kind: 'none'});
+    expect(exports()).toBe(0);
+  });
+
   it('fails when the live link cannot be told from the revoked one', async() => {
     const {manager, server, exports, expire} = setup({link: OLD});
     server.revoke = async() => {
@@ -463,6 +478,24 @@ describe('an export the server does not answer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(fullChat.exported_invite.link).toBe(NEW);
     await expect(manager.getChatInviteLink(CHAT_ID)).resolves.toBe(NEW);
+    expect(exports()).toBe(1);
+  });
+
+  it('publishes the link it brings after a revocation of another', async() => {
+    vi.useFakeTimers();
+    const {manager, server, fullChat, exports, answer} = setupHeldExport();
+
+    const load = expect(manager.getChatInviteLink(CHAT_ID)).rejects.toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await load;
+
+    server.link = OLD;
+    const revocation = manager.revokeChatInviteLink(CHAT_ID, OLD);
+    await vi.advanceTimersByTimeAsync(0);
+    answer(NEW);
+
+    await expect(revocation).resolves.toEqual({kind: 'created', link: NEW});
+    expect(fullChat.exported_invite.link).toBe(NEW);
     expect(exports()).toBe(1);
   });
 

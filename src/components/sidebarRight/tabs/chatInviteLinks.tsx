@@ -10,7 +10,10 @@ import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import rootScope from '@lib/rootScope';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
+import {logger} from '@lib/logger';
 import type {AppChatInviteLinksTab} from '@components/solidJsTabs/tabs';
+
+const log = logger('INVITE-LINKS');
 
 const ChatInviteLinks: Component = () => {
   const [tab] = useSuperTab<typeof AppChatInviteLinksTab>();
@@ -29,7 +32,11 @@ const ChatInviteLinks: Component = () => {
 
   // * a fresh read of the chat can say it is public while the cached one did not
   tab.listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
-    if(updatedChatId === chatId) readUsername();
+    if(updatedChatId !== chatId) return;
+    readUsername().catch((error: ApiError) => {
+      // * the type or name only: no invite link is logged
+      log.error('chat username not read', error?.type ?? error?.name);
+    });
   });
 
   const invite = createChatInviteLink({

@@ -28,8 +28,8 @@ export async function handleMissingInvitees(chatId: ChatId, missingInvitees: Mis
   try {
     inviteLink = await managers.appProfileManager.getChatInviteLink(chatId);
   } catch(error) {
-    // * the type only: no invite link is logged
-    log.error('no invite link for the members not added', (error as ApiError)?.type);
+    // * the type or name only: no invite link is logged
+    log.error('no invite link for the members not added', (error as ApiError)?.type ?? (error as ApiError)?.name);
     notSent();
     return;
   }

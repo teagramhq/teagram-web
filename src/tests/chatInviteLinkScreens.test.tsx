@@ -468,6 +468,35 @@ describe.each([
   });
 });
 
+describe.each([
+  ['Channel Type', ChatType],
+  ['Invite Links', ChatInviteLinks]
+])('%s after a failure that has no type', (_name, component) => {
+  it('logs its name, and none of its message', async() => {
+    const {server, manager} = createServer(OLD);
+    server.read = () => Promise.reject(new TypeError(OLD));
+
+    await open(component, manager);
+    await settle();
+
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TypeError']]);
+  });
+});
+
+describe('Invite Links that cannot read the chat again', () => {
+  it('logs the failure', async() => {
+    const {manager} = createServer(OLD);
+    await open(ChatInviteLinks, manager);
+    await settle();
+
+    mocks.tab.managers.appChatsManager.getChat = () => Promise.reject(new TypeError(OLD));
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await settle();
+
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TypeError']]);
+  });
+});
+
 describe('both invite link screens', () => {
   it('create one link when opened at once', async() => {
     const {server, manager} = createServer();

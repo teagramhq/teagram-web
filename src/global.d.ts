@@ -314,6 +314,8 @@ declare global {
 
   type ApiError = {
     type: ErrorType,
+    /** of what was thrown as an `Error` rather than answered */
+    name?: string,
     stack?: string,
     message?: string,
     code?: number,

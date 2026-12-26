@@ -76,6 +76,13 @@ describe('invite link offered to members who could not be added', () => {
     expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TIMEOUT']]);
   });
 
+  it('has the name of a failure that has no type logged, and none of its message', async() => {
+    mocks.getChatInviteLink.mockRejectedValue(new TypeError('https://web.teagram.io/#~invite'));
+
+    await expect(sentLink()).resolves.toBeUndefined();
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TypeError']]);
+  });
+
   it('is said to be unsent when there is none', async() => {
     await expect(sentLink()).resolves.toBeUndefined();
     expect(mocks.pickUser).not.toHaveBeenCalled();
