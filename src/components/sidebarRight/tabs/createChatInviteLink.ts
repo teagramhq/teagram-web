@@ -3,8 +3,11 @@ import {ChatFull} from '@layer';
 import confirmationPopup from '@components/confirmationPopup';
 import {toastNew} from '@components/toast';
 import ListenerSetter from '@helpers/listenerSetter';
+import {logger} from '@lib/logger';
 import type {AppManagers} from '@lib/managers';
 import rootScope from '@lib/rootScope';
+
+const log = logger('INVITE-LINK');
 
 /**
  * The invite link a screen shows, and its revocation.
@@ -42,7 +45,9 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
     managers.appProfileManager.getChatInviteLink(chatId, makingPrivate).then((newLink) => {
       answered = true;
       setLink(newLink);
-    }, () => {
+    }, (error: ApiError) => {
+      // * the type only, here and below: no invite link is logged
+      log.error('invite link not loaded', error?.type);
       toastNew({langPackKey: 'Error.AnError'});
     });
   };
@@ -66,19 +71,26 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
 
     setRevoking(true);
     const result = await managers.appProfileManager.revokeChatInviteLink(chatId, shown, makingPrivate)
-    .catch((): undefined => undefined);
+    .catch((error: ApiError): undefined => {
+      log.error('invite link not revoked', error?.type);
+    });
     setRevoking(false);
 
-    if(result) {
-      rootScope.dispatchEventSingle('chat_invite_link_revoked', {
-        chatId,
-        olderLink: result.created === false ? result.link : undefined
-      });
-      setLink(result.link);
-    }
-
-    if(!result || result.failed) {
-      toastNew({langPackKey: 'Error.AnError'});
+    switch(result?.kind) {
+      case 'existing':
+        rootScope.dispatchEventSingle('chat_invite_link_revoked', {chatId, olderLink: result.link});
+        setLink(result.link);
+        break;
+      case 'created':
+        rootScope.dispatchEventSingle('chat_invite_link_revoked', {chatId, olderLink: undefined});
+        setLink(result.link);
+        break;
+      case 'failed':
+        setLink(undefined);
+        toastNew({langPackKey: 'Teagram.InviteLink.RevokedNoNew'});
+        break;
+      default:
+        toastNew({langPackKey: 'Error.AnError'});
     }
   };
 

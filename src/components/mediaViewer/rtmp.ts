@@ -96,7 +96,10 @@ export class AppMediaViewerRtmp extends AppMediaViewerBase<never, 'forward', nev
     if(!await showCallAccount(this.joinedCall.accountNumber)) return;
     // * asked again: the link the viewer opened with may be revoked by now
     const url = await AppMediaViewerRtmp.getShareUrl(this.peerId.toChatId(), this.managers)
-    .catch((): undefined => undefined);
+    .catch((error: ApiError): undefined => {
+      // * the type only: no invite link is logged
+      this.log.error('invite link to forward not read', error?.type);
+    });
     if(!url) {
       toastNew({langPackKey: 'Error.AnError'});
       return;

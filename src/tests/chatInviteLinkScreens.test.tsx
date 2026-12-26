@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   collected: [] as Promise<void>[],
   confirm: vi.fn(),
   listeners: new Map<string, Set<(value: any) => void>>(),
+  logError: vi.fn(),
   menus: [] as any[],
   tab: undefined as any,
   toastNew: vi.fn()
@@ -29,6 +30,10 @@ vi.mock('@lib/rootScope', () => ({
       mocks.listeners.get(event)?.forEach((callback) => callback(value));
     }
   }
+}));
+vi.mock('@lib/logger', () => ({
+  logger: () => Object.assign(vi.fn(), {error: mocks.logError, warn: vi.fn(), bindPrefix: () => vi.fn()}),
+  LogTypes: {}
 }));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
 vi.mock('@components/solidJsTabs/promiseCollector', () => ({
@@ -160,6 +165,7 @@ function createServer(link?: string) {
   };
 
   Object.assign(manager, {
+    log: {error: vi.fn()},
     appChatsManager: {getChat: () => mocks.chat},
     appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'})},
     apiManager: {
@@ -277,6 +283,7 @@ beforeEach(() => {
   mocks.listeners.clear();
   mocks.confirm.mockReset().mockResolvedValue(undefined);
   mocks.toastNew.mockReset();
+  mocks.logError.mockReset();
 });
 
 afterEach(() => {
@@ -311,6 +318,7 @@ describe.each([
     expect(screen.canRevoke()).toBe(false);
     expect(exports(server.calls)).toBe(0);
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'INTERNAL']]);
   });
 
   it('says that an error occurred when the link cannot be created', async() => {
@@ -339,6 +347,21 @@ describe.each([
     expect(screen.link()).toBe(shown(component, NEW));
     expect(screen.caption()).not.toContain(STILL_WORKS);
     expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
+  it('says that the link was revoked when no new one can be created', async() => {
+    const {server, manager} = createServer(OLD);
+    server.create = () => Promise.reject({type: 'FLOOD_WAIT_60'});
+    const screen = await open(component, manager);
+    await settle();
+
+    screen.revoke();
+    await settle();
+
+    expect(server.revoked).toEqual([OLD]);
+    expect(screen.link()).toBeUndefined();
+    expect(screen.canRevoke()).toBe(false);
+    expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Teagram.InviteLink.RevokedNoNew'}]]);
   });
 
   it('says that another link coming up is one that still works', async() => {
@@ -378,6 +401,9 @@ describe.each([
     expect(screen.canRevoke()).toBe(true);
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
     expect(exports(server.calls)).toBe(0);
+    // * the failure leaves a trace, without the link
+    expect(mocks.logError).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mocks.logError.mock.calls)).not.toContain('#~');
   });
 
   it('revokes the confirmed link even when another one shows meanwhile', async() => {

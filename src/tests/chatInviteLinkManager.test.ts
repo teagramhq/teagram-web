@@ -55,8 +55,10 @@ function setup(options: {link?: string, rights?: boolean, usernames?: string[]} 
     return fullChat;
   });
 
+  const log = {error: vi.fn()};
   const manager = new AppProfileManager() as any;
   Object.assign(manager, {
+    log,
     apiManager: {invokeApi},
     appChatsManager: {getChat: () => chat},
     appPeersManager: {getInputPeerById: (peerId: PeerId) => ({_: 'inputPeerChannel', channel_id: -peerId})},
@@ -72,6 +74,7 @@ function setup(options: {link?: string, rights?: boolean, usernames?: string[]} 
     server,
     fullChat,
     invokeApi,
+    log,
     expire: manager.expireCachedFullChat as ReturnType<typeof vi.fn>,
     exports: () => count('messages.exportChatInvite')
   };
@@ -170,7 +173,7 @@ describe('chat invite link revocation', () => {
   it('revokes the named link, reads it gone and only then creates a new one', async() => {
     const {manager, server, invokeApi} = setup({link: OLD});
 
-    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({link: NEW, created: true});
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({kind: 'created', link: NEW});
     expect(server.calls).toEqual(['messages.revokeExportedChatInvite', 'fresh read', 'messages.exportChatInvite']);
     // * a revocation sent again by itself could land after the error was shown
     expect(invokeApi).toHaveBeenCalledWith('messages.revokeExportedChatInvite', {
@@ -186,7 +189,7 @@ describe('chat invite link revocation', () => {
       return true;
     };
 
-    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({link: OLDER, created: false});
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({kind: 'existing', link: OLDER});
     expect(exports()).toBe(0);
   });
 
@@ -236,11 +239,24 @@ describe('chat invite link revocation', () => {
     expect(expire).toHaveBeenCalledWith(CHAT_ID);
   });
 
-  it('reports a revocation that counted while no new link could be created', async() => {
-    const {manager, server} = setup({link: OLD});
+  it('reports and logs a revocation that counted while no new link could be created', async() => {
+    const {manager, server, log} = setup({link: OLD});
     server.create = () => Promise.reject({type: 'FLOOD_WAIT_60'});
 
-    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({failed: true});
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).resolves.toEqual({kind: 'failed'});
+    expect(log.error.mock.calls).toEqual([[expect.any(String), 'FLOOD_WAIT_60']]);
+  });
+
+  it('fails when the live link cannot be told from the revoked one', async() => {
+    const {manager, server, exports, expire} = setup({link: OLD});
+    server.revoke = async() => {
+      server.link = 'https://web.teagram.io/#~!';
+      return true;
+    };
+
+    await expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).rejects.toBeTruthy();
+    expect(exports()).toBe(0);
+    expect(expire).toHaveBeenCalledWith(CHAT_ID);
   });
 
   it('creates one link when another caller asks during a revocation', async() => {
@@ -251,7 +267,7 @@ describe('chat invite link revocation', () => {
       manager.getChatInviteLink(CHAT_ID)
     ]);
 
-    expect(revoked.link).toBe(NEW);
+    expect(revoked).toEqual({kind: 'created', link: NEW});
     expect(link).toBe(NEW);
     expect(exports()).toBe(1);
   });

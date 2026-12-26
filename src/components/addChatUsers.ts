@@ -13,6 +13,9 @@ import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
+import {logger} from '@lib/logger';
+
+const log = logger('ADD-USERS');
 
 export async function handleMissingInvitees(chatId: ChatId, missingInvitees: MissingInvitee[]) {
   if(!missingInvitees.length) {
@@ -20,19 +23,23 @@ export async function handleMissingInvitees(chatId: ChatId, missingInvitees: Mis
   }
 
   const managers = bindManagersToSession(rootScope.managers);
+  const notSent = () => toastNew({langPackKey: 'Teagram.InviteViaLink.Failed'});
   let inviteLink: string;
   try {
     inviteLink = await managers.appProfileManager.getChatInviteLink(chatId);
-  } catch{
-    toastNew({langPackKey: 'Teagram.InviteViaLink.Failed'});
+  } catch(error) {
+    // * the type only: no invite link is logged
+    log.error('no invite link for the members not added', (error as ApiError)?.type);
+    notSent();
     return;
   }
 
   if(!inviteLink) {
     // * no link of its own is made for a public chat, its username lets anyone join
     const username = getPeerActiveUsernames(await managers.appChatsManager.getChat(chatId))[0];
-    inviteLink = username && await buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => toastNew({langPackKey: 'Error.AnError'}));
+    inviteLink = username && await buildFragmentLinkURLOrReport(() => ({type: 1, username}));
     if(!inviteLink) {
+      notSent();
       return;
     }
   }

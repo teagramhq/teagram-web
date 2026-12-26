@@ -49,6 +49,13 @@ type GetChannelParticipantsOptions = {
 // * how long the server may take to revoke an invite link, or to say which one a chat has
 const INVITE_LINK_TIMEOUT = 10e3;
 
+/** what came of a revocation that counted */
+export type RevokedChatInviteLink =
+  {kind: 'existing', link: string} |
+  // * no link when this account may not make one
+  {kind: 'created', link?: string} |
+  {kind: 'failed'};
+
 const defaultGetChannelParticipantsOptions: Partial<GetChannelParticipantsOptions> = {
   filter: {_: 'channelParticipantsRecent'},
   limit: 200,
@@ -642,7 +649,7 @@ export class AppProfileManager extends AppManager {
    * still live, else with a new one; `failed` when the revocation counted but no new link came
    */
   public revokeChatInviteLink(id: ChatId, link: string, makingPrivate?: boolean) {
-    return this.queueInviteLink(id, async(): Promise<{link?: string, created?: boolean, failed?: boolean}> => {
+    return this.queueInviteLink(id, async(): Promise<RevokedChatInviteLink> => {
       try {
         // * sent once: a retry of its own could revoke after the error was shown
         await this.awaitInviteLinkAnswer(this.apiManager.invokeApi('messages.revokeExportedChatInvite', {
@@ -657,7 +664,7 @@ export class AppProfileManager extends AppManager {
             throw makeError('UNKNOWN', 'the revoked invite link is still live');
           }
 
-          return {link: liveLink, created: false};
+          return {kind: 'existing', link: liveLink};
         }
       } catch(err) {
         this.expireCachedFullChat(id);
@@ -665,9 +672,11 @@ export class AppProfileManager extends AppManager {
       }
 
       try {
-        return {link: await this.createChatInviteLink(id, makingPrivate), created: true};
-      } catch{
-        return {failed: true};
+        return {kind: 'created', link: await this.createChatInviteLink(id, makingPrivate)};
+      } catch(err) {
+        // * the type only, an error may carry the link
+        this.log.error('no new invite link after a revocation', (err as ApiError).type);
+        return {kind: 'failed'};
       }
     });
   }

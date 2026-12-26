@@ -3,6 +3,8 @@ import '@helpers/peerIdPolyfill';
 
 const mocks = vi.hoisted(() => ({
   chat: vi.fn(),
+  logError: vi.fn(),
+  publicLink: vi.fn(),
   getChatInviteLink: vi.fn(),
   pickUser: vi.fn(),
   sendText: vi.fn(),
@@ -27,9 +29,8 @@ vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: async() => 'Name'}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {}}));
 vi.mock('@lib/langPack', () => ({i18n: () => document.createElement('span'), join: () => ''}));
-vi.mock('@helpers/fragmentLinkURL', () => ({
-  buildFragmentLinkURLOrReport: async(getLink: () => {username: string}) => `https://web.teagram.io/#~${getLink().username}`
-}));
+vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURLOrReport: mocks.publicLink}));
+vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 
 import {handleMissingInvitees} from '@components/addChatUsers';
 
@@ -51,6 +52,7 @@ describe('invite link offered to members who could not be added', () => {
     });
     mocks.chat.mockResolvedValue({_: 'channel', pFlags: {}});
     mocks.getChatInviteLink.mockResolvedValue(undefined);
+    mocks.publicLink.mockImplementation(async(getLink: () => {username: string}) => `https://web.teagram.io/#~${getLink().username}`);
   });
 
   it('is the chat\'s invite link', async() => {
@@ -71,10 +73,23 @@ describe('invite link offered to members who could not be added', () => {
     await expect(sentLink()).resolves.toBeUndefined();
     expect(mocks.pickUser).not.toHaveBeenCalled();
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.InviteViaLink.Failed'});
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TIMEOUT']]);
   });
 
-  it('is not offered when there is none', async() => {
+  it('is said to be unsent when there is none', async() => {
     await expect(sentLink()).resolves.toBeUndefined();
     expect(mocks.pickUser).not.toHaveBeenCalled();
+    expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Teagram.InviteViaLink.Failed'}]]);
+  });
+
+  it('is said to be unsent when the public link cannot be built', async() => {
+    mocks.chat.mockResolvedValue({_: 'channel', pFlags: {}, username: 'links_test'});
+    mocks.publicLink.mockImplementation(async(_getLink: unknown, onError?: () => void): Promise<string> => {
+      onError?.();
+      return undefined;
+    });
+
+    await expect(sentLink()).resolves.toBeUndefined();
+    expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Teagram.InviteViaLink.Failed'}]]);
   });
 });

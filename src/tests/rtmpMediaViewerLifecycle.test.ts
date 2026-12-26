@@ -265,4 +265,18 @@ describe('RTMP media viewer forwarding', () => {
     expect(shareUrlToPeers).toHaveBeenCalledWith(expect.objectContaining({url: 'https://web.teagram.io/#~live'}));
     getShareUrl.mockRestore();
   });
+
+  it('says and logs that the link of now cannot be read', async() => {
+    const viewer = new AppMediaViewerRtmp('https://web.teagram.io/#~revoked');
+    const call = makeCall('a', -5 as PeerId);
+    Object.assign(viewer as any, {joinedCall: call, peerId: call.peerId, managers: call.managers});
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockRejectedValue({type: 'TIMEOUT'});
+    vi.mocked(shareUrlToPeers).mockClear();
+
+    await (viewer as any).onForward();
+
+    expect((viewer as any).log.error.mock.calls).toEqual([[expect.any(String), 'TIMEOUT']]);
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
+    getShareUrl.mockRestore();
+  });
 });

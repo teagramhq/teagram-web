@@ -4934,6 +4934,7 @@ const lang = {
   'Teagram.Registration.SecurityCheckRetry': 'Try again',
   'Teagram.GroupLinkInfo': 'Anyone who has Teagram installed will be able to join your group by following this link.',
   'Teagram.InviteLink.StillWorks': 'This is an existing link that still works. You can revoke it too.',
+  'Teagram.InviteLink.RevokedNoNew': 'The link was revoked, but a new one couldn\'t be created. Reopen this screen to try again.',
   'Teagram.InviteViaLink.Failed': 'Some people weren\'t added, and the invite link couldn\'t be sent to them.',
   'LiteMode.Title': 'Power Saving',
   'LiteMode.Key.emoji.Title': 'Emoji Animations',
