@@ -16,11 +16,6 @@ export function isCustomServer() {
   return serverId !== 'default' && serverId !== 'server-selection';
 }
 
-/** The common store of this worker's server */
-function getOwnStore() {
-  return new IDBStorage(getCommonDatabaseState(), 'session');
-}
-
 /** A page keeps to the default server's common store: its name is fixed before the page knows its server */
 function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
@@ -36,18 +31,23 @@ export function parseSignInTheme(kept: string | null) {
 
 export type SignInTheme = ReturnType<typeof parseSignInTheme>;
 
-/** The theme of the sign-in card a tab has, unless a server has taken it */
-async function readSignInTheme(picked: SignInTheme) {
-  if(picked && !(await getOwnStore().get(picked.takenKey) || await getPageStore().get(picked.takenKey))) return picked.theme;
+/** A server's settings with the card theme it has taken: one record, so the theme is not saved without it */
+type ServerSettings = StateSettings & {takenSignInTheme?: string};
+
+/**
+ * The theme of the sign-in card a tab has, unless a server has taken it. This server's own record holds where the default
+ * server has been signed out of, which clears the store with the other record
+ */
+async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
+  if(picked && settings?.takenSignInTheme !== picked.takenKey && !await getPageStore().get(picked.takenKey)) return picked;
 }
 
 /**
  * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
- * once would drop one another's from a list. In the default server's store for the other servers, and in this one's own
- * too: signing out of the default server clears its store, while the tab still has the theme
+ * once would drop one another's from a list. In the default server's store, for the other servers
  */
 export function takeSignInTheme(picked: SignInTheme) {
-  return Promise.all([getPageStore(), getOwnStore()].map((store) => store.save(picked.takenKey, true)));
+  return getPageStore().save(picked.takenKey, true);
 }
 
 /**
@@ -61,10 +61,12 @@ async function readSettings(pageSettings?: StateSettings): Promise<StateSettings
   return settings && {...settings, passcode: (pageSettings ?? stored)?.passcode};
 }
 
-function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): StateSettings {
-  if(!theme || !settings) return settings;
+function withSignInTheme(settings: StateSettings, picked: SignInTheme): ServerSettings {
+  if(!picked || !settings) return settings;
+  const {theme, takenKey} = picked;
   const side = theme === 'night' || theme === 'tinted' ? 'dark' : 'light';
-  return {...settings, theme, lastThemeNames: {...settings.lastThemeNames, [side]: theme}};
+  const lastThemeNames = {...settings.lastThemeNames, [side]: theme};
+  return {...settings, theme, lastThemeNames, takenSignInTheme: takenKey};
 }
 
 async function start(
@@ -84,11 +86,11 @@ async function start(
       validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
     }
 
-    const theme = await readSignInTheme(signInTheme);
+    const picked = await readSignInTheme(signInTheme, settings);
     // * a later push brings nothing to save: without shared workers what this one holds may be behind what the worker of
     // * another tab has saved since
-    if(isKept && !theme) return settings;
-    settings = withSignInTheme(settings, theme);
+    if(isKept && !picked) return settings;
+    settings = withSignInTheme(settings, picked);
   } catch(error) {
     log.error('failed to read the saved settings, none will be saved', error);
     managers.forEach((manager) => manager.setSettingsSaving(false));
@@ -137,7 +139,8 @@ export function replacingPageSettings(pageSettings: StateSettings, settings: Sta
 /** For what a page draws before its start push */
 export async function readSettingsBeforeStart(signInTheme: SignInTheme) {
   try {
-    return withSignInTheme(await readSettings(), await readSignInTheme(signInTheme));
+    const settings = await readSettings();
+    return withSignInTheme(settings, await readSignInTheme(signInTheme, settings));
   } catch(error) {
     log.error('failed to read the saved settings', error);
   }

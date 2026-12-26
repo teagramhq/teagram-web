@@ -26,7 +26,12 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
     return this.isLocked;
   }
 
+  /** What `persistSignInTheme` has kept in the tab, for the worker */
+  private static card: string;
+
   private static async tryGetStoredEncryptionHash() {
+    // * throws where the browser denies storage: there is no handoff to take then, and the worker still decides
+    this.card = sessionStorage.getItem('cardTheme');
     const storedBase64Key = takeEncryptionKeyHandoff();
 
     if(storedBase64Key) {
@@ -51,19 +56,13 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
   private static async checkLockState(isLockedCallback: () => Promise<void>) {
     // * the worker refuses a key that cannot open the accounts, it then tells whether to ask for the passcode
     const hasStoredEncryptionHash = await this.tryGetStoredEncryptionHash().catch((error) => {
-      console.error('key handoff', error);
+      console.error('tab storage', error);
       return false;
     });
 
-    // * what `persistSignInTheme` keeps in the tab. Reading it throws where the browser denies storage
-    let signInTheme: string;
-    try {
-      signInTheme = sessionStorage.getItem('cardTheme');
-    } catch{}
-
     const isLocked = hasStoredEncryptionHash ?
       false :
-      await apiManagerProxy.invoke('isLocked', signInTheme);
+      await apiManagerProxy.invoke('isLocked', this.card);
     this.isLocked = isLocked;
 
     if(isLocked) {

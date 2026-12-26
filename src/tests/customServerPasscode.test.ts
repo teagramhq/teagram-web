@@ -954,6 +954,34 @@ describe('the settings of a custom server and of the default one', () => {
     expect((await start()).settings.theme).toBe('day');
   });
 
+  it('does not put the theme of the card over a later choice when the record of it fails', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+    const tab = await start(SERVER_ID, async() => {
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const save = IDBStorage.prototype.save;
+      vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
+        const [key] = ([] as string[]).concat(args[0]);
+        return key?.startsWith('takenSignInTheme:') ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
+      });
+    });
+    await tab.change('theme', 'day');
+    vi.restoreAllMocks();
+
+    expect((await start()).settings.theme).toBe('day');
+  });
+
+  it('sends nothing before the start when the settings of the server cannot be read', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'night'}));
+    const {commonStateStorage} = await openWorker();
+    vi.spyOn(commonStateStorage, 'getStrict').mockRejectedValue(new Error('disk failure'));
+    port.invokeVoid.mockClear();
+
+    await handlers.isLocked('1 night', {});
+
+    expect(port.invokeVoid.mock.calls.filter(([type, event]) => type === 'event' && event.name === 'settings_updated')).toHaveLength(0);
+  });
+
   it('writes nothing to the store of the server before the start push', async() => {
     const own = savedSettings({theme: 'tinted'});
     await write(OWN, 'settings', own);
