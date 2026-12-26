@@ -232,6 +232,21 @@ describe('a link opened while the server card loads, with another server saved',
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
   }, 60_000);
 
+  it('asks once, and contacts nothing, about an invite for a third server opened while the card loads on a first visit', async() => {
+    const invite = inviteLink('third.example');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => { capture.capturePrivateUsernameInviteFragment(invite); };
+    mocks.routeAgain.mockClear();
+    mocks.routeAgain.mockReturnValueOnce(new Promise(() => {}));
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.routeAgain).toHaveBeenCalledOnce(), {timeout: 30_000});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.routeAgain).toHaveBeenCalledOnce();
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+  }, 60_000);
+
   // one for a third server stays held until it is handed over, so what startup saw is not asked twice
   it.each([
     ['startup has already asked about', true, 0],

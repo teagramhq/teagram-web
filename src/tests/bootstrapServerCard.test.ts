@@ -55,8 +55,12 @@ function profile(host: string, pinState: 'match' | 'mismatch' | 'first-use' = 'm
 
 const later = <T>() => {
   let resolve: (value: T) => void;
-  const promise = new Promise<T>((_resolve) => resolve = _resolve);
-  return {promise, resolve};
+  let reject: (error: Error) => void;
+  const promise = new Promise<T>((_resolve, _reject) => {
+    resolve = _resolve;
+    reject = _reject;
+  });
+  return {promise, resolve, reject};
 };
 
 let reload: ReturnType<typeof vi.fn>;
@@ -636,20 +640,71 @@ describe('a link for a third server, opened while another server is being select
     expect(dependencies.routeLink).not.toHaveBeenCalled();
   });
 
-  it('leaves the connection to the saved server, whose app routes it', async() => {
+  it.each([
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(inviteLink('third.example')); }],
+    ['a chat link', () => openInAddressBar(THIRD)]
+  ])('stops the check of the saved server for %s, asks once, and checks again when answered', async(_name, open) => {
     saveOther();
-    const saved = later<ReturnType<typeof profile>>();
-    mocks.resolveServerProfile.mockReturnValue(saved.promise);
-    const {card, dependencies} = await setup();
+    const first = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValueOnce(first.promise).mockRejectedValue(new Error('offline'));
+    const {card, dependencies, capture} = await setup();
+    const question = later<boolean>();
+    dependencies.routeLink.mockReturnValue(question.promise);
     const checking = card.saved(OTHER, 0, OTHER);
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
 
-    openInAddressBar(THIRD);
-    saved.resolve(profile(OTHER));
-    await checking;
+    open(capture);
 
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    first.reject(new Error('offline'));
+    await checking;
+    (location as any).hash = '';
+    question.resolve(false);
+
+    // the server is still offline, and the card says so
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('a link for a third server, opened while the saved server\'s app loads', () => {
+  it.each([
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(inviteLink('third.example')); }],
+    ['a chat link', () => openInAddressBar(chatLink('third.example'))]
+  ])('asks once about %s, loads the app once and does not send the name', async(_name, open) => {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const {card, dependencies, capture} = await setup();
+    dependencies.routeLink.mockReturnValue(new Promise(() => {}));
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Username');
+    const sent = vi.fn();
+    field.addEventListener('keydown', sent);
+    const load = later<void>();
+    dependencies.startApp.mockImplementation(async() => {
+      await load.promise;
+      const app = document.createElement('div');
+      app.id = 'auth-pages';
+      app.append(field);
+      document.body.append(app);
+    });
+    await card.saved(OTHER, 0, OTHER);
+    // an edit of the server brings "Next" back in place of "Try again"
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+
+    open(capture);
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    load.resolve();
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
     expect(dependencies.startApp).toHaveBeenCalledOnce();
-    expect(dependencies.routeLink).not.toHaveBeenCalled();
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
   });
 });
 
@@ -1855,7 +1910,7 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     return {...context, routed, dismiss, fail: () => question.resolve(false)};
   }
 
-  describe.each([OWN, 'server.teagram.io'])('with %s saved', (saved) => {
+  describe.each([['none', ''], [OWN, OWN], ['server.teagram.io', 'server.teagram.io']])('with %s saved', (_saved, saved) => {
     it.each(links)('stops the connection for %s, and connects again once it is answered', async(_name, open) => {
       const {dependencies, capture, field, sent, routed, dismiss, answer} = await questioned(saved);
 
@@ -1905,18 +1960,73 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     expect(dependencies.startApp).toHaveBeenCalledOnce();
   });
 
-  it('asks about an invite that arrives while the app loads, and does not send the name', async() => {
+  it.each(links)('asks once about %s that arrives while the app loads, and does not send the name', async(_name, open) => {
     const {dependencies, capture, field, sent, routed, holdApp, discovery} = await questioned('');
     const load = holdApp();
     discovery.resolve(profile(OWN));
     await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
 
-    links[0][1](capture);
+    open(capture);
     await routed();
     load();
 
     await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
     expect(sent).not.toHaveBeenCalled();
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+  });
+
+  it('connects again after the answer on a first visit with no name pressed', async() => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies} = await setup();
+    const question = later<boolean>();
+    dependencies.routeLink.mockReturnValue(question.promise);
+    void card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+
+    (location as any).hash = '';
+    question.resolve(false);
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+  });
+
+  it('forgets a waiting invite that the newer chat link replaced', async() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, OWN);
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+    const question = later<boolean>();
+    dependencies.routeLink.mockReturnValue(question.promise);
+    void card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    (location as any).hash = '';
+    question.resolve(false);
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  });
+
+  // the card is there, its strings are not: nothing is listening to the card yet
+  it.each(links)('asks once about %s opened while the strings load, before discovery', async(_name, open) => {
+    const strings = later<void>();
+    mocks.strings = strings.promise;
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup();
+    dependencies.routeLink.mockReturnValue(new Promise(() => {}));
+    void card.own(OWN);
+
+    open(capture);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    strings.resolve();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
   });
 });
 
