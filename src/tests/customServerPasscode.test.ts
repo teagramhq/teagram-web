@@ -821,6 +821,27 @@ describe('the settings of a custom server and of the default one', () => {
     expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 18, theme: 'night'});
   });
 
+  it('tells the tabs, once, that a change is not being saved', async() => {
+    await write(OWN, 'settings', savedSettings());
+    const tab = await start(SERVER_ID, (worker) => {
+      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+    });
+    const notices = () => port.invokeVoid.mock.calls.filter(([type, event]) => type === 'event' && event.name === 'service_notification');
+    port.invokeVoid.mockClear();
+    expect(notices()).toHaveLength(0);
+
+    await tab.change('theme', 'night');
+    await tab.change('messagesTextSize', 20);
+
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0][1].args[0].message).toBe('This change wasn’t saved. Reload and make it again.');
+
+    await tab.push();
+    await tab.change('theme', 'night');
+
+    expect(notices()).toHaveLength(0); // * `push` has cleared the calls before it
+  });
+
   it('a theme changed on the sign-in card replaces the saved one, once, and nothing else', async() => {
     // * what the card writes, before the page reloads for the chosen server
     await write(COMMON, 'settings', savedSettings({theme: 'night', messagesTextSize: 14}));
