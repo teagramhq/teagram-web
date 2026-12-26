@@ -103,9 +103,10 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   if(!latest()) return;
   // the app would otherwise put the code back in the address
   (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
-  // whose the held invite is can't be told: it goes too, or the link would stay
-  await dropWaitingLink(server, unreadable, hash)
-  .catch(() => dropWaitingLink(server, true, getCapturedPrivateUsernameInvite()));
+  // whose the held invite is can't be told: it goes too, or the link would stay. Not a newer one
+  await dropWaitingLink(server, unreadable, hash).catch(() => {
+    if(latest()) return dropWaitingLink(server, true, getCapturedPrivateUsernameInvite());
+  });
 }
 
 // Once the app runs on another server than web.teagram.io, it can't open a chat link for Teagram's

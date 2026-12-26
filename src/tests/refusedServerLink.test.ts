@@ -285,6 +285,35 @@ describe('a chat link opened when its check does not load', () => {
     expect(logged).toHaveBeenCalledWith('Could not check the link', expect.anything());
   }, 60_000);
 
+  it('leaves a newer invite that arrives while the held one is read', async() => {
+    vi.resetModules();
+    vi.doMock('@helpers/validateFragmentLink', fail);
+    let release: () => void;
+    const held = new Promise<void>((resolve) => release = resolve);
+    const loading = vi.fn();
+    vi.doMock('@lib/fragmentLink', async() => {
+      loading();
+      await held;
+      return fail();
+    });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const fresh = await import('@helpers/refusedServerLink');
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    capture.capturePrivateUsernameInviteFragment(inviteLink('web.teagram.io'));
+    const stop = fresh.refuseOpenedLinks('chat.example');
+    history.replaceState(null, '', `/${chatLink()}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await vi.waitFor(() => expect(loading).toHaveBeenCalled());
+
+    const newer = inviteLink('other.example');
+    capture.capturePrivateUsernameInviteFragment(newer);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(newer);
+    stop();
+  }, 60_000);
+
   it('takes it out also while an invite it cannot place is held', async() => {
     vi.resetModules();
     vi.doMock('@lib/fragmentLink', fail);
