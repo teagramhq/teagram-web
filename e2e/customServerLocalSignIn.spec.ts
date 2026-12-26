@@ -3279,9 +3279,11 @@ test('signing out of the last account leaves "Use another server" on one line, a
     await page.locator('#column-left .sidebar-tools-button').click();
     await page.locator('.btn-menu-item').filter({hasText: 'Settings'}).click();
     // the tab has its rows and the main menu is gone: a press before that opens nothing
-    await expect(page.getByRole('button', {name: 'Notifications and Sounds'})).toBeVisible();
+    const settings = page.locator('.settings-container');
+    await expect(settings.getByRole('button', {name: 'Notifications and Sounds'})).toBeVisible();
     await expect(page.locator('.btn-menu.active')).toHaveCount(0);
-    await page.getByRole('button', {name: 'More', exact: true}).click();
+    // the chat list behind the tab has a "More" of its own
+    await settings.getByRole('button', {name: 'More', exact: true}).click();
     const logOut = page.getByRole('menuitem', {name: 'Log Out'});
     await logOut.click();
     await page.getByRole('dialog').getByRole('button', {name: 'Log out'}).click();
