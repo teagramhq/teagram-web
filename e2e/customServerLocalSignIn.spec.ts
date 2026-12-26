@@ -1426,6 +1426,202 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
   }
 });
 
+test('private artifact keeps the dark theme of a custom server from the first paint after a reload', async({browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires the production artifact preview');
+  const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {endpoint: string};
+  const privateEndpoint = new URL(manifest.endpoint);
+  const appOrigin = `https://${APP_HOST}`;
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort: Number(new URL(testInfo.project.use.baseURL as string).port),
+    appProxyHost: 'localhost',
+    appProxyHosts: [APP_HOST, CANCEL_SERVER_HOST],
+    cspForAppResponse: () => true,
+    directoryPrefix: 'teagram-private-artifact-theme-',
+    hostnames: [APP_HOST, CANCEL_SERVER_HOST],
+    onDiscovery: (host, url, response) => {
+      if(host !== CANCEL_SERVER_HOST) return false;
+      response.writeHead(200, {'access-control-allow-origin': '*', 'content-type': 'application/json'});
+      response.end(JSON.stringify({
+        version: 1,
+        mtproto: {
+          endpoint: `${host}:2443`,
+          dc_id: 2,
+          rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
+        },
+        websocket: {endpoint: `wss://${host}${privateEndpoint.pathname}`}
+      }));
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      webSocketServer.handleUpgrade(request, socket, head, (client) => client.on('error', () => {}));
+    }
+  });
+  const context = await browser.newContext({colorScheme: 'light', ignoreHTTPSErrors: true});
+
+  try {
+    await context.addInitScript(() => {
+      // every theme the page draws, `true` for a dark one
+      const drawn: boolean[] = (window as any).__drawnThemes = [];
+      (window as any).__transitions = 0;
+      const startViewTransition = document.startViewTransition.bind(document);
+      document.startViewTransition = (callback: any) => {
+        (window as any).__transitions++;
+        return startViewTransition(callback);
+      };
+      new MutationObserver(() => {
+        const root = document.documentElement;
+        if(root?.style.getPropertyValue('--primary-color')) drawn.push(root.classList.contains('night'));
+        // as the saved chat list first stands there
+        if((window as any).__savedListDark === undefined && document.querySelector('.chat-page-snapshot')) {
+          (window as any).__savedListDark = root.classList.contains('night');
+        }
+      }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style']});
+      Object.defineProperty(window, 'apiManagerProxy', {
+        configurable: true,
+        set(proxy: any) {
+          delete (window as any).apiManagerProxy;
+          (window as any).apiManagerProxy = proxy;
+          const invoke = proxy.invoke.bind(proxy);
+          proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+            if(type === 'manager' && payload?.name === 'apiManager' && payload.method === 'getAppConfig') {
+              return Promise.resolve({registration_mode: 'open', username_min_length: 2, username_max_length: 32});
+            }
+            // the worker answers the start push late
+            if(type === 'state') {
+              return new Promise((resolve) => setTimeout(resolve, 2000))
+              .then(() => invoke(type, payload, ...args))
+              .finally(() => (window as any).__stateAnswered = true);
+            }
+            return invoke(type, payload, ...args);
+          };
+        }
+      });
+    });
+    let page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    // the card shown before a server is chosen
+    await page.locator('#auth-pages button.btn-icon').click();
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const [picked] = (await (await page.waitForFunction(() => sessionStorage.getItem('card'))).jsonValue())!.split(' ');
+    await page.getByRole('textbox', {name: 'Server address'}).fill(CANCEL_SERVER_HOST);
+    await page.getByRole('button', {name: 'Create account', exact: true}).click();
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click();
+    await expect(page.getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 30_000});
+
+    /** The session stores of the default server and of the chosen one */
+    const readStore = (isOwn: boolean, key: string) => page.evaluate(async({isOwn, key}) => {
+      const names = (await indexedDB.databases()).map(({name}) => name!);
+      const name = isOwn ? names.find((name) => /^tweb-custom-.*-common$/.test(name))! : 'tweb-common';
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name).onsuccess = (e: any) => resolve(e.target.result));
+      return new Promise<any>((resolve) => db.transaction('session').objectStore('session').get(key).onsuccess = (e: any) => resolve(e.target.result));
+    }, {isOwn, key});
+    await expect(page.locator('html')).toHaveClass(/night/);
+    await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
+    await expect.poll(() => page.evaluate(async(when) => {
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('teagram-card-themes').onsuccess = (e: any) => resolve(e.target.result));
+      return new Promise<any>((resolve) => db.transaction('taken').objectStore('taken').get(when).onsuccess = (e: any) => resolve(e.target.result));
+    }, picked)).toBe(true);
+    // the server has taken it, so the tab forgets it
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('card'))).toBe('');
+
+    // the default server is light from here on
+    await page.evaluate(async() => {
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('tweb-common').onsuccess = (e: any) => resolve(e.target.result));
+      const transaction = db.transaction('session', 'readwrite');
+      const session = transaction.objectStore('session');
+      session.get('settings').onsuccess = (e: any) => session.put({...e.target.result, theme: 'system'}, 'settings');
+      await new Promise((resolve) => transaction.oncomplete = resolve);
+    });
+
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await expect(page.getByRole('textbox', {name: 'Username'})).toBeEnabled({timeout: 30_000});
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const afterReload = await page.evaluate(() => (window as any).__drawnThemes as boolean[]);
+    console.log('reload', JSON.stringify(afterReload));
+    expect(afterReload[0]).toBe(true);
+    expect(afterReload).not.toContain(false);
+    // the theme stands there from the start: nothing to cross over to, and clicks are not held up
+    expect(await page.evaluate(() => (window as any).__transitions)).toBe(0);
+    expect((await readStore(false, 'settings')).theme).toBe('system');
+
+    // a signed-in account with a saved chat list, which the app draws before its start push
+    await page.evaluate(async(endpoint) => {
+      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const prefix = `teagram-${name!.slice('tweb-'.length, -'-common'.length)}:`;
+      const authKey = 'ab'.repeat(256);
+      localStorage.setItem(prefix + 'account1', JSON.stringify({userId: '5', dcId: 2, dc2_auth_key: authKey}));
+      localStorage.setItem(prefix + 'auth_key_fingerprint', JSON.stringify(authKey.slice(0, 8)));
+      const bytes = Uint8Array.from(authKey.match(/../g)!, (byte) => parseInt(byte, 16));
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', bytes));
+      const authKeyId = [...digest.slice(-8)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name!).onsuccess = (e: any) => resolve(e.target.result));
+      const transaction = db.transaction('session', 'readwrite');
+      transaction.objectStore('session').put({
+        key: {accountNumber: 1, userId: 5, server: endpoint, authKeyId},
+        rows: [{peerId: 5, title: 'Saved chat', preview: 'hello', date: 0, unread: 0, markedUnread: false, muted: false, pinned: false}]
+      }, 'chatPageSnapshot:1');
+      await new Promise((resolve) => transaction.oncomplete = resolve);
+    }, `wss://${CANCEL_SERVER_HOST}${privateEndpoint.pathname}`);
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(() => (window as any).__savedListDark !== undefined, undefined, {timeout: 30_000});
+    expect(await page.evaluate(() => (window as any).__savedListDark)).toBe(true);
+    expect(await page.evaluate(() => (window as any).__drawnThemes)).not.toContain(false);
+
+    // a passcode turned on for this server
+    await page.evaluate(async() => {
+      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const prefix = `teagram-${name!.slice('tweb-'.length, -'-common'.length)}:`;
+      const encoder = new TextEncoder();
+      const salt = new Uint8Array([1]);
+      const params = {name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256'};
+      const material = await crypto.subtle.importKey('raw', encoder.encode('1234'), {name: 'PBKDF2'}, false, ['deriveBits', 'deriveKey']);
+      const verificationHash = new Uint8Array(await crypto.subtle.deriveBits(params, material, 256));
+      const key = await crypto.subtle.deriveKey(params, material, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+      const record = Object.fromEntries(['account1', 'auth_key_fingerprint'].map((key) => [key, JSON.parse(localStorage.getItem(prefix + key)!)]));
+      const iv = new Uint8Array(12);
+      const encrypted = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, encoder.encode(JSON.stringify(record))));
+
+      const open = (name: string) => new Promise<IDBDatabase>((resolve) => indexedDB.open(name).onsuccess = (e: any) => resolve(e.target.result));
+      const done = (transaction: IDBTransaction) => new Promise((resolve) => transaction.oncomplete = resolve);
+      const own = await open(name!);
+      const ownTransaction = own.transaction(['session', 'localStorage__encrypted'], 'readwrite');
+      const session = ownTransaction.objectStore('session');
+      session.get('settings').onsuccess = (e: any) => {
+        session.put({...e.target.result, passcode: {...e.target.result.passcode, enabled: true}}, 'settings');
+      };
+      ownTransaction.objectStore('localStorage__encrypted').put(new Uint8Array([...iv, ...encrypted]), 'data');
+      await done(ownTransaction);
+      const commonTransaction = (await open('tweb-common')).transaction('session', 'readwrite');
+      commonTransaction.objectStore('session').put({verificationHash, verificationSalt: salt, encryptionSalt: salt}, 'passcode');
+      await done(commonTransaction);
+    });
+    // a new tab, for a new worker
+    await page.close();
+    page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('.passcode-lock-screen')).toBeVisible({timeout: 30_000});
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const whenLocked = await page.evaluate(() => (window as any).__drawnThemes as boolean[]);
+    console.log('locked', JSON.stringify(whenLocked));
+    expect(whenLocked[0]).toBe(true);
+    expect(whenLocked).not.toContain(false);
+
+    await page.locator('.passcode-lock-screen .input-field-input').fill('1234');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (window as any).__stateAnswered, undefined, {timeout: 30_000});
+    await expect(page.locator('.passcode-lock-screen')).toHaveCount(0);
+    // the one the lock screen leaves with, and the one of the app's start, from the server's theme to itself
+    await expect.poll(() => page.evaluate(() => (window as any).__transitions), {timeout: 30_000}).toBe(2);
+    await expect(page.locator('html')).toHaveClass(/night/);
+    expect(await page.evaluate(() => (window as any).__drawnThemes)).not.toContain(false);
+  } finally {
+    await context.close();
+    await edgeProxy.close();
+  }
+});
+
 test('private artifact boots a configured default server without blocking discovery', async({browser}, testInfo) => {
   test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires Chromium host resolution');
   const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {mode: string};
@@ -1501,6 +1697,103 @@ test('private artifact boots a configured default server without blocking discov
     .toBe(`connect-src 'self' ${websocketEndpoint} https://api.telegram.org;`);
     expect(cspViolations).toEqual([]);
     expect(await page.evaluate(() => (window as any).__cspViolations)).toEqual([]);
+  } finally {
+    await context.close();
+    await edgeProxy.close();
+  }
+});
+
+test('private artifact starts the default server behind its passcode as before', async({browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires the production artifact preview');
+  const appOrigin = `https://${APP_HOST}`;
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort: Number(new URL(testInfo.project.use.baseURL as string).port),
+    appProxyHost: 'localhost',
+    appProxyHosts: [APP_HOST],
+    cspForAppResponse: (url) => url.pathname === '/',
+    directoryPrefix: 'teagram-private-artifact-default-passcode-',
+    hostnames: [APP_HOST, DEFAULT_DISCOVERY_HOST],
+    onDiscovery: (host, url, response) => {
+      if(host !== DEFAULT_DISCOVERY_HOST) return false;
+      response.writeHead(200, {'access-control-allow-origin': '*', 'content-type': 'application/json'});
+      response.end(JSON.stringify({
+        version: 1,
+        mtproto: {
+          endpoint: `${DEFAULT_DISCOVERY_HOST}:443`,
+          dc_id: 2,
+          rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
+        },
+        websocket: {endpoint: `wss://${DEFAULT_DISCOVERY_HOST}/apiws`}
+      }));
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      webSocketServer.handleUpgrade(request, socket, head, (client) => client.on('error', () => {}));
+    }
+  });
+  const context = await browser.newContext({colorScheme: 'light', ignoreHTTPSErrors: true});
+
+  try {
+    await context.route('**/teagram-config.json', (route) => route.fulfill({json: {server: APP_HOST, autoGuest: false}}));
+    await context.addInitScript(() => {
+      (window as any).__transitions = 0;
+      (window as any).__themeChanges = 0;
+      const startViewTransition = document.startViewTransition.bind(document);
+      document.startViewTransition = (callback: any) => {
+        (window as any).__transitions++;
+        return startViewTransition(callback);
+      };
+      Object.defineProperty(window, 'rootScope', {
+        configurable: true,
+        set(rootScope: any) {
+          Object.defineProperty(window, 'rootScope', {configurable: true, writable: true, value: rootScope});
+          rootScope.addEventListener('theme_changed', () => (window as any).__themeChanges++);
+        }
+      });
+    });
+    let page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+
+    // a signed-in account behind a passcode, with a dark theme
+    await page.evaluate(async() => {
+      const authKey = 'ab'.repeat(256);
+      const record = {account1: {userId: '5', dcId: 2, dc2_auth_key: authKey}, auth_key_fingerprint: authKey.slice(0, 8)};
+      const encoder = new TextEncoder();
+      const salt = new Uint8Array([1]);
+      const params = {name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256'};
+      const material = await crypto.subtle.importKey('raw', encoder.encode('1234'), {name: 'PBKDF2'}, false, ['deriveBits', 'deriveKey']);
+      const verificationHash = new Uint8Array(await crypto.subtle.deriveBits(params, material, 256));
+      const key = await crypto.subtle.deriveKey(params, material, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+      const iv = new Uint8Array(12);
+      const encrypted = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, encoder.encode(JSON.stringify(record))));
+
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('tweb-common').onsuccess = (e: any) => resolve(e.target.result));
+      const transaction = db.transaction(['session', 'localStorage__encrypted'], 'readwrite');
+      const session = transaction.objectStore('session');
+      session.get('settings').onsuccess = (e: any) => {
+        session.put({...e.target.result, theme: 'night', passcode: {...e.target.result?.passcode, enabled: true}}, 'settings');
+      };
+      session.put({verificationHash, verificationSalt: salt, encryptionSalt: salt}, 'passcode');
+      transaction.objectStore('localStorage__encrypted').put(new Uint8Array([...iv, ...encrypted]), 'data');
+      await new Promise((resolve) => transaction.oncomplete = resolve);
+    });
+    // a new tab, for a new worker
+    await page.close();
+    page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('.passcode-lock-screen')).toBeVisible({timeout: 30_000});
+    await expect(page.locator('html')).toHaveClass(/night/);
+
+    await page.locator('.passcode-lock-screen .input-field-input').fill('1234');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.passcode-lock-screen')).toHaveCount(0, {timeout: 30_000});
+    // the apply of the app's start crosses over from the lock screen's, and says so
+    await expect.poll(() => page.evaluate(() => (window as any).__themeChanges), {timeout: 30_000}).toBe(1);
+    expect(await page.evaluate(() => (window as any).themeController.applied)).toBe(true);
+    // the one the lock screen leaves with, and the theme's
+    expect(await page.evaluate(() => (window as any).__transitions)).toBe(2);
   } finally {
     await context.close();
     await edgeProxy.close();

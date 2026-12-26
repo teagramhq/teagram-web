@@ -1,0 +1,175 @@
+import {getCommonDatabaseState} from '@config/databases/state';
+import {getActiveServerId} from '@config/serverContext';
+import type {AppTheme, State, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
+import noop from '@helpers/noop';
+import validateInitObject from '@helpers/object/validateInitObject';
+import type AppStateManager from '@appManagers/appStateManager';
+import commonStateStorage from '@lib/commonStateStorage';
+import IDBStorage from '@lib/files/idb';
+import {logger} from '@lib/logger';
+
+const log = logger('server-settings');
+let queue: Promise<unknown> = Promise.resolve();
+
+export function isCustomServer() {
+  return getActiveServerId().startsWith('custom-');
+}
+
+/** A page keeps to the default server's common store: its name is fixed before the page knows its server */
+function getPageStore() {
+  return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+}
+
+/**
+ * Which themes of the sign-in card have been taken, for every server: a database of its own, which signing out of a
+ * server does not clear while a tab still has such a theme
+ */
+function getTakenThemeStore() {
+  return new IDBStorage({name: 'teagram-card-themes', version: 1, stores: [{name: 'taken'}]}, 'taken');
+}
+
+/** What a tab has kept of the card shown before its server was chosen, `<when> <theme>` */
+export function parseSignInTheme(kept: string | null) {
+  const [when, theme] = kept?.split(' ') || [];
+  if(/^\d+$/.test(when) && (theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted')) {
+    return {when, theme: theme as AppTheme['name']} as {when: string, theme: AppTheme['name'], isTaken?: boolean};
+  }
+}
+
+export type SignInTheme = ReturnType<typeof parseSignInTheme>;
+
+/** A server's settings with the card theme it has taken: one record, so the theme is not saved without it */
+export type ServerSettings = StateSettings & {takenSignInTheme?: string};
+
+/**
+ * The theme of the sign-in card a tab has, unless a server has taken it. This server's own settings say so too, where the
+ * record for all servers has failed
+ */
+async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
+  if(!picked || settings?.takenSignInTheme === picked.when) return;
+  // * a failure here is not one to read the server's settings: those go on as they are, and the theme stays to be taken
+  const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
+    log.error('failed to read which themes of the sign-in card are taken', error);
+    return true;
+  });
+  if(!isTaken) return picked;
+}
+
+/**
+ * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
+ * once would drop one another's from a list
+ */
+export function takeSignInTheme(picked: SignInTheme) {
+  picked.isTaken = true; // * the tab is told to forget it, whatever becomes of the record
+  return getTakenThemeStore().save(picked.when, true);
+}
+
+/**
+ * What this custom server has saved, or what the default one has while it has saved none, with the passcode part of
+ * the default one. Rejects when its own cannot be read, which is not the same as having saved none
+ */
+async function readSettings(pageSettings?: StateSettings): Promise<StateSettings> {
+  const own = await commonStateStorage.getStrict('settings');
+  // * the default one's are read here only where no page has given them
+  const page = pageSettings ?? await getPageStore().get('settings') as StateSettings;
+  const settings = own ?? page;
+  return settings && {...settings, passcode: page?.passcode};
+}
+
+function withSignInTheme(settings: StateSettings, picked: SignInTheme): ServerSettings {
+  if(!picked || !settings) return settings;
+  const {theme, when} = picked;
+  const side = theme === 'night' || theme === 'tinted' ? 'dark' : 'light';
+  const lastThemeNames = {...settings.lastThemeNames, [side]: theme};
+  return {...settings, theme, lastThemeNames, takenSignInTheme: when};
+}
+
+async function start(
+  managers: AppStateManager[],
+  pageSettings: StateSettings,
+  defaults: StateSettings,
+  signInTheme: SignInTheme
+) {
+  const [manager] = managers;
+  // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
+  let {settings} = manager.isSavingSettings() ? await manager.getState() : {} as State;
+  try {
+    const isKept = !!settings;
+    if(!isKept) {
+      settings = await readSettings(pageSettings);
+      // * saved by an older version
+      validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
+      settings.themes ??= defaults.themes; // * which that one leaves out
+    }
+
+    const picked = await readSignInTheme(signInTheme, settings);
+    // * a later push brings nothing to save: without shared workers what this one holds may be behind what the worker of
+    // * another tab has saved since
+    if(isKept && !picked) return settings;
+    settings = withSignInTheme(settings, picked);
+  } catch(error) {
+    log.error('failed to read the saved settings, none will be saved', error);
+    managers.forEach((manager) => manager.setSettingsSaving(false));
+    await manager.pushToState('settings', pageSettings); // * in memory only
+    return;
+  }
+
+  managers.forEach((manager) => manager.setSettingsSaving(true));
+  manager.pushToState('settings', settings);
+  try {
+    // * the same write, made to say when it fails: a plain one only logs it
+    await commonStateStorage.setDurably({settings});
+    // * only once it is saved, so a theme that is not stays to be taken again
+    signInTheme && (settings as ServerSettings).takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
+  } catch(error) {
+    log.error('failed to save the settings at the start', error); // * which goes on with them all the same
+  }
+  return settings;
+}
+
+/**
+ * The page puts what it is sent over what it has loaded from the default server's store: a key this server has not set
+ * has to go, not stay with the value of the other one
+ */
+function replacingPageSettings(pageSettings: StateSettings, settings: StateSettings): StateSettings {
+  const unset = Object.fromEntries(Object.keys(pageSettings).map((key): [string, undefined] => [key, undefined]));
+  return {...unset, ...settings};
+}
+
+/**
+ * The push of a page at its start, for a custom server: the settings to use and keep from then on, as the page is to be
+ * sent them, given what it has pushed. `undefined` when the page is to stay with its own
+ */
+export default function startServerSettings(
+  managers: AppStateManager[],
+  pushed: StateSettings,
+  defaults: StateSettings,
+  signInTheme: SignInTheme
+) {
+  // * several tabs can start at once
+  const result = queue.then(async() => {
+    // * what the page has loaded is what the default server's store holds. What it pushes is not, where no account is
+    // * in the first slot: those are the defaults
+    const stored = await getPageStore().get('settings').catch((error) => {
+      log.error('failed to read the settings of the default server', error);
+    }) as StateSettings;
+    const pageSettings = {...pushed, ...stored};
+    const settings = await start(managers, pageSettings, defaults, signInTheme);
+    return settings && replacingPageSettings(pageSettings, settings);
+  });
+  queue = result.catch(noop);
+  return result;
+}
+
+/** For what a page draws before its start push */
+export async function readSettingsBeforeStart(signInTheme: SignInTheme) {
+  try {
+    let settings = await readSettings();
+    settings = withSignInTheme(settings, await readSignInTheme(signInTheme, settings));
+    // * what the first paint reads, where a record has neither: the default theme, and no themes, for which the page takes
+    // * its built-in ones. A worker cannot load the defaults before the start push brings them
+    return settings && {theme: 'system' as const, themes: [] as StateSettings['themes'], ...settings};
+  } catch(error) {
+    log.error('failed to read the saved settings', error);
+  }
+}

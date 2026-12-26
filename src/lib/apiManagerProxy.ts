@@ -1583,6 +1583,8 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
     return Promise.all(promises).then((results) => {
       this.hasSentAllStates = true;
+      // * the first account's worker says a server has taken the theme of the sign-in card this tab had
+      if(results[0]) self.sessionStorage.card = '';
       return results;
     });
   }
