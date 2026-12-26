@@ -24,6 +24,7 @@ import {ExportedChatInvite} from '@layer';
 import type {AppManagers} from '@lib/managers';
 import shareUrlToPeers from '@components/popups/shareUrl';
 import {showCallAccount} from '@lib/calls/callAccount';
+import {getAccountSession, isAccountSessionCurrent} from '@lib/accounts/getCurrentAccount';
 
 const REJOIN_INTERVAL = 15000;
 
@@ -92,14 +93,21 @@ export class AppMediaViewerRtmp extends AppMediaViewerBase<never, 'forward', nev
   }
 
   private onForward = async() => {
+    const {joinedCall, managers} = this;
+    const chatId = this.peerId.toChatId();
     // * to the chats of the stream's account
-    if(!await showCallAccount(this.joinedCall.accountNumber)) return;
+    if(!await showCallAccount(joinedCall.accountNumber)) return;
+    const session = getAccountSession();
+    // * the picker is of the account shown when it opens: the call and the account must still be these
+    const isStillWanted = () => rtmpCallsController.currentCall === joinedCall &&
+      isAccountSessionCurrent(session, joinedCall.accountNumber);
     // * asked again: the link the viewer opened with may be revoked by now
-    const url = await AppMediaViewerRtmp.getShareUrl(this.peerId.toChatId(), this.managers)
+    const url = await AppMediaViewerRtmp.getShareUrl(chatId, managers)
     .catch((error: ApiError): undefined => {
       // * the type only: no invite link is logged
       this.log.error('invite link to forward not read', error?.type);
     });
+    if(!isStillWanted()) return;
     if(!url) {
       toastNew({langPackKey: 'Error.AnError'});
       return;

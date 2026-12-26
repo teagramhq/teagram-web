@@ -32,7 +32,7 @@ import type {State} from '@config/state';
 import safeReplaceObject from '@helpers/object/safeReplaceObject';
 import withTimeout from '@helpers/schedulers/withTimeout';
 import hasRights from '@appManagers/utils/chats/hasRights';
-import isSameInviteLink from '@appManagers/utils/chats/isSameInviteLink';
+import isSameInviteLink, {getInviteHash} from '@appManagers/utils/chats/isSameInviteLink';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 
 export type UserTyping = Partial<{userId: UserId, action: SendMessageAction, timeout: number}>;
@@ -56,6 +56,17 @@ export type RevokedChatInviteLink =
   {kind: 'created', link?: string} |
   {kind: 'failed'};
 
+type PendingInviteExport = {
+  link: Promise<string>,
+  // * a revocation was asked for while it was on its way
+  overtaken?: boolean
+};
+
+function getExportedInviteLink(chatFull: ChatFull) {
+  const invite = (chatFull as ChatFull.channelFull).exported_invite;
+  return invite?._ === 'chatInviteExported' ? invite.link : undefined;
+}
+
 const defaultGetChannelParticipantsOptions: Partial<GetChannelParticipantsOptions> = {
   filter: {_: 'channelParticipantsRecent'},
   limit: 200,
@@ -73,6 +84,10 @@ export class AppProfileManager extends AppManager {
   // * the users whose settings are on the way, and whether a send to them was answered meanwhile (`endSuspiciousPeer`)
   private peerSettingsLoading: Map<PeerId, boolean> = new Map();
   private inviteLinkQueue: {[id: ChatId]: Promise<unknown>} = {};
+  private pendingInviteExports: {[id: ChatId]: PendingInviteExport} = {};
+  // * full channel reads are numbered as sent: one answered after a later one is stale
+  private fullChannelReadsSent = 0;
+  private fullChannelReadPublished: {[id: ChatId]: number} = {};
 
   protected after() {
     this.apiUpdatesManager.addMultipleEventsListeners({
@@ -519,8 +534,8 @@ export class AppProfileManager extends AppManager {
     }
   }
 
-  // * `isExpired`: an answer that comes after its caller gave up is not published
-  public getChatFull(id: ChatId, override?: boolean, isExpired?: () => boolean): MaybePromise<ChatFull> {
+  // * `isWanted`: false keeps an answer out of the cache and off the screens, a throw refuses it
+  public getChatFull(id: ChatId, override?: boolean, isWanted?: (answer: ChatFull) => boolean): MaybePromise<ChatFull> {
     if(this.appChatsManager.isCommunity(id)) {
       const peerId = id.toPeerId(true);
       const fullCommunity = this.chatsFull[id];
@@ -553,7 +568,7 @@ export class AppProfileManager extends AppManager {
     }
 
     if(this.appChatsManager.isChannel(id)) {
-      return this.getChannelFull(id, override, 0, isExpired);
+      return this.getChannelFull(id, override, 0, isWanted);
     }
 
     const peerId = id.toPeerId(true);
@@ -575,7 +590,7 @@ export class AppProfileManager extends AppManager {
         chat_id: id
       },
       processResult: (result) => {
-        if(isExpired?.()) {
+        if(isWanted?.(result.full_chat as ChatFull) === false) {
           return (this.chatsFull[id] ?? result.full_chat) as ChatFull.chatFull;
         }
 
@@ -603,16 +618,52 @@ export class AppProfileManager extends AppManager {
     return result as T;
   }
 
-  // the server's answer of now: a cached one may miss a link, or keep a revoked one
-  private async readChatInviteLink(id: ChatId) {
+  // the server's answer of now: a cached one may miss a link, or keep a revoked one.
+  // * `verifying` a revocation: the answer replaces the shown link only if its own can be read
+  private async readChatInviteLink(id: ChatId, verifying?: boolean) {
     let expired = false;
-    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true, () => expired), () => expired = true);
+    const isWanted = (answer: ChatFull) => {
+      if(expired) return false;
+      const link = verifying && getExportedInviteLink(answer);
+      if(link) getInviteHash(link);
+      return true;
+    };
+
+    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true, isWanted), () => expired = true);
     if(chatFull._ === 'communityFull') {
       throw makeError('CHANNEL_INVALID');
     }
 
-    const invite = chatFull.exported_invite;
-    return invite?._ === 'chatInviteExported' ? invite.link : undefined;
+    return getExportedInviteLink(chatFull);
+  }
+
+  // * one on its way per chat, however long it takes: a second one would make a second link.
+  // * Sent once: a retry of its own would not read first whether a link has appeared meanwhile
+  private exportChatInviteLink(id: ChatId) {
+    const pending = this.pendingInviteExports[id];
+    if(pending) return pending.link;
+
+    const request = this.pendingInviteExports[id] = {} as PendingInviteExport;
+    request.link = this.apiManager.invokeApi('messages.exportChatInvite', {
+      peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
+    }, {rawError: true}).then((answer) => {
+      const exportedInvite = answer as ExportedChatInvite.chatInviteExported;
+      // * it may be the very link that was revoked meanwhile: the server is asked again
+      if(request.overtaken) {
+        this.expireCachedFullChat(id);
+        throw makeError('UNKNOWN', 'a revocation overtook the export');
+      }
+
+      this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
+        chatFull.exported_invite = exportedInvite;
+      });
+
+      return exportedInvite.link;
+    }).finally(() => {
+      delete this.pendingInviteExports[id];
+    });
+
+    return request.link;
   }
 
   private async createChatInviteLink(id: ChatId, makingPrivate?: boolean) {
@@ -621,17 +672,7 @@ export class AppProfileManager extends AppManager {
       return;
     }
 
-    // * not timed out: giving up on it would let a second link be made while the first is on its way.
-    // * Sent once: a retry of its own would not read first whether a link has appeared meanwhile
-    const exportedInvite = await this.apiManager.invokeApi('messages.exportChatInvite', {
-      peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
-    }, {rawError: true}) as ExportedChatInvite.chatInviteExported;
-
-    this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
-      chatFull.exported_invite = exportedInvite;
-    });
-
-    return exportedInvite.link;
+    return this.awaitInviteLinkAnswer(this.exportChatInviteLink(id));
   }
 
   /**
@@ -650,6 +691,10 @@ export class AppProfileManager extends AppManager {
    */
   public revokeChatInviteLink(id: ChatId, link: string, makingPrivate?: boolean) {
     return this.queueInviteLink(id, async(): Promise<RevokedChatInviteLink> => {
+      // * an export still on its way may be of the link being revoked
+      const pendingExport = this.pendingInviteExports[id];
+      if(pendingExport) pendingExport.overtaken = true;
+
       try {
         // * sent once: a retry of its own could revoke after the error was shown
         await this.awaitInviteLinkAnswer(this.apiManager.invokeApi('messages.revokeExportedChatInvite', {
@@ -658,7 +703,7 @@ export class AppProfileManager extends AppManager {
         }, {rawError: true}));
 
         // * the server answers true also when it revoked nothing
-        const liveLink = await this.readChatInviteLink(id);
+        const liveLink = await this.readChatInviteLink(id, true);
         if(liveLink) {
           if(isSameInviteLink(liveLink, link)) {
             throw makeError('UNKNOWN', 'the revoked invite link is still live');
@@ -866,7 +911,7 @@ export class AppProfileManager extends AppManager {
     id: ChatId,
     override?: boolean,
     cutoffAttempt = 0,
-    isExpired?: () => boolean
+    isWanted?: (answer: ChatFull) => boolean
   ): MaybePromise<ChatFull.channelFull> {
     const peerId = id.toPeerId(true);
     if(this.chatsFull[id] !== undefined && !override && Date.now() < this.fullExpiration[peerId]) {
@@ -885,6 +930,7 @@ export class AppProfileManager extends AppManager {
     }
 
     const cutoffGeneration = this.appMessagesManager.getChannelAvailableMinIdRequestGeneration(peerId);
+    const read = ++this.fullChannelReadsSent;
     return this.apiManager.invokeApiSingleProcess({
       method: 'channels.getFullChannel',
       params: {
@@ -892,7 +938,8 @@ export class AppProfileManager extends AppManager {
       },
       options: {overwrite: override},
       processResult: (result) => {
-        if(isExpired?.()) {
+        // * an overtaken reply would put back what has changed since, a revoked link above all
+        if(read < this.fullChannelReadPublished[id] || isWanted?.(result.full_chat as ChatFull) === false) {
           return (this.chatsFull[id] ?? result.full_chat) as ChatFull.channelFull;
         }
 
@@ -901,8 +948,9 @@ export class AppProfileManager extends AppManager {
             this.appMessagesManager.getChannelAvailableMinIdRequestGeneration(peerId) &&
           cutoffAttempt < CHANNEL_CUTOFF_RETRY_LIMIT
         ) {
-          return this.getChannelFull(id, true, cutoffAttempt + 1, isExpired);
+          return this.getChannelFull(id, true, cutoffAttempt + 1, isWanted);
         }
+        this.fullChannelReadPublished[id] = read;
         const fullChat = result.full_chat as ChatFull.channelFull;
         this.appMessagesManager.applyChannelAvailableMinId(
           id,

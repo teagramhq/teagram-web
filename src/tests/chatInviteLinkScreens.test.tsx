@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   listeners: new Map<string, Set<(value: any) => void>>(),
   logError: vi.fn(),
   menus: [] as any[],
+  publicLink: vi.fn(),
   tab: undefined as any,
   toastNew: vi.fn()
 }));
@@ -122,9 +123,7 @@ vi.mock('@components/ripple', () => ({default: vi.fn()}));
 vi.mock('@components/middleEllipsis', () => ({
   MiddleEllipsisElement: {create: () => document.createElement('span')}
 }));
-vi.mock('@helpers/fragmentLinkURL', () => ({
-  buildFragmentLinkURLOrReport: async() => 'https://web.teagram.io/#~username'
-}));
+vi.mock('@helpers/fragmentLinkURL', () => ({buildFragmentLinkURLOrReport: mocks.publicLink}));
 
 import {AppProfileManager} from '@appManagers/appProfileManager';
 import ChatType from '@components/sidebarRight/tabs/chatType';
@@ -166,7 +165,16 @@ function createServer(link?: string) {
 
   Object.assign(manager, {
     log: {error: vi.fn()},
-    appChatsManager: {getChat: () => mocks.chat},
+    appChatsManager: {
+      getChat: () => mocks.chat,
+      getChannelInput: (): any => ({_: 'inputChannel'}),
+      isChannel: () => true,
+      isCommunity: () => false
+    },
+    appMessagesManager: {
+      getChannelAvailableMinIdRequestGeneration: () => 0,
+      applyChannelAvailableMinId: vi.fn()
+    },
     appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'})},
     apiManager: {
       invokeApi: async(method: string, params: any) => {
@@ -181,12 +189,18 @@ function createServer(link?: string) {
         if(server.revoke) server.revoke();
         else if(server.link === params.hash) server.link = undefined;
         return true;
+      },
+      invokeApiSingleProcess: async({processResult}: any) => {
+        server.calls.push('read');
+        await server.read?.();
+        return processResult({full_chat: {
+          _: 'channelFull',
+          exported_invite: server.link ? {_: 'chatInviteExported', link: server.link, pFlags: {}} : undefined
+        }});
       }
     },
-    getChatFull: async() => {
-      server.calls.push('read');
-      await server.read?.();
-      save(server.link);
+    saveFullPeerResult: (_peerId: PeerId, result: any) => {
+      save(result.full_chat.exported_invite?.link);
       return fullChat;
     },
     getCachedFullChat: async() => fullChat,
@@ -284,6 +298,7 @@ beforeEach(() => {
   mocks.confirm.mockReset().mockResolvedValue(undefined);
   mocks.toastNew.mockReset();
   mocks.logError.mockReset();
+  mocks.publicLink.mockReset().mockResolvedValue('https://web.teagram.io/#~username');
 });
 
 afterEach(() => {
@@ -387,7 +402,10 @@ describe.each([
 
   it.each([
     ['the server answers true but still carries it', (server: any) => { server.revoke = () => {}; }],
-    ['the fresh answer fails', (server: any) => { server.read = () => Promise.reject({type: 'INTERNAL'}); }]
+    ['the fresh answer fails', (server: any) => { server.read = () => Promise.reject({type: 'INTERNAL'}); }],
+    ['the fresh answer cannot be read', (server: any) => {
+      server.revoke = () => { server.link = 'https://web.teagram.io/#~!'; };
+    }]
   ])('keeps the link and creates nothing when %s', async(_case, breakIt) => {
     const {server, manager} = createServer(OLD);
     const screen = await open(component, manager);
@@ -491,6 +509,21 @@ describe('both invite link screens', () => {
     expect(watching.caption()).not.toContain(STILL_WORKS);
   });
 
+  it('both keep the link when the answer to its revocation cannot be read', async() => {
+    const {server, manager} = createServer(OLD);
+    const channelType = await open(ChatType, manager);
+    await settle();
+    const inviteLinks = await open(ChatInviteLinks, manager);
+    await settle();
+    server.revoke = () => { server.link = 'https://web.teagram.io/#~!'; };
+
+    channelType.revoke();
+    await settle();
+
+    expect(channelType.link()).toBe(OLD);
+    expect(inviteLinks.link()).toBe(shown(ChatInviteLinks, OLD));
+  });
+
   it('show the new link after the other one revoked theirs', async() => {
     const {manager} = createServer(OLD);
     const channelType = await open(ChatType, manager);
@@ -521,6 +554,19 @@ describe('a public channel', () => {
     await settle();
 
     expect(screen.link()).toBe(NEW);
+  });
+
+  it('shows no empty link on Invite Links when its username link cannot be built', async() => {
+    mocks.publicLink.mockImplementation(async(_getLink: unknown, onError?: () => void): Promise<string> => {
+      onError?.();
+      return undefined;
+    });
+    const {manager} = createServer();
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+
+    expect(screen.element.querySelector('.invite-link-container')).toBeNull();
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   });
 
   it('shows its username on Invite Links, with nothing to revoke', async() => {

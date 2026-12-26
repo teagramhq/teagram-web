@@ -3890,6 +3890,7 @@ test('gives a new channel an invite link, revokes it and makes the channel publi
 
   try {
     await guestFlow.prepareContext(page.context());
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {origin: appOrigin.origin});
     await guestFlow.routeContext(page.context());
     await guestFlow.signInUser(page, SERVER_HOST, testInfo);
     await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
@@ -3930,7 +3931,19 @@ test('gives a new channel an invite link, revokes it and makes the channel publi
     await menu.locator('.btn-menu-item').filter({hasText: 'Revoke Link'}).click();
     await page.locator('.popup-confirmation').getByRole('button', {name: 'Revoke'}).click();
     await expect(shownLink).not.toContainText(firstLink.slice(-8), {timeout: 30_000});
-    await expect(shownLink).toContainText('links.example');
+    // * the start of the replacement, as long as the box keeps of it
+    await expect(shownLink).toContainText('links.');
+
+    // * what Copy and Share hand over now, held against the link Channel Type shows below
+    await inviteLinks.getByRole('button', {name: 'More'}).click();
+    await menu.locator('.btn-menu-item').filter({hasText: 'Copy Link'}).click();
+    const copiedLink = await page.evaluate(() => navigator.clipboard.readText());
+    // * while the toast is up, the next click only closes it
+    await expect(page.locator('.toast')).toHaveCount(0);
+    await inviteLinks.getByRole('button', {name: 'Share Link'}).click();
+    await page.locator('.popup-forward.active .chatlist a.row').filter({hasText: 'Links test'}).first().click();
+    const sharedMessage = page.locator('#column-center .chat.active .bubble:not(.service) .message').last();
+    await expect(sharedMessage).toContainText('links.example.test/', {timeout: 30_000});
     await back(inviteLinks);
 
     const checkInvite = (link: string) => page.evaluate(async(fragment) => {
@@ -3951,6 +3964,8 @@ test('gives a new channel an invite link, revokes it and makes the channel publi
     await expect(linkTitle).toBeVisible({timeout: 30_000});
     const secondLink = await linkTitle.innerText();
     expect(secondLink).not.toBe(firstLink);
+    expect(copiedLink).toBe(secondLink);
+    await expect(sharedMessage).toContainText(secondLink);
     expect(await checkInvite(secondLink)).toBe('chatInviteAlready');
     await channelType.getByRole('button', {name: 'Revoke Link'}).click();
     await page.locator('.popup-confirmation').getByRole('button', {name: 'Revoke'}).click();
@@ -3964,8 +3979,10 @@ test('gives a new channel an invite link, revokes it and makes the channel publi
     await back(channelType);
     await expect(channelType).toHaveCount(0);
     await back(column.locator('.edit-peer-container'));
-    await expect(column.getByText(thirdLink, {exact: true})).toBeVisible();
-    await expect(column.getByText(secondLink, {exact: true})).toHaveCount(0);
+    // * the profile's own rows: the shared message is listed below them, under the chat's links
+    const profileLinks = column.locator('.profile-content .sidebar-left-section .row-title');
+    await expect(profileLinks.getByText(thirdLink, {exact: true})).toBeVisible();
+    await expect(profileLinks.getByText(secondLink, {exact: true})).toHaveCount(0);
     await column.getByRole('button', {name: 'Edit', exact: true}).click();
     await column.locator('.edit-peer-container .row').filter({hasText: 'Invite Links'}).click();
     await expect(shownLink).toContainText(thirdLink.slice(-8));

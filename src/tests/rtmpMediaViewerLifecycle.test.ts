@@ -94,6 +94,7 @@ vi.mock('@lib/calls/callAccount', () => ({showCallAccount: async() => true}));
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
 import shareUrlToPeers from '@components/popups/shareUrl';
 import deferred from './helpers/deferred';
+import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 
 
 function makeCall(id: string, peerId: PeerId) {
@@ -103,6 +104,7 @@ function makeCall(id: string, peerId: PeerId) {
     inputCall: {_: 'inputGroupCall', id, access_hash: `${id}-hash`},
     peerId,
     ssrc: 1,
+    accountNumber: getCurrentAccount(),
     // * the stream's account
     managers: {
       appChatsManager: {getChat: vi.fn()},
@@ -253,10 +255,45 @@ describe('RTMP media viewer call ownership', () => {
 });
 
 describe('RTMP media viewer forwarding', () => {
-  it('shares the link of now, not the one it opened with', async() => {
+  function forwarding() {
     const viewer = new AppMediaViewerRtmp('https://web.teagram.io/#~revoked');
     const call = makeCall('a', -5 as PeerId);
     Object.assign(viewer as any, {joinedCall: call, peerId: call.peerId, managers: call.managers});
+    mocks.currentCall = call;
+    return {viewer: viewer as any, call};
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ['the tab switches to another account', () => setCurrentAccount(2)],
+    ['the tab switches away and back', () => {
+      const account = getCurrentAccount();
+      setCurrentAccount(2);
+      setCurrentAccount(account);
+    }],
+    ['the call is left', () => { mocks.currentCall = undefined; }]
+  ])('shares nothing when %s while the link is read', async(_name, leave) => {
+    const {viewer} = forwarding();
+    const account = getCurrentAccount();
+    const link = deferred<string>();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockReturnValue(link.promise);
+
+    const done = viewer.onForward();
+    await vi.waitFor(() => expect(getShareUrl).toHaveBeenCalled());
+    leave();
+    link.resolve('https://web.teagram.io/#~live');
+    await done;
+
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
+    setCurrentAccount(account);
+    getShareUrl.mockRestore();
+  });
+
+  it('shares the link of now, not the one it opened with', async() => {
+    const {viewer, call} = forwarding();
     const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockResolvedValue('https://web.teagram.io/#~live');
 
     await (viewer as any).onForward();
@@ -267,9 +304,7 @@ describe('RTMP media viewer forwarding', () => {
   });
 
   it('says and logs that the link of now cannot be read', async() => {
-    const viewer = new AppMediaViewerRtmp('https://web.teagram.io/#~revoked');
-    const call = makeCall('a', -5 as PeerId);
-    Object.assign(viewer as any, {joinedCall: call, peerId: call.peerId, managers: call.managers});
+    const {viewer, call} = forwarding();
     const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockRejectedValue({type: 'TIMEOUT'});
     vi.mocked(shareUrlToPeers).mockClear();
 

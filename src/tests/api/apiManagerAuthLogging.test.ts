@@ -961,3 +961,87 @@ describe('invite link logging', () => {
     expect(callArgs?.[2]).toBe('[REDACTED]');
   });
 });
+
+describe('invite link logging', () => {
+  const LINK = 'https://web.teagram.io/#~RAEBAQEBAQEBAQEBAQEBAQE';
+  const exported = {_: 'chatInviteExported', link: LINK, pFlags: {}};
+
+  it('keeps the link of a slow, rejected share out of the manager and networker logs', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-SHARE-TEST', LogTypes.Log | LogTypes.Error | LogTypes.Debug, true);
+    let reject: (error: ApiError) => void;
+    Object.assign(networker, {
+      wrapApiCall: vi.fn(() => new Promise((_resolve, _reject) => { reject = _reject; })),
+      attachPromise: vi.fn()
+    });
+    const {manager, logError} = createStandardManager(networker);
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const params = {peer: {_: 'inputPeerSelf'}, message: LINK, random_id: '1'};
+    const message = {msg_id: 'share-message-id', humanReadable: 'messages.sendMessage', body: 'body'};
+
+    setLogBufferEnabled(true);
+    vi.useFakeTimers();
+    try {
+      await manager.getNetworker(2);
+      (networker as any).log('call', 'messages.sendMessage', message, params, {});
+      const request = expect(manager.invokeApi('messages.sendMessage', params as any, {dcId: 2, ignoreErrors: true}))
+      .rejects.toMatchObject({type: 'PEER_ID_INVALID'});
+      await vi.advanceTimersByTimeAsync(5_000);
+      reject({type: 'PEER_ID_INVALID', code: 400});
+      await request;
+
+      expect(logError.mock.calls.map((args) => args[0])).toEqual(['Request is still processing:', 'Error']);
+      expect(JSON.stringify({console: consoleLog.mock.calls, buffer: getLogEntries(), errors: logError.mock.calls}))
+      .not.toContain('#~');
+    } finally {
+      vi.useRealTimers();
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
+  it('keeps the reply to a share out of the logs after the request was sent again', async() => {
+    const networker = createNetworkerForCall();
+    const loggedArgs = vi.fn();
+    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {bindPrefix: () => rawLogger});
+    Object.assign(networker, {log: rawLogger});
+    const log = (secureAuthNetworker(networker) as any).log;
+    const message: any = {msg_id: 'first-id', humanReadable: 'messages.sendMessage', body: 'body'};
+    const sentMessages = (networker as any).sentMessages;
+
+    log('call', 'messages.sendMessage', message, {message: LINK}, {});
+    sentMessages[message.msg_id] = message;
+    delete sentMessages[message.msg_id];
+    message.msg_id = 'second-id';
+    sentMessages[message.msg_id] = message;
+    log('rpc result', {_: 'updates', updates: [{_: 'message', message: LINK}]}, {...message, body: '[REDACTED]'});
+
+    expect(loggedArgs).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(loggedArgs.mock.calls)).not.toContain('#~');
+  });
+
+  it.each([
+    [
+      'the reply to a share',
+      'messages.sendMessage',
+      {_: 'updates', updates: [{_: 'updateNewMessage', message: {_: 'message', message: LINK}}]},
+      {message: LINK}
+    ],
+    ['an exported invite', 'messages.exportChatInvite', exported, undefined],
+    [
+      'a full channel',
+      'channels.getFullChannel',
+      {_: 'messages.chatFull', full_chat: {_: 'channelFull', exported_invite: exported}, chats: [] as unknown[]},
+      undefined
+    ]
+  ])('keeps the link out of the logged result of %s', async(_name, method, result, params) => {
+    const captured = await capturePrivateRpcResponse(result, method, params);
+
+    expect(captured.responseLog).toBeTruthy();
+    expect(captured.consoleOutput).not.toContain('#~');
+    expect(captured.bufferedOutput).not.toContain('#~');
+    // * the caller still gets what the server answered
+    expect(captured.deferred.resolve).toHaveBeenCalledWith(result);
+    expect(JSON.stringify(result)).toContain(LINK);
+  });
+});

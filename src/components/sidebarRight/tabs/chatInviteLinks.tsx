@@ -1,4 +1,4 @@
-import {Component, createEffect, Show} from 'solid-js';
+import {Component, createEffect, createSignal, Show} from 'solid-js';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {i18n} from '@lib/langPack';
 import lottieLoader from '@lib/lottie/lottieLoader';
@@ -16,6 +16,9 @@ const ChatInviteLinks: Component = () => {
   const promiseCollector = usePromiseCollector();
   const {chatId} = tab.payload;
   const p = tab.payload.p ?? getChatInviteLinksInitArgs();
+
+  // * a public chat's row waits for its link: one that cannot be built leaves no empty row
+  const [usernameShown, setUsernameShown] = createSignal(false);
 
   const invite = createChatInviteLink({
     chatId,
@@ -75,7 +78,7 @@ const ChatInviteLinks: Component = () => {
 
       return (
         <div>
-          <Show when={username || invite.link()}>
+          <Show when={username ? usernameShown() : invite.link()}>
             <Section
               name="InviteLink"
               caption={invite.isOlder() ? <span role="status">{i18n('Teagram.InviteLink.StillWorks')}</span> : undefined}
@@ -89,7 +92,7 @@ const ChatInviteLinks: Component = () => {
 
     tab.scrollable.append(stickerContainer, caption, inviteLinkSection);
 
-    if(username) inviteLink.setUsername(username);
+    if(username) inviteLink.setUsername(username).then(() => setUsernameShown(!!inviteLink.url));
     else invite.load();
 
     const player = await (await p.animationData)({

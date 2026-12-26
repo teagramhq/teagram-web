@@ -273,65 +273,191 @@ describe('chat invite link revocation', () => {
   });
 });
 
+// the real full chat fetch, with each of the server's answers held back
+function setupHeldReads() {
+  const answers: ((link?: string) => void)[] = [];
+  const failures: VoidFunction[] = [];
+  const save = vi.fn((_peerId: PeerId, result: any) => result.full_chat);
+  const manager = new AppProfileManager() as any;
+  Object.assign(manager, {
+    log: {error: vi.fn()},
+    apiManager: {
+      invokeApi: async(method: string) => method === 'messages.exportChatInvite' ?
+        {_: 'chatInviteExported', link: NEW, pFlags: {}} :
+        true,
+      invokeApiSingleProcess: ({processResult}: any) => new Promise((resolve, reject) => {
+        failures.push(() => reject({type: 'INTERNAL'}));
+        answers.push((link) => {
+          try {
+            resolve(processResult({full_chat: {
+              _: 'channelFull',
+              exported_invite: link ? {_: 'chatInviteExported', link, pFlags: {}} : undefined
+            }}));
+          } catch(err) {
+            reject(err);
+          }
+        });
+      })
+    },
+    appChatsManager: {
+      getChat: () => ({_: 'channel', id: CHAT_ID, pFlags: {creator: true}}),
+      getChannelInput: (): any => ({_: 'inputChannel'}),
+      isChannel: () => true,
+      isCommunity: () => false
+    },
+    appMessagesManager: {
+      getChannelAvailableMinIdRequestGeneration: () => 0,
+      applyChannelAvailableMinId: vi.fn()
+    },
+    appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'})},
+    saveFullPeerResult: save,
+    modifyCachedFullChat: vi.fn(),
+    expireCachedFullChat: vi.fn()
+  });
+
+  const published = () => save.mock.calls.map(([, result]) => result.full_chat.exported_invite?.link);
+  return {manager: manager as AppProfileManager, save, published, answers, failures};
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 describe('a read that answers after the deadline', () => {
-  // the real full chat fetch, with the server's answer held back
-  function setupLateRead() {
-    let answer: (link?: string) => void;
-    const save = vi.fn((_peerId: PeerId, result: any) => result.full_chat);
-    const manager = new AppProfileManager() as any;
-    Object.assign(manager, {
-      apiManager: {
-        invokeApi: async() => true,
-        invokeApiSingleProcess: ({processResult}: any) => new Promise((resolve) => {
-          answer = (link) => resolve(processResult({full_chat: {
-            _: 'channelFull',
-            exported_invite: link ? {_: 'chatInviteExported', link, pFlags: {}} : undefined
-          }}));
-        })
-      },
-      appChatsManager: {
-        getChat: () => ({_: 'channel', id: CHAT_ID, pFlags: {creator: true}}),
-        getChannelInput: (): any => ({_: 'inputChannel'}),
-        isChannel: () => true,
-        isCommunity: () => false
-      },
-      appMessagesManager: {
-        getChannelAvailableMinIdRequestGeneration: () => 0,
-        applyChannelAvailableMinId: vi.fn()
-      },
-      appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'})},
-      saveFullPeerResult: save,
-      expireCachedFullChat: vi.fn()
-    });
-
-    return {manager: manager as AppProfileManager, save, answer: (link?: string) => answer(link)};
-  }
-
   it.each([
     ['a load', (manager: AppProfileManager) => manager.getChatInviteLink(CHAT_ID)],
     ['a revocation', (manager: AppProfileManager) => manager.revokeChatInviteLink(CHAT_ID, OLD)]
   ])('publishes nothing to the cache after %s gave up on it', async(_name, ask) => {
     vi.useFakeTimers();
-    const {manager, save, answer} = setupLateRead();
+    const {manager, save, answers} = setupHeldReads();
 
     const request = expect(ask(manager)).rejects.toBeTruthy();
     await vi.advanceTimersByTimeAsync(10_000);
     await request;
 
-    answer();
+    answers[0]();
     await vi.advanceTimersByTimeAsync(0);
     expect(save).not.toHaveBeenCalled();
   });
 
   it('publishes an answer that is in time', async() => {
     vi.useFakeTimers();
-    const {manager, save, answer} = setupLateRead();
+    const {manager, save, answers} = setupHeldReads();
 
     const request = manager.getChatInviteLink(CHAT_ID);
     await vi.advanceTimersByTimeAsync(9_000);
-    answer(OLD);
+    answers[0](OLD);
 
     await expect(request).resolves.toBe(OLD);
     expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a refresh from before a revocation', () => {
+  it.each([
+    ['one asked for again', true],
+    ['one for an expired cache', undefined]
+  ])('does not bring the revoked link back, %s', async(_name, override) => {
+    const {manager, published, answers} = setupHeldReads();
+
+    const refresh = manager.getChatFull(CHAT_ID, override);
+    const revocation = manager.revokeChatInviteLink(CHAT_ID, OLD);
+    await tick();
+    answers[1]();
+    await revocation;
+    answers[0](OLD);
+    await refresh;
+
+    expect(published()).toEqual([undefined]);
+  });
+
+  it('is still the answer when the later read failed', async() => {
+    const {manager, published, answers, failures} = setupHeldReads();
+
+    const load = manager.getChatInviteLink(CHAT_ID);
+    await tick();
+    const refresh = expect(manager.getChatFull(CHAT_ID, true)).rejects.toBeTruthy();
+    failures[1]();
+    await refresh;
+    answers[0](OLD);
+
+    // * taken from a cache that has no link, a second one would be made
+    await expect(load).resolves.toBe(OLD);
+    expect(published()).toEqual([OLD]);
+  });
+
+  it('is published when the newer read is of another chat', async() => {
+    const {manager, published, answers} = setupHeldReads();
+
+    manager.getChatFull(CHAT_ID, true);
+    manager.getChatFull(8 as ChatId, true);
+    answers[1](OLDER);
+    answers[0](OLD);
+
+    expect(published()).toEqual([OLDER, OLD]);
+  });
+});
+
+describe('a verification answer that cannot be read', () => {
+  it('is not published', async() => {
+    const {manager, save, answers} = setupHeldReads();
+
+    const revocation = expect(manager.revokeChatInviteLink(CHAT_ID, OLD)).rejects.toBeTruthy();
+    await tick();
+    answers[0]('https://web.teagram.io/#~!');
+    await revocation;
+
+    expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe('an export the server does not answer', () => {
+  function setupHeldExport() {
+    const context = setup();
+    let answer: (link: string) => void;
+    context.server.create = () => new Promise<void>((resolve) => {
+      answer = (link) => {
+        context.server.nextLink = link;
+        resolve();
+      };
+    });
+    return {...context, answer: (link = NEW) => answer(link)};
+  }
+
+  it('is waited for only so long, and is never sent again while it is on its way', async() => {
+    vi.useFakeTimers();
+    const {manager, server, fullChat, exports, answer} = setupHeldExport();
+
+    for(let attempt = 0; attempt < 2; ++attempt) {
+      const request = expect(manager.getChatInviteLink(CHAT_ID)).rejects.toBeTruthy();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await request;
+    }
+
+    expect(exports()).toBe(1);
+    expect(server.calls.filter((call) => call === 'fresh read')).toHaveLength(2);
+
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fullChat.exported_invite.link).toBe(NEW);
+    await expect(manager.getChatInviteLink(CHAT_ID)).resolves.toBe(NEW);
+    expect(exports()).toBe(1);
+  });
+
+  it('does not publish its link once a revocation has come after it', async() => {
+    vi.useFakeTimers();
+    const {manager, server, fullChat, exports, answer} = setupHeldExport();
+
+    const load = expect(manager.getChatInviteLink(CHAT_ID)).rejects.toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await load;
+
+    // * the server has made the link, only its answer is missing, and an admin revokes it
+    server.link = OLD;
+    const revocation = manager.revokeChatInviteLink(CHAT_ID, OLD);
+    await vi.advanceTimersByTimeAsync(0);
+    answer(OLD);
+
+    await expect(revocation).resolves.toEqual({kind: 'failed'});
+    expect(fullChat.exported_invite).toBeUndefined();
+    expect(exports()).toBe(1);
   });
 });
