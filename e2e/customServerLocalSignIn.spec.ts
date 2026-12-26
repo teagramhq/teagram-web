@@ -1426,6 +1426,121 @@ test('private artifact discovers a server from web.teagram.io without CSP violat
   }
 });
 
+test('private artifact keeps the dark theme of a custom server from the first paint after a reload', async({browser}, testInfo) => {
+  test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires the production artifact preview');
+  const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {endpoint: string};
+  const privateEndpoint = new URL(manifest.endpoint);
+  const appOrigin = `https://${APP_HOST}`;
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const edgeProxy = await startTeagramEdgeProxy({
+    appPort: Number(new URL(testInfo.project.use.baseURL as string).port),
+    appProxyHost: 'localhost',
+    appProxyHosts: [APP_HOST, CANCEL_SERVER_HOST],
+    cspForAppResponse: () => true,
+    directoryPrefix: 'teagram-private-artifact-theme-',
+    hostnames: [APP_HOST, CANCEL_SERVER_HOST],
+    onDiscovery: (host, url, response) => {
+      if(host !== CANCEL_SERVER_HOST) return false;
+      response.writeHead(200, {'access-control-allow-origin': '*', 'content-type': 'application/json'});
+      response.end(JSON.stringify({
+        version: 1,
+        mtproto: {
+          endpoint: `${host}:2443`,
+          dc_id: 2,
+          rsa_spki: rsaPublicKey.export({format: 'der', type: 'spki'}).toString('base64')
+        },
+        websocket: {endpoint: `wss://${host}${privateEndpoint.pathname}`}
+      }));
+      return true;
+    },
+    onUpgrade: (request, socket, head, webSocketServer) => {
+      webSocketServer.handleUpgrade(request, socket, head, (client) => client.on('error', () => {}));
+    }
+  });
+  const context = await browser.newContext({colorScheme: 'light', ignoreHTTPSErrors: true});
+
+  try {
+    await context.addInitScript(() => {
+      // every theme the page draws, `true` for a dark one
+      const drawn: boolean[] = (window as any).__drawnThemes = [];
+      new MutationObserver(() => {
+        const root = document.documentElement;
+        if(root?.style.getPropertyValue('--primary-color')) drawn.push(root.classList.contains('night'));
+      }).observe(document, {subtree: true, attributes: true, attributeFilter: ['class', 'style']});
+      Object.defineProperty(window, 'apiManagerProxy', {
+        configurable: true,
+        set(proxy: any) {
+          delete (window as any).apiManagerProxy;
+          (window as any).apiManagerProxy = proxy;
+          const invoke = proxy.invoke.bind(proxy);
+          proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+            if(type === 'manager' && payload?.name === 'apiManager' && payload.method === 'getAppConfig') {
+              return Promise.resolve({registration_mode: 'open', username_min_length: 2, username_max_length: 32});
+            }
+            return invoke(type, payload, ...args);
+          };
+        }
+      });
+    });
+    let page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    await page.getByRole('textbox', {name: 'Server address'}).fill(CANCEL_SERVER_HOST);
+    await page.getByRole('button', {name: 'Create account', exact: true}).click();
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click();
+    await expect(page.getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 30_000});
+
+    await page.locator('#auth-pages button.btn-icon').click();
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const readOwnSettings = () => page.evaluate(async() => {
+      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name!).onsuccess = (e: any) => resolve(e.target.result));
+      return new Promise<any>((resolve) => db.transaction('session').objectStore('session').get('settings').onsuccess = (e: any) => resolve(e.target.result));
+    });
+    await expect.poll(async() => (await readOwnSettings())?.theme).toBe('night');
+
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await expect(page.getByRole('textbox', {name: 'Username'})).toBeEnabled({timeout: 30_000});
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const afterReload = await page.evaluate(() => (window as any).__drawnThemes as boolean[]);
+    console.log('reload', JSON.stringify(afterReload));
+    expect(afterReload[0]).toBe(true);
+    expect(afterReload).not.toContain(false);
+
+    // a passcode turned on for this server, as far as the lock screen needs it
+    await page.evaluate(async() => {
+      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const open = (name: string) => new Promise<IDBDatabase>((resolve) => indexedDB.open(name).onsuccess = (e: any) => resolve(e.target.result));
+      const done = (transaction: IDBTransaction) => new Promise((resolve) => transaction.oncomplete = resolve);
+      const own = await open(name!);
+      const ownTransaction = own.transaction(['session', 'localStorage__encrypted'], 'readwrite');
+      const session = ownTransaction.objectStore('session');
+      session.get('settings').onsuccess = (e: any) => {
+        session.put({...e.target.result, passcode: {...e.target.result.passcode, enabled: true}}, 'settings');
+      };
+      ownTransaction.objectStore('localStorage__encrypted').put(new Uint8Array([1]), 'data');
+      await done(ownTransaction);
+      const bytes = new Uint8Array([1]);
+      const commonTransaction = (await open('tweb-common')).transaction('session', 'readwrite');
+      commonTransaction.objectStore('session').put({verificationHash: bytes, verificationSalt: bytes, encryptionSalt: bytes}, 'passcode');
+      await done(commonTransaction);
+    });
+    // a new tab, for a new worker
+    await page.close();
+    page = await context.newPage();
+    await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('.passcode-lock-screen')).toBeVisible({timeout: 30_000});
+    await expect(page.locator('html')).toHaveClass(/night/);
+    const whenLocked = await page.evaluate(() => (window as any).__drawnThemes as boolean[]);
+    console.log('locked', JSON.stringify(whenLocked));
+    expect(whenLocked[0]).toBe(true);
+    expect(whenLocked).not.toContain(false);
+  } finally {
+    await context.close();
+    await edgeProxy.close();
+  }
+});
+
 test('private artifact boots a configured default server without blocking discovery', async({browser}, testInfo) => {
   test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires Chromium host resolution');
   const manifest = JSON.parse(readFileSync(resolve('dist/mtproto-target.json'), 'utf8')) as {mode: string};
