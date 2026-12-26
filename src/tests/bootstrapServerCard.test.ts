@@ -1094,21 +1094,27 @@ describe('a name on a card whose reload waits for an invite', () => {
 
   const carried = (host: string) => ({sent: takeUsernameToSubmit(host), draft: takeUsernameDraft(host)});
 
-  it.each(flows)('keeps the card open when the name for %s cannot be stored after the wait', async(_name, host, start) => {
-    const transfer = await waiting(start);
+  // nothing more can be written for this tab until `free` is called
+  function fillStorage() {
     let full = true;
     const setItem = Storage.prototype.setItem;
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, item: string, value: string) {
       if(full && this === sessionStorage) throw new DOMException('full', 'QuotaExceededError');
       setItem.call(this, item, value);
     });
+    return () => { full = false; };
+  }
+
+  it.each(flows)('keeps the card open when the name for %s cannot be stored after the wait', async(_name, host, start) => {
+    const transfer = await waiting(start);
+    const free = fillStorage();
 
     transfer.resolve(true);
 
     await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
     expect(reload).not.toHaveBeenCalled();
     expect(username().value).toBe('Alice_123');
-    full = false;
+    free();
     press('Try again');
 
     expect(reload).toHaveBeenCalledOnce();
@@ -1124,6 +1130,23 @@ describe('a name on a card whose reload waits for an invite', () => {
 
     expect(reload).toHaveBeenCalledOnce();
     expect(carried(host)).toEqual({sent: 'Alice_123', draft: ''});
+  });
+
+  it.each(flows)('still holds a name for %s as edited after storing it failed once', async(_name, host, start) => {
+    const transfer = await waiting(start);
+    transfer.resolve(false);
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    type(username(), 'Bobby_123');
+    const free = fillStorage();
+    press('Try again');
+    expect(root().textContent).toContain('Could not save this server');
+    expect(reload).not.toHaveBeenCalled();
+
+    free();
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(carried(host)).toEqual({sent: '', draft: 'Bobby_123'});
   });
 
   it.each(flows)('does not send a name for %s that was edited after the invite did not arrive', async(_name, host, start) => {

@@ -242,14 +242,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // `unedited` is false for a name changed on a card that stayed, which is a draft and no press
   async function reloadOnceHandedOver(keep: (unedited: boolean) => boolean = () => true) {
     const own = controller;
-    // the name as it was on the card that stayed
+    // the name as it was when the card first stayed: an edit holds across later tries
     let left: string;
     const reload = () => {
       if(keep(left === undefined || card.view.username === left)) location.reload();
       else stay('Teagram.Server.SaveFailed');
     };
     const stay = (failed?: BootShellString) => {
-      left = card.view.username;
+      left ??= card.view.username;
       onSubmit = reload;
       card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true, ...failed && {error: {key: failed}}});
       card.view.show();
