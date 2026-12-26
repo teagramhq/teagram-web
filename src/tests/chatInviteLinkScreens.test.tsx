@@ -24,6 +24,9 @@ vi.mock('@lib/rootScope', () => ({
     },
     dispatchEvent: (event: string, value: any) => {
       mocks.listeners.get(event)?.forEach((callback) => callback(value));
+    },
+    dispatchEventSingle: (event: string, value: any) => {
+      mocks.listeners.get(event)?.forEach((callback) => callback(value));
     }
   }
 }));
@@ -146,7 +149,8 @@ function createServer(link?: string) {
     calls: [] as string[],
     revoked: [] as string[],
     read: undefined as () => Promise<void>,
-    revoke: undefined as () => void
+    revoke: undefined as () => void,
+    create: undefined as () => Promise<void>
   };
   const fullChat: any = {_: 'channelFull', pFlags: {}};
   const manager = new AppProfileManager() as any;
@@ -162,6 +166,7 @@ function createServer(link?: string) {
       invokeApi: async(method: string, params: any) => {
         server.calls.push(method);
         if(method === 'messages.exportChatInvite') {
+          await server.create?.();
           server.link = NEW;
           return {_: 'chatInviteExported', link: NEW, pFlags: {}};
         }
@@ -305,6 +310,19 @@ describe.each([
     expect(screen.link()).toBeUndefined();
     expect(screen.canRevoke()).toBe(false);
     expect(exports(server.calls)).toBe(0);
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  });
+
+  it('says that an error occurred when the link cannot be created', async() => {
+    const {server, manager} = createServer();
+    server.create = () => Promise.reject({type: 'FLOOD_WAIT_60'});
+
+    const screen = await open(component, manager);
+    await settle();
+
+    expect(screen.link()).toBeUndefined();
+    expect(screen.canRevoke()).toBe(false);
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
   });
 
   it('revokes the shown link before it asks for a new one', async() => {
@@ -418,6 +436,33 @@ describe('both invite link screens', () => {
     await settle();
 
     expect(exports(server.calls)).toBe(1);
+  });
+
+  it.each([
+    ['Channel Type', ChatType, ChatInviteLinks],
+    ['Invite Links', ChatInviteLinks, ChatType]
+  ])('both say that a link brought up from %s still works', async(_name, from, other) => {
+    const {server, manager} = createServer(OLD);
+    server.revoke = () => { server.link = OLDER; };
+    const initiating = await open(from, manager);
+    await settle();
+    const watching = await open(other, manager);
+    await settle();
+
+    initiating.revoke();
+    await settle();
+
+    expect(watching.link()).toBe(shown(other, OLDER));
+    expect(initiating.caption()).toContain(STILL_WORKS);
+    expect(watching.caption()).toContain(STILL_WORKS);
+
+    server.revoke = undefined;
+    initiating.revoke();
+    await settle();
+
+    expect(watching.link()).toBe(shown(other, NEW));
+    expect(initiating.caption()).not.toContain(STILL_WORKS);
+    expect(watching.caption()).not.toContain(STILL_WORKS);
   });
 
   it('show the new link after the other one revoked theirs', async() => {

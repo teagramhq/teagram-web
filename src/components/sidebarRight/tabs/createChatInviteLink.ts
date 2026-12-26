@@ -3,7 +3,6 @@ import {ChatFull} from '@layer';
 import confirmationPopup from '@components/confirmationPopup';
 import {toastNew} from '@components/toast';
 import ListenerSetter from '@helpers/listenerSetter';
-import noop from '@helpers/noop';
 import type {AppManagers} from '@lib/managers';
 import rootScope from '@lib/rootScope';
 
@@ -23,6 +22,11 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
   // * before the server's answer the cache may hold a link it no longer has
   let answered = false;
 
+  // * both screens can be open, and the one that did not revoke shows the older link too
+  listenerSetter.add(rootScope)('chat_invite_link_revoked', (revocation) => {
+    if(revocation.chatId === chatId) setOlderLink(revocation.olderLink);
+  });
+
   listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
     if(updatedChatId !== chatId || !answered) return;
 
@@ -38,7 +42,9 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
     managers.appProfileManager.getChatInviteLink(chatId, makingPrivate).then((newLink) => {
       answered = true;
       setLink(newLink);
-    }, noop);
+    }, () => {
+      toastNew({langPackKey: 'Error.AnError'});
+    });
   };
 
   const revoke = async() => {
@@ -64,7 +70,10 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
     setRevoking(false);
 
     if(result) {
-      setOlderLink(result.created === false ? result.link : undefined);
+      rootScope.dispatchEventSingle('chat_invite_link_revoked', {
+        chatId,
+        olderLink: result.created === false ? result.link : undefined
+      });
       setLink(result.link);
     }
 

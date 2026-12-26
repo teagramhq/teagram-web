@@ -5,7 +5,8 @@ const mocks = vi.hoisted(() => ({
   chat: vi.fn(),
   getChatInviteLink: vi.fn(),
   pickUser: vi.fn(),
-  sendText: vi.fn()
+  sendText: vi.fn(),
+  toastNew: vi.fn()
 }));
 
 vi.mock('@lib/rootScope', () => ({
@@ -22,7 +23,7 @@ vi.mock('@components/popups/peer', () => ({default: vi.fn()}));
 vi.mock('@components/button', () => ({default: vi.fn()}));
 vi.mock('@components/chat/giveaway', () => ({DelimiterWithText: vi.fn()}));
 vi.mock('@components/slider', () => ({default: class {}}));
-vi.mock('@components/toast', () => ({toastNew: vi.fn()}));
+vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: async() => 'Name'}));
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({hotReloadGuard: {}}));
 vi.mock('@lib/langPack', () => ({i18n: () => document.createElement('span'), join: () => ''}));
@@ -62,6 +63,14 @@ describe('invite link offered to members who could not be added', () => {
     mocks.chat.mockResolvedValue({_: 'channel', pFlags: {}, username: 'links_test'});
 
     await expect(sentLink()).resolves.toBe('https://web.teagram.io/#~links_test');
+  });
+
+  it('is said to be unsent when the server does not answer for it', async() => {
+    mocks.getChatInviteLink.mockRejectedValue({type: 'TIMEOUT'});
+
+    await expect(sentLink()).resolves.toBeUndefined();
+    expect(mocks.pickUser).not.toHaveBeenCalled();
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.InviteViaLink.Failed'});
   });
 
   it('is not offered when there is none', async() => {

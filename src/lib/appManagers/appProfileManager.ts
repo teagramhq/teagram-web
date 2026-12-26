@@ -512,7 +512,8 @@ export class AppProfileManager extends AppManager {
     }
   }
 
-  public getChatFull(id: ChatId, override?: boolean): MaybePromise<ChatFull> {
+  // * `isExpired`: an answer that comes after its caller gave up is not published
+  public getChatFull(id: ChatId, override?: boolean, isExpired?: () => boolean): MaybePromise<ChatFull> {
     if(this.appChatsManager.isCommunity(id)) {
       const peerId = id.toPeerId(true);
       const fullCommunity = this.chatsFull[id];
@@ -545,7 +546,7 @@ export class AppProfileManager extends AppManager {
     }
 
     if(this.appChatsManager.isChannel(id)) {
-      return this.getChannelFull(id, override);
+      return this.getChannelFull(id, override, 0, isExpired);
     }
 
     const peerId = id.toPeerId(true);
@@ -567,6 +568,10 @@ export class AppProfileManager extends AppManager {
         chat_id: id
       },
       processResult: (result) => {
+        if(isExpired?.()) {
+          return (this.chatsFull[id] ?? result.full_chat) as ChatFull.chatFull;
+        }
+
         return this.saveFullPeerResult(peerId, result) as ChatFull.chatFull;
       }
     });
@@ -580,10 +585,11 @@ export class AppProfileManager extends AppManager {
   }
 
   // rejects when the server's answer is late, which says nothing of what it did
-  private async awaitInviteLinkAnswer<T>(promise: MaybePromise<T>): Promise<T> {
+  private async awaitInviteLinkAnswer<T>(promise: MaybePromise<T>, onLate?: () => void): Promise<T> {
     const late: unique symbol = Symbol();
     const result = await withTimeout(Promise.resolve(promise), INVITE_LINK_TIMEOUT, late);
     if(result === late) {
+      onLate?.();
       throw makeError('TIMEOUT');
     }
 
@@ -592,7 +598,8 @@ export class AppProfileManager extends AppManager {
 
   // the server's answer of now: a cached one may miss a link, or keep a revoked one
   private async readChatInviteLink(id: ChatId) {
-    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true));
+    let expired = false;
+    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true, () => expired), () => expired = true);
     if(chatFull._ === 'communityFull') {
       throw makeError('CHANNEL_INVALID');
     }
@@ -607,10 +614,11 @@ export class AppProfileManager extends AppManager {
       return;
     }
 
-    // * not timed out: giving up on it would let a second link be made while the first is on its way
+    // * not timed out: giving up on it would let a second link be made while the first is on its way.
+    // * Sent once: a retry of its own would not read first whether a link has appeared meanwhile
     const exportedInvite = await this.apiManager.invokeApi('messages.exportChatInvite', {
       peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
-    }) as ExportedChatInvite.chatInviteExported;
+    }, {rawError: true}) as ExportedChatInvite.chatInviteExported;
 
     this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
       chatFull.exported_invite = exportedInvite;
@@ -636,10 +644,11 @@ export class AppProfileManager extends AppManager {
   public revokeChatInviteLink(id: ChatId, link: string, makingPrivate?: boolean) {
     return this.queueInviteLink(id, async(): Promise<{link?: string, created?: boolean, failed?: boolean}> => {
       try {
+        // * sent once: a retry of its own could revoke after the error was shown
         await this.awaitInviteLinkAnswer(this.apiManager.invokeApi('messages.revokeExportedChatInvite', {
           peer: this.appPeersManager.getInputPeerById(id.toPeerId(true)),
           hash: link
-        }));
+        }, {rawError: true}));
 
         // * the server answers true also when it revoked nothing
         const liveLink = await this.readChatInviteLink(id);
@@ -847,7 +856,8 @@ export class AppProfileManager extends AppManager {
   public getChannelFull(
     id: ChatId,
     override?: boolean,
-    cutoffAttempt = 0
+    cutoffAttempt = 0,
+    isExpired?: () => boolean
   ): MaybePromise<ChatFull.channelFull> {
     const peerId = id.toPeerId(true);
     if(this.chatsFull[id] !== undefined && !override && Date.now() < this.fullExpiration[peerId]) {
@@ -873,12 +883,16 @@ export class AppProfileManager extends AppManager {
       },
       options: {overwrite: override},
       processResult: (result) => {
+        if(isExpired?.()) {
+          return (this.chatsFull[id] ?? result.full_chat) as ChatFull.channelFull;
+        }
+
         if(
           cutoffGeneration !==
             this.appMessagesManager.getChannelAvailableMinIdRequestGeneration(peerId) &&
           cutoffAttempt < CHANNEL_CUTOFF_RETRY_LIMIT
         ) {
-          return this.getChannelFull(id, true, cutoffAttempt + 1);
+          return this.getChannelFull(id, true, cutoffAttempt + 1, isExpired);
         }
         const fullChat = result.full_chat as ChatFull.channelFull;
         this.appMessagesManager.applyChannelAvailableMinId(

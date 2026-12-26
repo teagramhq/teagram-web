@@ -20,7 +20,14 @@ export async function handleMissingInvitees(chatId: ChatId, missingInvitees: Mis
   }
 
   const managers = bindManagersToSession(rootScope.managers);
-  let inviteLink = await managers.appProfileManager.getChatInviteLink(chatId);
+  let inviteLink: string;
+  try {
+    inviteLink = await managers.appProfileManager.getChatInviteLink(chatId);
+  } catch{
+    toastNew({langPackKey: 'Teagram.InviteViaLink.Failed'});
+    return;
+  }
+
   if(!inviteLink) {
     // * no link of its own is made for a public chat, its username lets anyone join
     const username = getPeerActiveUsernames(await managers.appChatsManager.getChat(chatId))[0];
