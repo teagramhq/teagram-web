@@ -1508,7 +1508,7 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     }, {isOwn, key});
     await expect(page.locator('html')).toHaveClass(/night/);
     await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
-    const [picked] = (await page.evaluate(() => sessionStorage.getItem('signInTheme')))!.split(' ');
+    const [picked] = (await page.evaluate(() => sessionStorage.getItem('cardTheme')))!.split(' ');
     await expect.poll(() => readStore(false, `takenSignInTheme:${picked}`)).toBe(true);
 
     // the default server is light from here on

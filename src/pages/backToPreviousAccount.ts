@@ -24,7 +24,7 @@ export function backToPreviousAccount(accountNumber: number): ((host: AuthFlowHo
 /**
  * Keeps a theme picked on the card shown before a server is chosen. The account worker is not running yet, so it goes
  * straight to common state, and stays with the tab for the server it goes to next, over the theme saved there. \
- * `signInTheme` is `<when> <name>`, which the lock screen controller reads and the worker takes once
+ * `cardTheme` is `<when> <name>`, which the lock screen controller reads and the worker takes once
  */
 export async function persistSignInTheme(name: AppTheme['name']) {
   const [settings] = useAppSettings();
@@ -34,7 +34,11 @@ export async function persistSignInTheme(name: AppTheme['name']) {
   } else if(name === 'day' || name === 'light') {
     setAppSettingsSilent('lastThemeNames', 'light', name);
   }
-  window.sessionStorage.setItem('signInTheme', `${Date.now()} ${name}`);
+  try {
+    window.sessionStorage.setItem('cardTheme', `${Date.now()} ${name}`);
+  } catch(error) {
+    console.error('failed to keep the theme of the sign-in card for the server', error); // * it is saved below all the same
+  }
   await commonStateStorage.set({settings: unwrap(settings)});
 }
 

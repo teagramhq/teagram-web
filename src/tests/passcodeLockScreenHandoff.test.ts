@@ -59,3 +59,15 @@ it('starts when the worker refuses the key but is not locked', async() => {
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(onLocked).not.toHaveBeenCalled();
 });
+
+it('leaves it to the worker to lock where the browser denies session storage', async() => {
+  const denied = vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => {
+    throw new DOMException('denied', 'SecurityError');
+  });
+
+  const {onStarted} = await start({saveEncryptionKey: refuse, isLocked: async() => false});
+
+  await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+  expect(mocks.invoke).toHaveBeenCalledWith('isLocked', undefined);
+  denied.mockRestore();
+});

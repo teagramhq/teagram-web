@@ -67,7 +67,7 @@ import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
-import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
+import {appSettings as tabSettings, useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
 import {isUserCollapsedLeft} from '@helpers/updateColumnWidths';
 import {useMediaSizes} from '@helpers/mediaSizes';
@@ -542,7 +542,7 @@ const onDocumentReady = async() => {
   await PasscodeLockScreenController.waitForUnlock(async() => {
     const settings = await commonStateStorage.get('settings');
     // * the worker of a custom server has sent the server's own already
-    settings && !useAppSettings()[0].theme && setAppSettingsSilent(settings);
+    settings && !tabSettings.theme && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 
     appChatBackground.attach();
@@ -557,7 +557,7 @@ const onDocumentReady = async() => {
   });
 
   // * the theme a custom server's worker has sent, before anything of the app is drawn
-  useAppSettings()[0].theme && themeController.setThemeListener();
+  tabSettings.theme && themeController.setThemeListener();
 
   console.time(TIME_LABEL);
 

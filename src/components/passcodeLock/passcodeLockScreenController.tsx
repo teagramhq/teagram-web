@@ -55,10 +55,15 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
       return false;
     });
 
+    // * what `persistSignInTheme` keeps in the tab. Reading it throws where the browser denies storage
+    let signInTheme: string;
+    try {
+      signInTheme = sessionStorage.getItem('cardTheme');
+    } catch{}
+
     const isLocked = hasStoredEncryptionHash ?
       false :
-      // * `signInTheme` is what `persistSignInTheme` keeps in the tab: the worker remembers what it has taken
-      await apiManagerProxy.invoke('isLocked', window.sessionStorage.getItem('signInTheme'));
+      await apiManagerProxy.invoke('isLocked', signInTheme);
     this.isLocked = isLocked;
 
     if(isLocked) {

@@ -223,7 +223,7 @@ port.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
-  state: async({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, defaults}, source) => {
+  state: async({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, init}, source) => {
     // if(haveState) {
     //   return;
     // }
@@ -232,7 +232,7 @@ port.addMultipleEventsListeners({
       const signInTheme = signInThemes.get(source);
       if(isCustomServer()) {
         const managers = Object.values(appManagersManager.stateManagersByAccount);
-        const settings = await startServerSettings(managers, common.settings, defaults, signInTheme);
+        const settings = await startServerSettings(managers, common.settings, init, signInTheme);
         settings && sendSettings(replacingPageSettings(common.settings, settings), source);
         delete common.settings; // * the server's state has its settings now
       } else if(signInTheme) {

@@ -16,6 +16,11 @@ export function isCustomServer() {
   return serverId !== 'default' && serverId !== 'server-selection';
 }
 
+/** The common store of this worker's server */
+function getOwnStore() {
+  return new IDBStorage(getCommonDatabaseState(), 'session');
+}
+
 /** A page keeps to the default server's common store: its name is fixed before the page knows its server */
 function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
@@ -33,15 +38,16 @@ export type SignInTheme = ReturnType<typeof parseSignInTheme>;
 
 /** The theme of the sign-in card a tab has, unless a server has taken it */
 async function readSignInTheme(picked: SignInTheme) {
-  if(picked && !await getPageStore().get(picked.takenKey)) return picked.theme;
+  if(picked && !(await getOwnStore().get(picked.takenKey) || await getPageStore().get(picked.takenKey))) return picked.theme;
 }
 
 /**
  * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
- * once would drop one another's from a list
+ * once would drop one another's from a list. In the default server's store for the other servers, and in this one's own
+ * too: signing out of the default server clears its store, while the tab still has the theme
  */
 export function takeSignInTheme(picked: SignInTheme) {
-  return getPageStore().save(picked.takenKey, true);
+  return Promise.all([getPageStore(), getOwnStore()].map((store) => store.save(picked.takenKey, true)));
 }
 
 /**
@@ -71,13 +77,18 @@ async function start(
   // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
   let {settings} = manager.isSavingSettings() ? await manager.getState() : {} as State;
   try {
-    if(!settings) {
+    const isKept = !!settings;
+    if(!isKept) {
       settings = await readSettings(pageSettings);
       // * saved by an older version
       validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
     }
 
-    settings = withSignInTheme(settings, await readSignInTheme(signInTheme));
+    const theme = await readSignInTheme(signInTheme);
+    // * a later push brings nothing to save: without shared workers what this one holds may be behind what the worker of
+    // * another tab has saved since
+    if(isKept && !theme) return settings;
+    settings = withSignInTheme(settings, theme);
   } catch(error) {
     log.error('failed to read the saved settings, none will be saved', error);
     managers.forEach((manager) => manager.setSettingsSaving(false));

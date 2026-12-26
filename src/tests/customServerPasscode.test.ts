@@ -70,7 +70,7 @@ vi.mock('@lib/mtproto/transports/controller', () => ({default: {}}));
 const SERVER_ID = `custom-${'a'.repeat(64)}`;
 const OTHER_SERVER_ID = `custom-${'b'.repeat(64)}`;
 /** Where a tab keeps the theme of the card shown before a server is chosen */
-const SIGN_IN_THEME_KEY = 'signInTheme';
+const SIGN_IN_THEME_KEY = 'cardTheme';
 const runtime = globalThis as any;
 const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
 
@@ -684,11 +684,14 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   if(isLocked) await page.unlockWithPasscode(PASSCODE);
 
   const states = await loadStates();
+  const {state: pushState} = handlers;
+  const managers = {...stateManagers};
   /** The start push of a tab */
   const push = async() => {
+    Object.assign(stateManagers, managers); // * those of this tab's worker
     port.invokeVoid.mockClear();
     await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
-      return handlers.state(structuredClone({...states[accountNumber], accountNumber}), source);
+      return pushState(structuredClone({...states[accountNumber], accountNumber}), source);
     }));
     return takeSentSettings();
   };
@@ -927,6 +930,28 @@ describe('the settings of a custom server and of the default one', () => {
     vi.restoreAllMocks();
     expect((await start()).settings.theme).toBe('night');
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
+  });
+
+  it('a later push of a tab does not undo what another tab has saved meanwhile, each with a worker of its own', async() => {
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
+    const second = await start();
+    const first = await start();
+    await first.change('messagesTextSize', 20);
+
+    await second.push();
+
+    expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 20});
+  });
+
+  it('does not take the theme of the sign-in card again once the default server is signed out of', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+    await (await start()).change('theme', 'day');
+
+    // * what signing out of its last account does to the default server's store
+    await access(COMMON, 'session', 'readwrite', (store) => store.clear());
+
+    expect((await start()).settings.theme).toBe('day');
   });
 
   it('writes nothing to the store of the server before the start push', async() => {
