@@ -1488,7 +1488,11 @@ test('private artifact keeps the dark theme of a custom server from the first pa
               return Promise.resolve({registration_mode: 'open', username_min_length: 2, username_max_length: 32});
             }
             // the worker answers the start push late
-            if(type === 'state') return new Promise((resolve) => setTimeout(resolve, 2000)).then(() => invoke(type, payload, ...args));
+            if(type === 'state') {
+              return new Promise((resolve) => setTimeout(resolve, 2000))
+              .then(() => invoke(type, payload, ...args))
+              .finally(() => (window as any).__stateAnswered = true);
+            }
             return invoke(type, payload, ...args);
           };
         }
@@ -1565,9 +1569,20 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     expect(await page.evaluate(() => (window as any).__savedListDark)).toBe(true);
     expect(await page.evaluate(() => (window as any).__drawnThemes)).not.toContain(false);
 
-    // a passcode turned on for this server, as far as the lock screen needs it
+    // a passcode turned on for this server
     await page.evaluate(async() => {
       const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const prefix = `teagram-${name!.slice('tweb-'.length, -'-common'.length)}:`;
+      const encoder = new TextEncoder();
+      const salt = new Uint8Array([1]);
+      const params = {name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256'};
+      const material = await crypto.subtle.importKey('raw', encoder.encode('1234'), {name: 'PBKDF2'}, false, ['deriveBits', 'deriveKey']);
+      const verificationHash = new Uint8Array(await crypto.subtle.deriveBits(params, material, 256));
+      const key = await crypto.subtle.deriveKey(params, material, {name: 'AES-GCM', length: 256}, false, ['encrypt']);
+      const record = Object.fromEntries(['account1', 'auth_key_fingerprint'].map((key) => [key, JSON.parse(localStorage.getItem(prefix + key)!)]));
+      const iv = new Uint8Array(12);
+      const encrypted = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, encoder.encode(JSON.stringify(record))));
+
       const open = (name: string) => new Promise<IDBDatabase>((resolve) => indexedDB.open(name).onsuccess = (e: any) => resolve(e.target.result));
       const done = (transaction: IDBTransaction) => new Promise((resolve) => transaction.oncomplete = resolve);
       const own = await open(name!);
@@ -1576,11 +1591,10 @@ test('private artifact keeps the dark theme of a custom server from the first pa
       session.get('settings').onsuccess = (e: any) => {
         session.put({...e.target.result, passcode: {...e.target.result.passcode, enabled: true}}, 'settings');
       };
-      ownTransaction.objectStore('localStorage__encrypted').put(new Uint8Array([1]), 'data');
+      ownTransaction.objectStore('localStorage__encrypted').put(new Uint8Array([...iv, ...encrypted]), 'data');
       await done(ownTransaction);
-      const bytes = new Uint8Array([1]);
       const commonTransaction = (await open('tweb-common')).transaction('session', 'readwrite');
-      commonTransaction.objectStore('session').put({verificationHash: bytes, verificationSalt: bytes, encryptionSalt: bytes}, 'passcode');
+      commonTransaction.objectStore('session').put({verificationHash, verificationSalt: salt, encryptionSalt: salt}, 'passcode');
       await done(commonTransaction);
     });
     // a new tab, for a new worker
@@ -1593,6 +1607,15 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     console.log('locked', JSON.stringify(whenLocked));
     expect(whenLocked[0]).toBe(true);
     expect(whenLocked).not.toContain(false);
+
+    await page.locator('.passcode-lock-screen .input-field-input').fill('1234');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => (window as any).__stateAnswered, undefined, {timeout: 30_000});
+    await expect(page.locator('.passcode-lock-screen')).toHaveCount(0);
+    await expect(page.locator('html')).toHaveClass(/night/);
+    expect(await page.evaluate(() => (window as any).__drawnThemes)).not.toContain(false);
+    // the one the lock screen leaves with, and none of the theme
+    expect(await page.evaluate(() => (window as any).__transitions)).toBe(1);
   } finally {
     await context.close();
     await edgeProxy.close();

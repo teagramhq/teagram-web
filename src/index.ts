@@ -542,7 +542,7 @@ const onDocumentReady = async() => {
   await PasscodeLockScreenController.waitForUnlock(async() => {
     const settings = await commonStateStorage.get('settings');
     // * the worker of a custom server has sent the server's own already
-    settings && !tabSettings.theme && setAppSettingsSilent(settings);
+    tabSettings.theme || settings && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 
     appChatBackground.attach();
@@ -556,9 +556,10 @@ const onDocumentReady = async() => {
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
 
-  // * the theme a custom server's worker has sent, before anything of the app is drawn. Not marked as applied: what
-  // * applies it again once the app is up has nothing to cross over to
-  tabSettings.theme && (themeController.setThemeListener(), themeController.applied = false);
+  // * the theme a custom server's worker has sent, before anything of the app is drawn, unless the lock screen has
+  // * applied it: again would cross over to what the states being loaded put there. Not marked as applied: what applies
+  // * it once the app is up has nothing to cross over to
+  tabSettings.theme && (themeController.applied || themeController.setThemeListener(), themeController.applied = false);
 
   console.time(TIME_LABEL);
 

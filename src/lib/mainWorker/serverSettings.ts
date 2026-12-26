@@ -70,9 +70,10 @@ export function takeSignInTheme(picked: SignInTheme) {
  */
 async function readSettings(pageSettings?: StateSettings): Promise<StateSettings> {
   const own = await commonStateStorage.getStrict('settings');
-  const stored = await getPageStore().get('settings') as StateSettings;
-  const settings = own ?? stored ?? pageSettings;
-  return settings && {...settings, passcode: (pageSettings ?? stored)?.passcode};
+  // * the default one's are read here only where no page has given them
+  const page = pageSettings ?? await getPageStore().get('settings') as StateSettings;
+  const settings = own ?? page;
+  return settings && {...settings, passcode: page?.passcode};
 }
 
 function withSignInTheme(settings: StateSettings, picked: SignInTheme): ServerSettings {
@@ -127,28 +128,37 @@ async function start(
 }
 
 /**
- * The push of a page at its start, for a custom server: the settings to use and keep from then on, given what the page
- * has read from the default server's store. `undefined` when the page is to stay with its own
+ * The page puts what it is sent over what it has loaded from the default server's store: a key this server has not set
+ * has to go, not stay with the value of the other one
+ */
+function replacingPageSettings(pageSettings: StateSettings, settings: StateSettings): StateSettings {
+  const unset = Object.fromEntries(Object.keys(pageSettings).map((key): [string, undefined] => [key, undefined]));
+  return {...unset, ...settings};
+}
+
+/**
+ * The push of a page at its start, for a custom server: the settings to use and keep from then on, as the page is to be
+ * sent them, given what it has pushed. `undefined` when the page is to stay with its own
  */
 export default function startServerSettings(
   managers: AppStateManager[],
-  pageSettings: StateSettings,
+  pushed: StateSettings,
   defaults: StateSettings,
   signInTheme: SignInTheme
 ) {
   // * several tabs can start at once
-  const result = queue.then(() => start(managers, pageSettings, defaults, signInTheme));
+  const result = queue.then(async() => {
+    // * what the page has loaded is what the default server's store holds. What it pushes is not, where no account is
+    // * in the first slot: those are the defaults
+    const stored = await getPageStore().get('settings').catch((error) => {
+      log.error('failed to read the settings of the default server', error);
+    }) as StateSettings;
+    const pageSettings = {...pushed, ...stored};
+    const settings = await start(managers, pageSettings, defaults, signInTheme);
+    return settings && replacingPageSettings(pageSettings, settings);
+  });
   queue = result.catch(noop);
   return result;
-}
-
-/**
- * The page puts what it is sent over what it has loaded from the default server's store: a key this server has not set
- * has to go, not stay with the value of the other one
- */
-export function replacingPageSettings(pageSettings: StateSettings, settings: StateSettings): StateSettings {
-  const unset = Object.fromEntries(Object.keys(pageSettings).map((key): [string, undefined] => [key, undefined]));
-  return {...unset, ...settings};
 }
 
 /** For what a page draws before its start push */

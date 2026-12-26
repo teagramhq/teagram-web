@@ -21,7 +21,7 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
-import startServerSettings, {isCustomServer, parseSignInTheme, readSettingsBeforeStart, replacingPageSettings, ServerSettings, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
+import startServerSettings, {isCustomServer, parseSignInTheme, readSettingsBeforeStart, ServerSettings, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
 import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
@@ -241,7 +241,7 @@ port.addMultipleEventsListeners({
       if(isCustomServer()) {
         const managers = Object.values(appManagersManager.stateManagersByAccount);
         const settings = await (serverSettingsGiven = startServerSettings(managers, common.settings, init, signInTheme));
-        settings && sendSettings(replacingPageSettings(common.settings, settings), source);
+        settings && sendSettings(settings, source);
         delete common.settings; // * the server's state has its settings now
       } else if(signInTheme) {
         // * the default server has it already, so no other one is to take it from this tab
@@ -633,8 +633,9 @@ port.addMultipleEventsListeners({
       throw new PasscodeStorageError(); // * finished by another tab, and there is a newer passcode
     }
 
-    tabsWithKey.add(source);
     await port.invokeExceptSourceAsync('saveEncryptionKey', payload, source);
+    // * only now: a tab whose handoff fails has not taken the key, and is sent it when it asks
+    tabsWithKey.add(source);
   },
 
   localStorageEncryptedProxy: (payload) => {

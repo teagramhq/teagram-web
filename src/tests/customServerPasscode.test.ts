@@ -50,14 +50,14 @@ vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default
 
 // * what `index.worker.ts` starts besides its message handlers
 const handlers = vi.hoisted(() => ({}) as Record<string, (payload?: any, source?: any) => any>);
-const port = vi.hoisted(() => ({invokeVoid: vi.fn()}));
+const port = vi.hoisted(() => ({invokeVoid: vi.fn(), invoke: vi.fn(async() => {}), invokeExceptSourceAsync: vi.fn(async() => {})}));
 vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
   public static getInstance() { return port; }
   public static getMasterInstance() {}
   public addMultipleEventsListeners(listeners: any) { Object.assign(handlers, listeners); }
-  public async invoke() {}
+  public invoke(...args: any[]) { return (port.invoke as any)(...args); }
   public invokeVoid(...args: any[]) { port.invokeVoid(...args); }
-  public async invokeExceptSourceAsync() {}
+  public invokeExceptSourceAsync() { return port.invokeExceptSourceAsync(); }
 }}));
 const stateManagers = vi.hoisted(() => ({}) as Record<number, any>);
 vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}, stateManagersByAccount: stateManagers}}));
@@ -189,6 +189,19 @@ describe('a passcode turned on for a custom server in the previous build', () =>
     expect(await page.isMyPasscode(PASSCODE)).toBe(true);
     await page.unlockWithPasscode(PASSCODE);
     expect((await worker.AccountController.get(1)).userId).toBe(7);
+  });
+
+  it('sends the page what the default server holds, with no account in the first slot', async() => {
+    await write(OWN, 'data', encryptForTest({account2: {userId: 7}}), 'localStorage__encrypted');
+    await write(COMMON, 'settings', {...settingsOf(true), temperatureUnit: 'fahrenheit'});
+    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+
+    const tab = await start();
+
+    // * what the first account's load has then: the defaults, not what the store of the default server holds
+    expect(tab.loaded.passcode.enabled).toBe(false);
+    expect(tab.sent.passcode).toMatchObject({enabled: true});
+    expect(tab.sent).toHaveProperty('temperatureUnit', undefined);
   });
 
   it('stays on whatever a tab saves in the settings', async() => {
@@ -433,6 +446,17 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
 
     expect(await settled(handlers.isLocked(undefined, tab))).toBe(false);
     expect(port.invokeVoid).not.toHaveBeenCalledWith('event', expect.objectContaining({name: 'logging_out'}));
+  });
+
+  it('sends the key back to a tab whose handoff has failed on its way to the other tabs', async() => {
+    await openWorker(serverId);
+    const tab = {};
+    port.invokeExceptSourceAsync.mockRejectedValueOnce(new Error('a tab is gone'));
+    await expect(handlers.saveEncryptionKey(KEY, tab)).rejects.toThrow('a tab is gone');
+    port.invoke.mockClear();
+
+    expect(await handlers.isLocked(undefined, tab)).toBe(false);
+    expect(port.invoke).toHaveBeenCalledWith('saveEncryptionKey', KEY, undefined, tab);
   });
 
   it('is asked to be finished again when that fails too', async() => {
@@ -1016,6 +1040,22 @@ describe('the settings of a custom server and of the default one', () => {
 
     expect(await readTaken('1')).toBeUndefined();
     expect(tab.isCardTaken).toBe(true);
+  });
+
+  it('keeps saving the settings of the server when only the default one\'s cannot be read', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
+    const tab = await start(SERVER_ID, async() => {
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const get = IDBStorage.prototype.get;
+      vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+        return this.idb.name === COMMON && args[0] === 'settings' ? Promise.reject(new Error('disk failure')) : (get as any).apply(this, args);
+      } as any);
+    });
+
+    expect(tab.sent).toMatchObject({messagesTextSize: 18});
+    await tab.change('messagesTextSize', 20);
+    expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 20});
   });
 
   it('sends nothing before the start when the settings of the server cannot be read', async() => {
