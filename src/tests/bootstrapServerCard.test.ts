@@ -1769,7 +1769,9 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     ['a chat link', () => openInAddressBar(chatLink('third.example'))]
   ] as const;
 
-  async function pressed() {
+  // `saved` is the Teagram server this browser keeps, none on a first visit
+  async function pressed(saved?: string) {
+    if(saved) localStorage.setItem(SERVER_CHOICE_KEY, saved);
     const discovery = later<ReturnType<typeof profile>>();
     mocks.resolveServerProfile.mockReturnValue(discovery.promise);
     const context = await setup();
@@ -1779,22 +1781,31 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     field.setAttribute('aria-label', 'Username');
     const sent = vi.fn();
     field.addEventListener('keydown', sent);
+    const loading = later<void>();
+    loading.resolve();
+    let load = loading.promise;
+    const holdApp = () => {
+      const held = later<void>();
+      load = held.promise;
+      return held.resolve;
+    };
     context.dependencies.startApp.mockImplementation(async() => {
+      await load;
       const app = document.createElement('div');
       app.id = 'auth-pages';
       app.append(field);
       document.body.append(app);
     });
-    const connecting = context.card.own(OWN);
+    const connecting = context.card.own(saved || OWN);
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
     type(username(), 'Alice_123');
     press('Next');
     const asked = () => vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
     const answer = async() => {
-      discovery.resolve(profile(OWN));
+      discovery.resolve(profile(saved || OWN));
       await connecting;
     };
-    return {...context, showPanel, field, sent, asked, answer};
+    return {...context, showPanel, field, sent, asked, answer, discovery, holdApp};
   }
 
   it.each(links)('stops a first visit\'s connection for %s, and "Next" starts another', async(_name, open) => {
@@ -1830,17 +1841,82 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     expect(sent).not.toHaveBeenCalled();
   });
 
-  it('loads the app of a saved Teagram\'s server, asks about an invite and does not send the name', async() => {
-    localStorage.setItem(SERVER_CHOICE_KEY, OWN);
-    const {capture, showPanel, field, sent, asked, answer} = await pressed();
+  // the question stays open until the test answers it
+  async function questioned(saved: string) {
+    const context = await pressed(saved);
+    const question = later<boolean>();
+    context.dependencies.routeLink.mockReturnValue(question.promise);
+    const routed = () => vi.waitFor(() => expect(context.dependencies.routeLink).toHaveBeenCalledOnce());
+    // as the router does on "Cancel": the link leaves the address
+    const dismiss = () => {
+      (location as any).hash = '';
+      question.resolve(false);
+    };
+    return {...context, routed, dismiss, fail: () => question.resolve(false)};
+  }
+
+  describe.each([OWN, 'server.teagram.io'])('with %s saved', (saved) => {
+    it.each(links)('stops the connection for %s, and connects again once it is answered', async(_name, open) => {
+      const {dependencies, capture, field, sent, routed, dismiss, answer} = await questioned(saved);
+
+      open(capture);
+      await routed();
+      await answer();
+
+      expect(dependencies.startApp).not.toHaveBeenCalled();
+      expect(mocks.storeSavedServerTarget).not.toHaveBeenCalled();
+
+      dismiss();
+
+      await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+      expect(dependencies.startApp).toHaveBeenCalledOnce();
+      expect(sent).not.toHaveBeenCalled();
+      expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    });
+  });
+
+  it('does not ask again and again about a link that stays in the address', async() => {
+    const {dependencies, routed, fail, answer} = await questioned('server.teagram.io');
+    // a second question stays open, so that asking again fails the test instead of looping
+    dependencies.routeLink.mockReturnValueOnce(dependencies.routeLink(chatLink('third.example'))).mockReturnValue(new Promise(() => {}));
+    dependencies.routeLink.mockClear();
+    openInAddressBar(chatLink('third.example'));
+    await routed();
+    await answer();
+
+    fail();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
+  it('connects once when "Next" is pressed before the link is answered', async() => {
+    const {dependencies, capture, sent, routed, dismiss, answer} = await questioned(OWN);
+    links[0][1](capture);
+    await routed();
+    await answer();
+
+    press('Next');
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    dismiss();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+  });
+
+  it('asks about an invite that arrives while the app loads, and does not send the name', async() => {
+    const {dependencies, capture, field, sent, routed, holdApp, discovery} = await questioned('');
+    const load = holdApp();
+    discovery.resolve(profile(OWN));
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
 
     links[0][1](capture);
-    await asked();
-    await answer();
+    await routed();
+    load();
 
     await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
     expect(sent).not.toHaveBeenCalled();
-    expect(showPanel).toHaveBeenCalledOnce();
   });
 });
 

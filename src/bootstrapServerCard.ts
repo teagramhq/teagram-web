@@ -231,10 +231,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // a link opened with no card there yet to take it, also an invite captured while this chunk loaded
   let missed = getPrivateUsernameInviteCaptureCount() > dependencies.startupCaptures;
 
-  function routeElsewhere(fragment: string) {
+  // resolves once the question about the link is answered
+  async function routeElsewhere(fragment: string) {
     if(asked(fragment)) return;
     if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
-    void dependencies.routeLink(fragment).catch((error) => console.error('Could not open the link', error));
+    await dependencies.routeLink(fragment).catch((error) => console.error('Could not open the link', error));
   }
 
   // one that names a host is for Teagram's server only when that host is it
@@ -450,23 +451,27 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const left = savedOtherServer();
     onOtherLink = (_linkHost, fragment) => {
       if(!left || isOwnServerHost(left)) {
-        if(host !== DEFAULT_SERVER_HOST) return;
-        // On a first visit the newer link stops this attempt before it saves or opens anything. The
-        // card keeps the typed name, and "Next" starts again
-        if(!initialChoice && !connected) {
-          begin();
-          onSubmit = () => void own(host, {pressed: true, submit: true, baseline: initialChoice});
-          view.update(base());
-          routeElsewhere(fragment);
+        // too late to stop: the app reads a chat link for itself, but drops an invite
+        if(connected) {
+          if(!isInvite(fragment)) return;
+          submit = false;
+          view.patch({usernameReadOnly: false, locked: false});
+          void routeElsewhere(fragment);
           return;
         }
-        // The saved server's app still loads. It reads a chat link for itself, but drops an invite:
-        // that is asked about here, and a name "Next" was pressed with before it is not sent
-        if(!isInvite(fragment)) return;
-        submit = false;
-        unsent = '';
-        view.patch({usernameReadOnly: false, locked: false});
-        routeElsewhere(fragment);
+        // The newer link stops this attempt before it saves or opens anything. The card keeps the
+        // typed name, and "Next" starts again
+        const stopped = begin();
+        onSubmit = () => void own(host, {pressed: true, submit: true, baseline: initialChoice});
+        view.update(base());
+        const answered = routeElsewhere(fragment);
+        // With a server saved, its account is not left on this card: it connects once that is
+        // answered, which takes the link out of the address. One still there would be asked about again
+        if(initialChoice) {
+          void answered.then(() => {
+            if(stopped.current() && location.hash !== fragment) void own(host, {baseline: initialChoice});
+          });
+        }
         return;
       }
       if(connected) return;
@@ -931,7 +936,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         checking = '';
         view.update(idle());
       }
-      routeElsewhere(fragment);
+      void routeElsewhere(fragment);
     };
 
     begin();
