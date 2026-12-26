@@ -56,7 +56,7 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
   private static async checkLockState(isLockedCallback: () => Promise<void>) {
     // * the worker refuses a key that cannot open the accounts, it then tells whether to ask for the passcode
     const hasStoredEncryptionHash = await this.tryGetStoredEncryptionHash().catch((error) => {
-      console.error('tab storage', error);
+      console.error('key handoff', error);
       return false;
     });
 

@@ -71,6 +71,6 @@ it('leaves it to the worker to lock where the browser denies session storage', a
 
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(mocks.invoke).toHaveBeenCalledWith('isLocked', undefined);
-  expect(console.error).toHaveBeenCalledWith('tab storage', expect.objectContaining({name: 'SecurityError'}));
+  expect(console.error).toHaveBeenCalledWith('key handoff', expect.objectContaining({name: 'SecurityError'}));
   denied.mockRestore();
 });

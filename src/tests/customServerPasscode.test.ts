@@ -655,6 +655,12 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
   });
 });
 
+/** The worker's state managers, those of its accounts */
+async function setStateManagers() {
+  const {default: AppStateManager} = await import('@appManagers/appStateManager');
+  for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
+}
+
 /**
  * A page's start, with the worker of its server: the lock screen if it asks for one, then what is saved is loaded and
  * sent to the worker, which keeps it
@@ -664,8 +670,7 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   const {default: loadStates} = await import('@appManagers/utils/state/loadState');
   const worker = await openWorker(serverId);
   await arrangeWorker?.(worker);
-  const {default: AppStateManager} = await import('@appManagers/appStateManager');
-  for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
+  await setStateManagers();
   const stateManager = stateManagers[1];
   invoke.getState = () => stateManager.getState();
   invoke.saveSettings = ({passcode}) => stateManager.setByKey(joinDeepPath('settings', 'passcode', 'enabled'), passcode.enabled);
@@ -997,6 +1002,41 @@ describe('the settings of a custom server and of the default one', () => {
     window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 purple');
 
     expect((await start()).settings.theme).toBe('tinted');
+  });
+
+  it('recovering a passcode setup on the default server gives the page its whole settings, as before', async() => {
+    await signIn('default');
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
+    await (await start('default')).enablePasscode(PASSCODE);
+    await write(COMMON, 'passcode', {...await read(COMMON, 'passcode'), recoveryPending: true});
+    const page = await openPage('default');
+    await openWorker('default');
+    const setPageSettings = vi.fn();
+    invoke.setPageSettings = setPageSettings;
+
+    await page.unlockWithPasscode(PASSCODE);
+
+    expect(setPageSettings.mock.calls[0][0]).toMatchObject({messagesTextSize: 14, passcode: {enabled: true}});
+  });
+
+  it('runs the pushes of two tabs that start at once on one worker one after another', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    await openPage();
+    const {default: loadStates} = await import('@appManagers/utils/state/loadState');
+    await openWorker();
+    await setStateManagers();
+    const tabs = [{}, {}];
+    for(const source of tabs) await handlers.isLocked('1 night', source);
+    const states = await loadStates();
+    const {default: IDBStorage} = await import('@lib/files/idb');
+    const save = vi.spyOn(IDBStorage.prototype, 'save');
+
+    await Promise.all(tabs.map((source) => handlers.state(structuredClone({...states[1], accountNumber: 1}), source)));
+
+    // * the second one has found the first one's settings, and written nothing over them
+    const takes = save.mock.calls.filter(([key]) => String(key).startsWith('takenSignInTheme:'));
+    expect(takes).toHaveLength(1);
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
