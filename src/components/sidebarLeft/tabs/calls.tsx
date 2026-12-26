@@ -30,7 +30,7 @@ import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
 import classNames from '@helpers/string/classNames';
 import {formatFullSentTime, formatTime} from '@helpers/date';
 import noop from '@helpers/noop';
-import debounce from '@helpers/schedulers/debounce';
+import attachUserScrollListener from '@helpers/dom/attachUserScrollListener';
 import type {ActiveGroupCallEntry} from '@appManagers/appGroupCallsManager';
 import {i18n} from '@lib/langPack';
 import {logger} from '@lib/logger';
@@ -391,56 +391,16 @@ const Calls = () => {
     tab.scrollable.onScrolledBottom = loadMore;
     loadMore();
 
-    // After a failed page only the user's input arms the trigger again. `scroll`
-    // alone is not input: the page fires it too, as when a deleted row pulls the
-    // position back, and a list too short to overflow fires none. Once per
-    // gesture, or a refusal arriving while it still goes on would be followed by
-    // another request.
-    const onUserScroll = debounce(() => {
+    // After a failed page only the user's input arms the trigger again, not a
+    // `scroll`: a deleted row pulls the position back, which fires one too.
+    attachUserScrollListener(tab.scrollable.container, tab.listenerSetter, SCROLL_DOWN_KEYS, () => {
       if(!loaded()) {
         tab.scrollable.onScrolledBottom = loadMore;
         // Measured anew: a deleted row leaves the last direction as upward, and
         // at the bottom no further `scroll` would correct it.
         tab.scrollable.onScroll();
       }
-    }, 300, true, false);
-    const listen = tab.listenerSetter.add(tab.scrollable.container);
-    listen('wheel', (e) => {
-      // zoom, which a trackpad pinch also sends as ctrl + wheel
-      if(!e.ctrlKey && !e.metaKey) {
-        onUserScroll();
-      }
-    }, {passive: true});
-    // Stays a pinch until the next first finger: the one left down moves too.
-    let pinching = false;
-    listen('touchstart', (e) => {
-      pinching = e.touches.length > 1;
-    }, {passive: true});
-    listen('touchmove', () => {
-      if(!pinching) {
-        onUserScroll();
-      }
-    }, {passive: true});
-    listen('keydown', (e) => {
-      if(SCROLL_DOWN_KEYS.includes(e.key)) {
-        onUserScroll();
-      }
     });
-
-    // A drag of the scrollbar shows only `scroll`, so it counts while the button
-    // is held. Captured: the drawn thumb stops its `mousedown` from bubbling.
-    let dragging = false;
-    listen('mousedown', (e) => {
-      dragging = e.button === 0;
-    }, {capture: true});
-    tab.listenerSetter.add(window)('mouseup', () => {
-      dragging = false;
-    }, {capture: true});
-    listen('scroll', () => {
-      if(dragging) {
-        onUserScroll();
-      }
-    }, {passive: true});
 
     // The first page is collected by the slider, so it resolves while the tab
     // is still off screen — the `checkForTriggers` in `loadMore`'s `finally`
