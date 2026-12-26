@@ -118,44 +118,39 @@ const methods: [
 // * a fragment link can be a join key: a chat's invite, or an account's. None is written to a log
 const LINK = /#~[\w-]*/g;
 
-// * only data is walked: an instance may hold the whole app
-function isData(value: any): value is object {
-  if(!value || typeof value !== 'object') return false;
-  if(Array.isArray(value) || value instanceof Map) return true;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-
-function holdsLink(value: any, seen: Set<object> = new Set()): boolean {
-  if(typeof value === 'string') return value.includes('#~');
-  if(!isData(value) || seen.has(value)) return false;
-  seen.add(value);
-  const items = value instanceof Map ? [...value.values()] : Object.keys(value).map((key) => (value as any)[key]);
-  return items.some((item) => holdsLink(item, seen));
-}
-
-function copyWithoutLinks(value: any, copies: Map<object, any> = new Map()): any {
-  if(typeof value === 'string') return value.replace(LINK, '[REDACTED]');
-  if(!isData(value)) return value;
-  if(copies.has(value)) return copies.get(value);
-
-  const copy: any = value instanceof Map ? new Map(value) : Array.isArray(value) ? value.slice() : {...value};
-  // * before the walk: what leads back here gets the copy
-  copies.set(value, copy);
-  if(copy instanceof Map) {
-    copy.forEach((item, key) => copy.set(key, copyWithoutLinks(item, copies)));
-  } else {
-    for(const key of Object.keys(copy)) copy[key] = copyWithoutLinks(copy[key], copies);
-  }
-
-  return copy;
-}
-
-// * what is written of the arguments, to the console and to the buffer. What holds no link is
-// * handed on as it is, and nothing is changed in place
+// * what is written of the arguments, to the console and to the buffer: the fragment links are cut
+// * out of a copy, and arguments that hold none are handed on as they are. Kept small, as every
+// * worker carries the logger
 function redactArgs(args: any[]): any[] {
+  const copies = new Map<object, any>();
+  let found: boolean;
+  const redact = (value: any): any => {
+    if(typeof value === 'string') {
+      const text = value.replace(LINK, '[REDACTED]');
+      found ||= text !== value;
+      return text;
+    }
+
+    if(!value || typeof value !== 'object') return value;
+    if(copies.has(value)) return copies.get(value);
+
+    const isMap = value instanceof Map;
+    const isArray = Array.isArray(value);
+    const prototype = Object.getPrototypeOf(value);
+    // * only data is walked: an instance may hold the whole app
+    if(!isMap && !isArray && prototype !== Object.prototype && prototype !== null) return value;
+
+    const copy: any = isMap ? new Map(value) : isArray ? value.slice() : {...value};
+    // * before the walk: what leads back here gets the copy
+    copies.set(value, copy);
+    if(isMap) copy.forEach((item: any, key: any) => copy.set(key, redact(item)));
+    else for(const key in copy) copy[key] = redact(copy[key]);
+    return copy;
+  };
+
   try {
-    return holdsLink(args) ? copyWithoutLinks(args) : args;
+    const redacted = redact(args);
+    return found ? redacted : args;
   } catch(error) {
     // * never thrown into the caller, and never written unchecked
     return ['[unreadable]', (error as Error)?.name];
