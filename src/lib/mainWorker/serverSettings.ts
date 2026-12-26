@@ -21,20 +21,27 @@ function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
 }
 
-const takenThemeKey = (kept: string) => `takenSignInTheme:${kept.split(' ')[0]}`;
+/** What a tab has kept of the card shown before its server was chosen, `<when> <theme>` */
+export function parseSignInTheme(kept: string | null) {
+  const [when, theme] = kept?.split(' ') || [];
+  if(theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted') {
+    return {takenKey: `takenSignInTheme:${when}`, theme: theme as AppTheme['name']};
+  }
+}
 
-/** The theme of the sign-in card in what a tab has kept of it, unless a server has taken it */
-async function readSignInTheme(kept: string) {
-  if(!kept || await getPageStore().get(takenThemeKey(kept))) return;
-  return kept.split(' ')[1] as AppTheme['name'];
+export type SignInTheme = ReturnType<typeof parseSignInTheme>;
+
+/** The theme of the sign-in card a tab has, unless a server has taken it */
+async function readSignInTheme(picked: SignInTheme) {
+  if(picked && !await getPageStore().get(picked.takenKey)) return picked.theme;
 }
 
 /**
  * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
  * once would drop one another's from a list
  */
-export function takeSignInTheme(kept: string) {
-  return getPageStore().save(takenThemeKey(kept), true);
+export function takeSignInTheme(picked: SignInTheme) {
+  return getPageStore().save(picked.takenKey, true);
 }
 
 /**
@@ -54,15 +61,20 @@ function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): Stat
   return {...settings, theme, lastThemeNames: {...settings.lastThemeNames, [side]: theme}};
 }
 
+/** A failed write is not to hold up the start: the settings are used all the same */
+function keep(manager: AppStateManager, settings: StateSettings) {
+  return manager.pushToState('settings', settings).catch((error) => log.error('failed to save the settings', error));
+}
+
 async function start(
   managers: AppStateManager[],
   pageSettings: StateSettings,
   defaults: StateSettings,
-  signInTheme: string
+  signInTheme: SignInTheme
 ) {
   const [manager] = managers;
   // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
-  let {settings} = manager.keepsSettingsUnsaved ? {} as State : await manager.getState();
+  let {settings} = manager.isSavingSettings() ? await manager.getState() : {} as State;
   try {
     if(!settings) {
       settings = await readSettings(pageSettings);
@@ -73,13 +85,13 @@ async function start(
     settings = withSignInTheme(settings, await readSignInTheme(signInTheme));
   } catch(error) {
     log.error('failed to read the saved settings, none will be saved', error);
-    managers.forEach((manager) => manager.keepsSettingsUnsaved = true);
-    await manager.pushToState('settings', pageSettings);
+    managers.forEach((manager) => manager.setSettingsSaving(false));
+    await keep(manager, pageSettings);
     return;
   }
 
-  managers.forEach((manager) => manager.keepsSettingsUnsaved = false);
-  await manager.pushToState('settings', settings);
+  managers.forEach((manager) => manager.setSettingsSaving(true));
+  await keep(manager, settings);
   // * a failure leaves the theme to be taken again, the start goes on
   signInTheme && await takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
   return settings;
@@ -93,7 +105,7 @@ export default function startServerSettings(
   managers: AppStateManager[],
   pageSettings: StateSettings,
   defaults: StateSettings,
-  signInTheme: string
+  signInTheme: SignInTheme
 ) {
   // * several tabs can start at once
   const result = queue.then(() => start(managers, pageSettings, defaults, signInTheme));
@@ -111,7 +123,7 @@ export function replacingPageSettings(pageSettings: StateSettings, settings: Sta
 }
 
 /** For what a page draws before its start push */
-export async function readSettingsBeforeStart(signInTheme: string) {
+export async function readSettingsBeforeStart(signInTheme: SignInTheme) {
   try {
     return withSignInTheme(await readSettings(), await readSignInTheme(signInTheme));
   } catch(error) {

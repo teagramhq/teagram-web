@@ -896,7 +896,8 @@ describe('the settings of a custom server and of the default one', () => {
     // * without shared workers every tab has one
     const openTake = async() => {
       await openWorker();
-      return (await import('@lib/mainWorker/serverSettings')).takeSignInTheme;
+      const {parseSignInTheme, takeSignInTheme} = await import('@lib/mainWorker/serverSettings');
+      return (kept: string) => takeSignInTheme(parseSignInTheme(kept));
     };
     const [first, second] = [await openTake(), await openTake()];
 
@@ -906,6 +907,36 @@ describe('the settings of a custom server and of the default one', () => {
       window.sessionStorage.setItem(SIGN_IN_THEME_KEY, kept);
       expect((await start()).settings.theme).toBe('tinted');
     }
+  });
+
+  it('starts with the settings of the server when saving them fails', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+
+    const tab = await start(SERVER_ID, ({commonStateStorage}) => {
+      const set = commonStateStorage.set.bind(commonStateStorage);
+      vi.spyOn(commonStateStorage, 'set').mockImplementation((values, onlyLocal) => {
+        return values.settings ? Promise.reject(new Error('disk failure')) : set(values, onlyLocal);
+      });
+    });
+
+    expect(tab.settings).toMatchObject({theme: 'night'});
+  });
+
+  it('writes nothing to the store of the server before the start push', async() => {
+    const own = savedSettings({theme: 'tinted'});
+    await write(OWN, 'settings', own);
+    await openWorker();
+
+    await handlers.isLocked('1 night', {});
+
+    expect(await read(OWN, 'settings')).toEqual(own);
+  });
+
+  it('takes nothing but a theme from what the tab has kept of the sign-in card', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 purple');
+
+    expect((await start()).settings.theme).toBe('tinted');
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
