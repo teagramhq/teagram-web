@@ -10,6 +10,7 @@ import {i18n, I18n} from '@lib/langPack';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import handleScrollSideEvent from '@helpers/dom/handleScrollSideEvent';
+import attachUserScrollListener from '@helpers/dom/attachUserScrollListener';
 import debounce from '@helpers/schedulers/debounce';
 import throttle from '@helpers/schedulers/throttle';
 import {AppManagers} from '@lib/managers';
@@ -70,6 +71,7 @@ function PinnedMessagePlateBody(props: {
 
 const LOAD_COUNT = 50;
 const LOAD_OFFSET = 5;
+const SCROLL_KEYS = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'];
 
 export type ChatPinnedMessageController = TopbarPlateController & {
   /** Mutable "user has hidden the plate" flag (matches old `pinnedMessage.hidden`). */
@@ -157,6 +159,8 @@ export default function createChatPinnedMessage(
   // * The plate never repeats a failed fetch by itself. A refusal to someone who has not joined
   // * holds until they join; any other failure until a scroll or a change of the pins.
   let fetchFailure: 'refused' | 'failed' | undefined;
+  // * the retry of a failed fetch is one search: the newest pin is not asked for ahead of the list
+  let retrying = false;
   // * a fetch in flight comes back after the chat is gone - closed, or its account switched away from
   let destroyed = false;
   let userHidden = false;
@@ -380,11 +384,15 @@ export default function createChatPinnedMessage(
     }
   }
 
-  // * the scroll handler's. It runs after renders too, so only a position that moved asks again
-  const setCorrectIndexThrottled = throttle((lastScrollDirection?: number) => {
-    if(lastScrollDirection && fetchFailure === 'failed') fetchFailure = undefined;
-    setCorrectIndex(lastScrollDirection);
-  }, 100, false);
+  const setCorrectIndexThrottled = throttle(setCorrectIndex, 100, false);
+
+  // * after a failure that was not a refusal the reader's own scroll asks again. A `scroll` event is
+  // * no proof of one: the chat places itself too
+  attachUserScrollListener(chat.bubbles.scrollable.container, listenerSetter, SCROLL_KEYS, () => {
+    if(fetchFailure !== 'failed') return;
+    fetchFailure = undefined;
+    setCorrectIndex(0);
+  });
 
   listenerSetter.add(rootScope)('chat_participation', ({chatId, left}) => {
     if(left || !fetchFailure || chat.peerId !== chatId.toPeerId(true)) return;
@@ -474,7 +482,7 @@ export default function createChatPinnedMessage(
       ];
 
       // * not for someone who has not joined: the server would refuse this search as well
-      if(!pinnedMaxMid && !notJoined) {
+      if(!pinnedMaxMid && !notJoined && !retrying) {
         const promise = managers.appMessagesManager.getPinnedMessage(
           chat.peerId,
           chat.threadId
@@ -496,6 +504,7 @@ export default function createChatPinnedMessage(
 
       const result = (await Promise.all(promises))[0];
       if(destroyed) return;
+      retrying = false;
 
       const history = result.history;
 
@@ -543,6 +552,7 @@ export default function createChatPinnedMessage(
       log.error('getCurrentIndex error', err);
       if(!notJoined || (err as ApiError).type !== 'PEER_ID_INVALID') {
         fetchFailure = 'failed';
+        retrying = true;
       } else if(isNotJoined()) {
         fetchFailure = 'refused';
       } else {

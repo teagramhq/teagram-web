@@ -40,8 +40,8 @@
     "issue": "MAIN-5169"
   },
   {
-    "bytes": 579,
-    "reason": "Web performance CI measured 545 B of chat-list growth at 7afce86 (4,878,959 to 4,879,504 B): the pinned bar no longer repeats a failed search, and the bottom bar and member count are redrawn after a join. Local private builds before and after add 34 B for asking again, around the same place, when a join overtakes a refusal",
+    "bytes": 1129,
+    "reason": "Web performance CI measured 545 B of chat-list growth at 7afce86 (4,878,959 to 4,879,504 B): the pinned bar no longer repeats a failed search, and the bottom bar and member count are redrawn after a join. Local private builds before and after add 34 B for asking again, around the same place, when a join overtakes a refusal, and 550 B for retrying only on the reader's own scroll input, which brings the Calls tab's input detection onto the chat-list path",
     "issue": "MAIN-5661"
   }
 ]

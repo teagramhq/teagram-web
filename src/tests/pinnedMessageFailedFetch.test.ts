@@ -70,7 +70,15 @@ function setup({left, pins = [PINNED_MID]}: {left: boolean, pins?: number[]}) {
       plate.setCorrectIndex(0);
       await settle();
     },
+    /** the chat's scroll check, which runs as it places itself too */
+    scrollCheck: async(direction: number) => {
+      plate.setCorrectIndexThrottled(direction);
+      chat.bubbles.scrollable.container.dispatchEvent(new Event('scroll'));
+      await settle();
+    },
+    /** the reader's own scroll: the input, then the check it leads to */
     scroll: async(direction: number) => {
+      chat.bubbles.scrollable.container.dispatchEvent(new WheelEvent('wheel', {deltaY: direction * 100}));
       plate.setCorrectIndexThrottled(direction);
       await settle();
     },
@@ -112,22 +120,44 @@ test('asks once for the pins of a chat not joined, also while scrolling and on a
   expect(page.searches()).toBe(1);
 });
 
-test('asks again after a lost connection only on a scroll that moved, then shows the pin', async() => {
+test('waits for the reader after a lost connection, then asks with one search and shows the pin', async() => {
   const page = setup({left: false});
   page.fail(LOST_CONNECTION);
 
   await page.open();
   const failed = page.searches();
-  page.plate.setCorrectIndex(0); // * a render, not the reader
-  await page.scroll(0);
+  page.plate.setCorrectIndex(0); // * a render
+  // * a short chat opens past its end, the browser pulls it back and that reads as a scroll up
+  await page.scrollCheck(-1);
+  await page.scrollCheck(1);
   await vi.advanceTimersByTimeAsync(10000);
   expect(page.searches()).toBe(failed);
   expect(shown()).toBe(false);
 
   page.fail();
   await page.scroll(-1);
+  expect(page.searches()).toBe(failed + 1);
   expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
   expect(shown()).toBe(true);
+});
+
+test('asks once for each scroll gesture while the connection stays lost', async() => {
+  const page = setup({left: false});
+  page.fail(LOST_CONNECTION);
+  await page.open();
+  const failed = page.searches();
+
+  const wheel = () => page.scrollable.container.dispatchEvent(new WheelEvent('wheel', {deltaY: -100}));
+  for(let i = 0; i < 5; ++i) {
+    wheel();
+    await vi.advanceTimersByTimeAsync(50);
+  }
+  expect(page.searches()).toBe(failed + 1);
+
+  await page.settle();
+  wheel();
+  await page.settle();
+  expect(page.searches()).toBe(failed + 2);
 });
 
 test('asks again after a lost connection when the pins change', async() => {
