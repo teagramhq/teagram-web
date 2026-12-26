@@ -21,7 +21,7 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
-import startServerSettings, {isCustomServer, parseSignInTheme, readSettingsBeforeStart, ServerSettings, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
+import startServerSettings, {isCustomServer, isSignInThemeTaken, PageSettings, parseSignInTheme, readSettingsBeforeStart, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
 import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
@@ -107,9 +107,7 @@ function finishLogOut() {
 }
 
 /** Over the channel of the settings a user changes, ahead of the reply the page waits for */
-function sendSettings(settingsOfServer: ServerSettings, source: MessageEventSource) {
-  // * which card theme the server has taken is for its own record: the page has no such setting
-  const {takenSignInTheme, ...settings} = settingsOfServer;
+function sendSettings(settings: PageSettings, source: MessageEventSource) {
   port.invokeVoid('event', {
     name: 'settings_updated',
     args: [{key: 'settings', value: settings, settings}],
@@ -249,7 +247,7 @@ port.addMultipleEventsListeners({
       }
     } else {
       // * the managers of an account read the settings as they are made, which is once its own push is through
-      await serverSettingsGiven?.catch(noop);
+      await serverSettingsGiven?.catch((error) => log.error('failed to give the settings of the server to account', accountNumber, error));
     }
 
     log('got state', accountNumber, state, pushedKeys);
@@ -294,7 +292,7 @@ port.addMultipleEventsListeners({
     });
     // haveState = true;
     // * the tab forgets the theme of the card it had once a server has taken it, so none takes it again from this tab
-    return signInThemes.get(source)?.isTaken;
+    return isSignInThemeTaken(signInThemes.get(source));
   },
 
   toggleStorages: ({enabled, clearWrite}) => {

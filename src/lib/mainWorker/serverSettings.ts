@@ -32,20 +32,34 @@ function getTakenThemeStore() {
 export function parseSignInTheme(kept: string | null) {
   const [when, theme] = kept?.split(' ') || [];
   if(/^\d+$/.test(when) && (theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted')) {
-    return {when, theme: theme as AppTheme['name']} as {when: string, theme: AppTheme['name'], isTaken?: boolean};
+    return {when, theme: theme as AppTheme['name']} as const;
   }
 }
 
 export type SignInTheme = ReturnType<typeof parseSignInTheme>;
 
-/** A server's settings with the card theme it has taken: one record, so the theme is not saved without it */
-export type ServerSettings = StateSettings & {takenSignInTheme?: string};
+/** What a server saves: its settings with the card theme it has taken, one record, so neither is saved without the other */
+type SettingsRecord = StateSettings & {takenSignInTheme?: string};
+
+/** What a page is sent: which card theme the server has taken is for its own record, the page has no such setting */
+export type PageSettings = StateSettings & {takenSignInTheme?: never};
+
+function toPageSettings({takenSignInTheme, ...settings}: SettingsRecord): PageSettings {
+  return settings;
+}
+
+/** The themes of the sign-in card a server has taken while this worker runs, whether or not that is recorded */
+const takenThemes = new WeakSet<SignInTheme>();
+
+export function isSignInThemeTaken(picked: SignInTheme) {
+  return takenThemes.has(picked);
+}
 
 /**
  * The theme of the sign-in card a tab has, unless a server has taken it. This server's own settings say so too, where the
  * record for all servers has failed
  */
-async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
+async function readSignInTheme(picked: SignInTheme, settings: SettingsRecord) {
   if(!picked || settings?.takenSignInTheme === picked.when) return;
   // * a failure here is not one to read the server's settings: those go on as they are, and the theme stays to be taken
   const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
@@ -60,7 +74,7 @@ async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
  * once would drop one another's from a list
  */
 export function takeSignInTheme(picked: SignInTheme) {
-  picked.isTaken = true; // * the tab is told to forget it, whatever becomes of the record
+  takenThemes.add(picked); // * the tab is told to forget it, whatever becomes of the record
   return getTakenThemeStore().save(picked.when, true);
 }
 
@@ -76,7 +90,7 @@ async function readSettings(pageSettings?: StateSettings): Promise<StateSettings
   return settings && {...settings, passcode: page?.passcode};
 }
 
-function withSignInTheme(settings: StateSettings, picked: SignInTheme): ServerSettings {
+function withSignInTheme(settings: StateSettings, picked: SignInTheme): SettingsRecord {
   if(!picked || !settings) return settings;
   const {theme, when} = picked;
   const side = theme === 'night' || theme === 'tinted' ? 'dark' : 'light';
@@ -120,7 +134,7 @@ async function start(
     // * the same write, made to say when it fails: a plain one only logs it
     await commonStateStorage.setDurably({settings});
     // * only once it is saved, so a theme that is not stays to be taken again
-    signInTheme && (settings as ServerSettings).takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
+    signInTheme && (settings as SettingsRecord).takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
   } catch(error) {
     log.error('failed to save the settings at the start', error); // * which goes on with them all the same
   }
@@ -155,7 +169,7 @@ export default function startServerSettings(
     }) as StateSettings;
     const pageSettings = {...pushed, ...stored};
     const settings = await start(managers, pageSettings, defaults, signInTheme);
-    return settings && replacingPageSettings(pageSettings, settings);
+    return settings && toPageSettings(replacingPageSettings(pageSettings, settings));
   });
   queue = result.catch(noop);
   return result;
@@ -168,7 +182,7 @@ export async function readSettingsBeforeStart(signInTheme: SignInTheme) {
     settings = withSignInTheme(settings, await readSignInTheme(signInTheme, settings));
     // * what the first paint reads, where a record has neither: the default theme, and no themes, for which the page takes
     // * its built-in ones. A worker cannot load the defaults before the start push brings them
-    return settings && {theme: 'system' as const, themes: [] as StateSettings['themes'], ...settings};
+    return settings && toPageSettings({theme: 'system' as const, themes: [] as StateSettings['themes'], ...settings});
   } catch(error) {
     log.error('failed to read the saved settings', error);
   }

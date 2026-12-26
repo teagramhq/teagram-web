@@ -1526,6 +1526,18 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     // the server has taken it, so the tab forgets it
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem('card'))).toBe('');
 
+    // the other settings a reload has to keep, each changed once, as their controls do
+    const changedSettings = {messagesTextSize: 20, notifications: {sound: true}, autoDownload: {photo: {contacts: false}}};
+    await page.evaluate(() => {
+      const [, setSettings] = (window as any).useAppSettings();
+      return Promise.all([
+        setSettings('messagesTextSize', 20),
+        setSettings('notifications', 'sound', true),
+        setSettings('autoDownload', 'photo', 'contacts', false)
+      ]);
+    });
+    await expect.poll(() => readStore(true, 'settings')).toMatchObject(changedSettings);
+
     // the default server is light from here on
     await page.evaluate(async() => {
       const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('tweb-common').onsuccess = (e: any) => resolve(e.target.result));
@@ -1545,6 +1557,8 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     // the theme stands there from the start: nothing to cross over to, and clicks are not held up
     expect(await page.evaluate(() => (window as any).__transitions)).toBe(0);
     expect((await readStore(false, 'settings')).theme).toBe('system');
+    expect(await page.evaluate(() => JSON.parse(JSON.stringify((window as any).useAppSettings()[0])))).toMatchObject(changedSettings);
+    expect(await readStore(true, 'settings')).toMatchObject(changedSettings);
 
     // a signed-in account with a saved chat list, which the app draws before its start push
     await page.evaluate(async(endpoint) => {

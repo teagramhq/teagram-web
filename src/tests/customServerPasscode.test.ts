@@ -1186,6 +1186,9 @@ describe('the settings of a custom server and of the default one', () => {
     expect(tab.settings).toMatchObject({theme: 'tinted'});
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'tinted', messagesTextSize: 20});
     expect(await readTaken('1')).toBeUndefined(); // * still to be taken
+    expect(tab.isCardTaken).toBe(false);
+    // * it waits in the tab for the next start, which can read the record
+    expect((await start()).settings.theme).toBe('night');
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {

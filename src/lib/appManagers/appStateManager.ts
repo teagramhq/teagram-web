@@ -28,7 +28,7 @@ export default class AppStateManager {
   public snapshotOwner?: ChatPageKey;
 
   public onSettingsUpdate: (value: StateSettings) => void;
-  private keepsSettingsUnsaved?: boolean;
+  private settingsSaving = true;
 
   public readonly resetStoragesPromise: ResetStoragesPromise;
 
@@ -39,11 +39,11 @@ export default class AppStateManager {
 
   /** Off while the server's saved settings cannot be read: what is in memory must not replace them */
   public setSettingsSaving(saving: boolean) {
-    this.keepsSettingsUnsaved = !saving;
+    this.settingsSaving = saving;
   }
 
   public isSavingSettings() {
-    return !this.keepsSettingsUnsaved;
+    return this.settingsSaving;
   }
 
   public getState() {
@@ -88,7 +88,7 @@ export default class AppStateManager {
       this.onSettingsUpdate?.(value as StateSettings);
       return commonStateStorage.set({
         [key]: value
-      }, onlyLocal || this.keepsSettingsUnsaved);
+      }, onlyLocal || !this.settingsSaving);
     }
 
     return this.storage.set({
