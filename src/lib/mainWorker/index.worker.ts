@@ -209,7 +209,7 @@ port.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
-  state: ({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages}) => {
+  state: ({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, isSettingsUnreadable}) => {
     // if(haveState) {
     //   return;
     // }
@@ -236,6 +236,11 @@ port.addMultipleEventsListeners({
         const map: Map<string, any> = new Map();
         const pushedKeysCombined: string[] = [...pushedKeys];
         if(accountNumber === 1) {
+          // * one manager saves the settings for all the accounts, whichever a change comes to
+          if(isSettingsUnreadable) {
+            Object.values(appManagersManager.stateManagersByAccount).forEach((manager) => manager.keepsSettingsUnsaved = true);
+          }
+
           for(const key in common) {
             map.set(key, common[key as keyof typeof common]);
             pushedKeysCombined.push(key as any); // ! unoptimized, but it's ok for now since it's only one key

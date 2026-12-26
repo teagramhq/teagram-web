@@ -67,6 +67,7 @@ import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
+import readServerSettings, {getThemeSide, keepSignInTheme} from '@appManagers/utils/state/serverSettings';
 import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {unwrap} from 'solid-js/store';
 import {SETTINGS_INIT} from '@config/state';
@@ -521,11 +522,9 @@ const onDocumentReady = async() => {
     const persistTheme = async(name: AppTheme['name']) => {
       const [settings] = useAppSettings();
       setAppSettingsSilent('theme', name);
-      if(name === 'night' || name === 'tinted') {
-        setAppSettingsSilent('lastThemeNames', 'dark', name);
-      } else if(name === 'day' || name === 'light') {
-        setAppSettingsSilent('lastThemeNames', 'light', name);
-      }
+      const side = getThemeSide(name);
+      if(side) setAppSettingsSilent('lastThemeNames', side, name);
+      keepSignInTheme(name);
       await commonStateStorage.set({settings: unwrap(settings)});
     };
     const accountNumber = getCurrentAccount();
@@ -553,7 +552,7 @@ const onDocumentReady = async() => {
   await preventCrossTabDynamicImportDeadlock();
 
   await PasscodeLockScreenController.waitForUnlock(async() => {
-    const settings = await commonStateStorage.get('settings');
+    const settings = (await readServerSettings())?.settings ?? await commonStateStorage.get('settings');
     settings && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 

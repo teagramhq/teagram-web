@@ -229,7 +229,9 @@ export function usePasscodeActions() {
       await setAppSettings('passcode', 'enabled', true);
       const state = await managers.appStateManager.getState();
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
-      await commonStateStorage.setDurably({settings: state.settings});
+      // * on a custom server this store is the default one's: its other settings are not this server's to replace
+      const stored = await commonStateStorage.getStrict('settings');
+      await commonStateStorage.setDurably({settings: {...stored, passcode: state.settings.passcode}});
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
       await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
@@ -342,7 +344,8 @@ export function usePasscodeActions() {
       const currentSettings = settings === undefined ? SETTINGS_INIT : settings;
       const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
       await commonStateStorage.setDurably({settings: recoveredSettings});
-      setAppSettingsSilent(recoveredSettings);
+      // * the page of a custom server has its own settings but for this part
+      setAppSettingsSilent({passcode: recoveredSettings.passcode});
       if(apiManagerProxy.hasSentAllStates) {
         const [, setAppSettings] = useAppSettings();
         await setAppSettings('passcode', 'enabled', true);

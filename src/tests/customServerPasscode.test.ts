@@ -2,6 +2,7 @@ import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest
 
 import type {Database} from '@config/databases';
 import {SETTINGS_INIT} from '@config/state';
+import {joinDeepPath} from '@helpers/object/setDeepProperty';
 
 // * a fake key that simply xors the payload
 const KEY = {id: 0x2b} as any as CryptoKey;
@@ -31,14 +32,19 @@ vi.mock('@lib/passcode/utils', () => ({
   createEncryptionArtifactsForPasscode: async() => ({...entry(), encryptionKey: KEY})
 }));
 
-const invoke = vi.hoisted(() => ({worker: undefined as (type: string, payload?: any) => Promise<any>, saveSettings: undefined as (settings: any) => Promise<any>}));
+const invoke = vi.hoisted(() => ({
+  worker: undefined as (type: string, payload?: any) => Promise<any>,
+  saveSettings: undefined as (settings: any) => Promise<any>,
+  getState: undefined as () => Promise<any>,
+  setPageSettings: undefined as (settings: any) => void
+}));
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useLockScreenHotReloadGuard: () => ({
-  rootScope: {dispatchEvent: () => {}, managers: {appStateManager: {getState: async() => ({settings: SETTINGS_INIT})}}},
+  rootScope: {dispatchEvent: () => {}, managers: {appStateManager: {getState: () => invoke.getState()}}},
   apiManagerProxy: {invoke: (type: string, payload?: any) => invoke.worker(type, payload), invokeVoid: () => {}, serviceMessagePort: {invoke: async() => {}}}
 })}));
 vi.mock('@stores/appSettings', () => ({
   useAppSettings: () => [{}, (_: string, __: string, enabled: boolean) => invoke.saveSettings({...SETTINGS_INIT, passcode: {enabled}})],
-  setAppSettingsSilent: () => {}
+  setAppSettingsSilent: (settings: any) => invoke.setPageSettings?.(settings)
 }));
 vi.mock('@components/passcodeLock/passcodeLockScreenController', () => ({default: {lock: async() => {}}}));
 
@@ -52,7 +58,8 @@ vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
   public async invoke() {}
   public async invokeExceptSourceAsync() {}
 }}));
-vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}}}));
+const stateManagers = vi.hoisted(() => ({}) as Record<number, any>);
+vi.mock('@appManagers/appManagersManager', () => ({default: {start() {}, getManagersByAccount() {}, stateManagersByAccount: stateManagers}}));
 vi.mock('@appManagers/appTabsManager', () => ({default: {start() {}}}));
 vi.mock('@appManagers/pushSingleManager', () => ({default: {name: 'pushSingleManager', registerAgain() {}}}));
 vi.mock('@lib/mainWorker/telegramStickerPackTokenStorageManager', () => ({default: {name: 'telegramStickerPackTokenStorageManager'}}));
@@ -96,6 +103,7 @@ async function openWorker(serverId = SERVER_ID) {
   (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => (layer as any)[type](...args);
   (sessionStorage as any).warnAboutEncrypting = () => false;
   invoke.saveSettings = (settings) => worker.commonStateStorage.set({settings});
+  invoke.getState = async() => ({settings: SETTINGS_INIT});
   invoke.worker = async(type, payload) => {
     if(type === 'localStorageEncryptedProxy') return (layer as any)[payload.type](...payload.args);
     return handlers[type]?.(payload);
@@ -131,6 +139,8 @@ beforeEach(async() => {
   vi.resetModules(); // * a logout closes the connections of its tab
   setServer();
   localStorage.clear();
+  window.sessionStorage.clear();
+  invoke.setPageSettings = undefined;
   for(const name of [COMMON, OWN]) {
     for(const storeName of ['session', 'localStorage__encrypted']) await access(name, storeName, 'readwrite', (store) => store.clear());
   }
@@ -637,5 +647,247 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     await expect(page.unlockWithPasscode(PASSCODE)).rejects.toThrow('passcode');
     expect(worker.EncryptionKeyStore.getUndeferred()).toBeNull();
     expect(await read(database, 'data', 'localStorage__encrypted')).toBeDefined();
+  });
+});
+
+/**
+ * A page's start, with the worker of its server: the lock screen if it asks for one, then what is saved is loaded and
+ * sent to the worker, which keeps it
+ */
+async function start(serverId = SERVER_ID, arrangePage?: () => Promise<void>) {
+  const page = await openPage(serverId);
+  await arrangePage?.(); // * the modules imported here are the page's
+  const {default: loadStates} = await import('@appManagers/utils/state/loadState');
+  const worker = await openWorker(serverId);
+  const {default: AppStateManager} = await import('@appManagers/appStateManager');
+  for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
+  const stateManager = stateManagers[1];
+  invoke.getState = () => stateManager.getState();
+  invoke.saveSettings = ({passcode}) => stateManager.setByKey(joinDeepPath('settings', 'passcode', 'enabled'), passcode.enabled);
+
+  const isLocked: boolean = await handlers.isLocked(undefined, {});
+  if(isLocked) await page.unlockWithPasscode(PASSCODE);
+
+  const states = await loadStates();
+  const send = async() => {
+    for(const accountNumber of [1, 2, 3, 4] as const) {
+      handlers.state(structuredClone({...states[accountNumber], accountNumber}));
+    }
+    await (await stateManager.resetStoragesPromise).callback();
+  };
+  await send();
+
+  /** What a control of the settings screen does */
+  const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
+  return {...page, ...worker, isLocked, settings: states[1].common.settings, change};
+}
+
+const signIn = async(serverId = SERVER_ID) => {
+  const {AccountController} = await openWorker(serverId);
+  await AccountController.update(1, {userId: 7 as any, dc2_auth_key: 'ab'.repeat(256), dcId: 2});
+};
+
+const savedSettings = (overrides: Record<string, unknown> = {}) => ({...structuredClone(SETTINGS_INIT), ...overrides});
+
+const changed = {
+  'theme': 'night',
+  'messagesTextSize': 20,
+  'notifications.sound': true,
+  'autoDownload.photo.contacts': false
+};
+const expectChanged = (settings: any) => {
+  expect(settings).toMatchObject({theme: 'night', messagesTextSize: 20, notifications: {sound: true}, autoDownload: {photo: {contacts: false}}});
+};
+
+describe.each([['signed in', true], ['signed out, never used before', false]])('the settings of a custom server, %s', (_name, isSignedIn) => {
+  beforeEach(async() => {
+    if(isSignedIn) await signIn();
+  });
+
+  it('survive a reload, and the next one', async() => {
+    const tab = await start();
+    for(const [path, value] of Object.entries(changed)) await tab.change(path, value);
+
+    for(let reload = 0; reload < 2; ++reload) {
+      expectChanged((await start()).settings);
+      expectChanged(await read(OWN, 'settings'));
+    }
+  });
+});
+
+describe('the settings of a custom server and of the default one', () => {
+  beforeEach(async() => {
+    await signIn();
+    await signIn('default');
+  });
+
+  it('do not change each other', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
+    const custom = await start();
+
+    await custom.change('theme', 'night');
+    expect(await read(COMMON, 'settings')).toMatchObject({theme: 'system', messagesTextSize: 14});
+
+    const other = await start('default');
+    expect(other.settings).toMatchObject({theme: 'system', messagesTextSize: 14});
+    await other.change('theme', 'tinted');
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'night', messagesTextSize: 18});
+    expect((await start()).settings).toMatchObject({theme: 'night', messagesTextSize: 18});
+    expect((await start('default')).settings).toMatchObject({theme: 'tinted', messagesTextSize: 14});
+  });
+
+  it('turning the passcode on writes only its part to the store of the default one', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18, theme: 'night'}));
+    const tab = await start();
+
+    await tab.enablePasscode(PASSCODE);
+
+    expect(await read(COMMON, 'settings')).toMatchObject({theme: 'system', messagesTextSize: 14});
+  });
+
+  it('a change in one tab is not undone by another tab of the server', async() => {
+    await write(COMMON, 'settings', savedSettings());
+    const first = await start();
+    await first.change('theme', 'night');
+
+    expect((await start()).settings.theme).toBe('night');
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
+  });
+
+  it('takes the passcode part from the store of the default one', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14, passcode: {...SETTINGS_INIT.passcode, autoLockTimeoutMins: 5}}));
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18, passcode: {...SETTINGS_INIT.passcode, autoLockTimeoutMins: 9}}));
+
+    const {settings} = await start();
+
+    expect(settings).toMatchObject({messagesTextSize: 18, passcode: {autoLockTimeoutMins: 5}});
+    expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 18, passcode: {autoLockTimeoutMins: 5}});
+  });
+
+  it('starts a server without settings with those of the default one, which it keeps from then on', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14, theme: 'night'}));
+
+    expect((await start()).settings).toMatchObject({messagesTextSize: 14, theme: 'night'});
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 12, theme: 'day'}));
+
+    expect((await start()).settings).toMatchObject({messagesTextSize: 14, theme: 'night'});
+  });
+
+  it('writes no settings when those of the server cannot be read', async() => {
+    const common = savedSettings({messagesTextSize: 14});
+    const own = savedSettings({messagesTextSize: 18});
+    await write(COMMON, 'settings', common);
+    await write(OWN, 'settings', own);
+
+    const tab = await start(SERVER_ID, async() => {
+      const {default: AppStorage} = await import('@lib/storage');
+      vi.spyOn(AppStorage.prototype, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+    });
+    await tab.change('messagesTextSize', 20);
+
+    expect(tab.settings).toMatchObject({messagesTextSize: 14});
+    expect(await read(OWN, 'settings')).toEqual(own);
+    expect(await read(COMMON, 'settings')).toEqual(common);
+  });
+
+  it('a theme changed on the sign-in card replaces the saved one, once, and nothing else', async() => {
+    // * what the card writes, before the page reloads for the chosen server
+    await write(COMMON, 'settings', savedSettings({theme: 'night', messagesTextSize: 14}));
+    await write(OWN, 'settings', savedSettings({theme: 'day', messagesTextSize: 18, lastThemeNames: {dark: 'tinted', light: 'light'}}));
+    const {keepSignInTheme} = await import('@appManagers/utils/state/serverSettings');
+    keepSignInTheme('night');
+
+    const tab = await start();
+    const expected = {theme: 'night', messagesTextSize: 18, lastThemeNames: {dark: 'night', light: 'light'}};
+    expect(tab.settings).toMatchObject(expected);
+    expect(await read(OWN, 'settings')).toMatchObject(expected);
+
+    await tab.change('theme', 'day');
+    expect((await start()).settings.theme).toBe('day');
+  });
+
+  it('keeps its own theme when it was not changed on the sign-in card', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'night'}));
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+
+    expect((await start()).settings.theme).toBe('tinted');
+  });
+
+  it('recovering a passcode setup gives the page only its part of the store of the default one', async() => {
+    await (await start()).enablePasscode(PASSCODE);
+    await write(COMMON, 'passcode', {...await read(COMMON, 'passcode'), recoveryPending: true});
+    const page = await openPage();
+    await openWorker();
+    const setPageSettings = vi.fn();
+    invoke.setPageSettings = setPageSettings;
+
+    await page.unlockWithPasscode(PASSCODE);
+
+    expect(setPageSettings.mock.calls.map(([settings]) => Object.keys(settings))).toEqual([['passcode']]);
+  });
+});
+
+/** Both stores' parts of the passcode */
+async function readPasscode() {
+  const [record, settings, ownRecord, ownSettings] = await Promise.all([
+    read(COMMON, 'passcode'), read(COMMON, 'settings'), read(OWN, 'passcode'), read(OWN, 'settings')
+  ]);
+  return {record, part: settings?.passcode, ownRecord, ownPart: ownSettings?.passcode};
+}
+
+describe('the passcode through a start, a theme change and a reload of a custom server', () => {
+  const part = (enabled: boolean, autoLockTimeoutMins: number) => ({...SETTINGS_INIT.passcode, enabled, autoLockTimeoutMins});
+
+  beforeEach(async() => {
+    await signIn();
+    await write(COMMON, 'settings', savedSettings({passcode: part(false, 5)}));
+    await write(OWN, 'settings', savedSettings({passcode: part(false, 5)}));
+  });
+
+  const expectThroughout = async(isLocked: boolean, expected: Awaited<ReturnType<typeof readPasscode>>) => {
+    const tab = await start();
+    expect(tab.isLocked).toBe(isLocked);
+    expect(await readPasscode()).toEqual(expected);
+
+    await tab.change('theme', 'night');
+    expect(await readPasscode()).toEqual(expected);
+
+    const reloaded = await start();
+    expect(reloaded.isLocked).toBe(isLocked);
+    expect(await readPasscode()).toEqual(expected);
+    return reloaded;
+  };
+
+  it('off on both', async() => {
+    await expectThroughout(false, {record: undefined, part: part(false, 5), ownRecord: undefined, ownPart: part(false, 5)});
+  });
+
+  it('on for this server only', async() => {
+    await (await start()).enablePasscode(PASSCODE);
+    const record = await read(COMMON, 'passcode');
+    const common = (await read(COMMON, 'settings')).passcode;
+
+    const tab = await expectThroughout(true, {record, part: common, ownRecord: undefined, ownPart: {...common, enabled: true}});
+
+    expect(await tab.isMyPasscode('wrong')).toBe(false);
+    expect(await tab.isMyPasscode(PASSCODE)).toBe(true);
+  });
+
+  it('on for the default server only', async() => {
+    await write(COMMON, 'passcode', entry());
+    await write(COMMON, 'settings', savedSettings({passcode: part(true, 5)}));
+    await write(COMMON, 'data', encryptForTest({}), 'localStorage__encrypted');
+
+    await expectThroughout(false, {record: entry(), part: part(true, 5), ownRecord: undefined, ownPart: part(false, 5)});
+  });
+
+  it('turned on for this server, then off again', async() => {
+    await (await start()).enablePasscode(PASSCODE);
+    await (await start()).disablePasscode();
+    const common = (await read(COMMON, 'settings')).passcode;
+
+    await expectThroughout(false, {record: undefined, part: common, ownRecord: undefined, ownPart: {...common, enabled: false}});
   });
 });

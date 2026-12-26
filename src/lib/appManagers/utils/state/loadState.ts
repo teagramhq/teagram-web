@@ -13,6 +13,7 @@ import {AccountSessionData, ActiveAccountNumber} from '@lib/accounts/types';
 import StateStorage from '@lib/stateStorage';
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage from '@lib/commonStateStorage';
+import readServerSettings, {forgetSignInTheme, ServerSettings} from '@appManagers/utils/state/serverSettings';
 import {TrueDcId} from '@types';
 import {getOldDatabaseState} from '@config/databases/state';
 import {IDB} from '@lib/files/idb';
@@ -32,6 +33,8 @@ export type LoadStateResult = {
   userId: UserId
   snapshotOwner?: ChatPageKey
   refetchStorages?: boolean
+  /** The settings in `common` are not the server's own, which could not be read: they are not to be saved */
+  isSettingsUnreadable?: boolean
 };
 
 const TEST_MULTI_MIGRATION = false;
@@ -279,7 +282,7 @@ const STATE_STEPS = {
   // }
 };
 
-async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<LoadStateResult> {
+async function loadStateForAccount(accountNumber: ActiveAccountNumber, server: ServerSettings): Promise<LoadStateResult> {
   const log = logger(`STATE-LOADER-ACCOUNT-${accountNumber}`);
   const stateStorage = new StateStorage(accountNumber);
 
@@ -290,7 +293,9 @@ async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<
   ]);
 
   const commonWriter = CommonStateWriter(log);
-  commonWriter.readFromArray(arr.splice(0, COMMON_KEYS.length));
+  const commonValues = arr.splice(0, COMMON_KEYS.length);
+  if(server) commonValues[COMMON_KEYS.indexOf('settings')] = server.settings;
+  commonWriter.readFromArray(commonValues);
 
   const writer = StateWriter(log);
   writer.readFromArray(arr);
@@ -339,7 +344,7 @@ async function loadStateForAccount(accountNumber: ActiveAccountNumber): Promise<
   };
 }
 
-async function loadOldState(): Promise<LoadStateResult> {
+async function loadOldState(server: ServerSettings): Promise<LoadStateResult> {
   const log = logger('STATE-LOADER');
   const stateStorage = new StateStorage('old');
 
@@ -371,6 +376,8 @@ async function loadOldState(): Promise<LoadStateResult> {
       arr[settingsKeyIndex][migrateToStateKeys[i]] = value;
     });
   }
+  // * a server the browser has no account of yet: without this its saved settings would be replaced with defaults
+  if(server?.settings) arr[settingsKeyIndex] = server.settings;
   commonWriter.readFromArray(arr.splice(0, COMMON_KEYS.length));
 
   const writer = StateWriter(log);
@@ -539,6 +546,8 @@ async function loadStateForAllAccounts() {
   }
 
   const perf = performance.now();
+  const server = await readServerSettings();
+  if(!server?.isUnreadable) forgetSignInTheme();
   const hasMultiAccount = await checkIfHasMultiAccount() && !TEST_MULTI_MIGRATION;
 
   // await pause(15000);
@@ -546,13 +555,13 @@ async function loadStateForAllAccounts() {
   let stateForFirstAccount: LoadStateResult;
 
   const restPromise = Promise.all([
-    loadStateForAccount(2),
-    loadStateForAccount(3),
-    loadStateForAccount(4)
+    loadStateForAccount(2, server),
+    loadStateForAccount(3, server),
+    loadStateForAccount(4, server)
   ]);
 
   if(!hasMultiAccount) {
-    stateForFirstAccount = await loadOldState();
+    stateForFirstAccount = await loadOldState(server);
     await Promise.all([
       moveAccessKeysToMultiAccountFormat(),
       moveStoragesToMultiAccountFormat()
@@ -567,8 +576,9 @@ async function loadStateForAllAccounts() {
       deleteOldDatabase(); // * don't wait for the result
     }
   } else {
-    stateForFirstAccount = await loadStateForAccount(1);
+    stateForFirstAccount = await loadStateForAccount(1, server);
   }
+  stateForFirstAccount.isSettingsUnreadable = server?.isUnreadable;
 
   applyBuildVersionToStorage();
 
