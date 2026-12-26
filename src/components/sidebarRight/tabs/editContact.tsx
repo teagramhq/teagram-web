@@ -1,6 +1,6 @@
-import {Component, createSignal, type Signal} from 'solid-js';
-import InputField from '@components/inputField';
-import EditPeer from '@components/editPeer';
+import {Component, createSignal} from 'solid-js';
+import ButtonCorner from '@components/buttonCorner';
+import {avatarNew} from '@components/avatarNew';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import Button from '@components/button';
 import PeerTitle from '@components/peerTitle';
@@ -16,8 +16,6 @@ import getPeerId from '@appManagers/utils/peers/getPeerId';
 import formatUserPhone from '@components/wrappers/formatUserPhone';
 import Section from '@components/section';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
-import wrapPeerTitle from '@components/wrappers/peerTitle';
-import {InputFieldEmoji} from '@components/inputFieldEmoji';
 import {toastNew} from '@components/toast';
 import showBirthdayPopup, {suggestUserBirthday} from '@components/popups/birthday';
 import {pickAvatarAndUpload} from '@components/avatarEdit';
@@ -34,18 +32,8 @@ const EditContact: Component = () => {
   promiseCollector.collect((async() => {
     const userId = peerId.toUserId();
     tab.container.classList.add('edit-peer-container', 'edit-contact-container');
-    const [isContact, privacy] = await Promise.all([
-      tab.managers.appUsersManager.isContact(userId),
-      tab.managers.appPrivacyManager.getPrivacy('inputPrivacyKeyPhoneNumber')
-    ]);
-    const isNew = !isContact;
+    const isNew = !(await tab.managers.appUsersManager.isContact(userId));
     tab.title.replaceChildren(i18n(isNew ? 'AddContactTitle' : 'Edit'));
-
-    let nameInputField: InputField;
-    let lastNameInputField: InputField;
-    let noteInputField: InputFieldEmoji;
-    let editPeer: EditPeer;
-    let sharePhoneSignal: Signal<boolean>;
 
     let canSuggestBirthday = false;
 
@@ -141,74 +129,18 @@ const EditContact: Component = () => {
     }
 
     {
-      const inputFields: InputField[] = [];
       let rowsContainer: HTMLElement;
-
-      const inputWrapper = document.createElement('div');
-      inputWrapper.classList.add('input-wrapper');
-
-      nameInputField = new InputField({
-        label: 'FirstName',
-        name: 'contact-name',
-        maxLength: 70,
-        required: true
-      });
-      lastNameInputField = new InputField({
-        label: 'LastName',
-        name: 'contact-lastname',
-        maxLength: 70
-      });
-
-      if(userId) {
-        const user = await tab.managers.appUsersManager.getUser(userId);
-
-        if(isNew) {
-          nameInputField.setDraftValue(user.first_name);
-          lastNameInputField.setDraftValue(user.last_name);
-        } else {
-          nameInputField.setOriginalValue(user.first_name);
-          lastNameInputField.setOriginalValue(user.last_name);
-        }
-      }
-
-      inputWrapper.append(nameInputField.container, lastNameInputField.container);
-      inputFields.push(nameInputField, lastNameInputField);
-
-      if(userId) {
-        // getProfile (not getCachedFullUser): resetting a personal photo deletes
-        // the cached full user, so a cached lookup here returns undefined and
-        // crashes on reopen ("Cannot read properties of undefined (reading 'note')").
-        const fullUser = await tab.managers.appProfileManager.getProfile(userId);
-        noteInputField = new InputFieldEmoji({
-          label: 'ContactNoteRow',
-          name: 'contact-note',
-          maxLength: 128,
-          withLinebreaks: true
-        });
-        // The field owns an editor and an emoji dropdown; both go with the tab.
-        tab.middlewareHelper.get().onClean(() => noteInputField.cleanup());
-        if(fullUser?.note) {
-          noteInputField.setRichOriginalValue(fullUser.note);
-        }
-        inputFields.push(noteInputField);
-        inputWrapper.append(noteInputField.container);
-
-        canSuggestBirthday = !fullUser?.birthday;
-      }
-
-      editPeer = new EditPeer({
-        peerId: peerId,
-        inputFields,
-        listenerSetter: tab.listenerSetter,
-        doNotEditAvatar: true,
-        middleware: tab.middlewareHelper.get()
-      });
-      tab.content.append(editPeer.nextBtn);
 
       if(peerId) {
         const div = document.createElement('div');
         div.classList.add('avatar-edit');
-        div.append(editPeer.avatarElem.node);
+        const avatar = avatarNew({
+          middleware: tab.middlewareHelper.get(),
+          size: 120,
+          peerId
+        });
+        avatar.node.classList.add('avatar-placeholder');
+        div.append(avatar.node);
 
         const notificationsSignal = createSignal(false);
 
@@ -227,16 +159,15 @@ const EditContact: Component = () => {
           peerId
         }).element);
 
-        const profileSubtitleDiv = document.createElement('div');
-        profileSubtitleDiv.classList.add('profile-subtitle');
-        profileSubtitleDiv.append(i18n('EditContact.OriginalName'));
-
-        tab.scrollable.append(div, profileNameDiv, profileSubtitleDiv);
+        tab.scrollable.append(div, profileNameDiv);
         rowsContainer = document.createElement('div');
 
         if(!isNew) {
           const enabled = !(await tab.managers.appNotificationsManager.isPeerLocalMuted({peerId, respectType: false}));
           notificationsSignal[1](enabled);
+
+          const fullUser = await tab.managers.appProfileManager.getProfile(userId);
+          canSuggestBirthday = !fullUser?.birthday;
 
           renderComponent({
             element: rowsContainer,
@@ -292,7 +223,6 @@ const EditContact: Component = () => {
 
       tab.scrollable.append(wrapSolidComponent(() => (
         <Section noDelimiter>
-          {inputWrapper}
           {rowsContainer}
         </Section>
       ), tab.middlewareHelper.get()));
@@ -321,52 +251,27 @@ const EditContact: Component = () => {
           {btnDelete}
         </Section>
       ), tab.middlewareHelper.get()));
-    } else if(
-      privacy.some((privacyRule) => privacyRule._ === 'privacyValueDisallowAll') &&
-      !privacy.some((privacyRule) => privacyRule._ === 'privacyValueAllowUsers' && privacyRule.users.includes(userId))
-    ) {
-      const peerTitle = await wrapPeerTitle({peerId});
-      sharePhoneSignal = createSignal(true);
+    } else {
+      // Only the contact itself is saved, so adding it is all there is to confirm.
+      const btnAdd = ButtonCorner({icon: 'check', className: 'is-visible', ariaLabel: 'Save'});
+      tab.content.append(btnAdd);
 
-      tab.scrollable.append(wrapSolidComponent(() => (
-        <Section
-          caption="NewContact.Exception.ShareMyPhoneNumber.Desc"
-          captionArgs={[peerTitle]}
-        >
-          <Row>
-            <Row.CheckboxField>
-              <CheckboxFieldTsx signal={sharePhoneSignal} />
-            </Row.CheckboxField>
-            <Row.Title>{i18n('NewContact.Exception.ShareMyPhoneNumber')}</Row.Title>
-          </Row>
-        </Section>
-      ), tab.middlewareHelper.get()));
-    }
+      attachClickEvent(btnAdd, async() => {
+        const toggle = toggleDisability([btnAdd], true);
 
-    attachClickEvent(editPeer.nextBtn, async() => {
-      editPeer.nextBtn.disabled = true;
-
-      try {
-        await tab.managers.appUsersManager.addContact(
-          userId,
-          nameInputField.value,
-          lastNameInputField.value,
-          (await tab.managers.appUsersManager.getUser(userId)).phone,
-          sharePhoneSignal?.[0]()
-        );
-
-        if(noteInputField.isChanged()) {
-          await tab.managers.appProfileManager.updateUserNote(userId, noteInputField.richValue);
+        try {
+          const user = await tab.managers.appUsersManager.getUser(userId);
+          await tab.managers.appUsersManager.addContact(userId, user.first_name, user.last_name ?? '', user.phone);
+        } catch(error) {
+          console.error(error);
+          toastNew({langPackKey: 'Error.AnError'});
+          toggle();
+          return;
         }
-      } catch(error) {
-        console.error(error);
-        toastNew({langPackKey: 'Error.AnError'});
-        return;
-      }
 
-      editPeer.nextBtn.removeAttribute('disabled');
-      tab.close();
-    }, {listenerSetter: tab.listenerSetter});
+        tab.close();
+      }, {listenerSetter: tab.listenerSetter});
+    }
   })());
 
   return null;
