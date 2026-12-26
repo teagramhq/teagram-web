@@ -2657,6 +2657,14 @@ export default class ChatBubbles {
       });
     }));
 
+    // * who can't post in a channel before subscribing can't after it either,
+    // * so `chat_update` below leaves its bottom bar as it was
+    this.listenerSetter.add(rootScope)('chat_participation', ({chatId}) => {
+      if(this.peerId !== chatId.toPeerId(true)) return;
+      const {pFlags} = this.chat.peer as MTChat.channel;
+      if(pFlags.broadcast || pFlags.gigagroup) refreshInput();
+    });
+
     this.listenerSetter.add(rootScope)('chat_update', async(chatId) => {
       const {peerId} = this;
       if(peerId !== chatId.toPeerId(true)) {

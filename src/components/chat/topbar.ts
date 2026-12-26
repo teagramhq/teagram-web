@@ -1713,6 +1713,13 @@ export default class ChatTopbar {
     } else {
       const peerId = this.peerId;
 
+      // * the member count is the full chat's, which is fetched anew on a join
+      listenerSetter.add(rootScope)('chat_full_update', (chatId) => {
+        if(peerId !== chatId.toPeerId(true)) return;
+        // * not `setAuto`: it drops a status that has to be waited for
+        prepare(undefined).then((callback) => middleware() && callback?.());
+      });
+
       listenerSetter.add(rootScope)('peer_typings', ({peerId: _peerId}) => {
         if(peerId === _peerId) {
           setAuto();

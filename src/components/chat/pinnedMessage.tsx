@@ -23,7 +23,7 @@ import {getMiddleware, MiddlewareHelper} from '@helpers/middleware';
 import {getKeyboardButtonHandler} from '@components/wrappers/keyboardButton';
 import getTextWidth from '@helpers/canvas/getTextWidth';
 import {FontFullBold} from '@config/font';
-import {KeyboardInlineButton, Message} from '@layer';
+import {Chat as MTChat, KeyboardInlineButton, Message} from '@layer';
 import TopbarPlate, {createTopbarPlate, TopbarPlateController} from '@components/chat/topbarPlate';
 import {createSignal, JSX} from 'solid-js';
 import classNames from '@helpers/string/classNames';
@@ -154,6 +154,9 @@ export default function createChatPinnedMessage(
   let waitForScrollBottom = false;
   let getCurrentIndexPromise: Promise<any> | undefined;
   let loading = false;
+  // * The plate never repeats a failed fetch by itself. A refusal to someone who has not joined
+  // * holds until they join; any other failure until a scroll or a change of the pins.
+  let fetchFailure: 'refused' | 'failed' | undefined;
   // * a fetch in flight comes back after the chat is gone - closed, or its account switched away from
   let destroyed = false;
   let userHidden = false;
@@ -284,6 +287,9 @@ export default function createChatPinnedMessage(
     // previous pin, or an empty plate when the last one was just removed.
     userHidden = false;
 
+    if(fetchFailure === 'refused') return;
+    fetchFailure = undefined;
+
     // Anchor the post-update display at the pin the user was looking at
     // — `setCorrectIndex(0)` would derive the new pin from whatever bubble
     // is at the viewport bottom, and after following a mid-list pin the
@@ -319,8 +325,7 @@ export default function createChatPinnedMessage(
       // neighbours, then re-position at the anchor. If still pinned,
       // testMid finds it exactly; if unpinned, it falls onto the
       // next-older pin (the one now occupying the same slot).
-      const promise = getCurrentIndexPromise ??= getCurrentIndex(anchorMid, false);
-      promise.then(() => {
+      fetchPinned(anchorMid, false).then(() => {
         if(count) testMid(anchorMid);
       });
     } else {
@@ -375,7 +380,17 @@ export default function createChatPinnedMessage(
     }
   }
 
-  const setCorrectIndexThrottled = throttle(setCorrectIndex, 100, false);
+  // * the scroll handler's. It runs after renders too, so only a position that moved asks again
+  const setCorrectIndexThrottled = throttle((lastScrollDirection?: number) => {
+    if(lastScrollDirection && fetchFailure === 'failed') fetchFailure = undefined;
+    setCorrectIndex(lastScrollDirection);
+  }, 100, false);
+
+  listenerSetter.add(rootScope)('chat_participation', ({chatId, left}) => {
+    if(left || !fetchFailure || chat.peerId !== chatId.toPeerId(true)) return;
+    fetchFailure = undefined;
+    setCorrectIndex(0);
+  });
 
   function testMid(mid: number, lastScrollDirection?: number) {
     if(isStatic) return;
@@ -386,12 +401,13 @@ export default function createChatPinnedMessage(
     if((loadedBottom || loadedTop) && !count) return;
 
     let currentIndex: number = mids.findIndex((_mid) => _mid <= mid);
-    if(currentIndex !== -1 && !isNeededMore(currentIndex)) {
+    // * after a failure what is loaded still steps through, though more of the list is due
+    if(currentIndex !== -1 && (fetchFailure || !isNeededMore(currentIndex))) {
       currentIndex += offsetIndex;
     } else if(loadedTop && mid < mids[mids.length - 1]) {
       currentIndex = mids.length - 1 + offsetIndex;
     } else {
-      return getCurrentIndexPromise ??= getCurrentIndex(mid, lastScrollDirection !== undefined);
+      return fetchPinned(mid, lastScrollDirection !== undefined);
     }
 
     const newPinnedMid = mids.find((_mid) => _mid <= mid) || mids[mids.length - 1];
@@ -423,9 +439,19 @@ export default function createChatPinnedMessage(
     );
   }
 
-  async function getCurrentIndex(mid: number, correctAfter = true) {
+  function fetchPinned(mid: number, correctAfter: boolean) {
+    if(fetchFailure) return;
+    return getCurrentIndexPromise ??= getCurrentIndex(mid, correctAfter);
+  }
+
+  function isNotJoined() {
+    return !!(chat.peer as MTChat.channel)?.pFlags.left;
+  }
+
+  async function getCurrentIndex(mid: number, correctAfter: boolean) {
     if(loading) return;
     loading = true;
+    const notJoined = isNotJoined();
 
     try {
       const bound = debug ? log.bindPrefix('getCurrentIndex') : undefined;
@@ -447,7 +473,8 @@ export default function createChatPinnedMessage(
         })
       ];
 
-      if(!pinnedMaxMid) {
+      // * not for someone who has not joined: the server would refuse this search as well
+      if(!pinnedMaxMid && !notJoined) {
         const promise = managers.appMessagesManager.getPinnedMessage(
           chat.peerId,
           chat.threadId
@@ -514,6 +541,11 @@ export default function createChatPinnedMessage(
       // * what came back after the chat was gone was dropped
       if(destroyed) return;
       log.error('getCurrentIndex error', err);
+      if(!notJoined || (err as ApiError).type !== 'PEER_ID_INVALID') {
+        fetchFailure = 'failed';
+      } else if(isNotJoined()) { // * joined while it was out: the calls below ask again
+        fetchFailure = 'refused';
+      }
     }
 
     loading = false;

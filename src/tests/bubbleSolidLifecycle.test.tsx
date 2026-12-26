@@ -5648,6 +5648,41 @@ test.each([
   await expect(chatUpdate(chatId)).resolves.toBeUndefined();
 });
 
+test.each([
+  ['a channel', {broadcast: true}],
+  ['a gigagroup', {gigagroup: true}]
+])('rebuilds the bottom bar of %s once it is joined, though posting rights stay as they were', async(_scenario, pFlags) => {
+  const chatId = 777 as ChatId;
+  const listeners: {[event: string]: (payload: any) => unknown} = {};
+  const finishInput = vi.fn(async() => () => {});
+  const harness = Object.assign(Object.create(ChatBubbles.prototype), {
+    chat: {
+      peerId: chatId.toPeerId(true),
+      type: 'chat',
+      input: {canSendPlain: () => false, willSendWebPage: undefined, finishPeerChange: finishInput},
+      peer: {_: 'channel', pFlags},
+      isForum: false,
+      canSend: async() => false
+    },
+    chatInner: document.createElement('div'),
+    scrollable: {container: document.createElement('div')},
+    listenerSetter: {add: () => (event: string, callback: (payload: any) => unknown) => listeners[event] = callback},
+    viewsMids: new Set(),
+    managers: {},
+    getMiddleware: () => () => true,
+    finishPeerChange: async() => () => {},
+    setupReadMetrics: vi.fn()
+  }) as any;
+  harness.constructPeerHelpers();
+
+  // * in the order a join saves the chat
+  await listeners.chat_update(chatId);
+  listeners.chat_participation?.({chatId, left: false});
+  listeners.chat_participation?.({chatId: 778 as ChatId, left: false});
+
+  expect(finishInput).toHaveBeenCalledTimes(1);
+});
+
 test('handles a cancelled quick-reaction sticker render after hover teardown', async() => {
   vi.useFakeTimers();
   const bubble = document.createElement('div');
