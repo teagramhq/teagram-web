@@ -9,4 +9,4 @@ if(typeof __TEAGRAM_OWN_SERVER_KEYS__ === 'undefined') {
 // SPKI SHA-256 of the keys this release accepts for Teagram's own server. The build writes them as
 // one marked string, which the artifact audit compares with the reviewed key files.
 export const OWN_SERVER_KEYS: readonly string[] = typeof __TEAGRAM_OWN_SERVER_KEYS__ === 'undefined' ?
-  [] : __TEAGRAM_OWN_SERVER_KEYS__.split(':')[1].split(',');
+  [] : __TEAGRAM_OWN_SERVER_KEYS__.split(':')[1].split(',').filter(Boolean);

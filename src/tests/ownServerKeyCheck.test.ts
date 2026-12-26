@@ -130,6 +130,16 @@ it('blames the build, not the server, when it lists no key', async() => {
   .rejects.toBeInstanceOf(OwnServerKeyListError);
 });
 
+it('reads a build that lists no key as an empty list', async() => {
+  vi.resetModules();
+  vi.stubGlobal('__TEAGRAM_OWN_SERVER_KEYS__', 'teagram-own-server-keys:');
+  const {OWN_SERVER_KEYS} = await vi.importActual<typeof import('@config/ownServerKeys')>('@config/ownServerKeys');
+  vi.unstubAllGlobals();
+  // the next import reads the build's own list again
+  vi.resetModules();
+  expect(OWN_SERVER_KEYS).toEqual([]);
+});
+
 it('the build carries every reviewed key file', async() => {
   const {OWN_SERVER_KEYS} = await vi.importActual<typeof import('@config/ownServerKeys')>('@config/ownServerKeys');
   const {readOwnServerKeys} = await vi.importActual<any>('../../scripts/private-artifact.mjs');
