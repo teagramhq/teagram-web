@@ -232,22 +232,33 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // whose link it is can't be told: it goes, so the reload hands that server nothing
       await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
     }
-    if(await mayReload()) location.reload();
+    await reloadOnceHandedOver();
   }
 
   // A reload cuts off an invite that is still being handed from this page to its new tab, and one
   // that failed is tried again from here. So a reload the page starts by itself waits for it, and
-  // after a failure is left to the visitor, as "Try again"
-  async function mayReload() {
+  // after a failure is left to the visitor, as "Try again". `keep` stores what the next page needs,
+  // as the card stands by then: only this page holds it, so the card stays when that fails.
+  // `unedited` is false for a name changed on a card that stayed, which is a draft and no press
+  async function reloadOnceHandedOver(keep: (unedited: boolean) => boolean = () => true) {
     const own = controller;
+    // the name as it was on the card that stayed
+    let left: string;
+    const reload = () => {
+      if(keep(left === undefined || card.view.username === left)) location.reload();
+      else stay('Teagram.Server.SaveFailed');
+    };
+    const stay = (failed?: BootShellString) => {
+      left = card.view.username;
+      onSubmit = reload;
+      card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true, ...failed && {error: {key: failed}}});
+      card.view.show();
+    };
     const arrived = await dependencies.inviteHandedOver?.();
     // a newer action has taken over by now
-    if(controller !== own) return false;
-    if(arrived !== false) return true;
-    onSubmit = () => location.reload();
-    card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true});
-    card.view.show();
-    return false;
+    if(controller !== own) return;
+    if(arrived === false) stay();
+    else reload();
   }
 
   // An invite for another server stays held while it is handed over, so what has been asked about is
@@ -627,19 +638,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // The previous server's worker still controls this page: only a reload drops it. Once: a page
       // that was just reloaded goes on, as the app refuses such a worker itself
       if(!options.resume && controlledByAnotherServer(profile.id)) {
-        if(!await mayReload()) return;
-        if(!(submit ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
-          offerRetry('Teagram.Server.SaveFailed');
-          return;
-        }
-        try {
-          if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-          sessionStorage.setItem(SERVER_READY_KEY, host);
-        } catch(error) {
-          cancelCarriedPress(host);
-          throw error;
-        }
-        location.reload();
+        await reloadOnceHandedOver((unedited) => {
+          if(!(submit && unedited ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) return false;
+          try {
+            if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+            sessionStorage.setItem(SERVER_READY_KEY, host);
+          } catch(error) {
+            console.error('Could not prepare the reload', error);
+            cancelCarriedPress(host);
+            return false;
+          }
+          return true;
+        });
         return;
       }
 
@@ -810,10 +820,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         fail('Teagram.Server.SaveFailed');
         return;
       }
-      if(!await mayReload()) return;
-      // the name as it stands by now
-      keepUsername(host, pressed);
-      location.reload();
+      await reloadOnceHandedOver((unedited) => {
+        if(unedited) return keepUsername(host, pressed);
+        // the press stored before the wait was for the name as it was
+        takeUsernameToSubmit(host);
+        return storeUsernameDraft(host, view.username);
+      });
     }
 
     // for the app's card: the name "Next" sent, else what is typed, as a draft

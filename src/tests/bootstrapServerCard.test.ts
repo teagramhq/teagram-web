@@ -1064,6 +1064,81 @@ describe('a link for a third server, after another tab saved a server during the
   });
 });
 
+describe('a name on a card whose reload waits for an invite', () => {
+  // the two reloads that carry a name: a server typed in the field, and a connection under an earlier worker
+  const flows = [
+    ['a typed server', OTHER, async(card: Awaited<ReturnType<typeof setup>>['card']) => {
+      await card.change();
+      type(hostField(), OTHER);
+      type(username(), 'Alice_123');
+      press('Next');
+    }],
+    ['Teagram\'s own server', OWN, async(card: Awaited<ReturnType<typeof setup>>['card']) => {
+      Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+      void card.own(OWN);
+      await vi.waitFor(() => expect(username()).toBeTruthy());
+      type(username(), 'Alice_123');
+      press('Next');
+    }]
+  ] as const;
+
+  async function waiting(start: (typeof flows)[number][2]) {
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    const {card, dependencies} = await setup();
+    const transfer = later<boolean>();
+    dependencies.inviteHandedOver.mockReturnValue(transfer.promise);
+    await start(card);
+    await vi.waitFor(() => expect(dependencies.inviteHandedOver).toHaveBeenCalled());
+    return transfer;
+  }
+
+  const carried = (host: string) => ({sent: takeUsernameToSubmit(host), draft: takeUsernameDraft(host)});
+
+  it.each(flows)('keeps the card open when the name for %s cannot be stored after the wait', async(_name, host, start) => {
+    const transfer = await waiting(start);
+    let full = true;
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, item: string, value: string) {
+      if(full && this === sessionStorage) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, item, value);
+    });
+
+    transfer.resolve(true);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(reload).not.toHaveBeenCalled();
+    expect(username().value).toBe('Alice_123');
+    full = false;
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(carried(host)).toEqual({sent: 'Alice_123', draft: ''});
+  });
+
+  it.each(flows)('carries the name for %s across "Try again" after the invite did not arrive', async(_name, host, start) => {
+    const transfer = await waiting(start);
+    transfer.resolve(false);
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(carried(host)).toEqual({sent: 'Alice_123', draft: ''});
+  });
+
+  it.each(flows)('does not send a name for %s that was edited after the invite did not arrive', async(_name, host, start) => {
+    const transfer = await waiting(start);
+    transfer.resolve(false);
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    type(username(), 'Bobby_123');
+
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(carried(host)).toEqual({sent: '', draft: 'Bobby_123'});
+  });
+});
+
 describe('"Try again" on the blocked card', () => {
   it('starts one check however often it is pressed, until that one has failed', async() => {
     mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
