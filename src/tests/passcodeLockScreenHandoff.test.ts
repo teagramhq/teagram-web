@@ -36,6 +36,8 @@ it('starts with a key the worker takes', async() => {
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(onLocked).not.toHaveBeenCalled();
   expect(mocks.saveKey).toHaveBeenCalledOnce();
+  // * asked all the same: the worker of a custom server sends its settings with the answer, for the first paint
+  expect(mocks.invoke).toHaveBeenCalledWith('isLocked', null);
 });
 
 it('shows the lock screen when the worker refuses the key and is locked', async() => {

@@ -60,9 +60,9 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
       return false;
     });
 
-    const isLocked = hasStoredEncryptionHash ?
-      false :
-      await apiManagerProxy.invoke('isLocked', this.card);
+    // * asked with a key handed over too: the worker of a custom server sends its settings with the answer, for the
+    // * first paint
+    const isLocked = await apiManagerProxy.invoke('isLocked', this.card) && !hasStoredEncryptionHash;
     this.isLocked = isLocked;
 
     if(isLocked) {
