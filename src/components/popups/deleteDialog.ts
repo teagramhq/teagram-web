@@ -25,18 +25,20 @@ const hasString = (key: LangPackKey) => import('@components/popups/serverLangPac
  * group stays in the list with its history once we have left it. A channel or a supergroup goes with
  * the leave, and the server cannot clear one: no `flush` for those
  */
-export function leaveChat(peerId: PeerId, flush?: boolean) {
+export async function leaveChat(peerId: PeerId, flush?: boolean) {
   const managers = bindManagersToSession(rootScope.managers);
-  const promise = managers.appChatsManager.leave(peerId.toChatId());
-  if(!flush) return promise;
+  // * worded before the leave is sent: what fails the clearing would likely fail this too
+  const langPackKey: LangPackKey = 'Teagram.LeftNotCleared';
+  const worded = flush && await hasString(langPackKey);
+  await managers.appChatsManager.leave(peerId.toChatId());
+  if(!flush) return;
 
   // * we are out by then: a failed clearing is not a refused leave
-  return promise.then(() => managers.appMessagesManager.flushHistory({peerId}).catch(async(error) => {
+  await managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
     console.error(error);
     // * with no words for it the log is all: a general error would read as a refused leave
-    const langPackKey: LangPackKey = 'Teagram.LeftNotCleared';
-    if(await hasString(langPackKey)) toastNew({langPackKey});
-  }));
+    if(worded) toastNew({langPackKey});
+  });
 }
 
 export default async function showDeleteDialogPopup(

@@ -53,6 +53,8 @@ async function open(peerType: PeerType, isCreator = false, openedPeerId = peerId
 async function confirm(options: PopupPeerOptions, checked?: string) {
   const checkboxes = options.checkboxes && new Set(checked ? [checked] : []);
   options.buttons[0].callback({} as MouseEvent, checkboxes as PopupPeerButtonCallbackCheckboxes);
+  // * a leave that clears the history loads its wording first
+  await vi.dynamicImportSettled();
   await new Promise((resolve) => setTimeout(resolve));
 }
 
@@ -173,6 +175,19 @@ describe('delete dialog opened without a callback', () => {
     expect(mocks.showPeerPopup).not.toHaveBeenCalled();
   });
 
+  it('words an uncleared history before leaving, so a connection lost after it still tells', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    appChatsManager.leave.mockImplementation(async() => {
+      // * the connection drops once we are out: nothing more loads
+      vi.spyOn(I18n, 'loadLocalLangPack').mockRejectedValue(new Error('offline'));
+    });
+    appMessagesManager.flushHistory.mockRejectedValue({type: 'INTERNAL'});
+
+    await confirm(await open('group'));
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: NOT_CLEARED}));
+  });
+
   it('only logs an uncleared history it has no words for, since the leave went through', async() => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const refusal = {type: 'INTERNAL'};
@@ -184,6 +199,7 @@ describe('delete dialog opened without a callback', () => {
     await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
     await new Promise((resolve) => setTimeout(resolve));
 
+    expect(appChatsManager.leave).toHaveBeenCalledExactlyOnceWith(chatId);
     expect(log).toHaveBeenCalledWith(refusal);
     expect(mocks.toastNew).not.toHaveBeenCalled();
   });
