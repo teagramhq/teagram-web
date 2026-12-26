@@ -3,16 +3,40 @@ import {FormatterArguments, LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import showPeerPopup, {PopupPeerButtonCallbackCheckboxes, PopupPeerOptions} from '@components/popups/peer';
+import {toast, toastNew} from '@components/toast';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+
+// * logs a failed request and says so
+const failed = (langPackKey: LangPackKey) => (error: unknown) => {
+  console.error(error);
+  toastNew({langPackKey});
+};
+
+// * a cached language pack can be older than the bundle, and then a string added since reads as its key
+const wordString = (key: LangPackKey, args?: FormatterArguments) => import('@components/popups/serverLangPackFallback')
+.then((fallback) => fallback.wordLangPackString(key, args))
+.catch((error): undefined => {
+  console.error(error);
+});
 
 /**
  * Leaves a group or a channel, and with `flush` clears what is left of it here as well: a basic
- * group stays in the list with its history once we have left it, a channel goes with the leave
+ * group stays in the list with its history once we have left it. A channel or a supergroup goes with
+ * the leave, and the server cannot clear one: no `flush` for those
  */
-export function leaveChat(peerId: PeerId, flush?: boolean) {
+export async function leaveChat(peerId: PeerId, flush?: boolean) {
   const managers = bindManagersToSession(rootScope.managers);
-  const promise = managers.appChatsManager.leave(peerId.toChatId());
-  return flush ? promise.then(() => managers.appMessagesManager.flushHistory({peerId})) : promise;
+  // * worded before the leave is sent: what fails the clearing would likely fail this too
+  const words = flush && await wordString('Teagram.LeftNotCleared');
+  await managers.appChatsManager.leave(peerId.toChatId());
+  if(!flush) return;
+
+  // * we are out by then: a failed clearing is not a refused leave
+  await managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
+    console.error(error);
+    // * with no words for it the log is all: a general error would read as a refused leave
+    if(words) toast(words);
+  });
 }
 
 export default async function showDeleteDialogPopup(
@@ -44,10 +68,19 @@ export default async function showDeleteDialogPopup(
     onSelect && onSelect(promise);
   }; */
 
+  // * a refusal is told here: most callers wait for nothing
+  const onChatRequest = (promise: Promise<any>) => {
+    promise.catch(failed('Error.AnError'));
+    onSelect?.(promise);
+  };
+
   const callbackLeave = (e: MouseEvent, checked: PopupPeerButtonCallbackCheckboxes, flush = checkboxes && !!checked.size) => {
     // * leaves whether or not anyone wants the request: `onSelect?.(leaveChat())` skipped it without one
-    const promise = leaveChat(peerId, flush);
-    onSelect?.(promise);
+    onChatRequest(leaveChat(peerId, flush));
+  };
+
+  const callbackDeleteForAll = () => {
+    onChatRequest(managers.appChatsManager.delete(peerId.toChatId()));
   };
 
   const callbackDelete = (e: MouseEvent, checked: PopupPeerButtonCallbackCheckboxes) => {
@@ -62,11 +95,7 @@ export default async function showDeleteDialogPopup(
     } else if(peerId.isUser()) {
       promise = managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: checkboxes ? !!checked.size : undefined});
     } else {
-      if(checked.size) {
-        promise = managers.appChatsManager.delete(peerId.toChatId());
-      } else {
-        return callbackLeave(e, checked);
-      }
+      return checked.size ? callbackDeleteForAll() : callbackLeave(e, checked);
     }
 
     onSelect?.(promise);
@@ -76,6 +105,7 @@ export default async function showDeleteDialogPopup(
     titleArgs: FormatterArguments,
     description: LangPackKey,
     descriptionArgs: FormatterArguments,
+    warning: DocumentFragment,
     buttons: PopupPeerOptions['buttons'],
     checkboxes: PopupPeerOptions['checkboxes'];
   switch(peerType) {
@@ -203,15 +233,24 @@ export default async function showDeleteDialogPopup(
         }];
       } else if(/* actionType === 'delete' &&  */await managers.appChatsManager.hasRights(peerId.toChatId(), 'delete_chat')) {
         title = 'DeleteMegaMenu';
-        description = 'AreYouSureDeleteAndExit';
+        // * the server does not let the creator of a basic group leave it: deleting it is all there is
+        const isBasicGroup = peerType === 'group';
+        if(isBasicGroup) {
+          // * worded here and now: no language update can take the warning off the open dialog
+          warning = await wordString('Teagram.DeleteGroupForEveryone', [peerTitleElement]);
+          // * never offered without the words that say the group goes for everyone
+          if(!warning) return failed('Error.AnError')('no warning');
+        } else {
+          description = 'AreYouSureDeleteAndExit';
+          checkboxes = [{
+            text: 'DeleteChat.DeleteGroupForAll'
+          }];
+        }
+
         buttons = [{
           langKey: 'DeleteMegaMenu',
           isDanger: true,
-          callback: callbackDelete
-        }];
-
-        checkboxes = [{
-          text: 'DeleteChat.DeleteGroupForAll'
+          callback: isBasicGroup ? callbackDeleteForAll : callbackDelete
         }];
       } else {
         title = 'LeaveMegaMenu';
@@ -220,7 +259,7 @@ export default async function showDeleteDialogPopup(
         buttons = [{
           langKey: 'DeleteChatUser',
           isDanger: true,
-          callback: (e, checkboxes) => callbackLeave(e, checkboxes, true)
+          callback: (e, checkboxes) => callbackLeave(e, checkboxes, peerType === 'group')
         }];
       }
 
@@ -235,6 +274,7 @@ export default async function showDeleteDialogPopup(
     titleLangArgs: titleArgs,
     descriptionLangKey: description,
     descriptionLangArgs: descriptionArgs,
+    description: warning,
     buttons,
     checkboxes
   });
