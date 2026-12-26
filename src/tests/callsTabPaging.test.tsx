@@ -135,7 +135,25 @@ describe('Calls tab paging', () => {
     expect(mocks.getHistory).toHaveBeenCalledTimes(5);
   });
 
-  it.each(['wheel', 'touchmove', 'scroll'])('tries a failed page once more per %s gesture', async(type) => {
+  const event = (type: string) => (target: HTMLElement): void => {
+    target.dispatchEvent(new Event(type));
+  };
+  const key = (target: HTMLElement): void => {
+    target.dispatchEvent(new KeyboardEvent('keydown', {key: 'PageDown'}));
+  };
+  // the scrollbar held by the mouse: nothing but `scroll` while it moves
+  const drag = (target: HTMLElement): void => {
+    target.dispatchEvent(new MouseEvent('mousedown'));
+    target.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+  };
+
+  it.each([
+    ['wheel', event('wheel')],
+    ['touchmove', event('touchmove')],
+    ['scroll key', key],
+    ['scrollbar drag', drag]
+  ])('tries a failed page once more per %s gesture', async(_, input) => {
     mocks.getHistory.mockImplementation(refuse);
     const container = open();
     await wait(10000);
@@ -143,7 +161,7 @@ describe('Calls tab paging', () => {
     // one gesture is many events, and the refusal arrives while it still goes on
     const gesture = async() => {
       for(let i = 0; i < 20; ++i) {
-        container.dispatchEvent(new Event(type));
+        input(container);
         await wait(16);
       }
       await wait(1000);
@@ -154,6 +172,33 @@ describe('Calls tab paging', () => {
 
     await gesture();
     expect(mocks.getHistory).toHaveBeenCalledTimes(3);
+  });
+
+  it('waits for the user after a later page fails, whatever the layout does', async() => {
+    mocks.getHistory.mockImplementation(answer);
+    const container = open();
+    await wait(10000);
+
+    mocks.getHistory.mockImplementation(refuse);
+    const bottom = 4 * PAGE_HEIGHT - SCREEN_HEIGHT;
+    container.scrollTop = bottom;
+    container.dispatchEvent(new Event('scroll'));
+    await wait(10000);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(5);
+
+    // a deleted row pulls the position back, which fires `scroll` with no input
+    container.scrollTop = bottom - 50;
+    container.dispatchEvent(new Event('scroll'));
+    // the button let go of before the page moved is no drag either
+    container.dispatchEvent(new MouseEvent('mousedown'));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    container.dispatchEvent(new Event('scroll'));
+    await wait(10000);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(5);
+
+    container.dispatchEvent(new Event('wheel'));
+    await wait(10000);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(6);
   });
 
   it('sends one new request when the tab is opened again', async() => {

@@ -54,6 +54,8 @@ const PER_PAGE_COUNT = 100;
 
 const CALL_LOG_FILTER = {_: 'inputMessagesFilterPhoneCalls'} as const;
 
+const SCROLL_DOWN_KEYS = ['ArrowDown', 'PageDown', 'End'];
+
 const log = logger('CALLS-TAB');
 
 function isToday(dateSec: number) {
@@ -389,18 +391,40 @@ const Calls = () => {
     tab.scrollable.onScrolledBottom = loadMore;
     loadMore();
 
-    // A list too short to overflow fires no `scroll`, so the wheel and the
-    // finger are listened to as well. Once per gesture, or a refusal arriving
-    // while it still goes on would be followed by another request.
+    // After a failed page only the user's input arms the trigger again. `scroll`
+    // alone is not input: the page fires it too, as when a deleted row pulls the
+    // position back, and a list too short to overflow fires none. Once per
+    // gesture, or a refusal arriving while it still goes on would be followed by
+    // another request.
     const onUserScroll = debounce(() => {
       if(!loaded()) {
         tab.scrollable.onScrolledBottom = loadMore;
         tab.scrollable.checkForTriggers();
       }
     }, 300, true, false);
-    (['scroll', 'wheel', 'touchmove'] as const).forEach((event) => {
-      tab.listenerSetter.add(tab.scrollable.container)(event, () => void onUserScroll(), {passive: true});
+    const listen = tab.listenerSetter.add(tab.scrollable.container);
+    listen('wheel', () => void onUserScroll(), {passive: true});
+    listen('touchmove', () => void onUserScroll(), {passive: true});
+    listen('keydown', (e) => {
+      if(SCROLL_DOWN_KEYS.includes(e.key)) {
+        onUserScroll();
+      }
     });
+
+    // A drag of the scrollbar shows only `scroll`, so it counts while the button
+    // is held. Captured: the drawn thumb stops its `mousedown` from bubbling.
+    let dragging = false;
+    listen('mousedown', (e) => {
+      dragging = e.button === 0;
+    }, {capture: true});
+    tab.listenerSetter.add(window)('mouseup', () => {
+      dragging = false;
+    }, {capture: true});
+    listen('scroll', () => {
+      if(dragging) {
+        onUserScroll();
+      }
+    }, {passive: true});
 
     // The first page is collected by the slider, so it resolves while the tab
     // is still off screen — the `checkForTriggers` in `loadMore`'s `finally`
