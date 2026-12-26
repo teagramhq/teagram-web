@@ -21,6 +21,8 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
+import startServerSettings, {forgetSignInTheme, isCustomServer, readLockedSettings} from '@lib/mainWorker/serverSettings';
+import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
 import clearLeftoverRecords from '@lib/passcode/clearLeftoverRecords';
@@ -102,6 +104,15 @@ function finishLogOut() {
   }).finally(() => {
     finishingLogOut = undefined;
   });
+}
+
+/** Over the channel of the settings a user changes, ahead of the reply the page waits for */
+function sendSettings(settings: StateSettings, source: MessageEventSource) {
+  port.invokeVoid('event', {
+    name: 'settings_updated',
+    args: [{key: 'settings', value: settings, settings}],
+    accountNumber: undefined // * not of one account
+  }, source);
 }
 
 const singleManagers = {
@@ -209,10 +220,21 @@ port.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
-  state: ({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, isSettingsUnreadable}) => {
+  state: async({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, settingsDefaults}, source) => {
     // if(haveState) {
     //   return;
     // }
+
+    if(accountNumber === 1) {
+      if(isCustomServer()) {
+        const managers = Object.values(appManagersManager.stateManagersByAccount);
+        const settings = await startServerSettings(managers, common.settings, settingsDefaults);
+        settings && sendSettings(settings, source);
+        delete common.settings; // * the server's state has its settings now
+      } else {
+        forgetSignInTheme().catch((error) => log.error('failed to forget the theme of the sign-in card', error));
+      }
+    }
 
     log('got state', accountNumber, state, pushedKeys);
 
@@ -236,11 +258,6 @@ port.addMultipleEventsListeners({
         const map: Map<string, any> = new Map();
         const pushedKeysCombined: string[] = [...pushedKeys];
         if(accountNumber === 1) {
-          // * one manager saves the settings for all the accounts, whichever a change comes to
-          if(isSettingsUnreadable) {
-            Object.values(appManagersManager.stateManagersByAccount).forEach((manager) => manager.keepsSettingsUnsaved = true);
-          }
-
           for(const key in common) {
             map.set(key, common[key as keyof typeof common]);
             pushedKeysCombined.push(key as any); // ! unoptimized, but it's ok for now since it's only one key
@@ -558,6 +575,9 @@ port.addMultipleEventsListeners({
 
       if(!isLocked) {
         await port.invoke('saveEncryptionKey', await EncryptionKeyStore.get(), undefined, source);
+      } else if(isCustomServer()) {
+        const settings = await readLockedSettings();
+        settings && sendSettings(settings, source);
       }
       return isLocked;
     }

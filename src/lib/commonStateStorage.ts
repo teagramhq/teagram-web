@@ -3,7 +3,7 @@ import {LangPackDifference} from '@layer';
 import {CommonDatabase, getCommonDatabaseState} from '@config/databases/state';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {getServerStoragePrefix} from '@config/serverContext';
-import {StateSettings} from '@config/state';
+import {AppTheme, StateSettings} from '@config/state';
 
 import AppStorage from '@lib/storage';
 import IDBStorage from '@lib/files/idb';
@@ -45,6 +45,8 @@ type AppStorageValue = {
    */
   pendingNotifications: Partial<Record<ActiveAccountNumber, BroadcastEvents['notification_cancel'][]>>;
   passcode: PasscodeStorageValue;
+  /** A theme changed on the sign-in card, until a server takes it */
+  signInTheme: AppTheme['name'];
 };
 
 /**

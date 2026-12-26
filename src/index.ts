@@ -67,7 +67,6 @@ import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
-import readServerSettings, {getThemeSide, keepSignInTheme} from '@appManagers/utils/state/serverSettings';
 import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {unwrap} from 'solid-js/store';
 import {SETTINGS_INIT} from '@config/state';
@@ -522,10 +521,9 @@ const onDocumentReady = async() => {
     const persistTheme = async(name: AppTheme['name']) => {
       const [settings] = useAppSettings();
       setAppSettingsSilent('theme', name);
-      const side = getThemeSide(name);
-      if(side) setAppSettingsSilent('lastThemeNames', side, name);
-      keepSignInTheme(name);
-      await commonStateStorage.set({settings: unwrap(settings)});
+      setAppSettingsSilent('lastThemeNames', name === 'night' || name === 'tinted' ? 'dark' : 'light', name);
+      // * the chosen server takes `signInTheme` at its start, over the theme it has saved
+      await commonStateStorage.set({settings: unwrap(settings), signInTheme: name});
     };
     const accountNumber = getCurrentAccount();
     // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
@@ -552,8 +550,9 @@ const onDocumentReady = async() => {
   await preventCrossTabDynamicImportDeadlock();
 
   await PasscodeLockScreenController.waitForUnlock(async() => {
-    const settings = (await readServerSettings())?.settings ?? await commonStateStorage.get('settings');
-    settings && setAppSettingsSilent(settings);
+    const settings = await commonStateStorage.get('settings');
+    // * the worker of a custom server has sent the server's own already
+    settings && !useAppSettings()[0].theme && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 
     appChatBackground.attach();

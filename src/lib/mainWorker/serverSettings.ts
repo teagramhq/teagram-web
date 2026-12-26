@@ -1,0 +1,98 @@
+import {getCommonDatabaseState} from '@config/databases/state';
+import {getActiveServerId} from '@config/serverContext';
+import type {AppTheme, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
+import noop from '@helpers/noop';
+import validateInitObject from '@helpers/object/validateInitObject';
+import type AppStateManager from '@appManagers/appStateManager';
+import commonStateStorage from '@lib/commonStateStorage';
+import IDBStorage from '@lib/files/idb';
+import {logger} from '@lib/logger';
+
+const log = logger('server-settings');
+let queue: Promise<unknown> = Promise.resolve();
+
+export function isCustomServer() {
+  const serverId = getActiveServerId();
+  return serverId !== 'default' && serverId !== 'server-selection';
+}
+
+/** A page keeps to the default server's common store: its name is fixed before the page knows its server */
+function getPageStore() {
+  return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+}
+
+/** A theme changed on the sign-in card, not yet taken by a server */
+function readSignInTheme() {
+  return getPageStore().get('signInTheme') as Promise<AppTheme['name']>;
+}
+
+export async function forgetSignInTheme() {
+  if(await readSignInTheme()) await getPageStore().save('signInTheme', null);
+}
+
+/**
+ * What this custom server has saved, or what the default one has while it has saved none, with the passcode part of
+ * the default one. Rejects when its own cannot be read, which is not the same as having saved none
+ */
+async function readSettings(pageSettings?: StateSettings): Promise<StateSettings> {
+  const own = await commonStateStorage.getStrict('settings');
+  const stored = await getPageStore().get('settings') as StateSettings;
+  const settings = own ?? stored ?? pageSettings;
+  return settings && {...settings, passcode: (pageSettings ?? stored)?.passcode};
+}
+
+function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): StateSettings {
+  if(!theme || !settings) return settings;
+  const side = theme === 'night' || theme === 'tinted' ? 'dark' : 'light';
+  return {...settings, theme, lastThemeNames: {...settings.lastThemeNames, [side]: theme}};
+}
+
+async function start(managers: AppStateManager[], pageSettings: StateSettings, defaults: StateSettings) {
+  const [manager] = managers;
+  if(manager.keepsSettingsUnsaved) return;
+
+  let {settings} = await manager.getState();
+  try {
+    if(!settings) {
+      settings = await readSettings(pageSettings);
+      // * saved by an older version
+      validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
+    }
+
+    settings = withSignInTheme(settings, await readSignInTheme());
+  } catch(error) {
+    log.error('failed to read the saved settings, none will be saved', error);
+    managers.forEach((manager) => manager.keepsSettingsUnsaved = true);
+    await manager.pushToState('settings', pageSettings);
+    return;
+  }
+
+  await manager.pushToState('settings', settings);
+  // * a failure leaves the theme to be taken again, the start goes on
+  await forgetSignInTheme().catch((error) => log.error('failed to forget the theme of the sign-in card', error));
+  return settings;
+}
+
+/**
+ * The push of a page at its start, for a custom server: the settings to use and keep from then on, given what the page
+ * has read from the default server's store. `undefined` when the page is to stay with its own
+ */
+export default function startServerSettings(
+  managers: AppStateManager[],
+  pageSettings: StateSettings,
+  defaults: StateSettings
+) {
+  // * several tabs can start at once
+  const result = queue.then(() => start(managers, pageSettings, defaults));
+  queue = result.catch(noop);
+  return result;
+}
+
+/** For the lock screen, which is drawn before the start push */
+export async function readLockedSettings() {
+  try {
+    return withSignInTheme(await readSettings(), await readSignInTheme());
+  } catch(error) {
+    log.error('failed to read the saved settings', error);
+  }
+}

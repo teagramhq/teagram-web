@@ -56,6 +56,7 @@ vi.mock('@lib/mainWorker/mainMessagePort', () => ({default: class {
   public static getMasterInstance() {}
   public addMultipleEventsListeners(listeners: any) { Object.assign(handlers, listeners); }
   public async invoke() {}
+  public invokeVoid(...args: any[]) { port.invokeVoid(...args); }
   public async invokeExceptSourceAsync() {}
 }}));
 const stateManagers = vi.hoisted(() => ({}) as Record<number, any>);
@@ -654,32 +655,40 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
  * A page's start, with the worker of its server: the lock screen if it asks for one, then what is saved is loaded and
  * sent to the worker, which keeps it
  */
-async function start(serverId = SERVER_ID, arrangePage?: () => Promise<void>) {
+async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<ReturnType<typeof openWorker>>) => void) {
   const page = await openPage(serverId);
-  await arrangePage?.(); // * the modules imported here are the page's
   const {default: loadStates} = await import('@appManagers/utils/state/loadState');
   const worker = await openWorker(serverId);
+  arrangeWorker?.(worker);
   const {default: AppStateManager} = await import('@appManagers/appStateManager');
   for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
   const stateManager = stateManagers[1];
   invoke.getState = () => stateManager.getState();
   invoke.saveSettings = ({passcode}) => stateManager.setByKey(joinDeepPath('settings', 'passcode', 'enabled'), passcode.enabled);
 
+  /** The settings the worker has sent to the page, which puts them over its own */
+  const takeSentSettings = () => {
+    const sent = port.invokeVoid.mock.calls.filter(([type, event]) => type === 'event' && event.name === 'settings_updated');
+    port.invokeVoid.mockClear();
+    return sent.map(([, event]) => event.args[0].settings).pop();
+  };
+
+  port.invokeVoid.mockClear();
   const isLocked: boolean = await handlers.isLocked(undefined, {});
+  const lockScreenSettings = takeSentSettings();
   if(isLocked) await page.unlockWithPasscode(PASSCODE);
 
   const states = await loadStates();
-  const send = async() => {
-    for(const accountNumber of [1, 2, 3, 4] as const) {
-      handlers.state(structuredClone({...states[accountNumber], accountNumber}));
-    }
-    await (await stateManager.resetStoragesPromise).callback();
-  };
-  await send();
+  port.invokeVoid.mockClear();
+  await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
+    return handlers.state(structuredClone({...states[accountNumber], accountNumber}), {});
+  }));
+  await (await stateManager.resetStoragesPromise).callback();
+  const settings = {...states[1].common.settings, ...takeSentSettings()};
 
   /** What a control of the settings screen does */
   const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
-  return {...page, ...worker, isLocked, settings: states[1].common.settings, change};
+  return {...page, ...worker, isLocked, lockScreenSettings, settings, change};
 }
 
 const signIn = async(serverId = SERVER_ID) => {
@@ -780,24 +789,24 @@ describe('the settings of a custom server and of the default one', () => {
     const own = savedSettings({messagesTextSize: 18});
     await write(COMMON, 'settings', common);
     await write(OWN, 'settings', own);
+    await write(COMMON, 'signInTheme', 'night');
 
-    const tab = await start(SERVER_ID, async() => {
-      const {default: AppStorage} = await import('@lib/storage');
-      vi.spyOn(AppStorage.prototype, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+    const tab = await start(SERVER_ID, (worker) => {
+      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
     });
     await tab.change('messagesTextSize', 20);
 
     expect(tab.settings).toMatchObject({messagesTextSize: 14});
     expect(await read(OWN, 'settings')).toEqual(own);
     expect(await read(COMMON, 'settings')).toEqual(common);
+    expect(await read(COMMON, 'signInTheme')).toBe('night');
   });
 
   it('a theme changed on the sign-in card replaces the saved one, once, and nothing else', async() => {
     // * what the card writes, before the page reloads for the chosen server
     await write(COMMON, 'settings', savedSettings({theme: 'night', messagesTextSize: 14}));
     await write(OWN, 'settings', savedSettings({theme: 'day', messagesTextSize: 18, lastThemeNames: {dark: 'tinted', light: 'light'}}));
-    const {keepSignInTheme} = await import('@appManagers/utils/state/serverSettings');
-    keepSignInTheme('night');
+    await write(COMMON, 'signInTheme', 'night');
 
     const tab = await start();
     const expected = {theme: 'night', messagesTextSize: 18, lastThemeNames: {dark: 'night', light: 'light'}};
@@ -813,6 +822,34 @@ describe('the settings of a custom server and of the default one', () => {
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
 
     expect((await start()).settings.theme).toBe('tinted');
+  });
+
+  it('a theme changed on the sign-in card for the default server is not carried to another one', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'night'}));
+    await write(COMMON, 'signInTheme', 'night');
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+
+    await start('default');
+
+    expect((await start()).settings.theme).toBe('tinted');
+  });
+
+  it('completes what an older version has saved', async() => {
+    const {chatTips, ...older} = savedSettings({messagesTextSize: 18});
+    await write(OWN, 'settings', older);
+
+    expect((await start()).settings).toMatchObject({messagesTextSize: 18, chatTips: SETTINGS_INIT.chatTips});
+  });
+
+  it('draws the lock screen in the theme of the server', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'day'}));
+    await (await start()).enablePasscode(PASSCODE);
+    await write(OWN, 'settings', {...await read(OWN, 'settings'), theme: 'night'});
+
+    const tab = await start();
+
+    expect(tab.isLocked).toBe(true);
+    expect(tab.lockScreenSettings).toMatchObject({theme: 'night', passcode: {enabled: true}});
   });
 
   it('recovering a passcode setup gives the page only its part of the store of the default one', async() => {
