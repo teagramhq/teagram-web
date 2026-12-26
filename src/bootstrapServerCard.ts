@@ -245,12 +245,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // startup for the app. The first card to connect reads it
   let addressed = location.hash.startsWith('#~');
 
-  // resolves once the question about the link is answered, to `false` when it was dismissed
+  // resolves once the question about the link is answered
   async function routeElsewhere(fragment: string) {
     if(asked(fragment)) return;
     if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
     try {
-      return await dependencies.routeLink(fragment);
+      await dependencies.routeLink(fragment);
     } catch(error) {
       console.error('Could not open the link', error);
       // nothing was asked, so the link still waits: it is dropped and told, and the connection goes
@@ -504,24 +504,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const saved = savedOtherServer() || (read(SERVER_CHOICE_KEY) ? DEFAULT_SERVER_HOST : host);
       // the name was typed for `host`, and goes to no other server
       if(saved !== host) view.username = '';
-      // one another tab saved during this connection, unlike a switch the visitor has under way, is
-      // connected to: by a reload, which keeps its worker
-      if(savedElsewhere(initialChoice, host)) {
-        const stopped = begin();
-        const followSaved = () => follow(read(SERVER_CHOICE_KEY))
-        .catch((error) => console.error('Could not follow the saved server', error));
-        onSubmit = () => void followSaved();
-        view.update(base());
-        void routeElsewhere(fragment).then(async(opened) => {
-          // only once it is dismissed: an invite opened on its server is still handed over from here
-          if(opened !== false) return;
-          // a newer link may have closed the question
-          await settleLinks();
-          if(stopped.current() && location.hash !== fragment) await followSaved();
-        }).catch((error) => console.error('Could not open the link', error));
-        return;
-      }
-      if(!isOwnServerHost(saved)) {
+      // A switch the visitor has under way goes back to the field of the server saved. One that
+      // another tab saved during this connection is connected to, as Teagram's own is below
+      const teagram = isOwnServerHost(saved);
+      if(!teagram && !savedElsewhere(initialChoice, host)) {
         begin();
         void change(saved).then(() => routeElsewhere(fragment))
         .catch((error) => console.error('Could not open the link', error));
@@ -530,13 +516,23 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // It stops this attempt before it saves or opens anything. The card keeps the typed name, and
       // "Next" starts again
       const stopped = begin();
-      onSubmit = () => void own(saved, {pressed: true, submit: true, baseline: initialChoice});
+      const connect = (pressed?: boolean) => {
+        const connecting = teagram ? own(saved, {pressed, submit: pressed, baseline: initialChoice}) : openSaved(saved, 0, saved);
+        void connecting.catch((error) => console.error('Could not connect after the link', error));
+      };
+      onSubmit = () => connect(true);
       view.update(base());
       // Nothing else would connect: it does once the link is answered, which takes it out of the
-      // address. One still there would be asked about again
-      void routeElsewhere(fragment).then(() => {
-        if(stopped.current() && location.hash !== fragment) void own(saved, {baseline: initialChoice});
-      });
+      // address. One still there would be asked about again. In this document, without a reload: an
+      // invite opened on its server may still be handed over from here
+      void routeElsewhere(fragment).then(async() => {
+        // a newer link may have closed the question
+        await settleLinks();
+        if(!stopped.current() || location.hash === fragment) return;
+        // the router has what it needs, and the app about to load would take the invite for its own
+        if(isInvite(fragment)) dropPrivateUsernameInvite(fragment);
+        connect();
+      }).catch((error) => console.error('Could not open the link', error));
     };
     onLink = (opened) => {
       // not for one that waited since before this server was picked: the pick is newer
@@ -1079,6 +1075,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     view.focusHost(true);
   }
 
+  // another saved server that did not connect at once: S7 behind "Checking…", S4 or S9.
+  // `baseline` is the choice the page started with
+  async function openSaved(host: string, delay: number, baseline?: string) {
+    const {view, check, show} = await field({saved: host, value: host, delay, baseline});
+    const draft = takeUsernameDraft(host);
+    if(draft) view.username = draft;
+    view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: addingAccount() ? undefined : 'Teagram.Server.UseTeagram'});
+    show();
+    await check(host, NOT_PRESSED, baseline, undefined, true);
+  }
+
   return {
     own,
 
@@ -1089,16 +1096,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     change,
 
-    // another saved server that did not connect at once: S7 behind "Checking…", S4 or S9.
-    // `baseline` is the choice the page started with
-    async saved(host: string, delay: number, baseline?: string) {
-      const {view, check, show} = await field({saved: host, value: host, delay, baseline});
-      const draft = takeUsernameDraft(host);
-      if(draft) view.username = draft;
-      view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: addingAccount() ? undefined : 'Teagram.Server.UseTeagram'});
-      show();
-      await check(host, NOT_PRESSED, baseline, undefined, true);
-    },
+    saved: openSaved,
 
     // a tab opened for a linked server, which is not confirmed or has changed
     async linked(host: string, onSelected: OnSelected) {

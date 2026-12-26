@@ -894,54 +894,117 @@ describe('a server another tab saves during the first connection', () => {
 
 describe('a link for a third server, after another tab saved a server during the first connection', () => {
   const third = inviteLink('third.example');
-
-  async function prompted(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
-    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
-    const context = await setup();
-    const question = later<boolean>();
-    context.dependencies.routeLink.mockReturnValue(question.promise);
-    void context.card.own(OWN);
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
-    saveOther();
-    open(context.capture);
-    await vi.waitFor(() => expect(context.dependencies.routeLink).toHaveBeenCalled());
-    // nothing is left or reloaded while the prompt is open
-    expect(reload).not.toHaveBeenCalled();
-    // as the router answers: the link is gone from the address and from memory
-    const answer = async(opened: boolean) => {
-      (location as any).hash = '';
-      context.capture.clearCapturedPrivateUsernameInvite(third);
-      question.resolve(opened);
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    };
-    return {...context, answer};
-  }
-
   const links = [
     ['a chat link', () => openInAddressBar(chatLink('third.example'))],
     ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(third); }]
   ] as const;
 
-  it.each(links)('follows the saved server once the prompt for %s is dismissed', async(_name, open) => {
-    const {dependencies, answer} = await prompted(open);
+  async function connecting(route?: (dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) => void) {
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? new Promise(() => {}) : Promise.resolve(profile(host)));
+    const context = await setup();
+    route?.(context.dependencies);
+    void context.card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    saveOther();
+    return context;
+  }
 
-    await answer(false);
-
-    expect(reload).toHaveBeenCalledOnce();
-    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
-    expect(dependencies.unregisterServiceWorkers).not.toHaveBeenCalled();
-    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
-    expect(hostField().closest('[hidden]')).not.toBeNull();
-  });
-
-  // an invite is handed to the new tab by this page, which a reload would cut off
-  it.each(links)('stays on the page once %s is opened on its server', async(_name, open) => {
-    const {answer} = await prompted(open);
-
-    await answer(true);
-
+  async function expectSavedConnected({dependencies, capture}: Awaited<ReturnType<typeof setup>>) {
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledExactlyOnceWith(OTHER, ID, expect.anything()));
+    // in this document, which an invite's handoff needs
     expect(reload).not.toHaveBeenCalled();
     expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.unregisterServiceWorkers).not.toHaveBeenCalled();
+    // the saved server's app gets nothing of a link that was for another
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  }
+
+  it.each(links)('connects the saved server once the prompt for %s is dismissed, not before', async(_name, open) => {
+    const question = later<boolean>();
+    const context = await connecting((dependencies) => dependencies.routeLink.mockReturnValue(question.promise));
+    open(context.capture);
+    await vi.waitFor(() => expect(context.dependencies.routeLink).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(context.dependencies.startApp).not.toHaveBeenCalled();
+
+    // as the router does it: the link leaves the address and memory
+    (location as any).hash = '';
+    context.capture.clearCapturedPrivateUsernameInvite(third);
+    question.resolve(false);
+
+    await expectSavedConnected(context);
+  });
+
+  it.each(links)('connects the saved server when the router drops %s it cannot open', async(_name, open) => {
+    const context = await connecting((dependencies) => dependencies.routeLink.mockRejectedValue(new Error('chunk')));
+    // dropping it takes it out of the address too
+    const {dropWaitingLink} = context.dependencies;
+    const drop = dropWaitingLink.getMockImplementation();
+    dropWaitingLink.mockImplementation(async() => {
+      (location as any).hash = '';
+      await drop();
+    });
+
+    open(context.capture);
+
+    await expectSavedConnected(context);
+  });
+
+  // the real router on a panel whose "Confirm and open" the test presses
+  async function confirming(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+    const transfer = later<boolean>();
+    const transferTo = vi.fn(() => transfer.promise);
+    vi.doMock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
+      ...await importOriginal<typeof import('@helpers/privateUsernameInviteHandoff')>(),
+      preparePrivateUsernameInviteAccountHandoff: () => ({transferTo, cancel: () => {}})
+    }));
+    const target = {sessionStorage, location: {replace: vi.fn()}, close: vi.fn(), opener: {}};
+    vi.spyOn(window, 'open').mockReturnValue(target as any);
+    // the router clears a copy of this tab's storage in the new one
+    vi.spyOn(sessionStorage, 'clear').mockImplementation(() => {});
+    // the stubbed location does not follow the address
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    let confirm: () => void;
+    const context = await connecting();
+    (location as any).href = 'https://web.teagram.io/';
+    const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
+    const router = createBootCrossServerRouter(OWN, {
+      showPanel: () => ({shell: document.createElement('div'), card: document.createElement('div')}),
+      createButton: (label, onClick) => {
+        if(label === 'Confirm and open') confirm = onClick;
+        return document.createElement('button');
+      },
+      addError: () => {}
+    });
+    context.dependencies.routeLink.mockImplementation((fragment) => router.route(fragment, true));
+    open(context.capture);
+    await vi.waitFor(() => expect(confirm).toBeDefined());
+    confirm();
+    vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+    return {...context, target, transfer, transferTo};
+  }
+
+  it('connects the saved server once a chat link is opened in its own tab', async() => {
+    const context = await confirming(links[0][1]);
+
+    await expectSavedConnected(context);
+    expect(context.target.location.replace).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['is still pending', undefined],
+    ['has completed', true]
+  ])('connects the saved server in place while an invite\'s transfer %s', async(_name, transferred) => {
+    const context = await confirming(links[1][1]);
+    if(transferred) context.transfer.resolve(transferred);
+
+    await expectSavedConnected(context);
+    expect(context.transferTo).toHaveBeenCalledOnce();
+
+    context.transfer.resolve(true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(reload).not.toHaveBeenCalled();
+    expect(context.dependencies.startApp).toHaveBeenCalledOnce();
   });
 });
 
