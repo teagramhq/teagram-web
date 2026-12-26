@@ -55,7 +55,8 @@ const ChatType: Component = () => {
 
     const publicContainer = document.createElement('div');
     let onChange = () => {};
-    const onPrivacyChange = (value: 'private' | 'public') => {
+    // * `picked`: chosen by the admin, not just how the cached chat reads
+    const onPrivacyChange = (value: 'private' | 'public', picked?: boolean) => {
       privacySignal[1](value);
       const a: HTMLElement[][] = [[privateSection], [publicContainer]];
       if(value === 'public') a.reverse();
@@ -64,7 +65,7 @@ const ChatType: Component = () => {
       a[1].forEach((container) => container.classList.add('hide'));
 
       if(value === 'private' && !inviteLink.link()) {
-        inviteLink.load();
+        inviteLink.load(picked);
       }
 
       onChange();
@@ -75,7 +76,7 @@ const ChatType: Component = () => {
         <RadioFormTsx
           selected={privacySignal[0]()}
           values={privacyValues}
-          onChange={onPrivacyChange}
+          onChange={(value) => onPrivacyChange(value, true)}
         />
       </Section>
     ), tab.middlewareHelper.get());
@@ -97,9 +98,7 @@ const ChatType: Component = () => {
     const inviteLink = createChatInviteLink({
       chatId,
       managers: tab.managers,
-      listenerSetter: tab.listenerSetter,
-      // * it is shown, and loaded, only while Private is selected
-      makingPrivate: true
+      listenerSetter: tab.listenerSetter
     });
 
     const btnRevoke = Button('btn-primary btn-transparent danger', {icon: 'delete', text: 'RevokeLink'});

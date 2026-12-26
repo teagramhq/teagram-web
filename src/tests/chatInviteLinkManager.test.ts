@@ -274,7 +274,8 @@ describe('chat invite link revocation', () => {
 });
 
 // the real full chat fetch, with each of the server's answers held back
-function setupHeldReads() {
+function setupHeldReads(options: {holdExport?: boolean} = {}) {
+  let answerExport: VoidFunction;
   const answers: ((link?: string) => void)[] = [];
   const failures: VoidFunction[] = [];
   const save = vi.fn((_peerId: PeerId, result: any) => result.full_chat);
@@ -282,9 +283,11 @@ function setupHeldReads() {
   Object.assign(manager, {
     log: {error: vi.fn()},
     apiManager: {
-      invokeApi: async(method: string) => method === 'messages.exportChatInvite' ?
-        {_: 'chatInviteExported', link: NEW, pFlags: {}} :
-        true,
+      invokeApi: async(method: string) => {
+        if(method !== 'messages.exportChatInvite') return true;
+        if(options.holdExport) await new Promise<void>((resolve) => { answerExport = resolve; });
+        return {_: 'chatInviteExported', link: NEW, pFlags: {}};
+      },
       invokeApiSingleProcess: ({processResult}: any) => new Promise((resolve, reject) => {
         failures.push(() => reject({type: 'INTERNAL'}));
         answers.push((link) => {
@@ -316,7 +319,7 @@ function setupHeldReads() {
   });
 
   const published = () => save.mock.calls.map(([, result]) => result.full_chat.exported_invite?.link);
-  return {manager: manager as AppProfileManager, save, published, answers, failures};
+  return {manager: manager as AppProfileManager, save, published, answers, failures, answerExport: () => answerExport()};
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -367,6 +370,27 @@ describe('a refresh from before a revocation', () => {
     await refresh;
 
     expect(published()).toEqual([undefined]);
+  });
+
+  it.each([
+    ['after the export', false],
+    ['before the export', true]
+  ])('does not clear a new link it was asked for during the export, answered %s', async(_name, first) => {
+    const {manager, published, answers, answerExport} = setupHeldReads({holdExport: true});
+
+    const load = manager.getChatInviteLink(CHAT_ID);
+    await tick();
+    answers[0]();
+    await tick();
+    const refresh = manager.getChatFull(CHAT_ID);
+    if(first) answers[1]();
+    answerExport();
+    await load;
+    if(!first) answers[1]();
+    await refresh;
+
+    // * an answer in before the export is what the export then adds to
+    expect(published()).toEqual(first ? [undefined, undefined] : [undefined]);
   });
 
   it('is still the answer when the later read failed', async() => {

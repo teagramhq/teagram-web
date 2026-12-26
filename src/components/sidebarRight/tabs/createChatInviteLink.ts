@@ -11,19 +11,19 @@ const log = logger('INVITE-LINK');
 
 /**
  * The invite link a screen shows, and its revocation.
- * `makingPrivate`: see `appProfileManager.getChatInviteLink`
  */
-export default function createChatInviteLink({chatId, managers, listenerSetter, makingPrivate}: {
+export default function createChatInviteLink({chatId, managers, listenerSetter}: {
   chatId: ChatId,
   managers: AppManagers,
-  listenerSetter: ListenerSetter,
-  makingPrivate?: boolean
+  listenerSetter: ListenerSetter
 }) {
   const [link, setLink] = createSignal<string>();
   const [olderLink, setOlderLink] = createSignal<string>();
   const [revoking, setRevoking] = createSignal(false);
   // * before the server's answer the cache may hold a link it no longer has
   let answered = false;
+  // * a public chat gets a link only once its admin has picked Private, see `getChatInviteLink`
+  let makingPrivate = false;
 
   // * both screens can be open, and the one that did not revoke shows the older link too
   listenerSetter.add(rootScope)('chat_invite_link_revoked', (revocation) => {
@@ -41,7 +41,8 @@ export default function createChatInviteLink({chatId, managers, listenerSetter, 
     });
   });
 
-  const load = () => {
+  const load = (privatePicked?: boolean) => {
+    makingPrivate ||= !!privatePicked;
     managers.appProfileManager.getChatInviteLink(chatId, makingPrivate).then((newLink) => {
       answered = true;
       setLink(newLink);

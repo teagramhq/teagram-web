@@ -10,14 +10,6 @@ export const AUTH_METHODS_WITH_RAW_ERRORS = new Set(['auth.sendCode', 'auth.sign
 // * their params are join keys: an invite link, or its code
 const INVITE_LINK_METHODS = new Set(['messages.revokeExportedChatInvite', 'messages.checkChatInvite', 'messages.importChatInvite']);
 
-// * a fragment link can be a join key, also in the text of a message that shares it
-function containsFragmentLink(value: unknown, visited = new Set<unknown>()): boolean {
-  if(typeof value === 'string') return value.includes('#~');
-  if(!value || typeof value !== 'object' || ArrayBuffer.isView(value) || visited.has(value)) return false;
-  visited.add(value);
-  return Object.values(value).some((item) => containsFragmentLink(item, visited));
-}
-
 // The methods whose params and payloads never reach a log: sign-in ones and the ones that carry an invite link.
 export function getAuthMethod(method: unknown, params: any): string | undefined {
   if(typeof method !== 'string') return;
@@ -26,8 +18,6 @@ export function getAuthMethod(method: unknown, params: any): string | undefined 
   if(method === 'invokeWithReCaptcha' && typeof params?.query?._ === 'string' && params.query._.startsWith('auth.')) {
     return params.query._;
   }
-
-  if(containsFragmentLink(params)) return method;
 }
 
 type NetworkerWithLogger = {
@@ -55,8 +45,7 @@ function redactAuthCallArgs(args: any[], sentMessages: NetworkerWithLogger['sent
 
 function isAuthRequest(message: any, sentMessages: NetworkerWithLogger['sentMessages']) {
   if(!message || typeof message !== 'object') return false;
-  // * a request sent again keeps its object and takes another id, and what is logged of it is a copy
-  if(authMessages.has(message) || authMessages.has(sentMessages[message.msg_id])) return true;
+  if(authMessages.has(message)) return true;
   if(typeof message.msg_id === 'string' && authMessageIdsBySentMessages.get(sentMessages)?.has(message.msg_id)) return true;
   return !!getAuthMethod(message.humanReadable, message.params) ||
     (message._ === 'invokeWithReCaptcha' && !!getAuthMethod(message._, message));
@@ -146,13 +135,6 @@ function redactAuthLogValue(value: any, sentMessages: NetworkerWithLogger['sentM
     };
   }
 
-  // * the replies that carry a chat's invite link, whoever asked: an export, and a full chat
-  if(value._ === 'chatInviteExported') return {...value, link: '[REDACTED]'};
-  if(value.full_chat?.exported_invite) {
-    const exportedInvite = redactAuthLogValue(value.full_chat.exported_invite, sentMessages, authContext);
-    return {...value, full_chat: {...value.full_chat, exported_invite: exportedInvite}};
-  }
-
   if(value instanceof Error && authContext) {
     const errorType = (value as Error & {type?: string}).type;
     return typeof errorType === 'string' ? {type: errorType} : {name: value.name};
@@ -165,9 +147,8 @@ function redactAuthLogValue(value: any, sentMessages: NetworkerWithLogger['sentM
 
   if(value.container && containsAuthRequest(value, sentMessages)) return {...value, body: '[REDACTED]'};
 
-  // * an inbound message is logged whole, its reply inside it
-  if(value._ === 'message' && value.body) {
-    return {...value, body: redactAuthLogValue(value.body, sentMessages, authContext)};
+  if(authContext && value._ === 'message' && containsAuthRequest(value.body, sentMessages)) {
+    return {...value, body: redactAuthLogValue(value.body, sentMessages, true)};
   }
 
   if(authContext && typeof value._ === 'string' && value._.startsWith('auth.')) {
@@ -178,17 +159,12 @@ function redactAuthLogValue(value: any, sentMessages: NetworkerWithLogger['sentM
     return {...value, error_message: '[REDACTED]'};
   }
 
-  if(value._ === 'rpc_result') {
-    const isRedacted = containsAuthRequest(value, sentMessages);
-    const result = isRedacted && value.result?._ !== 'rpc_error' ?
-      redactAuthResponseValue(value.result) :
-      redactAuthLogValue(value.result, sentMessages, isRedacted);
-    return {...value, result};
+  if(value._ === 'rpc_result' && containsAuthRequest(value, sentMessages)) {
+    return {...value, result: redactAuthLogValue(value.result, sentMessages, true)};
   }
 
-  if(value._ === 'msg_container' && Array.isArray(value.messages)) {
-    const isRedacted = containsAuthRequest(value, sentMessages);
-    return {...value, messages: value.messages.map((message: any) => redactAuthLogValue(message, sentMessages, isRedacted))};
+  if(value._ === 'msg_container' && Array.isArray(value.messages) && containsAuthRequest(value, sentMessages)) {
+    return {...value, messages: value.messages.map((message: any) => redactAuthLogValue(message, sentMessages, true))};
   }
 
   if(Array.isArray(value)) {
@@ -208,10 +184,6 @@ function redactAuthLogArgs(args: any[], sentMessages: NetworkerWithLogger['sentM
 
   const hasAuthRequest = args.some((value) => containsAuthRequest(value, sentMessages));
   const authCallArgs = redactAuthCallArgs(args, sentMessages);
-  // * the reply to such a request can repeat what was sent, as the update of a shared link does
-  if(args[0] === 'rpc result' && containsAuthRequest(args[2], sentMessages)) {
-    authCallArgs[1] = redactAuthResponseValue(args[1]);
-  }
 
   return authCallArgs.map((value, index) => index === 0 ? value : redactAuthLogValue(value, sentMessages, hasAuthRequest));
 }

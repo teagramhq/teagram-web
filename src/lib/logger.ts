@@ -2,7 +2,8 @@ import {DEBUG} from '@config/debug';
 import {IS_FIREFOX, IS_SAFARI} from '@environment/userAgent';
 import {IS_SERVICE_WORKER, IS_WEB_WORKER} from '@helpers/context';
 import dT from '@helpers/dT';
-import {capture} from '@lib/debug/logsBuffer';
+import {capture, isLogBufferEnabled} from '@lib/debug/logsBuffer';
+import redactLinks from '@lib/debug/redactLinks';
 
 export enum LogTypes {
   None = 0,
@@ -115,6 +116,16 @@ const methods: [
   // ["log", LogTypes.Log]
 ];
 
+// * what is written of the arguments, to the console and to the buffer
+function redactArgs(args: any[]): any[] {
+  try {
+    return redactLinks(args);
+  } catch{
+    // * never thrown into the caller, and never written unchecked
+    return ['[unreadable]'];
+  }
+}
+
 export function logger(
   prefix: string,
   type: LogTypes = LogTypes.Log | LogTypes.Warn | LogTypes.Error,
@@ -140,8 +151,11 @@ export function logger(
   // level = LogLevels.log | LogLevels.warn | LogLevels.error | LogLevels.debug
 
   const log: Logger = function(...args: any[]) {
+    const toConsole = type & LogTypes.Log;
+    if(!toConsole && !isLogBufferEnabled()) return;
+    args = redactArgs(args);
     capture(LogTypes.Log, prefix, args);
-    return type & LogTypes.Log && console.log(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
+    return toConsole && console.log(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
   } as any;
 
   methods.forEach(([method, logType]) => {
@@ -152,9 +166,13 @@ export function logger(
       // production-with-?debug=1 the worker keeps `type` at Error-only (quiet
       // console) yet we still want the full timeline recorded. capture() self-
       // gates on its own DEBUG-backed flag.
-      if(!isGroup) capture(logType, prefix, args);
+      const toConsole = type & logType;
+      const toBuffer = !isGroup && isLogBufferEnabled();
+      if(!toConsole && !toBuffer) return;
+      args = redactArgs(args);
+      if(toBuffer) capture(logType, prefix, args);
       const consoleMethod = console[method] as (...data: any[]) => void;
-      return type & logType && consoleMethod(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
+      return toConsole && consoleMethod(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
     };
   });
 

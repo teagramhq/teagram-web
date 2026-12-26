@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   logError: vi.fn(),
   menus: [] as any[],
   publicLink: vi.fn(),
+  serverUsernames: undefined as any,
   tab: undefined as any,
   toastNew: vi.fn()
 }));
@@ -94,7 +95,9 @@ vi.mock('@components/radioFormTsx', () => ({
           data-value={value.value}
           aria-pressed={props.selected === value.value}
           onClick={() => props.onChange(value.value)}
-        />
+        >
+          {value.subtitle}
+        </button>
       ))}
     </form>
   )
@@ -200,6 +203,8 @@ function createServer(link?: string) {
       }
     },
     saveFullPeerResult: (_peerId: PeerId, result: any) => {
+      // * the answer brings the chat as the server has it
+      if(mocks.serverUsernames) mocks.chat.usernames = mocks.serverUsernames;
       save(result.full_chat.exported_invite?.link);
       return fullChat;
     },
@@ -216,6 +221,7 @@ function createServer(link?: string) {
 
 type Screen = {
   element: HTMLElement,
+  title: () => string,
   link: () => string,
   revoke: () => void,
   canRevoke: () => boolean,
@@ -249,7 +255,7 @@ async function open(component: typeof ChatType, profileManager: AppProfileManage
     managers: {
       appChatsManager: {
         getChat: async() => mocks.chat,
-        isBroadcast: async() => true
+        isBroadcast: async() => !!mocks.chat.pFlags.broadcast
       },
       appProfileManager: profileManager,
       appUsersManager: {}
@@ -257,6 +263,7 @@ async function open(component: typeof ChatType, profileManager: AppProfileManage
     close: vi.fn()
   };
   const root = document.createElement('div');
+  const {title} = mocks.tab;
   const dispose = render(() => component({}), root);
   await mocks.collected[mocks.collected.length - 1];
   disposers.push(() => {
@@ -272,6 +279,7 @@ async function open(component: typeof ChatType, profileManager: AppProfileManage
 
   return {
     element: scrollable,
+    title: () => title.textContent,
     link: () => Array.from(scrollable.querySelectorAll('.row-title, .invite-link-text'))
     .map((element) => element.textContent)
     .find((text) => text.includes('#~')),
@@ -298,6 +306,7 @@ beforeEach(() => {
   mocks.confirm.mockReset().mockResolvedValue(undefined);
   mocks.toastNew.mockReset();
   mocks.logError.mockReset();
+  mocks.serverUsernames = undefined;
   mocks.publicLink.mockReset().mockResolvedValue('https://web.teagram.io/#~username');
 });
 
@@ -535,6 +544,63 @@ describe('both invite link screens', () => {
     await settle();
 
     expect(inviteLinks.link()).toBe(shown(ChatInviteLinks, NEW));
+  });
+});
+
+describe('the screens of a supergroup', () => {
+  beforeEach(() => {
+    mocks.chat = {_: 'channel', id: CHAT_ID, pFlags: {creator: true, megagroup: true}};
+  });
+
+  it('speak of a group on Channel Type', async() => {
+    const {manager} = createServer(OLD);
+    const screen = await open(ChatType, manager);
+    await settle();
+
+    expect(screen.title()).toBe('GroupType');
+    expect(screen.element.textContent).toContain('MegaPrivateInfo');
+    expect(screen.element.textContent).toContain('MegaPrivateLinkHelp');
+    expect(screen.element.textContent).toContain('Channel.UsernameAboutGroup');
+    expect(screen.element.textContent).not.toMatch(/ChannelPrivate|ChannelPublic|AboutChannel|InfoChannel/);
+  });
+
+  it('speak of a group on Invite Links', async() => {
+    const {manager} = createServer(OLD);
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+
+    expect(screen.element.textContent).toContain('Teagram.GroupLinkInfo');
+    expect(screen.element.textContent).not.toContain('ChannelLinkInfo');
+  });
+});
+
+describe('a chat cached as private that the server has made public', () => {
+  it.each([
+    ['Channel Type', ChatType],
+    ['Invite Links', ChatInviteLinks]
+  ])('gets no link from %s by being opened', async(_name, component) => {
+    const {server, manager} = createServer();
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+
+    const screen = await open(component, manager);
+    await settle();
+
+    expect(exports(server.calls)).toBe(0);
+    expect(screen.link()).toBeUndefined();
+  });
+
+  it('gets one once its admin picks Private', async() => {
+    const {server, manager} = createServer();
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+    const screen = await open(ChatType, manager);
+    await settle();
+
+    screen.element.querySelector<HTMLButtonElement>('[data-value="public"]').click();
+    screen.element.querySelector<HTMLButtonElement>('[data-value="private"]').click();
+    await settle();
+
+    expect(screen.link()).toBe(NEW);
+    expect(exports(server.calls)).toBe(1);
   });
 });
 

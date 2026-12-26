@@ -3,7 +3,8 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {ApiManager} from '@appManagers/apiManager';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 import {ApiManager as BaseApiManager} from '../../lib/appManagers/apiManager';
-import {secureAuthNetworker} from '../../lib/appManagers/authLogRedaction';
+import {getAuthMethod, secureAuthNetworker} from '../../lib/appManagers/authLogRedaction';
+import {ApiUpdatesManager} from '@appManagers/apiUpdatesManager';
 import {clearLogBuffer, getLogEntries, isLogBufferEnabled, setLogBufferEnabled} from '@lib/debug/logsBuffer';
 import {LogTypes, logger} from '@lib/logger';
 import MTPNetworker from '@lib/mtproto/networker';
@@ -974,8 +975,10 @@ describe('invite link logging', () => {
       wrapApiCall: vi.fn(() => new Promise((_resolve, _reject) => { reject = _reject; })),
       attachPromise: vi.fn()
     });
-    const {manager, logError} = createStandardManager(networker);
+    const {manager} = createStandardManager(networker);
+    Object.assign(manager, {log: logger('API-SHARE-TEST', LogTypes.Error, true)});
     const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const originalBufferState = isLogBufferEnabled();
     const params = {peer: {_: 'inputPeerSelf'}, message: LINK, random_id: '1'};
     const message = {msg_id: 'share-message-id', humanReadable: 'messages.sendMessage', body: 'body'};
@@ -991,33 +994,90 @@ describe('invite link logging', () => {
       reject({type: 'PEER_ID_INVALID', code: 400});
       await request;
 
-      expect(logError.mock.calls.map((args) => args[0])).toEqual(['Request is still processing:', 'Error']);
-      expect(JSON.stringify({console: consoleLog.mock.calls, buffer: getLogEntries(), errors: logError.mock.calls}))
-      .not.toContain('#~');
+      const logged = JSON.stringify({console: consoleLog.mock.calls, errors: consoleError.mock.calls, buffer: getLogEntries()});
+      expect(logged).toContain('Request is still processing:');
+      expect(logged).toContain('PEER_ID_INVALID');
+      expect(logged).not.toContain('#~');
     } finally {
       vi.useRealTimers();
       setLogBufferEnabled(originalBufferState);
     }
   });
 
-  it('keeps the reply to a share out of the logs after the request was sent again', async() => {
-    const networker = createNetworkerForCall();
-    const loggedArgs = vi.fn();
-    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {bindPrefix: () => rawLogger});
-    Object.assign(networker, {log: rawLogger});
-    const log = (secureAuthNetworker(networker) as any).log;
-    const message: any = {msg_id: 'first-id', humanReadable: 'messages.sendMessage', body: 'body'};
-    const sentMessages = (networker as any).sentMessages;
+  it('keeps a shared link out of the logged update and of the history read after it', async() => {
+    const sharedMessage = {_: 'message', message: `join ${LINK}`};
+    const update = {_: 'updates', updates: [{_: 'updateNewMessage', message: sharedMessage}], users: [] as unknown[], chats: [] as unknown[]};
+    const updates = new ApiUpdatesManager() as any;
+    const processUpdate = vi.fn();
+    Object.assign(updates, {
+      log: logger('UPDATES-SHARE-TEST', LogTypes.Log, true),
+      appUsersManager: {saveApiUsers: vi.fn()},
+      appChatsManager: {saveApiChats: vi.fn()},
+      processUpdate
+    });
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    let updateOutput: string;
 
-    log('call', 'messages.sendMessage', message, {message: LINK}, {});
-    sentMessages[message.msg_id] = message;
-    delete sentMessages[message.msg_id];
-    message.msg_id = 'second-id';
-    sentMessages[message.msg_id] = message;
-    log('rpc result', {_: 'updates', updates: [{_: 'message', message: LINK}]}, {...message, body: '[REDACTED]'});
+    setLogBufferEnabled(true);
+    try {
+      updates.processUpdateMessage(update);
+      updateOutput = JSON.stringify({console: consoleLog.mock.calls, buffer: getLogEntries()});
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+    }
 
-    expect(loggedArgs).toHaveBeenCalledTimes(2);
-    expect(JSON.stringify(loggedArgs.mock.calls)).not.toContain('#~');
+    expect(updateOutput).toContain('join https://web.teagram.io/[REDACTED]');
+    expect(updateOutput).not.toContain('#~');
+    // * only what is logged is changed
+    expect(processUpdate).toHaveBeenCalledWith(update.updates[0], expect.anything());
+    expect(sharedMessage.message).toContain(LINK);
+
+    clearLogBuffer();
+    consoleLog.mockRestore();
+    const history = {_: 'messages.channelMessages', messages: [sharedMessage], chats: [] as unknown[], users: [] as unknown[]};
+    const captured = await capturePrivateRpcResponse(history, 'messages.getHistory');
+    expect(captured.responseLog).toBeTruthy();
+    expect(captured.consoleOutput).not.toContain('#~');
+    expect(captured.bufferedOutput).not.toContain('#~');
+    expect(captured.deferred.resolve).toHaveBeenCalledWith(history);
+    expect(sharedMessage.message).toContain(LINK);
+  });
+
+  it('reads nothing of what it logs while nothing is written', () => {
+    const read = vi.fn(() => LINK);
+    const quiet = logger('QUIET-TEST', LogTypes.Error, true);
+    const originalBufferState = isLogBufferEnabled();
+
+    setLogBufferEnabled(false);
+    try {
+      quiet.debug({get message() { return read(); }});
+      quiet({get message() { return read(); }});
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+    }
+
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['contacts.getContactsByIds', 'id'],
+    ['messages.getCustomEmojiDocuments', 'document_id']
+  ])('does not walk the batch of %s to tell what to redact', (method, key) => {
+    const read = vi.fn();
+    const batch = new Proxy([1, 2, 3], {
+      get: (target, property, receiver) => {
+        read(property);
+        return Reflect.get(target, property, receiver);
+      },
+      ownKeys: (target) => {
+        read('keys');
+        return Reflect.ownKeys(target);
+      }
+    });
+
+    expect(getAuthMethod(method, {[key]: batch})).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -654,6 +654,8 @@ export class AppProfileManager extends AppManager {
         throw makeError('UNKNOWN', 'a revocation overtook the export');
       }
 
+      // * a read sent before now may say there is no link: it is not published any more
+      this.fullChannelReadPublished[id] = ++this.fullChannelReadsSent;
       this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
         chatFull.exported_invite = exportedInvite;
       });
