@@ -57,17 +57,27 @@ describe('the card drawn before the app', () => {
   });
 
   it.each([
-    ['after the card is visible', false],
-    ['while the card is still fading in', true]
-  ])('leaves the focus on the foot link when the app\'s deferred focus runs %s', async(_name, hidden) => {
+    ['the foot link', 'foot', 'after the card is visible', false],
+    ['the foot link', 'foot', 'while the card is still fading in', true],
+    ['"Next"', 'next', 'after the card is visible', false],
+    ['"Next"', 'next', 'while the card is still fading in', true]
+  ])('leaves the focus on %s (%s) when the app\'s deferred focus runs %s', async(_name, control, _when, hidden) => {
     const card = createBootSignInCard(text, {submit: vi.fn()});
     card.update({foot: 'Teagram.Server.UseAnother'});
     card.show();
-    bootCard().querySelector<HTMLButtonElement>('[data-server-foot]').focus();
+    card.username = 'Alice_123';
+    bootCard().querySelector<HTMLButtonElement>(`[data-hand-over="${control}"]`).focus();
 
     const app = appCard();
     const foot = createServerFoot(() => {});
-    app.host.append(foot.element);
+    // as the app's "Next": disabled until the name is there
+    const next = document.createElement('button');
+    next.dataset.handOver = 'next';
+    next.disabled = true;
+    app.input.addEventListener('input', () => next.disabled = !app.input.value);
+    const submitted = vi.fn();
+    app.input.addEventListener('keydown', submitted);
+    app.host.append(next, foot.element);
     app.host.style.opacity = hidden ? '0' : '';
     card.handOver(() => false);
     document.body.append(app.host);
@@ -81,7 +91,9 @@ describe('the card drawn before the app', () => {
     await deferred();
 
     expect(bootCard()).toBeNull();
-    expect(document.activeElement).toBe(foot.button);
+    expect(app.input.value).toBe('Alice_123');
+    expect(document.activeElement).toBe(control === 'next' ? next : foot.button);
+    expect(submitted).not.toHaveBeenCalled();
   });
 
   it('never appears after something replaced it, however late its delay ends', async() => {

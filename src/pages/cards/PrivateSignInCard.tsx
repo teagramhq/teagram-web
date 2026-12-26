@@ -1188,6 +1188,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
                   submitting() && styles.serverSelectionProgress)}
                 disabled={!submitting() && (!hasValidInput() || guestSubmitting())}
                 aria-disabled={submitting() ? 'true' : undefined}
+                ref={(element) => element.dataset.handOver = 'next'}
                 onClick={onSubmit}
               >
                 {submitting() ? waitingLabel() : 'Next'}

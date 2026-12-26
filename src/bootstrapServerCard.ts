@@ -245,12 +245,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // startup for the app. The first card to connect reads it
   let addressed = location.hash.startsWith('#~');
 
-  // resolves once the question about the link is answered
+  // resolves once the question about the link is answered, to `false` when it was dismissed
   async function routeElsewhere(fragment: string) {
     if(asked(fragment)) return;
     if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
     try {
-      await dependencies.routeLink(fragment);
+      return await dependencies.routeLink(fragment);
     } catch(error) {
       console.error('Could not open the link', error);
       // nothing was asked, so the link still waits: it is dropped and told, and the connection goes
@@ -504,6 +504,23 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const saved = savedOtherServer() || (read(SERVER_CHOICE_KEY) ? DEFAULT_SERVER_HOST : host);
       // the name was typed for `host`, and goes to no other server
       if(saved !== host) view.username = '';
+      // one another tab saved during this connection, unlike a switch the visitor has under way, is
+      // connected to: by a reload, which keeps its worker
+      if(savedElsewhere(initialChoice, host)) {
+        const stopped = begin();
+        const followSaved = () => follow(read(SERVER_CHOICE_KEY))
+        .catch((error) => console.error('Could not follow the saved server', error));
+        onSubmit = () => void followSaved();
+        view.update(base());
+        void routeElsewhere(fragment).then(async(opened) => {
+          // only once it is dismissed: an invite opened on its server is still handed over from here
+          if(opened !== false) return;
+          // a newer link may have closed the question
+          await settleLinks();
+          if(stopped.current() && location.hash !== fragment) await followSaved();
+        }).catch((error) => console.error('Could not open the link', error));
+        return;
+      }
       if(!isOwnServerHost(saved)) {
         begin();
         void change(saved).then(() => routeElsewhere(fragment))

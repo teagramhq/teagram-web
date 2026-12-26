@@ -892,6 +892,59 @@ describe('a server another tab saves during the first connection', () => {
   });
 });
 
+describe('a link for a third server, after another tab saved a server during the first connection', () => {
+  const third = inviteLink('third.example');
+
+  async function prompted(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const context = await setup();
+    const question = later<boolean>();
+    context.dependencies.routeLink.mockReturnValue(question.promise);
+    void context.card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    saveOther();
+    open(context.capture);
+    await vi.waitFor(() => expect(context.dependencies.routeLink).toHaveBeenCalled());
+    // nothing is left or reloaded while the prompt is open
+    expect(reload).not.toHaveBeenCalled();
+    // as the router answers: the link is gone from the address and from memory
+    const answer = async(opened: boolean) => {
+      (location as any).hash = '';
+      context.capture.clearCapturedPrivateUsernameInvite(third);
+      question.resolve(opened);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    };
+    return {...context, answer};
+  }
+
+  const links = [
+    ['a chat link', () => openInAddressBar(chatLink('third.example'))],
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(third); }]
+  ] as const;
+
+  it.each(links)('follows the saved server once the prompt for %s is dismissed', async(_name, open) => {
+    const {dependencies, answer} = await prompted(open);
+
+    await answer(false);
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.unregisterServiceWorkers).not.toHaveBeenCalled();
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(hostField().closest('[hidden]')).not.toBeNull();
+  });
+
+  // an invite is handed to the new tab by this page, which a reload would cut off
+  it.each(links)('stays on the page once %s is opened on its server', async(_name, open) => {
+    const {answer} = await prompted(open);
+
+    await answer(true);
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+  });
+});
+
 describe('"Try again" on the blocked card', () => {
   it('starts one check however often it is pressed, until that one has failed', async() => {
     mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));

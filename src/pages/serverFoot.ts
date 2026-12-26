@@ -8,8 +8,8 @@ export function createServerFoot(onClick: () => void) {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = styles.link;
-  // how the app's card is asked for this link when it takes over from the one drawn before it
-  button.dataset.serverFoot = '';
+  // names the control, for the focus to stay on it as the app's card takes over
+  button.dataset.handOver = 'foot';
   button.addEventListener('click', onClick);
   element.append(button);
   return {element, button};

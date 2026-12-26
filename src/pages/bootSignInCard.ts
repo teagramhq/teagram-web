@@ -176,6 +176,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   const primary = button('btn-primary btn-color-primary', () => {
     if(!state.busy) handlers.submit();
   });
+  primary.dataset.handOver = 'next';
   const createAccount = button('btn-secondary', () => handlers.createAccount?.());
   createAccount.append(...text('Teagram.Registration.CreateAccount'));
   const cancel = button('btn-primary btn-secondary btn-primary-transparent primary', () => handlers.cancel?.());
@@ -187,9 +188,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
 
   const foot = createServerFoot(() => handlers.foot?.());
   body.append(fieldBlock, fieldError, username.container, error, refused, actions, live, foot.element);
-  // whether the foot link was the last control of this card to have the focus
-  let footFocused = false;
-  shell.addEventListener('focusin', (event) => footFocused = event.target === foot.button);
+  // the control of this card that had the focus last
+  let lastFocused: HTMLElement;
+  shell.addEventListener('focusin', (event) => lastFocused = event.target as HTMLElement);
   wrapper.append(body);
 
   // the app's field shows its placeholder only while it is empty, by this class
@@ -291,23 +292,25 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       const app = [...document.querySelectorAll<HTMLElement>('#auth-pages')].find((host) => host !== shell);
       if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
       const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
-      const focused = document.activeElement === username.input;
       // the app's deferred focus can run while its card is still fading in under this one
-      const onFoot = footFocused && (document.activeElement === foot.button || app.contains(document.activeElement));
+      const held = document.activeElement === lastFocused || app.contains(document.activeElement) ? lastFocused : undefined;
       const {selectionStart, selectionEnd} = username.input;
       remove();
-      // taking the focus here also calls off a deferred one that has yet to run
-      if(onFoot) app.querySelector<HTMLElement>('[data-server-foot]')?.focus();
-      if(!input || input.disabled || input.readOnly) return;
-      if(input.value !== username.input.value) {
-        input.value = username.input.value;
-        input.dispatchEvent(createCarriedInputEvent());
+      const takes = !!input && !input.disabled && !input.readOnly;
+      if(takes) {
+        if(input.value !== username.input.value) {
+          input.value = username.input.value;
+          input.dispatchEvent(createCarriedInputEvent());
+        }
+        if(held === username.input) {
+          input.focus();
+          input.setSelectionRange(selectionStart, selectionEnd);
+        }
       }
-      if(focused) {
-        input.focus();
-        input.setSelectionRange(selectionStart, selectionEnd);
-      }
-      if(submit()) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+      // after the name, which is what enables "Next". This also calls off a deferred focus yet to run
+      const control = held?.dataset.handOver;
+      if(control) app.querySelector<HTMLElement>(`[data-hand-over="${control}"]`)?.focus();
+      if(takes && submit()) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
     };
     observer = new MutationObserver(takeOver);
     observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style']});

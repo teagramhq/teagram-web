@@ -50,7 +50,7 @@ vi.mock('@/pages/authFlow', () => ({
 
 vi.mock('@components/buttonTsx', () => ({
   default: (props: any) => (
-    <button class={props.class} type={props.type} aria-label={props['aria-label']} aria-disabled={props['aria-disabled']} disabled={props.disabled} onClick={props.onClick}>
+    <button ref={props.ref} class={props.class} type={props.type} aria-label={props['aria-label']} aria-disabled={props['aria-disabled']} disabled={props.disabled} onClick={props.onClick}>
       {props.children ?? props.text}
     </button>
   )
@@ -332,6 +332,28 @@ describe('private username sign-in card', () => {
     input.value = 'Bobby_123';
     input.dispatchEvent(new Event('input', {bubbles: true}));
     expect(app.textContent).not.toContain('Teagram.Server.LinkUnopened');
+    document.body.classList.remove('has-auth-pages');
+  });
+
+  it('keeps the focus on "Next" as it takes over, without submitting', async() => {
+    const early = createBootSignInCard((key) => [key], {submit: vi.fn()});
+    early.update({});
+    early.username = USERNAME;
+    document.body.classList.add('has-auth-pages');
+    early.show();
+    document.querySelector<HTMLButtonElement>('[data-hand-over="next"]').focus();
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    document.body.append(app);
+    dispose = render(() => <PrivateSignInCard spec={{name: 'signIn'}}/>, app);
+
+    early.handOver(() => false);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    const next = [...app.querySelectorAll('button')].find((button) => button.textContent === 'Next');
+    expect(early.gone).toBe(true);
+    expect(document.activeElement).toBe(next);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
     document.body.classList.remove('has-auth-pages');
   });
 
