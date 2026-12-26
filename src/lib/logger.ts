@@ -135,20 +135,24 @@ function redactArg(arg: any): any {
     if(!value || typeof value !== 'object') return value;
     if(seen.has(value)) return seen.get(value);
 
-    // * an error's text is not among the fields a walk finds
-    const data = value instanceof Error ? {...value, error: '' + value, stack: value.stack} : value;
-    const isMap = data instanceof Map;
+    // * a walk of the fields finds neither an error's text nor what a map or a set holds
+    const data = value instanceof Error ? {...value, error: '' + value, stack: value.stack} :
+      value instanceof Map || value instanceof Set ? [...value] : value;
     const isArray = Array.isArray(data);
     const prototype = Object.getPrototypeOf(data);
     // * only data is walked: an instance may hold the whole app
-    if(!isMap && !isArray && prototype && prototype !== Object.prototype) return value;
+    if(!isArray && prototype && prototype !== Object.prototype) return value;
 
-    const copy: any = !copying ? data : isMap ? new Map(data) : isArray ? data.slice() : {...data};
+    const copy: any = !copying ? data : isArray ? data.slice() : {...data};
     // * before the walk: what leads back here gets the copy
     seen.set(value, copy);
-    for(const [key, item] of isMap ? copy : Object.entries(copy)) {
-      const redacted = redact(item);
-      if(copying) isMap ? copy.set(key, redacted) : copy[key] = redacted;
+    for(const key of Object.keys(copy)) {
+      const name = redact(key);
+      const redacted = redact(copy[key]);
+      if(copying) {
+        if(name !== key) delete copy[key];
+        copy[name] = redacted;
+      }
     }
     return copy;
   };

@@ -1077,7 +1077,7 @@ describe('invite link logging', () => {
     expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
     expect(written.self).toBe(written);
     expect(written.list[0]).toBe(written);
-    expect(written.map.get('back')).toBe(written);
+    expect(written.map).toEqual([['back', written]]);
     expect(value.text).toBe(LINK);
     expect(value.self).toBe(value);
   });
@@ -1115,6 +1115,40 @@ describe('invite link logging', () => {
     expect(consoleError.mock.calls[0].slice(-3)).toEqual(
       ['https://web.teagram.io/[REDACTED]', '[unreadable] TypeError', 'after']
     );
+  });
+
+  it('cuts the link out of a set and of the keys of a map and of an object, in the console and in the buffer', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const without = 'https://web.teagram.io/[REDACTED]';
+    const set = new Set([LINK]);
+    const map = new Map([[LINK, 'value']]);
+    const keyed = {[LINK]: 'value'};
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('KEYS-TEST', LogTypes.Error, true).error(set, map, keyed);
+
+      // * a set and a map that hold a link are written as the lists of what they hold
+      expect(consoleError.mock.calls[0].slice(-3)).toEqual([[without], [[without, 'value']], {[without]: 'value'}]);
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect([...set, ...map.keys(), ...Object.keys(keyed)]).toEqual([LINK, LINK, LINK]);
+  });
+
+  it('hands on a set and a map that hold no link as they are', () => {
+    const set = new Set(['text']);
+    const map = new Map([['key', set]]);
+
+    expect(loggedError(map).slice(-1)[0]).toBe(map);
   });
 
   it('cuts the link out of an error, in the console and in the buffer', () => {
