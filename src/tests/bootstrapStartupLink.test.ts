@@ -477,6 +477,19 @@ describe('"Try again" on a site locked to one server', () => {
     sessionStorage.clear();
   });
 
+  it('blames the build, not the server, when it lists no key', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockImplementation(async() => {
+      const {OwnServerKeyListError} = await import('@config/serverSelection');
+      throw new OwnServerKeyListError();
+    });
+
+    await start();
+
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LoadFailed', expect.any(Function));
+  }, 60_000);
+
   it('says that the pin could not be stored, and connects once it can', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('WebSocket', class {

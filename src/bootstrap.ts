@@ -16,6 +16,7 @@ import {
   isStorageError,
   normalizeServerHost,
   OwnServerKeyError,
+  OwnServerKeyListError,
   pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
@@ -352,6 +353,7 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
     await card.blocked(
       config.server,
       reason || (error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
+        error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
         isStorageError(error) ? 'Teagram.Server.SaveFailed' :
           unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
       // detached from startup: what it throws is told on the card

@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {bootReservedInviteAccountProfile} from '../bootstrapPrivateUsernameInviteAccount';
-import {OwnServerKeyError} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError} from '@config/serverSelection';
 import {createBootSignInCard} from '@/pages/bootSignInCard';
 
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
@@ -118,7 +118,8 @@ describe('reserved private username invite account profile', () => {
 
   it.each([
     ['the pin of Teagram\'s server cannot be written', async() => { throw full(); }, 'Teagram.Server.SaveFailed'],
-    ['the server cannot be reached', async() => { throw new TypeError('offline'); }, 'Teagram.Server.LockedUnreachable']
+    ['the server cannot be reached', async() => { throw new TypeError('offline'); }, 'Teagram.Server.LockedUnreachable'],
+    ['the build lists no key', async() => { throw new OwnServerKeyListError(); }, 'Teagram.Server.LoadFailed']
   ])('says so when %s', async(_name, resolve, key) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const {profile} = reservedProfile('server.teagram.io');

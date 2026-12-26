@@ -76,15 +76,24 @@ describe('a key exchange the server refuses at its limit', () => {
       dcConfigurator: {chooseServer: () => ({})},
       getTransportType: () => {}
     });
+    const logged = vi.spyOn((authorizer as any).log, 'error').mockImplementation(() => {});
 
     const error = await authorizer.auth(2).then(() => undefined as {type?: string}, (reason: {type?: string}) => reason);
     expect(sendReqPQ).toHaveBeenCalledTimes(3);
     expect(isPrivateUsernameRateLimitError(error?.type)).toBe(true);
+    // what each try failed with stays readable
+    const causes = logged.mock.calls.map((args) => args[args.length - 1]);
+    expect(causes).toEqual([
+      expect.objectContaining({originalError: -429}),
+      new Error('[MT] connection closed'),
+      new Error('[MT] connection closed')
+    ]);
+    expect(error).toMatchObject({originalError: new Error('[MT] connection closed')});
   });
 });
 
-describe('a key exchange that failed while signed out', () => {
-  it('is started again by a press only, whatever else is asked of the server', async() => {
+describe('a key exchange that failed', () => {
+  async function failing(myId: number) {
     const authorizer = new (Authorizer as any)() as Authorizer;
     const sendReqPQ = vi.fn(() => Promise.reject({code: 406, type: 'NETWORK_BAD_RESPONSE', originalError: -429}));
     Object.assign(authorizer as any, {
@@ -101,7 +110,7 @@ describe('a key exchange that failed while signed out', () => {
       cachedNetworkers: {},
       gettingNetworkers: {},
       timeManager: {},
-      rootScope: {myId: 0},
+      rootScope: {myId},
       log
     });
     vi.spyOn(manager as any, 'getTransportType').mockReturnValue('websocket');
@@ -110,6 +119,11 @@ describe('a key exchange that failed while signed out', () => {
     vi.spyOn(AccountController, 'get').mockResolvedValue({} as any);
     vi.spyOn(sessionStorage, 'get').mockResolvedValue(0 as any);
     const ask = (method: string) => (manager.invokeApi as any)(method, {}, {ignoreErrors: true}).catch(() => {});
+    return {manager, sendReqPQ, ask};
+  }
+
+  it('is started again by a press only while signed out, whatever else is asked of the server', async() => {
+    const {manager, sendReqPQ, ask} = await failing(0);
 
     await ask('help.getConfig');
     expect(sendReqPQ).toHaveBeenCalledTimes(3);
@@ -121,6 +135,15 @@ describe('a key exchange that failed while signed out', () => {
 
     manager.allowKeyExchange();
     await ask('auth.sendCode');
+    expect(sendReqPQ).toHaveBeenCalledTimes(6);
+  });
+
+  it('is not remembered for a signed-in account', async() => {
+    const {sendReqPQ, ask} = await failing(1);
+
+    await ask('help.getConfig');
+    await ask('help.getConfig');
+
     expect(sendReqPQ).toHaveBeenCalledTimes(6);
   });
 });

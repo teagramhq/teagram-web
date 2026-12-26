@@ -407,12 +407,20 @@ export class OwnServerKeyError extends Error {
   }
 }
 
+// The build is at fault here, not the server: it carries no key to check the server's against.
+export class OwnServerKeyListError extends Error {
+  constructor() {
+    super('This build lists no key for Teagram\'s own server');
+  }
+}
+
 export async function resolveServerProfile(hostInput: string, fetcher?: typeof fetch, signal?: AbortSignal) {
   const discovered = await fetchServerDiscovery(hostInput, fetcher, signal);
   let pin = getServerPin(discovered.host);
   // Own server: the page checks the key itself, so the pin follows it without a question. This
   // throws for every caller, before a WebSocket to that server can open.
   if(isOwnServerHost(discovered.host)) {
+    if(!OWN_SERVER_KEYS.length) throw new OwnServerKeyListError();
     if(!OWN_SERVER_KEYS.includes(discovered.spkiFingerprint)) throw new OwnServerKeyError(discovered.spkiFingerprint);
     if(!pin || !pinMatches(discovered, pin)) {
       await updateServerPins((pins) => {

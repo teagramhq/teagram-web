@@ -12,6 +12,7 @@ import {
   normalizeServerHost,
   isStorageError,
   OwnServerKeyError,
+  OwnServerKeyListError,
   resolveServerProfile,
   SERVER_CHANGE_KEY,
   SERVER_CHOICE_KEY,
@@ -79,6 +80,7 @@ function selectionError(error: unknown): BootShellString {
 
 export function discoveryErrorKey(error: unknown): BootShellString {
   if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch';
+  if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed';
   const message = error instanceof Error ? error.message : '';
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
@@ -568,7 +570,16 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!attempt.current()) return;
 
       // Another tab may have saved a server while this one was connecting: follow it.
-      const followed = await writeChoice(attempt, host, profile.id, profile.server, initialChoice);
+      let followed: string;
+      try {
+        followed = await writeChoice(attempt, host, profile.id, profile.server, initialChoice);
+      } catch(error) {
+        if(!attempt.current()) return;
+        // the browser failed here, not the server
+        console.error('Could not save server choice', error);
+        offerRetry('Teagram.Server.SaveFailed');
+        return;
+      }
       if(!attempt.current()) return;
 
       if(followed) {
@@ -604,7 +615,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       reportOwnServerError(error);
       const discovery = discoveryErrorKey(error);
       // the lines about "this server" and its address don't fit a server the visitor never named
-      const key: BootShellString = discovery === 'Teagram.Server.OwnKeyMismatch' || discovery === 'Teagram.Server.PinUnavailable' ? discovery :
+      const told = ['Teagram.Server.OwnKeyMismatch', 'Teagram.Server.PinUnavailable', 'Teagram.Server.LoadFailed'];
+      const key: BootShellString = told.includes(discovery) ? discovery :
         isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.OwnUnreachable';
       offerRetry(key);
     }

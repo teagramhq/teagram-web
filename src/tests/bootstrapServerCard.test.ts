@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -804,6 +804,41 @@ describe('a link newer than an invite, opened after the app loaded and before it
 
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(invites.takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+  });
+});
+
+describe('a first connect to Teagram\'s server that fails for a reason of the browser or the build', () => {
+  const broken = () => { throw new Error('broken'); };
+
+  it.each([
+    ['the workers can\'t be reset', (dependencies: any) => {
+      // a profile of another server was active, so its worker is dropped first
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+      dependencies.unregisterServiceWorkers.mockImplementation(async() => broken());
+    }],
+    ['the choice can\'t be written', () => { mocks.storeSavedServerTarget.mockImplementation(broken); }]
+  ])('says that nothing could be saved when %s', async(_name, breaks) => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    breaks(dependencies);
+
+    await card.own(OWN);
+
+    expect(root().textContent).toContain('Could not save this server in this browser.');
+    expect(root().textContent).not.toContain('Could not connect to Teagram');
+    expect(button('Try again')).toBeDefined();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith('Could not save server choice', expect.any(Error));
+  });
+
+  it('says that Teagram could not load when the build lists no key', async() => {
+    mocks.resolveServerProfile.mockRejectedValue(new OwnServerKeyListError());
+    const {card} = await setup();
+
+    await card.own(OWN);
+
+    expect(root().textContent).toContain('Teagram couldn\'t load. Try again.');
+    expect(root().textContent).not.toContain('identity of Teagram');
   });
 });
 

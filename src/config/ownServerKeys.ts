@@ -1,7 +1,7 @@
 declare const __TEAGRAM_OWN_SERVER_KEYS__: string | undefined;
 
-// without a list every visitor would be told that the key is unexpected, with nothing to say the
-// build is at fault
+// without a list no key of Teagram's own server is accepted: the build is at fault, and says so here
+// before any visitor tries to connect
 if(typeof __TEAGRAM_OWN_SERVER_KEYS__ === 'undefined') {
   console.error('This build lists no key for Teagram\'s own server, so it accepts none');
 }

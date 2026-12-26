@@ -4,6 +4,7 @@ import {
   getSavedServerTarget,
   getServerPin,
   OwnServerKeyError,
+  OwnServerKeyListError,
   resolveServerProfile,
   storeSavedServerTarget,
   updateServerPins,
@@ -121,6 +122,12 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('a key change of %s', (ho
     expect(getServerPin(host)).toEqual(pin);
     expect((await resolveServerProfile(host, serve(host, next))).pinState).toBe('match');
   });
+});
+
+it('blames the build, not the server, when it lists no key', async() => {
+  carry();
+  await expect(resolveServerProfile('web.teagram.io', serve('web.teagram.io', current)))
+  .rejects.toBeInstanceOf(OwnServerKeyListError);
 });
 
 it('the build carries every reviewed key file', async() => {

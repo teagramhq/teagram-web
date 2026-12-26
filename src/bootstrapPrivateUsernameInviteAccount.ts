@@ -3,6 +3,7 @@ import {
   isOwnServerHost,
   isStorageError,
   OwnServerKeyError,
+  OwnServerKeyListError,
   type DiscoveredServer,
   type ServerSelectionAction
 } from '@config/serverSelection';
@@ -82,7 +83,8 @@ export async function bootReservedInviteAccountProfile(
   .catch(showFailure);
   const showFailure = async(error: unknown) => {
     console.error('Could not restore the reserved account server profile', error);
-    await showBlocked(profile.host, isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.LockedUnreachable', retry);
+    await showBlocked(profile.host, error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
+      isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.LockedUnreachable', retry);
   };
   const reject = async(reason: InviteIdentityRejection, message: string) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);

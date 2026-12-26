@@ -108,9 +108,18 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   // the app would otherwise put the code back in the address
   (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
   // whose the held invite is can't be told: it goes too, or the link would stay. Not a newer one
-  await dropWaitingLink(server, unreadable, hash).catch((error) => {
+  await dropWaitingLink(server, unreadable, hash).catch(async(error) => {
     console.error('Could not drop the waiting link', error);
-    if(latest()) return dropWaitingLink(server, true, getCapturedPrivateUsernameInvite());
+    if(!latest()) return;
+    try {
+      await dropWaitingLink(server, true, getCapturedPrivateUsernameInvite());
+    } catch(error) {
+      console.error('Could not drop the waiting link on the second try', error);
+      refuseServerLink('Teagram.Server.LinkUnopened', server);
+    } finally {
+      // its code leaves the address either way, unless a newer link stands there by now
+      if(location.hash === hash) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    }
   });
 }
 

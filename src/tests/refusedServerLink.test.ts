@@ -171,6 +171,21 @@ describe('a chat link opened once the app runs on another server', () => {
     logged.mockRestore();
   });
 
+  it('leaves the address and says so when the second try fails too', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    open('chat.example', chatLink());
+    const denied = () => { throw new DOMException('denied', 'SecurityError'); };
+    const refusing = vi.spyOn(history, 'replaceState').mockImplementationOnce(denied).mockImplementationOnce(denied);
+
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(logged).toHaveBeenCalledWith('Could not drop the waiting link on the second try', expect.any(DOMException));
+    expect(logged).not.toHaveBeenCalledWith('Could not read the opened link', expect.anything());
+    expect(location.hash).toBe('');
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    refusing.mockRestore();
+    logged.mockRestore();
+  });
+
   it.each([
     ['a chat link', () => go(chatLink())],
     ['a link for a third server', () => go(chatLink('third.example'))],
