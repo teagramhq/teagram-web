@@ -22,7 +22,7 @@ it('saves a theme of the sign-in card and keeps it in the tab, with the time it 
 
   await persistSignInTheme('night');
 
-  expect(window.sessionStorage.getItem('cardTheme')).toBe('7 night');
+  expect(window.sessionStorage.getItem('card')).toBe('7 night');
   expect(await saved()).toMatchObject({theme: 'night', lastThemeNames: {dark: 'night'}});
 });
 

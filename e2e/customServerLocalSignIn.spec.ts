@@ -1463,6 +1463,12 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     await context.addInitScript(() => {
       // every theme the page draws, `true` for a dark one
       const drawn: boolean[] = (window as any).__drawnThemes = [];
+      (window as any).__transitions = 0;
+      const startViewTransition = document.startViewTransition.bind(document);
+      document.startViewTransition = (callback: any) => {
+        (window as any).__transitions++;
+        return startViewTransition(callback);
+      };
       new MutationObserver(() => {
         const root = document.documentElement;
         if(root?.style.getPropertyValue('--primary-color')) drawn.push(root.classList.contains('night'));
@@ -1508,7 +1514,7 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     }, {isOwn, key});
     await expect(page.locator('html')).toHaveClass(/night/);
     await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
-    const [picked] = (await page.evaluate(() => sessionStorage.getItem('cardTheme')))!.split(' ');
+    const [picked] = (await page.evaluate(() => sessionStorage.getItem('card')))!.split(' ');
     await expect.poll(() => page.evaluate(async(when) => {
       const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('teagram-card-themes').onsuccess = (e: any) => resolve(e.target.result));
       return new Promise<any>((resolve) => db.transaction('taken').objectStore('taken').get(when).onsuccess = (e: any) => resolve(e.target.result));
@@ -1530,6 +1536,8 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     console.log('reload', JSON.stringify(afterReload));
     expect(afterReload[0]).toBe(true);
     expect(afterReload).not.toContain(false);
+    // the theme stands there from the start: nothing to cross over to, and clicks are not held up
+    expect(await page.evaluate(() => (window as any).__transitions)).toBe(0);
     expect((await readStore(false, 'settings')).theme).toBe('system');
 
     // a signed-in account with a saved chat list, which the app draws before its start push

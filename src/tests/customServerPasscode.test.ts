@@ -70,7 +70,7 @@ vi.mock('@lib/mtproto/transports/controller', () => ({default: {}}));
 const SERVER_ID = `custom-${'a'.repeat(64)}`;
 const OTHER_SERVER_ID = `custom-${'b'.repeat(64)}`;
 /** Where a tab keeps the theme of the card shown before a server is chosen */
-const SIGN_IN_THEME_KEY = 'cardTheme';
+const SIGN_IN_THEME_KEY = 'card';
 const runtime = globalThis as any;
 const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
 
@@ -1095,6 +1095,25 @@ describe('the settings of a custom server and of the default one', () => {
 
     expect((await stateManagers[2].getState()).settings?.customDeviceModel).toBe('Desk');
     await Promise.all(pushes);
+  });
+
+  it('keeps the settings of the server when the record of taken themes cannot be read', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+
+    const tab = await start(SERVER_ID, async() => {
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const get = IDBStorage.prototype.get;
+      vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+        return args[0] === '1' ? Promise.reject(new Error('disk failure')) : (get as any).apply(this, args);
+      });
+    });
+    vi.restoreAllMocks();
+    await tab.change('messagesTextSize', 20);
+
+    expect(tab.settings).toMatchObject({theme: 'tinted'});
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'tinted', messagesTextSize: 20});
+    expect(await readTaken('1')).toBeUndefined(); // * still to be taken
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {

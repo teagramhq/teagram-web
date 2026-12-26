@@ -37,7 +37,7 @@ it('starts with a key the worker takes', async() => {
   expect(onLocked).not.toHaveBeenCalled();
   expect(mocks.saveKey).toHaveBeenCalledOnce();
   // * asked all the same: the worker of a custom server sends its settings with the answer, for the first paint
-  expect(mocks.invoke).toHaveBeenCalledWith('isLocked', null);
+  expect(mocks.invoke).toHaveBeenCalledWith('isLocked', undefined);
 });
 
 it('shows the lock screen when the worker refuses the key and is locked', async() => {
@@ -60,6 +60,16 @@ it('starts when the worker refuses the key but is not locked', async() => {
 
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(onLocked).not.toHaveBeenCalled();
+});
+
+it('tells the worker what the tab has kept of the sign-in card', async() => {
+  window.sessionStorage.setItem('card', '1 night');
+
+  const {onStarted} = await start({saveEncryptionKey: refuse, isLocked: async() => false});
+
+  await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
+  expect(mocks.invoke).toHaveBeenCalledWith('isLocked', '1 night');
+  window.sessionStorage.clear();
 });
 
 it('leaves it to the worker to lock where the browser denies session storage', async() => {

@@ -209,7 +209,8 @@ export class ThemeController {
   // Injected by appImManager as a lazy operation to avoid loading the Background settings tab at
   // startup. Used to await the wallpaper re-render inside the theme-switch view transition.
   public appChatBackground: AppChatBackground;
-  private applied: boolean;
+  /** While off the next theme is applied at once, with no transition */
+  public applied: boolean;
 
   constructor() {
     rootScope.addEventListener('theme_change', (coordinates) => {

@@ -47,7 +47,13 @@ type ServerSettings = StateSettings & {takenSignInTheme?: string};
  * record for all servers has failed
  */
 async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
-  if(picked && settings?.takenSignInTheme !== picked.when && !await getTakenThemeStore().get(picked.when)) return picked;
+  if(!picked || settings?.takenSignInTheme === picked.when) return;
+  // * a failure here is not one to read the server's settings: those go on as they are, and the theme stays to be taken
+  const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
+    log.error('failed to read which themes of the sign-in card are taken', error);
+    return true;
+  });
+  if(!isTaken) return picked;
 }
 
 /**
@@ -113,7 +119,7 @@ async function start(
     // * the same write, made to say when it fails: a plain one only logs it
     await commonStateStorage.setDurably({settings});
     // * only once it is saved, so a theme that is not stays to be taken again
-    signInTheme && await takeSignInTheme(signInTheme);
+    signInTheme && (settings as ServerSettings).takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
   } catch(error) {
     log.error('failed to save the settings at the start', error); // * which goes on with them all the same
   }

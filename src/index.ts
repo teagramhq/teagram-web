@@ -556,8 +556,9 @@ const onDocumentReady = async() => {
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
 
-  // * the theme a custom server's worker has sent, before anything of the app is drawn
-  tabSettings.theme && themeController.setThemeListener();
+  // * the theme a custom server's worker has sent, before anything of the app is drawn. Not marked as applied: what
+  // * applies it again once the app is up has nothing to cross over to
+  tabSettings.theme && (themeController.setThemeListener(), themeController.applied = false);
 
   console.time(TIME_LABEL);
 
