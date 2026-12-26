@@ -25,7 +25,7 @@ const LOST_CONNECTION = {type: 'NETWORK_BAD_RESPONSE'};
 
 const plates: ReturnType<typeof createChatPinnedMessage>[] = [];
 
-function setup({left}: {left: boolean}) {
+function setup({left, pins = [PINNED_MID]}: {left: boolean, pins?: number[]}) {
   let error: typeof REFUSAL | typeof LOST_CONNECTION;
   let searches = 0;
   const search = async<T>(result: T) => {
@@ -34,8 +34,8 @@ function setup({left}: {left: boolean}) {
     if(error) throw error;
     return result;
   };
-  const getHistory = vi.fn(() => search({count: 1, history: [PINNED_MID], offsetIdOffset: 0}));
-  const getPinnedMessage = vi.fn(() => search({count: 1, maxId: PINNED_MID}));
+  const getHistory = vi.fn(() => search({count: pins.length, history: pins, offsetIdOffset: 0}));
+  const getPinnedMessage = vi.fn(() => search({count: pins.length, maxId: pins[0]}));
 
   const bubble = document.createElement('div');
   bubble.dataset.mid = '50';
@@ -62,6 +62,7 @@ function setup({left}: {left: boolean}) {
     plate,
     peer,
     scrollable: chat.bubbles.scrollable,
+    bubble,
     settle,
     searches: () => searches,
     fail: (next?: typeof error) => error = next,
@@ -164,17 +165,18 @@ test('asks again when the refusal comes back after the reader has joined', async
   expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
 });
 
-test('asks again when the refusal of a pin change comes back after the reader has joined', async() => {
-  const page = setup({left: true});
-  // * the plate follows an older pin, so a pin change asks around that one rather than the bottom of the chat
-  await page.plate.prepareInitial({mid: PINNED_MID});
+test('keeps the older pin being followed when a pin change is refused just before the join', async() => {
+  const page = setup({left: true, pins: [60, 40, 20]});
+  // * the newest pin is in view, while the plate follows the one before it
+  page.bubble.dataset.mid = '70';
+  await page.plate.prepareInitial({mid: 40, index: 1, count: 3});
   page.scrollable.loadedAll.bottom = false;
   await page.plate.handleFollowingPinnedMessage();
   page.fail(REFUSAL);
 
-  rootScope.dispatchEventSingle('peer_pinned_messages', {peerId, mids: [PINNED_MID], pinned: true});
+  rootScope.dispatchEventSingle('peer_pinned_messages', {peerId, mids: [20], pinned: true});
   page.fail();
   await page.join();
 
-  expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
+  expect(page.plate.pinnedMessages).toEqual({mid: 40, index: 1, count: 3});
 });

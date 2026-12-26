@@ -546,8 +546,10 @@ export default function createChatPinnedMessage(
       } else if(isNotJoined()) {
         fetchFailure = 'refused';
       } else {
-        // * joined while it was out: ask once more below, also for a caller that placed the plate itself
-        correctAfter = true;
+        // * joined while it was out: ask once more around the same place, as part of this fetch, so that
+        // * whoever waits on it places the plate then. Not from the bottom of the view: that drops the pin followed
+        loading = false;
+        return getCurrentIndex(mid, correctAfter);
       }
     }
 
