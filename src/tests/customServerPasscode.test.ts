@@ -115,6 +115,8 @@ async function openWorker(serverId = SERVER_ID) {
   return {...worker, AccountController, snapshots, sessionStorage, encryptAccounts};
 }
 
+/** The themes of the sign-in card a server has taken */
+const TAKEN_DB: Database<any> = {name: 'teagram-card-themes', version: 1, stores: [{name: 'taken'}]};
 const COMMON = 'tweb-common';
 const OWN = `tweb-${SERVER_ID}-common`;
 const OTHER_OWN = `tweb-${OTHER_SERVER_ID}-common`;
@@ -149,6 +151,7 @@ beforeEach(async() => {
   for(const name of [COMMON, OWN, OTHER_OWN]) {
     for(const storeName of ['session', 'localStorage__encrypted']) await access(name, storeName, 'readwrite', (store) => store.clear());
   }
+  await access('', 'taken', 'readwrite', (store) => store.clear(), TAKEN_DB);
 });
 
 afterEach(() => {
@@ -659,6 +662,12 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
 async function setStateManagers() {
   const {default: AppStateManager} = await import('@appManagers/appStateManager');
   for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
+  const managers = Object.values(stateManagers);
+  for(const manager of managers) {
+    manager.onSettingsUpdate = (settings: any) => {
+      managers.filter((other) => other !== manager).forEach((other) => other.updateLocalState('settings', settings));
+    };
+  }
 }
 
 /**
@@ -708,6 +717,8 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
   return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push, loaded: states[1].common.settings, sent};
 }
+
+const readTaken = (when: string) => read('', when, 'taken', TAKEN_DB);
 
 const signIn = async(serverId = SERVER_ID) => {
   const {AccountController} = await openWorker(serverId);
@@ -931,7 +942,7 @@ describe('the settings of a custom server and of the default one', () => {
     });
 
     expect(tab.settings).toMatchObject({theme: 'night'});
-    expect(await read(COMMON, 'takenSignInTheme:1')).toBeUndefined();
+    expect(await readTaken('1')).toBeUndefined();
     vi.restoreAllMocks();
     expect((await start()).settings.theme).toBe('night');
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
@@ -966,8 +977,8 @@ describe('the settings of a custom server and of the default one', () => {
       const {default: IDBStorage} = await import('@lib/files/idb');
       const save = IDBStorage.prototype.save;
       vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
-        const [key] = ([] as string[]).concat(args[0]);
-        return key?.startsWith('takenSignInTheme:') ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
+        const [value] = ([] as unknown[]).concat(args[1]);
+        return value === true ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
       });
     });
     await tab.change('theme', 'day');
@@ -1034,7 +1045,7 @@ describe('the settings of a custom server and of the default one', () => {
     await Promise.all(tabs.map((source) => handlers.state(structuredClone({...states[1], accountNumber: 1}), source)));
 
     // * the second one has found the first one's settings, and written nothing over them
-    const takes = save.mock.calls.filter(([key]) => String(key).startsWith('takenSignInTheme:'));
+    const takes = save.mock.calls.filter(([, value]) => value === true); // * the records of taken themes
     expect(takes).toHaveLength(1);
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
   });
@@ -1048,6 +1059,42 @@ describe('the settings of a custom server and of the default one', () => {
     // * no themes before the start: the page takes its built-in ones then
     expect(tab.lockScreenSettings).toMatchObject({theme: 'system', themes: []});
     expect(tab.settings).toMatchObject({theme: 'system', themes: SETTINGS_INIT.themes});
+  });
+
+  it('does not take the theme of the card to another server once the default one is signed out of', async() => {
+    await signIn(OTHER_SERVER_ID);
+    await write(OTHER_OWN, 'settings', savedSettings({theme: 'day'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+    await start();
+
+    await access(COMMON, 'session', 'readwrite', (store) => store.clear());
+
+    expect((await start(OTHER_SERVER_ID)).settings.theme).toBe('day');
+  });
+
+  it('holds every account back until the settings of the server are read', async() => {
+    await write(OWN, 'settings', savedSettings({customDeviceModel: 'Desk'}));
+    await openPage();
+    const {default: loadStates} = await import('@appManagers/utils/state/loadState');
+    const {commonStateStorage} = await openWorker();
+    await setStateManagers();
+    const source = {};
+    await handlers.isLocked(null, source);
+    const states = await loadStates();
+    const getStrict = commonStateStorage.getStrict.bind(commonStateStorage);
+    vi.spyOn(commonStateStorage, 'getStrict').mockImplementation(async(key) => {
+      await new Promise((resolve) => setTimeout(resolve, 100)); // * a slow disk
+      return getStrict(key);
+    });
+
+    const pushes = ([1, 2] as const).map((accountNumber) => {
+      return handlers.state(structuredClone({...states[accountNumber], accountNumber}), source);
+    });
+    // * what the managers of an account wait for before they are made
+    await stateManagers[2].resetStoragesPromise;
+
+    expect((await stateManagers[2].getState()).settings?.customDeviceModel).toBe('Desk');
+    await Promise.all(pushes);
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {

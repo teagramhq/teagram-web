@@ -1509,7 +1509,10 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     await expect(page.locator('html')).toHaveClass(/night/);
     await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
     const [picked] = (await page.evaluate(() => sessionStorage.getItem('cardTheme')))!.split(' ');
-    await expect.poll(() => readStore(false, `takenSignInTheme:${picked}`)).toBe(true);
+    await expect.poll(() => page.evaluate(async(when) => {
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('teagram-card-themes').onsuccess = (e: any) => resolve(e.target.result));
+      return new Promise<any>((resolve) => db.transaction('taken').objectStore('taken').get(when).onsuccess = (e: any) => resolve(e.target.result));
+    }, picked)).toBe(true);
 
     // the default server is light from here on
     await page.evaluate(async() => {

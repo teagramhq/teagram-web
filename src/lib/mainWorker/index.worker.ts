@@ -115,6 +115,9 @@ function sendSettings(settings: StateSettings, source: MessageEventSource) {
   }, source);
 }
 
+/** Resolves once the push of the first account has given a custom server's settings to the states of them all */
+let serverSettingsGiven: Promise<StateSettings>;
+
 /** What each tab has kept of the card shown before its server was chosen, told as it starts */
 const signInThemes = new WeakMap<object, SignInTheme>();
 
@@ -232,13 +235,16 @@ port.addMultipleEventsListeners({
       const signInTheme = signInThemes.get(source);
       if(isCustomServer()) {
         const managers = Object.values(appManagersManager.stateManagersByAccount);
-        const settings = await startServerSettings(managers, common.settings, init, signInTheme);
+        const settings = await (serverSettingsGiven = startServerSettings(managers, common.settings, init, signInTheme));
         settings && sendSettings(replacingPageSettings(common.settings, settings), source);
         delete common.settings; // * the server's state has its settings now
       } else if(signInTheme) {
         // * the default server has it already, so no other one is to take it from this tab
         takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
       }
+    } else {
+      // * the managers of an account read the settings as they are made, which is once its own push is through
+      await serverSettingsGiven?.catch(noop);
     }
 
     log('got state', accountNumber, state, pushedKeys);

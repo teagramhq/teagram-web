@@ -21,11 +21,19 @@ function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
 }
 
+/**
+ * Which themes of the sign-in card have been taken, for every server: a database of its own, which signing out of a
+ * server does not clear while a tab still has such a theme
+ */
+function getTakenThemeStore() {
+  return new IDBStorage({name: 'teagram-card-themes', version: 1, stores: [{name: 'taken'}]}, 'taken');
+}
+
 /** What a tab has kept of the card shown before its server was chosen, `<when> <theme>` */
 export function parseSignInTheme(kept: string | null) {
   const [when, theme] = kept?.split(' ') || [];
   if(theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted') {
-    return {takenKey: `takenSignInTheme:${when}`, theme: theme as AppTheme['name']};
+    return {when, theme: theme as AppTheme['name']};
   }
 }
 
@@ -35,19 +43,19 @@ export type SignInTheme = ReturnType<typeof parseSignInTheme>;
 type ServerSettings = StateSettings & {takenSignInTheme?: string};
 
 /**
- * The theme of the sign-in card a tab has, unless a server has taken it. This server's own record holds where the default
- * server has been signed out of, which clears the store with the other record
+ * The theme of the sign-in card a tab has, unless a server has taken it. This server's own settings say so too, where the
+ * record for all servers has failed
  */
 async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
-  if(picked && settings?.takenSignInTheme !== picked.takenKey && !await getPageStore().get(picked.takenKey)) return picked;
+  if(picked && settings?.takenSignInTheme !== picked.when && !await getTakenThemeStore().get(picked.when)) return picked;
 }
 
 /**
  * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
- * once would drop one another's from a list. In the default server's store, for the other servers
+ * once would drop one another's from a list
  */
 export function takeSignInTheme(picked: SignInTheme) {
-  return getPageStore().save(picked.takenKey, true);
+  return getTakenThemeStore().save(picked.when, true);
 }
 
 /**
@@ -63,10 +71,10 @@ async function readSettings(pageSettings?: StateSettings): Promise<StateSettings
 
 function withSignInTheme(settings: StateSettings, picked: SignInTheme): ServerSettings {
   if(!picked || !settings) return settings;
-  const {theme, takenKey} = picked;
+  const {theme, when} = picked;
   const side = theme === 'night' || theme === 'tinted' ? 'dark' : 'light';
   const lastThemeNames = {...settings.lastThemeNames, [side]: theme};
-  return {...settings, theme, lastThemeNames, takenSignInTheme: takenKey};
+  return {...settings, theme, lastThemeNames, takenSignInTheme: when};
 }
 
 async function start(
