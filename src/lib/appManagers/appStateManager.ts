@@ -30,7 +30,6 @@ export default class AppStateManager {
   public onSettingsUpdate: (value: StateSettings) => void;
   /** The page could not read what the server has saved: what is in memory must not replace it */
   public keepsSettingsUnsaved?: boolean;
-  private hasToldSettingsUnsaved?: boolean;
 
   public readonly resetStoragesPromise: ResetStoragesPromise;
 
@@ -49,31 +48,9 @@ export default class AppStateManager {
     const first = splitDeepPath(key)[0] as keyof State;
     if(first === 'settings') {
       rootScope.dispatchEvent('settings_updated', {key, value, settings: this.state.settings});
-      if(this.keepsSettingsUnsaved) this.tellSettingsUnsaved();
     }
 
     return this.pushToState(first, this.state[first]);
-  }
-
-  /**
-   * In the popup of the server's service notifications, which the page has for every start: a notice of its own would
-   * add to what each start loads
-   */
-  private tellSettingsUnsaved() {
-    if(this.hasToldSettingsUnsaved) return;
-    this.hasToldSettingsUnsaved = true;
-    MTProtoMessagePort.getInstance<false>().invokeVoid('event', {
-      name: 'service_notification',
-      args: [{
-        _: 'updateServiceNotification',
-        pFlags: {},
-        type: '',
-        message: 'This change wasn’t saved. Reload and make it again.',
-        media: {_: 'messageMediaEmpty'},
-        entities: []
-      }],
-      accountNumber: undefined // * not of one account
-    });
   }
 
   public pushToState<T extends keyof State>(key: T, value: State[T], direct = true, onlyLocal?: boolean) {
