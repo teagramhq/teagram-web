@@ -1162,10 +1162,10 @@ describe('invite link logging', () => {
     try {
       logger('ERROR-TEST', LogTypes.Error, true).error('worker task error:', error);
 
-      const written = consoleError.mock.calls[0].slice(-1)[0];
-      expect(written.error).toBe(`TypeError: ${without}`);
-      expect(written.stack).toContain(without);
-      expect(written.stack).not.toContain('#~');
+      const [text, stack] = consoleError.mock.calls[0].slice(-1)[0];
+      expect(text).toBe(`TypeError: ${without}`);
+      expect(stack).toContain(without);
+      expect(stack).not.toContain('#~');
 
       const buffered = JSON.stringify(getLogEntries());
       expect(buffered).toContain(without);
@@ -1176,6 +1176,37 @@ describe('invite link logging', () => {
     }
 
     expect(error.message).toBe(LINK);
+  });
+
+  it('cuts the link out of the cause and the errors of an error that does not hold it itself', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const without = 'https://web.teagram.io/[REDACTED]';
+    // * set this way the cause is not enumerable, unlike an assigned one
+    const cause = new (Error as any)('safe', {cause: LINK});
+    const error = new (Error as any)('also safe', {cause});
+    // * as `settleAll` throws, whose list is not enumerable either
+    const several = new (globalThis as any).AggregateError([{originalError: LINK}], 'safe too');
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('CAUSE-TEST', LogTypes.Error, true).error(error, several);
+
+      const [[text, , written], [, , , errors]] = consoleError.mock.calls[0].slice(-2);
+      expect(text).toBe('Error: also safe');
+      expect(written[2]).toBe(without);
+      expect(errors).toEqual([{originalError: without}]);
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect(cause.cause).toBe(LINK);
   });
 
   it('hands on an error that holds no link as it is', () => {

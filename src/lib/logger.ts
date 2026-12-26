@@ -135,8 +135,9 @@ function redactArg(arg: any): any {
     if(!value || typeof value !== 'object') return value;
     if(seen.has(value)) return seen.get(value);
 
-    // * a walk of the fields finds neither an error's text nor what a map or a set holds
-    const data = value instanceof Error ? {...value, error: '' + value, stack: value.stack} :
+    // * a walk of the fields finds neither what a map or a set holds nor an error's text, stack,
+    // * cause and list of errors
+    const data = value instanceof Error ? ['' + value, value.stack, (value as any).cause, (value as any).errors, {...value}] :
       value instanceof Map || value instanceof Set ? [...value] : value;
     const isArray = Array.isArray(data);
     const prototype = Object.getPrototypeOf(data);
