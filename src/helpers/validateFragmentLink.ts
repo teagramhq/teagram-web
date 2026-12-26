@@ -12,7 +12,10 @@ const loadDecoder = () => import('@lib/fragmentLink');
 // Retried once. Without a decoder nothing is read, and startup goes on as for a link that can't be
 async function tryLoadDecoder() {
   try {
-    return await loadDecoder().catch(loadDecoder);
+    return await loadDecoder().catch((error) => {
+      log.error('loading the link decoder failed, retrying', error);
+      return loadDecoder();
+    });
   } catch(error) {
     log.error('loading the link decoder failed', error);
   }

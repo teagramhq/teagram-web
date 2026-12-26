@@ -20,7 +20,7 @@ describe('a refused link', () => {
     expect(getRefusedServerLink('chat.example')).toBe('Teagram.Server.LinkRefused');
     logged.mockClear();
     expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
-    expect(logged).toHaveBeenCalledWith('Could not keep the refused link', expect.any(DOMException));
+    expect(logged).toHaveBeenCalledWith('Could not read the refused link', expect.any(DOMException));
     expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
 
@@ -154,6 +154,21 @@ describe('a chat link opened once the app runs on another server', () => {
     logged.mockRestore();
   });
 
+  it('is dropped on a second try when the first fails, which is logged', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    open('chat.example', chatLink());
+    const refusing = vi.spyOn(history, 'replaceState').mockImplementationOnce(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+
+    await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+    expect(logged).toHaveBeenCalledWith('Could not drop the waiting link', expect.any(DOMException));
+    expect(location.hash).toBe('');
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    refusing.mockRestore();
+    logged.mockRestore();
+  });
+
   describe('while it is still being read', () => {
     const cleared = vi.fn();
     beforeEach(() => { (window as any).__TEAGRAM_CLEAR_APP_HASH__ = cleared; });
@@ -243,7 +258,9 @@ describe('a chat link opened when the link decoder does not load', () => {
     await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
     expect(location.hash).toBe('');
     expect(fresh.getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
-    expect(logged).toHaveBeenCalled();
+    // the first failure and the retry's, from whichever reads the link
+    expect(logged.mock.calls.flat()).toContain(hash === chatLink() ?
+      'loading the link decoder failed, retrying' : 'Could not load the link decoder, retrying');
     stop();
   }, 60_000);
 });

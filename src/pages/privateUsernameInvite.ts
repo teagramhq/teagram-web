@@ -106,7 +106,9 @@ subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
-    if(fragment.startsWith('#~Z') && canChooseServer()) void refuseInviteNamingTeagram(fragment);
+    if(fragment.startsWith('#~Z') && canChooseServer()) {
+      void refuseInviteNamingTeagram(fragment).catch((error) => console.error('Could not refuse the invite', error));
+    }
   } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') && canChooseServer()) {
     refuseTeagramInvite();
   }

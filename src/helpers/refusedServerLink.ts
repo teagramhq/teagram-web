@@ -36,7 +36,7 @@ export function getRefusedServerLink(server: string, consume?: boolean) {
     refusal ||= JSON.parse(sessionStorage.getItem(REFUSED_LINK_KEY) || 'null');
     if(consume) sessionStorage.removeItem(REFUSED_LINK_KEY);
   } catch(error) {
-    console.error('Could not keep the refused link', error);
+    console.error('Could not read the refused link', error);
   }
 
   return refusal && refusal.host === server ? refusal.key : undefined;
@@ -54,7 +54,10 @@ const loadDecoder = () => import('@lib/fragmentLink');
 
 // Rejects when the decoder does not load, also on a second try; `undefined` is a link it can't read
 export async function readLinkHost(fragment: string) {
-  const {decodeFragmentLink} = await loadDecoder().catch(loadDecoder);
+  const {decodeFragmentLink} = await loadDecoder().catch((error) => {
+    console.error('Could not load the link decoder, retrying', error);
+    return loadDecoder();
+  });
   try {
     return decodeFragmentLink(fragment).host;
   } catch(error) {
@@ -104,7 +107,8 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   // the app would otherwise put the code back in the address
   (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
   // whose the held invite is can't be told: it goes too, or the link would stay. Not a newer one
-  await dropWaitingLink(server, unreadable, hash).catch(() => {
+  await dropWaitingLink(server, unreadable, hash).catch((error) => {
+    console.error('Could not drop the waiting link', error);
     if(latest()) return dropWaitingLink(server, true, getCapturedPrivateUsernameInvite());
   });
 }

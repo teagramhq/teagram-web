@@ -1165,6 +1165,19 @@ describe('private username sign-in card', () => {
       expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
     });
 
+    it('logs a refusal that fails', async() => {
+      (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'second-server.example';
+      setServerSelectionAction(serverAction('second-server.example'));
+      consoleError.mockImplementation(() => {});
+      const failure = new Error('a listener failed');
+      const unsubscribe = subscribeToRefusedServerLink(() => { throw failure; });
+
+      capturePrivateUsernameInviteFragment(invite());
+
+      await vi.waitFor(() => expect(consoleError).toHaveBeenCalledWith('Could not refuse the invite', failure));
+      unsubscribe();
+    });
+
     it('is left to a site locked to its server', async() => {
       (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'second-server.example';
       setServerSelectionAction({...serverAction('second-server.example'), locked: true});
