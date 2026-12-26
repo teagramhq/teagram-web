@@ -29,6 +29,9 @@ import noop from '@helpers/noop';
 // the app can't stay frozen. Comfortably above the normal cost (≤500ms bg wait + ~600ms reveal).
 const THEME_TRANSITION_TIMEOUT = 2000;
 
+/** `setThemeListener` runs at more than one point of a start: the system's theme is listened to once */
+let isListening: boolean;
+
 export type AppColorName = 'primary-color' | 'message-out-primary-color' |
   'surface-color' | 'danger-color' | 'primary-text-color' |
   'secondary-text-color' | 'message-out-background-color' |
@@ -285,10 +288,13 @@ export class ThemeController {
         }
       };
 
-      if('addEventListener' in darkModeMediaQuery) {
-        darkModeMediaQuery.addEventListener('change', checkDarkMode);
-      } else if('addListener' in darkModeMediaQuery) {
-        (darkModeMediaQuery as any).addListener(checkDarkMode);
+      if(!isListening) {
+        isListening = true;
+        if('addEventListener' in darkModeMediaQuery) {
+          darkModeMediaQuery.addEventListener('change', checkDarkMode);
+        } else {
+          (darkModeMediaQuery as any).addListener?.(checkDarkMode);
+        }
       }
 
       checkDarkMode();
