@@ -123,6 +123,9 @@ let serverSettingsGiven: Promise<StateSettings>;
 /** What each tab has kept of the card shown before its server was chosen, told as it starts */
 const signInThemes = new WeakMap<object, SignInTheme>();
 
+/** The tabs that have handed a key over as they start */
+const tabsWithKey = new WeakSet<object>();
+
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
   [telegramStickerPackTokenStorageManager.name]: telegramStickerPackTokenStorageManager
@@ -588,6 +591,10 @@ port.addMultipleEventsListeners({
       settings && sendSettings(settings, source);
     }
 
+    // * a tab that has handed its key over starts with it, and has nothing else to wait for: it asks only for the
+    // * settings above, and to tell of its card
+    if(tabsWithKey.has(source)) return false;
+
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
       try {
@@ -626,6 +633,7 @@ port.addMultipleEventsListeners({
       throw new PasscodeStorageError(); // * finished by another tab, and there is a newer passcode
     }
 
+    tabsWithKey.add(source);
     await port.invokeExceptSourceAsync('saveEncryptionKey', payload, source);
   },
 

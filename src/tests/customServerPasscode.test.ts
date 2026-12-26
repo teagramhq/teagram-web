@@ -108,9 +108,10 @@ async function openWorker(serverId = SERVER_ID) {
   (sessionStorage as any).warnAboutEncrypting = () => false;
   invoke.saveSettings = (settings) => worker.commonStateStorage.set({settings});
   invoke.getState = async() => ({settings: SETTINGS_INIT});
+  const pagePort = {}; // * what the worker is told a message is from
   invoke.worker = async(type, payload) => {
     if(type === 'localStorageEncryptedProxy') return (layer as any)[payload.type](...payload.args);
-    return handlers[type]?.(payload);
+    return handlers[type]?.(payload, pagePort);
   };
   return {...worker, AccountController, snapshots, sessionStorage, encryptAccounts};
 }
@@ -420,6 +421,18 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
     expect((await worker.AccountController.get(1)).userId).toBeUndefined();
     await worker.AccountController.update(1, {userId: 9 as any});
     expect((await (await openWorker(serverId)).AccountController.get(1)).userId).toBe(9);
+  });
+
+  it('does not hold up the start of a tab that has handed its key over', async() => {
+    await openWorker(serverId);
+    const tab = {};
+    await handlers.saveEncryptionKey(KEY, tab);
+    // * another tab has begun to log out since
+    await write(database, 'passcode', {...entry(), loggingOut: true});
+    port.invokeVoid.mockClear();
+
+    expect(await settled(handlers.isLocked(undefined, tab))).toBe(false);
+    expect(port.invokeVoid).not.toHaveBeenCalledWith('event', expect.objectContaining({name: 'logging_out'}));
   });
 
   it('is asked to be finished again when that fails too', async() => {
