@@ -70,7 +70,7 @@ vi.mock('@lib/mtproto/transports/controller', () => ({default: {}}));
 const SERVER_ID = `custom-${'a'.repeat(64)}`;
 const OTHER_SERVER_ID = `custom-${'b'.repeat(64)}`;
 /** Where a tab keeps the theme of the card shown before a server is chosen */
-const SIGN_IN_THEME_KEY = 'teagram.sign-in-theme';
+const SIGN_IN_THEME_KEY = 'signInTheme';
 const runtime = globalThis as any;
 const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
 

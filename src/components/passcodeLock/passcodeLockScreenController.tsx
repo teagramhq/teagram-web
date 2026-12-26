@@ -1,5 +1,4 @@
 import {render} from 'solid-js/web';
-import {SIGN_IN_THEME_KEY} from '@config/state';
 import {getOverlayRoot} from '@helpers/appWindow';
 
 import appNavigationController from '@components/appNavigationController';
@@ -58,7 +57,8 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
 
     const isLocked = hasStoredEncryptionHash ?
       false :
-      await apiManagerProxy.invoke('isLocked', window.sessionStorage.getItem(SIGN_IN_THEME_KEY));
+      // * `signInTheme` is what `persistSignInTheme` keeps in the tab: the worker remembers what it has taken
+      await apiManagerProxy.invoke('isLocked', window.sessionStorage.getItem('signInTheme'));
     this.isLocked = isLocked;
 
     if(isLocked) {
