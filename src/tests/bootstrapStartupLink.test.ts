@@ -484,3 +484,35 @@ describe('"Try again" on a site locked to one server', () => {
     await vi.waitFor(() => expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(HOST));
   }, 60_000);
 });
+
+describe('a start that cannot read what is stored', () => {
+  afterEach(() => {
+    mocks.own.mockClear();
+    mocks.saved.mockClear();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('says so when the saved server is no address', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(SERVER_CHOICE_KEY, 'not a server');
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith('Could not read the saved server address', expect.any(Error));
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('says so for an account record it cannot parse, without quoting it', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
+    localStorage.setItem('account1', '{"dc2_auth_key": stored-key');
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith('Could not look for a signed-in account', 'SyntaxError');
+    expect(logged.mock.calls.flat().join(' ')).not.toContain('stored-key');
+    expect(mocks.own).toHaveBeenCalledWith('web.teagram.io', expect.objectContaining({delay: 0}));
+  }, 60_000);
+});

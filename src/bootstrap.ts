@@ -394,7 +394,8 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
 function normalizeChoice(choice: string) {
   try {
     return choice ? normalizeServerHost(choice) : '';
-  } catch{
+  } catch(error) {
+    console.error('Could not read the saved server address', error);
     return '';
   }
 }
@@ -406,7 +407,9 @@ function hasSignedInAccount(host: string) {
     const prefix = host === DEFAULT_SERVER_HOST || id === 'default' ? '' : `teagram-${id}:`;
     return !!localStorage.getItem(prefix + 'number_of_accounts') ||
       [1, 2, 3, 4].some((account) => !!JSON.parse(localStorage.getItem(`${prefix}account${account}`) || 'null')?.userId);
-  } catch{
+  } catch(error) {
+    // the name of the error only: a parse message quotes what was stored
+    console.error('Could not look for a signed-in account', (error as Error).name);
     return false;
   }
 }
