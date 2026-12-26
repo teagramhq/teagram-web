@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY} from '@config/serverSelection';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -893,6 +893,33 @@ describe('a server another tab saves during the first connection', () => {
   });
 });
 
+describe('a server another tab saves during a first connection that then fails', () => {
+  it.each([
+    ['discovery', () => mocks.resolveServerProfile.mockImplementation(async() => {
+      saveOther();
+      throw new Error('offline');
+    })],
+    ['the socket probe', (dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) => {
+      mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+      dependencies.probeWebSocket.mockImplementation(async() => {
+        saveOther();
+        return false;
+      });
+    }]
+  ])('is followed without the waiting invite when %s fails', async(_name, fail) => {
+    const {card, dependencies, capture} = await setup((capture) => { capture.capturePrivateUsernameInviteFragment(INVITE); });
+    fail(dependencies);
+
+    await card.own(OWN, {baseline: ''});
+
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(button('Try again')).toBeUndefined();
+  });
+});
+
 describe('a link for a third server, after another tab saved a server during the first connection', () => {
   const third = inviteLink('third.example');
   const links = [
@@ -953,7 +980,11 @@ describe('a link for a third server, after another tab saved a server during the
   });
 
   // the real router on a panel whose "Confirm and open" the test presses
-  async function confirming(open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void, elsewhere?: () => void) {
+  async function confirming(
+    open: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void,
+    elsewhere?: () => void,
+    start = () => connecting(undefined, elsewhere)
+  ) {
     const transfer = later<boolean>();
     const transferTo = vi.fn(() => transfer.promise);
     vi.doMock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
@@ -966,14 +997,14 @@ describe('a link for a third server, after another tab saved a server during the
     vi.spyOn(sessionStorage, 'clear').mockImplementation(() => {});
     // the stubbed location does not follow the address
     vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
-    let confirm: () => void;
-    const context = await connecting(undefined, elsewhere);
+    const press: Record<string, () => void> = {};
+    const context = await start();
     (location as any).href = 'https://web.teagram.io/';
     const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
     const router = createBootCrossServerRouter(OWN, {
       showPanel: () => ({shell: document.createElement('div'), card: document.createElement('div')}),
       createButton: (label, onClick) => {
-        if(label === 'Confirm and open') confirm = onClick;
+        press[label] = onClick;
         return document.createElement('button');
       },
       addError: () => {}
@@ -981,10 +1012,10 @@ describe('a link for a third server, after another tab saved a server during the
     context.dependencies.routeLink.mockImplementation((fragment) => router.route(fragment, true));
     context.dependencies.inviteHandedOver.mockImplementation(() => router.handedOver());
     open(context.capture);
-    await vi.waitFor(() => expect(confirm).toBeDefined());
-    confirm();
+    await vi.waitFor(() => expect(press['Confirm and open']).toBeDefined());
+    press['Confirm and open']();
     vi.doUnmock('@helpers/privateUsernameInviteHandoff');
-    return {...context, target, transfer, transferTo};
+    return {...context, router, press, target, transfer, transferTo};
   }
 
   it('connects the saved server once a chat link is opened in its own tab', async() => {
@@ -1008,6 +1039,45 @@ describe('a link for a third server, after another tab saved a server during the
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(reload).not.toHaveBeenCalled();
     expect(context.dependencies.startApp).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the invite from the saved server\'s app when it was asked about as that server reconnected', async() => {
+    const context = await confirming(links[1][1], undefined, async() => {
+      saveOther();
+      mocks.resolveServerProfile.mockReturnValueOnce(new Promise(() => {})).mockImplementation(async(host: string) => profile(host));
+      const context = await setup();
+      void context.card.saved(OTHER, 0);
+      await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+      return context;
+    });
+    let held: string;
+    context.dependencies.startApp.mockImplementation(async() => {
+      held = context.capture.getCapturedPrivateUsernameInvite();
+    });
+
+    await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledOnce());
+
+    expect(held).toBeUndefined();
+    expect(context.transferTo).toHaveBeenCalledOnce();
+  });
+
+  it('reloads for a server switched to once the retry of a failed invite is cancelled', async() => {
+    const context = await confirming(links[1][1]);
+    await expectSavedConnected(context);
+    context.transfer.resolve(false);
+    await vi.waitFor(() => expect(context.press['Try again']).toBeDefined());
+    delete context.press.Cancel;
+    // the retry keeps the link, which is not in the address
+    context.press['Try again']();
+    await vi.waitFor(() => expect(context.press.Cancel).toBeDefined());
+    context.press.Cancel();
+
+    await context.card.change(OTHER);
+    type(hostField(), 'other.example');
+    press('Next');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe('other.example');
   });
 
   // only a reload ends the hold of a worker left from a server used before
@@ -1119,6 +1189,28 @@ describe('a name on a card whose reload waits for an invite', () => {
 
     expect(reload).toHaveBeenCalledOnce();
     expect(carried(host)).toEqual({sent: 'Alice_123', draft: ''});
+  });
+
+  it.each([
+    ['its name could not be stored', true],
+    ['its invite did not arrive', false]
+  ])('checks the server typed after a switch stayed because %s', async(_name, arrived) => {
+    const transfer = await waiting(flows[0][2]);
+    const free = arrived ? fillStorage() : undefined;
+    transfer.resolve(arrived);
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    free?.();
+
+    type(hostField(), 'other.example');
+
+    // nothing is left for the first server to be sent
+    expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBeNull();
+    expect(button('Try again')).toBeUndefined();
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    press('Next');
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenLastCalledWith('other.example', expect.anything(), expect.anything()));
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it.each(flows)('carries the name for %s across "Try again" after the invite did not arrive', async(_name, host, start) => {

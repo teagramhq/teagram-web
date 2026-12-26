@@ -278,6 +278,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let askedCapture = dependencies.startupCaptures;
   const isInvite = (fragment: string) => getCapturedPrivateUsernameInvite() === fragment;
   const asked = (fragment: string) => isInvite(fragment) && askedCapture === getPrivateUsernameInviteCaptureCount();
+  // an invite the router has been asked about, which has what it needs of it. It stays held until an
+  // app loads here, as that would take it for its own
+  let routedInvite: string;
   // a link opened with no card there yet to take it, also one that arrived while this chunk loaded
   let missed = getPrivateUsernameInviteCaptureCount() > dependencies.startupCaptures ||
     !!dependencies.openedLinkSinceStartup?.();
@@ -291,6 +294,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
     try {
       await dependencies.routeLink(fragment);
+      if(isInvite(fragment)) routedInvite = fragment;
     } catch(error) {
       console.error('Could not open the link', error);
       // nothing was asked, so the link still waits: it is dropped and told, and the connection goes
@@ -434,6 +438,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // import is not fetched again, so "Try again" reloads into the app.
   async function startApp(host: string, id: string, discovered: DiscoveredServer, submitted: () => boolean) {
     appHost = host;
+    if(routedInvite && isInvite(routedInvite)) dropPrivateUsernameInvite(routedInvite);
     try {
       await dependencies.startApp(host, id, discovered);
     } catch(error) {
@@ -575,8 +580,6 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         // a newer link may have closed the question
         await settleLinks();
         if(!stopped.current() || location.hash === fragment) return;
-        // the router has what it needs, and the app about to load would take the invite for its own
-        if(isInvite(fragment)) dropPrivateUsernameInvite(fragment);
         connect();
       }).catch((error) => console.error('Could not open the link', error));
     };
@@ -684,6 +687,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!attempt.current()) return;
       if(connected) throw error;
       reportOwnServerError(error);
+      // a server another tab saved meanwhile is followed: a retry would keep the link for this one
+      const elsewhere = savedElsewhere(initialChoice, host);
+      if(elsewhere) {
+        await follow(elsewhere);
+        return;
+      }
       const discovery = discoveryErrorKey(error);
       // the lines about "this server" and its address don't fit a server the visitor never named
       const told = ['Teagram.Server.OwnKeyMismatch', 'Teagram.Server.PinUnavailable', 'Teagram.Server.LoadFailed'];
@@ -1032,11 +1041,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       location.reload();
     }
 
-    onSubmit = () => {
+    const submitCard = () => {
       if(view.state.retry && reloadToRetry) location.reload();
       else if(fixed) void check(saved, press(false));
       else void submit(!!view.state.retry && asked.register);
     };
+    onSubmit = submitCard;
     // `asked` is what the check under way holds, so this takes the press back from it too
     cancelPressed = () => {
       asked.name = '';
@@ -1058,7 +1068,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onHostInput = () => {
       begin();
+      // a switch that stayed on this card waits to reload into its server: that is over, and so is
+      // what was to be sent there
+      if(checking) cancelCarriedPress(checking);
       checking = '';
+      onSubmit = submitCard;
       view.update(idle());
     };
     onLink = (opened) => {
