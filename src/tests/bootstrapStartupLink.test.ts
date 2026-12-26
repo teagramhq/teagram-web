@@ -219,6 +219,19 @@ describe('a link opened while the server card loads, with another server saved',
     await vi.waitFor(() => expect(document.body.textContent).toContain(line), {timeout: 5_000});
   }, 60_000);
 
+  it('goes on to Teagram\'s server for an invite opened while "Use another server" loads', async() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'web.teagram.io');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => { capture.capturePrivateUsernameInviteFragment(INVITE); };
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('web.teagram.io', expect.anything(), expect.anything()), {timeout: 30_000});
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
+  }, 60_000);
+
   // one for a third server stays held until it is handed over, so what startup saw is not asked twice
   it.each([
     ['startup has already asked about', true, 0],

@@ -1,5 +1,6 @@
 import {
   getCapturedPrivateUsernameInvite,
+  getPrivateUsernameInviteCaptureCount,
   INVITE_SECRET_PATTERN,
   INVITE_SECRET_SESSION_KEY,
   V1_INVITE_PREFIX,
@@ -7,7 +8,7 @@ import {
 } from '@helpers/capturePrivateUsernameInvite';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {getServerSelectionAction} from '@config/serverSelection';
-import {getRefusedServerLinkKey, refuseServerLink} from '@helpers/refusedServerLink';
+import {getRefusedServerLinkKey, isForTeagramServer, refuseServerLink} from '@helpers/refusedServerLink';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -80,17 +81,34 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
   return () => v1InviteFragmentListeners.delete(listener);
 }
 
+// a site locked to its server, or another operator's, keeps its own invite errors
+const canChooseServer = () => !!getServerSelectionAction() && !getServerSelectionAction().locked;
+
+// a link for Teagram's server, opened while another one is in use
+function refuseTeagramInvite() {
+  getCapturedPrivateUsernameInvite(true);
+  refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
+}
+
+// `#~Z` names its host, which takes the decoder to read
+async function refuseInviteNamingTeagram(fragment: string) {
+  const capture = getPrivateUsernameInviteCaptureCount();
+  // a decoder that does not load leaves it to whoever reads the invite, which says so
+  if(!await isForTeagramServer(fragment).catch((error) => console.error('Could not read the invite', error))) return;
+  clearPrivateUsernameV1InviteFragment(fragment);
+  // not told when a newer invite arrived meanwhile, which stays held
+  if(capture === getPrivateUsernameInviteCaptureCount()) refuseTeagramInvite();
+}
+
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
   if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
-  } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') &&
-    getServerSelectionAction() && !getServerSelectionAction().locked) {
-    // a link for Teagram's server, opened while another one is in use
-    getCapturedPrivateUsernameInvite(true);
-    refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
+    if(fragment.startsWith('#~Z') && canChooseServer()) void refuseInviteNamingTeagram(fragment);
+  } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') && canChooseServer()) {
+    refuseTeagramInvite();
   }
 });
 

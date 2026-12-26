@@ -228,8 +228,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let askedCapture = dependencies.startupCaptures;
   const isInvite = (fragment: string) => getCapturedPrivateUsernameInvite() === fragment;
   const asked = (fragment: string) => isInvite(fragment) && askedCapture === getPrivateUsernameInviteCaptureCount();
-  // a link opened with no card there yet to take it
-  let missed = false;
+  // a link opened with no card there yet to take it, also an invite captured while this chunk loaded
+  let missed = getPrivateUsernameInviteCaptureCount() > dependencies.startupCaptures;
 
   function routeElsewhere(fragment: string) {
     if(asked(fragment)) return;
@@ -304,7 +304,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     const invite = getCapturedPrivateUsernameInvite();
     if(location.hash.startsWith('#~')) readAddressLink(forTeagram);
-    else if(invite && !asked(invite)) whenRead(invite, forTeagram);
+    else if(invite) whenRead(invite, forTeagram);
     missed = false;
   }
 
@@ -449,7 +449,17 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // on the way back from another server, a link for a third one is newer and says where to go
     const left = savedOtherServer();
     onOtherLink = (_linkHost, fragment) => {
-      if(connected || !left || isOwnServerHost(left)) return;
+      if(!left || isOwnServerHost(left)) {
+        // Teagram's app reads a chat link for itself, but drops an invite: it is asked about here,
+        // and a name "Next" was pressed with before it is not sent
+        if(host !== DEFAULT_SERVER_HOST || !isInvite(fragment)) return;
+        submit = false;
+        unsent = '';
+        view.patch({usernameReadOnly: false, locked: false});
+        routeElsewhere(fragment);
+        return;
+      }
+      if(connected) return;
       begin();
       void change(left).then(() => routeElsewhere(fragment))
       .catch((error) => console.error('Could not open the link', error));

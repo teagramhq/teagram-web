@@ -12,7 +12,7 @@ import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RE
 import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
-import {DEMO_SERVER_HOST} from '@config/serverSelection';
+import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import classNames from '@helpers/string/classNames';
@@ -841,6 +841,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         const parsedInvite = await parsePrivateUsernameInvite(fragment);
         if(request !== v1InviteDecodeRequest) return;
         pendingV1InviteFragment = undefined;
+        // refused where it was captured, with its own line
+        if(parsedInvite?.host === DEFAULT_SERVER_HOST && server && !server.locked) return;
         if(!parsedInvite?.host || parsedInvite.host !== getActiveServerHost()) {
           showError('invalidInvite');
           return;

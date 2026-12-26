@@ -183,6 +183,8 @@ import {
 import {takePrivateUsernameV1InviteForPassword, takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 import {decodeV1InviteSecret} from '@/lib/fragmentLink';
+import {capturePrivateUsernameInviteFragment, getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
+import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 
 // Mirrors page startup: capture and clear the fragment before the auth card decodes it on demand.
 const captureV1InviteSecret = () => {
@@ -1112,6 +1114,70 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'}));
     expect(takePrivateUsernameV1InviteSecretForPassword()).toBe(secret);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+  });
+
+  describe('an invite that names web.teagram.io, opened on another server', () => {
+    const runtime = globalThis as typeof globalThis & {__TEAGRAM_ACTIVE_SERVER_ID__?: string};
+    const invite = () => encodeFragmentLink({type: 5, host: 'web.teagram.io', secret: new Uint8Array(32).fill(7)});
+
+    beforeEach(() => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = `custom-${'a'.repeat(64)}`; });
+    afterEach(() => {
+      delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+      getCapturedPrivateUsernameInvite(true);
+      sessionStorage.removeItem('teagram.server-link-refused.v1');
+    });
+
+    it.each([
+      ['second-server.example', 'Teagram.Server.LinkRefused'],
+      ['server.teagram.io', 'Teagram.Server.LinkUnopened']
+    ])('is refused on the open sign-in card of %s', async(host, line) => {
+      (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+      setServerSelectionAction(serverAction(host));
+      mount();
+      await flushAuthFlow();
+
+      capturePrivateUsernameInviteFragment(invite());
+
+      await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe(line));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(document.body.textContent).not.toContain('Teagram.Registration.InvalidInvite');
+      expect(document.querySelector('[role="alert"]')).toBeNull();
+      expect(getCapturedPrivateUsernameInvite()).toBeUndefined();
+      expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
+    });
+
+    // signed in there is no card: the toast is told through this subscription
+    it.each([
+      ['second-server.example', 'Teagram.Server.LinkRefused'],
+      ['server.teagram.io', 'Teagram.Server.LinkUnopened']
+    ])('is told on %s with no card open', async(host, key) => {
+      (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+      setServerSelectionAction(serverAction(host));
+      const told = vi.fn();
+      const unsubscribe = subscribeToRefusedServerLink(told);
+
+      capturePrivateUsernameInviteFragment(invite());
+
+      await vi.waitFor(() => expect(told).toHaveBeenCalledOnce());
+      unsubscribe();
+      expect(getRefusedServerLink(host, true)).toBe(key);
+      expect(getCapturedPrivateUsernameInvite()).toBeUndefined();
+      expect(takePrivateUsernameV1InviteFragment()).toBeUndefined();
+    });
+
+    it('is left to a site locked to its server', async() => {
+      (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'second-server.example';
+      setServerSelectionAction({...serverAction('second-server.example'), locked: true});
+      const told = vi.fn();
+      const unsubscribe = subscribeToRefusedServerLink(told);
+
+      capturePrivateUsernameInviteFragment(invite());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      unsubscribe();
+      expect(told).not.toHaveBeenCalled();
+      expect(takePrivateUsernameV1InviteFragment()).toBe(invite());
+    });
   });
 
   it('preserves the custom host with a captured invite when private sign-in requires a password', async() => {

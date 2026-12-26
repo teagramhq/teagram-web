@@ -69,12 +69,15 @@ beforeAll(async() => {
   await import('@helpers/validateFragmentLink');
 }, 120_000);
 
-async function setup() {
+// `atStartup` is what startup captured and read before the card was made
+async function setup(atStartup?: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
   // the capture module keeps its listeners for as long as the document
   vi.resetModules();
   const {createServerCard} = await import('../bootstrapServerCard');
   const capture = await import('@helpers/capturePrivateUsernameInvite');
+  atStartup?.(capture);
   const dependencies = {
+    startupCaptures: atStartup ? capture.getPrivateUsernameInviteCaptureCount() : undefined as number,
     setServerSelectionPolicy: vi.fn(),
     probeWebSocket: vi.fn(async() => true),
     unregisterServiceWorkers: vi.fn(async() => {}),
@@ -142,6 +145,23 @@ afterEach(() => {
 function saveOther() {
   localStorage.setItem(SERVER_CHOICE_KEY, OTHER);
   localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+}
+
+// the real router, on a panel that only records what it asks
+async function withRouter(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+  const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
+  const showPanel = vi.fn((_title: string) => ({shell: document.createElement('div'), card: document.createElement('div')}));
+  let router: ReturnType<typeof createBootCrossServerRouter>;
+  // made for the first link, as at startup: from then on it listens for links itself
+  dependencies.routeLink.mockImplementation((fragment) => {
+    router ||= createBootCrossServerRouter(OWN, {
+      showPanel,
+      createButton: () => document.createElement('button'),
+      addError: () => {}
+    });
+    return router.route(fragment, true);
+  });
+  return showPanel;
 }
 
 describe('a saved server whose key does not match', () => {
@@ -634,23 +654,6 @@ describe('a link for a third server, opened while another server is being select
 });
 
 describe('a link opened while the server field is idle', () => {
-  // the real router, on a panel that only records what it asks
-  async function withRouter(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
-    const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
-    const showPanel = vi.fn((_title: string) => ({shell: document.createElement('div'), card: document.createElement('div')}));
-    let router: ReturnType<typeof createBootCrossServerRouter>;
-    // made for the first link, as at startup: from then on it listens for links itself
-    dependencies.routeLink.mockImplementation((fragment) => {
-      router ||= createBootCrossServerRouter(OWN, {
-        showPanel,
-        createButton: () => document.createElement('button'),
-        addError: () => {}
-      });
-      return router.route(fragment, true);
-    });
-    return showPanel;
-  }
-
   it.each([
     ['a chat link', chatLink('third.example'), (_capture: unknown, link: string) => openInAddressBar(link)],
     ['an invite', inviteLink('third.example'), (capture: typeof import('@helpers/capturePrivateUsernameInvite'), link: string) => {
@@ -1766,5 +1769,70 @@ describe('a link check that does not load', () => {
 
     expect(droppedAtContact).toBe(true);
     expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, true);
+  });
+});
+
+describe('an invite for another server opened after "Next" on a first visit', () => {
+  it.each([
+    ['is asked about, and the name is not sent', true, 0],
+    ['(none): the name is sent', false, 1]
+  ])('%s', async(_name, invited, sends) => {
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card, dependencies, capture} = await setup();
+    const showPanel = await withRouter(dependencies);
+    // the app's card, which takes over the name that "Next" sent
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Username');
+    const sent = vi.fn();
+    field.addEventListener('keydown', sent);
+    dependencies.startApp.mockImplementation(async() => {
+      const app = document.createElement('div');
+      app.id = 'auth-pages';
+      app.append(field);
+      document.body.append(app);
+    });
+    const connecting = card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    type(username(), 'Alice_123');
+    press('Next');
+
+    if(invited) {
+      capture.capturePrivateUsernameInviteFragment(inviteLink('third.example'));
+      await vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
+      expect(username().readOnly).toBe(false);
+    }
+
+    discovery.resolve(profile(OWN));
+    await connecting;
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).toHaveBeenCalledTimes(sends);
+    expect(showPanel).toHaveBeenCalledTimes(invited ? 1 : 0);
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+  });
+});
+
+describe('an invite without a host, held since startup, and server.teagram.io typed', () => {
+  it('is dropped and told before that server is contacted', async() => {
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline'));
+    const {card, dependencies, capture} = await setup((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    let heldAtContact: string;
+    mocks.resolveServerProfile.mockImplementation(() => {
+      heldAtContact = capture.getCapturedPrivateUsernameInvite();
+      return new Promise(() => {});
+    });
+    await card.own(OWN);
+    press('Use another server');
+    await vi.waitFor(() => expect(hostField()).not.toBeNull());
+
+    type(hostField(), 'server.teagram.io');
+    press('Next');
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2));
+    expect(heldAtContact).toBeUndefined();
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
   });
 });
