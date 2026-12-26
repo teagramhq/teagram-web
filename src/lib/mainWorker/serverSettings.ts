@@ -21,20 +21,20 @@ function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
 }
 
+const takenThemeKey = (kept: string) => `takenSignInTheme:${kept.split(' ')[0]}`;
+
 /** The theme of the sign-in card in what a tab has kept of it, unless a server has taken it */
 async function readSignInTheme(kept: string) {
-  if(!kept) return;
-  const [when, theme] = kept.split(' ');
-  const taken = await getPageStore().get('takenSignInThemes') as string[];
-  if(!taken?.includes(when)) return theme as AppTheme['name'];
+  if(!kept || await getPageStore().get(takenThemeKey(kept))) return;
+  return kept.split(' ')[1] as AppTheme['name'];
 }
 
-export async function takeSignInTheme(kept: string) {
-  if(!await readSignInTheme(kept)) return;
-  const store = getPageStore();
-  const taken = await store.get('takenSignInThemes') as string[];
-  // * a few tabs can have one each
-  await store.save('takenSignInThemes', [...(taken || []).slice(-9), kept.split(' ')[0]]);
+/**
+ * An entry of its own for each, written alone: without shared workers every tab has a worker, and those that start at
+ * once would drop one another's from a list
+ */
+export function takeSignInTheme(kept: string) {
+  return getPageStore().save(takenThemeKey(kept), true);
 }
 
 /**

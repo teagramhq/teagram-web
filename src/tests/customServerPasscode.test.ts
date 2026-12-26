@@ -891,6 +891,23 @@ describe('the settings of a custom server and of the default one', () => {
     expect((await start(OTHER_SERVER_ID)).settings.themes).toEqual(SETTINGS_INIT.themes);
   });
 
+  it('records the cards of two tabs that start at once, each with a worker of its own', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    // * without shared workers every tab has one
+    const openTake = async() => {
+      await openWorker();
+      return (await import('@lib/mainWorker/serverSettings')).takeSignInTheme;
+    };
+    const [first, second] = [await openTake(), await openTake()];
+
+    await Promise.all([first('1 night'), second('2 day')]);
+
+    for(const kept of ['1 night', '2 day']) {
+      window.sessionStorage.setItem(SIGN_IN_THEME_KEY, kept);
+      expect((await start()).settings.theme).toBe('tinted');
+    }
+  });
+
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
     await write(COMMON, 'settings', savedSettings({theme: 'night'}));
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
