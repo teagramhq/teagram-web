@@ -450,9 +450,19 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const left = savedOtherServer();
     onOtherLink = (_linkHost, fragment) => {
       if(!left || isOwnServerHost(left)) {
-        // Teagram's app reads a chat link for itself, but drops an invite: it is asked about here,
-        // and a name "Next" was pressed with before it is not sent
-        if(host !== DEFAULT_SERVER_HOST || !isInvite(fragment)) return;
+        if(host !== DEFAULT_SERVER_HOST) return;
+        // On a first visit the newer link stops this attempt before it saves or opens anything. The
+        // card keeps the typed name, and "Next" starts again
+        if(!initialChoice && !connected) {
+          begin();
+          onSubmit = () => void own(host, {pressed: true, submit: true, baseline: initialChoice});
+          view.update(base());
+          routeElsewhere(fragment);
+          return;
+        }
+        // The saved server's app still loads. It reads a chat link for itself, but drops an invite:
+        // that is asked about here, and a name "Next" was pressed with before it is not sent
+        if(!isInvite(fragment)) return;
         submit = false;
         unsent = '';
         view.patch({usernameReadOnly: false, locked: false});
@@ -473,7 +483,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       submit = false;
       view.username = '';
       view.patch({usernameReadOnly: false, locked: false});
-      if(view.state.retry) void own(host, {pressed: true, baseline: initialChoice});
+      if(view.state.retry || !attempt.current()) void own(host, {pressed: true, baseline: initialChoice});
     };
 
     if(options.pressed || submit) waiting();

@@ -993,16 +993,6 @@ describe('a link for a third server, opened on the way back to Teagram\'s', () =
 
     await expectStillOnOther(dependencies, chatLink('third.example'));
   });
-
-  it('leaves it to the app of Teagram\'s server on a first visit', async() => {
-    const {dependencies, answer} = await leaving('');
-
-    openInAddressBar(chatLink('third.example'));
-    answer();
-
-    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
-    expect(dependencies.routeLink).not.toHaveBeenCalled();
-  });
 });
 
 describe('a press whose switch could not be stored', () => {
@@ -1772,44 +1762,85 @@ describe('a link check that does not load', () => {
   });
 });
 
-describe('an invite for another server opened after "Next" on a first visit', () => {
-  it.each([
-    ['is asked about, and the name is not sent', true, 0],
-    ['(none): the name is sent', false, 1]
-  ])('%s', async(_name, invited, sends) => {
+describe('a link for another server opened after "Next" on Teagram\'s server', () => {
+  type Capture = typeof import('@helpers/capturePrivateUsernameInvite');
+  const links = [
+    ['an invite', (capture: Capture) => { capture.capturePrivateUsernameInviteFragment(inviteLink('third.example')); }],
+    ['a chat link', () => openInAddressBar(chatLink('third.example'))]
+  ] as const;
+
+  async function pressed() {
     const discovery = later<ReturnType<typeof profile>>();
     mocks.resolveServerProfile.mockReturnValue(discovery.promise);
-    const {card, dependencies, capture} = await setup();
-    const showPanel = await withRouter(dependencies);
+    const context = await setup();
+    const showPanel = await withRouter(context.dependencies);
     // the app's card, which takes over the name that "Next" sent
     const field = document.createElement('input');
     field.setAttribute('aria-label', 'Username');
     const sent = vi.fn();
     field.addEventListener('keydown', sent);
-    dependencies.startApp.mockImplementation(async() => {
+    context.dependencies.startApp.mockImplementation(async() => {
       const app = document.createElement('div');
       app.id = 'auth-pages';
       app.append(field);
       document.body.append(app);
     });
-    const connecting = card.own(OWN);
+    const connecting = context.card.own(OWN);
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
     type(username(), 'Alice_123');
     press('Next');
+    const asked = () => vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
+    const answer = async() => {
+      discovery.resolve(profile(OWN));
+      await connecting;
+    };
+    return {...context, showPanel, field, sent, asked, answer};
+  }
 
-    if(invited) {
-      capture.capturePrivateUsernameInviteFragment(inviteLink('third.example'));
-      await vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
-      expect(username().readOnly).toBe(false);
-    }
+  it.each(links)('stops a first visit\'s connection for %s, and "Next" starts another', async(_name, open) => {
+    const {dependencies, capture, showPanel, field, sent, asked, answer} = await pressed();
 
-    discovery.resolve(profile(OWN));
-    await connecting;
+    open(capture);
+    await asked();
+    await answer();
+
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(mocks.writeServerPin).not.toHaveBeenCalled();
+    expect(username().value).toBe('Alice_123');
+    expect(username().readOnly).toBe(false);
+    expect(showPanel).toHaveBeenCalledOnce();
+
+    press('Next');
+
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    expect(field.value).toBe('Alice_123');
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OWN);
+  });
+
+  it('connects again by itself for a newer link for Teagram\'s server', async() => {
+    const {dependencies, capture, sent, asked, answer} = await pressed();
+    links[0][1](capture);
+    await asked();
+    await answer();
+
+    openInAddressBar(chatLink());
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('loads the app of a saved Teagram\'s server, asks about an invite and does not send the name', async() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, OWN);
+    const {capture, showPanel, field, sent, asked, answer} = await pressed();
+
+    links[0][1](capture);
+    await asked();
+    await answer();
 
     await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
-    expect(sent).toHaveBeenCalledTimes(sends);
-    expect(showPanel).toHaveBeenCalledTimes(invited ? 1 : 0);
-    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(sent).not.toHaveBeenCalled();
+    expect(showPanel).toHaveBeenCalledOnce();
   });
 });
 
