@@ -8,6 +8,7 @@ import {clearLogBuffer, getLogEntries, isLogBufferEnabled, setLogBufferEnabled} 
 import {LogTypes, logger} from '@lib/logger';
 import MTPNetworker from '@lib/mtproto/networker';
 import deferredPromise from '@helpers/cancellablePromise';
+import ctx from '@environment/ctx';
 
 const AUTH_METHODS = ['auth.sendCode', 'auth.signIn', 'auth.checkPassword'] as const;
 
@@ -910,5 +911,53 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
     .rejects.toMatchObject({code: 0, type: 'NETWORK_BAD_RESPONSE'});
 
     expect(wrapApiCall).toHaveBeenCalledOnce();
+  });
+});
+
+describe('invite link logging', () => {
+  const code = 'QQECAwQFBgcICQoLDA0ODxA';
+  const link = `https://web.teagram.io/#~${code}`;
+  const calls: Array<[string, any]> = [
+    ['messages.revokeExportedChatInvite', {peer: {_: 'inputPeerChannel', channel_id: 7, access_hash: '1'}, hash: link}],
+    ['messages.checkChatInvite', {hash: code}],
+    ['messages.importChatInvite', {hash: code}]
+  ];
+
+  it.each(calls)('keeps the link of a slow, then failed %s out of the console', async(method, params) => {
+    let stillProcessing: () => void;
+    vi.spyOn(ctx, 'setInterval').mockImplementation(((callback: () => void) => {
+      stillProcessing = callback;
+      return 0;
+    }) as any);
+    let fail: (error: {code: number, type: string}) => void;
+    const networker = createNetworkerForCall();
+    const wrapApiCall = vi.fn(() => new Promise((_resolve, reject) => { fail = reject; }));
+    Object.assign(networker, {wrapApiCall, attachPromise: vi.fn(), isStopped: () => false});
+    const {manager, logError} = createStandardManager(networker);
+
+    const request = manager.invokeApi(method as any, params);
+    const failed = expect(request).rejects.toMatchObject({type: 'INVITE_HASH_INVALID'});
+    await vi.waitFor(() => expect(wrapApiCall).toHaveBeenCalled());
+    stillProcessing();
+    fail({code: 400, type: 'INVITE_HASH_INVALID'});
+    await failed;
+
+    expect(logError.mock.calls.map((args) => args[0])).toEqual(['Request is still processing:', 'Error']);
+    const output = JSON.stringify(logError.mock.calls);
+    expect(output).not.toContain(code);
+    expect(output).toContain(method);
+  });
+
+  it.each(calls)('keeps the link of %s out of the networker call log', async(method, params) => {
+    const networker = createNetworkerForCall();
+    const loggedArgs = vi.fn();
+    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {bindPrefix: () => rawLogger});
+    Object.assign(networker, {log: rawLogger});
+
+    await secureAuthNetworker(networker).wrapApiCall(method, params);
+
+    const callArgs = loggedArgs.mock.calls.find((args) => args[0] === 'call');
+    expect(JSON.stringify(callArgs)).not.toContain(code);
+    expect(callArgs?.[2]).toBe('[REDACTED]');
   });
 });

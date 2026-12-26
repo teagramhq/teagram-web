@@ -3868,3 +3868,124 @@ test('creates a guest on the default server and opens a v1 profile link', async(
     }
   }
 });
+
+test('gives a new channel an invite link, revokes it and makes the channel public', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
+  const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
+  const hasServerFixture = !!serverHttpUrl && !!serverWebSocketUrl;
+  test.skip(!process.env.CI && !hasServerFixture, 'CI must provide the local Teagram server');
+  if(!hasServerFixture) throw new Error('CI must provide the local Teagram server');
+
+  await expectCustomServerFixture(serverHttpUrl);
+  const {appPort, appOrigin} = getGuestSignupApp(testInfo);
+  const guestFlow = await setupGuestSignupFlow({
+    appPort,
+    appOrigin,
+    serverHttpUrl,
+    serverWebSocketUrl,
+    discoveryHost: SERVER_HOST,
+    directoryPrefix: 'teagram-channel-invite-link-'
+  });
+
+  try {
+    await guestFlow.prepareContext(page.context());
+    await guestFlow.routeContext(page.context());
+    await guestFlow.signInUser(page, SERVER_HOST, testInfo);
+    await page.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    // * the two columns side by side, the config's viewport is a phone's
+    await page.setViewportSize({width: 1280, height: 800});
+
+    await page.evaluate(async() => {
+      const {appImManager, rootScope} = window as any;
+      const chatId = await rootScope.managers.appChatsManager.createChannel({title: 'Links test', about: '', broadcast: true});
+      await appImManager.setInnerPeer({peerId: -chatId});
+    });
+
+    const column = page.locator('#column-right');
+    await page.locator('#column-center .chat.active .chat-info').click();
+    await column.getByRole('button', {name: 'Edit', exact: true}).click();
+
+    const channelType = column.locator('.group-type-container');
+    const openChannelType = () => column.locator('.edit-peer-container .row').filter({hasText: 'Channel Type'}).click();
+    const linkTitle = channelType.locator('.row-title').filter({hasText: '#~'});
+    const back = (tab: ReturnType<typeof column.locator>) => tab.locator('.sidebar-close-button').click();
+
+    await openChannelType();
+    await expect(linkTitle).toBeVisible({timeout: 30_000});
+    await expect(channelType.getByRole('radio', {name: /Private Channel/})).toBeChecked();
+    const firstLink = await linkTitle.innerText();
+    await back(channelType);
+
+    // * the same link on Invite Links, and no second one
+    const inviteLinks = column.locator('.chat-folders-container');
+    await column.locator('.edit-peer-container .row').filter({hasText: 'Invite Links'}).click();
+    const shownLink = inviteLinks.locator('.invite-link-text');
+    // * the box cuts the middle of a long link out, its end stays
+    await expect(shownLink).toContainText(firstLink.slice(-8), {timeout: 30_000});
+    await expect(inviteLinks.getByRole('button', {name: 'Share Link'})).toBeEnabled();
+    await inviteLinks.getByRole('button', {name: 'More'}).click();
+    const menu = page.locator('.btn-menu.active');
+    await expect(menu.locator('.btn-menu-item')).toHaveText([/Copy Link/, /Share Link/, /Revoke Link/]);
+    await menu.locator('.btn-menu-item').filter({hasText: 'Revoke Link'}).click();
+    await page.locator('.popup-confirmation').getByRole('button', {name: 'Revoke'}).click();
+    await expect(shownLink).not.toContainText(firstLink.slice(-8), {timeout: 30_000});
+    await expect(shownLink).toContainText('links.example');
+    await back(inviteLinks);
+
+    const checkInvite = (link: string) => page.evaluate(async(fragment) => {
+      const {rootScope} = window as any;
+      // * a type 4 link is its header byte and the hash, which is what the server takes
+      const bytes = atob(fragment.replace(/-/g, '+').replace(/_/g, '/')).slice(1);
+      const code = btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      try {
+        return (await rootScope.managers.appChatInvitesManager.checkChatInvite(code))._ as string;
+      } catch(error) {
+        return (error as {type: string}).type;
+      }
+    }, link.split('#~')[1]);
+    // * what the server answers to a link that no longer lets anyone in
+    expect(await checkInvite(firstLink)).toBe('PEER_ID_INVALID');
+
+    await openChannelType();
+    await expect(linkTitle).toBeVisible({timeout: 30_000});
+    const secondLink = await linkTitle.innerText();
+    expect(secondLink).not.toBe(firstLink);
+    expect(await checkInvite(secondLink)).toBe('chatInviteAlready');
+    await channelType.getByRole('button', {name: 'Revoke Link'}).click();
+    await page.locator('.popup-confirmation').getByRole('button', {name: 'Revoke'}).click();
+    await expect(linkTitle).not.toHaveText(secondLink, {timeout: 30_000});
+    await expect(linkTitle).toBeVisible();
+    await expect(channelType.getByText('This is an existing link')).toHaveCount(0);
+    expect(await checkInvite(secondLink)).toBe('PEER_ID_INVALID');
+    const thirdLink = await linkTitle.innerText();
+
+    // * the profile offers the live link, not one that was revoked
+    await back(channelType);
+    await expect(channelType).toHaveCount(0);
+    await back(column.locator('.edit-peer-container'));
+    await expect(column.getByText(thirdLink, {exact: true})).toBeVisible();
+    await expect(column.getByText(secondLink, {exact: true})).toHaveCount(0);
+    await column.getByRole('button', {name: 'Edit', exact: true}).click();
+    await column.locator('.edit-peer-container .row').filter({hasText: 'Invite Links'}).click();
+    await expect(shownLink).toContainText(thirdLink.slice(-8));
+    await back(inviteLinks);
+    await openChannelType();
+    await expect(linkTitle).toHaveText(thirdLink);
+
+    await channelType.locator('label').filter({hasText: 'Public Channel'}).click();
+    const username = `links_${Date.now().toString(36)}`;
+    await channelType.getByRole('textbox', {name: 'Username'}).fill(username);
+    await expect(channelType.getByText('Username is available')).toBeVisible({timeout: 30_000});
+    await channelType.getByRole('button', {name: 'Save', exact: true}).click();
+    await expect(channelType).toHaveCount(0, {timeout: 30_000});
+    await expect(column.locator('.edit-peer-container .row').filter({hasText: 'Channel Type'})).toContainText('Public');
+  } finally {
+    try {
+      await page.close();
+      await page.context().unrouteAll({behavior: 'wait'});
+    } finally {
+      await guestFlow.edgeProxy.close();
+    }
+  }
+});

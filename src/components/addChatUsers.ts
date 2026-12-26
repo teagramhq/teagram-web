@@ -11,13 +11,25 @@ import {toastNew} from '@components/toast';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
+import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 
 export async function handleMissingInvitees(chatId: ChatId, missingInvitees: MissingInvitee[]) {
   if(!missingInvitees.length) {
     return;
   }
 
-  const inviteLink = await rootScope.managers.appProfileManager.getChatInviteLink(chatId);
+  const managers = bindManagersToSession(rootScope.managers);
+  let inviteLink = await managers.appProfileManager.getChatInviteLink(chatId);
+  if(!inviteLink) {
+    // * no link of its own is made for a public chat, its username lets anyone join
+    const username = getPeerActiveUsernames(await managers.appChatsManager.getChat(chatId))[0];
+    inviteLink = username && await buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => toastNew({langPackKey: 'Error.AnError'}));
+    if(!inviteLink) {
+      return;
+    }
+  }
+
   const premiumRequireIds: Set<PeerId> = new Set();
   const canInviteAsPremiumIds: Set<PeerId> = new Set();
   const missingInviteeIds = missingInvitees.map((invitee) => {

@@ -94,8 +94,16 @@ export class AppMediaViewerRtmp extends AppMediaViewerBase<never, 'forward', nev
   private onForward = async() => {
     // * to the chats of the stream's account
     if(!await showCallAccount(this.joinedCall.accountNumber)) return;
+    // * asked again: the link the viewer opened with may be revoked by now
+    const url = await AppMediaViewerRtmp.getShareUrl(this.peerId.toChatId(), this.managers)
+    .catch((): undefined => undefined);
+    if(!url) {
+      toastNew({langPackKey: 'Error.AnError'});
+      return;
+    }
+
     shareUrlToPeers({
-      url: this.shareUrl,
+      url,
       multiSelect: true,
       toastKey: 'InviteLinkSentSingle',
       toastKeyForMany: 'InviteLinkSentMany'

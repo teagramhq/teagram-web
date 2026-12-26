@@ -30,6 +30,9 @@ import {CHANNEL_CUTOFF_RETRY_LIMIT, FOLDER_ID_ALL, PEER_FULL_TTL} from '@appMana
 import {isParticipantAdmin} from '@lib/appManagers/utils/chats/isParticipantAdmin';
 import type {State} from '@config/state';
 import safeReplaceObject from '@helpers/object/safeReplaceObject';
+import withTimeout from '@helpers/schedulers/withTimeout';
+import hasRights from '@appManagers/utils/chats/hasRights';
+import isSameInviteLink from '@appManagers/utils/chats/isSameInviteLink';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 
 export type UserTyping = Partial<{userId: UserId, action: SendMessageAction, timeout: number}>;
@@ -42,6 +45,9 @@ type GetChannelParticipantsOptions = {
   offset?: number,
   forMessagesSearch?: boolean
 };
+
+// * how long the server may take to revoke an invite link, or to say which one a chat has
+const INVITE_LINK_TIMEOUT = 10e3;
 
 const defaultGetChannelParticipantsOptions: Partial<GetChannelParticipantsOptions> = {
   filter: {_: 'channelParticipantsRecent'},
@@ -59,6 +65,7 @@ export class AppProfileManager extends AppManager {
   private peerSettings: {[peerId: PeerId]: PeerSettings};
   // * the users whose settings are on the way, and whether a send to them was answered meanwhile (`endSuspiciousPeer`)
   private peerSettingsLoading: Map<PeerId, boolean> = new Map();
+  private inviteLinkQueue: {[id: ChatId]: Promise<unknown>} = {};
 
   protected after() {
     this.apiUpdatesManager.addMultipleEventsListeners({
@@ -565,26 +572,94 @@ export class AppProfileManager extends AppManager {
     });
   }
 
-  public async getChatInviteLink(id: ChatId, force?: boolean) {
-    const chatFull = await this.getChatFull(id);
+  // * one at a time per chat, so that callers who ask at once end up with one link
+  private queueInviteLink<T>(id: ChatId, task: () => Promise<T>) {
+    const result = (this.inviteLinkQueue[id] ?? Promise.resolve()).then(task);
+    this.inviteLinkQueue[id] = result.then(noop, noop);
+    return result;
+  }
+
+  // rejects when the server's answer is late, which says nothing of what it did
+  private async awaitInviteLinkAnswer<T>(promise: MaybePromise<T>): Promise<T> {
+    const late: unique symbol = Symbol();
+    const result = await withTimeout(Promise.resolve(promise), INVITE_LINK_TIMEOUT, late);
+    if(result === late) {
+      throw makeError('TIMEOUT');
+    }
+
+    return result as T;
+  }
+
+  // the server's answer of now: a cached one may miss a link, or keep a revoked one
+  private async readChatInviteLink(id: ChatId) {
+    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true));
     if(chatFull._ === 'communityFull') {
       throw makeError('CHANNEL_INVALID');
     }
-    if(!force &&
-      chatFull.exported_invite &&
-      chatFull.exported_invite._ == 'chatInviteExported') {
-      return chatFull.exported_invite.link;
+
+    const invite = chatFull.exported_invite;
+    return invite?._ === 'chatInviteExported' ? invite.link : undefined;
+  }
+
+  private async createChatInviteLink(id: ChatId, makingPrivate?: boolean) {
+    const chat = this.appChatsManager.getChat(id) as Chat.channel;
+    if(!hasRights(chat, 'invite_links') || (!makingPrivate && getPeerActiveUsernames(chat).length)) {
+      return;
     }
 
-    return this.apiManager.invokeApi('messages.exportChatInvite', {
+    // * not timed out: giving up on it would let a second link be made while the first is on its way
+    const exportedInvite = await this.apiManager.invokeApi('messages.exportChatInvite', {
       peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
-    }).then((exportedInvite) => {
-      const cachedFullChat = this.chatsFull[id];
-      if(cachedFullChat && cachedFullChat._ !== 'communityFull') {
-        cachedFullChat.exported_invite = exportedInvite;
+    }) as ExportedChatInvite.chatInviteExported;
+
+    this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
+      chatFull.exported_invite = exportedInvite;
+    });
+
+    return exportedInvite.link;
+  }
+
+  /**
+   * The chat's live invite link, created only when the server says there is none and this account
+   * may manage links. `makingPrivate`: a public chat gets one too, as its admin has picked Private
+   */
+  public getChatInviteLink(id: ChatId, makingPrivate?: boolean) {
+    return this.queueInviteLink(id, async() => {
+      return await this.readChatInviteLink(id) ?? await this.createChatInviteLink(id, makingPrivate);
+    });
+  }
+
+  /**
+   * Rejects unless the server no longer carries `link`. Then answers with another link that is
+   * still live, else with a new one; `failed` when the revocation counted but no new link came
+   */
+  public revokeChatInviteLink(id: ChatId, link: string, makingPrivate?: boolean) {
+    return this.queueInviteLink(id, async(): Promise<{link?: string, created?: boolean, failed?: boolean}> => {
+      try {
+        await this.awaitInviteLinkAnswer(this.apiManager.invokeApi('messages.revokeExportedChatInvite', {
+          peer: this.appPeersManager.getInputPeerById(id.toPeerId(true)),
+          hash: link
+        }));
+
+        // * the server answers true also when it revoked nothing
+        const liveLink = await this.readChatInviteLink(id);
+        if(liveLink) {
+          if(isSameInviteLink(liveLink, link)) {
+            throw makeError('UNKNOWN', 'the revoked invite link is still live');
+          }
+
+          return {link: liveLink, created: false};
+        }
+      } catch(err) {
+        this.expireCachedFullChat(id);
+        throw err;
       }
 
-      return (exportedInvite as ExportedChatInvite.chatInviteExported).link;
+      try {
+        return {link: await this.createChatInviteLink(id, makingPrivate), created: true};
+      } catch{
+        return {failed: true};
+      }
     });
   }
 

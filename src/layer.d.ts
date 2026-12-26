@@ -21506,6 +21506,11 @@ export type MessagesDeleteExportedChatInvite = {
   link: string
 };
 
+export type MessagesRevokeExportedChatInvite = {
+  peer: InputPeer,
+  hash: string
+};
+
 export type MessagesGetAdminsWithInvites = {
   peer: InputPeer
 };
@@ -24521,6 +24526,7 @@ export interface MethodDeclMap {
   'messages.editExportedChatInvite': {req: MessagesEditExportedChatInvite, res: MessagesExportedChatInvite},
   'messages.deleteRevokedExportedChatInvites': {req: MessagesDeleteRevokedExportedChatInvites, res: boolean},
   'messages.deleteExportedChatInvite': {req: MessagesDeleteExportedChatInvite, res: boolean},
+  'messages.revokeExportedChatInvite': {req: MessagesRevokeExportedChatInvite, res: boolean},
   'messages.getAdminsWithInvites': {req: MessagesGetAdminsWithInvites, res: MessagesChatAdminsWithInvites},
   'messages.getChatInviteImporters': {req: MessagesGetChatInviteImporters, res: MessagesChatInviteImporters},
   'messages.setHistoryTTL': {req: MessagesSetHistoryTTL, res: Updates},

@@ -7,9 +7,13 @@ const authMessageIdsBySentMessages = new WeakMap<object, Set<string>>();
 
 export const AUTH_METHODS_WITH_RAW_ERRORS = new Set(['auth.sendCode', 'auth.signIn', 'auth.checkPassword']);
 
+// * their params are join keys: an invite link, or its code
+const INVITE_LINK_METHODS = new Set(['messages.revokeExportedChatInvite', 'messages.checkChatInvite', 'messages.importChatInvite']);
+
+// The methods whose params and payloads never reach a log: sign-in ones and the ones that carry an invite link.
 export function getAuthMethod(method: unknown, params: any): string | undefined {
   if(typeof method !== 'string') return;
-  if(method.startsWith('auth.')) return method;
+  if(method.startsWith('auth.') || INVITE_LINK_METHODS.has(method)) return method;
 
   if(method === 'invokeWithReCaptcha' && typeof params?.query?._ === 'string' && params.query._.startsWith('auth.')) {
     return params.query._;

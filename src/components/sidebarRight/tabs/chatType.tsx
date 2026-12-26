@@ -1,7 +1,7 @@
-import {Component, createSignal} from 'solid-js';
+import {Component, createEffect, createSignal, Show} from 'solid-js';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
-import {Chat, ChatFull, ExportedChatInvite} from '@layer';
+import {Chat, ChatFull} from '@layer';
 import Button from '@components/button';
 import {setButtonLoader} from '@components/putPreloader';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
@@ -10,10 +10,8 @@ import Row from '@components/rowTsx';
 import {toastNew} from '@components/toast';
 import {UsernameInputField} from '@components/usernameInputField';
 import {i18n} from '@lib/langPack';
-import showPeerPopup from '@components/popups/peer';
 import ButtonCorner from '@components/buttonCorner';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
-import toggleDisability from '@helpers/dom/toggleDisability';
 import rootScope from '@lib/rootScope';
 import Section from '@components/section';
 import UsernamesSection from '@components/usernamesSection';
@@ -26,8 +24,7 @@ import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {type AppChatTypeTab} from '@components/solidJsTabs/tabs';
-import anchorCallback from '@helpers/dom/anchorCallback';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import createChatInviteLink from './createChatInviteLink';
 
 const ChatType: Component = () => {
   const [tab] = useSuperTab<typeof AppChatTypeTab>();
@@ -42,7 +39,6 @@ const ChatType: Component = () => {
     const linkedChatId = (chatFull as ChatFull.channelFull).linked_chat_id;
     const privacySignal = createSignal<'private' | 'public'>();
     const joinToSendSignal = createSignal(false);
-    const joinRequestSignal = createSignal(false);
     const noForwardsSignal = createSignal(false);
     const noForwardsBusySignal = createSignal(false);
     const privacyValues: RadioFormTsxValue<'private' | 'public'>[] = [{
@@ -58,7 +54,6 @@ const ChatType: Component = () => {
     tab.title.replaceChildren(i18n(isBroadcast ? 'ChannelType' : 'GroupType'));
 
     const publicContainer = document.createElement('div');
-    let joinRequestSection: HTMLElement;
     let onChange = () => {};
     const onPrivacyChange = (value: 'private' | 'public') => {
       privacySignal[1](value);
@@ -68,11 +63,11 @@ const ChatType: Component = () => {
       a[0].forEach((container) => container.classList.remove('hide'));
       a[1].forEach((container) => container.classList.add('hide'));
 
-      onChange();
-
-      if(joinRequestSection && !linkedChatId && !isBroadcast) {
-        joinRequestSection.classList.toggle('hide', value !== 'public');
+      if(value === 'private' && !inviteLink.link()) {
+        inviteLink.load();
       }
+
+      onChange();
     };
 
     const section = wrapSolidComponent(() => (
@@ -99,55 +94,51 @@ const ChatType: Component = () => {
       }
     });
 
-    const inviteLinkSignal = createSignal((chatFull.exported_invite as ExportedChatInvite.chatInviteExported).link);
+    const inviteLink = createChatInviteLink({
+      chatId,
+      managers: tab.managers,
+      listenerSetter: tab.listenerSetter,
+      // * it is shown, and loaded, only while Private is selected
+      makingPrivate: true
+    });
 
     const btnRevoke = Button('btn-primary btn-transparent danger', {icon: 'delete', text: 'RevokeLink'});
+    attachClickEvent(btnRevoke, inviteLink.revoke, {listenerSetter: tab.listenerSetter});
 
-    attachClickEvent(btnRevoke, () => {
-      showPeerPopup('revoke-link', {
-        buttons: [{
-          langKey: 'RevokeButton',
-          callback: () => {
-            const toggle = toggleDisability([btnRevoke], true);
-
-            tab.managers.appProfileManager.getChatInviteLink(chatId, true).then((link) => {
-              toggle();
-              inviteLinkSignal[1](link);
-            });
-          }
-        }],
-        titleLangKey: 'RevokeLink',
-        descriptionLangKey: 'RevokeAlert'
+    const privateSection = wrapSolidComponent(() => {
+      createEffect(() => {
+        btnRevoke.disabled = inviteLink.revoking();
       });
-    }, {listenerSetter: tab.listenerSetter});
 
-    const privateSection = wrapSolidComponent(() => (
-      <Section>
-        <Row
-          clickable={() => {
-            copyTextToClipboard(inviteLinkSignal[0]());
-            toastNew({langPackKey: 'LinkCopied'});
-          }}
-        >
-          <Row.Title>{inviteLinkSignal[0]()}</Row.Title>
-          <Row.Subtitle>{i18n(isBroadcast ? 'ChannelPrivateLinkHelp' : 'MegaPrivateLinkHelp')}</Row.Subtitle>
-        </Row>
-        {btnRevoke}
-      </Section>
-    ), tab.middlewareHelper.get());
+      return (
+        <div>
+          <Show when={inviteLink.link()}>
+            <Section caption={inviteLink.isOlder() ? <span role="status">{i18n('Teagram.InviteLink.StillWorks')}</span> : undefined}>
+              <Row
+                clickable={() => {
+                  copyTextToClipboard(inviteLink.link());
+                  toastNew({langPackKey: 'LinkCopied'});
+                }}
+              >
+                <Row.Title>{inviteLink.link()}</Row.Title>
+                <Row.Subtitle>{i18n(isBroadcast ? 'ChannelPrivateLinkHelp' : 'MegaPrivateLinkHelp')}</Row.Subtitle>
+              </Row>
+              {btnRevoke}
+            </Section>
+          </Show>
+        </div>
+      );
+    }, tab.middlewareHelper.get());
 
     const inputWrapper = document.createElement('div');
     inputWrapper.classList.add('input-wrapper');
 
-    const placeholder = 't.me/';
-
-    let changedPrivacy: boolean, changedJoinToSend: boolean, changedJoinRequest: boolean;
+    let changedPrivacy: boolean, changedJoinToSend: boolean;
     onChange = () => {
-      changedPrivacy = (privacySignal[0]() === 'private' && (originalValue !== placeholder)) ||
+      changedPrivacy = (privacySignal[0]() === 'private' && !!originalValue) ||
         (linkInputField.isValidToChange() && linkInputField.input.classList.contains('valid'));
-      changedJoinToSend = !isBroadcast && joinToSendSignal[0]() !== originalJoinToSend;
-      changedJoinRequest = joinRequestSignal[0]() !== originalJoinRequest;
-      applyBtn.classList.toggle('is-visible', changedPrivacy || changedJoinToSend || changedJoinRequest);
+      changedJoinToSend = !!linkedChatId && !isBroadcast && joinToSendSignal[0]() !== originalJoinToSend;
+      applyBtn.classList.toggle('is-visible', changedPrivacy || changedJoinToSend);
 
       const {error} = linkInputField;
       const isPurchase = error?.type === 'USERNAME_PURCHASE_AVAILABLE';
@@ -155,21 +146,20 @@ const ChatType: Component = () => {
     };
 
     const linkInputField = new UsernameInputField({
-      label: 'SetUrlPlaceholder',
+      label: 'Username',
       name: 'group-public-link',
       plainText: true,
       listenerSetter: tab.listenerSetter,
-      availableText: 'Link.Available',
-      invalidText: 'Link.Invalid',
-      takenText: 'Link.Taken',
+      availableText: 'EditProfile.Username.Available',
+      invalidText: 'EditProfile.Username.Invalid',
+      takenText: 'EditProfile.Username.Taken',
       onChange: onChange,
-      peerId: chatId.toPeerId(true),
-      head: placeholder
+      peerId: chatId.toPeerId(true)
     }, tab.managers);
 
     const {setUsername, element: p} = purchaseUsernameCaption();
 
-    const originalValue = placeholder + (getPeerEditableUsername(chat as Chat.channel) || '');
+    const originalValue = getPeerEditableUsername(chat as Chat.channel) || '';
 
     inputWrapper.append(linkInputField.container);
 
@@ -240,23 +230,9 @@ const ChatType: Component = () => {
           await changePrivacy();
         }
 
-        if(changedJoinToSend || changedJoinRequest) {
+        if(changedJoinToSend) {
           const joinToSendValue = joinToSendSignal[0]();
-          const joinRequestValue = joinRequestSignal[0]();
-          const callbacks = [
-            changedJoinToSend && (() => tab.managers.appChatsManager.toggleJoinToSend(
-              chatId,
-              joinToSendValue
-            )),
-            changedJoinRequest && (() => tab.managers.appChatsManager.toggleJoinRequest(
-              chatId,
-              joinRequestValue
-            ))
-          ].filter(Boolean);
-
-          for(const callback of callbacks) {
-            await handleChannelsTooMuch(callback);
-          }
+          await handleChannelsTooMuch(() => tab.managers.appChatsManager.toggleJoinToSend(chatId, joinToSendValue));
         }
 
         tab.close();
@@ -268,108 +244,32 @@ const ChatType: Component = () => {
 
     tab.scrollable.append(section, privateSection, publicContainer);
 
-    let originalJoinToSend: boolean, originalJoinRequest: boolean;
-    // a channel gets the same approval switch: it gates its invite links, and it is the only place
-    // where the guard bot behind those approvals can be seen and taken off again
-    {
-      const canToggleJoinRequest = () => {
-        if(isBroadcast) return true;
-        return linkedChatId ? joinToSendSignal[0]() : privacySignal[0]() === 'public';
-      };
-
-      const toggleJoinRequestVisibility = () => {
-        if(!canToggleJoinRequest() && joinRequestSignal[0]()) {
-          joinRequestSignal[1](false);
-        }
-      };
-
+    let originalJoinToSend: boolean;
+    // * a discussion group's own switch. Join approval is not offered: the server has none
+    if(linkedChatId && !isBroadcast) {
       const onChatUpdate = () => {
         originalJoinToSend = !!(chat as Chat.channel).pFlags.join_to_send;
-        originalJoinRequest = !!(chat as Chat.channel).pFlags.join_request;
         joinToSendSignal[1](originalJoinToSend);
-        joinRequestSignal[1](originalJoinRequest);
-        toggleJoinRequestVisibility();
         onChange();
       };
 
-      let sectionCaption!: HTMLElement;
-      const section = joinRequestSection = wrapSolidComponent(() => (
-        <Section
-          name={isBroadcast ? undefined : 'ChannelSettingsJoinTitle'}
-          // filled in by updateCaption below (it names the guard bot)
-          caption={true}
-          captionRef={(element) => sectionCaption = element}
-        >
-          <>
-            {!isBroadcast && (
-              <Row classList={{hide: !linkedChatId}}>
-                <Row.CheckboxFieldToggle>
-                  <CheckboxFieldTsx
-                    signal={joinToSendSignal}
-                    toggle
-                    onChange={() => {
-                      toggleJoinRequestVisibility();
-                      onChange();
-                    }}
-                  />
-                </Row.CheckboxFieldToggle>
-                <Row.Title>{i18n('ChannelSettingsJoinToSend')}</Row.Title>
-              </Row>
-            )}
-            <Row classList={{hide: !canToggleJoinRequest()}}>
-              <Row.CheckboxFieldToggle>
-                <CheckboxFieldTsx
-                  signal={joinRequestSignal}
-                  toggle
-                  onChange={onChange}
-                />
-              </Row.CheckboxFieldToggle>
-              <Row.Title>{i18n(
-                isBroadcast ? 'ChannelSettingsJoinRequestChannel' : 'ChannelSettingsJoinRequest'
-              )}</Row.Title>
-            </Row>
-          </>
+      const section = wrapSolidComponent(() => (
+        <Section name="ChannelSettingsJoinTitle" caption="ChannelSettingsJoinToSendInfo">
+          <Row>
+            <Row.CheckboxFieldToggle>
+              <CheckboxFieldTsx
+                signal={joinToSendSignal}
+                toggle
+                onChange={onChange}
+              />
+            </Row.CheckboxFieldToggle>
+            <Row.Title>{i18n('ChannelSettingsJoinToSend')}</Row.Title>
+          </Row>
         </Section>
       ), tab.middlewareHelper.get());
 
       addChatUpdateListener(onChatUpdate);
       onChatUpdate();
-
-      // a guard bot (channelFull.guard_bot_id) greets new members through its own mini app instead of
-      // the admins approving them by hand — surface which bot it is, and let the admin open its rights
-      const updateCaption = async() => {
-        const guardBotId = (await tab.managers.appProfileManager.getCachedFullChat(chatId) as ChatFull.channelFull)?.guard_bot_id;
-        const nodes: (Node | string)[] = [
-          i18n(linkedChatId && !isBroadcast ? 'ChannelSettingsJoinToSendInfo' : 'ChannelSettingsJoinRequestInfo')
-        ];
-
-        // the bot is named by its @username, like on iOS — a display title says much less about
-        // which bot this actually is, and a bot without one gets no mention at all
-        const guardBotUsername = guardBotId &&
-          getPeerActiveUsernames(await tab.managers.appUsersManager.getUser(guardBotId.toUserId()))[0];
-        if(guardBotUsername) {
-          const peerId = guardBotId.toPeerId(false);
-          const anchor = anchorCallback(async() => {
-            const participant = await tab.managers.appProfileManager.getParticipant(chatId, peerId);
-            if(participant) {
-              hotReloadGuard.tabs.openUserPermissionsTab(tab.slider, chatId, participant, true);
-            }
-          });
-          // * keeps its @ in front inside a right-to-left sentence
-          anchor.dir = 'ltr';
-          anchor.append('@' + guardBotUsername);
-          nodes.push(' ', i18n('GuardBotManagedBy', [anchor]));
-        }
-
-        sectionCaption.replaceChildren(...nodes);
-      };
-
-      await updateCaption();
-      tab.listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
-        if(chatId === updatedChatId) {
-          updateCaption();
-        }
-      });
 
       tab.scrollable.append(section);
     }
@@ -409,7 +309,7 @@ const ChatType: Component = () => {
       tab.scrollable.append(section);
     }
 
-    onPrivacyChange(originalValue !== placeholder || getPeerActiveUsernames(chat as Chat.channel).length ? 'public' : 'private');
+    onPrivacyChange(originalValue || getPeerActiveUsernames(chat as Chat.channel).length ? 'public' : 'private');
     linkInputField.setOriginalValue(originalValue, true);
   })());
 

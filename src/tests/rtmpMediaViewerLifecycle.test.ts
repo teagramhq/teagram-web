@@ -89,8 +89,10 @@ vi.mock('@helpers/dom/safePlay', () => ({default: vi.fn()}));
 vi.mock('@components/rtmp/adminStreamPopup', () => ({AdminStreamPopup: vi.fn()}));
 vi.mock('solid-js/web', () => ({render: vi.fn()}));
 vi.mock('@components/popups/shareUrl', () => ({default: vi.fn()}));
+vi.mock('@lib/calls/callAccount', () => ({showCallAccount: async() => true}));
 
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
+import shareUrlToPeers from '@components/popups/shareUrl';
 import deferred from './helpers/deferred';
 
 
@@ -247,5 +249,20 @@ describe('RTMP media viewer call ownership', () => {
     expect(schedule).not.toHaveBeenCalled();
     expect(mocks.currentCall).toBe(call);
     schedule.mockRestore();
+  });
+});
+
+describe('RTMP media viewer forwarding', () => {
+  it('shares the link of now, not the one it opened with', async() => {
+    const viewer = new AppMediaViewerRtmp('https://web.teagram.io/#~revoked');
+    const call = makeCall('a', -5 as PeerId);
+    Object.assign(viewer as any, {joinedCall: call, peerId: call.peerId, managers: call.managers});
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockResolvedValue('https://web.teagram.io/#~live');
+
+    await (viewer as any).onForward();
+
+    expect(getShareUrl).toHaveBeenCalledWith(5, call.managers);
+    expect(shareUrlToPeers).toHaveBeenCalledWith(expect.objectContaining({url: 'https://web.teagram.io/#~live'}));
+    getShareUrl.mockRestore();
   });
 });
