@@ -586,7 +586,19 @@ describe('a chat cached as private that the server has made public', () => {
     await settle();
 
     expect(exports(server.calls)).toBe(0);
-    expect(screen.link()).toBeUndefined();
+    // * Invite Links shows the public link the answer brought
+    expect(screen.link()).toBe(component === ChatInviteLinks ? 'web.teagram.io/#~username' : undefined);
+  });
+
+  it('has its public link, not its invite link, shown on Invite Links', async() => {
+    const {manager} = createServer(OLD);
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+
+    expect(screen.link()).toBe('web.teagram.io/#~username');
+    expect(screen.canRevoke()).toBe(false);
   });
 
   it('gets one once its admin picks Private', async() => {

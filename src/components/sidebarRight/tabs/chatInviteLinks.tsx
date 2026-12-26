@@ -8,6 +8,7 @@ import {ChatInviteLink, getChatInviteLinksInitArgs} from './chatInviteLinkShared
 import createChatInviteLink from './createChatInviteLink';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
+import rootScope from '@lib/rootScope';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import type {AppChatInviteLinksTab} from '@components/solidJsTabs/tabs';
 
@@ -17,8 +18,19 @@ const ChatInviteLinks: Component = () => {
   const {chatId} = tab.payload;
   const p = tab.payload.p ?? getChatInviteLinksInitArgs();
 
-  // * a public chat's row waits for its link: one that cannot be built leaves no empty row
+  // a public chat's link is its username, an invite link of its own is not made here
+  const [username, setUsername] = createSignal<string>();
+  // * its row waits for the link: one that cannot be built leaves no empty row
   const [usernameShown, setUsernameShown] = createSignal(false);
+  const readUsername = async() => {
+    const chat = await tab.managers.appChatsManager.getChat(chatId);
+    setUsername(getPeerActiveUsernames(chat)[0]);
+  };
+
+  // * a fresh read of the chat can say it is public while the cached one did not
+  tab.listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
+    if(updatedChatId === chatId) readUsername();
+  });
 
   const invite = createChatInviteLink({
     chatId,
@@ -27,13 +39,10 @@ const ChatInviteLinks: Component = () => {
   });
 
   promiseCollector.collect((async() => {
-    const [chat, isBroadcast] = await Promise.all([
-      tab.managers.appChatsManager.getChat(chatId),
+    const [, isBroadcast] = await Promise.all([
+      readUsername(),
       tab.managers.appChatsManager.isBroadcast(chatId)
     ]);
-
-    // a public chat's link is its username, an invite link of its own is not made here
-    const username = getPeerActiveUsernames(chat)[0];
 
     // title is set by the scaffold (title: 'InviteLinks')
     tab.container.classList.add('chat-folders-container', 'chat-discussion-container');
@@ -60,7 +69,7 @@ const ChatInviteLinks: Component = () => {
       className: 'danger',
       text: 'RevokeLink',
       onClick: invite.revoke,
-      verify: () => !username && !!invite.link() && !invite.revoking()
+      verify: () => !username() && !!invite.link() && !invite.revoking()
     }];
 
     const inviteLink = new ChatInviteLink({
@@ -70,7 +79,13 @@ const ChatInviteLinks: Component = () => {
 
     const inviteLinkSection = wrapSolidComponent(() => {
       createEffect(() => {
-        if(username) return;
+        const name = username();
+        if(name) {
+          setUsernameShown(false);
+          inviteLink.setUsername(name).then(() => setUsernameShown(!!inviteLink.url));
+          return;
+        }
+
         const link = invite.link();
         if(link) inviteLink.setUrl(link);
         else inviteLink.clearUrl();
@@ -78,7 +93,7 @@ const ChatInviteLinks: Component = () => {
 
       return (
         <div>
-          <Show when={username ? usernameShown() : invite.link()}>
+          <Show when={username() ? usernameShown() : invite.link()}>
             <Section
               name="InviteLink"
               caption={invite.isOlder() ? <span role="status">{i18n('Teagram.InviteLink.StillWorks')}</span> : undefined}
@@ -92,8 +107,7 @@ const ChatInviteLinks: Component = () => {
 
     tab.scrollable.append(stickerContainer, caption, inviteLinkSection);
 
-    if(username) inviteLink.setUsername(username).then(() => setUsernameShown(!!inviteLink.url));
-    else invite.load();
+    if(!username()) invite.load();
 
     const player = await (await p.animationData)({
       container: stickerContainer,
