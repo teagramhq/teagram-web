@@ -30,9 +30,9 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
   private static card: string;
 
   private static async tryGetStoredEncryptionHash() {
-    // * throws where the browser denies storage: there is no handoff to take then, and the worker still decides
-    this.card = sessionStorage.card;
     const storedBase64Key = takeEncryptionKeyHandoff();
+    // * throws where the browser denies storage: there is no handoff then, and the worker still decides
+    this.card = sessionStorage.card;
 
     if(storedBase64Key) {
       const keyAsBuffer = new Uint8Array(atob(storedBase64Key).split('').map(c => c.charCodeAt(0)));

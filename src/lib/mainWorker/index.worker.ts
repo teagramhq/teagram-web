@@ -21,7 +21,7 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
-import startServerSettings, {isCustomServer, parseSignInTheme, readSettingsBeforeStart, replacingPageSettings, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
+import startServerSettings, {isCustomServer, parseSignInTheme, readSettingsBeforeStart, replacingPageSettings, ServerSettings, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
 import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
@@ -107,7 +107,9 @@ function finishLogOut() {
 }
 
 /** Over the channel of the settings a user changes, ahead of the reply the page waits for */
-function sendSettings(settings: StateSettings, source: MessageEventSource) {
+function sendSettings(settingsOfServer: ServerSettings, source: MessageEventSource) {
+  // * which card theme the server has taken is for its own record: the page has no such setting
+  const {takenSignInTheme, ...settings} = settingsOfServer;
   port.invokeVoid('event', {
     name: 'settings_updated',
     args: [{key: 'settings', value: settings, settings}],

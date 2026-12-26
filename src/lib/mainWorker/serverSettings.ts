@@ -12,8 +12,7 @@ const log = logger('server-settings');
 let queue: Promise<unknown> = Promise.resolve();
 
 export function isCustomServer() {
-  const serverId = getActiveServerId();
-  return serverId !== 'default' && serverId !== 'server-selection';
+  return getActiveServerId().startsWith('custom-');
 }
 
 /** A page keeps to the default server's common store: its name is fixed before the page knows its server */
@@ -32,7 +31,7 @@ function getTakenThemeStore() {
 /** What a tab has kept of the card shown before its server was chosen, `<when> <theme>` */
 export function parseSignInTheme(kept: string | null) {
   const [when, theme] = kept?.split(' ') || [];
-  if(theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted') {
+  if(/^\d+$/.test(when) && (theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted')) {
     return {when, theme: theme as AppTheme['name']};
   }
 }
@@ -40,7 +39,7 @@ export function parseSignInTheme(kept: string | null) {
 export type SignInTheme = ReturnType<typeof parseSignInTheme>;
 
 /** A server's settings with the card theme it has taken: one record, so the theme is not saved without it */
-type ServerSettings = StateSettings & {takenSignInTheme?: string};
+export type ServerSettings = StateSettings & {takenSignInTheme?: string};
 
 /**
  * The theme of the sign-in card a tab has, unless a server has taken it. This server's own settings say so too, where the

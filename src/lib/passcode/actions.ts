@@ -4,7 +4,7 @@ import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import settleAll from '@helpers/settleAll';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
-import {getServerStoragePrefix} from '@config/serverContext';
+import {getActiveServerId} from '@config/serverContext';
 
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage, {type PasscodeStorageValue} from '@lib/commonStateStorage';
@@ -347,7 +347,9 @@ export function usePasscodeActions() {
       const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
       await commonStateStorage.setDurably({settings: recoveredSettings});
       // * the page of a custom server has its own settings but for this part
-      setAppSettingsSilent(getServerStoragePrefix() ? {passcode: recoveredSettings.passcode} : recoveredSettings);
+      // * by the id, not by `isCustomServer` of the worker: a startup export for this costs more than the bundle has
+      const isCustomServer = getActiveServerId().startsWith('custom-');
+      setAppSettingsSilent(isCustomServer ? {passcode: recoveredSettings.passcode} : recoveredSettings);
       if(apiManagerProxy.hasSentAllStates) {
         const [, setAppSettings] = useAppSettings();
         await setAppSettings('passcode', 'enabled', true);

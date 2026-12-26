@@ -853,6 +853,9 @@ describe('the settings of a custom server and of the default one', () => {
     const tab = await start();
     const expected = {theme: 'night', messagesTextSize: 18, lastThemeNames: {dark: 'night', light: 'light'}};
     expect(tab.settings).toMatchObject(expected);
+    // * the record of what the server has taken stays with the server
+    expect(tab.sent).not.toHaveProperty('takenSignInTheme');
+    expect(tab.lockScreenSettings).not.toHaveProperty('takenSignInTheme');
     expect(await read(OWN, 'settings')).toMatchObject(expected);
 
     await tab.change('theme', 'day');
@@ -1010,18 +1013,19 @@ describe('the settings of a custom server and of the default one', () => {
 
   it('takes nothing but a theme from what the tab has kept of the sign-in card', async() => {
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
-    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 purple');
-
-    expect((await start()).settings.theme).toBe('tinted');
+    for(const kept of ['1 purple', 'x night']) {
+      window.sessionStorage.setItem(SIGN_IN_THEME_KEY, kept);
+      expect((await start()).settings.theme).toBe('tinted');
+    }
   });
 
-  it('recovering a passcode setup on the default server gives the page its whole settings, as before', async() => {
-    await signIn('default');
+  it.each(['default', 'server-selection'])('recovering a passcode setup gives the page its whole settings, as before, on %s', async(serverId) => {
+    await signIn(serverId);
     await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
-    await (await start('default')).enablePasscode(PASSCODE);
+    await (await start(serverId)).enablePasscode(PASSCODE);
     await write(COMMON, 'passcode', {...await read(COMMON, 'passcode'), recoveryPending: true});
-    const page = await openPage('default');
-    await openWorker('default');
+    const page = await openPage(serverId);
+    await openWorker(serverId);
     const setPageSettings = vi.fn();
     invoke.setPageSettings = setPageSettings;
 

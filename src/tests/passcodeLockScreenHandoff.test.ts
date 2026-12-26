@@ -3,10 +3,11 @@ import {beforeEach, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   saveKey: vi.fn(),
+  takeHandoff: vi.fn(),
   lockScreen: vi.fn((): null => null)
 }));
 vi.mock('@lib/apiManagerProxy', () => ({default: {invoke: mocks.invoke}}));
-vi.mock('@lib/passcode/keyHandoff', () => ({takeEncryptionKeyHandoff: () => btoa('k'.repeat(32))}));
+vi.mock('@lib/passcode/keyHandoff', () => ({takeEncryptionKeyHandoff: mocks.takeHandoff}));
 vi.mock('@lib/passcode/keyStore', () => ({default: {save: mocks.saveKey}}));
 vi.mock('@lib/solidjs/lockScreenHotReloadGuardProvider', () => ({default: (props: any) => props.children}));
 vi.mock('@components/appNavigationController', () => ({default: {}}));
@@ -27,6 +28,7 @@ const refuse = () => Promise.reject(new Error('the logout could not be finished'
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  mocks.takeHandoff.mockReturnValue(btoa('k'.repeat(32)));
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -82,5 +84,7 @@ it('leaves it to the worker to lock where the browser denies session storage', a
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   expect(mocks.invoke).toHaveBeenCalledWith('isLocked', undefined);
   expect(console.error).toHaveBeenCalledWith('key handoff', expect.objectContaining({name: 'SecurityError'}));
+  // * which also removes the key an older build left on disk, whatever the tab storage does
+  expect(mocks.takeHandoff).toHaveBeenCalled();
   denied.mockRestore();
 });
