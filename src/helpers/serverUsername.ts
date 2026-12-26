@@ -1,0 +1,57 @@
+import {
+  SERVER_LOGIN_USERNAME_KEY,
+  SERVER_REGISTER_AFTER_SELECTION_KEY,
+  SERVER_USERNAME_DRAFT_KEY
+} from '@config/serverSelection';
+
+// A username carried across the reload a server change causes, with the server it was typed for:
+// it is only ever shown, or sent, there.
+// False when a typed name could not be kept: the caller then stays where it is, so it isn't lost.
+function store(key: string, host: string, username: string) {
+  try {
+    if(username) sessionStorage.setItem(key, JSON.stringify({host, username}));
+    else sessionStorage.removeItem(key);
+    return true;
+  } catch(error) {
+    console.error('Could not keep the username', error);
+    return !username;
+  }
+}
+
+function take(key: string, host: string) {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
+    sessionStorage.removeItem(key);
+    return value?.host === host && typeof value.username === 'string' ? value.username as string : '';
+  } catch(error) {
+    // the name of the error only: a parse message quotes what was stored
+    console.error('Could not read the kept username', (error as Error).name);
+    return '';
+  }
+}
+
+// typed, not submitted
+export const storeUsernameDraft = (host: string, username: string) => store(SERVER_USERNAME_DRAFT_KEY, host, username);
+export const takeUsernameDraft = (host: string) => take(SERVER_USERNAME_DRAFT_KEY, host);
+// submitted with "Next": sent once the server is there
+export const storeUsernameToSubmit = (host: string, username: string) => store(SERVER_LOGIN_USERNAME_KEY, host, username);
+export const takeUsernameToSubmit = (host: string) => take(SERVER_LOGIN_USERNAME_KEY, host);
+
+// Takes back what "Next" or "Create account" carries to a later load, for a newer link or a switch
+// that did not happen. The name stays, as a draft
+export function cancelCarriedPress(host: string) {
+  const username = takeUsernameToSubmit(host);
+  if(username) storeUsernameDraft(host, username);
+  try {
+    sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+  } catch(error) {
+    console.error('Could not drop the pressed "Create account"', error);
+  }
+}
+
+const CARRIED_INPUT = 'carried-username';
+
+// The `input` for the name that the card drawn before the app hands to the app's card, which is not
+// an edit by the visitor
+export const createCarriedInputEvent = () => new CustomEvent('input', {bubbles: true, detail: CARRIED_INPUT});
+export const isCarriedInput = (event: Event) => (event as CustomEvent).detail === CARRIED_INPUT;

@@ -4,51 +4,61 @@ import {hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileCont
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
+  SERVER_CHANGE_KEY,
   SERVER_CHOICE_KEY,
-  SERVER_TARGET_KEY,
+  SERVER_READY_KEY,
   DiscoveredServer,
-  cleanServerHost,
-  forgetServer,
-  formatServerKeyId,
-  formatSPKIFingerprint,
   getSavedServerTarget,
   getServerConnectSources,
-  getServerPin,
   getServerProfileId,
+  isOwnServerHost,
   isServerSelectionOrigin,
+  isStorageError,
   normalizeServerHost,
+  OwnServerKeyError,
+  OwnServerKeyListError,
   pinMatches,
   resolveServerProfile,
   setServerSelectionAction,
-  storeSavedServerTarget,
-  websocketConnectionFailureMessage,
   writeServerPin
 } from '@config/serverSelection';
-import type {ServerSelectionAction, ServerSelectionState} from '@config/serverSelection';
+import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
-import type {FormatterArguments, LangPackKey} from '@lib/langPack';
-import {i18n} from '@lib/langPack';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
-import focusWhenSettled from '@helpers/dom/focusWhenSettled';
-
-import styles from '@/pages/authFlow.module.scss';
 import '@/materialize.scss';
 import '@/scss/style.scss';
-import {putPreloader} from '@components/putPreloader';
-import {createServerEndpointBlock} from '@components/serverEndpointDetails';
-import {getBootShell, type BootShell} from '@config/bootShell';
-import {getCapturedPrivateUsernameInvite, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
+import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
+import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
+import {hotListen} from '@helpers/hotModule';
+import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import type {ServerCard} from './bootstrapServerCard';
+import type {BootShellString} from '@config/bootShell';
+
+// Never called, and nothing here may call it: this popup starts the app's workers. A lazy import of it
+// from the entry is what lets the bundler keep the modules it shares with the app in one chunk.
+// Without one each is a request of its own on the way to the chat list, which the performance gate counts.
+(globalThis as any).__TEAGRAM_CHUNK_ANCHOR__ = () => import('@components/popups/simpleConfirmation');
 
 declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 
-const SERVER_READY_KEY = 'teagram.server-ready.v1';
-const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
-const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
-let keepDefaultInviteInDocument = false;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
+
+// A link opened from here on is newer than a "Next" or "Create account" carried across a reload,
+// which it takes back. Nothing of the link is kept
+hotListen(import.meta.hot, window, 'hashchange', () => {
+  if(!location.hash.startsWith('#~')) return;
+  let choice = '';
+  try {
+    choice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
+  } catch(error) {
+    console.error('Could not read the saved server', error);
+  }
+  cancelCarriedPress(normalizeChoice(choice));
+});
 
 function hasPrivateUsernameInviteAccountHandoff() {
   return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) && new URLSearchParams(location.search).has('account');
@@ -72,7 +82,7 @@ async function rejectPendingPrivateUsernameInviteHandoff(
   return reject(reason);
 }
 
-type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void};
+type CrossServerRouter = {route: (fragment: string, allowCaptured?: boolean) => Promise<boolean>, listen: (target?: Window) => () => void, handedOver: () => Promise<boolean>};
 let crossServerRouter: CrossServerRouter | undefined;
 let crossServerRouterPromise: Promise<CrossServerRouter> | undefined;
 
@@ -84,26 +94,6 @@ function setConnectPolicy(host: string, target?: MtprotoTarget, enforceInCurrent
 
 function setServerSelectionPolicy() {
   setConnectPolicyContent('\'self\' https: wss:');
-}
-
-function focusChangeServerButtonWhenMounted() {
-  const focusButton = (observer: MutationObserver) => {
-    const button = document.querySelector<HTMLButtonElement>('[aria-label="Change server"]');
-    if(button) {
-      observer.disconnect();
-      // the card focuses its own input once its entrance settles; this has to land after it
-      focusWhenSettled(button, () => button.isConnected);
-      return true;
-    }
-    return false;
-  };
-  const observer = new MutationObserver((_, currentObserver) => {
-    if(!focusButton(currentObserver) && !document.body.classList.contains('has-auth-pages')) {
-      currentObserver.disconnect();
-    }
-  });
-  observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
-  focusButton(observer);
 }
 
 function setConnectPolicyContent(sources: string, enforceInCurrentDocument = false) {
@@ -168,12 +158,6 @@ function addError(card: HTMLElement, message: string) {
   card.append(error);
 }
 
-function serverDiscoveryErrorMessage(host: string, error: unknown) {
-  const message = error instanceof Error ? error.message : '';
-  return /not a Teagram server/i.test(message) ? message :
-    `Could not reach ${host}. Check that it is online and publishes Teagram discovery.`;
-}
-
 async function unregisterServiceWorkers(serverId?: string): Promise<void> {
   if(!('serviceWorker' in navigator)) return;
   const registrations = await navigator.serviceWorker.getRegistrations();
@@ -206,27 +190,21 @@ async function unregisterServiceWorkers(serverId?: string): Promise<void> {
 async function activateServer(
   host: string,
   id: string,
-  target: MtprotoTarget,
-  rememberChoice: string,
-  probeConnection = false,
-  discovered?: DiscoveredServer,
-  autoGuest = false,
-  beforeApp?: () => Promise<unknown>
+  discovered: DiscoveredServer,
+  autoGuest: boolean,
+  beforeApp: (() => Promise<unknown>) | undefined,
+  onUnreachable: () => Promise<void>
 ) {
-  if(probeConnection && target.mode === 'private') {
-    const connected = await probeWebSocket(target.endpoint);
-    if(!connected) {
-      const {card} = showPanel('Could not connect to this server');
-      addError(card, websocketConnectionFailureMessage(host));
-      card.append(createButton('Back', () => showServerPicker(), true));
-      return;
-    }
+  const {target} = discovered;
+  if(!await probeWebSocket(target.endpoint)) {
+    await onUnreachable();
+    return;
   }
 
   setConnectPolicy(host, target, true);
   const previousId = localStorage.getItem(ACTIVE_SERVER_ID_KEY) || 'default';
   try {
-    localStorage.setItem(SERVER_CHOICE_KEY, rememberChoice);
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
     localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
   } catch{
     const {card} = showPanel('Browser storage is unavailable');
@@ -236,18 +214,77 @@ async function activateServer(
 
   if(previousId !== id) {
     await unregisterServiceWorkers();
-    if(host !== DEFAULT_SERVER_HOST || !keepDefaultInviteInDocument) {
-      location.reload();
-      return;
-    }
+    location.reload();
+    return;
   }
 
   setActiveContext(id, host, target, discovered, autoGuest);
-  document.querySelector('.server-picker')?.remove();
+  await releaseServerCard();
   const receivePrivateInvite = beforeApp ||
     (hasDeferredPrivateUsernameInviteAccountHandoff() ? startPrivateUsernameInviteHandoff : undefined);
   await receivePrivateInvite?.();
   await import('./index');
+}
+
+// "Use another server": the server field opens before the app, on the reloaded page. The saved
+// server and its accounts stay until another one is connected.
+function createAppAction(host: string, locked?: boolean): ServerSelectionAction {
+  return {
+    host,
+    locked,
+    change(username = '') {
+      if(!storeUsernameDraft(host, username)) return false;
+      try {
+        sessionStorage.setItem(SERVER_CHANGE_KEY, host);
+      } catch(error) {
+        console.error('Could not prepare server change', error);
+        return false;
+      }
+      location.reload();
+      return true;
+    }
+  };
+}
+
+async function startServerApp(host: string, id: string, discovered: DiscoveredServer) {
+  setActiveContext(id, host, discovered.target, discovered);
+  setConnectPolicy(host, discovered.target, true);
+  setServerSelectionAction(createAppAction(host));
+  // before the app listens for links
+  if(host !== DEFAULT_SERVER_HOST) refuseOpenedLinks(host);
+  if(hasDeferredPrivateUsernameInviteAccountHandoff()) await startPrivateUsernameInviteHandoff();
+  await import('./index');
+}
+
+let serverCard: Promise<ServerCard>;
+// the captures startup has read, so that the card asks about no invite twice
+let startupCaptures: number;
+// What arrives once startup has begun is newer than the page, also a link that arrives while the
+// configuration loads, which startup then reads with the rest
+let linkOpened = false;
+let capturesAtStart: number;
+const noteOpenedLink = () => {
+  linkOpened ||= location.hash.startsWith('#~');
+};
+
+function getServerCard() {
+  return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
+    startupCaptures,
+    openedLinkSinceStartup: () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart,
+    setServerSelectionPolicy,
+    probeWebSocket,
+    unregisterServiceWorkers,
+    routeLink: routeCrossServerFragmentFromBootstrap,
+    inviteHandedOver: () => crossServerRouter?.handedOver() ?? Promise.resolve(true),
+    dropWaitingLink,
+    addingAccount: () => getCurrentAccount() !== 1,
+    startApp: startServerApp
+  }));
+}
+
+// a "Try again" that worked leaves its card to the app's
+async function releaseServerCard() {
+  (await serverCard)?.release();
 }
 
 function probeWebSocket(endpoint: string, signal = new AbortController().signal) {
@@ -308,513 +345,48 @@ async function routeCrossServerFragmentFromBootstrap(fragment: string, allowCapt
   return router.route(fragment, allowCaptured);
 }
 
-async function showServerPicker(initialError?: string) {
-  let savedChoice = '';
-  try {
-    savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
-  } catch{}
-
-  const {card} = showPanel(
-    'Choose your server',
-    'The server operator can read all non-secret chats. Choose a server you trust. Your account and stored data stay with the server you select.'
-  );
-  if(initialError) addError(card, initialError);
-  const form = document.createElement('form');
-  const label = document.createElement('label');
-  label.textContent = 'Server host';
-  const input = document.createElement('input');
-  input.autocomplete = 'off';
-  input.inputMode = 'url';
-  input.spellcheck = false;
-  input.value = savedChoice;
-  input.placeholder = 'your.server.host';
-  label.append(input);
-  const submit = document.createElement('button');
-  submit.type = 'submit';
-  submit.textContent = 'Continue';
-  form.append(label, submit);
-  card.append(form);
-
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    submit.disabled = true;
-    void chooseHost(input.value).finally(() => { submit.disabled = false; });
-  });
-
-  async function chooseHost(value: string) {
-    let host: string;
-    try {
-      host = normalizeServerHost(value);
-    } catch(error) {
-      addError(card, error instanceof Error ? error.message : 'Enter a valid server host');
-      return;
-    }
-
-    let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
-    try {
-      profile = await resolveServerProfile(host);
-    } catch(error) {
-      addError(card, serverDiscoveryErrorMessage(host, error));
-      return;
-    }
-
-    const {server: discovered, pin, pinState, id} = profile;
-    if(pinState === 'mismatch') {
-      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
-      showServerIdentityChanged(discovered, pin!, id);
-      return;
-    }
-
-    if(pinState === 'match') {
-      await activateServer(host, id, discovered.target, host, true, discovered);
-      return;
-    }
-
-    showFirstUseConfirmation(discovered);
-  }
-}
-
-function discoveryErrorKey(error: unknown) {
-  const message = error instanceof Error ? error.message : '';
-  const status = /Server discovery failed \((\d+)\)/.exec(message);
-  if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
-  if(/not a Teagram server/i.test(message)) return 'Teagram.Server.Unsupported';
-  return 'Teagram.Server.Unreachable';
-}
-
-function localizedHost(host: string) {
-  const strong = document.createElement('strong');
-  strong.textContent = host;
-  return strong;
-}
-
-function fingerprintBlock(labelKey: LangPackKey, fingerprint: string) {
-  const block = document.createElement('div');
-  const label = document.createElement('p');
-  label.className = styles.serverSelectionFingerprintLabel;
-  label.append(i18n(labelKey));
-  const value = document.createElement('p');
-  value.className = styles.serverSelectionFingerprint;
-  value.dir = 'ltr';
-  const groups = formatServerKeyId(fingerprint).split('-');
-  for(let index = 0; index < groups.length; index += 4) {
-    const line = document.createElement('span');
-    line.className = styles.serverSelectionFingerprintGroup;
-    line.textContent = groups.slice(index, index + 4).join('-') + (index + 4 < groups.length ? '-' : '');
-    value.append(line);
-    if(index + 4 < groups.length) value.append(document.createElement('wbr'));
-  }
-  block.append(label, value);
-  return block;
-}
-
-function popupContent(...children: Node[]) {
-  const content = document.createElement('div');
-  content.className = styles.serverSelectionPopupContent;
-  content.append(...children);
-  return content;
-}
-
-function popupParagraph(key: LangPackKey, args?: FormatterArguments) {
-  const paragraph = document.createElement('p');
-  paragraph.className = styles.serverSelectionPopupParagraph;
-  paragraph.append(i18n(key, args));
-  return paragraph;
-}
-
-function selectionError(error: unknown) {
-  const code = error instanceof Error ? error.message : '';
-  if(/without a port/i.test(code)) return 'Teagram.Server.AddressPort';
-  if(/not allowed/i.test(code)) return 'Teagram.Server.AddressNotAllowed';
-  if(/valid server host/i.test(code)) return 'Teagram.Server.AddressInvalid';
-  return 'Teagram.Server.SaveFailed';
-}
-
-function createServerSelectionAction(
-  initial: ServerSelectionState,
-  initialActiveHost?: string,
-  keepDefaultInviteInDocument = false,
-  onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
-): ServerSelectionAction {
-  let current = initial;
-  let sequence = 0;
-  const activeHost = initialActiveHost;
-  let blockedServer: DiscoveredServer | undefined;
-  let blockedPin: ReturnType<typeof getServerPin>;
-  let focusReturnTarget: HTMLElement | undefined;
-  const listeners = new Set<(state: ServerSelectionState) => void>();
-
-  const publish = (state: ServerSelectionState) => {
-    current = state;
-    listeners.forEach((listener) => listener(current));
-  };
-
-  const setFailure = (errorKey: string, host: string, retryable = false) => {
-    publish({phase: 'selecting', host, changing: current.changing, errorKey, retryable});
-  };
-
-  const isCurrentRun = (run: number, signal: AbortSignal) => !signal.aborted && run === sequence;
-
-  function restoreActiveServer() {
-    const host = activeHost || current.host;
-    try {
-      sessionStorage.removeItem(SERVER_CHANGE_KEY);
-      sessionStorage.setItem(SERVER_READY_KEY, host);
-    } catch(error) {
-      console.error('Could not prepare server restore', error);
-      setFailure('Teagram.Server.SaveFailed', host);
-      return;
-    }
-    try {
-      sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
-    } catch(error) {
-      console.error('Could not preserve focus while restoring the server', error);
-    }
-    const target = host === DEFAULT_SERVER_HOST && !isServerSelectionOrigin(pageHost) ? buildTarget : getSavedServerTarget(host)?.target;
-    if(target) setConnectPolicy(host, target, true);
-    publish({phase: 'connected', host, changing: false});
-    location.reload();
-  }
-
-  async function showFirstUseConfirmation(
-    discovered: DiscoveredServer,
-    target: HTMLElement | undefined,
-    isCurrent: () => boolean = () => true
-  ) {
-    const extraContent = () => popupContent(
-      createServerEndpointBlock('Advertised WSS endpoint', discovered.target.endpoint),
-      fingerprintBlock('Teagram.Server.Fingerprint', discovered.spkiFingerprint),
-      popupParagraph('Teagram.Server.ConfirmNote')
-    );
-    const {SimpleConfirmationPopup} = await import('@components/popups/simpleConfirmation');
-    await SimpleConfirmationPopup.show({
-      titleLangKey: 'Teagram.Server.ConfirmTitle',
-      descriptionLangKey: 'Teagram.Server.ConfirmText',
-      descriptionArgs: [localizedHost(discovered.host)],
-      button: {langKey: 'Teagram.Server.Confirm'},
-      cancelLangKey: 'Cancel',
-      focusTrap: true,
-      disableTextEnterConfirm: true,
-      scrollable: true,
-      extraContent,
-      focusReturnTarget: target
-    });
-    if(!isCurrent()) return false;
-    try {
-      await writeServerPin(discovered);
-    } catch(error) {
-      console.error('Could not safely pin server fingerprint', error);
-      throw new Error(typeof navigator !== 'undefined' && !navigator.locks ? 'Teagram.Server.PinUnavailable' : 'Teagram.Server.SaveFailed');
-    }
-    return true;
-  }
-
-  async function showIdentityConfirmation(
-    discovered: DiscoveredServer,
-    pin: NonNullable<ReturnType<typeof getServerPin>>,
-    signal: AbortSignal,
-    isCurrent: () => boolean = () => !signal.aborted
-  ) {
-    const extraContent = () => popupContent(
-      createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
-      createServerEndpointBlock('Current WSS endpoint', discovered.target.endpoint),
-      fingerprintBlock('Teagram.Server.PinnedFingerprint', pin.key_fingerprint),
-      fingerprintBlock('Teagram.Server.PresentedFingerprint', discovered.spkiFingerprint),
-      popupParagraph('Teagram.Server.IdentityBlocked'),
-      popupParagraph('Teagram.Server.IdentityCancel')
-    );
-    const profileId = getServerProfileId(discovered.host, discovered.id);
-    let SimpleConfirmationPopup: typeof import('@components/popups/simpleConfirmation').SimpleConfirmationPopup;
-    try {
-      ({SimpleConfirmationPopup} = await import('@components/popups/simpleConfirmation'));
-    } catch(error) {
-      console.error('Could not load server identity confirmation', error);
-      if(isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
-      return;
-    }
-    try {
-      await SimpleConfirmationPopup.show({
-        titleLangKey: 'Teagram.Server.IdentityTitle',
-        descriptionLangKey: 'Teagram.Server.IdentityChanged',
-        descriptionArgs: [localizedHost(discovered.host)],
-        button: {langKey: 'Teagram.Server.IdentityContinue'},
-        cancelLangKey: 'Cancel',
-        focusTrap: true,
-        disableTextEnterConfirm: true,
-        scrollable: true,
-        verticalButtons: true,
-        extraContent,
-        focusReturnTarget
-      });
-    } catch{
-      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
-      return;
-    }
-    if(signal.aborted || !isCurrent()) return;
-
-    try {
-      await SimpleConfirmationPopup.show({
-        titleLangKey: 'Teagram.Server.DeleteTitle',
-        descriptionLangKey: 'Teagram.Server.DeleteText',
-        descriptionArgs: [localizedHost(discovered.host)],
-        button: {langKey: 'Teagram.Server.DeleteConfirm', isDanger: true},
-        cancelLangKey: 'Cancel',
-        focusTrap: true,
-        disableTextEnterConfirm: true,
-        scrollable: true,
-        verticalButtons: true,
-        focusReturnTarget
-      });
-    } catch{
-      if(!signal.aborted && isCurrent()) setFailure('Teagram.Server.KeyMismatch', discovered.host);
-      return;
-    }
-    if(signal.aborted || !isCurrent()) return;
-
-    const run = ++sequence;
-    publish({phase: 'checking', host: discovered.host, changing: current.changing, locked: true});
-    try {
-      await unregisterServiceWorkers(profileId);
-      await forgetServer(discovered.host, profileId);
-      if(signal.aborted || run !== sequence) return;
-      blockedServer = undefined;
-      blockedPin = undefined;
-      await selectHost(discovered.host, signal, run, false);
-    } catch(error) {
-      console.error('Could not delete saved server data', error);
-      if(!signal.aborted && run === sequence) setFailure('Teagram.Server.DeleteFailed', discovered.host);
-    }
-  }
-
-  async function saveAndReload(host: string, signal: AbortSignal, run: number, server?: DiscoveredServer) {
-    if(!isCurrentRun(run, signal)) return;
-    const id = getServerProfileId(host, server?.id);
-    let previousId = 'default';
-    try {
-      previousId = localStorage.getItem(ACTIVE_SERVER_ID_KEY) || 'default';
-    } catch(error) {
-      console.error('Could not read the active server', error);
-      setFailure('Teagram.Server.SaveFailed', host);
-      return;
-    }
-    if(previousId !== id) {
-      try {
-        await unregisterServiceWorkers();
-      } catch(error) {
-        if(!isCurrentRun(run, signal)) return;
-        console.error('Could not close the previous server session', error);
-        setFailure('Teagram.Server.SaveFailed', host);
-        return;
-      }
-      if(!isCurrentRun(run, signal)) return;
-    }
-
-    if(!isCurrentRun(run, signal)) return;
-    try {
-      localStorage.setItem(SERVER_CHOICE_KEY, host);
-      localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
-      if(server) storeSavedServerTarget(server);
-      else localStorage.removeItem(SERVER_TARGET_KEY);
-      sessionStorage.setItem(SERVER_READY_KEY, host);
-    } catch(error) {
-      if(!isCurrentRun(run, signal)) return;
-      console.error('Could not save server choice', error);
-      setFailure('Teagram.Server.SaveFailed', host);
-      return;
-    }
-    if(!isCurrentRun(run, signal)) return;
-    if(keepDefaultInviteInDocument && host === DEFAULT_SERVER_HOST && server) {
-      setActiveContext(id, host, server.target, server);
-      setConnectPolicy(host, server.target, true);
-      publish({phase: 'connected', host});
-      return;
-    }
-    location.reload();
-  }
-
-  async function selectHost(hostInput: string, signal: AbortSignal, run: number, changing: boolean) {
-    const cleaned = cleanServerHost(hostInput);
-    let host: string;
-    try {
-      host = normalizeServerHost(cleaned);
-    } catch(error) {
-      if(run === sequence) setFailure(selectionError(error), cleaned, false);
-      return;
-    }
-
-    if(changing && activeHost === host) {
-      restoreActiveServer();
-      return;
-    }
-
-    publish({phase: 'checking', host, changing, locked: !!current.locked && !changing});
-    let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
-    try {
-      profile = await resolveServerProfile(host, fetch, signal);
-    } catch(error) {
-      if(signal.aborted || run !== sequence) return;
-      console.error('Server discovery failed', error);
-      setFailure(discoveryErrorKey(error), host, discoveryErrorKey(error) === 'Teagram.Server.Unreachable');
-      return;
-    }
-    if(signal.aborted || run !== sequence) return;
-
-    const {server: discovered, pin, pinState} = profile;
-    if(pinState === 'mismatch') {
-      void runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__?.('server-identity-mismatch');
-      blockedServer = discovered;
-      blockedPin = pin;
-      publish({phase: 'checking', host, changing, locked: true});
-      await showIdentityConfirmation(discovered, pin, signal, () => isCurrentRun(run, signal));
-      return;
-    }
-
-    if(pinState === 'first-use') {
-      if(typeof navigator === 'undefined' || !navigator.locks) {
-        setFailure('Teagram.Server.PinUnavailable', host);
-        return;
-      }
-      try {
-        const confirmed = await showFirstUseConfirmation(discovered, focusReturnTarget, () => isCurrentRun(run, signal));
-        if(!confirmed) return;
-      } catch(error) {
-        if(run !== sequence) return;
-        if(error === undefined) {
-          publish({phase: 'selecting', host, changing});
-          return;
-        }
-        console.error('Could not confirm server fingerprint', error);
-        setFailure(error instanceof Error && error.message === 'Teagram.Server.PinUnavailable' ?
-          'Teagram.Server.PinUnavailable' : 'Teagram.Server.SaveFailed', host);
-        return;
-      }
-    }
-
-    if(signal.aborted || run !== sequence) return;
-    if(discovered.target.mode !== 'private') {
-      setFailure('Teagram.Server.Unsupported', host);
-      return;
-    }
-    publish({phase: 'connecting', host, changing, locked: true});
-    const connected = await probeWebSocket(discovered.target.endpoint, signal);
-    if(!isCurrentRun(run, signal)) return;
-    if(!connected) {
-      setFailure('Teagram.Server.WebSocketFailed', host, true);
-      return;
-    }
-    if(onSelected) await onSelected(host, getServerProfileId(host, discovered.id), discovered, signal);
-    else await saveAndReload(host, signal, run, discovered);
-  }
-
-  const action: ServerSelectionAction = {
-    getState: () => current,
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    setHost(host) {
-      sequence++;
-      publish({
-        phase: current.changing ? 'selecting' : current.phase === 'connected' ? 'connected' : 'selecting',
-        host,
-        changing: current.changing,
-        retryable: false
-      });
-    },
-    async select(host, signal, returnTarget) {
-      sequence++;
-      focusReturnTarget = returnTarget || document.querySelector<HTMLElement>('#server-address') || undefined;
-      await selectHost(host, signal, sequence, !!current.changing);
-    },
-    change() {
-      if(current.phase !== 'connected') return;
-      const host = activeHost || current.host;
-      try {
-        sessionStorage.setItem(SERVER_READY_KEY, host);
-        sessionStorage.setItem(SERVER_CHANGE_KEY, host);
-      } catch(error) {
-        console.error('Could not prepare server change', error);
-        publish({...current, errorKey: 'Teagram.Server.SaveFailed'});
-        return;
-      }
-      location.reload();
-    },
-    cancelChange() {
-      if(!current.changing) return;
-      sequence++;
-      restoreActiveServer();
-    },
-    async continueBlocked() {
-      if(blockedServer && blockedPin) {
-        const run = sequence;
-        await showIdentityConfirmation(blockedServer, blockedPin, new AbortController().signal, () => run === sequence);
-      }
-    }
-  };
-
-  return action;
-}
-
-function showServerIdentityChanged(
-  discovered: DiscoveredServer,
-  pin: NonNullable<ReturnType<typeof getServerPin>>,
-  profileId: string,
-  {allowForget = true, allowChooseAnother = true}: {allowForget?: boolean, allowChooseAnother?: boolean} = {}
-) {
-  const mismatch = showPanel('Server identity changed', 'This server no longer matches the identity you pinned. Teagram will not connect with the changed key.');
-  const hostLine = document.createElement('p');
-  hostLine.textContent = `Server: ${discovered.host}`;
-  const oldFingerprint = document.createElement('p');
-  oldFingerprint.className = 'server-picker__fingerprint';
-  oldFingerprint.textContent = `Pinned SPKI SHA-256: ${formatSPKIFingerprint(pin.key_fingerprint)}`;
-  const newFingerprint = document.createElement('p');
-  newFingerprint.className = 'server-picker__fingerprint';
-  newFingerprint.textContent = `Current SPKI SHA-256: ${formatSPKIFingerprint(discovered.spkiFingerprint)}`;
-  mismatch.card.append(
-    hostLine,
-    createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
-    createServerEndpointBlock('Current WSS endpoint', discovered.target.endpoint),
-    oldFingerprint,
-    newFingerprint
-  );
-  if(allowChooseAnother) {
-    mismatch.card.append(createButton('Choose another server', async() => {
-      try {
-        localStorage.removeItem(SERVER_CHOICE_KEY);
-        await showServerPicker();
-      } catch{
-        addError(mismatch.card, 'Browser storage is unavailable');
-      }
-    }));
-  }
-  if(allowForget) {
-    mismatch.card.append(createButton('Forget this server', async() => {
-      try {
-        await unregisterServiceWorkers(profileId);
-        await forgetServer(discovered.host, profileId);
-        if(discovered.host === DEFAULT_SERVER_HOST && keepDefaultInviteInDocument) {
-          await showServerPicker();
-        } else {
-          location.reload();
-        }
-      } catch(error) {
-        addError(mismatch.card, error instanceof Error ? error.message : 'Could not remove this server data');
-      }
-    }, true));
-  }
-}
-
+// A site locked to one server: its card carries the reason and "Try again", and leads to no choice.
 async function bootConfiguredServer(config: {server: string, autoGuest: boolean}, beforeApp?: () => Promise<unknown>) {
   setConnectPolicy(config.server);
-  const {server: discovered, pin, pinState, id} = await resolveServerProfile(config.server);
-  if(pinState === 'mismatch') {
-    if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
-    showServerIdentityChanged(discovered, pin!, id, {allowForget: false, allowChooseAnother: false});
+  const block = async(error?: unknown, reason?: BootShellString) => {
+    if(error) console.error('Could not connect to the configured server', error);
+    const card = await getServerCard();
+    const unsupported = error instanceof Error && /not a Teagram server|discovery failed \(4/i.test(error.message);
+    await card.blocked(
+      config.server,
+      reason || (error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
+        error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
+        isStorageError(error) ? 'Teagram.Server.SaveFailed' :
+          unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
+      // detached from startup: what it throws is told on the card
+      () => void bootConfiguredServer(config, beforeApp).catch(block)
+    );
+  };
+
+  let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
+  try {
+    profile = await resolveServerProfile(config.server);
+  } catch(error) {
+    await block(error);
     return;
   }
 
-  if(pinState === 'first-use') await writeServerPin(discovered);
-  await activateServer(config.server, id, discovered.target, config.server, true, discovered, config.autoGuest, beforeApp);
+  const {server: discovered, pinState, id} = profile;
+  if(pinState === 'mismatch') {
+    if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
+    await block(undefined, 'Teagram.Server.KeyMismatch');
+    return;
+  }
+
+  if(pinState === 'first-use') {
+    try {
+      await writeServerPin(discovered);
+    } catch(error) {
+      await block(error, 'Teagram.Server.SaveFailed');
+      return;
+    }
+  }
+  await activateServer(config.server, id, discovered, config.autoGuest, beforeApp, () => block());
 }
 
 async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
@@ -824,167 +396,43 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     pageHost,
     pinMatches,
     resolveServerProfile,
-    websocketConnectionFailureMessage,
     setServerSelectionPolicy,
     setActiveContext,
     setConnectPolicy,
     setServerSelectionAction,
-    createServerSelectionAction,
+    createAppAction,
     probeWebSocket,
     showPanel,
     addError,
-    serverDiscoveryErrorMessage,
-    showServerIdentityChanged,
+    async showBlocked(host, key, retry) {
+      await (await getServerCard()).blocked(host, key, retry);
+    },
+    releaseBlocked: releaseServerCard,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp: () => import('./index')
   });
 }
 
-function showFirstUseConfirmation(discovered: DiscoveredServer) {
-  const {card} = showPanel(
-    'Confirm this server',
-    'The operator of this server can read all non-secret chats. Continue only if you trust this operator.'
-  );
-  const host = document.createElement('p');
-  host.textContent = `Server: ${discovered.host}`;
-  const fingerprint = document.createElement('p');
-  fingerprint.className = 'server-picker__fingerprint';
-  fingerprint.textContent = `SPKI SHA-256: ${formatSPKIFingerprint(discovered.spkiFingerprint)}`;
-  card.append(
-    host,
-    createServerEndpointBlock('Advertised WSS endpoint', discovered.target.endpoint),
-    fingerprint
-  );
-  card.append(createButton('Confirm and use this server', async() => {
-    try {
-      await writeServerPin(discovered);
-      await activateServer(discovered.host, getServerProfileId(discovered.host, discovered.id), discovered.target, discovered.host, true, discovered);
-    } catch(error) {
-      addError(card, error instanceof Error ? error.message : 'Could not save this server pin');
-    }
-  }));
-  card.append(createButton('Back', () => showServerPicker(), true));
-}
-
-async function startSelectionApp(action: ServerSelectionAction) {
-  setServerSelectionAction(action);
-  setServerSelectionPolicy();
-  if(buildTarget) setActiveContext('server-selection', pageHost, buildTarget);
-  await import('./index');
-}
-
-// The checking state of the sign-in card, drawn before the app loads: its components and the
-// workers they start are bound to a server, so they wait until the saved one is verified.
-function showServerCheckShell(host: string) {
-  const bootShell = getBootShell();
-  if(!bootShell) return () => {};
-
-  const root = document.documentElement;
-  root.style.cssText = bootShell.cssText;
-  root.classList.toggle('night', bootShell.night);
-
-  const shell = document.createElement('div');
-  shell.id = 'auth-pages';
-  shell.className = `whole ${styles.host}`;
-  shell.innerHTML = `<div class="scrollable scrollable-y no-scrollbar ${styles.scrollable}">
-  <div class="${styles.placeholder} ${styles.placeholderTop}"></div>
-  <div class="${styles.cardsContainer}"><div class="${styles.card}">
-    <div>
-      <div class="media-header__sticker ${styles.logoContainer}" style="--sticker-size: 120px;"><img class="${styles.logo}" src="/assets/img/logo.svg" alt="" aria-hidden="true"></div>
-      <div class="media-header__title text-center text-overflow-wrap">Teagram</div>
-      <div class="media-header__subtitle text-center secondary" data-text="Teagram.Server.Subtitle"></div>
-    </div>
-    <div class="input-wrapper"><div class="${styles.serverSelection}">
-      <div class="${styles.serverSelectionHostRow}"><div class="input-field">
-        <input type="text" class="input-field-input" dir="ltr" id="server-address" readonly required>
-        <span class="input-field-placeholder" data-text="Teagram.Server.Placeholder"></span>
-        <div class="input-field-border"></div><label><span data-text="Teagram.Server.Address"></span></label>
-      </div></div>
-      <div class="input-field ${styles.serverSelectionDisabledField}">
-        <input type="text" class="input-field-input is-empty" dir="auto" aria-label="Username" disabled aria-disabled="true" tabindex="-1" required>
-        <div class="input-field-border"></div><label dir="auto">Username</label>
-      </div>
-      <div class="${styles.serverSelectionActions}"><button class="btn-primary btn-color-primary ${styles.serverSelectionProgress}" aria-disabled="true"><span data-text="Teagram.Server.Checking"></span></button></div>
-      <span aria-live="polite" class="${styles.serverSelectionVisuallyHidden}" data-text="Teagram.Server.Checking"></span>
-    </div></div>
-  </div></div>
-  <div class="${styles.placeholder}"></div>
-</div>`;
-  shell.querySelectorAll<HTMLElement>('[data-text]').forEach((element) => {
-    element.textContent = bootShell.strings[element.dataset.text as keyof BootShell['strings']];
-  });
-  const input = shell.querySelector<HTMLInputElement>('#server-address');
-  input.value = input.title = host;
-  input.setAttribute('aria-label', bootShell.strings['Teagram.Server.Address']);
-  const button = shell.querySelector('button');
-  putPreloader(button);
-  const preloader = button.lastElementChild;
-  preloader.setAttribute('aria-hidden', 'true');
-  button.prepend(preloader);
-  document.body.prepend(shell);
-
-  // The app's own sign-in card or chat list replaces the shell in the same task it appears.
-  const observer = new MutationObserver(() => {
-    const authPages = document.querySelectorAll('#auth-pages');
-    if(authPages.length > 1 || !document.body.classList.contains('has-auth-pages')) remove();
-  });
-  function remove() {
-    observer.disconnect();
-    shell.remove();
-  }
-  observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
-  return remove;
-}
-
-// A new tab on a pinned, already active server connects in place. Reloading would give the
-// page a new client id and drop what the service worker holds for it, such as a share target.
-async function connectSavedServer(savedChoice: string, beforeApp?: () => Promise<unknown>) {
-  let host: string;
-  let previousId: string;
+function normalizeChoice(choice: string) {
   try {
-    host = normalizeServerHost(savedChoice);
-    previousId = localStorage.getItem(ACTIVE_SERVER_ID_KEY) || 'default';
-  } catch{
-    return false;
+    return choice ? normalizeServerHost(choice) : '';
+  } catch(error) {
+    console.error('Could not read the saved server address', error);
+    return '';
   }
-
-  setServerSelectionPolicy();
-  let id = 'default';
-  let target: MtprotoTarget | undefined;
-  let discovered: DiscoveredServer | undefined;
-  // A check that settles within a second goes straight to the sign-in card.
-  let removeShell = () => {};
-  const shellTimeout = window.setTimeout(() => removeShell = showServerCheckShell(host), 1000);
-  try {
-    const profile = await resolveServerProfile(host);
-    discovered = profile.server;
-    if(profile.pinState !== 'match' || discovered.target.mode !== 'private') throw undefined;
-    if(!await probeWebSocket(discovered.target.endpoint)) throw undefined;
-    if(previousId !== profile.id) throw undefined;
-    storeSavedServerTarget(discovered);
-    id = profile.id;
-    target = discovered.target;
-  } catch{
-    removeShell();
-    return false;
-  } finally {
-    clearTimeout(shellTimeout);
-  }
-  if(!target || previousId !== id) return false;
-
-  setActiveContext(id, host, target, discovered);
-  setConnectPolicy(host, target, true);
-  setServerSelectionAction(createServerSelectionAction({phase: 'connected', host}, host));
-  await beforeApp?.();
-  await import('./index');
-  return true;
 }
 
-function isDefaultServerChoice(choice: string) {
+// a signed-in user's reload must not flash the sign-in card while the server answers
+function hasSignedInAccount(host: string) {
   try {
-    return normalizeServerHost(choice) === DEFAULT_SERVER_HOST;
-  } catch{
+    const id = localStorage.getItem(ACTIVE_SERVER_ID_KEY) || 'default';
+    const prefix = host === DEFAULT_SERVER_HOST || id === 'default' ? '' : `teagram-${id}:`;
+    return !!localStorage.getItem(prefix + 'number_of_accounts') ||
+      [1, 2, 3, 4].some((account) => !!JSON.parse(localStorage.getItem(`${prefix}account${account}`) || 'null')?.userId);
+  } catch(error) {
+    // the name of the error only: a parse message quotes what was stored
+    console.error('Could not look for a signed-in account', (error as Error).name);
     return false;
   }
 }
@@ -1030,36 +478,39 @@ async function boot() {
       setActiveContext,
       setConnectPolicy,
       setServerSelectionAction,
-      createServerSelectionAction,
+      createAppAction,
       startPrivateUsernameInviteHandoff,
       rejectPendingPrivateUsernameInviteHandoff,
       importApp: () => import('./index'),
-      startSelectionApp
+      startLinkedSelection: async(host, onSelected) => (await getServerCard()).linked(host, onSelected)
     })) return;
   }
 
   const deferredPrivateInviteAccountHandoff = hasDeferredPrivateUsernameInviteAccountHandoff();
-  if(deferredPrivateInviteAccountHandoff) {
-    let savedChoice = '';
-    try {
-      savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
-    } catch{}
-    if(savedChoice && !isDefaultServerChoice(savedChoice)) {
-      if(await connectSavedServer(savedChoice, startPrivateUsernameInviteHandoff)) return;
-    }
-  }
 
   const config = await fetchTeagramDeploymentConfig();
-  const capturedFragment = getCapturedPrivateUsernameInvite();
-  const startupFragment = location.hash.startsWith('#~') ? location.hash :
+  let address = location.hash;
+  // an invite leaves the address as it is captured: a link still there is newer, and replaces it
+  if(address.startsWith('#~')) getCapturedPrivateUsernameInvite(true);
+  let capturedFragment = getCapturedPrivateUsernameInvite();
+  startupCaptures = getPrivateUsernameInviteCaptureCount();
+  let startupFragment = address.startsWith('#~') ? address :
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
+  // the latest link wins: one replaced while it is read is left, and startup begins with the newer one
+  const replaced = () => {
+    const invite = getCapturedPrivateUsernameInvite();
+    return location.hash.startsWith('#~') && location.hash !== address ||
+      invite !== undefined && invite !== capturedFragment;
+  };
   let rejectedStartupFragment = false;
+  let unreadStartupFragment = false;
   if(startupFragment) {
-    const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
+    const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
     const validation = validateStartupFragment(startupFragment, config, pageHost);
     const valid = await validation;
+    if(replaced()) return boot();
     rejectedStartupFragment = !valid;
+    unreadStartupFragment = valid === undefined;
     await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
@@ -1073,6 +524,8 @@ async function boot() {
   }
 
   if(config) {
+    // as below
+    address = startupFragment = capturedFragment = undefined;
     await bootConfiguredServer(config, deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined);
     return;
   }
@@ -1086,71 +539,64 @@ async function boot() {
       readyChoice = sessionStorage.getItem(SERVER_READY_KEY) || '';
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
     } catch{}
+    const savedHost = normalizeChoice(savedChoice);
 
-    if(rejectedStartupFragment && keepDefaultInviteInDocument &&
-      (!savedChoice || !isDefaultServerChoice(savedChoice))) {
-      await showServerPicker();
-      return;
+    // With another server saved, a link without a host is refused before anything connects.
+    let captured = getCapturedPrivateUsernameInvite();
+    // As a link that arrives now does, so does one that startup finds: an invite never outlives its
+    // page, and only a chat link for Teagram's server can have stayed in the address across a reload
+    if(captured || startupFragment && savedHost !== DEFAULT_SERVER_HOST) {
+      cancelCarriedPress(savedHost);
+    }
+    if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&
+      (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
+      const fragment = startupFragment || captured;
+      const unreadable = fragment.startsWith('#~') && await isUnreadableLink(fragment);
+      if(replaced()) return boot();
+      await dropWaitingLink(savedHost, unreadable, fragment);
+    } else if(unreadStartupFragment) {
+      // Teagram's server keeps quiet about a link it rejects, but not about one it never read
+      refuseServerLink('Teagram.Server.LinkUnopened', DEFAULT_SERVER_HOST);
+    }
+    // only now, so that starting again with a newer link keeps a server change under way
+    try {
+      sessionStorage.removeItem(SERVER_CHANGE_KEY);
+    } catch(error) {
+      console.error('Could not forget the server change', error);
     }
 
-    if(rejectedStartupFragment && savedChoice && !isDefaultServerChoice(savedChoice)) {
-      await showServerPicker();
-      return;
-    }
+    // boot() stays suspended while the page connects, and keeps in memory what it still holds: a
+    // link's code goes first
+    address = startupFragment = capturedFragment = captured = undefined;
 
-    if(savedChoice && readyChoice === savedChoice) {
-      let host: string;
+    // the card checked this server and reloaded the page
+    const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;
+    if(resume) {
       try {
-        host = normalizeServerHost(savedChoice);
-      } catch{
-        host = '';
+        sessionStorage.removeItem(SERVER_READY_KEY);
+      } catch(error) {
+        console.error('Could not forget the checked server', error);
       }
-      const discovered = host ? getSavedServerTarget(host) : undefined;
-      const target = discovered?.target;
-      if(host && target) {
-        const changing = changeChoice === savedChoice;
-        let restoreFocus = false;
-        try {
-          sessionStorage.removeItem(SERVER_CHANGE_KEY);
-          if(!changing) sessionStorage.removeItem(SERVER_READY_KEY);
-          restoreFocus = sessionStorage.getItem(SERVER_RESTORE_FOCUS_KEY) === '1';
-          sessionStorage.removeItem(SERVER_RESTORE_FOCUS_KEY);
-        } catch{}
-        const action = createServerSelectionAction(changing ?
-          {phase: 'selecting', host, changing: true} : {phase: 'connected', host}, host);
-        setActiveContext(localStorage.getItem(ACTIVE_SERVER_ID_KEY) || getServerProfileId(host, discovered?.id), host, target, discovered);
-        if(changing) setServerSelectionPolicy();
-        else setConnectPolicy(host, target, true);
-        setServerSelectionAction(action);
-        if(hasDeferredPrivateUsernameInviteAccountHandoff()) await startPrivateUsernameInviteHandoff();
-        await import('./index');
-        if(restoreFocus) focusChangeServerButtonWhenMounted();
+      // Only another server starts from stored data. Teagram's is asked for its key on every start,
+      // so that one that is no longer listed is stopped before any socket opens.
+      const discovered = savedHost && !isOwnServerHost(savedHost) ? getSavedServerTarget(savedHost) : undefined;
+      if(discovered) {
+        await startServerApp(savedHost, localStorage.getItem(ACTIVE_SERVER_ID_KEY) || getServerProfileId(savedHost, discovered.id), discovered);
         return;
       }
     }
 
-    if(changeChoice) {
-      try { sessionStorage.removeItem(SERVER_CHANGE_KEY); } catch{}
-    } else if(savedChoice && await connectSavedServer(
-      savedChoice,
-      deferredPrivateInviteAccountHandoff ? startPrivateUsernameInviteHandoff : undefined
-    )) {
-      return;
-    }
-
-    if(savedChoice && keepDefaultInviteInDocument && isDefaultServerChoice(savedChoice)) {
-      await showServerPicker();
-      return;
-    }
-
-    const initialState: ServerSelectionState = savedChoice ?
-      {phase: 'checking', host: savedChoice, locked: true} :
-      {phase: 'selecting', host: ''};
-    const action = createServerSelectionAction(initialState, undefined, keepDefaultInviteInDocument);
-    await startSelectionApp(action);
-    if(savedChoice) {
-      const controller = new AbortController();
-      void action.select(savedChoice, controller.signal);
+    const card = await getServerCard();
+    if(changeChoice && savedHost) {
+      await card.change(savedHost, savedChoice);
+    } else if(!savedChoice || isOwnServerHost(savedHost)) {
+      await card.own(savedHost || DEFAULT_SERVER_HOST, {
+        baseline: savedChoice,
+        delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0,
+        resume
+      });
+    } else {
+      await card.saved(savedHost || savedChoice, 1000, savedChoice);
     }
     return;
   }
@@ -1167,6 +613,8 @@ async function boot() {
 }
 
 export async function startBootstrap() {
+  capturesAtStart = getPrivateUsernameInviteCaptureCount();
+  window.addEventListener('hashchange', noteOpenedLink);
   try {
     await boot();
   } catch(error) {

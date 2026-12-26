@@ -1,166 +1,117 @@
-import type {LangPackDifference, LangPackString} from '@layer';
+import type {LangPackDifference} from '@layer';
+import lang from '@/lang';
 import I18n from '@lib/langPack';
-import {ensureServerLangPackFallbacks} from '@components/popups/serverLangPackFallback';
+import rootScope from '@lib/rootScope';
+import commonStateStorage from '@lib/commonStateStorage';
+import {BOOT_SHELL_STRINGS} from '@config/bootShell';
 
-describe('server confirmation language fallbacks', () => {
-  it('applies only missing local server strings while preserving cached translations', async() => {
-    const cachedTranslation: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.IdentityTitle',
-      value: 'Cached identity title'
-    };
-    const otherCachedString: LangPackString = {
-      _: 'langPackString',
-      key: 'Other.Key',
-      value: 'Cached value'
-    };
-    const localFallback: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.PinnedFingerprint',
-      value: 'Pinned fingerprint'
-    };
-    const localTranslation: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.IdentityTitle',
-      value: 'Local identity title'
-    };
-    const cachedRawKey: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.IdentityBlocked',
-      value: 'Teagram.Server.IdentityBlocked'
-    };
-    const localBlockedWarning: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.IdentityBlocked',
-      value: 'The connection is blocked.'
-    };
-    const localOtherString: LangPackString = {
-      _: 'langPackString',
-      key: 'Other.LocalKey',
-      value: 'Local value'
-    };
-    const cachedPack: LangPackDifference = {
-      _: 'langPackDifference',
-      lang_code: 'en',
-      from_version: 1,
-      version: 1,
-      strings: [cachedTranslation, cachedRawKey, otherCachedString]
-    };
-    const localPack: LangPackDifference = {
-      _: 'langPackDifference',
-      lang_code: 'en',
-      from_version: 0,
-      version: 1,
-      strings: [localFallback, localTranslation, localBlockedWarning, localOtherString]
-    };
-    const getCachedPack = vi.spyOn(I18n, 'getCacheLangPack').mockResolvedValue(cachedPack);
-    const loadLocalPack = vi.spyOn(I18n, 'loadLocalLangPack').mockResolvedValue(localPack);
-    const savePack = vi.spyOn(I18n, 'saveLangPack').mockResolvedValue(cachedPack);
-    const activeKeys = ['Teagram.Server.PinnedFingerprint', 'Teagram.Server.IdentityTitle', 'Teagram.Server.IdentityBlocked'];
-    const previousActiveStrings = new Map(activeKeys.map((key) => [key, I18n.strings.get(key as any)]));
+// * how many more loads of a chunk fail, as one that does not arrive does
+const chunks = vi.hoisted(() => ({countries: 0, english: 0}));
 
-    try {
-      await ensureServerLangPackFallbacks();
+const arrive = <T>(name: keyof typeof chunks, value: T) => {
+  if(chunks[name] > 0) {
+    --chunks[name];
+    throw new Error('chunk failed to load');
+  }
 
-      expect(getCachedPack).toHaveBeenCalledWith(true);
-      expect(savePack).toHaveBeenCalledWith({
-        ...cachedPack,
-        strings: [localFallback, localBlockedWarning, cachedTranslation, otherCachedString]
-      }, true);
-    } finally {
-      getCachedPack.mockRestore();
-      loadLocalPack.mockRestore();
-      savePack.mockRestore();
-      for(const [key, string] of previousActiveStrings) {
-        if(string) I18n.strings.set(key as any, string);
-        else I18n.strings.delete(key as any);
-      }
-    }
+  return value;
+};
+
+vi.mock('../countries', () => ({get default() { return arrive('countries', [] as never[]); }}));
+
+vi.mock('../lang', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lang')>();
+  return {get default() { return arrive('english', actual.default); }};
+});
+
+// * a pack stored by a release that had no link to another server yet
+function storedPack(): LangPackDifference {
+  return {
+    _: 'langPackDifference',
+    lang_code: 'en',
+    from_version: 0,
+    version: 1,
+    strings: [
+      {_: 'langPackString', key: 'Teagram.Server.TryAgain', value: 'Cached retry'},
+      {_: 'langPackString', key: 'Teagram.Server.Confirm', value: 'Teagram.Server.Confirm'}
+    ]
+  };
+}
+
+describe('server strings missing from a stored language pack', () => {
+  beforeEach(() => {
+    // * the language change goes to the workers, which a test has none of
+    vi.spyOn(rootScope, 'dispatchEvent').mockImplementation(() => {});
+    vi.spyOn(commonStateStorage, 'get').mockResolvedValue(storedPack() as any);
   });
 
-  it('repairs active server strings when a stale language apply races a merged cache', async() => {
-    const cachedFallback: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.PinnedFingerprint',
-      value: 'Cached pinned fingerprint'
-    };
-    const localFallback: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.PinnedFingerprint',
-      value: 'Pinned fingerprint'
-    };
-    const activeRawKey: LangPackString = {
-      _: 'langPackString',
-      key: 'Teagram.Server.PinnedFingerprint',
-      value: 'Teagram.Server.PinnedFingerprint'
-    };
-    const cachedPack: LangPackDifference = {
-      _: 'langPackDifference',
-      lang_code: 'en',
-      from_version: 1,
-      version: 1,
-      strings: [cachedFallback]
-    };
-    const localPack: LangPackDifference = {
-      _: 'langPackDifference',
-      from_version: 0,
-      lang_code: 'en',
-      version: 1,
-      strings: [localFallback]
-    };
-    const key = 'Teagram.Server.PinnedFingerprint';
-    const previousActiveString = I18n.strings.get(key);
-    I18n.strings.set(key, activeRawKey);
-    const getCachedPack = vi.spyOn(I18n, 'getCacheLangPack').mockResolvedValue(cachedPack);
-    const loadLocalPack = vi.spyOn(I18n, 'loadLocalLangPack').mockResolvedValue(localPack);
-    const savePack = vi.spyOn(I18n, 'saveLangPack').mockResolvedValue(cachedPack);
-
-    try {
-      await ensureServerLangPackFallbacks();
-
-      expect(I18n.strings.get(key)).toEqual(cachedFallback);
-      expect(savePack).not.toHaveBeenCalled();
-    } finally {
-      getCachedPack.mockRestore();
-      loadLocalPack.mockRestore();
-      savePack.mockRestore();
-      if(previousActiveString) I18n.strings.set(key, previousActiveString);
-      else I18n.strings.delete(key);
-    }
+  afterEach(() => {
+    chunks.countries = chunks.english = 0;
+    vi.restoreAllMocks();
   });
 
-  it('applies local server strings when there is no cached language pack', async() => {
-    const key = 'Teagram.Server.PinnedFingerprint';
-    const localFallback: LangPackString = {
-      _: 'langPackString',
-      key,
-      value: 'Pinned fingerprint'
-    };
-    const localPack: LangPackDifference = {
-      _: 'langPackDifference',
-      from_version: 0,
-      lang_code: 'en',
-      version: 1,
-      strings: [localFallback]
-    };
-    const previousActiveString = I18n.strings.get(key as any);
-    I18n.strings.delete(key as any);
-    const getCachedPack = vi.spyOn(I18n, 'getCacheLangPack').mockResolvedValue(undefined);
-    const loadLocalPack = vi.spyOn(I18n, 'loadLocalLangPack').mockResolvedValue(localPack);
-    const savePack = vi.spyOn(I18n, 'saveLangPack');
+  test('are filled from the local pack and stored, keeping what the pack has', async() => {
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
 
-    try {
-      await ensureServerLangPackFallbacks();
+    await I18n.getCacheLangPackAndApply();
 
-      expect(loadLocalPack).toHaveBeenCalled();
-      expect(savePack).not.toHaveBeenCalled();
-      expect(I18n.strings.get(key as any)).toEqual(localFallback);
-    } finally {
-      getCachedPack.mockRestore();
-      loadLocalPack.mockRestore();
-      savePack.mockRestore();
-      if(previousActiveString) I18n.strings.set(key as any, previousActiveString);
-      else I18n.strings.delete(key as any);
+    for(const key of ['Teagram.Server.UseAnother', 'Teagram.Server.LinkRefused', 'Teagram.Server.LinkUnopened', 'Teagram.Server.Confirm'] as const) {
+      expect(I18n.strings.get(key)).toMatchObject({value: lang[key]});
     }
+
+    expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
+
+    // * a later language pack difference is applied on top of what is stored
+    const [{langPack}] = set.mock.calls[0] as [{langPack: LangPackDifference}];
+    expect(langPack.strings.map(({key}) => key)).toContain('Teagram.Server.UseAnother');
+  });
+
+  test('leave the stored pack applied when the filled one cannot be stored', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(commonStateStorage, 'set').mockRejectedValue(new Error('quota'));
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
+  });
+
+  // * the countries are a chunk of their own, which these strings do not need
+  test('are filled and stored while the countries do not load', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.countries = 2;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe('Use another server');
+    expect(set).toHaveBeenCalledOnce();
+  });
+
+  test('are filled when only the first load of the English strings fails', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.english = 1;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe('Use another server');
+  });
+
+  // * the app starts on the stored pack: without one it has no strings at all
+  test('leave the stored pack applied, and unsaved, when the English strings do not load', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.english = 2;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  test('are all named by the list that is checked for gaps', () => {
+    const serverKeys = Object.keys(lang).filter((key) => key.startsWith('Teagram.Server.'));
+
+    expect(BOOT_SHELL_STRINGS).toEqual(expect.arrayContaining(serverKeys));
   });
 });

@@ -17,7 +17,7 @@ import devChecks from './scripts/dev-checks.mjs';
 import settingsSearchPlugin from './scripts/settings-search-plugin.mjs';
 import webVersionResourcePlugin from './src/scripts/webVersionResource';
 import {assertRunnableMtprotoTarget, resolveMtprotoTarget} from './scripts/mtproto-target.mjs';
-import {createPrivateArtifactPlugin} from './scripts/private-artifact.mjs';
+import {createPrivateArtifactPlugin, ownServerKeysDefinition, readOwnServerKeys} from './scripts/private-artifact.mjs';
 import {STARTUP_CHUNK_GROUPS} from './scripts/startupChunkGroups';
 import watchTransformCache from './scripts/watch-transform-cache.mjs';
 import hotReloadPlugin from './scripts/hot-reload-plugin.mjs';
@@ -456,5 +456,12 @@ export default defineConfig(({command}) => {
     throw new Error('[MT] Teagram production builds require a private MTProto target');
   }
 
-  return baseConfig;
+  // Browser tests serve the app against a server whose key they generate. Only the dev server
+  // takes that key; a build always carries the reviewed list, which the artifact audit checks.
+  const testKeyFile = command === 'serve' ? process.env.TWEB_OWN_SERVER_KEY_FILE : undefined;
+  const ownServerKeys = readOwnServerKeys(rootDir, testKeyFile ? [testKeyFile] : undefined);
+  return {
+    ...baseConfig,
+    define: {...baseConfig.define, __TEAGRAM_OWN_SERVER_KEYS__: JSON.stringify(ownServerKeysDefinition(ownServerKeys))}
+  };
 });

@@ -156,13 +156,14 @@ namespace I18n {
   let forcedRTL: boolean = Modes.rtl || undefined;
   // * whether forceRTL decided it: the kept rtl flag then leaves it alone
   let forcedRTLByCall = false;
-  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again
+  // * the direction of the language applied last, which a forced one stands over
+  let languageRTL: boolean;
+  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again.
+  // * Set before this module loads, they are applied at once, so what this reads is declared above
   onKeptFlagsApplied(() => {
     if(!forcedRTLByCall) forcedRTL = Modes.rtl || undefined;
     if(languageRTL !== undefined) applyDirection(lastRequestedLangCode, languageRTL);
   });
-  // * the direction of the language applied last, which a forced one stands over
-  let languageRTL: boolean;
 
   /** Overrides the language's direction until called with `undefined` (the popup sandbox's switch). */
   export function forceRTL(rtl: boolean | undefined) {
@@ -206,6 +207,35 @@ namespace I18n {
     ]).then(([langPack]) => langPack);
   }
 
+  const SERVER_STRINGS = BOOT_SHELL_STRINGS.filter((key) => key.startsWith('Teagram.Server.'));
+
+  // * a pack stored by an earlier release lacks the server strings added since, and nothing else
+  // * brings them before the next language change. Stored too, so a later difference keeps them
+  async function addMissingServerStrings(langPack: LangPackDifference) {
+    const usable = new Set(langPack.strings.filter((string) => {
+      return string._ !== 'langPackString' || (string.value && string.value !== string.key);
+    }).map((string) => string.key));
+    if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
+
+    try {
+      // the English module alone, which the card drawn before the app has loaded: the rest of the
+      // local pack is not needed. Once more if it fails: without these the server cards show the keys
+      const load = async() => (await (localStrings.lang ?? import('../lang'))).default;
+      const english = await load().catch((error) => {
+        console.error('Could not load the English strings, retrying', error);
+        return load();
+      });
+      const missing = formatLocalStrings(english).filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
+      missing.forEach((string) => (string as LocalLangPackString).local = true);
+      langPack = {...langPack, strings: langPack.strings.concat(missing)};
+      await commonStateStorage.set({langPack});
+    } catch(error) {
+      console.error('Could not add missing server strings', error);
+    }
+
+    return langPack;
+  }
+
   export function getCacheLangPackAndApply() {
     return cacheLangPackPromise ||= getCacheLangPack(true).then(async(langPack) => {
       if(!langPack) {
@@ -213,6 +243,7 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
+      langPack = await addMissingServerStrings(langPack);
       setLangCode(langPack.lang_code);
       applyLangPack(langPack);
       return langPack;
@@ -444,8 +475,8 @@ namespace I18n {
     });
 
     const bootShellStrings = {} as Parameters<typeof saveBootShellStrings>[0];
-    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = format(key, true);
-    saveBootShellStrings(bootShellStrings);
+    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = (strings.get(key) as LangPackString.langPackString)?.value;
+    saveBootShellStrings(bootShellStrings, getIsRTL());
     rootScope.dispatchEventSingle('language_apply');
   }
 

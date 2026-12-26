@@ -1,9 +1,6 @@
 import I18n from '@lib/langPack';
-import rootScope from '@lib/rootScope';
 import type {LangPackString} from '@layer';
 import type {FormatterArguments, LangPackKey} from '@lib/langPack';
-
-const SERVER_LANG_PACK_PREFIX = 'Teagram.Server.';
 
 function needsLocalFallback(string: LangPackString | undefined, key: string) {
   if(!string || string._ === 'langPackStringDeleted') return true;
@@ -11,10 +8,6 @@ function needsLocalFallback(string: LangPackString | undefined, key: string) {
 }
 
 const loading: Map<LangPackKey, Promise<void>> = new Map();
-
-export function ensureServerLangPackFallbacks() {
-  return ensureLangPackFallbacks((key) => key.startsWith(SERVER_LANG_PACK_PREFIX));
-}
 
 /**
  * `key` worded as it reads now, from the bundled pack where the cached one lacks it: nothing when neither
@@ -67,9 +60,3 @@ async function ensureLangPackFallbacks(isWanted: (key: string) => boolean) {
     strings: [...fallbackStrings, ...cachedPack.strings.filter(({key}) => !fallbackKeys.has(key))]
   }, true);
 }
-
-rootScope.addEventListener('language_apply', () => {
-  ensureServerLangPackFallbacks().catch((error) => {
-    console.error('Could not restore server confirmation language fallbacks', error);
-  });
-});

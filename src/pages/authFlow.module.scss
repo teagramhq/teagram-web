@@ -142,6 +142,12 @@ $corner-button-size: 2.5rem;
 
 .logoContainer {
   margin-block: 1rem 1.5rem !important;
+
+  // the app's header sizes the image to the slot; the card drawn before it has no such header
+  > .logo {
+    width: 100%;
+    height: 100%;
+  }
 }
 
 // ----- Per-card pieces ----------------------------------------------
@@ -198,11 +204,6 @@ $corner-button-size: 2.5rem;
   }
 }
 
-.serverSelectionActions {
-  display: grid;
-  gap: .5rem;
-}
-
 .serverSelectionHostRow {
   position: relative;
   min-width: 0;
@@ -232,7 +233,6 @@ $corner-button-size: 2.5rem;
 
 .serverSelectionReadOnly :global(.input-field-input) {
   min-width: 0;
-  padding-inline-end: 5.5rem;
   text-overflow: ellipsis;
 }
 
@@ -241,9 +241,12 @@ $corner-button-size: 2.5rem;
   cursor: wait;
 }
 
+// in the line of the label and before it, not at the button's edge
 .serverSelectionProgress :global(.preloader-circular) {
+  position: static;
   width: 1rem;
   height: 1rem;
+  margin: 0;
   margin-inline-end: .5rem;
   vertical-align: middle;
 }
@@ -260,52 +263,17 @@ $corner-button-size: 2.5rem;
   border: 0;
 }
 
-.serverSelectionChange {
-  grid-area: 1 / 1;
-  align-self: center;
-  justify-self: end;
-  z-index: 1;
-  height: 40px;
-  min-width: 40px;
-  max-width: 50%;
-  padding: 0 .75rem;
-  overflow: hidden;
-  border: 0;
-  border-radius: $border-radius;
-  background: transparent;
-  color: var(--primary-color);
-  font-size: 16px;
-  font-weight: var(--font-weight-bold);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-
-  @include hover() {
-    background-color: var(--light-primary-color);
-  }
-}
-
 .serverSelectionError {
-  margin: 8px 16px 0;
+  // 8px under the field, whatever the form's gap
+  margin: calc(8px - 1.5rem) 16px 0;
   text-align: start;
   font-size: 14px;
   line-height: 20px;
   color: var(--danger-color);
 }
 
-.serverSelectionPopupContent {
-  display: grid;
-  gap: 12px;
-  margin-top: 12px;
-  padding-inline: 1rem;
-}
-
 .serverSelectionPopupParagraph {
   margin: 0;
-}
-
-:global(.popup-key-confirmation .popup-description:focus) {
-  outline: none;
 }
 
 .serverSelectionFingerprintLabel {
@@ -331,31 +299,11 @@ $corner-button-size: 2.5rem;
   word-break: normal;
 }
 
+// four groups to a line at any width; an inline block adds no line break to a copy
 .serverSelectionFingerprintGroup {
+  display: inline-block;
+  width: 100%;
   white-space: nowrap;
-}
-
-.serverSelectionDisabledField {
-  opacity: .5;
-}
-
-.serverSelectionSubmit {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: .5rem;
-  margin-top: 1rem;
-}
-
-.serverSelectionSpinner {
-  flex: none;
-  width: 1.125rem;
-  height: 1.125rem;
-  animation: serverSelectionSpin .9s linear infinite;
-}
-
-@keyframes serverSelectionSpin {
-  to { transform: rotate(360deg); }
 }
 
 .registrationConfigError {

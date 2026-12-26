@@ -68,9 +68,6 @@ import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
 import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
-import {unwrap} from 'solid-js/store';
-import {SETTINGS_INIT} from '@config/state';
-import type {AppTheme} from '@config/state';
 import {isUserCollapsedLeft} from '@helpers/updateColumnWidths';
 import {useMediaSizes} from '@helpers/mediaSizes';
 import useHasFoldersSidebar, {useIsSidebarCollapsed} from '@stores/foldersSidebar';
@@ -78,7 +75,9 @@ import appNavigationController from '@components/appNavigationController';
 import {preventCrossTabDynamicImportDeadlock} from '@helpers/preventDeadlock';
 import appChatBackground from '@components/chat/bubbles/chatBackground';
 import {getActiveDemoWipeGeneration, getActiveServerHost, getRuntimeServerId, isAutoGuestEnabled} from '@config/serverContext';
-import {getServerSelectionAction} from '@config/serverSelection';
+import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
+import {takeUsernameToSubmit} from '@helpers/serverUsername';
+import {SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {hasCurrentGuestWipeGenerationChanged, isCurrentGuestSnapshotIdentity} from '@lib/currentGuestAccountSnapshotIdentity';
 import {paintChatPageSnapshotSafely, paintGuestChatPageSnapshotIfCurrent} from '@lib/chatPageSnapshotStartup';
 import {markAutoGuestAttempted, markAutoGuestResetDetected} from '@lib/autoGuest';
@@ -502,46 +501,6 @@ const onDocumentReady = async() => {
   setHotReloadGuardLoader(() => import('./pages/bootstrapIm').then(({importAppTopLevel}) => importAppTopLevel()));
 
   rootScope.managers = getProxiedManagers();
-  const selectionState = getServerSelectionAction()?.getState();
-  const serverSelectionPending = !!selectionState && (selectionState.phase !== 'connected' || !!selectionState.changing);
-  if(serverSelectionPending) {
-    const [, settings] = await Promise.all([
-      I18n.loadLocalLangPackAndApply(),
-      commonStateStorage.get('settings')
-    ]);
-    setAppSettingsSilent({...SETTINGS_INIT, ...settings});
-    themeController.setThemeListener();
-    appChatBackground.attach();
-    await appChatBackground.setBackground({transition: 'instant'}).catch((error) => {
-      console.error('Could not load the authentication wallpaper', error);
-    });
-
-    const {mountAuthFlow} = await import('./pages/mountAuthFlow');
-    // The account worker is not running yet, so auth-screen theme changes go straight to common state.
-    const persistTheme = async(name: AppTheme['name']) => {
-      const [settings] = useAppSettings();
-      setAppSettingsSilent('theme', name);
-      if(name === 'night' || name === 'tinted') {
-        setAppSettingsSilent('lastThemeNames', 'dark', name);
-      } else if(name === 'day' || name === 'light') {
-        setAppSettingsSilent('lastThemeNames', 'light', name);
-      }
-      await commonStateStorage.set({settings: unwrap(settings)});
-    };
-    const accountNumber = getCurrentAccount();
-    // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
-    const {backToPreviousAccount} = await import('./pages/backToPreviousAccount');
-    mountAuthFlow({_ : 'authStateSignIn'}, {
-      accountNumber,
-      managers: rootScope.managers,
-      back: backToPreviousAccount(accountNumber),
-      toIm: () => import('./pages/bootstrapIm').then(({bootstrapIm}) => bootstrapIm()),
-      openAccount: (accountNumber) => changeAccount(accountNumber),
-      persistTheme
-    });
-    return;
-  }
-
   await checkLastActiveAccountFromTMe();
 
   if(IS_INSTALL_PROMPT_SUPPORTED) {
@@ -861,6 +820,32 @@ const onDocumentReady = async() => {
           performancePhaseTrace.track('main.bootstrapIm.run', () => bootstrapIm()) :
           bootstrapIm()
       );
+    }
+  }
+
+  // signed in, a refused link is a toast; signed out, the sign-in card carries the line
+  const showRefusedLink = () => {
+    const key = getRefusedServerLink(getActiveServerHost(), true);
+    if(!key) return;
+    const name = document.createElement('strong');
+    name.textContent = getActiveServerHost();
+    toastNew({langPackKey: key, langPackArguments: [name]});
+  };
+  const toastRefusedLinks = () => {
+    subscribeToRefusedServerLink(showRefusedLink);
+    showRefusedLink();
+  };
+  // signing in from the card does not load the document again
+  if(authState._ === 'authStateSignedIn') toastRefusedLinks();
+  else window.addEventListener('teagram-authorization-ready', toastRefusedLinks, {once: true});
+
+  // a "Next" or "Create account" carried back to where someone is already signed in is over
+  if(authState._ === 'authStateSignedIn') {
+    takeUsernameToSubmit(getActiveServerHost());
+    try {
+      window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    } catch(error) {
+      console.error('Could not drop the carried "Create account"', error);
     }
   }
 

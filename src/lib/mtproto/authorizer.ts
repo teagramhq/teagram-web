@@ -628,6 +628,7 @@ export class Authorizer {
     await this.getTransportType();
 
     let error: ApiError;
+    let rateLimited = false;
     let retries = 0;
     while(++retries <= 3) {
       try {
@@ -639,9 +640,14 @@ export class Authorizer {
         });
       } catch(err) {
         error = err as ApiError;
+        this.log.error('auth key exchange failed', dcId, 'try', retries, err);
+        // the server closes after refusing, so a later try may only find the connection going
+        rateLimited ||= (error as {originalError?: unknown})?.originalError === -429;
       }
     }
 
+    // the server's key exchange budget for this address is used up
+    if(rateLimited) throw {code: -429, type: 'AUTH_KEY_RATE_LIMIT', originalError: error} as ApiError;
     throw error;
   }
 

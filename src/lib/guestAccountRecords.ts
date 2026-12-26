@@ -1,5 +1,8 @@
 import type {GuestAccountContext, GuestCredentialRecord, GuestCredentialRecords, GuestServerIdentity} from '@lib/guestAccountTypes';
 
+// Teagram's own server changes keys without a new identity: the page connects only to a listed
+// key, so a saved guest password is never sent to another server.
+export const OWN_SERVER_IDENTITY = 'teagram-own-server';
 const GUEST_USERNAME_PATTERN = /^guest_[a-z2-7]{16}$/;
 const GUEST_PASSWORD_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -33,7 +36,8 @@ export function getGuestCredentialRecords(value: unknown): GuestCredentialRecord
 }
 
 export function matchingGuestRecords(records: GuestCredentialRecords, identity: GuestServerIdentity) {
-  return records.filter((record) => record.serverId === identity.serverId && record.keyFingerprint === identity.keyFingerprint);
+  return records.filter((record) => record.serverId === identity.serverId &&
+    (identity.keyFingerprint === OWN_SERVER_IDENTITY || record.keyFingerprint === identity.keyFingerprint));
 }
 
 export function chooseGuestCredentialRecord(

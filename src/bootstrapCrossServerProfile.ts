@@ -1,5 +1,5 @@
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
-import type {DiscoveredServer, ServerSelectionAction, ServerSelectionState} from '@config/serverSelection';
+import type {DiscoveredServer, ServerSelectionAction} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {clearCrossServerProfileFragment, readCrossServerProfileContext} from '@lib/crossServerFragment';
 
@@ -13,16 +13,12 @@ type Dependencies = {
   setActiveContext: (id: string, host: string, target: DiscoveredServer['target'], discovered?: DiscoveredServer) => void,
   setConnectPolicy: (host: string, target?: DiscoveredServer['target'], enforceInCurrentDocument?: boolean) => void,
   setServerSelectionAction: (action?: ServerSelectionAction) => void,
-  createServerSelectionAction: (
-    initial: ServerSelectionState,
-    initialActiveHost?: string,
-    keepDefaultInviteInDocument?: boolean,
-    onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
-  ) => ServerSelectionAction,
+  createAppAction: (host: string, locked?: boolean) => ServerSelectionAction,
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: 'server-identity-mismatch') => Promise<unknown>,
   importApp: () => Promise<unknown>,
-  startSelectionApp: (action: ServerSelectionAction) => Promise<void>
+  // the card with the linked server fixed in it; resolves to the function that checks it
+  startLinkedSelection: (host: string, onSelected: (host: string) => Promise<void>) => Promise<() => Promise<unknown>>
 };
 
 export async function bootCrossServerProfileContext(dependencies: Dependencies) {
@@ -57,7 +53,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
         if(profile.pinState === 'match' && await dependencies.probeWebSocket(profile.server.target.endpoint)) {
           dependencies.setActiveContext(profile.id, host, profile.server.target, profile.server);
           dependencies.setConnectPolicy(host, profile.server.target, true);
-          dependencies.setServerSelectionAction(dependencies.createServerSelectionAction({phase: 'connected', host, locked: true}, host));
+          dependencies.setServerSelectionAction(dependencies.createAppAction(host, true));
           await dependencies.startPrivateUsernameInviteHandoff();
           await dependencies.importApp();
           return true;
@@ -67,10 +63,6 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
       }
       return false;
     },
-    async startSelection(onSelected) {
-      const action = dependencies.createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
-      await dependencies.startSelectionApp(action);
-      return action.select;
-    }
+    startSelection: (onSelected) => dependencies.startLinkedSelection(host, onSelected)
   });
 }

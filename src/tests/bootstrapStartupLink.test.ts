@@ -1,0 +1,604 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+import {chatLink, inviteLink} from './helpers/fragmentLink';
+
+const mocks = vi.hoisted(() => ({
+  // run once, as the startup link is validated or decoded
+  duringValidation: undefined as () => void,
+  duringDecode: undefined as () => void,
+  route: vi.fn(async() => {}),
+  // asked for by the server card, once startup is over
+  routeAgain: vi.fn(async(_fragment: string) => true),
+  saved: vi.fn(async() => {}),
+  resolveServerProfile: vi.fn(),
+  // set for the real server card: run while its chunk loads, when nothing listens for links yet
+  whileCardLoads: undefined as (dependencies: object) => void,
+  change: vi.fn(async() => {}),
+  own: vi.fn(async() => {}),
+  getSavedServerTarget: vi.fn(),
+  writeServerPin: vi.fn(),
+  blocked: vi.fn(async(_host: string, _key: string, _retry: () => void) => {}),
+  release: vi.fn(),
+  // a site locked to one server, and what runs while its configuration is fetched
+  config: undefined as {server: string, autoGuest: boolean},
+  whileConfigLoads: undefined as () => void
+}));
+
+vi.mock('@config/deploymentConfig', () => ({
+  fetchTeagramDeploymentConfig: async() => {
+    mocks.whileConfigLoads?.();
+    return mocks.config;
+  }
+}));
+vi.mock('@config/serverSelection', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/serverSelection')>(),
+  isServerSelectionOrigin: (host: string) => host !== 'chat.example',
+  getSavedServerTarget: mocks.getSavedServerTarget,
+  resolveServerProfile: mocks.resolveServerProfile,
+  writeServerPin: mocks.writeServerPin
+}));
+vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
+vi.mock('../index', () => ({}));
+vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@helpers/validateFragmentLink')>();
+  const run = (key: 'duringValidation' | 'duringDecode') => {
+    const hook = mocks[key];
+    mocks[key] = undefined;
+    hook?.();
+  };
+  return {
+    ...actual,
+    validateStartupFragment: async(...args: Parameters<typeof actual.validateStartupFragment>) => {
+      const valid = await actual.validateStartupFragment(...args);
+      run('duringValidation');
+      return valid;
+    },
+    isReadableFragment: async(fragment: string) => {
+      const readable = await actual.isReadableFragment(fragment);
+      run('duringDecode');
+      return readable;
+    }
+  };
+});
+vi.mock('@lib/crossServerFragmentBoot', () => ({
+  routeHostedStartupFragment: mocks.route,
+  createBootCrossServerRouter: () => ({route: mocks.routeAgain, handedOver: async() => true})
+}));
+vi.mock('../bootstrapServerCard', () => ({
+  createServerCard: (dependencies: any) => {
+    const loading = mocks.whileCardLoads;
+    if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own, blocked: mocks.blocked, release: mocks.release};
+    loading(dependencies);
+    return vi.importActual<typeof import('../bootstrapServerCard')>('../bootstrapServerCard')
+    .then(({createServerCard}) => createServerCard(dependencies));
+  }
+}));
+
+// a card made by an earlier test still listens on this window, and would take the next one's links
+const hashListeners: EventListener[] = [];
+const addEventListener = window.addEventListener.bind(window);
+beforeEach(() => {
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: any, options?: any) => {
+    if(type === 'hashchange') hashListeners.push(listener);
+    addEventListener(type, listener, options);
+  });
+});
+afterEach(() => {
+  hashListeners.splice(0).forEach((listener) => window.removeEventListener('hashchange', listener));
+  vi.mocked(window.addEventListener).mockRestore?.();
+});
+
+const OLDER = chatLink();
+const THIRD = chatLink('third.example');
+const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
+const REFUSED = 'teagram.server-link-refused.v1';
+
+const open = (hash: string) => history.replaceState(null, '', `/${hash}`);
+// a started app leaves its server on the window, which the next test's modules would read
+const forgetActiveServer = () => Object.keys(window).filter((key) => key.startsWith('__TEAGRAM_ACTIVE_'))
+.forEach((key) => delete (window as any)[key]);
+
+async function start(before?: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+  vi.resetModules();
+  const capture = await import('@helpers/capturePrivateUsernameInvite');
+  before?.(capture);
+  const {startBootstrap} = await import('@/bootstrap');
+  await startBootstrap();
+  return capture;
+}
+
+describe('a startup link replaced while it is read, with another server saved', () => {
+  // what the address held when the server's card was asked for, which contacts the server
+  let atCard: string;
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    mocks.saved.mockImplementation(async() => { atCard = location.hash; });
+  });
+
+  afterEach(() => {
+    mocks.duringValidation = mocks.duringDecode = undefined;
+    mocks.route.mockReset();
+    mocks.saved.mockReset();
+    mocks.change.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it('leaves a newer link for a third server, which startup takes instead', async() => {
+    open(OLDER);
+    mocks.duringValidation = () => open(THIRD);
+
+    await start();
+
+    expect(atCard).toBe(THIRD);
+    expect(mocks.route).toHaveBeenCalledWith(THIRD, expect.anything(), expect.anything());
+    expect(sessionStorage.getItem(REFUSED)).toBeNull();
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('refuses a newer link for Teagram\'s server before that server is contacted', async() => {
+    open(THIRD);
+    mocks.duringValidation = () => open(OLDER);
+
+    await start();
+
+    expect(atCard).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkRefused', host: 'chat.example'});
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('drops a link whose check fails before the server is contacted', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    open(OLDER);
+    mocks.duringDecode = () => { throw new TypeError('Failed to fetch dynamically imported module'); };
+
+    await start();
+
+    expect(atCard).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it.each(['#~YA__', '#~ZA__'])('logs %s, which cannot be read, and says so', async(hash) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    open(hash);
+
+    await start();
+
+    expect(atCard).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
+    expect(logged).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.stringContaining('BOOT'), 'the startup link cannot be read', expect.any(Error));
+    logged.mockRestore();
+  }, 60_000);
+
+  it.each([
+    ['server change', SERVER_CHANGE_KEY, 'Could not forget the server change'],
+    ['checked server', SERVER_READY_KEY, 'Could not forget the checked server']
+  ])('says so when storage keeps the %s flag', async(_name, key, message) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem(SERVER_READY_KEY, 'chat.example');
+    const removeItem = Storage.prototype.removeItem;
+    const refusing = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function(this: Storage, item: string) {
+      if(item === key) throw new DOMException('denied', 'SecurityError');
+      removeItem.call(this, item);
+    });
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith(message, expect.any(DOMException));
+    refusing.mockRestore();
+    logged.mockRestore();
+  }, 60_000);
+
+  it('drops the older invite for a newer link, and keeps a server change under way', async() => {
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'chat.example');
+    mocks.duringDecode = () => open(THIRD);
+
+    const capture = await start((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+
+    expect(location.hash).toBe(THIRD);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(sessionStorage.getItem(REFUSED)).toBeNull();
+    expect(mocks.change).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(SERVER_CHANGE_KEY)).toBeNull();
+  }, 60_000);
+});
+
+describe('a link opened while the server card loads, with another server saved', () => {
+  afterEach(() => {
+    mocks.whileCardLoads = mocks.whileConfigLoads = undefined;
+    mocks.resolveServerProfile.mockReset();
+    document.body.replaceChildren();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  const REFUSED_LINE = ['Teagram.Server.LinkRefused', 'This link is for Teagram\'s server'] as const;
+  const UNOPENED_LINE = ['Teagram.Server.LinkUnopened', 'This link couldn\'t be opened in this browser.'] as const;
+
+  it.each([
+    ['a chat link', 'chat.example', OLDER, REFUSED_LINE],
+    ['a chat link', 'server.teagram.io', OLDER, UNOPENED_LINE],
+    ['an invite', 'chat.example', INVITE, REFUSED_LINE],
+    ['an invite', 'server.teagram.io', INVITE, UNOPENED_LINE],
+    ['an invite that names web.teagram.io', 'chat.example', inviteLink('web.teagram.io'), REFUSED_LINE],
+    ['an invite that names web.teagram.io', 'server.teagram.io', inviteLink('web.teagram.io'), UNOPENED_LINE]
+  ])('drops %s and says so before %s is contacted', async(_name, host, link, [key, line]) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => {
+      // an invite is taken out of the address as it is captured
+      if(!capture.capturePrivateUsernameInviteFragment(link)) open(link);
+    };
+    let atDiscovery: string[];
+    mocks.resolveServerProfile.mockImplementation(() => {
+      atDiscovery = [location.hash, capture.getCapturedPrivateUsernameInvite()];
+      return new Promise(() => {});
+    });
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled(), {timeout: 30_000});
+    expect(atDiscovery).toEqual(['', undefined]);
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key, host});
+    // the card shows after a moment
+    await vi.waitFor(() => expect(document.body.textContent).toContain(line), {timeout: 5_000});
+  }, 60_000);
+
+  it.each([
+    ['an invite', 'the card', INVITE],
+    ['a chat link', 'the card', OLDER],
+    ['an invite', 'the deployment configuration', INVITE],
+    ['a chat link', 'the deployment configuration', OLDER]
+  ])('goes on to Teagram\'s server for %s opened while %s of "Use another server" loads', async(_name, loading, link) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'web.teagram.io');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    const arrive = () => {
+      if(capture.capturePrivateUsernameInviteFragment(link)) return;
+      open(link);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+    // the real card is asked for either way
+    mocks.whileCardLoads = loading === 'the card' ? arrive : () => {};
+    if(loading !== 'the card') mocks.whileConfigLoads = arrive;
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('web.teagram.io', expect.anything(), expect.anything()), {timeout: 30_000});
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(link === INVITE ? INVITE : undefined);
+    expect(location.hash).toBe(link === INVITE ? '' : link);
+  }, 60_000);
+
+  it('asks once, and contacts nothing, about an invite for a third server opened while the card loads on a first visit', async() => {
+    const invite = inviteLink('third.example');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => { capture.capturePrivateUsernameInviteFragment(invite); };
+    mocks.routeAgain.mockClear();
+    mocks.routeAgain.mockReturnValueOnce(new Promise(() => {}));
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.routeAgain).toHaveBeenCalledOnce(), {timeout: 30_000});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.routeAgain).toHaveBeenCalledOnce();
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+  }, 60_000);
+
+  // one for a third server stays held until it is handed over, so what startup saw is not asked twice
+  it.each([
+    ['startup has already asked about', true, 0],
+    ['was opened while the card loaded', false, 1]
+  ])('asks once, on the server field, about an invite for a third server that %s', async(_name, atStartup, asks) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'chat.example');
+    const invite = inviteLink('third.example');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    let given: unknown[];
+    mocks.whileCardLoads = (dependencies) => {
+      given = Object.values(dependencies);
+      if(!atStartup) capture.capturePrivateUsernameInviteFragment(invite);
+    };
+    mocks.route.mockClear();
+    mocks.routeAgain.mockClear();
+
+    void start((_capture) => {
+      capture = _capture;
+      if(atStartup) capture.capturePrivateUsernameInviteFragment(invite);
+    });
+
+    await vi.waitFor(() => expect(document.querySelector('input[aria-label="Server address"]')).not.toBeNull(), {timeout: 30_000});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.route).toHaveBeenCalledTimes(atStartup ? 1 : 0);
+    expect(mocks.routeAgain).toHaveBeenCalledTimes(asks);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+    // the card is given no copy of the code
+    expect(given).not.toContain(invite);
+  }, 60_000);
+});
+
+describe('a startup link whose decoder does not load', () => {
+  beforeEach(() => {
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+  });
+
+  afterEach(() => {
+    vi.doUnmock('@lib/fragmentLink');
+    vi.restoreAllMocks();
+    mocks.saved.mockClear();
+    mocks.own.mockClear();
+    document.body.replaceChildren();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['another server is saved', 'chat.example', chatLink(), 'chat.example', 'saved'],
+    ['another server is saved, and it names a host', 'chat.example', chatLink('web.teagram.io'), 'chat.example', 'saved'],
+    ['no server is saved', '', chatLink(), 'web.teagram.io', 'own'],
+    ['Teagram\'s server is saved, and it names a host', 'web.teagram.io', chatLink('web.teagram.io'), 'web.teagram.io', 'own']
+  ] as const)('leaves the address, is told, and startup goes on when %s', async(_name, choice, hash, host, card) => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    if(choice) localStorage.setItem(SERVER_CHOICE_KEY, choice);
+    open(hash);
+
+    await start();
+
+    expect(document.body.textContent).not.toContain('Could not start');
+    expect(location.hash).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host});
+    expect(mocks[card]).toHaveBeenCalledOnce();
+    expect(logged).toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('a start right after the server card reloaded the page', () => {
+  const stored = (host: string) => ({
+    host,
+    id: 'custom-' + 'a'.repeat(64),
+    target: {mode: 'private', endpoint: `wss://${host}/apiws`},
+    pin: {host, endpoint: `wss://${host}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  });
+
+  function reloadedFor(host: string) {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    sessionStorage.setItem(SERVER_READY_KEY, host);
+    mocks.getSavedServerTarget.mockReturnValue(stored(host));
+  }
+
+  afterEach(() => {
+    mocks.own.mockClear();
+    forgetActiveServer();
+    mocks.getSavedServerTarget.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each(['web.teagram.io', 'server.teagram.io'])('asks %s for its key instead of starting from what is stored', async(host) => {
+    reloadedFor(host);
+
+    await start();
+
+    // set only as the app is started
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBeUndefined();
+    expect(mocks.own).toHaveBeenCalledWith(host, expect.objectContaining({resume: true}));
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
+  }, 60_000);
+
+  it('starts another server from what is stored', async() => {
+    reloadedFor('other.example');
+
+    await start();
+
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe('other.example');
+    expect(mocks.own).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('a link newer than the "Next" or "Create account" carried across a reload', () => {
+  const HOST = 'chat.example';
+  const stored = {
+    host: HOST,
+    id: 'custom-' + 'a'.repeat(64),
+    target: {mode: 'private', endpoint: `wss://${HOST}/apiws`},
+    pin: {host: HOST, endpoint: `wss://${HOST}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    sessionStorage.setItem(SERVER_READY_KEY, HOST);
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+    mocks.getSavedServerTarget.mockReturnValue(stored);
+  });
+
+  afterEach(() => {
+    mocks.whileConfigLoads = undefined;
+    mocks.getSavedServerTarget.mockReset();
+    forgetActiveServer();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['an invite', INVITE, true],
+    ['a chat link', OLDER, true],
+    ['a link for a third server', THIRD, false]
+  ])('takes both back for %s, and keeps the name as a draft', async(_name, link, refused) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileConfigLoads = () => {
+      if(!capture.capturePrivateUsernameInviteFragment(link)) open(link);
+    };
+
+    await start((_capture) => capture = _capture);
+
+    expect(takeUsernameToSubmit(HOST)).toBe('');
+    expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual(refused ? {key: 'Teagram.Server.LinkRefused', host: HOST} : null);
+  }, 60_000);
+
+  it('keeps both without a link', async() => {
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+  }, 60_000);
+});
+
+describe('"Try again" on a site locked to one server', () => {
+  const HOST = 'chat.example';
+  const ID = 'custom-' + 'a'.repeat(64);
+  const discovered = {
+    host: HOST,
+    id: ID,
+    target: {mode: 'private', endpoint: `wss://${HOST}/apiws`},
+    pin: {host: HOST, endpoint: `wss://${HOST}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  };
+
+  afterEach(() => {
+    mocks.config = undefined;
+    mocks.resolveServerProfile.mockReset();
+    mocks.writeServerPin.mockReset();
+    mocks.blocked.mockClear();
+    forgetActiveServer();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('blames the build, not the server, when it lists no key', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockImplementation(async() => {
+      const {OwnServerKeyListError} = await import('@config/serverSelection');
+      throw new OwnServerKeyListError();
+    });
+
+    await start();
+
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LoadFailed', expect.any(Function));
+  }, 60_000);
+
+  it('says that the pin could not be stored, and connects once it can', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('WebSocket', class {
+      static CLOSING = 2;
+      public readyState = 1;
+      public close() {}
+      public removeEventListener() {}
+      public addEventListener(type: string, listener: () => void) {
+        if(type === 'open') queueMicrotask(listener);
+      }
+    });
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'first-use'});
+    mocks.writeServerPin.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError')).mockResolvedValue(undefined);
+    await start();
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LockedUnreachable', expect.any(Function));
+
+    mocks.blocked.mock.lastCall[2]();
+
+    await vi.waitFor(() => expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.SaveFailed', expect.any(Function)));
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBeUndefined();
+
+    mocks.blocked.mock.lastCall[2]();
+
+    await vi.waitFor(() => expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(HOST));
+  }, 60_000);
+});
+
+describe('a start that cannot read what is stored', () => {
+  afterEach(() => {
+    mocks.own.mockClear();
+    mocks.saved.mockClear();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('says so when the saved server is no address', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(SERVER_CHOICE_KEY, 'not a server');
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith('Could not read the saved server address', expect.any(Error));
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('says so for an account record it cannot parse, without quoting it', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
+    localStorage.setItem('account1', '{"dc2_auth_key": stored-key');
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith('Could not look for a signed-in account', 'SyntaxError');
+    expect(logged.mock.calls.flat().join(' ')).not.toContain('stored-key');
+    expect(mocks.own).toHaveBeenCalledWith('web.teagram.io', expect.objectContaining({delay: 0}));
+  }, 60_000);
+});
+
+describe('a chat link that arrives while a reload carrying "Next" to Teagram\'s server starts', () => {
+  const HOST = 'web.teagram.io';
+  // as a browser does for a link opened in a page that is there
+  const arrive = () => {
+    open(OLDER);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    sessionStorage.setItem(SERVER_READY_KEY, HOST);
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+  });
+
+  afterEach(() => {
+    mocks.whileConfigLoads = undefined;
+    mocks.own.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['the configuration is fetched', () => { mocks.whileConfigLoads = arrive; }],
+    ['the card loads', () => { mocks.own.mockImplementationOnce(async() => arrive()); }]
+  ])('takes the press back while %s, and keeps the name as a draft', async(_name, during) => {
+    during();
+
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('');
+    expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  }, 60_000);
+
+  it('keeps the press for a link that was in the address as the page loaded', async() => {
+    open(OLDER);
+
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+  }, 60_000);
+});

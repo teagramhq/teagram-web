@@ -142,6 +142,8 @@ export default function PasswordCard(_props: {spec: Spec}) {
     passwordInputField.setValueSilently('' + Math.random()); // prevent saving suggestion
     passwordInputField.setValueSilently(value);
 
+    // not awaited: the worker gets it ahead of the request below
+    managers.apiManager.allowKeyExchange();
     invokeTurnstileProtected<any>(
       (method, params) => managers.apiManager.invokeApi(method as any, params as any),
       'auth.checkPassword',

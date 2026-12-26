@@ -1,9 +1,10 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {validatePrivateEndpoint, validateMtprotoTarget} from '@config/mtprotoTarget';
 import {TELEGRAM_BOT_API_ORIGIN} from '@config/telegramBotApi';
-import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, isOwnServerHost, normalizeServerHost} from '@config/serverHost';
+import {OWN_SERVER_KEYS} from '@config/ownServerKeys';
 
-export {DEFAULT_SERVER_HOST, normalizeServerHost};
+export {DEFAULT_SERVER_HOST, isOwnServerHost, normalizeServerHost};
 import {notifyGuestCredentialInvalidation} from '@lib/guestCredentialBroadcast';
 
 export const SERVER_CHOICE_KEY = 'teagram.server-choice.v1';
@@ -13,6 +14,9 @@ export const ACTIVE_SERVER_ID_KEY = 'teagram.active-server-id.v1';
 export const SERVER_LOGIN_USERNAME_KEY = 'teagram.server-login-username.v1';
 export const SERVER_USERNAME_DRAFT_KEY = 'teagram.server-username-draft.v1';
 export const SERVER_REGISTER_AFTER_SELECTION_KEY = 'teagram.server-register-after-selection.v1';
+export const SERVER_READY_KEY = 'teagram.server-ready.v1';
+export const SERVER_CHANGE_KEY = 'teagram.server-change.v1';
+export const SERVER_RESTORE_FOCUS_KEY = 'teagram.server-restore-focus.v1';
 const SERVER_PINS_LOCK = 'teagram.server-pins.v1';
 const DEFAULT_SERVER_DISCOVERY_HOST = 'server.teagram.io';
 export const DEMO_SERVER_HOST = 'demo.teagram.io';
@@ -20,25 +24,14 @@ const DISCOVERY_TOO_LARGE = 'not a Teagram server: discovery document is too lar
 export const DISCOVERY_MAX_BYTES = 16 * 1024;
 export const DISCOVERY_TIMEOUT_MS = 8000;
 
-export type ServerSelectionPhase = 'selecting' | 'checking' | 'connecting' | 'connected';
-
-export type ServerSelectionState = {
-  phase: ServerSelectionPhase,
-  host: string,
-  changing?: boolean,
-  locked?: boolean,
-  retryable?: boolean,
-  errorKey?: string
-};
-
+// The connected server, on a page where the visitor can use another one. Choosing happens before
+// the app loads (@/bootstrapServerCard).
 export type ServerSelectionAction = {
-  getState: () => ServerSelectionState,
-  subscribe: (listener: (state: ServerSelectionState) => void) => () => void,
-  setHost: (host: string) => void,
-  select: (host: string, signal: AbortSignal, focusReturnTarget?: HTMLElement) => Promise<void>,
-  change: () => void,
-  cancelChange: () => void,
-  continueBlocked: () => Promise<void>
+  host: string,
+  // a linked-server or account tab: the server is fixed
+  locked?: boolean,
+  // false when this browser refuses to remember the choice, and nothing happened
+  change: (username?: string) => boolean
 };
 
 let serverSelectionAction: ServerSelectionAction | undefined;
@@ -93,7 +86,8 @@ export function getSavedServerTarget(hostInput: string): DiscoveredServer | unde
     const pin = value.pin;
     if(pin.host !== host || pin.endpoint !== target.endpoint || typeof pin.dc_id !== 'number' ||
       typeof pin.key_fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(pin.key_fingerprint) ||
-      value.spkiFingerprint !== pin.key_fingerprint) {
+      value.spkiFingerprint !== pin.key_fingerprint ||
+      isOwnServerHost(host) && !OWN_SERVER_KEYS.includes(pin.key_fingerprint)) {
       return;
     }
 
@@ -364,10 +358,6 @@ export function formatSPKIFingerprint(fingerprint: string) {
   return fingerprint.match(/.{1,4}/g)?.join(':').toUpperCase() || fingerprint.toUpperCase();
 }
 
-export function websocketConnectionFailureMessage(host: string) {
-  return `${host} is unreachable or does not allow https://web.teagram.io. Add that exact origin to TG_WEBSOCKET_ALLOWED_ORIGINS.`;
-}
-
 export function readServerPins(): Record<string, ServerPin> {
   try {
     const parsed = JSON.parse(localStorage.getItem(SERVER_PINS_KEY) || '{}');
@@ -403,9 +393,44 @@ export function getServerPinState(discovered: DiscoveredServer, pin?: ServerPin)
   return pinMatches(discovered, pin) ? 'match' as const : 'mismatch' as const;
 }
 
+// what the browser throws when it can't keep something, as opposed to a request that did not get through
+export function isStorageError(error: unknown) {
+  return error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError';
+}
+
+// Teagram's own server presented a key this release does not carry. There is no way to accept it.
+export class OwnServerKeyError extends Error {
+  readonly expected = OWN_SERVER_KEYS;
+
+  constructor(readonly presented: string) {
+    super('Teagram\'s server presented an unexpected key');
+  }
+}
+
+// The build is at fault here, not the server: it carries no key to check the server's against.
+export class OwnServerKeyListError extends Error {
+  constructor() {
+    super('This build lists no key for Teagram\'s own server');
+  }
+}
+
 export async function resolveServerProfile(hostInput: string, fetcher?: typeof fetch, signal?: AbortSignal) {
   const discovered = await fetchServerDiscovery(hostInput, fetcher, signal);
-  const pin = getServerPin(discovered.host);
+  let pin = getServerPin(discovered.host);
+  // Own server: the page checks the key itself, so the pin follows it without a question. This
+  // throws for every caller, before a WebSocket to that server can open.
+  if(isOwnServerHost(discovered.host)) {
+    if(!OWN_SERVER_KEYS.length) throw new OwnServerKeyListError();
+    if(!OWN_SERVER_KEYS.includes(discovered.spkiFingerprint)) throw new OwnServerKeyError(discovered.spkiFingerprint);
+    if(!pin || !pinMatches(discovered, pin)) {
+      await updateServerPins((pins) => {
+        // a superseded attempt pins nothing
+        signal?.throwIfAborted();
+        pins[discovered.host] = discovered.pin;
+      });
+      pin = discovered.pin;
+    }
+  }
   return {
     id: getServerProfileId(hostInput, discovered.id),
     server: discovered,
@@ -414,12 +439,14 @@ export async function resolveServerProfile(hostInput: string, fetcher?: typeof f
   };
 }
 
-export function writeServerPin(discovered: DiscoveredServer) {
+export function writeServerPin(discovered: DiscoveredServer, signal?: AbortSignal) {
   if(discovered.pin.host !== discovered.host) {
     return Promise.reject(new Error('The server identity does not match the confirmed host'));
   }
 
   return updateServerPins((pins) => {
+    // a superseded attempt pins nothing
+    signal?.throwIfAborted();
     const current = pins[discovered.host];
     if(current && !pinMatches(discovered, current)) {
       throw new Error('This server identity changed. Forget this server before confirming it again.');

@@ -197,6 +197,39 @@ describe('cross-server profile boot', () => {
     }
   });
 
+  it('waits for a failed invite only while it can still be tried again', async() => {
+    await captureHostedInvite();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare.mockReturnValue({transferTo: vi.fn(async() => false), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', createPanelUi());
+    const button = (label: string) => Array.from(document.querySelectorAll('button'))
+    .find((element) => element.textContent === label);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      button('Confirm and open')!.click();
+      await routing;
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+      await expect(router.handedOver()).resolves.toBe(false);
+
+      button('Try again')!.click();
+      await vi.waitFor(() => expect(button('Cancel')).toBeDefined());
+      await expect(router.handedOver()).resolves.toBe(false);
+      button('Cancel')!.click();
+
+      await vi.waitFor(async() => expect(await router.handedOver()).toBe(true));
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('reports a pending transfer failure after router invalidation without silently discarding the invite', async() => {
     const capture = await captureHostedInvite();
     const ui = createPanelUi();

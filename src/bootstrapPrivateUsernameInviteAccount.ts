@@ -1,9 +1,13 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {
+  isOwnServerHost,
+  isStorageError,
+  OwnServerKeyError,
+  OwnServerKeyListError,
   type DiscoveredServer,
-  type ServerSelectionAction,
-  type ServerSelectionState
+  type ServerSelectionAction
 } from '@config/serverSelection';
+import type {BootShellString} from '@config/bootShell';
 import {
   getReservedInviteAccountProfileRejection,
   type PrivateUsernameInviteAccountProfileContext
@@ -16,22 +20,18 @@ type Dependencies = {
   pageHost: string,
   pinMatches: typeof import('@config/serverSelection').pinMatches,
   resolveServerProfile: typeof import('@config/serverSelection').resolveServerProfile,
-  websocketConnectionFailureMessage: typeof import('@config/serverSelection').websocketConnectionFailureMessage,
   setServerSelectionPolicy: () => void,
   setActiveContext: (id: string, host: string, target: MtprotoTarget, discovered?: DiscoveredServer) => void,
   setConnectPolicy: (host: string, target?: MtprotoTarget, enforceInCurrentDocument?: boolean) => void,
   setServerSelectionAction: (action?: ServerSelectionAction) => void,
-  createServerSelectionAction: (initial: ServerSelectionState, initialActiveHost?: string) => ServerSelectionAction,
+  createAppAction: (host: string, locked?: boolean) => ServerSelectionAction,
   probeWebSocket: (endpoint: string) => Promise<boolean>,
   showPanel: (title: string, description?: string) => {card: HTMLElement},
   addError: (card: HTMLElement, message: string) => void,
-  serverDiscoveryErrorMessage: (host: string, error: unknown) => string,
-  showServerIdentityChanged: (
-    discovered: DiscoveredServer,
-    pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
-    id: string,
-    options?: {allowForget?: boolean, allowChooseAnother?: boolean}
-  ) => void,
+  // the sign-in card with the reason and "Try again"
+  showBlocked: (host: string, key: BootShellString, retry: () => void) => Promise<void>,
+  // that card gives way to the app's, when a "Try again" on it worked
+  releaseBlocked: () => Promise<void>,
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: InviteIdentityRejection) => Promise<unknown>,
   importApp: () => Promise<unknown>
@@ -47,17 +47,16 @@ export async function bootReservedInviteAccountProfile(
     pageHost,
     pinMatches,
     resolveServerProfile,
-    websocketConnectionFailureMessage,
     setServerSelectionPolicy,
     setActiveContext,
     setConnectPolicy,
     setServerSelectionAction,
-    createServerSelectionAction,
+    createAppAction,
     probeWebSocket,
     showPanel,
     addError,
-    serverDiscoveryErrorMessage,
-    showServerIdentityChanged,
+    showBlocked,
+    releaseBlocked,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp
@@ -66,25 +65,36 @@ export async function bootReservedInviteAccountProfile(
   setServerSelectionPolicy();
   const startAccountTab = async() => {
     const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
-    if(persistProfileForAccountTab) accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
+    if(persistProfileForAccountTab) {
+      try {
+        accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
+      } catch(error) {
+        console.error('Could not keep the reserved account server profile', error);
+        await showBlocked(profile.host, 'Teagram.Server.SaveFailed', retry);
+        return;
+      }
+    }
+    await releaseBlocked();
     await startPrivateUsernameInviteHandoff();
     await importApp();
   };
-  const reject = async(reason: InviteIdentityRejection, message: string, mismatch?: {
-    discovered: DiscoveredServer,
-    pin: NonNullable<PrivateUsernameInviteAccountProfileContext['pin']>,
-    id: string
-  }) => {
+  // detached from startup: what it throws is told on the card
+  const retry = (): void => void bootReservedInviteAccountProfile(profile, persistProfileForAccountTab, dependencies)
+  .catch(showFailure);
+  const showFailure = async(error: unknown) => {
+    console.error('Could not restore the reserved account server profile', error);
+    await showBlocked(profile.host, error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
+      isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.LockedUnreachable', retry);
+  };
+  const reject = async(reason: InviteIdentityRejection, message: string) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);
-    if(mismatch) {
-      showServerIdentityChanged(mismatch.discovered, mismatch.pin, mismatch.id, {
-        allowForget: false,
-        allowChooseAnother: false
-      });
-    } else {
-      const {card} = showPanel('Could not verify this server profile');
-      addError(card, message);
-    }
+    const {card} = showPanel('Could not verify this server profile');
+    addError(card, message);
+  };
+  // the server is not the confirmed one: the invite is dropped and the card says why
+  const rejectIdentity = async(key: BootShellString) => {
+    await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
+    await showBlocked(profile.host, key, retry);
   };
 
   const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
@@ -111,29 +121,27 @@ export async function bootReservedInviteAccountProfile(
   try {
     resolved = await resolveServerProfile(profile.host);
   } catch(error) {
-    console.error('Could not restore the reserved account server profile', error);
-    const {card} = showPanel('Could not connect to this server');
-    addError(card, serverDiscoveryErrorMessage(profile.host, error));
+    if(error instanceof OwnServerKeyError) {
+      console.error('Could not restore the reserved account server profile', error);
+      await rejectIdentity('Teagram.Server.OwnKeyMismatch');
+    } else {
+      await showFailure(error);
+    }
     return;
   }
-  if(resolved.pinState === 'mismatch') {
-    await reject('server-identity-mismatch', '', {discovered: resolved.server, pin: resolved.pin!, id: resolved.id});
-    return;
-  }
-  if(resolved.id !== profile.id || !pinMatches(resolved.server, profile.pin)) {
-    const mismatch = !pinMatches(resolved.server, profile.pin) ?
-      {discovered: resolved.server, pin: profile.pin, id: profile.id} : undefined;
-    await reject('server-identity-mismatch', `The confirmed profile for ${profile.host} changed.`, mismatch);
+  // Teagram's server was checked against the listed keys, and its pin follows them
+  if(resolved.pinState === 'mismatch' || resolved.id !== profile.id ||
+    !isOwnServerHost(profile.host) && !pinMatches(resolved.server, profile.pin)) {
+    await rejectIdentity('Teagram.Server.KeyMismatch');
     return;
   }
   if(!await probeWebSocket(resolved.server.target.endpoint)) {
-    const {card} = showPanel('Could not connect to this server');
-    addError(card, websocketConnectionFailureMessage(profile.host));
+    await showBlocked(profile.host, 'Teagram.Server.LockedUnreachable', retry);
     return;
   }
 
   setActiveContext(resolved.id, profile.host, resolved.server.target, resolved.server);
   setConnectPolicy(profile.host, resolved.server.target, true);
-  setServerSelectionAction(createServerSelectionAction({phase: 'connected', host: profile.host, locked: true}, profile.host));
+  setServerSelectionAction(createAppAction(profile.host, true));
   await startAccountTab();
 }

@@ -187,7 +187,8 @@ vi.mock('@lib/rootScope', () => ({
         invokeApi: mocks.invokeApi,
         getAppConfig: mocks.getAppConfig,
         setBaseDcId: mocks.setBaseDcId,
-        setUser: mocks.setUser
+        setUser: mocks.setUser,
+        allowKeyExchange: vi.fn()
       },
       appStateManager: {pushToState: mocks.pushToState},
       timeManager: {getServerTimeOffset: mocks.getServerTimeOffset},

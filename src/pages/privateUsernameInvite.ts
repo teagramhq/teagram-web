@@ -1,11 +1,14 @@
 import {
   getCapturedPrivateUsernameInvite,
+  getPrivateUsernameInviteCaptureCount,
   INVITE_SECRET_PATTERN,
   INVITE_SECRET_SESSION_KEY,
   V1_INVITE_PREFIX,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRuntimeServerId} from '@config/serverContext';
+import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
+import {getServerSelectionAction} from '@config/serverSelection';
+import {getRefusedServerLinkKey, isForTeagramServer, refuseServerLink} from '@helpers/refusedServerLink';
 
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
@@ -33,16 +36,24 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
   if(!V1_INVITE_PREFIX.test(fragment)) return;
   if(!fromBootstrap) clearFragment();
   if(!isInviteForActiveServerKind(fragment)) {
-    if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
+    // one without a host that arrived while the app loaded is told, as one that arrives later
+    if(!fragment.startsWith('#~Z') && canChooseServer()) refuseTeagramInvite();
+    else if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
     return;
   }
   v1InviteFragment = fragment;
 }
 
+// consumes a taken invite, and with it the pending flag. Another one captured meanwhile stays held
+function consumeCapture(isTaken: (captured: string) => boolean) {
+  const captured = getCapturedPrivateUsernameInvite();
+  if(captured === undefined || isTaken(captured)) getCapturedPrivateUsernameInvite(true);
+}
+
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
   v1InviteFragment = undefined;
-  if(fragment) getCapturedPrivateUsernameInvite(true);
+  if(fragment) consumeCapture((captured) => captured === fragment);
   return fragment;
 }
 
@@ -57,8 +68,15 @@ export function restorePrivateUsernameV1InviteFragment(fragment: string, afterRe
 }
 
 export function clearPrivateUsernameV1InviteFragment(fragment: string) {
-  if(v1InviteFragment !== fragment) return false;
-  v1InviteFragment = undefined;
+  // the older form, a bare secret, is held apart
+  if(inviteSecretFromFragment && fragment.slice(1).toLowerCase() === inviteSecretFromFragment) {
+    inviteSecretFromFragment = undefined;
+  } else if(v1InviteFragment === fragment) {
+    v1InviteFragment = undefined;
+  } else {
+    return false;
+  }
+
   if(!inviteSecretFromFragment && !getCapturedPrivateUsernameInvite()) {
     let hasStoredSecret = false;
     try {
@@ -78,12 +96,38 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
   return () => v1InviteFragmentListeners.delete(listener);
 }
 
+// a site locked to its server, or another operator's, keeps its own invite errors
+const canChooseServer = () => !!getServerSelectionAction() && !getServerSelectionAction().locked;
+
+// a link for Teagram's server, opened while another one is in use
+function refuseTeagramInvite() {
+  getCapturedPrivateUsernameInvite(true);
+  refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
+}
+
+// `#~Z` names its host, which takes the decoder to read
+async function refuseInviteNamingTeagram(fragment: string) {
+  const capture = getPrivateUsernameInviteCaptureCount();
+  // a decoder that does not load leaves it to whoever reads the invite, which says so
+  if(!await isForTeagramServer(fragment).catch((error) => console.error('Could not read the invite', error))) return;
+  clearPrivateUsernameV1InviteFragment(fragment);
+  // not told when a newer invite arrived meanwhile, which stays held
+  if(capture === getPrivateUsernameInviteCaptureCount()) refuseTeagramInvite();
+}
+
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+  // the latest invite wins: one held from before goes, whichever server the new one is for
+  v1InviteFragment = inviteSecretFromFragment = undefined;
   if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
     v1InviteFragmentListeners.forEach((listener) => listener(fragment));
+    if(fragment.startsWith('#~Z') && canChooseServer()) {
+      void refuseInviteNamingTeagram(fragment).catch((error) => console.error('Could not refuse the invite', error));
+    }
+  } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') && canChooseServer()) {
+    refuseTeagramInvite();
   }
 });
 
@@ -99,10 +143,8 @@ export function isPrivateUsernameV1InviteFragment(fragment: string) {
 }
 
 export function takePrivateUsernameInviteSecretFromFragment() {
-  const capturedFromFragment = inviteSecretFromFragment !== undefined;
   let secret = inviteSecretFromFragment;
   inviteSecretFromFragment = undefined;
-  if(capturedFromFragment) getCapturedPrivateUsernameInvite(true);
 
   if(typeof window !== 'undefined') {
     try {
@@ -110,7 +152,7 @@ export function takePrivateUsernameInviteSecretFromFragment() {
       window.sessionStorage.removeItem(INVITE_SECRET_SESSION_KEY);
     } catch(err) {}
   }
-  if(secret) getCapturedPrivateUsernameInvite(true);
+  if(secret) consumeCapture((captured) => captured.slice(1).toLowerCase() === secret.toLowerCase());
 
   if(secret && !INVITE_SECRET_PATTERN.test(secret)) return;
   return secret;

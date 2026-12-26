@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   getAppConfig: vi.fn(),
   invokeApi: vi.fn(),
+  allowKeyExchange: vi.fn(),
   setUser: vi.fn(),
   requestRecovery: vi.fn(),
   deleteAccount: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('@/pages/authFlow', () => ({
         check: mocks.check,
         requestRecovery: mocks.requestRecovery
       },
-      apiManager: {getAppConfig: mocks.getAppConfig, invokeApi: mocks.invokeApi, setUser: mocks.setUser},
+      apiManager: {getAppConfig: mocks.getAppConfig, invokeApi: mocks.invokeApi, setUser: mocks.setUser, allowKeyExchange: mocks.allowKeyExchange},
       appAccountManager: {deleteAccount: mocks.deleteAccount},
       appStateManager: {pushToState: mocks.pushToState}
     },
@@ -132,6 +133,7 @@ describe('password cards', () => {
       Promise.reject({type: 'PASSWORD_HASH_INVALID'}));
     mocks.getAppConfig.mockReset().mockResolvedValue({});
     mocks.invokeApi.mockReset().mockRejectedValue({type: 'PASSWORD_HASH_INVALID'});
+    mocks.allowKeyExchange.mockReset();
     mocks.setUser.mockReset().mockResolvedValue(undefined);
     mocks.requestRecovery.mockReset().mockResolvedValue({email_pattern: 'a***@example.test'});
     mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
@@ -183,6 +185,17 @@ describe('password cards', () => {
     expect(document.body.textContent).not.toContain('PASSWORD_HASH_INVALID');
     expect(mocks.getInputCheckPassword).toHaveBeenCalledWith('mock-password', {hint: ''});
     expect(mocks.pushToState).toHaveBeenCalledWith('authState', {_: 'authStatePassword'});
+  });
+
+  it('lets a failed key exchange start again when the password is submitted', async() => {
+    const input = await mount();
+    input.value = 'mock-password';
+    expect(mocks.allowKeyExchange).not.toHaveBeenCalled();
+
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    expect(mocks.allowKeyExchange).toHaveBeenCalledOnce();
   });
 
   it('retains the existing password error for a different sign-in method', async() => {

@@ -140,7 +140,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
     themeController.switchTheme(undefined, {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2
-    }, props.persistTheme).catch((error) => {
+    }).catch((error) => {
       console.error('Could not save authentication theme', error);
     });
   }
