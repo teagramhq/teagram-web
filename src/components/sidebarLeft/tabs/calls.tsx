@@ -399,12 +399,28 @@ const Calls = () => {
     const onUserScroll = debounce(() => {
       if(!loaded()) {
         tab.scrollable.onScrolledBottom = loadMore;
-        tab.scrollable.checkForTriggers();
+        // Measured anew: a deleted row leaves the last direction as upward, and
+        // at the bottom no further `scroll` would correct it.
+        tab.scrollable.onScroll();
       }
     }, 300, true, false);
     const listen = tab.listenerSetter.add(tab.scrollable.container);
-    listen('wheel', () => void onUserScroll(), {passive: true});
-    listen('touchmove', () => void onUserScroll(), {passive: true});
+    listen('wheel', (e) => {
+      // zoom, which a trackpad pinch also sends as ctrl + wheel
+      if(!e.ctrlKey && !e.metaKey) {
+        onUserScroll();
+      }
+    }, {passive: true});
+    // Stays a pinch until the next first finger: the one left down moves too.
+    let pinching = false;
+    listen('touchstart', (e) => {
+      pinching = e.touches.length > 1;
+    }, {passive: true});
+    listen('touchmove', () => {
+      if(!pinching) {
+        onUserScroll();
+      }
+    }, {passive: true});
     listen('keydown', (e) => {
       if(SCROLL_DOWN_KEYS.includes(e.key)) {
         onUserScroll();

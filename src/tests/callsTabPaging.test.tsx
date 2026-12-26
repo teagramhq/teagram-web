@@ -55,6 +55,8 @@ const answer = ({offsetId}: {offsetId: number}) => roundTrip(() => {
 });
 
 let loadedPages: number;
+/** Height taken off the list by deleted rows. */
+let removedHeight: number;
 let dispose: () => void;
 
 /** Mounts the tab as the slider does: it is shown once what it collected has settled. */
@@ -62,8 +64,10 @@ function open() {
   const host = document.createElement('div');
   document.body.append(host);
   const scrollable = new Scrollable(host);
+  // as every slider tab does: it keeps the list measured while nothing is armed
+  scrollable.attachBorderListeners(host);
   // jsdom lays nothing out: the list grows by a page at a time
-  const height = () => Math.max(SCREEN_HEIGHT, loadedPages * PAGE_HEIGHT);
+  const height = () => Math.max(SCREEN_HEIGHT, loadedPages * PAGE_HEIGHT - removedHeight);
   Object.defineProperties(scrollable.container, {
     scrollHeight: {get: height},
     clientHeight: {get: () => SCREEN_HEIGHT},
@@ -102,6 +106,7 @@ describe('Calls tab paging', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     loadedPages = 0;
+    removedHeight = 0;
     mocks.getHistory.mockReset();
   });
 
@@ -187,6 +192,7 @@ describe('Calls tab paging', () => {
     expect(mocks.getHistory).toHaveBeenCalledTimes(5);
 
     // a deleted row pulls the position back, which fires `scroll` with no input
+    removedHeight = 50;
     container.scrollTop = bottom - 50;
     container.dispatchEvent(new Event('scroll'));
     // the button let go of before the page moved is no drag either
@@ -196,9 +202,38 @@ describe('Calls tab paging', () => {
     await wait(10000);
     expect(mocks.getHistory).toHaveBeenCalledTimes(5);
 
+    // the list is at its new bottom, so this wheel cannot move it
     container.dispatchEvent(new Event('wheel'));
     await wait(10000);
     expect(mocks.getHistory).toHaveBeenCalledTimes(6);
+  });
+
+  it('does not take a zoom for a scroll', async() => {
+    mocks.getHistory.mockImplementation(refuse);
+    const container = open();
+    await wait(10000);
+
+    const touch = (type: string, fingers: number) => {
+      container.dispatchEvent(Object.assign(new Event(type), {touches: new Array(fingers)}));
+    };
+    // ctrl + wheel is also what a trackpad pinch sends
+    container.dispatchEvent(new WheelEvent('wheel', {ctrlKey: true}));
+    await wait(1000);
+    container.dispatchEvent(new WheelEvent('wheel', {metaKey: true}));
+    await wait(1000);
+    touch('touchstart', 1);
+    touch('touchstart', 2);
+    touch('touchmove', 2);
+    await wait(1000);
+    // one finger lifted: the other still moves as the pinch ends
+    touch('touchmove', 1);
+    await wait(10000);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(1);
+
+    touch('touchstart', 1);
+    touch('touchmove', 1);
+    await wait(10000);
+    expect(mocks.getHistory).toHaveBeenCalledTimes(2);
   });
 
   it('sends one new request when the tab is opened again', async() => {
