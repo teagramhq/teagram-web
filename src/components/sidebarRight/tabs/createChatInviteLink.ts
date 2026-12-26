@@ -44,8 +44,7 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
     });
   });
 
-  const load = (privatePicked?: boolean) => {
-    makingPrivate ||= !!privatePicked;
+  const load = () => {
     managers.appProfileManager.getChatInviteLink(chatId, makingPrivate).then((newLink) => {
       answered = true;
       setLink(newLink);
@@ -103,6 +102,10 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
     // * a link from before, that the last revocation brought up
     isOlder: () => !!link() && link() === olderLink(),
     revoking,
+    // * whether or not a link shows: a revocation then replaces it on a chat still read as public
+    pickPrivate: () => {
+      makingPrivate = true;
+    },
     load,
     revoke
   };

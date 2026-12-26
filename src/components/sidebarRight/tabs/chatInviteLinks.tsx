@@ -27,7 +27,10 @@ const ChatInviteLinks: Component = () => {
   const [usernameShown, setUsernameShown] = createSignal(false);
   const readUsername = async() => {
     const chat = await tab.managers.appChatsManager.getChat(chatId);
+    const wasPublic = !!username();
     setUsername(getPeerActiveUsernames(chat)[0]);
+    // * no link was asked for while the chat was public
+    if(wasPublic && !username()) invite.load();
   };
 
   // * a fresh read of the chat can say it is public while the cached one did not

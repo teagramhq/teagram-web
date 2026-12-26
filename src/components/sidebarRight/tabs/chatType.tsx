@@ -66,8 +66,9 @@ const ChatType: Component = () => {
       a[0].forEach((container) => container.classList.remove('hide'));
       a[1].forEach((container) => container.classList.add('hide'));
 
-      if(value === 'private' && !inviteLink.link()) {
-        inviteLink.load(picked);
+      if(value === 'private') {
+        if(picked) inviteLink.pickPrivate();
+        if(!inviteLink.link()) inviteLink.load();
       }
 
       onChange();

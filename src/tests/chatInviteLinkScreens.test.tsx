@@ -697,6 +697,22 @@ describe('a chat cached as private that the server has made public', () => {
     expect(canSave()).toBe(true);
   });
 
+  it('gets a new one for its revoked link once its admin has picked Private on Channel Type', async() => {
+    const {server, manager} = createServer(OLD);
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+    const screen = await open(ChatType, manager);
+    await settle();
+    expect(privacy(screen)).toBe('public');
+
+    await pick(screen, 'private');
+    screen.revoke();
+    await settle();
+
+    expect(server.revoked).toEqual([OLD]);
+    expect(screen.link()).toBe(NEW);
+    expect(exports(server.calls)).toBe(1);
+  });
+
   it('gets one once its admin picks Private', async() => {
     const {server, manager} = createServer();
     mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
@@ -741,6 +757,21 @@ describe('a public channel', () => {
 
     expect(screen.element.querySelector('.invite-link-container')).toBeNull();
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  });
+
+  it('shows its live invite link on Invite Links once it is read as private', async() => {
+    const {server, manager} = createServer(OLD);
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+    expect(server.calls).toEqual([]);
+
+    mocks.chat.usernames = undefined;
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await settle();
+
+    expect(screen.link()).toBe(shown(ChatInviteLinks, OLD));
+    expect(screen.canRevoke()).toBe(true);
+    expect(exports(server.calls)).toBe(0);
   });
 
   it('shows its username on Invite Links, with nothing to revoke', async() => {
