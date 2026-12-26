@@ -218,12 +218,14 @@ namespace I18n {
     if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
 
     try {
-      // once more, as for the link decoder: without these the server cards show the keys
-      const local = await loadLocalLangPack().catch((error) => {
-        console.error('Could not load the local strings, retrying', error);
-        return loadLocalLangPack();
+      // the English module alone, which the card drawn before the app has loaded: the rest of the
+      // local pack is not needed. Once more if it fails: without these the server cards show the keys
+      const load = async() => (await (localStrings.lang ?? import('../lang'))).default;
+      const english = await load().catch((error) => {
+        console.error('Could not load the English strings, retrying', error);
+        return load();
       });
-      const missing = local.strings.filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
+      const missing = formatLocalStrings(english).filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
       missing.forEach((string) => (string as LocalLangPackString).local = true);
       langPack = {...langPack, strings: langPack.strings.concat(missing)};
       await commonStateStorage.set({langPack});

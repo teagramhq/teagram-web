@@ -187,8 +187,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let onCancel: () => void = () => {};
   let onFoot: () => void = () => {};
   let onHostInput: () => void = () => {};
-  // a link without a host was opened; it is newer than whatever the card was doing
-  let onLink: () => void = () => {};
+  // takes back what "Next" or "Create account" waits to do, for a link that is refused
+  let cancelPressed: () => void = () => {};
+  // a link without a host is to be acted on. `opened` when it arrived just now, so after any press
+  let onLink: (opened: boolean) => void = () => {};
   // the same for a link that names a server other than Teagram's
   let onOtherLink: (host: string, fragment: string) => void = () => {};
   // the server the app is being loaded for
@@ -204,12 +206,16 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const addingAccount = () => !changing && dependencies.addingAccount();
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
-  function linkOpened() {
+  function linkOpened(opened = true) {
     if(!card) missed = true;
     if(!card || card.view.gone) return;
     const other = appHost && appHost !== DEFAULT_SERVER_HOST ? appHost : undefined;
-    if(other) void dependencies.dropWaitingLink(other);
-    else onLink();
+    if(!other) {
+      onLink(opened);
+      return;
+    }
+    if(opened) cancelPressed();
+    void dependencies.dropWaitingLink(other);
   }
 
   const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
@@ -232,6 +238,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const asked = (fragment: string) => isInvite(fragment) && askedCapture === getPrivateUsernameInviteCaptureCount();
   // a link opened with no card there yet to take it, also an invite captured while this chunk loaded
   let missed = getPrivateUsernameInviteCaptureCount() > dependencies.startupCaptures;
+  // a link in the address as the card is made: opened while this chunk loaded, or left there by
+  // startup for the app. The first card to connect reads it
+  let addressed = location.hash.startsWith('#~');
 
   // resolves once the question about the link is answered
   async function routeElsewhere(fragment: string) {
@@ -244,16 +253,16 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // known to be the latest link, whichever server it is for
   function whenRead(fragment: string, forTeagram: () => void, replace = () => {}) {
     const own = ++linkCount;
+    // it has not left the address since. An invite never stays there: it is current while it is held
+    const current = () => location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
     if(!namesLinkHost(fragment)) {
       replace();
       forTeagram();
       return;
     }
     const read = (host?: string) => {
-      // not one that a newer link replaced, or that has left the address since. An invite never
-      // stays there: it is current while it is still held
-      const current = location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
-      if(own !== linkCount || !current) return;
+      // not one that a newer link replaced
+      if(own !== linkCount || !current()) return;
       replace();
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
@@ -267,12 +276,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       reportUnreadLink(error);
       // Whose link it is can't be told, so on another server's card it can't stay in the address.
       // Teagram's app reads it for itself, and an invite is held, which "Next" asks about
-      if(own === linkCount && location.hash === fragment && cardHost !== DEFAULT_SERVER_HOST) return refuseUnread(fragment);
+      if(own === linkCount && current() && cardHost !== DEFAULT_SERVER_HOST) return refuseUnread(fragment);
     }).catch(reportUnreadLink);
   }
 
   async function refuseUnread(fragment: string) {
     if(!card || card.view.gone) return;
+    cancelPressed();
     await dependencies.dropWaitingLink(cardHost, true, fragment);
     if(!card.view.gone) card.view.patch({refused: refusedLine(cardHost)});
   }
@@ -297,7 +307,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
     whenRead(location.hash, forTeagram, () => {
-      if(card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) getCapturedPrivateUsernameInvite(true);
+      // with none held there is nothing to drop, and a tab's other pending invite stays marked
+      if(older !== undefined && card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) {
+        getCapturedPrivateUsernameInvite(true);
+      }
     });
   }
 
@@ -308,12 +321,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // Teagram's server is acted on only when it is newer than startup, and is otherwise its app's
   function readMissedLink(newer: boolean) {
     const forTeagram = () => {
-      if(newer) linkOpened();
+      if(newer) linkOpened(false);
     };
     const invite = getCapturedPrivateUsernameInvite();
     if(location.hash.startsWith('#~')) readAddressLink(forTeagram);
     else if(invite) whenRead(invite, forTeagram);
-    missed = false;
+    missed = addressed = false;
   }
 
   async function getCard() {
@@ -379,7 +392,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // an invite from a link lives only in this document, so the reload drops it
       const invite = getCapturedPrivateUsernameInvite() !== undefined;
       // the name as it was sent: one edited since stays a draft
-      const sent = submitted() ? view.username : '';
+      let sent = submitted() ? view.username : '';
+      cancelPressed = () => { sent = ''; };
       onSubmit = () => {
         if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
           view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
@@ -415,6 +429,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const attempt = begin();
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
     let submit = !!options.submit;
+    let register = !!options.register;
     cardHost = host;
     // what the card held before it reloaded the page: the name "Next" sent, else a draft
     if(options.resume) {
@@ -434,12 +449,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       view.update({...base(), retry: true, error: {key}});
       view.show();
     };
+    cancelPressed = () => {
+      submit = register = false;
+      unsent = '';
+      dropPressed(host);
+      view.patch({usernameReadOnly: false, locked: false});
+    };
 
     onSubmit = () => {
       if(view.state.retry) {
         // a failed connection does not take back "Next" or "Create account", an edit of the name does
         const submit = !!unsent && view.username === unsent;
-        void own(host, {pressed: true, register: options.register, submit, baseline: initialChoice});
+        void own(host, {pressed: true, register, submit, baseline: initialChoice});
         return;
       }
       submit = true;
@@ -459,8 +480,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     onOtherLink = (_linkHost, fragment) => {
       // too late to stop the app, which can't be counted on to ask: signed out, it reads no link
       if(connected) {
-        submit = false;
-        view.patch({usernameReadOnly: false, locked: false});
+        cancelPressed();
         void routeElsewhere(fragment);
         return;
       }
@@ -481,9 +501,19 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(stopped.current() && location.hash !== fragment) void own(host, {baseline: initialChoice});
       });
     };
-    onLink = () => {
+    onLink = (opened) => {
       if(refuses) {
+        if(opened) cancelPressed();
         linkPending = refuseLink(host).catch(reportUnreadLink);
+        return;
+      }
+      // another server is still the saved one: the switch is off, and that server's card, which
+      // takes the waiting link as it opens, refuses it
+      const kept = savedOtherServer();
+      if(!connected && kept && !isOwnServerHost(kept)) {
+        begin();
+        view.username = '';
+        void change(kept).catch((error) => console.error('Could not go back to the saved server', error));
         return;
       }
       // the link is meant for this server; what was typed or pressed before it is not sent with it
@@ -501,7 +531,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(refuses) readMissedLink(true);
     // otherwise the app reads what is there, unless it was opened while the card loaded: that one is
     // read now, as the app drops an invite for another server
-    else if(missed) readMissedLink(false);
+    else if(missed || addressed) readMissedLink(false);
 
     try {
       // no server is contacted while a link that has to be dropped is still in the address
@@ -534,7 +564,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           return;
         }
         try {
-          if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+          if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
           sessionStorage.setItem(SERVER_READY_KEY, host);
         } catch(error) {
           dropPressed(host);
@@ -544,7 +574,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
 
-      if(options.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+      if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       connected = true;
       view.handOver(() => submit);
       await startApp(host, profile.id, profile.server, () => submit);
@@ -601,6 +631,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let checking = '';
     // what "Next" or "Create account" asked for last: "Try again" asks for no more than that
     let asked = NOT_PRESSED;
+    // the saved choice as the check under way found it
+    let checkedFrom = '';
     // "Try again" reloads after a failed import, which is not fetched again
     let reloadToRetry = false;
     // a newer link for another server arrived while the app was loading: the pressed name is not sent
@@ -720,10 +752,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>, lockHost?: boolean) {
       const attempt = begin();
       checking = host;
+      checkedFrom = baseline;
       reloadToRetry = false;
-      const usernameReadOnly = !!pressed.name;
       const working = (): BootCardState => ({...idle(), ...(lockHost && {field: 'readOnly'})});
-      view.update({...working(), busy: 'Teagram.Server.Checking', usernameReadOnly});
+      view.update({...working(), busy: 'Teagram.Server.Checking', usernameReadOnly: !!pressed.name});
       if(dropping) {
         try {
           await dropping;
@@ -792,7 +824,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
 
-      view.update({...working(), busy: 'Teagram.Server.Connecting', locked: true, usernameReadOnly});
+      view.update({...working(), busy: 'Teagram.Server.Connecting', locked: true, usernameReadOnly: !!pressed.name});
       const reachable = await dependencies.probeWebSocket(server.target.endpoint, attempt.signal);
       await settleLinks();
       if(!attempt.current()) return;
@@ -895,6 +927,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       else if(fixed) void check(saved, press(false));
       else void submit(!!view.state.retry && asked.register);
     };
+    // `asked` is what the check under way holds, so this takes the press back from it too
+    cancelPressed = () => {
+      asked.name = '';
+      asked.register = false;
+      dropPressed(saved);
+      view.patch({usernameReadOnly: false});
+    };
     onCreateAccount = () => void submit(true);
     onCancel = () => restore();
     onFoot = () => {
@@ -912,7 +951,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       checking = '';
       view.update(idle());
     };
-    onLink = () => {
+    onLink = (opened) => {
       if(fixed) return;
       if(saved && saved !== DEFAULT_SERVER_HOST) {
         // a change to another server that is under way is over: the link must not end up there
@@ -924,6 +963,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           view.host = options.value || '';
           view.update(idle());
         }
+        if(opened) cancelPressed();
         linkPending = refuseLink(saved).catch(reportUnreadLink);
         return;
       }
@@ -944,6 +984,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
       const resume = !!saved && checking === saved;
+      // not as it is now: a server another tab saves meanwhile is followed, not overwritten
+      const baseline = checkedFrom;
       const stopped = checking ? begin() : undefined;
       if(stopped) {
         checking = '';
@@ -952,7 +994,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const answered = routeElsewhere(fragment);
       if(resume) {
         void answered.then(() => {
-          if(stopped.current() && location.hash !== fragment) void check(saved, NOT_PRESSED, undefined, undefined, true);
+          if(stopped.current() && location.hash !== fragment) void check(saved, NOT_PRESSED, baseline, undefined, true);
         });
       }
     };
@@ -1011,7 +1053,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       begin();
       cardHost = host;
       onSubmit = retry;
-      onCreateAccount = onCancel = onFoot = onHostInput = onLink = onOtherLink = () => {};
+      onCreateAccount = onCancel = onFoot = onHostInput = onLink = onOtherLink = cancelPressed = () => {};
       view.update({serverLine: isOwnServerHost(host) ? undefined : host, error: {key}, retry: true});
       view.show();
     }

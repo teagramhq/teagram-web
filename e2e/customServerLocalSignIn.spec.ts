@@ -3260,6 +3260,43 @@ test('Teagram\'s server completes one key exchange before "Next" and repeats no 
   });
 });
 
+test('signing out of the last account leaves "Use another server" on one line, and it opens the field', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({width: 320, height: 720});
+
+  await withOwnServer(testInfo, page.context(), () => false, async({origin}) => {
+    await page.goto(`${origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    await waitForAppSignInCard(page, APP_HOST);
+    const auth = page.locator('#auth-pages');
+    await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    const password = auth.locator('input[name="notsearch_password"]');
+    await expect(password).toBeVisible({timeout: 60_000});
+    await password.fill(SERVER_PASSWORD);
+    await auth.getByRole('button', {name: 'Next', exact: true}).click();
+    await expect(page.locator('#page-chats')).toBeVisible({timeout: 60_000});
+
+    await page.locator('#column-left .sidebar-tools-button').click();
+    await page.locator('.btn-menu-item').filter({hasText: 'Settings'}).click();
+    // the tab has its rows and the main menu is gone: a press before that opens nothing
+    await expect(page.getByRole('button', {name: 'Notifications and Sounds'})).toBeVisible();
+    await expect(page.locator('.btn-menu.active')).toHaveCount(0);
+    await page.getByRole('button', {name: 'More', exact: true}).click();
+    const logOut = page.getByRole('menuitem', {name: 'Log Out'});
+    await logOut.click();
+    await page.getByRole('dialog').getByRole('button', {name: 'Log out'}).click();
+
+    const useAnother = auth.getByRole('button', {name: 'Use another server'});
+    await expect(useAnother).toBeVisible({timeout: 90_000});
+    await expect(page.locator('#page-chats')).toBeHidden();
+    expect((await useAnother.boundingBox()).height).toBeLessThanOrEqual(40);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    await useAnother.click();
+    await expect(auth.getByRole('textbox', {name: 'Server address'})).toBeVisible({timeout: 30_000});
+  });
+});
+
 test('a key exchange refused at the limit succeeds on a later "Next", without a reload', async({page}, testInfo) => {
   test.setTimeout(240_000);
   let refusing = true;

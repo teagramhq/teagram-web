@@ -2068,3 +2068,235 @@ describe('an invite without a host, held since startup, and server.teagram.io ty
     await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
   });
 });
+
+// the real drop, which takes the code out of memory and leaves the line to tell
+async function withRealDrop(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+  const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+  dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+}
+
+describe('a saved server checked again after a question about a link', () => {
+  it('leaves the server another tab saved meanwhile, with its worker', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(profile(OTHER));
+    const {card, dependencies} = await setup();
+    const question = later<boolean>();
+    dependencies.routeLink.mockReturnValue(question.promise);
+    void card.saved(OTHER, 0, OTHER);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+
+    localStorage.setItem(SERVER_CHOICE_KEY, SECOND);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, 'second-profile');
+    (location as any).hash = '';
+    question.resolve(false);
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(SECOND);
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe('second-profile');
+    expect(dependencies.unregisterServiceWorkers).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+});
+
+describe('a chat link opened while the card module loaded, with an invite waiting since startup', () => {
+  it('is asked about once, and the invite it replaced is gone', async() => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup((capture) => {
+      capture.capturePrivateUsernameInviteFragment(INVITE);
+      // before anything of the card listens
+      (location as any).hash = chatLink('third.example');
+    });
+    dependencies.routeLink.mockReturnValue(new Promise(() => {}));
+
+    void card.own(OWN);
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dependencies.routeLink).toHaveBeenCalledOnce();
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+  });
+});
+
+describe('an invite naming Teagram\'s server, with a decoder that does not load', () => {
+  beforeEach(() => {
+    vi.doMock('@lib/fragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+  });
+  afterEach(() => { vi.doUnmock('@lib/fragmentLink'); });
+
+  it('is dropped and told before the saved server is contacted', async() => {
+    saveOther();
+    const strings = later<void>();
+    mocks.strings = strings.promise;
+    const {card, dependencies, capture} = await setup();
+    await withRealDrop(dependencies);
+    let heldAtContact: string;
+    mocks.resolveServerProfile.mockImplementation(() => {
+      heldAtContact = capture.getCapturedPrivateUsernameInvite();
+      return new Promise(() => {});
+    });
+    void card.saved(OTHER, 0, OTHER);
+
+    capture.capturePrivateUsernameInviteFragment(inviteLink(OWN));
+    strings.resolve();
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    expect(heldAtContact).toBeUndefined();
+    expect(root().textContent).toContain('This link couldn\'t be opened in this browser.');
+  });
+});
+
+describe('a link refused after "Next" was pressed', () => {
+  async function connecting(host: string, options: {register?: boolean} = {}) {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const context = await setup();
+    await withRealDrop(context.dependencies);
+    const app = appCard(context.dependencies);
+    const load = later<void>();
+    const showApp = context.dependencies.startApp.getMockImplementation();
+    let held = false;
+    context.dependencies.startApp.mockImplementation(async() => {
+      if(held) await load.promise;
+      await showApp();
+    });
+    const connected = context.card.own(host, {baseline: host, ...options});
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    const holdApp = () => { held = true; };
+    const answer = async() => {
+      discovery.resolve(profile(host));
+      load.resolve();
+      await connected;
+    };
+    return {...context, ...app, discovery, holdApp, answer};
+  }
+
+  it('does not send the name under server.teagram.io, and leaves it editable', async() => {
+    const {capture, field, sent, answer} = await connecting('server.teagram.io');
+    type(username(), 'Alice_123');
+    press('Next');
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+
+    expect(username().readOnly).toBe(false);
+    expect(username().value).toBe('Alice_123');
+    await answer();
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('does not send it when the link arrives while the app loads', async() => {
+    const {dependencies, capture, field, sent, discovery, holdApp, answer} = await connecting('server.teagram.io');
+    holdApp();
+    type(username(), 'Alice_123');
+    press('Next');
+    discovery.resolve(profile('server.teagram.io'));
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    await answer();
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('does not open "Create account" either', async() => {
+    const {dependencies, capture, discovery, holdApp, answer} = await connecting('server.teagram.io', {register: true});
+    holdApp();
+    discovery.resolve(profile('server.teagram.io'));
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    await answer();
+
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  });
+
+  it.each(['the server is checked', 'the app loads'])('does not send it to another saved server while %s', async(when) => {
+    saveOther();
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockReturnValue(discovery.promise);
+    const {card, dependencies, capture} = await setup();
+    await withRealDrop(dependencies);
+    const {field, sent} = appCard(dependencies);
+    const load = later<void>();
+    const showApp = dependencies.startApp.getMockImplementation();
+    dependencies.startApp.mockImplementation(async() => {
+      await load.promise;
+      await showApp();
+    });
+    await card.saved(OTHER, 0, OTHER);
+    // an edit of the server brings "Next" back in place of "Try again"
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    if(when === 'the app loads') {
+      discovery.resolve(profile(OTHER));
+      await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    }
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+    discovery.resolve(profile(OTHER));
+    load.resolve();
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
+  });
+});
+
+describe('a link for Teagram\'s server opened while switching back to it from a saved server', () => {
+  it.each([
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(INVITE); }],
+    ['a chat link', () => openInAddressBar(chatLink())]
+  ])('calls the switch off and refuses %s', async(_name, open) => {
+    saveOther();
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === OWN ? discovery.promise : Promise.reject(new Error('offline')));
+    const {card, dependencies, capture} = await setup();
+    await withRealDrop(dependencies);
+    // the address is stubbed: what takes the link out of it does so here
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    await card.saved(OTHER, 0, OTHER);
+    press('Use Teagram\'s server');
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything()));
+
+    open(capture);
+    discovery.resolve(profile(OWN));
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link is for Teagram\'s server'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(hostField().value).toBe(OTHER);
+  });
+});
+
+describe('a link refused after the app failed to load', () => {
+  it('takes the name "Next" sent out of the reload', async() => {
+    const host = 'server.teagram.io';
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card, dependencies, capture} = await setup();
+    await withRealDrop(dependencies);
+    dependencies.startApp.mockRejectedValue(new TypeError('chunk'));
+    const connecting = card.own(host, {baseline: host});
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    type(username(), 'Alice_123');
+    press('Next');
+    discovery.resolve(profile(host));
+    await connecting;
+
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(takeUsernameToSubmit(host)).toBe('');
+    expect(takeUsernameDraft(host)).toBe('Alice_123');
+  });
+});

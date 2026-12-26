@@ -5,19 +5,24 @@ import rootScope from '@lib/rootScope';
 import commonStateStorage from '@lib/commonStateStorage';
 import {BOOT_SHELL_STRINGS} from '@config/bootShell';
 
-// * how many more loads of the local pack fail, as a chunk that does not arrive does
-const local = vi.hoisted(() => ({failures: 0}));
+// * how many more loads of a chunk fail, as one that does not arrive does
+const chunks = vi.hoisted(() => ({countries: 0, english: 0}));
 
-vi.mock('../countries', () => ({
-  get default() {
-    if(local.failures > 0) {
-      --local.failures;
-      throw new Error('chunk failed to load');
-    }
-
-    return [] as never[];
+const arrive = <T>(name: keyof typeof chunks, value: T) => {
+  if(chunks[name] > 0) {
+    --chunks[name];
+    throw new Error('chunk failed to load');
   }
-}));
+
+  return value;
+};
+
+vi.mock('../countries', () => ({get default() { return arrive('countries', [] as never[]); }}));
+
+vi.mock('../lang', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lang')>();
+  return {get default() { return arrive('english', actual.default); }};
+});
 
 // * a pack stored by a release that had no link to another server yet
 function storedPack(): LangPackDifference {
@@ -41,7 +46,7 @@ describe('server strings missing from a stored language pack', () => {
   });
 
   afterEach(() => {
-    local.failures = 0;
+    chunks.countries = chunks.english = 0;
     vi.restoreAllMocks();
   });
 
@@ -70,21 +75,33 @@ describe('server strings missing from a stored language pack', () => {
     expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
   });
 
-  test('are filled when only the first load of the local pack fails', async() => {
+  // * the countries are a chunk of their own, which these strings do not need
+  test('are filled and stored while the countries do not load', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
-    local.failures = 1;
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.countries = 2;
 
     await I18n.getCacheLangPackAndApply();
 
-    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe(lang['Teagram.Server.UseAnother']);
+    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe('Use another server');
+    expect(set).toHaveBeenCalledOnce();
+  });
+
+  test('are filled when only the first load of the English strings fails', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.english = 1;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe('Use another server');
   });
 
   // * the app starts on the stored pack: without one it has no strings at all
-  test('leave the stored pack applied, and unsaved, when the local pack does not load', async() => {
+  test('leave the stored pack applied, and unsaved, when the English strings do not load', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
-    local.failures = 2;
+    chunks.english = 2;
 
     await I18n.getCacheLangPackAndApply();
 
