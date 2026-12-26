@@ -84,6 +84,7 @@ async function start(
       settings = await readSettings(pageSettings);
       // * saved by an older version
       validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
+      settings.themes ??= defaults.themes; // * which that one leaves out
     }
 
     const picked = await readSignInTheme(signInTheme, settings);
@@ -139,8 +140,11 @@ export function replacingPageSettings(pageSettings: StateSettings, settings: Sta
 /** For what a page draws before its start push */
 export async function readSettingsBeforeStart(signInTheme: SignInTheme) {
   try {
-    const settings = await readSettings();
-    return withSignInTheme(settings, await readSignInTheme(signInTheme, settings));
+    let settings = await readSettings();
+    settings = withSignInTheme(settings, await readSignInTheme(signInTheme, settings));
+    // * what the first paint reads, where a record has neither: the default theme, and no themes, for which the page takes
+    // * its built-in ones. A worker cannot load the defaults before the start push brings them
+    return settings && {theme: 'system' as const, themes: [] as StateSettings['themes'], ...settings};
   } catch(error) {
     log.error('failed to read the saved settings', error);
   }

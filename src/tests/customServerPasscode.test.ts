@@ -1039,6 +1039,17 @@ describe('the settings of a custom server and of the default one', () => {
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
   });
 
+  it('completes a record with no theme from the defaults, before the start and at it', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'night'}));
+    await write(OWN, 'settings', {passcode: {enabled: false}});
+
+    const tab = await start();
+
+    // * no themes before the start: the page takes its built-in ones then
+    expect(tab.lockScreenSettings).toMatchObject({theme: 'system', themes: []});
+    expect(tab.settings).toMatchObject({theme: 'system', themes: SETTINGS_INIT.themes});
+  });
+
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
     await write(COMMON, 'settings', savedSettings({theme: 'night'}));
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
