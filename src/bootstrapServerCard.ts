@@ -73,6 +73,8 @@ export function discoveryErrorKey(error: unknown): BootShellString {
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
   if(/not a Teagram server/i.test(message)) return 'Teagram.Server.Unsupported';
+  // Teagram's own server is pinned by discovery, which fails where the browser can't do that safely
+  if(/safely confirm/.test(message)) return 'Teagram.Server.PinUnavailable';
   return 'Teagram.Server.Unreachable';
 }
 
@@ -550,10 +552,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!attempt.current()) return;
       if(connected) throw error;
       reportOwnServerError(error);
-      const key: BootShellString = error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
-        error instanceof Error && /safely confirm/.test(error.message) ? 'Teagram.Server.PinUnavailable' :
-          error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError' ? 'Teagram.Server.SaveFailed' :
-            'Teagram.Server.OwnUnreachable';
+      const discovery = discoveryErrorKey(error);
+      // the lines about "this server" and its address don't fit a server the visitor never named
+      const key: BootShellString = discovery === 'Teagram.Server.OwnKeyMismatch' || discovery === 'Teagram.Server.PinUnavailable' ? discovery :
+        error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError' ? 'Teagram.Server.SaveFailed' :
+          'Teagram.Server.OwnUnreachable';
       offerRetry(key);
     }
   }

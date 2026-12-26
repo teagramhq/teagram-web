@@ -218,7 +218,11 @@ namespace I18n {
     if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
 
     try {
-      const local = await loadLocalLangPack();
+      // once more, as for the link decoder: without these the server cards show the keys
+      const local = await loadLocalLangPack().catch((error) => {
+        console.error('Could not load the local strings, retrying', error);
+        return loadLocalLangPack();
+      });
       const missing = local.strings.filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
       missing.forEach((string) => (string as LocalLangPackString).local = true);
       langPack = {...langPack, strings: langPack.strings.concat(missing)};

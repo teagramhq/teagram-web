@@ -262,6 +262,21 @@ describe('a tab opened for a linked server', () => {
     expect(button('Try again').disabled).toBe(false);
   });
 
+  it('says that the browser cannot pin Teagram\'s server, not that it is unreachable', async() => {
+    const {card, dependencies} = await setup();
+    const {updateServerPins} = await import('@config/serverSelection');
+    delete (navigator as any).locks;
+    // what discovery of Teagram's own server throws there, as it writes the pin itself
+    mocks.resolveServerProfile.mockImplementation(() => updateServerPins(() => {}));
+
+    await (await card.linked('server.teagram.io', vi.fn(async() => {})))();
+
+    expectNoOwnName();
+    expect(root().textContent).toContain('This browser can\'t pin the server fingerprint safely.');
+    expect(root().textContent).not.toContain('Could not connect to Teagram\'s server');
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+  });
+
   it('offers "Try again" for an unexpected key of Teagram\'s server, with no name typed', async() => {
     const host = 'server.teagram.io';
     mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(host));

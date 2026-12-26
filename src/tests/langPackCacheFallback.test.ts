@@ -5,6 +5,20 @@ import rootScope from '@lib/rootScope';
 import commonStateStorage from '@lib/commonStateStorage';
 import {BOOT_SHELL_STRINGS} from '@config/bootShell';
 
+// * how many more loads of the local pack fail, as a chunk that does not arrive does
+const local = vi.hoisted(() => ({failures: 0}));
+
+vi.mock('../countries', () => ({
+  get default() {
+    if(local.failures > 0) {
+      --local.failures;
+      throw new Error('chunk failed to load');
+    }
+
+    return [] as never[];
+  }
+}));
+
 // * a pack stored by a release that had no link to another server yet
 function storedPack(): LangPackDifference {
   return {
@@ -27,6 +41,7 @@ describe('server strings missing from a stored language pack', () => {
   });
 
   afterEach(() => {
+    local.failures = 0;
     vi.restoreAllMocks();
   });
 
@@ -53,6 +68,28 @@ describe('server strings missing from a stored language pack', () => {
     await I18n.getCacheLangPackAndApply();
 
     expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
+  });
+
+  test('are filled when only the first load of the local pack fails', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    local.failures = 1;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.UseAnother', true)).toBe(lang['Teagram.Server.UseAnother']);
+  });
+
+  // * the app starts on the stored pack: without one it has no strings at all
+  test('leave the stored pack applied, and unsaved, when the local pack does not load', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    local.failures = 2;
+
+    await I18n.getCacheLangPackAndApply();
+
+    expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
+    expect(set).not.toHaveBeenCalled();
   });
 
   test('are all named by the list that is checked for gaps', () => {
