@@ -517,7 +517,7 @@ const onDocumentReady = async() => {
     const {mountAuthFlow} = await import('./pages/mountAuthFlow');
     const accountNumber = getCurrentAccount();
     // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
-    const {backToPreviousAccount, persistSignInTheme: persistTheme} = await import('./pages/backToPreviousAccount');
+    const {backToPreviousAccount, persistTheme} = await import('./pages/backToPreviousAccount');
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,

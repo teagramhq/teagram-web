@@ -290,6 +290,8 @@ port.addMultipleEventsListeners({
       }
     });
     // haveState = true;
+    // * the tab forgets the theme of the card it had once a server has taken it, so none takes it again from this tab
+    return signInThemes.get(source)?.isTaken;
   },
 
   toggleStorages: ({enabled, clearWrite}) => {

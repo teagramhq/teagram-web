@@ -704,21 +704,33 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   const push = async() => {
     Object.assign(stateManagers, managers); // * those of this tab's worker
     port.invokeVoid.mockClear();
-    await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
+    [isCardTaken] = await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
       return pushState(structuredClone({...states[accountNumber], accountNumber}), source);
     }));
     return takeSentSettings();
   };
+  /** What the worker answers the first account's push with: whether the tab is to forget its card theme */
+  let isCardTaken: boolean;
   const sent = await push();
   await (await stateManager.resetStoragesPromise).callback();
   const settings = {...states[1].common.settings, ...sent};
 
   /** What a control of the settings screen does */
   const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
-  return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push, loaded: states[1].common.settings, sent};
+  return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push, loaded: states[1].common.settings, sent, isCardTaken};
 }
 
 const readTaken = (when: string) => read('', when, 'taken', TAKEN_DB);
+
+/** The record of the themes servers have taken cannot be written */
+async function failTakenRecord() {
+  const {default: IDBStorage} = await import('@lib/files/idb');
+  const save = IDBStorage.prototype.save;
+  vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
+    const [value] = ([] as unknown[]).concat(args[1]);
+    return value === true ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
+  });
+}
 
 const signIn = async(serverId = SERVER_ID) => {
   const {AccountController} = await openWorker(serverId);
@@ -945,6 +957,7 @@ describe('the settings of a custom server and of the default one', () => {
     });
 
     expect(tab.settings).toMatchObject({theme: 'night'});
+    expect(tab.isCardTaken).toBeFalsy();
     expect(await readTaken('1')).toBeUndefined();
     vi.restoreAllMocks();
     expect((await start()).settings.theme).toBe('night');
@@ -976,18 +989,20 @@ describe('the settings of a custom server and of the default one', () => {
   it('does not put the theme of the card over a later choice when the record of it fails', async() => {
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
     window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
-    const tab = await start(SERVER_ID, async() => {
-      const {default: IDBStorage} = await import('@lib/files/idb');
-      const save = IDBStorage.prototype.save;
-      vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
-        const [value] = ([] as unknown[]).concat(args[1]);
-        return value === true ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
-      });
-    });
+    const tab = await start(SERVER_ID, failTakenRecord);
     await tab.change('theme', 'day');
     vi.restoreAllMocks();
 
     expect((await start()).settings.theme).toBe('day');
+  });
+
+  it.each([['the default server', 'default'], ['a custom server', SERVER_ID]])('has the tab forget the theme of the card that %s has taken, recorded or not', async(_name, serverId) => {
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+
+    const tab = await start(serverId, failTakenRecord);
+
+    expect(await readTaken('1')).toBeUndefined();
+    expect(tab.isCardTaken).toBe(true);
   });
 
   it('sends nothing before the start when the settings of the server cannot be read', async() => {

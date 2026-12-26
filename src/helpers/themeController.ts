@@ -290,7 +290,7 @@ export class ThemeController {
 
       if(!isListening) {
         isListening = true;
-        if('addEventListener' in darkModeMediaQuery) {
+        if(darkModeMediaQuery.addEventListener) {
           darkModeMediaQuery.addEventListener('change', checkDarkMode);
         } else {
           (darkModeMediaQuery as any).addListener?.(checkDarkMode);

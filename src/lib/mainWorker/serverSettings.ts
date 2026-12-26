@@ -32,7 +32,7 @@ function getTakenThemeStore() {
 export function parseSignInTheme(kept: string | null) {
   const [when, theme] = kept?.split(' ') || [];
   if(/^\d+$/.test(when) && (theme === 'day' || theme === 'night' || theme === 'light' || theme === 'tinted')) {
-    return {when, theme: theme as AppTheme['name']};
+    return {when, theme: theme as AppTheme['name']} as {when: string, theme: AppTheme['name'], isTaken?: boolean};
   }
 }
 
@@ -60,6 +60,7 @@ async function readSignInTheme(picked: SignInTheme, settings: ServerSettings) {
  * once would drop one another's from a list
  */
 export function takeSignInTheme(picked: SignInTheme) {
+  picked.isTaken = true; // * the tab is told to forget it, whatever becomes of the record
   return getTakenThemeStore().save(picked.when, true);
 }
 

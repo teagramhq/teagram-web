@@ -13,6 +13,9 @@ import LockScreenHotReloadGuardProvider from '@lib/solidjs/lockScreenHotReloadGu
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
 
+/** What `persistTheme` has kept in the tab, for the worker */
+let card: string;
+
 export default class PasscodeLockScreenController extends StaticUtilityClass {
   private static mountedElement: HTMLDivElement;
   private static dispose?: () => void;
@@ -26,13 +29,10 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
     return this.isLocked;
   }
 
-  /** What `persistSignInTheme` has kept in the tab, for the worker */
-  private static card: string;
-
   private static async tryGetStoredEncryptionHash() {
     const storedBase64Key = takeEncryptionKeyHandoff();
     // * throws where the browser denies storage: there is no handoff then, and the worker still decides
-    this.card = sessionStorage.card;
+    card = sessionStorage.card;
 
     if(storedBase64Key) {
       const keyAsBuffer = new Uint8Array(atob(storedBase64Key).split('').map(c => c.charCodeAt(0)));
@@ -62,7 +62,7 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
 
     // * asked with a key handed over too: the worker of a custom server sends its settings with the answer, for the
     // * first paint
-    const isLocked = await apiManagerProxy.invoke('isLocked', this.card) && !hasStoredEncryptionHash;
+    const isLocked = await apiManagerProxy.invoke('isLocked', card) && !hasStoredEncryptionHash;
     this.isLocked = isLocked;
 
     if(isLocked) {

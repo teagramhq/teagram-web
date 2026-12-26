@@ -1500,6 +1500,7 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     // the card shown before a server is chosen
     await page.locator('#auth-pages button.btn-icon').click();
     await expect(page.locator('html')).toHaveClass(/night/);
+    const [picked] = (await (await page.waitForFunction(() => sessionStorage.getItem('card'))).jsonValue())!.split(' ');
     await page.getByRole('textbox', {name: 'Server address'}).fill(CANCEL_SERVER_HOST);
     await page.getByRole('button', {name: 'Create account', exact: true}).click();
     await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click();
@@ -1514,11 +1515,12 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     }, {isOwn, key});
     await expect(page.locator('html')).toHaveClass(/night/);
     await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
-    const [picked] = (await page.evaluate(() => sessionStorage.getItem('card')))!.split(' ');
     await expect.poll(() => page.evaluate(async(when) => {
       const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('teagram-card-themes').onsuccess = (e: any) => resolve(e.target.result));
       return new Promise<any>((resolve) => db.transaction('taken').objectStore('taken').get(when).onsuccess = (e: any) => resolve(e.target.result));
     }, picked)).toBe(true);
+    // the server has taken it, so the tab forgets it
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem('card'))).toBe('');
 
     // the default server is light from here on
     await page.evaluate(async() => {
