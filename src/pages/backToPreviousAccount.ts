@@ -26,7 +26,7 @@ export function backToPreviousAccount(accountNumber: number): ((host: AuthFlowHo
  * straight to common state, and stays with the tab for the server it goes to next, over the theme saved there. \
  * `card` is `<when> <name>`, which the lock screen controller reads and the worker takes once
  */
-export async function persistTheme(name: AppTheme['name']) {
+export async function keepTheme(name: AppTheme['name']) {
   const [settings] = useAppSettings();
   setAppSettingsSilent('theme', name);
   if(name === 'night' || name === 'tinted') {

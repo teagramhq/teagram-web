@@ -517,7 +517,7 @@ const onDocumentReady = async() => {
     const {mountAuthFlow} = await import('./pages/mountAuthFlow');
     const accountNumber = getCurrentAccount();
     // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
-    const {backToPreviousAccount, persistTheme} = await import('./pages/backToPreviousAccount');
+    const {backToPreviousAccount, keepTheme: persistTheme} = await import('./pages/backToPreviousAccount');
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,
@@ -556,10 +556,10 @@ const onDocumentReady = async() => {
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
 
-  // * the theme a custom server's worker has sent, before anything of the app is drawn, unless the lock screen has
-  // * applied it: again would cross over to what the states being loaded put there. Not marked as applied: what applies
-  // * it once the app is up has nothing to cross over to
-  tabSettings.theme && (themeController.applied || themeController.setThemeListener(), themeController.applied = false);
+  // * the theme a custom server's worker has sent, before anything of the app is drawn. Not marked as applied: what
+  // * applies it once the app is up has nothing to cross over to. Behind the lock screen, which has applied a theme,
+  // * nothing is done
+  tabSettings.theme && !themeController.applied && (themeController.setThemeListener(), themeController.applied = false);
 
   console.time(TIME_LABEL);
 

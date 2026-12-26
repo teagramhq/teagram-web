@@ -3,7 +3,7 @@ import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {SETTINGS_INIT} from '@config/state';
 import commonStateStorage from '@lib/commonStateStorage';
 import {setAppSettingsSilent} from '@stores/appSettings';
-import {persistTheme} from '@/pages/backToPreviousAccount';
+import {keepTheme} from '@/pages/backToPreviousAccount';
 
 const saved = () => commonStateStorage.getStrict('settings');
 
@@ -20,7 +20,7 @@ afterEach(() => {
 it('saves a theme of the sign-in card and keeps it in the tab, with the time it was picked', async() => {
   vi.spyOn(Date, 'now').mockReturnValue(7);
 
-  await persistTheme('night');
+  await keepTheme('night');
 
   expect(window.sessionStorage.getItem('card')).toBe('7 night');
   expect(await saved()).toMatchObject({theme: 'night', lastThemeNames: {dark: 'night'}});
@@ -32,7 +32,7 @@ it('saves it all the same where the browser refuses the tab storage', async() =>
     throw new DOMException('denied', 'SecurityError');
   });
 
-  await persistTheme('night');
+  await keepTheme('night');
 
   expect(await saved()).toMatchObject({theme: 'night'});
   expect(console.error).toHaveBeenCalled();

@@ -13,7 +13,7 @@ import LockScreenHotReloadGuardProvider from '@lib/solidjs/lockScreenHotReloadGu
 import StaticUtilityClass from '@lib/staticUtilityClass';
 
 
-/** What `persistTheme` has kept in the tab, for the worker */
+/** What `keepTheme` has kept in the tab, for the worker */
 let card: string;
 
 export default class PasscodeLockScreenController extends StaticUtilityClass {
