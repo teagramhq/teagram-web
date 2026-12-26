@@ -659,11 +659,11 @@ describe.each([['the default server', 'default', COMMON], ['a custom server', SE
  * A page's start, with the worker of its server: the lock screen if it asks for one, then what is saved is loaded and
  * sent to the worker, which keeps it
  */
-async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<ReturnType<typeof openWorker>>) => void) {
+async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<ReturnType<typeof openWorker>>) => unknown) {
   const page = await openPage(serverId);
   const {default: loadStates} = await import('@appManagers/utils/state/loadState');
   const worker = await openWorker(serverId);
-  arrangeWorker?.(worker);
+  await arrangeWorker?.(worker);
   const {default: AppStateManager} = await import('@appManagers/appStateManager');
   for(const accountNumber of [1, 2, 3, 4] as const) stateManagers[accountNumber] = new AppStateManager(accountNumber);
   const stateManager = stateManagers[1];
@@ -909,17 +909,24 @@ describe('the settings of a custom server and of the default one', () => {
     }
   });
 
-  it('starts with the settings of the server when saving them fails', async() => {
-    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+  it('starts when saving the settings fails, and keeps the theme of the sign-in card to take again', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
 
-    const tab = await start(SERVER_ID, ({commonStateStorage}) => {
-      const set = commonStateStorage.set.bind(commonStateStorage);
-      vi.spyOn(commonStateStorage, 'set').mockImplementation((values, onlyLocal) => {
-        return values.settings ? Promise.reject(new Error('disk failure')) : set(values, onlyLocal);
+    const tab = await start(SERVER_ID, async() => {
+      const {default: IDBStorage} = await import('@lib/files/idb');
+      const save = IDBStorage.prototype.save;
+      // * what the storage itself sees of a disk that cannot be written
+      vi.spyOn(IDBStorage.prototype, 'save').mockImplementation(function(this: any, ...args: Parameters<typeof save>) {
+        return ([] as string[]).concat(args[0]).includes('settings') ? Promise.reject(new Error('disk failure')) : save.apply(this, args);
       });
     });
 
     expect(tab.settings).toMatchObject({theme: 'night'});
+    expect(await read(COMMON, 'takenSignInTheme:1')).toBeUndefined();
+    vi.restoreAllMocks();
+    expect((await start()).settings.theme).toBe('night');
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'night'});
   });
 
   it('writes nothing to the store of the server before the start push', async() => {

@@ -61,11 +61,6 @@ function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): Stat
   return {...settings, theme, lastThemeNames: {...settings.lastThemeNames, [side]: theme}};
 }
 
-/** A failed write is not to hold up the start: the settings are used all the same */
-function keep(manager: AppStateManager, settings: StateSettings) {
-  return manager.pushToState('settings', settings).catch((error) => log.error('failed to save the settings', error));
-}
-
 async function start(
   managers: AppStateManager[],
   pageSettings: StateSettings,
@@ -86,14 +81,20 @@ async function start(
   } catch(error) {
     log.error('failed to read the saved settings, none will be saved', error);
     managers.forEach((manager) => manager.setSettingsSaving(false));
-    await keep(manager, pageSettings);
+    await manager.pushToState('settings', pageSettings); // * in memory only
     return;
   }
 
   managers.forEach((manager) => manager.setSettingsSaving(true));
-  await keep(manager, settings);
-  // * a failure leaves the theme to be taken again, the start goes on
-  signInTheme && await takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
+  manager.pushToState('settings', settings);
+  try {
+    // * the same write, made to say when it fails: a plain one only logs it
+    await commonStateStorage.setDurably({settings});
+    // * only once it is saved, so a theme that is not stays to be taken again
+    signInTheme && await takeSignInTheme(signInTheme);
+  } catch(error) {
+    log.error('failed to save the settings at the start', error); // * which goes on with them all the same
+  }
   return settings;
 }
 
