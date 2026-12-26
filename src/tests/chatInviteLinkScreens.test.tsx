@@ -12,7 +12,8 @@ const mocks = vi.hoisted(() => ({
   publicLink: vi.fn(),
   serverUsernames: undefined as any,
   tab: undefined as any,
-  toastNew: vi.fn()
+  toastNew: vi.fn(),
+  usernameField: undefined as any
 }));
 
 vi.mock('@lib/rootScope', () => ({
@@ -109,9 +110,11 @@ vi.mock('@components/usernameInputField', () => ({
     container = document.createElement('div');
     input = document.createElement('div');
     value = '';
+    originalValue = '';
     error: unknown;
-    setOriginalValue() {}
-    isValidToChange() { return false; }
+    constructor() { mocks.usernameField = this; }
+    setOriginalValue(value: string) { this.originalValue = this.value = value; }
+    isValidToChange() { return this.value !== this.originalValue; }
     getValue() { return this.value; }
   }
 }));
@@ -204,7 +207,10 @@ function createServer(link?: string) {
     },
     saveFullPeerResult: (_peerId: PeerId, result: any) => {
       // * the answer brings the chat as the server has it
-      if(mocks.serverUsernames) mocks.chat.usernames = mocks.serverUsernames;
+      if(mocks.serverUsernames) {
+        mocks.chat.usernames = mocks.serverUsernames;
+        rootScope.dispatchEvent('chat_update', CHAT_ID);
+      }
       save(result.full_chat.exported_invite?.link);
       return fullChat;
     },
@@ -645,6 +651,50 @@ describe('a chat cached as private that the server has made public', () => {
 
     expect(screen.link()).toBe('web.teagram.io/#~username');
     expect(screen.canRevoke()).toBe(false);
+  });
+
+  const privacy = (screen: Screen) => screen.element.querySelector('[aria-pressed="true"]').getAttribute('data-value');
+  const canSave = () => mocks.tab.content.querySelector('button').classList.contains('is-visible');
+  const pick = async(screen: Screen, value: string) => {
+    screen.element.querySelector<HTMLButtonElement>(`[data-value="${value}"]`).click();
+    await settle();
+  };
+
+  it('reads as public on Channel Type, with its username, and can be saved as private', async() => {
+    const {manager} = createServer();
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+
+    const screen = await open(ChatType, manager);
+    await settle();
+
+    expect(privacy(screen)).toBe('public');
+    expect(mocks.usernameField.getValue()).toBe('links_test');
+    expect(canSave()).toBe(false);
+
+    await pick(screen, 'private');
+
+    expect(canSave()).toBe(true);
+  });
+
+  it('keeps what its admin has picked and typed on Channel Type meanwhile', async() => {
+    const {server, manager} = createServer();
+    let answer: VoidFunction;
+    server.read = () => new Promise<void>((resolve) => answer = resolve);
+    mocks.serverUsernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+
+    const screen = await open(ChatType, manager);
+    await settle();
+    await pick(screen, 'public');
+    mocks.usernameField.value = 'typed';
+    await pick(screen, 'private');
+    server.read = undefined;
+    answer();
+    await settle();
+
+    expect(privacy(screen)).toBe('private');
+    expect(mocks.usernameField.getValue()).toBe('typed');
+    expect(mocks.usernameField.originalValue).toBe('links_test');
+    expect(canSave()).toBe(true);
   });
 
   it('gets one once its admin picks Private', async() => {

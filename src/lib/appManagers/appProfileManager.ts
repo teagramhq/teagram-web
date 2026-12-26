@@ -966,7 +966,12 @@ export class AppProfileManager extends AppManager {
       options: {overwrite: override},
       processResult: (result) => {
         // * an overtaken reply would put back what has changed since, a revoked link above all
-        if(read < this.fullChannelReadPublished[id] || check?.(result.full_chat as ChatFull) === 'drop') {
+        if(read < this.fullChannelReadPublished[id]) {
+          // * the chat was dropped from the cache meanwhile, so it is asked for again
+          return (this.chatsFull[id] as ChatFull.channelFull) ?? this.getChannelFull(id, true, cutoffAttempt, check);
+        }
+
+        if(check?.(result.full_chat as ChatFull) === 'drop') {
           return this.getCachedFullChatOrThrow(id) as ChatFull.channelFull;
         }
 

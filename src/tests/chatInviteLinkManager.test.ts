@@ -327,7 +327,8 @@ function setupHeldReads(options: {holdExport?: boolean} = {}) {
       getChannelAvailableMinIdRequestGeneration: () => 0,
       applyChannelAvailableMinId: vi.fn()
     },
-    appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'})},
+    appPeersManager: {getInputPeerById: (): any => ({_: 'inputPeerChannel'}), isAnyChat: () => true},
+    rootScope: {dispatchEvent: vi.fn()},
     saveFullPeerResult: save,
     modifyCachedFullChat: vi.fn(),
     expireCachedFullChat: vi.fn()
@@ -436,18 +437,40 @@ describe('a refresh from before a revocation', () => {
 });
 
 describe('an answer that is not published, with nothing cached', () => {
-  it('is refused when a later one has been published', async() => {
-    const {manager, answers} = setupHeldReads();
+  it('is asked for again when a later one has been published', async() => {
+    const {manager, published, answers} = setupHeldReads();
 
-    const first = expect(manager.getChatFull(CHAT_ID, true)).rejects.toMatchObject({type: 'TIMEOUT'});
+    const first = manager.getChatFull(CHAT_ID, true);
     const second = manager.getChatFull(CHAT_ID, true);
     answers[1]();
     await second;
     // * as an update of the chat drops it
     delete (manager as any).chatsFull[CHAT_ID];
     answers[0](OLD);
+    await tick();
+    answers[2](NEW);
 
-    await first;
+    await expect(first).resolves.toMatchObject({exported_invite: {link: NEW}});
+    expect(published()).toEqual([undefined, NEW]);
+  });
+
+  it('brings the new link to a refresh that an export overtook', async() => {
+    const {manager, published, answers, answerExport} = setupHeldReads({holdExport: true});
+
+    const load = manager.getChatInviteLink(CHAT_ID);
+    await tick();
+    answers[0]();
+    await tick();
+    // * as a participant update drops the chat and reads it anew
+    const refresh = manager.refreshFullPeer(CHAT_ID.toPeerId(true));
+    answerExport();
+    await load;
+    answers[1]();
+    await tick();
+    answers[2](NEW);
+    await refresh;
+
+    expect(published()).toEqual([undefined, NEW]);
   });
 });
 

@@ -118,10 +118,10 @@ const methods: [
 // * a fragment link can be a join key: a chat's invite, or an account's. None is written to a log
 const LINK = /#~[\w-]*/g;
 
-// * what is written of the arguments, to the console and to the buffer: the fragment links are cut
-// * out of a copy, and arguments that hold none are handed on as they are. Kept small, as every
-// * worker carries the logger
-function redactArgs(args: any[]): any[] {
+// * what is written of an argument, to the console and to the buffer: the fragment links are cut
+// * out of a copy, and one that holds none is handed on as it is. Kept small, as every worker
+// * carries the logger
+function redactArg(arg: any): any {
   const seen = new Map<object, any>();
   let found: boolean;
   let copying: boolean;
@@ -135,35 +135,34 @@ function redactArgs(args: any[]): any[] {
     if(!value || typeof value !== 'object') return value;
     if(seen.has(value)) return seen.get(value);
 
-    const isMap = value instanceof Map;
-    const isArray = Array.isArray(value);
-    const prototype = Object.getPrototypeOf(value);
+    // * an error's text is not among the fields a walk finds
+    const data = value instanceof Error ? {...value, error: '' + value, stack: value.stack} : value;
+    const isMap = data instanceof Map;
+    const isArray = Array.isArray(data);
+    const prototype = Object.getPrototypeOf(data);
     // * only data is walked: an instance may hold the whole app
-    if(!isMap && !isArray && prototype !== Object.prototype && prototype !== null) return value;
+    if(!isMap && !isArray && prototype && prototype !== Object.prototype) return value;
 
-    const copy: any = !copying ? value : isMap ? new Map(value) : isArray ? value.slice() : {...value};
+    const copy: any = !copying ? data : isMap ? new Map(data) : isArray ? data.slice() : {...data};
     // * before the walk: what leads back here gets the copy
     seen.set(value, copy);
-    const visit = (item: any, key: any) => {
+    for(const [key, item] of isMap ? copy : Object.entries(copy)) {
       const redacted = redact(item);
       if(copying) isMap ? copy.set(key, redacted) : copy[key] = redacted;
-    };
-    if(isMap) copy.forEach(visit);
-    else for(const key in copy) visit(copy[key], key);
+    }
     return copy;
   };
 
   try {
-    // * the first walk only looks: arguments that hold no link cost no copy
-    redact(args);
-    if(!found) return args;
+    // * the first walk only looks: what holds no link costs no copy
+    redact(arg);
+    if(!found) return arg;
     seen.clear();
     copying = true;
-    return redact(args);
+    return redact(arg);
   } catch(error) {
-    // * never thrown into the caller, and never written unchecked. Each argument is then tried alone
-    if(args.length > 1) return [].concat(...args.map((arg) => redactArgs([arg])));
-    return ['[unreadable]', (error as Error)?.name];
+    // * never thrown into the caller, and never written unchecked
+    return '[unreadable] ' + (error as Error)?.name;
   }
 }
 
@@ -194,7 +193,7 @@ export function logger(
   const log: Logger = function(...args: any[]) {
     const toConsole = type & LogTypes.Log;
     if(!toConsole && !isLogBufferEnabled()) return;
-    args = redactArgs(args);
+    args = args.map(redactArg);
     capture(LogTypes.Log, prefix, args);
     return toConsole && console.log(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
   } as any;
@@ -210,7 +209,7 @@ export function logger(
       const toConsole = type & logType;
       const toBuffer = !isGroup && isLogBufferEnabled();
       if(!toConsole && !toBuffer) return;
-      args = redactArgs(args);
+      args = args.map(redactArg);
       if(toBuffer) capture(logType, prefix, args);
       const consoleMethod = console[method] as (...data: any[]) => void;
       return toConsole && consoleMethod(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);

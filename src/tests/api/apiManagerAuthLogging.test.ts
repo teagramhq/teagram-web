@@ -1112,9 +1112,42 @@ describe('invite link logging', () => {
 
     logger('WALK-TEST', LogTypes.Error, true).error(LINK, unreadable, 'after');
 
-    expect(consoleError.mock.calls[0].slice(-4)).toEqual(
-      ['https://web.teagram.io/[REDACTED]', '[unreadable]', 'TypeError', 'after']
+    expect(consoleError.mock.calls[0].slice(-3)).toEqual(
+      ['https://web.teagram.io/[REDACTED]', '[unreadable] TypeError', 'after']
     );
+  });
+
+  it('cuts the link out of an error, in the console and in the buffer', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const error = new TypeError(LINK);
+    const without = 'https://web.teagram.io/[REDACTED]';
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('ERROR-TEST', LogTypes.Error, true).error('worker task error:', error);
+
+      const written = consoleError.mock.calls[0].slice(-1)[0];
+      expect(written.error).toBe(`TypeError: ${without}`);
+      expect(written.stack).toContain(without);
+      expect(written.stack).not.toContain('#~');
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect(error.message).toBe(LINK);
+  });
+
+  it('hands on an error that holds no link as it is', () => {
+    const error = new TypeError('no link');
+
+    expect(loggedError(error).slice(-1)[0]).toBe(error);
   });
 
   it.each([

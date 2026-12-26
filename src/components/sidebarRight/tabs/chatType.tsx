@@ -56,7 +56,9 @@ const ChatType: Component = () => {
     const publicContainer = document.createElement('div');
     let onChange = () => {};
     // * `picked`: chosen by the admin, not just how the cached chat reads
+    let privacyPicked: boolean;
     const onPrivacyChange = (value: 'private' | 'public', picked?: boolean) => {
+      privacyPicked ||= picked;
       privacySignal[1](value);
       const a: HTMLElement[][] = [[privateSection], [publicContainer]];
       if(value === 'public') a.reverse();
@@ -158,7 +160,7 @@ const ChatType: Component = () => {
 
     const {setUsername, element: p} = purchaseUsernameCaption();
 
-    const originalValue = getPeerEditableUsername(chat as Chat.channel) || '';
+    let originalValue = getPeerEditableUsername(chat as Chat.channel) || '';
 
     inputWrapper.append(linkInputField.container);
 
@@ -308,8 +310,24 @@ const ChatType: Component = () => {
       tab.scrollable.append(section);
     }
 
-    onPrivacyChange(originalValue || getPeerActiveUsernames(chat as Chat.channel).length ? 'public' : 'private');
+    const readPrivacy = () => originalValue || getPeerActiveUsernames(chat as Chat.channel).length ? 'public' : 'private';
+    onPrivacyChange(readPrivacy());
     linkInputField.setOriginalValue(originalValue, true);
+
+    // * the cached chat may read as private while the server has it public. What its admin has
+    // * picked or typed meanwhile stays
+    addChatUpdateListener(() => {
+      const username = getPeerEditableUsername(chat as Chat.channel) || '';
+      if(username === originalValue) return;
+
+      const typed = linkInputField.getValue() !== originalValue;
+      originalValue = username;
+      if(typed) linkInputField.originalValue = username;
+      else linkInputField.setOriginalValue(username, true);
+
+      if(privacyPicked) onChange();
+      else onPrivacyChange(readPrivacy());
+    });
   })());
 
   return null;
