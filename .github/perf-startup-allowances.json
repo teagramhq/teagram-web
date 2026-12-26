@@ -40,8 +40,8 @@
     "issue": "MAIN-5169"
   },
   {
-    "bytes": 545,
-    "reason": "Web performance CI measured 545 B of chat-list growth at 7afce86 (4,878,959 to 4,879,504 B): the pinned bar no longer repeats a failed search, and the bottom bar and member count are redrawn after a join",
+    "bytes": 547,
+    "reason": "Web performance CI measured 545 B of chat-list growth at 7afce86 (4,878,959 to 4,879,504 B): the pinned bar no longer repeats a failed search, and the bottom bar and member count are redrawn after a join. A local private build before and after adds 2 B for asking again when a join overtakes a refusal",
     "issue": "MAIN-5661"
   }
 ]

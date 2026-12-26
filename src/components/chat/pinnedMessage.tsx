@@ -543,8 +543,11 @@ export default function createChatPinnedMessage(
       log.error('getCurrentIndex error', err);
       if(!notJoined || (err as ApiError).type !== 'PEER_ID_INVALID') {
         fetchFailure = 'failed';
-      } else if(isNotJoined()) { // * joined while it was out: the calls below ask again
+      } else if(isNotJoined()) {
         fetchFailure = 'refused';
+      } else {
+        // * joined while it was out: ask once more below, also for a caller that placed the plate itself
+        correctAfter = true;
       }
     }
 

@@ -47,7 +47,7 @@ function setup({left}: {left: boolean}) {
     getMessage: (mid: number) => ({_: 'message', mid, peerId, pFlags: {}}),
     bubbles: {
       getBubbleByPoint: () => bubble,
-      scrollable: {loadedAll: {bottom: true}, isScrolledToEnd: true}
+      scrollable: {container: document.createElement('div'), loadedAll: {bottom: true}, isScrolledToEnd: true}
     }
   };
   const plate = createChatPinnedMessage(
@@ -61,6 +61,7 @@ function setup({left}: {left: boolean}) {
   return {
     plate,
     peer,
+    scrollable: chat.bubbles.scrollable,
     settle,
     searches: () => searches,
     fail: (next?: typeof error) => error = next,
@@ -159,6 +160,21 @@ test('asks again when the refusal comes back after the reader has joined', async
   rootScope.dispatchEventSingle('chat_participation', {chatId, left: false});
   page.fail();
   await page.settle();
+
+  expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
+});
+
+test('asks again when the refusal of a pin change comes back after the reader has joined', async() => {
+  const page = setup({left: true});
+  // * the plate follows an older pin, so a pin change asks around that one rather than the bottom of the chat
+  await page.plate.prepareInitial({mid: PINNED_MID});
+  page.scrollable.loadedAll.bottom = false;
+  await page.plate.handleFollowingPinnedMessage();
+  page.fail(REFUSAL);
+
+  rootScope.dispatchEventSingle('peer_pinned_messages', {peerId, mids: [PINNED_MID], pinned: true});
+  page.fail();
+  await page.join();
 
   expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
 });
