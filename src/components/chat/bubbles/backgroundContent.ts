@@ -46,7 +46,7 @@ export function buildContent(
   // Two compositing strategies for dark patterns:
   // - Default (mask): pattern canvas painted black with pattern-shape holes, covering most of the gradient.
   //   Only the pattern shape gets the gradient color. Used by `night` (its bright peach/pink/purple gradient
-  //   would be too vivid at full opacity — the mask "darkens" the result by black-ing the gaps).
+  //   would be too vivid at full opacity: the mask "darkens" the result by black-ing the gaps).
   // - Overlay (Android-faithful): gradient at full opacity, pattern image as a soft-light overlay (with
   //   color invert because the bundled pattern.svg is black-on-transparent and we need light doodles over
   //   the dark gradient). Matches MotionBackgroundDrawable's positive-intensity flow. Used by `tinted` so
@@ -54,7 +54,7 @@ export function buildContent(
   const useOverlayRender = themeName === 'tinted';
   // Tinted forces its rendering parameters from the default tinted wallpaper so picker selections preserve
   // the "Dark Blue" rendering style (overlay + intensity 38) regardless of the picked theme's intensity sign.
-  // Picker still controls gradient colors and accent — only the rendering knobs (intensity, isDarkPattern)
+  // Picker still controls gradient colors and accent, only the rendering knobs (intensity, isDarkPattern)
   // are held to default tinted's values.
   let intensity = wallPaper.settings?.intensity && wallPaper.settings.intensity / 100;
   if(useOverlayRender) intensity = -0.38;

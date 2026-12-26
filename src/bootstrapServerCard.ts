@@ -119,6 +119,18 @@ function sameServer(choice: string, host: string) {
   }
 }
 
+// storage refuses to say which server is saved: whose a link without a host is can't be told, so it
+// is refused, as with another server saved
+function isChoiceUnreadable() {
+  try {
+    localStorage.getItem(SERVER_CHOICE_KEY);
+    return false;
+  } catch(error) {
+    console.error('Could not read the saved server', error);
+    return true;
+  }
+}
+
 // the saved server, when a link without a host can't be opened on it: any but web.teagram.io
 function savedOtherServer() {
   const choice = read(SERVER_CHOICE_KEY);
@@ -483,8 +495,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       submit ||= !!sent;
     }
     let connected = false;
+    const unreadable = isChoiceUnreadable();
     // as at startup: under server.teagram.io, a link without a host is refused
-    const refuses = host !== DEFAULT_SERVER_HOST;
+    const refuses = unreadable || host !== DEFAULT_SERVER_HOST;
     const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refusedLine(host)});
     const waiting = () => view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
     // the name "Next" was waiting to send when the connection failed
@@ -505,7 +518,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(view.state.retry) {
         // a failed connection does not take back "Next" or "Create account", an edit of the name does
         const submit = !!unsent && view.username === unsent;
-        void own(host, {pressed: true, register, submit, baseline: initialChoice});
+        // another server that could not be read before is gone to by a new start
+        if(unreadable && savedOtherServer()) {
+          location.reload();
+          return;
+        }
+        void own(host, {pressed: true, register, submit, baseline: unreadable ? undefined : initialChoice});
         return;
       }
       submit = true;
@@ -607,6 +625,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // no server is contacted while a link that has to be dropped is still in the address
       await settleLinks();
       if(!attempt.current()) return;
+      // nothing goes to Teagram's, or over a saved server, while that one can't be read
+      if(unreadable) {
+        offerRetry('Teagram.Server.SaveFailed');
+        return;
+      }
       const profile = await resolveServerProfile(host, fetch, attempt.signal);
       if(!attempt.current()) return;
       await settleLinks();
@@ -1040,7 +1063,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onLink = (opened) => {
       if(fixed) return;
-      if(saved && saved !== DEFAULT_SERVER_HOST) {
+      // another server is saved, or which one is can't be read
+      if(saved && saved !== DEFAULT_SERVER_HOST || isChoiceUnreadable()) {
         // a change to another server that is under way is over: the link must not end up there
         if(checking && checking !== saved) {
           begin();
@@ -1051,7 +1075,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           view.update(idle());
         }
         if(opened) cancelPressed();
-        linkPending = refuseLink(saved).catch(reportUnreadLink);
+        linkPending = refuseLink(saved || DEFAULT_SERVER_HOST).catch(reportUnreadLink);
         return;
       }
       // Teagram's server's link: what was typed or is being checked for another server is over
@@ -1094,7 +1118,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     dependencies.setServerSelectionPolicy();
     // A linked server's tab carries its app's own link in the address. With another server saved,
     // startup leaves no link for Teagram's server behind, so one found here is newer
-    if(!fixed) readMissedLink(!!savedOtherServer() || missed);
+    if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnreadable() || missed);
     return {view, check, show: () => view.show(options.delay)};
   }
 

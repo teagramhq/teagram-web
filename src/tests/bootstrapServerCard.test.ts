@@ -1425,18 +1425,90 @@ describe('a link that names a host and cannot be read', () => {
 });
 
 describe('a saved server that cannot be read', () => {
-  it('is logged when storage refuses the read', async() => {
+  // answers until `free` is called
+  function refuseRead() {
+    let refused = true;
     const getItem = Storage.prototype.getItem;
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
-      if(key === SERVER_CHOICE_KEY) throw new DOMException('denied', 'SecurityError');
+      if(refused && key === SERVER_CHOICE_KEY) throw new DOMException('denied', 'SecurityError');
       return getItem.call(this, key);
     });
-    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
-    const {card} = await setup();
+    return () => { refused = false; };
+  }
 
-    void card.own(OWN);
+  async function refusing() {
+    const context = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    context.dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    // the stubbed location does not follow the address
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    return context;
+  }
 
-    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not read the saved server', expect.any(DOMException)));
+  function expectNothingSent(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  }
+
+  it.each([
+    ['a chat link', () => { (location as any).hash = chatLink(); }],
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(INVITE); }]
+  ])('refuses %s and sends Teagram\'s server nothing', async(_name, open) => {
+    refuseRead();
+    const {card, dependencies, capture} = await refusing();
+    open(capture);
+
+    await card.own(OWN);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(location.hash).toBe('');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expectNothingSent(dependencies);
+    expect(console.error).toHaveBeenCalledWith('Could not read the saved server', expect.any(DOMException));
+  });
+
+  it('refuses a link opened later, and connects on "Try again" once it can be read', async() => {
+    const free = refuseRead();
+    const {card, dependencies} = await refusing();
+    await card.own(OWN);
+    expect(root().textContent).toContain('Could not save this server');
+
+    openInAddressBar(chatLink());
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expectNothingSent(dependencies);
+    free();
+    press('Try again');
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    expect(location.hash).toBe('');
+  });
+
+  it('goes to another server that was saved after all, by a new start', async() => {
+    saveOther();
+    const free = refuseRead();
+    const {card, dependencies} = await refusing();
+    await card.own(OWN);
+    free();
+
+    press('Try again');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expectNothingSent(dependencies);
+  });
+
+  it('refuses a link on the server field too', async() => {
+    refuseRead();
+    const {card, dependencies} = await refusing();
+    await card.change();
+
+    openInAddressBar(chatLink());
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(location.hash).toBe('');
+    expectNothingSent(dependencies);
   });
 
   it('is logged when it is not an address and is compared with the one connected', async() => {
