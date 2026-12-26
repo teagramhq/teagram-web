@@ -1,5 +1,6 @@
 import {DEFAULT_SERVER_HOST, isOwnServerHost} from '@config/serverHost';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
+import {cancelCarriedPress} from '@helpers/serverUsername';
 
 // A link that was refused or dropped. Only the fact and the server it was refused for are remembered,
 // across the reload that a server change causes, never the link or its code.
@@ -120,11 +121,16 @@ export function refuseOpenedLinks(server: string) {
   // The latest link wins: one still being read when another arrives is neither dropped nor told.
   // The address does not say so by itself, as the app also clears a link it can't open.
   let opened = 0;
-  const unsubscribe = subscribeToCapturedPrivateUsernameInviteFragment(() => { ++opened; });
+  // a newer link also takes back what the app's card has yet to send
+  const unsubscribe = subscribeToCapturedPrivateUsernameInviteFragment(() => {
+    ++opened;
+    cancelCarriedPress(server);
+  });
   // the app intercepts the navigation, which then has no `hashchange`
   const listener = () => {
     const {hash} = location;
     if(!hash.startsWith('#~')) return;
+    cancelCarriedPress(server);
     const own = ++opened;
     void refuseOpenedLink(server, hash, () => own === opened)
     .catch((error) => console.error('Could not read the opened link', error));

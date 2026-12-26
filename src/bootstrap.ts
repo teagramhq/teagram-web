@@ -13,6 +13,7 @@ import {
   getServerProfileId,
   isOwnServerHost,
   isServerSelectionOrigin,
+  isStorageError,
   normalizeServerHost,
   OwnServerKeyError,
   pinMatches,
@@ -28,9 +29,10 @@ import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
-import {storeUsernameDraft} from '@helpers/serverUsername';
+import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
+import type {BootShellString} from '@config/bootShell';
 
 // Never called, and nothing here may call it: this popup starts the app's workers. A lazy import of it
 // from the entry is what lets the bundler keep the modules it shares with the app in one chunk.
@@ -42,6 +44,8 @@ declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
+// the address as the document loaded: a reload keeps it, so another link there arrived since
+const loadedHash = location.hash;
 
 function hasPrivateUsernameInviteAccountHandoff() {
   return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) && new URLSearchParams(location.search).has('account');
@@ -322,16 +326,17 @@ async function routeCrossServerFragmentFromBootstrap(fragment: string, allowCapt
 // A site locked to one server: its card carries the reason and "Try again", and leads to no choice.
 async function bootConfiguredServer(config: {server: string, autoGuest: boolean}, beforeApp?: () => Promise<unknown>) {
   setConnectPolicy(config.server);
-  const block = async(error?: unknown, mismatch?: boolean) => {
+  const block = async(error?: unknown, reason?: BootShellString) => {
     if(error) console.error('Could not connect to the configured server', error);
     const card = await getServerCard();
     const unsupported = error instanceof Error && /not a Teagram server|discovery failed \(4/i.test(error.message);
     await card.blocked(
       config.server,
-      error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
-        mismatch ? 'Teagram.Server.KeyMismatch' :
-          unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable',
-      () => void bootConfiguredServer(config, beforeApp)
+      reason || (error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
+        isStorageError(error) ? 'Teagram.Server.SaveFailed' :
+          unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
+      // detached from startup: what it throws is told on the card
+      () => void bootConfiguredServer(config, beforeApp).catch(block)
     );
   };
 
@@ -346,11 +351,18 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   const {server: discovered, pinState, id} = profile;
   if(pinState === 'mismatch') {
     if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
-    await block(undefined, true);
+    await block(undefined, 'Teagram.Server.KeyMismatch');
     return;
   }
 
-  if(pinState === 'first-use') await writeServerPin(discovered);
+  if(pinState === 'first-use') {
+    try {
+      await writeServerPin(discovered);
+    } catch(error) {
+      await block(error, 'Teagram.Server.SaveFailed');
+      return;
+    }
+  }
   await activateServer(config.server, id, discovered, config.autoGuest, beforeApp, () => block());
 }
 
@@ -505,6 +517,11 @@ async function boot() {
 
     // With another server saved, a link without a host is refused before anything connects.
     let captured = getCapturedPrivateUsernameInvite();
+    // A link newer than a "Next" or "Create account" carried across the reload takes it back. An
+    // invite never outlives its page; a chat link for Teagram's server stays in the address
+    if(captured || startupFragment && (startupFragment !== loadedHash || savedHost !== DEFAULT_SERVER_HOST)) {
+      cancelCarriedPress(savedHost);
+    }
     if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const fragment = startupFragment || captured;
@@ -545,7 +562,7 @@ async function boot() {
 
     const card = await getServerCard();
     if(changeChoice && savedHost) {
-      await card.change(savedHost);
+      await card.change(savedHost, savedChoice);
     } else if(!savedChoice || isOwnServerHost(savedHost)) {
       await card.own(savedHost || DEFAULT_SERVER_HOST, {
         baseline: savedChoice,

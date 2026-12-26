@@ -1,3 +1,5 @@
+import {SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {dropWaitingLink, getRefusedServerLink, refuseOpenedLinks, refuseServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import {capturePrivateUsernameInviteFragment, getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
@@ -167,6 +169,26 @@ describe('a chat link opened once the app runs on another server', () => {
     expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
     refusing.mockRestore();
     logged.mockRestore();
+  });
+
+  it.each([
+    ['a chat link', () => go(chatLink())],
+    ['a link for a third server', () => go(chatLink('third.example'))],
+    ['an invite', () => { capturePrivateUsernameInviteFragment(inviteLink()); }]
+  ])('takes back a "Next" and "Create account" still carried for that server, for %s', async(_name, arrive) => {
+    storeUsernameToSubmit('chat.example', 'Alice_123');
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    stop = refuseOpenedLinks('chat.example');
+    unsubscribe = subscribeToRefusedServerLink(told);
+
+    arrive();
+
+    expect(takeUsernameToSubmit('chat.example')).toBe('');
+    expect(takeUsernameDraft('chat.example')).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    // the link itself is read and dropped after this
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    getRefusedServerLink('chat.example', true);
   });
 
   describe('while it is still being read', () => {

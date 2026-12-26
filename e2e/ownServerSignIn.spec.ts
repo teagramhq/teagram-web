@@ -1,7 +1,7 @@
 // web.teagram.io signs in to Teagram's own server without asking for it. The app comes from the
 // dev server, the discovery answer and the sockets are mocked; the mock reads the client's
 // frames, so it can count key exchanges and refuse them.
-import {createPublicKey} from 'node:crypto';
+import {createHash, createPublicKey} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {expect, test} from '@playwright/test';
@@ -43,6 +43,9 @@ type MockOptions = {
   // answer the app's calls, so sign-in can be walked without a key exchange
   api?: {registrationMode: 'open' | 'invite' | 'closed', humanCheck?: boolean},
   storage?: Record<string, string>,
+  // what makes this an account tab or a linked server's tab
+  session?: Record<string, string>,
+  query?: string,
   hash?: string
 };
 
@@ -117,8 +120,14 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     }, options.storage);
   }
 
+  if(options.session) {
+    await page.addInitScript((session) => {
+      Object.entries(session).forEach(([key, value]) => sessionStorage.setItem(key, value));
+    }, options.session);
+  }
+
   page.on('pageerror', (error) => seen.pageErrors.push(error.message));
-  await page.goto(`${APP}/?noWorker=1&noServiceWorker=1${options.hash || ''}`, {waitUntil: 'domcontentloaded'});
+  await page.goto(`${APP}/?noWorker=1&noServiceWorker=1${options.query || ''}${options.hash || ''}`, {waitUntil: 'domcontentloaded'});
   return seen;
 }
 
@@ -344,12 +353,7 @@ test('the username stays visible while the human check is open', async({page}, t
 
 for(const host of ['web.teagram.io', 'server.teagram.io']) {
   test(`a key this page does not carry blocks ${host}, also with a pin that matches it`, async({page}, testInfo) => {
-    const pin = {
-      host,
-      endpoint: 'wss://server.teagram.io/apiws',
-      dc_id: 2,
-      key_fingerprint: (await import('node:crypto')).createHash('sha256').update(Buffer.from(OTHER_KEY, 'base64')).digest('hex')
-    };
+    const pin = pinOfOtherKey(host);
     const seen = await openWeb(page, testInfo, {key: OTHER_KEY, storage: {
       'teagram.server-choice.v1': host,
       'teagram.server-pins.v1': JSON.stringify({[host]: pin})
@@ -366,6 +370,49 @@ for(const host of ['web.teagram.io', 'server.teagram.io']) {
     await serverField(page).press('Enter');
     await expect(card(page).getByRole('alert')).toContainText('doesn\'t match the one this page expects');
     await expect(serverField(page)).toHaveCount(0);
+    await expect(page.getByRole('button', {name: /confirm|continue|delete|accept|forget/i})).toHaveCount(0);
+    expect(seen.sockets).toEqual([]);
+    await expect(page.locator('#auth-flow-root')).toHaveCount(0);
+    await expectNoFullScreenPages(page);
+  });
+}
+
+const pinOfOtherKey = (host: string) => ({
+  host,
+  endpoint: 'wss://server.teagram.io/apiws',
+  dc_id: 2,
+  key_fingerprint: createHash('sha256').update(Buffer.from(OTHER_KEY, 'base64')).digest('hex')
+});
+
+// no saved server, no pin and no stored server: only the discovery answer can stop these
+const UNSEEDED: [string, Pick<MockOptions, 'session' | 'query'>][] = [
+  ['a first visit', {}],
+  ...['web.teagram.io', 'server.teagram.io'].map((host): [string, Pick<MockOptions, 'session' | 'query'>] => [
+    `an account tab of the ${host} profile`,
+    {query: '&account=2', session: {'teagram.private-invite-account-profile-context.v1': JSON.stringify({
+      host,
+      id: host === 'web.teagram.io' ? 'default' : `custom-${'a'.repeat(64)}`,
+      pin: pinOfOtherKey(host)
+    })}}
+  ]),
+  ['a linked server.teagram.io tab', {session: {
+    'teagram.cross-server-profile-context.v1': JSON.stringify({host: 'server.teagram.io', ready: true})
+  }}]
+];
+
+for(const [way, options] of UNSEEDED) {
+  test(`a key this page does not carry blocks ${way}`, async({page}, testInfo) => {
+    const seen = await openWeb(page, testInfo, {...options, key: OTHER_KEY});
+    const alert = card(page).getByRole('alert');
+    const discoveries = () => seen.requests.filter((url) => url.endsWith('/.well-known/teagramd/client')).length;
+
+    await expect(alert).toContainText('doesn\'t match the one this page expects', {timeout: 90_000});
+    const asked = discoveries();
+    await card(page).getByRole('button', {name: 'Try again'}).click();
+    await expect.poll(discoveries).toBeGreaterThan(asked);
+    await expect(alert).toContainText('doesn\'t match the one this page expects');
+    await page.waitForTimeout(1000);
+
     await expect(page.getByRole('button', {name: /confirm|continue|delete|accept|forget/i})).toHaveCount(0);
     expect(seen.sockets).toEqual([]);
     await expect(page.locator('#auth-flow-root')).toHaveCount(0);

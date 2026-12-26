@@ -1,4 +1,8 @@
-import {SERVER_LOGIN_USERNAME_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
+import {
+  SERVER_LOGIN_USERNAME_KEY,
+  SERVER_REGISTER_AFTER_SELECTION_KEY,
+  SERVER_USERNAME_DRAFT_KEY
+} from '@config/serverSelection';
 
 // A username carried across the reload a server change causes, with the server it was typed for:
 // it is only ever shown, or sent, there.
@@ -32,3 +36,15 @@ export const takeUsernameDraft = (host: string) => take(SERVER_USERNAME_DRAFT_KE
 // submitted with "Next": sent once the server is there
 export const storeUsernameToSubmit = (host: string, username: string) => store(SERVER_LOGIN_USERNAME_KEY, host, username);
 export const takeUsernameToSubmit = (host: string) => take(SERVER_LOGIN_USERNAME_KEY, host);
+
+// Takes back what "Next" or "Create account" carries to a later load, for a newer link or a switch
+// that did not happen. The name stays, as a draft
+export function cancelCarriedPress(host: string) {
+  const username = takeUsernameToSubmit(host);
+  if(username) storeUsernameDraft(host, username);
+  try {
+    sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+  } catch(error) {
+    console.error('Could not drop the pressed "Create account"', error);
+  }
+}

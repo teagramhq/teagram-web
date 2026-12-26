@@ -36,7 +36,9 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
   if(!V1_INVITE_PREFIX.test(fragment)) return;
   if(!fromBootstrap) clearFragment();
   if(!isInviteForActiveServerKind(fragment)) {
-    if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
+    // one without a host that arrived while the app loaded is told, as one that arrives later
+    if(!fragment.startsWith('#~Z') && canChooseServer()) refuseTeagramInvite();
+    else if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
     return;
   }
   v1InviteFragment = fragment;

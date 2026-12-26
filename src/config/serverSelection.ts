@@ -393,6 +393,11 @@ export function getServerPinState(discovered: DiscoveredServer, pin?: ServerPin)
   return pinMatches(discovered, pin) ? 'match' as const : 'mismatch' as const;
 }
 
+// what the browser throws when it can't keep something, as opposed to a request that did not get through
+export function isStorageError(error: unknown) {
+  return error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError';
+}
+
 // Teagram's own server presented a key this release does not carry. There is no way to accept it.
 export class OwnServerKeyError extends Error {
   readonly expected = OWN_SERVER_KEYS;

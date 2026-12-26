@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY} from '@config/serverSelection';
+import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
@@ -15,15 +16,27 @@ const mocks = vi.hoisted(() => ({
   whileCardLoads: undefined as (dependencies: object) => void,
   change: vi.fn(async() => {}),
   own: vi.fn(async() => {}),
-  getSavedServerTarget: vi.fn()
+  getSavedServerTarget: vi.fn(),
+  writeServerPin: vi.fn(),
+  blocked: vi.fn(async(_host: string, _key: string, _retry: () => void) => {}),
+  release: vi.fn(),
+  // a site locked to one server, and what runs while its configuration is fetched
+  config: undefined as {server: string, autoGuest: boolean},
+  whileConfigLoads: undefined as () => void
 }));
 
-vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: async(): Promise<undefined> => undefined}));
+vi.mock('@config/deploymentConfig', () => ({
+  fetchTeagramDeploymentConfig: async() => {
+    mocks.whileConfigLoads?.();
+    return mocks.config;
+  }
+}));
 vi.mock('@config/serverSelection', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverSelection')>(),
   isServerSelectionOrigin: (host: string) => host !== 'chat.example',
   getSavedServerTarget: mocks.getSavedServerTarget,
-  resolveServerProfile: mocks.resolveServerProfile
+  resolveServerProfile: mocks.resolveServerProfile,
+  writeServerPin: mocks.writeServerPin
 }));
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('../index', () => ({}));
@@ -55,7 +68,7 @@ vi.mock('@lib/crossServerFragmentBoot', () => ({
 vi.mock('../bootstrapServerCard', () => ({
   createServerCard: (dependencies: any) => {
     const loading = mocks.whileCardLoads;
-    if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own};
+    if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own, blocked: mocks.blocked, release: mocks.release};
     loading(dependencies);
     return vi.importActual<typeof import('../bootstrapServerCard')>('../bootstrapServerCard')
     .then(({createServerCard}) => createServerCard(dependencies));
@@ -68,6 +81,9 @@ const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
 const REFUSED = 'teagram.server-link-refused.v1';
 
 const open = (hash: string) => history.replaceState(null, '', `/${hash}`);
+// a started app leaves its server on the window, which the next test's modules would read
+const forgetActiveServer = () => Object.keys(window).filter((key) => key.startsWith('__TEAGRAM_ACTIVE_'))
+.forEach((key) => delete (window as any)[key]);
 
 async function start(before?: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
   vi.resetModules();
@@ -333,7 +349,7 @@ describe('a start right after the server card reloaded the page', () => {
 
   afterEach(() => {
     mocks.own.mockClear();
-    delete (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__;
+    forgetActiveServer();
     mocks.getSavedServerTarget.mockReset();
     localStorage.clear();
     sessionStorage.clear();
@@ -357,5 +373,114 @@ describe('a start right after the server card reloaded the page', () => {
 
     expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe('other.example');
     expect(mocks.own).not.toHaveBeenCalled();
+  }, 60_000);
+});
+
+describe('a link newer than the "Next" or "Create account" carried across a reload', () => {
+  const HOST = 'chat.example';
+  const stored = {
+    host: HOST,
+    id: 'custom-' + 'a'.repeat(64),
+    target: {mode: 'private', endpoint: `wss://${HOST}/apiws`},
+    pin: {host: HOST, endpoint: `wss://${HOST}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    sessionStorage.setItem(SERVER_READY_KEY, HOST);
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+    mocks.getSavedServerTarget.mockReturnValue(stored);
+  });
+
+  afterEach(() => {
+    mocks.whileConfigLoads = undefined;
+    mocks.getSavedServerTarget.mockReset();
+    forgetActiveServer();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['an invite', INVITE, true],
+    ['a chat link', OLDER, true],
+    ['a link for a third server', THIRD, false]
+  ])('takes both back for %s, and keeps the name as a draft', async(_name, link, refused) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileConfigLoads = () => {
+      if(!capture.capturePrivateUsernameInviteFragment(link)) open(link);
+    };
+
+    await start((_capture) => capture = _capture);
+
+    expect(takeUsernameToSubmit(HOST)).toBe('');
+    expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual(refused ? {key: 'Teagram.Server.LinkRefused', host: HOST} : null);
+  }, 60_000);
+
+  it('keeps both without a link', async() => {
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+  }, 60_000);
+});
+
+describe('"Try again" on a site locked to one server', () => {
+  const HOST = 'chat.example';
+  const ID = 'custom-' + 'a'.repeat(64);
+  const discovered = {
+    host: HOST,
+    id: ID,
+    target: {mode: 'private', endpoint: `wss://${HOST}/apiws`},
+    pin: {host: HOST, endpoint: `wss://${HOST}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  };
+
+  afterEach(() => {
+    mocks.config = undefined;
+    mocks.resolveServerProfile.mockReset();
+    mocks.writeServerPin.mockReset();
+    mocks.blocked.mockClear();
+    forgetActiveServer();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('says that the pin could not be stored, and connects once it can', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('WebSocket', class {
+      static CLOSING = 2;
+      public readyState = 1;
+      public close() {}
+      public removeEventListener() {}
+      public addEventListener(type: string, listener: () => void) {
+        if(type === 'open') queueMicrotask(listener);
+      }
+    });
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'first-use'});
+    mocks.writeServerPin.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError')).mockResolvedValue(undefined);
+    await start();
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LockedUnreachable', expect.any(Function));
+
+    mocks.blocked.mock.lastCall[2]();
+
+    await vi.waitFor(() => expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.SaveFailed', expect.any(Function)));
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBeUndefined();
+
+    mocks.blocked.mock.lastCall[2]();
+
+    await vi.waitFor(() => expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(HOST));
   }, 60_000);
 });
