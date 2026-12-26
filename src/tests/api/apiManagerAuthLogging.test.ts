@@ -1102,14 +1102,19 @@ describe('invite link logging', () => {
     expect(copy).not.toHaveBeenCalledWith();
   });
 
-  it('names what stopped an argument from being read, and writes none of it', () => {
-    const written = loggedError({
+  it('names what stopped an argument from being read, and writes the others', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unreadable = {
       get broken(): string {
         throw new TypeError(LINK);
       }
-    });
+    };
 
-    expect(written.slice(-2)).toEqual(['[unreadable]', 'TypeError']);
+    logger('WALK-TEST', LogTypes.Error, true).error(LINK, unreadable, 'after');
+
+    expect(consoleError.mock.calls[0].slice(-4)).toEqual(
+      ['https://web.teagram.io/[REDACTED]', '[unreadable]', 'TypeError', 'after']
+    );
   });
 
   it.each([

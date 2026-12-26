@@ -483,6 +483,23 @@ describe.each([
   });
 });
 
+describe.each([
+  ['Channel Type', ChatType],
+  ['Invite Links', ChatInviteLinks]
+])('%s that cannot follow a change of the chat', (_name, component) => {
+  it('logs the failure', async() => {
+    const {manager} = createServer(OLD);
+    await open(component, manager);
+    await settle();
+
+    (manager as any).getCachedFullChat = () => Promise.reject(new TypeError(OLD));
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await settle();
+
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'TypeError']]);
+  });
+});
+
 describe('Invite Links that cannot read the chat again', () => {
   it('logs the failure', async() => {
     const {manager} = createServer(OLD);

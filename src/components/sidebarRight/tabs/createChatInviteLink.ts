@@ -38,6 +38,9 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
       if(!chatFull) return;
       const invite = (chatFull as ChatFull.channelFull).exported_invite;
       setLink(invite?._ === 'chatInviteExported' ? invite.link : undefined);
+    }).catch((error: ApiError) => {
+      // * the type or name only, here and below: no invite link is logged
+      log.error('invite link not followed', error?.type ?? error?.name);
     });
   });
 
@@ -47,7 +50,6 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
       answered = true;
       setLink(newLink);
     }, (error: ApiError) => {
-      // * the type or name only, here and below: no invite link is logged
       log.error('invite link not loaded', error?.type ?? error?.name);
       toastNew({langPackKey: 'Error.AnError'});
     });

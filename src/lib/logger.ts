@@ -161,7 +161,8 @@ function redactArgs(args: any[]): any[] {
     copying = true;
     return redact(args);
   } catch(error) {
-    // * never thrown into the caller, and never written unchecked
+    // * never thrown into the caller, and never written unchecked. Each argument is then tried alone
+    if(args.length > 1) return [].concat(...args.map((arg) => redactArgs([arg])));
     return ['[unreadable]', (error as Error)?.name];
   }
 }

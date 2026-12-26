@@ -59,15 +59,15 @@ export type RevokedChatInviteLink =
 
 type PendingInviteExport = {
   link: Promise<string>,
-  // * the links asked to be revoked while it was on its way
-  revoked: string[]
+  // * the hashes asked to be revoked while it was on its way
+  revokedHashes: string[]
 };
 
 /**
  * Asked of a full chat answer before it is published: `drop` keeps it out of the cache and off the
  * screens. A throw refuses the answer, and the request rejects with it
  */
-export type FullChatCheck = (answer: ChatFull) => 'publish' | 'drop';
+type FullChatCheck = (answer: ChatFull) => 'publish' | 'drop';
 
 function getExportedInviteLink(chatFull: ChatFull) {
   const invite = (chatFull as ChatFull.channelFull).exported_invite;
@@ -597,12 +597,20 @@ export class AppProfileManager extends AppManager {
       },
       processResult: (result) => {
         if(check?.(result.full_chat as ChatFull) === 'drop') {
-          return (this.chatsFull[id] ?? result.full_chat) as ChatFull.chatFull;
+          return this.getCachedFullChatOrThrow(id) as ChatFull.chatFull;
         }
 
         return this.saveFullPeerResult(peerId, result) as ChatFull.chatFull;
       }
     });
+  }
+
+  // * what stands in for an answer that is not published. With nothing cached the request fails:
+  // * that answer may miss a link, or keep a revoked one
+  private getCachedFullChatOrThrow(id: ChatId) {
+    const chatFull = this.chatsFull[id];
+    if(!chatFull) throw makeError('TIMEOUT', 'the full chat answer is out of date');
+    return chatFull;
   }
 
   // * one at a time per chat, so that callers who ask at once end up with one link
@@ -649,13 +657,13 @@ export class AppProfileManager extends AppManager {
     const pending = this.pendingInviteExports[id];
     if(pending) return pending.link;
 
-    const revoked: string[] = [];
+    const revokedHashes: string[] = [];
     const link = this.apiManager.invokeApi('messages.exportChatInvite', {
       peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
     }, {rawError: true}).then((answer) => {
       const exportedInvite = answer as ExportedChatInvite.chatInviteExported;
       // * the very link that was revoked meanwhile: the server is asked again
-      if(revoked.some((revokedLink) => isSameInviteLink(exportedInvite.link, revokedLink))) {
+      if(revokedHashes.some((hash) => hash === getInviteHash(exportedInvite.link))) {
         this.expireCachedFullChat(id);
         throw makeError('UNKNOWN', 'the exported invite link was revoked');
       }
@@ -670,13 +678,13 @@ export class AppProfileManager extends AppManager {
       delete this.pendingInviteExports[id];
     });
 
-    this.pendingInviteExports[id] = {link, revoked};
+    this.pendingInviteExports[id] = {link, revokedHashes};
     return link;
   }
 
   // * an export still on its way may be of the link being revoked
   private noteInviteLinkRevocation(id: ChatId, link: string) {
-    this.pendingInviteExports[id]?.revoked.push(link);
+    this.pendingInviteExports[id]?.revokedHashes.push(getInviteHash(link));
   }
 
   // * the one way a channel's full chat is published: a read sent before `read` is stale from then on
@@ -959,7 +967,7 @@ export class AppProfileManager extends AppManager {
       processResult: (result) => {
         // * an overtaken reply would put back what has changed since, a revoked link above all
         if(read < this.fullChannelReadPublished[id] || check?.(result.full_chat as ChatFull) === 'drop') {
-          return (this.chatsFull[id] ?? result.full_chat) as ChatFull.channelFull;
+          return this.getCachedFullChatOrThrow(id) as ChatFull.channelFull;
         }
 
         if(

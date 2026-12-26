@@ -87,6 +87,7 @@ describe('invite link offered to members who could not be added', () => {
     await expect(sentLink()).resolves.toBeUndefined();
     expect(mocks.pickUser).not.toHaveBeenCalled();
     expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Teagram.InviteViaLink.Failed'}]]);
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'none this account may make']]);
   });
 
   it('is said to be unsent when the public link cannot be built', async() => {
@@ -98,5 +99,6 @@ describe('invite link offered to members who could not be added', () => {
 
     await expect(sentLink()).resolves.toBeUndefined();
     expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Teagram.InviteViaLink.Failed'}]]);
+    expect(mocks.logError.mock.calls).toEqual([[expect.any(String), 'the public link was not built']]);
   });
 });

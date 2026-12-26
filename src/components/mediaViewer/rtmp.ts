@@ -102,14 +102,16 @@ export class AppMediaViewerRtmp extends AppMediaViewerBase<never, 'forward', nev
     const isStillWanted = () => rtmpCallsController.currentCall === joinedCall &&
       isAccountSessionCurrent(session, joinedCall.accountNumber);
     // * asked again: the link the viewer opened with may be revoked by now
+    let failed: boolean;
     const url = await AppMediaViewerRtmp.getShareUrl(chatId, managers)
     .catch((error: ApiError): undefined => {
+      failed = true;
       // * the type or name only: no invite link is logged
       this.log.error('invite link to forward not read', error?.type ?? error?.name);
     });
     if(!isStillWanted()) return;
     if(!url) {
-      toastNew({langPackKey: 'Error.AnError'});
+      toastNew({langPackKey: failed ? 'Error.AnError' : 'Teagram.InviteLink.None'});
       return;
     }
 

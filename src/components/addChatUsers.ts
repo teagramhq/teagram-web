@@ -39,6 +39,7 @@ export async function handleMissingInvitees(chatId: ChatId, missingInvitees: Mis
     const username = getPeerActiveUsernames(await managers.appChatsManager.getChat(chatId))[0];
     inviteLink = username && await buildFragmentLinkURLOrReport(() => ({type: 1, username}));
     if(!inviteLink) {
+      log.error('no invite link for the members not added', username ? 'the public link was not built' : 'none this account may make');
       notSent();
       return;
     }

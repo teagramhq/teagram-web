@@ -293,7 +293,7 @@ function setupHeldReads(options: {holdExport?: boolean} = {}) {
   let answerExport: VoidFunction;
   const answers: ((link?: string) => void)[] = [];
   const failures: VoidFunction[] = [];
-  const save = vi.fn((_peerId: PeerId, result: any) => result.full_chat);
+  const save = vi.fn((_peerId: PeerId, result: any) => manager.chatsFull[CHAT_ID] = result.full_chat);
   const manager = new AppProfileManager() as any;
   Object.assign(manager, {
     log: {error: vi.fn()},
@@ -432,6 +432,37 @@ describe('a refresh from before a revocation', () => {
     answers[0](OLD);
 
     expect(published()).toEqual([OLDER, OLD]);
+  });
+});
+
+describe('an answer that is not published, with nothing cached', () => {
+  it('is refused when a later one has been published', async() => {
+    const {manager, answers} = setupHeldReads();
+
+    const first = expect(manager.getChatFull(CHAT_ID, true)).rejects.toMatchObject({type: 'TIMEOUT'});
+    const second = manager.getChatFull(CHAT_ID, true);
+    answers[1]();
+    await second;
+    // * as an update of the chat drops it
+    delete (manager as any).chatsFull[CHAT_ID];
+    answers[0](OLD);
+
+    await first;
+  });
+});
+
+describe('a revocation while an export is on its way', () => {
+  it('refuses a link it cannot read before the server is asked', async() => {
+    vi.useFakeTimers();
+    const {manager, server} = setup();
+    server.create = () => new Promise<void>(() => {});
+
+    const load = expect(manager.getChatInviteLink(CHAT_ID)).rejects.toBeTruthy();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await load;
+
+    await expect(manager.revokeChatInviteLink(CHAT_ID, 'https://web.teagram.io/#~!')).rejects.toBeTruthy();
+    expect(server.calls).not.toContain('messages.revokeExportedChatInvite');
   });
 });
 

@@ -92,6 +92,7 @@ vi.mock('@components/popups/shareUrl', () => ({default: vi.fn()}));
 vi.mock('@lib/calls/callAccount', () => ({showCallAccount: async() => true}));
 
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
+import {toastNew} from '@components/toast';
 import shareUrlToPeers from '@components/popups/shareUrl';
 import deferred from './helpers/deferred';
 import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
@@ -300,6 +301,19 @@ describe('RTMP media viewer forwarding', () => {
 
     expect(getShareUrl).toHaveBeenCalledWith(5, call.managers);
     expect(shareUrlToPeers).toHaveBeenCalledWith(expect.objectContaining({url: 'https://web.teagram.io/#~live'}));
+    getShareUrl.mockRestore();
+  });
+
+  it('says that there is no link to share', async() => {
+    const {viewer} = forwarding();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockResolvedValue(undefined);
+    vi.mocked(shareUrlToPeers).mockClear();
+    vi.mocked(toastNew).mockClear();
+
+    await (viewer as any).onForward();
+
+    expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.InviteLink.None'});
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
     getShareUrl.mockRestore();
   });
 
