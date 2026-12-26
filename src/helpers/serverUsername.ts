@@ -48,3 +48,10 @@ export function cancelCarriedPress(host: string) {
     console.error('Could not drop the pressed "Create account"', error);
   }
 }
+
+const CARRIED_INPUT = 'carried-username';
+
+// The `input` for the name that the card drawn before the app hands to the app's card, which is not
+// an edit by the visitor
+export const createCarriedInputEvent = () => new CustomEvent('input', {bubbles: true, detail: CARRIED_INPUT});
+export const isCarriedInput = (event: Event) => (event as CustomEvent).detail === CARRIED_INPUT;

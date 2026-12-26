@@ -486,8 +486,6 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       void change(host, initialChoice);
     };
     onCreateAccount = onCancel = onHostInput = () => {};
-    // on the way back from another server, a link for a third one is newer and says where to go
-    const left = savedOtherServer();
     onOtherLink = (_linkHost, fragment) => {
       // too late to stop the app, which can't be counted on to ask: signed out, it reads no link
       if(connected) {
@@ -495,21 +493,24 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         void routeElsewhere(fragment);
         return;
       }
-      if(left && !isOwnServerHost(left)) {
+      // A newer link ends a switch that is under way: what connects then is the exact server saved,
+      // and `host` only when there is none
+      const saved = savedOtherServer() || (read(SERVER_CHOICE_KEY) ? DEFAULT_SERVER_HOST : host);
+      if(!isOwnServerHost(saved)) {
         begin();
-        void change(left).then(() => routeElsewhere(fragment))
+        void change(saved).then(() => routeElsewhere(fragment))
         .catch((error) => console.error('Could not open the link', error));
         return;
       }
-      // The newer link stops this attempt before it saves or opens anything. The card keeps the typed
-      // name, and "Next" starts again
+      // It stops this attempt before it saves or opens anything. The card keeps the typed name, and
+      // "Next" starts again
       const stopped = begin();
-      onSubmit = () => void own(host, {pressed: true, submit: true, baseline: initialChoice});
+      onSubmit = () => void own(saved, {pressed: true, submit: true, baseline: initialChoice});
       view.update(base());
       // Nothing else would connect: it does once the link is answered, which takes it out of the
       // address. One still there would be asked about again
       void routeElsewhere(fragment).then(() => {
-        if(stopped.current() && location.hash !== fragment) void own(host, {baseline: initialChoice});
+        if(stopped.current() && location.hash !== fragment) void own(saved, {baseline: initialChoice});
       });
     };
     onLink = (opened) => {
@@ -1020,7 +1021,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     dependencies.setServerSelectionPolicy();
     // A linked server's tab carries its app's own link in the address. With another server saved,
     // startup leaves no link for Teagram's server behind, so one found here is newer
-    if(!fixed) readMissedLink(missed || !!savedOtherServer());
+    if(!fixed) readMissedLink(!!savedOtherServer() || missed);
     return {view, check, show: () => view.show(options.delay)};
   }
 

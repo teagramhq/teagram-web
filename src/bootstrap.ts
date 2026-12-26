@@ -30,6 +30,7 @@ import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, 
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
+import {hotListen} from '@helpers/hotModule';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
 import type {BootShellString} from '@config/bootShell';
@@ -44,8 +45,19 @@ declare const __MTPROTO_TARGET__: MtprotoTarget | undefined;
 const runtime = window as any;
 const buildTarget = typeof __MTPROTO_TARGET__ === 'undefined' ? undefined : __MTPROTO_TARGET__;
 const pageHost = location.hostname.toLowerCase().replace(/\.+$/, '');
-// the address as the document loaded: a reload keeps it, so another link there arrived since
-const loadedHash = location.hash;
+
+// A link opened from here on is newer than a "Next" or "Create account" carried across a reload,
+// which it takes back. Nothing of the link is kept
+hotListen(import.meta.hot, window, 'hashchange', () => {
+  if(!location.hash.startsWith('#~')) return;
+  let choice = '';
+  try {
+    choice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
+  } catch(error) {
+    console.error('Could not read the saved server', error);
+  }
+  cancelCarriedPress(normalizeChoice(choice));
+});
 
 function hasPrivateUsernameInviteAccountHandoff() {
   return window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX) && new URLSearchParams(location.search).has('account');
@@ -520,9 +532,9 @@ async function boot() {
 
     // With another server saved, a link without a host is refused before anything connects.
     let captured = getCapturedPrivateUsernameInvite();
-    // A link newer than a "Next" or "Create account" carried across the reload takes it back. An
-    // invite never outlives its page; a chat link for Teagram's server stays in the address
-    if(captured || startupFragment && (startupFragment !== loadedHash || savedHost !== DEFAULT_SERVER_HOST)) {
+    // As a link that arrives now does, so does one that startup finds: an invite never outlives its
+    // page, and only a chat link for Teagram's server can have stayed in the address across a reload
+    if(captured || startupFragment && savedHost !== DEFAULT_SERVER_HOST) {
       cancelCarriedPress(savedHost);
     }
     if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&

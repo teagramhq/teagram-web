@@ -516,3 +516,49 @@ describe('a start that cannot read what is stored', () => {
     expect(mocks.own).toHaveBeenCalledWith('web.teagram.io', expect.objectContaining({delay: 0}));
   }, 60_000);
 });
+
+describe('a chat link that arrives while a reload carrying "Next" to Teagram\'s server starts', () => {
+  const HOST = 'web.teagram.io';
+  // as a browser does for a link opened in a page that is there
+  const arrive = () => {
+    open(OLDER);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  };
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    sessionStorage.setItem(SERVER_READY_KEY, HOST);
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+  });
+
+  afterEach(() => {
+    mocks.whileConfigLoads = undefined;
+    mocks.own.mockReset();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  it.each([
+    ['the configuration is fetched', () => { mocks.whileConfigLoads = arrive; }],
+    ['the card loads', () => { mocks.own.mockImplementationOnce(async() => arrive()); }]
+  ])('takes the press back while %s, and keeps the name as a draft', async(_name, during) => {
+    during();
+
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('');
+    expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  }, 60_000);
+
+  it('keeps the press for a link that was in the address as the page loaded', async() => {
+    open(OLDER);
+
+    await start();
+
+    expect(takeUsernameToSubmit(HOST)).toBe('Alice_123');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+  }, 60_000);
+});

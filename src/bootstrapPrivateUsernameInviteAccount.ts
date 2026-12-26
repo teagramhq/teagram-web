@@ -1,6 +1,7 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {
   isOwnServerHost,
+  isStorageError,
   OwnServerKeyError,
   type DiscoveredServer,
   type ServerSelectionAction
@@ -63,12 +64,26 @@ export async function bootReservedInviteAccountProfile(
   setServerSelectionPolicy();
   const startAccountTab = async() => {
     const accountHandoff = await import('@helpers/privateUsernameInviteAccountHandoff');
-    if(persistProfileForAccountTab) accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
+    if(persistProfileForAccountTab) {
+      try {
+        accountHandoff.storePrivateUsernameInviteAccountProfileContext(profile);
+      } catch(error) {
+        console.error('Could not keep the reserved account server profile', error);
+        await showBlocked(profile.host, 'Teagram.Server.SaveFailed', retry);
+        return;
+      }
+    }
     await releaseBlocked();
     await startPrivateUsernameInviteHandoff();
     await importApp();
   };
-  const retry = (): void => void bootReservedInviteAccountProfile(profile, persistProfileForAccountTab, dependencies);
+  // detached from startup: what it throws is told on the card
+  const retry = (): void => void bootReservedInviteAccountProfile(profile, persistProfileForAccountTab, dependencies)
+  .catch(showFailure);
+  const showFailure = async(error: unknown) => {
+    console.error('Could not restore the reserved account server profile', error);
+    await showBlocked(profile.host, isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.LockedUnreachable', retry);
+  };
   const reject = async(reason: InviteIdentityRejection, message: string) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);
     const {card} = showPanel('Could not verify this server profile');
@@ -104,9 +119,12 @@ export async function bootReservedInviteAccountProfile(
   try {
     resolved = await resolveServerProfile(profile.host);
   } catch(error) {
-    console.error('Could not restore the reserved account server profile', error);
-    if(error instanceof OwnServerKeyError) await rejectIdentity('Teagram.Server.OwnKeyMismatch');
-    else await showBlocked(profile.host, 'Teagram.Server.LockedUnreachable', retry);
+    if(error instanceof OwnServerKeyError) {
+      console.error('Could not restore the reserved account server profile', error);
+      await rejectIdentity('Teagram.Server.OwnKeyMismatch');
+    } else {
+      await showFailure(error);
+    }
     return;
   }
   // Teagram's server was checked against the listed keys, and its pin follows them

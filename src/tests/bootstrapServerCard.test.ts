@@ -2489,3 +2489,56 @@ describe('a link that arrives while the card\'s chunk loads on a reloaded page',
     expect(takeUsernameToSubmit(OWN)).toBe('');
   });
 });
+
+describe('a link for a third server while the other name of Teagram\'s server is being connected', () => {
+  const SECOND_NAME = 'server.teagram.io';
+
+  async function switching(saved: string, typed: string) {
+    localStorage.setItem(SERVER_CHOICE_KEY, saved);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, saved === OWN ? 'default' : ID);
+    const pending = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockImplementation((host: string) => host === typed ? pending.promise : Promise.resolve(profile(host)));
+    const context = await setup();
+    await context.card.change(saved);
+    type(hostField(), typed);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(typed, expect.anything(), expect.anything()));
+    return {...context, answer: () => pending.resolve(profile(typed))};
+  }
+
+  async function expectSaved(dependencies: Awaited<ReturnType<typeof setup>>['dependencies'], saved: string, answer: () => void) {
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalled());
+    answer();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(dependencies.startApp).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).toHaveBeenCalledWith(saved, expect.anything(), expect.anything());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(saved);
+  }
+
+  it.each([[OWN, SECOND_NAME], [SECOND_NAME, OWN]])('goes back to the saved %s once the prompt is dismissed', async(saved, typed) => {
+    const {dependencies, answer} = await switching(saved, typed);
+    dependencies.routeLink.mockImplementation(async() => {
+      (location as any).hash = '';
+      return false;
+    });
+
+    openInAddressBar(chatLink('third.example'));
+
+    await expectSaved(dependencies, saved, answer);
+  });
+
+  it.each([[OWN, SECOND_NAME], [SECOND_NAME, OWN]])('connects the saved %s for a "Next" pressed after the prompt left the link', async(saved, typed) => {
+    const {dependencies, answer} = await switching(saved, typed);
+    dependencies.routeLink.mockResolvedValue(false);
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // the address moves on after the prompt
+    (location as any).hash = '';
+
+    press('Next');
+
+    await expectSaved(dependencies, saved, answer);
+  });
+});

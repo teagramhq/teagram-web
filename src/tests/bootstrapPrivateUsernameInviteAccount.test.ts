@@ -5,13 +5,17 @@ import {createBootSignInCard} from '@/pages/bootSignInCard';
 
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('@environment/touchSupport', () => ({default: true}));
+const storeProfile = vi.hoisted(() => vi.fn());
 vi.mock('@helpers/privateUsernameInviteAccountHandoff', () => ({
-  getReservedInviteAccountProfileRejection: vi.fn(() => undefined)
+  getReservedInviteAccountProfileRejection: vi.fn(() => undefined),
+  storePrivateUsernameInviteAccountProfileContext: storeProfile
 }));
 
 describe('reserved private username invite account profile', () => {
   afterEach(() => {
     document.body.replaceChildren();
+    storeProfile.mockReset();
+    vi.restoreAllMocks();
   });
 
   const profileId = `custom-${'a'.repeat(64)}`;
@@ -85,6 +89,60 @@ describe('reserved private username invite account profile', () => {
     expect(deps.showBlocked).toHaveBeenCalledWith('server.teagram.io', 'Teagram.Server.OwnKeyMismatch', expect.any(Function));
     expect(deps.importApp).not.toHaveBeenCalled();
     expect(deps.probeWebSocket).not.toHaveBeenCalled();
+  });
+
+  const full = () => new DOMException('full', 'QuotaExceededError');
+
+  it('says that the verified profile could not be kept, and goes on once it can', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {profile, server} = reservedProfile('server.teagram.io');
+    let attempts = 0;
+    const deps = dependencies(async() => {
+      if(!attempts++) throw new Error('offline');
+      return {id: profileId, pinState: 'match', pin: server.pin, server};
+    });
+    storeProfile.mockImplementationOnce(() => { throw full(); });
+    const lastRetry = () => (deps.showBlocked.mock.lastCall as unknown[])[2] as () => void;
+    await bootReservedInviteAccountProfile(profile, true, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
+
+    lastRetry()();
+
+    await vi.waitFor(() => expect(deps.showBlocked).toHaveBeenLastCalledWith('server.teagram.io', 'Teagram.Server.SaveFailed', expect.any(Function)));
+    expect(deps.importApp).not.toHaveBeenCalled();
+    expect(deps.releaseBlocked).not.toHaveBeenCalled();
+
+    lastRetry()();
+
+    await vi.waitFor(() => expect(deps.importApp).toHaveBeenCalledOnce());
+  });
+
+  it.each([
+    ['the pin of Teagram\'s server cannot be written', async() => { throw full(); }, 'Teagram.Server.SaveFailed'],
+    ['the server cannot be reached', async() => { throw new TypeError('offline'); }, 'Teagram.Server.LockedUnreachable']
+  ])('says so when %s', async(_name, resolve, key) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {profile} = reservedProfile('server.teagram.io');
+    const deps = dependencies(resolve);
+
+    await boot(profile, deps);
+
+    expect(deps.showBlocked).toHaveBeenCalledWith('server.teagram.io', key, expect.any(Function));
+  });
+
+  it('says so on the card when a retry fails later than that', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {profile, server} = reservedProfile('server.teagram.io');
+    let attempts = 0;
+    const deps = dependencies(async() => {
+      if(!attempts++) throw new Error('offline');
+      return {id: profileId, pinState: 'match', pin: server.pin, server};
+    });
+    deps.importApp.mockRejectedValue(new TypeError('chunk'));
+    await boot(profile, deps);
+
+    ((deps.showBlocked.mock.lastCall as unknown[])[2] as () => void)();
+
+    await vi.waitFor(() => expect(deps.showBlocked).toHaveBeenCalledTimes(2));
   });
 
   it('leaves only the app\'s screen after "Try again" on the blocked card works', async() => {

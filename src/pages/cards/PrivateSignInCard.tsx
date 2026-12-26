@@ -10,7 +10,7 @@ import {putPreloader} from '@components/putPreloader';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
 import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
-import {takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+import {isCarriedInput, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
@@ -294,12 +294,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
   updateSignInValidity();
 
-  const onInput = () => {
+  const onInput = (event: Event) => {
     updateSignInValidity();
     setError(undefined);
     setGuestFloodWait(undefined);
     setTermsDeclined(false);
-    setRefusedLink(undefined);
+    // a line about a link stays until the visitor edits the name
+    if(!isCarriedInput(event)) setRefusedLink(undefined);
     usernameInput.classList.remove('error');
     usernameInput.removeAttribute('aria-invalid');
     updateRegistrationValidity();

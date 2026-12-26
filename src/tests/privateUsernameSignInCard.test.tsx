@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   restorePrivateUsernameV1InviteSecretForRetry: vi.fn()
 }));
 
+vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/loadFragmentLinks')>(),
   loadFragmentLinks: mocks.loadFragmentLinks
@@ -185,6 +186,7 @@ import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInvitePar
 import {decodeV1InviteSecret} from '@/lib/fragmentLink';
 import {capturePrivateUsernameInviteFragment, getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
+import {createBootSignInCard} from '@/pages/bootSignInCard';
 
 // Mirrors page startup: capture and clear the fragment before the auth card decodes it on demand.
 const captureV1InviteSecret = () => {
@@ -304,6 +306,34 @@ describe('private username sign-in card', () => {
   async function flushAuthFlow() {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
+
+  it('keeps the line about a refused link as the typed name is handed over, until the visitor edits it', async() => {
+    const host = 'server.teagram.io';
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+    setServerSelectionAction(serverAction(host));
+    refuseServerLink('Teagram.Server.LinkUnopened', host);
+    const early = createBootSignInCard((key) => [key], {submit: vi.fn()});
+    early.username = USERNAME;
+    document.body.classList.add('has-auth-pages');
+    early.show();
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    document.body.append(app);
+    dispose = render(() => <PrivateSignInCard spec={{name: 'signIn'}}/>, app);
+
+    early.handOver(() => false);
+    await flushAuthFlow();
+
+    const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
+    expect(early.gone).toBe(true);
+    expect(input.value).toBe(USERNAME);
+    expect(app.textContent).toContain('Teagram.Server.LinkUnopened');
+
+    input.value = 'Bobby_123';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    expect(app.textContent).not.toContain('Teagram.Server.LinkUnopened');
+    document.body.classList.remove('has-auth-pages');
+  });
 
   it('rejects an empty username without an authentication call', () => {
     const input = mount();

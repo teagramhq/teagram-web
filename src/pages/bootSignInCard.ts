@@ -7,6 +7,7 @@ import {SETTINGS_INIT} from '@config/state';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {isPrivateUsername} from '@/pages/privateUsernameAuth';
 import {createServerFoot} from '@/pages/serverFoot';
+import {createCarriedInputEvent} from '@helpers/serverUsername';
 import {createBootWallpaper} from '@/pages/bootWallpaper';
 import styles from '@/pages/authFlow.module.scss';
 
@@ -293,7 +294,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       if(!input || input.disabled || input.readOnly) return;
       if(input.value !== username.input.value) {
         input.value = username.input.value;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(createCarriedInputEvent());
       }
       if(focused) {
         input.focus();
