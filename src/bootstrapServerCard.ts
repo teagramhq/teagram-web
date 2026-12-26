@@ -836,14 +836,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async function save(host: string, server: DiscoveredServer, attempt: Attempt, pressed: Pressed, baseline: string) {
       try {
         const id = getServerProfileId(host, server.id);
-        const followed = await writeChoice(attempt, host, id, server, baseline, () => keepUsername(host, pressed));
+        // the session is written first: storage that refuses it leaves the saved choice as it was
+        const followed = await writeChoice(attempt, host, id, server, baseline, () => {
+          if(!keepUsername(host, pressed)) return false;
+          sessionStorage.setItem(SERVER_READY_KEY, host);
+          if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+          return true;
+        });
         if(!attempt.current() || followed) {
           takeUsernameToSubmit(host);
           if(followed && attempt.current()) await follow(followed);
           return;
         }
-        sessionStorage.setItem(SERVER_READY_KEY, host);
-        if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       } catch(error) {
         // a name kept for "Next" is not sent when the switch never happened
         cancelCarriedPress(host);

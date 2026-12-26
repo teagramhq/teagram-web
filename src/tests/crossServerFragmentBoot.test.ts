@@ -453,6 +453,8 @@ describe('cross-server profile boot', () => {
       expect(ui.errors.some((message) => message.includes('identity changed'))).toBe(true);
       expect(Array.from(document.querySelectorAll('button'))
       .some((button) => button.textContent === 'Try again')).toBe(false);
+      // the failure is told on this page, so a reload must not take it away
+      await expect(router.handedOver()).resolves.toBe(false);
       expect(handoffMocks.prepare).toHaveBeenCalledOnce();
     } finally {
       router.dispose();

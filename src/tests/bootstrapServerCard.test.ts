@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -213,6 +213,30 @@ describe('a choice another tab saves while the card loads', () => {
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(request).toHaveBeenCalledWith('teagram.server-choice.v1', expect.any(Function));
     expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+  });
+});
+
+describe('a switch whose checked server cannot be remembered', () => {
+  it.each([
+    ['the checked server', SERVER_READY_KEY, 'Next'],
+    ['the pressed "Create account"', SERVER_REGISTER_AFTER_SELECTION_KEY, 'Create account']
+  ])('keeps the saved choice when storage refuses %s', async(_name, refused, label) => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key === refused) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+
+    press(label);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 
