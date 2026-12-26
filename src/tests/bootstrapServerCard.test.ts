@@ -1741,3 +1741,30 @@ describe('workers that cannot be unregistered', () => {
     expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe('default');
   });
 });
+
+describe('a link check that does not load', () => {
+  beforeEach(() => {
+    vi.doMock('@helpers/validateFragmentLink', () => { throw new TypeError('Failed to fetch dynamically imported module'); });
+  });
+  afterEach(() => { vi.doUnmock('@helpers/validateFragmentLink'); });
+
+  it('drops the link before the saved server is contacted', async() => {
+    saveOther();
+    let droppedAtContact: boolean;
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    mocks.resolveServerProfile.mockImplementation(async() => {
+      droppedAtContact = replaced.mock.calls.length > 0;
+      return profile(OTHER);
+    });
+    const {card, dependencies} = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    const checking = card.saved(OTHER, 0, OTHER);
+
+    openInAddressBar(chatLink());
+    await checking;
+
+    expect(droppedAtContact).toBe(true);
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, true);
+  });
+});

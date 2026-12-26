@@ -120,6 +120,18 @@ describe('a startup link replaced while it is read, with another server saved', 
     expect(mocks.saved).toHaveBeenCalledOnce();
   }, 60_000);
 
+  it('drops a link whose check fails before the server is contacted', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    open(OLDER);
+    mocks.duringDecode = () => { throw new TypeError('Failed to fetch dynamically imported module'); };
+
+    await start();
+
+    expect(atCard).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
+    expect(mocks.saved).toHaveBeenCalledOnce();
+  }, 60_000);
+
   it.each(['#~YA__', '#~ZA__'])('logs %s, which cannot be read, and says so', async(hash) => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     open(hash);

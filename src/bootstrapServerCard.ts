@@ -28,7 +28,7 @@ import {
   getPrivateUsernameInviteCaptureCount,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
+import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {createServerEndpointBlock} from '@components/serverEndpointDetails';
 import {createBootSignInCard, isolate, loadBootText, type BootCardState, type BootSignInCard, type BootText} from '@/pages/bootSignInCard';
@@ -277,8 +277,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   async function refuseLink(host: string) {
     const own = linkCount;
     const {hash} = location;
-    const unreadable = hash.startsWith('#~') &&
-      !await (await import('@helpers/validateFragmentLink')).isReadableFragment(hash);
+    const unreadable = hash.startsWith('#~') && await isUnreadableLink(hash);
     if(own !== linkCount) return;
     await dependencies.dropWaitingLink(host, unreadable);
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});

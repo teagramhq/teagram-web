@@ -27,7 +27,7 @@ import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
-import {dropWaitingLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
+import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {storeUsernameDraft} from '@helpers/serverUsername';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ServerCard} from './bootstrapServerCard';
@@ -507,9 +507,8 @@ async function boot() {
     let captured = getCapturedPrivateUsernameInvite();
     if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
-      const {isReadableFragment} = await import('@helpers/validateFragmentLink');
       const fragment = startupFragment || captured;
-      const unreadable = fragment.startsWith('#~') && !await isReadableFragment(fragment);
+      const unreadable = fragment.startsWith('#~') && await isUnreadableLink(fragment);
       if(replaced()) return boot();
       await dropWaitingLink(savedHost, unreadable, fragment);
     } else if(unreadStartupFragment) {

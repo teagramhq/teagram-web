@@ -67,6 +67,18 @@ export async function isForTeagramServer(fragment: string) {
   return !namesLinkHost(fragment) || await readLinkHost(fragment) === DEFAULT_SERVER_HOST;
 }
 
+// A check that does not load, say after a release replaced its files, counts as a link that can't be
+// read: it is still dropped
+export async function isUnreadableLink(fragment: string) {
+  try {
+    const {isReadableFragment} = await import('@helpers/validateFragmentLink');
+    return !await isReadableFragment(fragment);
+  } catch(error) {
+    console.error('Could not check the link', error);
+    return true;
+  }
+}
+
 // A link for Teagram's server, when another server is used instead, is dropped: its code leaves the
 // address and memory, and only the fact stays. `rejected` is a link that startup refused.
 export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string) {
@@ -87,12 +99,13 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   const unread = (error: unknown): undefined => void console.error('Could not read the opened link', error) as undefined;
   const host = namesLinkHost(hash) && await readLinkHost(hash).catch(unread);
   if(host && host !== DEFAULT_SERVER_HOST) return;
-  const {isReadableFragment} = await import('@helpers/validateFragmentLink');
-  const unreadable = !await isReadableFragment(hash);
+  const unreadable = await isUnreadableLink(hash);
   if(!latest()) return;
   // the app would otherwise put the code back in the address
   (window as any).__TEAGRAM_CLEAR_APP_HASH__?.();
-  await dropWaitingLink(server, unreadable, hash);
+  // whose the held invite is can't be told: it goes too, or the link would stay
+  await dropWaitingLink(server, unreadable, hash)
+  .catch(() => dropWaitingLink(server, true, getCapturedPrivateUsernameInvite()));
 }
 
 // Once the app runs on another server than web.teagram.io, it can't open a chat link for Teagram's

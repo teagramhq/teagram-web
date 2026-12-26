@@ -247,3 +247,52 @@ describe('a chat link opened when the link decoder does not load', () => {
     stop();
   }, 60_000);
 });
+
+describe('a chat link opened when its check does not load', () => {
+  afterEach(() => {
+    vi.doUnmock('@lib/fragmentLink');
+    vi.doUnmock('@helpers/validateFragmentLink');
+    vi.restoreAllMocks();
+    history.replaceState(null, '', '/');
+    sessionStorage.clear();
+  });
+
+  const fail = () => { throw new TypeError('Failed to fetch dynamically imported module'); };
+
+  async function open(hash: string, held?: string) {
+    const fresh = await import('@helpers/refusedServerLink');
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    if(held) capture.capturePrivateUsernameInviteFragment(held);
+    const told = vi.fn();
+    const stop = fresh.refuseOpenedLinks('chat.example');
+    fresh.subscribeToRefusedServerLink(told);
+    history.replaceState(null, '', `/${hash}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await vi.waitFor(() => expect(told).toHaveBeenCalled());
+    stop();
+    return {fresh, capture};
+  }
+
+  it('takes it out of the address and says it could not be opened', async() => {
+    vi.resetModules();
+    vi.doMock('@helpers/validateFragmentLink', fail);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const {fresh} = await open(chatLink());
+
+    expect(location.hash).toBe('');
+    expect(fresh.getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkUnopened');
+    expect(logged).toHaveBeenCalledWith('Could not check the link', expect.anything());
+  }, 60_000);
+
+  it('takes it out also while an invite it cannot place is held', async() => {
+    vi.resetModules();
+    vi.doMock('@lib/fragmentLink', fail);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const {capture} = await open(chatLink(), inviteLink('web.teagram.io'));
+
+    expect(location.hash).toBe('');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  }, 60_000);
+});
