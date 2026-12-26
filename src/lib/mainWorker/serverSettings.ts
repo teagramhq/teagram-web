@@ -21,13 +21,20 @@ function getPageStore() {
   return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
 }
 
-/** A theme changed on the sign-in card, not yet taken by a server */
-function readSignInTheme() {
-  return getPageStore().get('signInTheme') as Promise<AppTheme['name']>;
+/** The theme of the sign-in card in what a tab has kept of it, unless a server has taken it */
+async function readSignInTheme(kept: string) {
+  if(!kept) return;
+  const [when, theme] = kept.split(' ');
+  const taken = await getPageStore().get('takenSignInThemes') as string[];
+  if(!taken?.includes(when)) return theme as AppTheme['name'];
 }
 
-export async function forgetSignInTheme() {
-  if(await readSignInTheme()) await getPageStore().save('signInTheme', null);
+export async function takeSignInTheme(kept: string) {
+  if(!await readSignInTheme(kept)) return;
+  const store = getPageStore();
+  const taken = await store.get('takenSignInThemes') as string[];
+  // * a few tabs can have one each
+  await store.save('takenSignInThemes', [...(taken || []).slice(-9), kept.split(' ')[0]]);
 }
 
 /**
@@ -47,7 +54,12 @@ function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): Stat
   return {...settings, theme, lastThemeNames: {...settings.lastThemeNames, [side]: theme}};
 }
 
-async function start(managers: AppStateManager[], pageSettings: StateSettings, defaults: StateSettings) {
+async function start(
+  managers: AppStateManager[],
+  pageSettings: StateSettings,
+  defaults: StateSettings,
+  signInTheme: string
+) {
   const [manager] = managers;
   // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
   let {settings} = manager.keepsSettingsUnsaved ? {} as State : await manager.getState();
@@ -58,7 +70,7 @@ async function start(managers: AppStateManager[], pageSettings: StateSettings, d
       validateInitObject(defaults, settings, noop, undefined, new Set(['themes']));
     }
 
-    settings = withSignInTheme(settings, await readSignInTheme());
+    settings = withSignInTheme(settings, await readSignInTheme(signInTheme));
   } catch(error) {
     log.error('failed to read the saved settings, none will be saved', error);
     managers.forEach((manager) => manager.keepsSettingsUnsaved = true);
@@ -69,7 +81,7 @@ async function start(managers: AppStateManager[], pageSettings: StateSettings, d
   managers.forEach((manager) => manager.keepsSettingsUnsaved = false);
   await manager.pushToState('settings', settings);
   // * a failure leaves the theme to be taken again, the start goes on
-  await forgetSignInTheme().catch((error) => log.error('failed to forget the theme of the sign-in card', error));
+  signInTheme && await takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
   return settings;
 }
 
@@ -80,18 +92,28 @@ async function start(managers: AppStateManager[], pageSettings: StateSettings, d
 export default function startServerSettings(
   managers: AppStateManager[],
   pageSettings: StateSettings,
-  defaults: StateSettings
+  defaults: StateSettings,
+  signInTheme: string
 ) {
   // * several tabs can start at once
-  const result = queue.then(() => start(managers, pageSettings, defaults));
+  const result = queue.then(() => start(managers, pageSettings, defaults, signInTheme));
   queue = result.catch(noop);
   return result;
 }
 
-/** For the lock screen, which is drawn before the start push */
-export async function readLockedSettings() {
+/**
+ * The page puts what it is sent over what it has loaded from the default server's store: a key this server has not set
+ * has to go, not stay with the value of the other one
+ */
+export function replacingPageSettings(pageSettings: StateSettings, settings: StateSettings): StateSettings {
+  const unset = Object.fromEntries(Object.keys(pageSettings).map((key): [string, undefined] => [key, undefined]));
+  return {...unset, ...settings};
+}
+
+/** For what a page draws before its start push */
+export async function readSettingsBeforeStart(signInTheme: string) {
   try {
-    return withSignInTheme(await readSettings(), await readSignInTheme());
+    return withSignInTheme(await readSettings(), await readSignInTheme(signInTheme));
   } catch(error) {
     log.error('failed to read the saved settings', error);
   }

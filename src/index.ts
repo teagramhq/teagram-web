@@ -68,9 +68,7 @@ import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
 import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
-import {unwrap} from 'solid-js/store';
 import {SETTINGS_INIT} from '@config/state';
-import type {AppTheme} from '@config/state';
 import {isUserCollapsedLeft} from '@helpers/updateColumnWidths';
 import {useMediaSizes} from '@helpers/mediaSizes';
 import useHasFoldersSidebar, {useIsSidebarCollapsed} from '@stores/foldersSidebar';
@@ -517,17 +515,9 @@ const onDocumentReady = async() => {
     });
 
     const {mountAuthFlow} = await import('./pages/mountAuthFlow');
-    // The account worker is not running yet, so auth-screen theme changes go straight to common state.
-    const persistTheme = async(name: AppTheme['name']) => {
-      const [settings] = useAppSettings();
-      setAppSettingsSilent('theme', name);
-      setAppSettingsSilent('lastThemeNames', name === 'night' || name === 'tinted' ? 'dark' : 'light', name);
-      // * the chosen server takes `signInTheme` at its start, over the theme it has saved
-      await commonStateStorage.set({settings: unwrap(settings), signInTheme: name});
-    };
     const accountNumber = getCurrentAccount();
     // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
-    const {backToPreviousAccount} = await import('./pages/backToPreviousAccount');
+    const {backToPreviousAccount, persistSignInTheme: persistTheme} = await import('./pages/backToPreviousAccount');
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,
@@ -565,6 +555,9 @@ const onDocumentReady = async() => {
     // const timeFormat =
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
+
+  // * the theme a custom server's worker has sent, before anything of the app is drawn
+  useAppSettings()[0].theme && themeController.setThemeListener();
 
   console.time(TIME_LABEL);
 

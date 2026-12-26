@@ -231,7 +231,8 @@ export function usePasscodeActions() {
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
       // * on a custom server this store is the default one's: its other settings are not this server's to replace
       const stored = await commonStateStorage.getStrict('settings');
-      await commonStateStorage.setDurably({settings: {...stored, passcode: state.settings.passcode}});
+      // * whole where it holds none: a record of the passcode alone would start a new server with no themes
+      await commonStateStorage.setDurably({settings: {...(stored ?? SETTINGS_INIT), passcode: state.settings.passcode}});
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
       await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage

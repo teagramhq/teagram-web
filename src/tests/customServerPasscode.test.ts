@@ -68,6 +68,9 @@ vi.mock('@lib/mainWorker/useAutoLock', () => ({useAutoLock: () => ({})}));
 vi.mock('@lib/mtproto/transports/controller', () => ({default: {}}));
 
 const SERVER_ID = `custom-${'a'.repeat(64)}`;
+const OTHER_SERVER_ID = `custom-${'b'.repeat(64)}`;
+/** Where a tab keeps the theme of the card shown before a server is chosen */
+const SIGN_IN_THEME_KEY = 'teagram.sign-in-theme';
 const runtime = globalThis as any;
 const setServer = (id?: string) => { runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = id; };
 
@@ -114,6 +117,7 @@ async function openWorker(serverId = SERVER_ID) {
 
 const COMMON = 'tweb-common';
 const OWN = `tweb-${SERVER_ID}-common`;
+const OTHER_OWN = `tweb-${OTHER_SERVER_ID}-common`;
 
 async function access(name: string, storeName: string, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest, db?: Database<any>) {
   const [{default: IDBStorage}, {getCommonDatabaseState}] = await Promise.all([import('@lib/files/idb'), import('@config/databases/state')]);
@@ -142,7 +146,7 @@ beforeEach(async() => {
   localStorage.clear();
   window.sessionStorage.clear();
   invoke.setPageSettings = undefined;
-  for(const name of [COMMON, OWN]) {
+  for(const name of [COMMON, OWN, OTHER_OWN]) {
     for(const storeName of ['session', 'localStorage__encrypted']) await access(name, storeName, 'readwrite', (store) => store.clear());
   }
 });
@@ -673,8 +677,9 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
     return sent.map(([, event]) => event.args[0].settings).pop();
   };
 
+  const source = {}; // * the tab's port
   port.invokeVoid.mockClear();
-  const isLocked: boolean = await handlers.isLocked(undefined, {});
+  const isLocked: boolean = await handlers.isLocked(window.sessionStorage.getItem(SIGN_IN_THEME_KEY), source);
   const lockScreenSettings = takeSentSettings();
   if(isLocked) await page.unlockWithPasscode(PASSCODE);
 
@@ -683,7 +688,7 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   const push = async() => {
     port.invokeVoid.mockClear();
     await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
-      return handlers.state(structuredClone({...states[accountNumber], accountNumber}), {});
+      return handlers.state(structuredClone({...states[accountNumber], accountNumber}), source);
     }));
     return takeSentSettings();
   };
@@ -693,7 +698,7 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
 
   /** What a control of the settings screen does */
   const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
-  return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push};
+  return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push, loaded: states[1].common.settings, sent};
 }
 
 const signIn = async(serverId = SERVER_ID) => {
@@ -794,26 +799,25 @@ describe('the settings of a custom server and of the default one', () => {
     const own = savedSettings({messagesTextSize: 18});
     await write(COMMON, 'settings', common);
     await write(OWN, 'settings', own);
-    await write(COMMON, 'signInTheme', 'night');
 
     const tab = await start(SERVER_ID, (worker) => {
-      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValue(new Error('disk failure'));
     });
     await tab.change('messagesTextSize', 20);
 
     expect(tab.settings).toMatchObject({messagesTextSize: 14});
     expect(await read(OWN, 'settings')).toEqual(own);
     expect(await read(COMMON, 'settings')).toEqual(common);
-    expect(await read(COMMON, 'signInTheme')).toBe('night');
   });
 
   it('reads them again at the next start push of the same worker, and saves from then on', async() => {
     await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
     await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
     const tab = await start(SERVER_ID, (worker) => {
-      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValue(new Error('disk failure'));
     });
     await tab.change('messagesTextSize', 20);
+    vi.restoreAllMocks(); // * the disk can be read again
 
     expect(await tab.push()).toMatchObject({messagesTextSize: 18});
     await tab.change('theme', 'night');
@@ -825,7 +829,7 @@ describe('the settings of a custom server and of the default one', () => {
     // * what the card writes, before the page reloads for the chosen server
     await write(COMMON, 'settings', savedSettings({theme: 'night', messagesTextSize: 14}));
     await write(OWN, 'settings', savedSettings({theme: 'day', messagesTextSize: 18, lastThemeNames: {dark: 'tinted', light: 'light'}}));
-    await write(COMMON, 'signInTheme', 'night');
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
 
     const tab = await start();
     const expected = {theme: 'night', messagesTextSize: 18, lastThemeNames: {dark: 'night', light: 'light'}};
@@ -834,6 +838,57 @@ describe('the settings of a custom server and of the default one', () => {
 
     await tab.change('theme', 'day');
     expect((await start()).settings.theme).toBe('day');
+  });
+
+  it('takes the theme of the sign-in card from its own tab, whatever another tab starts meanwhile', async() => {
+    await signIn(OTHER_SERVER_ID);
+    await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
+    await write(OTHER_OWN, 'settings', savedSettings({theme: 'day'}));
+    // * what the tab with the card keeps
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
+
+    window.sessionStorage.clear(); // * another tab
+    expect((await start()).settings.theme).toBe('tinted');
+
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night'); // * back in the first one, at the server it chose
+    expect((await start(OTHER_SERVER_ID)).settings.theme).toBe('night');
+    expect(await read(OTHER_OWN, 'settings')).toMatchObject({theme: 'night'});
+    expect(await read(OWN, 'settings')).toMatchObject({theme: 'tinted'});
+  });
+
+  it('gives the page none of the default server\'s values for what the server has not set', async() => {
+    await write(COMMON, 'settings', savedSettings({temperatureUnit: 'fahrenheit', logsDiffView: true}));
+    await write(OWN, 'settings', savedSettings());
+    const tab = await start();
+    const {useAppSettings, setAppSettingsSilent} = await vi.importActual<typeof import('@stores/appSettings')>('@stores/appSettings');
+
+    // * what the page does: its own load, then what the worker sends over it
+    setAppSettingsSilent(structuredClone(tab.loaded));
+    setAppSettingsSilent(structuredClone(tab.sent));
+
+    const [pageSettings] = useAppSettings();
+    expect(pageSettings.temperatureUnit).toBeUndefined();
+    expect(pageSettings.logsDiffView).toBeUndefined();
+  });
+
+  it('sends the page the theme of the server before the start, with no passcode either', async() => {
+    await write(COMMON, 'settings', savedSettings({theme: 'day'}));
+    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+
+    const tab = await start();
+
+    expect(tab.isLocked).toBe(false);
+    expect(tab.lockScreenSettings).toMatchObject({theme: 'night'});
+  });
+
+  it('turning the passcode on leaves whole settings where the default server has none, for the next server', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+    await (await start()).enablePasscode(PASSCODE);
+
+    expect((await read(COMMON, 'settings')).themes).toEqual(SETTINGS_INIT.themes);
+
+    await signIn(OTHER_SERVER_ID);
+    expect((await start(OTHER_SERVER_ID)).settings.themes).toEqual(SETTINGS_INIT.themes);
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
@@ -845,7 +900,7 @@ describe('the settings of a custom server and of the default one', () => {
 
   it('a theme changed on the sign-in card for the default server is not carried to another one', async() => {
     await write(COMMON, 'settings', savedSettings({theme: 'night'}));
-    await write(COMMON, 'signInTheme', 'night');
+    window.sessionStorage.setItem(SIGN_IN_THEME_KEY, '1 night');
     await write(OWN, 'settings', savedSettings({theme: 'tinted'}));
 
     await start('default');

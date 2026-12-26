@@ -462,6 +462,12 @@ const makeDefaultAppTheme = (name: AppTheme['name']): AppTheme => {
   };
 };
 
+/**
+ * In `sessionStorage`: a theme picked before the tab's server was chosen, as `<when> <name>`. The worker of that server
+ * remembers what it has taken, so the page only reads it
+ */
+export const SIGN_IN_THEME_KEY = 'teagram.sign-in-theme';
+
 export const SETTINGS_INIT: StateSettings = {
   messagesTextSize: 16,
   distanceUnit: 'kilometers',

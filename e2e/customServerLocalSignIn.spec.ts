@@ -1466,7 +1466,11 @@ test('private artifact keeps the dark theme of a custom server from the first pa
       new MutationObserver(() => {
         const root = document.documentElement;
         if(root?.style.getPropertyValue('--primary-color')) drawn.push(root.classList.contains('night'));
-      }).observe(document, {subtree: true, attributes: true, attributeFilter: ['class', 'style']});
+        // as the saved chat list first stands there
+        if((window as any).__savedListDark === undefined && document.querySelector('.chat-page-snapshot')) {
+          (window as any).__savedListDark = root.classList.contains('night');
+        }
+      }).observe(document, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style']});
       Object.defineProperty(window, 'apiManagerProxy', {
         configurable: true,
         set(proxy: any) {
@@ -1477,6 +1481,8 @@ test('private artifact keeps the dark theme of a custom server from the first pa
             if(type === 'manager' && payload?.name === 'apiManager' && payload.method === 'getAppConfig') {
               return Promise.resolve({registration_mode: 'open', username_min_length: 2, username_max_length: 32});
             }
+            // the worker answers the start push late
+            if(type === 'state') return new Promise((resolve) => setTimeout(resolve, 2000)).then(() => invoke(type, payload, ...args));
             return invoke(type, payload, ...args);
           };
         }
@@ -1502,7 +1508,7 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     }, {isOwn, key});
     await expect(page.locator('html')).toHaveClass(/night/);
     await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
-    await expect.poll(() => readStore(false, 'signInTheme')).toBeNull();
+    await expect.poll(() => readStore(false, 'takenSignInThemes')).toHaveLength(1);
 
     // the default server is light from here on
     await page.evaluate(async() => {
@@ -1521,6 +1527,29 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     expect(afterReload[0]).toBe(true);
     expect(afterReload).not.toContain(false);
     expect((await readStore(false, 'settings')).theme).toBe('system');
+
+    // a signed-in account with a saved chat list, which the app draws before its start push
+    await page.evaluate(async(endpoint) => {
+      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
+      const prefix = `teagram-${name!.slice('tweb-'.length, -'-common'.length)}:`;
+      const authKey = 'ab'.repeat(256);
+      localStorage.setItem(prefix + 'account1', JSON.stringify({userId: '5', dcId: 2, dc2_auth_key: authKey}));
+      localStorage.setItem(prefix + 'auth_key_fingerprint', JSON.stringify(authKey.slice(0, 8)));
+      const bytes = Uint8Array.from(authKey.match(/../g)!, (byte) => parseInt(byte, 16));
+      const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', bytes));
+      const authKeyId = [...digest.slice(-8)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name!).onsuccess = (e: any) => resolve(e.target.result));
+      const transaction = db.transaction('session', 'readwrite');
+      transaction.objectStore('session').put({
+        key: {accountNumber: 1, userId: 5, server: endpoint, authKeyId},
+        rows: [{peerId: 5, title: 'Saved chat', preview: 'hello', date: 0, unread: 0, markedUnread: false, muted: false, pinned: false}]
+      }, 'chatPageSnapshot:1');
+      await new Promise((resolve) => transaction.oncomplete = resolve);
+    }, `wss://${CANCEL_SERVER_HOST}${privateEndpoint.pathname}`);
+    await page.reload({waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(() => (window as any).__savedListDark !== undefined, undefined, {timeout: 30_000});
+    expect(await page.evaluate(() => (window as any).__savedListDark)).toBe(true);
+    expect(await page.evaluate(() => (window as any).__drawnThemes)).not.toContain(false);
 
     // a passcode turned on for this server, as far as the lock screen needs it
     await page.evaluate(async() => {

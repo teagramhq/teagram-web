@@ -21,7 +21,7 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
-import startServerSettings, {forgetSignInTheme, isCustomServer, readLockedSettings} from '@lib/mainWorker/serverSettings';
+import startServerSettings, {isCustomServer, readSettingsBeforeStart, replacingPageSettings, takeSignInTheme} from '@lib/mainWorker/serverSettings';
 import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
@@ -114,6 +114,9 @@ function sendSettings(settings: StateSettings, source: MessageEventSource) {
     accountNumber: undefined // * not of one account
   }, source);
 }
+
+/** What each tab has kept of the card shown before its server was chosen, told as it starts */
+const signInThemes = new WeakMap<object, string>();
 
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
@@ -226,13 +229,15 @@ port.addMultipleEventsListeners({
     // }
 
     if(accountNumber === 1) {
+      const signInTheme = signInThemes.get(source);
       if(isCustomServer()) {
         const managers = Object.values(appManagersManager.stateManagersByAccount);
-        const settings = await startServerSettings(managers, common.settings, settingsDefaults);
-        settings && sendSettings(settings, source);
+        const settings = await startServerSettings(managers, common.settings, settingsDefaults, signInTheme);
+        settings && sendSettings(replacingPageSettings(common.settings, settings), source);
         delete common.settings; // * the server's state has its settings now
-      } else {
-        forgetSignInTheme().catch((error) => log.error('failed to forget the theme of the sign-in card', error));
+      } else if(signInTheme) {
+        // * the default server has it already, so no other one is to take it from this tab
+        takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
       }
     }
 
@@ -564,7 +569,14 @@ port.addMultipleEventsListeners({
     });
   },
 
-  isLocked: async(_, source) => {
+  isLocked: async(signInTheme, source) => {
+    signInThemes.set(source, signInTheme);
+    // * asked first by a starting tab: the lock screen and the saved chat list are drawn before the start push
+    if(isCustomServer()) {
+      const settings = await readSettingsBeforeStart(signInTheme);
+      settings && sendSettings(settings, source);
+    }
+
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
       try {
@@ -575,9 +587,6 @@ port.addMultipleEventsListeners({
 
       if(!isLocked) {
         await port.invoke('saveEncryptionKey', await EncryptionKeyStore.get(), undefined, source);
-      } else if(isCustomServer()) {
-        const settings = await readLockedSettings();
-        settings && sendSettings(settings, source);
       }
       return isLocked;
     }
