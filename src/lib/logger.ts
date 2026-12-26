@@ -122,8 +122,9 @@ const LINK = /#~[\w-]*/g;
 // * out of a copy, and arguments that hold none are handed on as they are. Kept small, as every
 // * worker carries the logger
 function redactArgs(args: any[]): any[] {
-  const copies = new Map<object, any>();
+  const seen = new Map<object, any>();
   let found: boolean;
+  let copying: boolean;
   const redact = (value: any): any => {
     if(typeof value === 'string') {
       const text = value.replace(LINK, '[REDACTED]');
@@ -132,7 +133,7 @@ function redactArgs(args: any[]): any[] {
     }
 
     if(!value || typeof value !== 'object') return value;
-    if(copies.has(value)) return copies.get(value);
+    if(seen.has(value)) return seen.get(value);
 
     const isMap = value instanceof Map;
     const isArray = Array.isArray(value);
@@ -140,17 +141,25 @@ function redactArgs(args: any[]): any[] {
     // * only data is walked: an instance may hold the whole app
     if(!isMap && !isArray && prototype !== Object.prototype && prototype !== null) return value;
 
-    const copy: any = isMap ? new Map(value) : isArray ? value.slice() : {...value};
+    const copy: any = !copying ? value : isMap ? new Map(value) : isArray ? value.slice() : {...value};
     // * before the walk: what leads back here gets the copy
-    copies.set(value, copy);
-    if(isMap) copy.forEach((item: any, key: any) => copy.set(key, redact(item)));
-    else for(const key in copy) copy[key] = redact(copy[key]);
+    seen.set(value, copy);
+    const visit = (item: any, key: any) => {
+      const redacted = redact(item);
+      if(copying) isMap ? copy.set(key, redacted) : copy[key] = redacted;
+    };
+    if(isMap) copy.forEach(visit);
+    else for(const key in copy) visit(copy[key], key);
     return copy;
   };
 
   try {
-    const redacted = redact(args);
-    return found ? redacted : args;
+    // * the first walk only looks: arguments that hold no link cost no copy
+    redact(args);
+    if(!found) return args;
+    seen.clear();
+    copying = true;
+    return redact(args);
   } catch(error) {
     // * never thrown into the caller, and never written unchecked
     return ['[unreadable]', (error as Error)?.name];

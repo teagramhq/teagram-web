@@ -1092,6 +1092,16 @@ describe('invite link logging', () => {
     expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
   });
 
+  it('copies nothing of what holds no link', () => {
+    const list = ['text'];
+    const copy = vi.spyOn(list, 'slice');
+    const value = {list, map: new Map([['key', list]])};
+
+    expect(loggedError(value).slice(-1)[0]).toBe(value);
+    // * the copy takes no bounds, unlike what the log buffer reads of a list
+    expect(copy).not.toHaveBeenCalledWith();
+  });
+
   it('names what stopped an argument from being read, and writes none of it', () => {
     const written = loggedError({
       get broken(): string {
