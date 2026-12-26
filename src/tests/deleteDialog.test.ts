@@ -144,6 +144,50 @@ describe('delete dialog opened without a callback', () => {
     expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
   });
 
+  it('reads no pack for a warning that is already loaded', async() => {
+    I18n.strings.set(WARNING, {_: 'langPackString', key: WARNING, value: 'Loaded warning'});
+    const loadLocal = vi.spyOn(I18n, 'loadLocalLangPack');
+
+    await open('group', true);
+
+    expect(I18n.getCacheLangPack).not.toHaveBeenCalled();
+    expect(loadLocal).not.toHaveBeenCalled();
+  });
+
+  it('logs why the fallback did not load, and offers no delete', async() => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.doMock('@components/popups/serverLangPackFallback', () => {
+      throw new Error('chunk gone');
+    });
+    appPeersManager.getDialogType.mockResolvedValue('group');
+    appChatsManager.hasRights.mockResolvedValue(true);
+
+    try {
+      await showDeleteDialogPopup(peerId);
+    } finally {
+      vi.doUnmock('@components/popups/serverLangPackFallback');
+    }
+
+    expect(log).toHaveBeenCalledWith(expect.any(Error));
+    expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+    expect(mocks.showPeerPopup).not.toHaveBeenCalled();
+  });
+
+  it('only logs an uncleared history it has no words for, since the leave went through', async() => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refusal = {type: 'INTERNAL'};
+    appMessagesManager.flushHistory.mockRejectedValue(refusal);
+    vi.spyOn(I18n, 'loadLocalLangPack').mockRejectedValue(new Error('offline'));
+
+    await confirm(await open('group'));
+    // * the flush's error and the pack's
+    await vi.waitFor(() => expect(log).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(log).toHaveBeenCalledWith(refusal);
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
   it('shows an error and clears nothing when the server refuses', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     appChatsManager.leave.mockRejectedValue({type: 'PEER_ID_INVALID'});

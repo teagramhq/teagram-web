@@ -15,6 +15,8 @@ export function ensureServerLangPackFallbacks() {
 
 /** Words `key` from the bundled pack where the cached one lacks it: false when neither has it */
 export async function ensureLangPackString(key: LangPackKey) {
+  if(!needsLocalFallback(I18n.strings.get(key), key)) return true;
+
   try {
     await ensureLangPackFallbacks((wanted) => wanted === key);
   } catch(error) {
