@@ -460,6 +460,8 @@ export default function createChatPinnedMessage(
     if(loading) return;
     loading = true;
     const notJoined = isNotJoined();
+    // * the newest pin of an attempt that failed can still arrive, over what a retry has drawn since
+    let abandoned = false;
 
     try {
       const bound = debug ? log.bindPrefix('getCurrentIndex') : undefined;
@@ -487,7 +489,7 @@ export default function createChatPinnedMessage(
           chat.peerId,
           chat.threadId
         ).then((p) => {
-          if(!p.maxId || destroyed) return;
+          if(!p.maxId || destroyed || abandoned) return;
           pinnedMaxMid = p.maxId;
 
           if(!gotRest && correctAfter) {
@@ -544,12 +546,14 @@ export default function createChatPinnedMessage(
       const reconciledMid = mids[pinnedIndex - offsetIndex];
       if(oldCount !== count || (reconciledMid && oldPinnedMid !== reconciledMid)) {
         if(reconciledMid) pinnedMid = reconciledMid;
-        setPinnedMessageDebounced();
+        // * with no pin picked yet, `testMid` below draws it. An empty list still has to hide the plate
+        if(pinnedMid || !count) setPinnedMessageDebounced();
       }
     } catch(err) {
       // * what came back after the chat was gone was dropped
       if(destroyed) return;
       log.error('getCurrentIndex error', err);
+      abandoned = true;
       if(!notJoined || (err as ApiError).type !== 'PEER_ID_INVALID') {
         fetchFailure = 'failed';
         retrying = true;

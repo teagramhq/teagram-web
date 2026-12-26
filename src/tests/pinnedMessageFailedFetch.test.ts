@@ -40,11 +40,13 @@ function setup({left, pins = [PINNED_MID]}: {left: boolean, pins?: number[]}) {
   const bubble = document.createElement('div');
   bubble.dataset.mid = '50';
   const peer = {_: 'channel', pFlags: (left ? {left: true} : {}) as {left?: true}};
+  // * as the real cache: there is no message 0
+  const getMessage = vi.fn((mid: number) => mid ? {_: 'message', mid, peerId, pFlags: {}} : undefined);
   const chat = {
     peerId,
     peer,
     isPinnedMessagesNeeded: () => true,
-    getMessage: (mid: number) => ({_: 'message', mid, peerId, pFlags: {}}),
+    getMessage,
     bubbles: {
       getBubbleByPoint: () => bubble,
       scrollable: {container: document.createElement('div'), loadedAll: {bottom: true}, isScrolledToEnd: true}
@@ -61,6 +63,8 @@ function setup({left, pins = [PINNED_MID]}: {left: boolean, pins?: number[]}) {
   return {
     plate,
     peer,
+    getMessage,
+    getPinnedMessage,
     scrollable: chat.bubbles.scrollable,
     bubble,
     settle,
@@ -137,8 +141,25 @@ test('waits for the reader after a lost connection, then asks with one search an
   page.fail();
   await page.scroll(-1);
   expect(page.searches()).toBe(failed + 1);
+  expect(page.getMessage).not.toHaveBeenCalledWith(0);
   expect(page.plate.pinnedMessages?.mid).toBe(PINNED_MID);
   expect(shown()).toBe(true);
+});
+
+test('ignores a newest pin that arrives for an attempt already failed', async() => {
+  const page = setup({left: false, pins: [60, 40, 20]});
+  let answer: () => void;
+  page.getPinnedMessage.mockImplementationOnce(() => new Promise((resolve) => answer = () => resolve({count: 3, maxId: 60})));
+  page.fail(LOST_CONNECTION);
+  await page.open();
+
+  page.fail();
+  await page.scroll(-1);
+  expect(page.plate.pinnedMessages).toEqual({mid: 40, index: 1, count: 3});
+
+  answer();
+  await page.settle();
+  expect(page.plate.pinnedMessages).toEqual({mid: 40, index: 1, count: 3});
 });
 
 test('asks once for each scroll gesture while the connection stays lost', async() => {
