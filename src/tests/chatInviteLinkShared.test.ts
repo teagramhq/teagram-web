@@ -38,19 +38,10 @@ vi.mock('@components/button', () => ({
 }));
 vi.mock('@lib/langPack', () => ({i18n: (key: string) => key}));
 vi.mock('@lib/lottie/lottieLoader', () => ({default: {loadAnimationFromURLManually: vi.fn()}}));
-vi.mock('@lib/rootScope', () => ({default: {addEventListener: vi.fn()}}));
-vi.mock('@lib/appManagers/utils/chats/hasRights', () => ({default: vi.fn()}));
-vi.mock('@lib/apiManagerProxy', () => ({default: {getChat: vi.fn()}}));
 vi.mock('@components/appSelectPeers', () => ({default: class AppSelectPeers {}}));
 
 import ListenerSetter from '@helpers/listenerSetter';
 import {ChatInviteLink} from '@/components/sidebarRight/tabs/chatInviteLinkShared';
-
-const actions = {
-  revokeLink: vi.fn(),
-  deleteLink: vi.fn(),
-  editLink: vi.fn()
-};
 
 describe('ChatInviteLink username links', () => {
   beforeEach(() => {
@@ -63,9 +54,9 @@ describe('ChatInviteLink username links', () => {
   it('disables copy and share until the username URL is ready', async() => {
     let resolveUrl!: (url: string) => void;
     mocks.buildFragmentLinkURL.mockReturnValue(new Promise<string>((resolve) => { resolveUrl = resolve; }));
-    const link = new ChatInviteLink({listenerSetter: new ListenerSetter(), actions});
+    const link = new ChatInviteLink({listenerSetter: new ListenerSetter()});
 
-    const building = link.setChatInvite('alice');
+    const building = link.setUsername('alice');
 
     expect(link.button.disabled).toBe(true);
     link.copyLink();
@@ -84,9 +75,9 @@ describe('ChatInviteLink username links', () => {
   it('keeps actions disabled and reports a username URL build failure', async() => {
     const failure = new Error('server host unavailable');
     mocks.buildFragmentLinkURL.mockRejectedValue(failure);
-    const link = new ChatInviteLink({listenerSetter: new ListenerSetter(), actions});
+    const link = new ChatInviteLink({listenerSetter: new ListenerSetter()});
 
-    await link.setChatInvite('alice');
+    await link.setUsername('alice');
 
     expect(link.button.disabled).toBe(true);
     expect(link.url).toBeUndefined();

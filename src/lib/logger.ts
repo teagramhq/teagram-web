@@ -2,7 +2,7 @@ import {DEBUG} from '@config/debug';
 import {IS_FIREFOX, IS_SAFARI} from '@environment/userAgent';
 import {IS_SERVICE_WORKER, IS_WEB_WORKER} from '@helpers/context';
 import dT from '@helpers/dT';
-import {capture} from '@lib/debug/logsBuffer';
+import {capture, isLogBufferEnabled} from '@lib/debug/logsBuffer';
 
 export enum LogTypes {
   None = 0,
@@ -115,6 +115,62 @@ const methods: [
   // ["log", LogTypes.Log]
 ];
 
+// * a fragment link can be a join key: a chat's invite, or an account's. None is written to a log
+const LINK = /#~[\w-]*/g;
+
+// * what is written of an argument, to the console and to the buffer: the fragment links are cut
+// * out of a copy, and one that holds none is handed on as it is. Kept small, as every worker
+// * carries the logger
+function redactArg(arg: any): any {
+  const seen = new Map<object, any>();
+  let found: boolean;
+  let copying: boolean;
+  const redact = (value: any): any => {
+    if(typeof value === 'string') {
+      const text = value.replace(LINK, '[REDACTED]');
+      found ||= text !== value;
+      return text;
+    }
+
+    if(!value || typeof value !== 'object') return value;
+    if(seen.has(value)) return seen.get(value);
+
+    // * a walk of the fields finds neither what a map or a set holds nor an error's text, stack,
+    // * cause and list of errors
+    const data = value instanceof Error ? ['' + value, value.stack, (value as any).cause, (value as any).errors, {...value}] :
+      value instanceof Map || value instanceof Set ? [...value] : value;
+    const isArray = Array.isArray(data);
+    const prototype = Object.getPrototypeOf(data);
+    // * only data is walked: an instance may hold the whole app
+    if(!isArray && prototype && prototype !== Object.prototype) return value;
+
+    const copy: any = !copying ? data : isArray ? data.slice() : {...data};
+    // * before the walk: what leads back here gets the copy
+    seen.set(value, copy);
+    for(const key of Object.keys(copy)) {
+      const name = redact(key);
+      const redacted = redact(copy[key]);
+      if(copying) {
+        if(name !== key) delete copy[key];
+        copy[name] = redacted;
+      }
+    }
+    return copy;
+  };
+
+  try {
+    // * the first walk only looks: what holds no link costs no copy
+    redact(arg);
+    if(!found) return arg;
+    seen.clear();
+    copying = true;
+    return redact(arg);
+  } catch(error) {
+    // * never thrown into the caller, and never written unchecked
+    return '[unreadable] ' + (error as Error)?.name;
+  }
+}
+
 export function logger(
   prefix: string,
   type: LogTypes = LogTypes.Log | LogTypes.Warn | LogTypes.Error,
@@ -140,8 +196,11 @@ export function logger(
   // level = LogLevels.log | LogLevels.warn | LogLevels.error | LogLevels.debug
 
   const log: Logger = function(...args: any[]) {
+    const toConsole = type & LogTypes.Log;
+    if(!toConsole && !isLogBufferEnabled()) return;
+    args = args.map(redactArg);
     capture(LogTypes.Log, prefix, args);
-    return type & LogTypes.Log && console.log(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
+    return toConsole && console.log(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
   } as any;
 
   methods.forEach(([method, logType]) => {
@@ -152,9 +211,13 @@ export function logger(
       // production-with-?debug=1 the worker keeps `type` at Error-only (quiet
       // console) yet we still want the full timeline recorded. capture() self-
       // gates on its own DEBUG-backed flag.
-      if(!isGroup) capture(logType, prefix, args);
+      const toConsole = type & logType;
+      const toBuffer = !isGroup && isLogBufferEnabled();
+      if(!toConsole && !toBuffer) return;
+      args = args.map(redactArg);
+      if(toBuffer) capture(logType, prefix, args);
       const consoleMethod = console[method] as (...data: any[]) => void;
-      return type & logType && consoleMethod(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
+      return toConsole && consoleMethod(style, dT(), prefix, /* getCallerFunctionName(), */ ...args);
     };
   });
 

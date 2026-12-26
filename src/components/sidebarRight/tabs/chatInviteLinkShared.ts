@@ -1,96 +1,20 @@
-import tsNow from '@helpers/tsNow';
-import {ChatInviteImporter, ExportedChatInvite} from '@layer';
+import {ChatInviteImporter} from '@layer';
 import {AppManagers} from '@lib/managers';
-import {i18n, LangPackKey} from '@lib/langPack';
 import lottieLoader from '@lib/lottie/lottieLoader';
-import rootScope from '@lib/rootScope';
-import hasRights from '@lib/appManagers/utils/chats/hasRights';
-import apiManagerProxy from '@lib/apiManagerProxy';
 import {buildFragmentLinkURLOrReport} from '@helpers/fragmentLinkURL';
 import AppSelectPeers from '@components/appSelectPeers';
 import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
 import {toastNew} from '@components/toast';
 
-export type ChatInvite = ExportedChatInvite.chatInviteExported;
-
-export type ChatInviteActions = {
-  revokeLink: () => void,
-  deleteLink: () => void,
-  editLink: () => void
-};
-
-export function isActiveInvite(invite: ChatInvite) {
-  if(invite.pFlags.revoked) {
-    return false;
-  }
-
-  if(invite.expire_date && invite.expire_date <= tsNow(true)) {
-    return false;
-  }
-
-  if(invite.usage_limit && invite.usage_limit <= (invite.usage || 0)) {
-    return false;
-  }
-
-  return true;
-}
-
 export class ChatInviteLink extends InviteLink {
-  public subtitle: HTMLElement;
   private usernameBuildId = 0;
 
-  constructor(public options: ConstructorParameters<typeof InviteLink>[0] & {
-    actions: ChatInviteActions,
-    withSubtitle?: boolean
-  }) {
-    super({
-      ...options
-    });
-
-    if(options.withSubtitle) {
-      this.subtitle = document.createElement('div');
-      this.subtitle.classList.add('invite-link-subtitle', 'hide');
-      this.container.append(this.subtitle);
-    }
-  }
-
-  public async setChatInvite(chatInvite: ChatInvite | string) {
+  public async setUsername(username: string) {
     const buildId = ++this.usernameBuildId;
-    const isUsername = typeof(chatInvite) === 'string';
-    if(typeof(chatInvite) === 'string') {
-      this.clearUrl();
-      const url = await buildFragmentLinkURLOrReport(() => ({type: 1, username: chatInvite}), () => toastNew({langPackKey: 'Error.AnError'}));
-      if(buildId !== this.usernameBuildId) return;
-      if(url) this.setUrl(url);
-    } else {
-      this.setUrl(chatInvite.link);
-    }
-
-    if(this.subtitle) {
-      if(!isUsername && chatInvite?.usage) {
-        this.subtitle.replaceChildren(i18n('InviteLink.JoinedNew', [chatInvite.usage]));
-      }
-
-      this.subtitle.classList.toggle('hide', isUsername || !chatInvite?.usage);
-    }
-
-    let hasSomething: LangPackKey;
-    if(!isUsername) {
-      if(chatInvite.pFlags.revoked) {
-        this.onButtonClick = () => this.options.actions.deleteLink();
-        hasSomething = 'DeleteLink';
-      } else if(!isActiveInvite(chatInvite)) {
-        this.onButtonClick = () => this.options.actions.editLink();
-        hasSomething = 'InviteLinks.Reactivate';
-      }
-    }
-
-    if(!hasSomething) {
-      hasSomething = 'ShareLink';
-      this.onButtonClick = undefined;
-    }
-
-    this.buttonText.replaceChildren(i18n(hasSomething));
+    this.clearUrl();
+    const url = await buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => toastNew({langPackKey: 'Error.AnError'}));
+    if(buildId !== this.usernameBuildId) return;
+    if(url) this.setUrl(url);
   }
 }
 
@@ -152,12 +76,8 @@ export function getImportersLoader({
   };
 }
 
-export function getChatInviteLinksInitArgs(chatId: ChatId, adminId?: UserId) {
+export function getChatInviteLinksInitArgs() {
   return {
-    animationData: !adminId && lottieLoader.loadAnimationFromURLManually('UtyanLinks'),
-    invites: rootScope.managers.appChatInvitesManager.getExportedChatInvites({chatId, adminId}),
-    invitesRevoked: rootScope.managers.appChatInvitesManager.getExportedChatInvites({chatId, adminId, revoked: true}),
-    adminsInvites: !adminId && hasRights(apiManagerProxy.getChat(chatId), 'change_type') && rootScope.managers.appChatInvitesManager.getAdminsWithInvites(chatId),
-    chatFull: rootScope.managers.appProfileManager.getChatFull(chatId)
+    animationData: lottieLoader.loadAnimationFromURLManually('UtyanLinks')
   };
 }

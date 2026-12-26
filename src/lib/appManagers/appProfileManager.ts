@@ -30,6 +30,9 @@ import {CHANNEL_CUTOFF_RETRY_LIMIT, FOLDER_ID_ALL, PEER_FULL_TTL} from '@appMana
 import {isParticipantAdmin} from '@lib/appManagers/utils/chats/isParticipantAdmin';
 import type {State} from '@config/state';
 import safeReplaceObject from '@helpers/object/safeReplaceObject';
+import withTimeout from '@helpers/schedulers/withTimeout';
+import hasRights from '@appManagers/utils/chats/hasRights';
+import isSameInviteLink, {getInviteHash} from '@appManagers/utils/chats/isSameInviteLink';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 
 export type UserTyping = Partial<{userId: UserId, action: SendMessageAction, timeout: number}>;
@@ -42,6 +45,34 @@ type GetChannelParticipantsOptions = {
   offset?: number,
   forMessagesSearch?: boolean
 };
+
+// * how long the server may take to revoke an invite link, or to say which one a chat has
+const INVITE_LINK_TIMEOUT = 10e3;
+
+/** what came of a revocation that counted */
+export type RevokedChatInviteLink =
+  {kind: 'existing', link: string} |
+  {kind: 'created', link: string} |
+  // * no link is live and none was made: this account may not, or the chat is public
+  {kind: 'none'} |
+  {kind: 'failed'};
+
+type PendingInviteExport = {
+  link: Promise<string>,
+  // * the hashes asked to be revoked while it was on its way
+  revokedHashes: string[]
+};
+
+/**
+ * Asked of a full chat answer before it is published: `drop` keeps it out of the cache and off the
+ * screens. A throw refuses the answer, and the request rejects with it
+ */
+type FullChatCheck = (answer: ChatFull) => 'publish' | 'drop';
+
+function getExportedInviteLink(chatFull: ChatFull) {
+  const invite = (chatFull as ChatFull.channelFull).exported_invite;
+  return invite?._ === 'chatInviteExported' ? invite.link : undefined;
+}
 
 const defaultGetChannelParticipantsOptions: Partial<GetChannelParticipantsOptions> = {
   filter: {_: 'channelParticipantsRecent'},
@@ -59,6 +90,11 @@ export class AppProfileManager extends AppManager {
   private peerSettings: {[peerId: PeerId]: PeerSettings};
   // * the users whose settings are on the way, and whether a send to them was answered meanwhile (`endSuspiciousPeer`)
   private peerSettingsLoading: Map<PeerId, boolean> = new Map();
+  private inviteLinkQueue: {[id: ChatId]: Promise<unknown>} = {};
+  private pendingInviteExports: {[id: ChatId]: PendingInviteExport} = {};
+  // * full channel reads are numbered as sent: one answered after a later one is stale
+  private fullChannelReadsSent = 0;
+  private fullChannelReadPublished: {[id: ChatId]: number} = {};
 
   protected after() {
     this.apiUpdatesManager.addMultipleEventsListeners({
@@ -505,7 +541,7 @@ export class AppProfileManager extends AppManager {
     }
   }
 
-  public getChatFull(id: ChatId, override?: boolean): MaybePromise<ChatFull> {
+  public getChatFull(id: ChatId, override?: boolean, check?: FullChatCheck): MaybePromise<ChatFull> {
     if(this.appChatsManager.isCommunity(id)) {
       const peerId = id.toPeerId(true);
       const fullCommunity = this.chatsFull[id];
@@ -538,7 +574,7 @@ export class AppProfileManager extends AppManager {
     }
 
     if(this.appChatsManager.isChannel(id)) {
-      return this.getChannelFull(id, override);
+      return this.getChannelFull(id, override, 0, check);
     }
 
     const peerId = id.toPeerId(true);
@@ -560,31 +596,160 @@ export class AppProfileManager extends AppManager {
         chat_id: id
       },
       processResult: (result) => {
+        if(check?.(result.full_chat as ChatFull) === 'drop') {
+          return this.getCachedFullChatOrThrow(id) as ChatFull.chatFull;
+        }
+
         return this.saveFullPeerResult(peerId, result) as ChatFull.chatFull;
       }
     });
   }
 
-  public async getChatInviteLink(id: ChatId, force?: boolean) {
-    const chatFull = await this.getChatFull(id);
+  // * what stands in for an answer that is not published. With nothing cached the request fails:
+  // * that answer may miss a link, or keep a revoked one
+  private getCachedFullChatOrThrow(id: ChatId) {
+    const chatFull = this.chatsFull[id];
+    if(!chatFull) throw makeError('TIMEOUT', 'the full chat answer is out of date');
+    return chatFull;
+  }
+
+  // * one at a time per chat, so that callers who ask at once end up with one link
+  private queueInviteLink<T>(id: ChatId, task: () => Promise<T>) {
+    const result = (this.inviteLinkQueue[id] ?? Promise.resolve()).then(task);
+    this.inviteLinkQueue[id] = result.then(noop, noop);
+    return result;
+  }
+
+  // rejects when the server's answer is late, which says nothing of what it did
+  private async awaitInviteLinkAnswer<T>(promise: MaybePromise<T>, onLate?: () => void): Promise<T> {
+    const late: unique symbol = Symbol();
+    const result = await withTimeout(Promise.resolve(promise), INVITE_LINK_TIMEOUT, late);
+    if(result === late) {
+      onLate?.();
+      throw makeError('TIMEOUT');
+    }
+
+    return result as T;
+  }
+
+  // the server's answer of now: a cached one may miss a link, or keep a revoked one.
+  // * `verifying` a revocation: the answer replaces the shown link only if its own can be read
+  private async readChatInviteLink(id: ChatId, verifying?: boolean) {
+    let expired = false;
+    const check: FullChatCheck = (answer) => {
+      if(expired) return 'drop';
+      const link = verifying && getExportedInviteLink(answer);
+      if(link) getInviteHash(link);
+      return 'publish';
+    };
+
+    const chatFull = await this.awaitInviteLinkAnswer(this.getChatFull(id, true, check), () => expired = true);
     if(chatFull._ === 'communityFull') {
       throw makeError('CHANNEL_INVALID');
     }
-    if(!force &&
-      chatFull.exported_invite &&
-      chatFull.exported_invite._ == 'chatInviteExported') {
-      return chatFull.exported_invite.link;
-    }
 
-    return this.apiManager.invokeApi('messages.exportChatInvite', {
+    return getExportedInviteLink(chatFull);
+  }
+
+  // * one on its way per chat, however long it takes: a second one would make a second link.
+  // * Sent once: a retry of its own would not read first whether a link has appeared meanwhile
+  private exportChatInviteLink(id: ChatId) {
+    const pending = this.pendingInviteExports[id];
+    if(pending) return pending.link;
+
+    const revokedHashes: string[] = [];
+    const link = this.apiManager.invokeApi('messages.exportChatInvite', {
       peer: this.appPeersManager.getInputPeerById(id.toPeerId(true))
-    }).then((exportedInvite) => {
-      const cachedFullChat = this.chatsFull[id];
-      if(cachedFullChat && cachedFullChat._ !== 'communityFull') {
-        cachedFullChat.exported_invite = exportedInvite;
+    }, {rawError: true}).then((answer) => {
+      const exportedInvite = answer as ExportedChatInvite.chatInviteExported;
+      // * the very link that was revoked meanwhile: the server is asked again
+      if(revokedHashes.some((hash) => hash === getInviteHash(exportedInvite.link))) {
+        this.expireCachedFullChat(id);
+        throw makeError('UNKNOWN', 'the exported invite link was revoked');
       }
 
-      return (exportedInvite as ExportedChatInvite.chatInviteExported).link;
+      // * a read sent before now may say there is no link: it is not published any more
+      this.publishChannelFull(id, () => this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
+        chatFull.exported_invite = exportedInvite;
+      }));
+
+      return exportedInvite.link;
+    }).finally(() => {
+      delete this.pendingInviteExports[id];
+    });
+
+    this.pendingInviteExports[id] = {link, revokedHashes};
+    return link;
+  }
+
+  // * an export still on its way may be of the link being revoked
+  private noteInviteLinkRevocation(id: ChatId, link: string) {
+    this.pendingInviteExports[id]?.revokedHashes.push(getInviteHash(link));
+  }
+
+  // * the one way a channel's full chat is published: a read sent before `read` is stale from then on
+  private publishChannelFull<T>(id: ChatId, publish: () => T, read = ++this.fullChannelReadsSent) {
+    this.fullChannelReadPublished[id] = read;
+    return publish();
+  }
+
+  private async createChatInviteLink(id: ChatId, makingPrivate?: boolean) {
+    const chat = this.appChatsManager.getChat(id) as Chat.channel;
+    if(!hasRights(chat, 'invite_links') || (!makingPrivate && getPeerActiveUsernames(chat).length)) {
+      return;
+    }
+
+    return this.awaitInviteLinkAnswer(this.exportChatInviteLink(id));
+  }
+
+  /**
+   * The chat's live invite link, created only when the server says there is none and this account
+   * may manage links. `makingPrivate`: a public chat gets one too, as its admin has picked Private
+   */
+  public getChatInviteLink(id: ChatId, makingPrivate?: boolean) {
+    return this.queueInviteLink(id, async() => {
+      return await this.readChatInviteLink(id) ?? await this.createChatInviteLink(id, makingPrivate);
+    });
+  }
+
+  /**
+   * Rejects unless the server no longer carries `link`. Then answers with another link that is
+   * still live, else with a new one; `failed` when the revocation counted but no new link came
+   */
+  public revokeChatInviteLink(id: ChatId, link: string, makingPrivate?: boolean) {
+    return this.queueInviteLink(id, async(): Promise<RevokedChatInviteLink> => {
+      this.noteInviteLinkRevocation(id, link);
+
+      try {
+        // * sent once: a retry of its own could revoke after the error was shown
+        await this.awaitInviteLinkAnswer(this.apiManager.invokeApi('messages.revokeExportedChatInvite', {
+          peer: this.appPeersManager.getInputPeerById(id.toPeerId(true)),
+          hash: link
+        }, {rawError: true}));
+
+        // * the server answers true also when it revoked nothing
+        const liveLink = await this.readChatInviteLink(id, true);
+        if(liveLink) {
+          if(isSameInviteLink(liveLink, link)) {
+            throw makeError('UNKNOWN', 'the revoked invite link is still live');
+          }
+
+          return {kind: 'existing', link: liveLink};
+        }
+      } catch(err) {
+        this.expireCachedFullChat(id);
+        throw err;
+      }
+
+      try {
+        const created = await this.createChatInviteLink(id, makingPrivate);
+        return created ? {kind: 'created', link: created} : {kind: 'none'};
+      } catch(err) {
+        // * not rethrown: the revocation counted, and the revoked link must leave the screen.
+        // * The type or name only, an error may carry the link
+        this.log.error('no new invite link after a revocation', (err as ApiError)?.type ?? (err as ApiError)?.name);
+        return {kind: 'failed'};
+      }
     });
   }
 
@@ -772,7 +937,8 @@ export class AppProfileManager extends AppManager {
   public getChannelFull(
     id: ChatId,
     override?: boolean,
-    cutoffAttempt = 0
+    cutoffAttempt = 0,
+    check?: FullChatCheck
   ): MaybePromise<ChatFull.channelFull> {
     const peerId = id.toPeerId(true);
     if(this.chatsFull[id] !== undefined && !override && Date.now() < this.fullExpiration[peerId]) {
@@ -791,6 +957,7 @@ export class AppProfileManager extends AppManager {
     }
 
     const cutoffGeneration = this.appMessagesManager.getChannelAvailableMinIdRequestGeneration(peerId);
+    const read = ++this.fullChannelReadsSent;
     return this.apiManager.invokeApiSingleProcess({
       method: 'channels.getFullChannel',
       params: {
@@ -798,20 +965,32 @@ export class AppProfileManager extends AppManager {
       },
       options: {overwrite: override},
       processResult: (result) => {
+        // * an overtaken reply would put back what has changed since, a revoked link above all
+        if(read < this.fullChannelReadPublished[id]) {
+          // * the chat was dropped from the cache meanwhile, so it is asked for again
+          return (this.chatsFull[id] as ChatFull.channelFull) ?? this.getChannelFull(id, true, cutoffAttempt, check);
+        }
+
+        if(check?.(result.full_chat as ChatFull) === 'drop') {
+          return this.getCachedFullChatOrThrow(id) as ChatFull.channelFull;
+        }
+
         if(
           cutoffGeneration !==
             this.appMessagesManager.getChannelAvailableMinIdRequestGeneration(peerId) &&
           cutoffAttempt < CHANNEL_CUTOFF_RETRY_LIMIT
         ) {
-          return this.getChannelFull(id, true, cutoffAttempt + 1);
+          return this.getChannelFull(id, true, cutoffAttempt + 1, check);
         }
-        const fullChat = result.full_chat as ChatFull.channelFull;
-        this.appMessagesManager.applyChannelAvailableMinId(
-          id,
-          fullChat.available_min_id ?? 0,
-          true
-        );
-        return this.saveFullPeerResult(peerId, result) as ChatFull.channelFull;
+        return this.publishChannelFull(id, () => {
+          const fullChat = result.full_chat as ChatFull.channelFull;
+          this.appMessagesManager.applyChannelAvailableMinId(
+            id,
+            fullChat.available_min_id ?? 0,
+            true
+          );
+          return this.saveFullPeerResult(peerId, result) as ChatFull.channelFull;
+        }, read);
       },
       processError: (error) => {
         switch(error.type) {
