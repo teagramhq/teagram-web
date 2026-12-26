@@ -259,17 +259,18 @@ async function startServerApp(host: string, id: string, discovered: DiscoveredSe
 let serverCard: Promise<ServerCard>;
 // the captures startup has read, so that the card asks about no invite twice
 let startupCaptures: number;
-// links opened in the address, counted so that the card knows of one newer than startup read
-let openedLinks = 0;
-let startupLinks: number;
-const countOpenedLink = () => {
-  if(location.hash.startsWith('#~')) ++openedLinks;
+// What arrives once startup has begun is newer than the page, also a link that arrives while the
+// configuration loads, which startup then reads with the rest
+let linkOpened = false;
+let capturesAtStart: number;
+const noteOpenedLink = () => {
+  linkOpened ||= location.hash.startsWith('#~');
 };
 
 function getServerCard() {
   return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
     startupCaptures,
-    openedLinkSinceStartup: () => openedLinks > startupLinks,
+    openedLinkSinceStartup: () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart,
     setServerSelectionPolicy,
     probeWebSocket,
     unregisterServiceWorkers,
@@ -488,7 +489,6 @@ async function boot() {
 
   const config = await fetchTeagramDeploymentConfig();
   let address = location.hash;
-  startupLinks = openedLinks;
   // an invite leaves the address as it is captured: a link still there is newer, and replaces it
   if(address.startsWith('#~')) getCapturedPrivateUsernameInvite(true);
   let capturedFragment = getCapturedPrivateUsernameInvite();
@@ -612,7 +612,8 @@ async function boot() {
 }
 
 export async function startBootstrap() {
-  window.addEventListener('hashchange', countOpenedLink);
+  capturesAtStart = getPrivateUsernameInviteCaptureCount();
+  window.addEventListener('hashchange', noteOpenedLink);
   try {
     await boot();
   } catch(error) {

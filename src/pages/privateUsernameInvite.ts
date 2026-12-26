@@ -44,10 +44,16 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
   v1InviteFragment = fragment;
 }
 
+// consumes a taken invite, and with it the pending flag. Another one captured meanwhile stays held
+function consumeCapture(isTaken: (captured: string) => boolean) {
+  const captured = getCapturedPrivateUsernameInvite();
+  if(captured === undefined || isTaken(captured)) getCapturedPrivateUsernameInvite(true);
+}
+
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
   v1InviteFragment = undefined;
-  if(fragment) getCapturedPrivateUsernameInvite(true);
+  if(fragment) consumeCapture((captured) => captured === fragment);
   return fragment;
 }
 
@@ -110,6 +116,8 @@ async function refuseInviteNamingTeagram(fragment: string) {
 }
 
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+  // the latest invite wins: one held from before goes, whichever server the new one is for
+  v1InviteFragment = inviteSecretFromFragment = undefined;
   if(INVITE_SECRET_PATTERN.test(fragment.slice(1))) {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
@@ -135,10 +143,8 @@ export function isPrivateUsernameV1InviteFragment(fragment: string) {
 }
 
 export function takePrivateUsernameInviteSecretFromFragment() {
-  const capturedFromFragment = inviteSecretFromFragment !== undefined;
   let secret = inviteSecretFromFragment;
   inviteSecretFromFragment = undefined;
-  if(capturedFromFragment) getCapturedPrivateUsernameInvite(true);
 
   if(typeof window !== 'undefined') {
     try {
@@ -146,7 +152,7 @@ export function takePrivateUsernameInviteSecretFromFragment() {
       window.sessionStorage.removeItem(INVITE_SECRET_SESSION_KEY);
     } catch(err) {}
   }
-  if(secret) getCapturedPrivateUsernameInvite(true);
+  if(secret) consumeCapture((captured) => captured.slice(1).toLowerCase() === secret.toLowerCase());
 
   if(secret && !INVITE_SECRET_PATTERN.test(secret)) return;
   return secret;

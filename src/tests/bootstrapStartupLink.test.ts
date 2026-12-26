@@ -209,7 +209,7 @@ describe('a startup link replaced while it is read, with another server saved', 
 
 describe('a link opened while the server card loads, with another server saved', () => {
   afterEach(() => {
-    mocks.whileCardLoads = undefined;
+    mocks.whileCardLoads = mocks.whileConfigLoads = undefined;
     mocks.resolveServerProfile.mockReset();
     document.body.replaceChildren();
     localStorage.clear();
@@ -250,17 +250,22 @@ describe('a link opened while the server card loads, with another server saved',
   }, 60_000);
 
   it.each([
-    ['an invite', INVITE],
-    ['a chat link', OLDER]
-  ])('goes on to Teagram\'s server for %s opened while "Use another server" loads', async(_name, link) => {
+    ['an invite', 'the card', INVITE],
+    ['a chat link', 'the card', OLDER],
+    ['an invite', 'the deployment configuration', INVITE],
+    ['a chat link', 'the deployment configuration', OLDER]
+  ])('goes on to Teagram\'s server for %s opened while %s of "Use another server" loads', async(_name, loading, link) => {
     localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
     sessionStorage.setItem(SERVER_CHANGE_KEY, 'web.teagram.io');
     let capture: typeof import('@helpers/capturePrivateUsernameInvite');
-    mocks.whileCardLoads = () => {
+    const arrive = () => {
       if(capture.capturePrivateUsernameInviteFragment(link)) return;
       open(link);
       window.dispatchEvent(new HashChangeEvent('hashchange'));
     };
+    // the real card is asked for either way
+    mocks.whileCardLoads = loading === 'the card' ? arrive : () => {};
+    if(loading !== 'the card') mocks.whileConfigLoads = arrive;
     mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
 
     void start((_capture) => capture = _capture);

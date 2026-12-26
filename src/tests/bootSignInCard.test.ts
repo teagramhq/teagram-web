@@ -1,5 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createBootSignInCard, type BootText} from '@/pages/bootSignInCard';
+import {createServerFoot} from '@/pages/serverFoot';
+import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
 vi.mock('@components/putPreloader', () => ({putPreloader: (element: Element) => element.append(document.createElement('svg'))}));
@@ -52,6 +54,34 @@ describe('the card drawn before the app', () => {
     expect(app.input.value).toBe('Alice_123');
     expect(document.activeElement).toBe(app.input);
     expect(submitted).toHaveBeenCalledExactlyOnceWith('Alice_123');
+  });
+
+  it.each([
+    ['after the card is visible', false],
+    ['while the card is still fading in', true]
+  ])('leaves the focus on the foot link when the app\'s deferred focus runs %s', async(_name, hidden) => {
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({foot: 'Teagram.Server.UseAnother'});
+    card.show();
+    bootCard().querySelector<HTMLButtonElement>('[data-server-foot]').focus();
+
+    const app = appCard();
+    const foot = createServerFoot(() => {});
+    app.host.append(foot.element);
+    app.host.style.opacity = hidden ? '0' : '';
+    card.handOver(() => false);
+    document.body.append(app.host);
+    // as the app's card does when it mounts
+    focusWhenSettled(app.input);
+    const deferred = () => new Promise((resolve) => setTimeout(resolve, 150));
+    if(hidden) {
+      await deferred();
+      app.host.style.opacity = '';
+    }
+    await deferred();
+
+    expect(bootCard()).toBeNull();
+    expect(document.activeElement).toBe(foot.button);
   });
 
   it('never appears after something replaced it, however late its delay ends', async() => {

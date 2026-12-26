@@ -791,6 +791,29 @@ describe('a link newer than an invite, opened after the app loaded and before it
     expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
   });
 
+  it('leaves the app no first invite once one for another server replaced it and was dismissed', async() => {
+    const {capture, invites, dependencies} = await loading((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+    const other = inviteLink('third.example');
+
+    capture.capturePrivateUsernameInviteFragment(other);
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(other));
+    // "Cancel" on the prompt drops that invite
+    (window as any).__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__(other);
+    (window as any).__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__(other);
+
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+  });
+
+  it('keeps a newer invite held when the app takes the one it had put back', async() => {
+    const {capture, invites} = await loading(() => {});
+    const other = inviteLink('third.example');
+    capture.capturePrivateUsernameInviteFragment(other);
+    invites.restorePrivateUsernameV1InviteFragment(INVITE);
+
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBe(INVITE);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(other);
+  });
+
   it('leaves the app no invite of the older form either', async() => {
     const secret = 'ab'.repeat(32);
     Object.assign(location, {hash: '#' + secret, href: 'https://web.teagram.io/#' + secret});
@@ -839,6 +862,33 @@ describe('a first connect to Teagram\'s server that fails for a reason of the br
 
     expect(root().textContent).toContain('Teagram couldn\'t load. Try again.');
     expect(root().textContent).not.toContain('identity of Teagram');
+  });
+});
+
+describe('a server another tab saves during the first connection', () => {
+  it.each([
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(INVITE); }],
+    ['a chat link', () => openInAddressBar(chatLink())]
+  ])('is followed for %s without a host, with its worker left alone', async(_name, open) => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup();
+    const {dropWaitingLink} = await import('@helpers/refusedServerLink');
+    dependencies.dropWaitingLink.mockImplementation(dropWaitingLink as () => Promise<void>);
+    // the stubbed location has no address to rewrite
+    vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    void card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    saveOther();
+
+    open(capture);
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem('teagram.server-link-refused.v1'))).toEqual({key: 'Teagram.Server.LinkRefused', host: OTHER});
+    expect(dependencies.unregisterServiceWorkers).not.toHaveBeenCalled();
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(hostField().closest('[hidden]')).not.toBeNull();
   });
 });
 

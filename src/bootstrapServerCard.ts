@@ -58,7 +58,7 @@ export type ServerCardDependencies = {
   addingAccount: () => boolean,
   // how many invites had been captured when startup read them
   startupCaptures?: number,
-  // a link was opened in the address since then; its code is not kept for that
+  // a link was opened since startup began; its code is not kept for that
   openedLinkSinceStartup?: () => boolean,
   startApp: (host: string, id: string, discovered: DiscoveredServer) => Promise<void>
 };
@@ -525,6 +525,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // not for one that waited since before this server was picked: the pick is newer
       if(opened) {
         cancelPressed();
+        // one another tab saved during this connection is followed, as when the connection finds it
+        const elsewhere = !connected && savedElsewhere(initialChoice, host);
+        if(elsewhere) {
+          begin();
+          void follow(elsewhere).catch((error) => console.error('Could not follow the saved server', error));
+          return;
+        }
         // a switch to this server is under way while another is saved: the link ends it, and is the
         // saved server's to open or refuse
         const saved = savedOtherServer() || DEFAULT_SERVER_HOST;

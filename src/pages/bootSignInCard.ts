@@ -187,6 +187,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
 
   const foot = createServerFoot(() => handlers.foot?.());
   body.append(fieldBlock, fieldError, username.container, error, refused, actions, live, foot.element);
+  // whether the foot link was the last control of this card to have the focus
+  let footFocused = false;
+  shell.addEventListener('focusin', (event) => footFocused = event.target === foot.button);
   wrapper.append(body);
 
   // the app's field shows its placeholder only while it is empty, by this class
@@ -289,8 +292,12 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
       const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
       const focused = document.activeElement === username.input;
+      // the app's deferred focus can run while its card is still fading in under this one
+      const onFoot = footFocused && (document.activeElement === foot.button || app.contains(document.activeElement));
       const {selectionStart, selectionEnd} = username.input;
       remove();
+      // taking the focus here also calls off a deferred one that has yet to run
+      if(onFoot) app.querySelector<HTMLElement>('[data-server-foot]')?.focus();
       if(!input || input.disabled || input.readOnly) return;
       if(input.value !== username.input.value) {
         input.value = username.input.value;
