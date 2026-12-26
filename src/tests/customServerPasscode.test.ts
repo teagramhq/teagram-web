@@ -679,16 +679,21 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   if(isLocked) await page.unlockWithPasscode(PASSCODE);
 
   const states = await loadStates();
-  port.invokeVoid.mockClear();
-  await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
-    return handlers.state(structuredClone({...states[accountNumber], accountNumber}), {});
-  }));
+  /** The start push of a tab */
+  const push = async() => {
+    port.invokeVoid.mockClear();
+    await Promise.all(([1, 2, 3, 4] as const).map((accountNumber) => {
+      return handlers.state(structuredClone({...states[accountNumber], accountNumber}), {});
+    }));
+    return takeSentSettings();
+  };
+  const sent = await push();
   await (await stateManager.resetStoragesPromise).callback();
-  const settings = {...states[1].common.settings, ...takeSentSettings()};
+  const settings = {...states[1].common.settings, ...sent};
 
   /** What a control of the settings screen does */
   const change = (path: string, value: unknown) => stateManager.setByKey(joinDeepPath('settings', ...path.split('.')), value);
-  return {...page, ...worker, isLocked, lockScreenSettings, settings, change};
+  return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push};
 }
 
 const signIn = async(serverId = SERVER_ID) => {
@@ -800,6 +805,20 @@ describe('the settings of a custom server and of the default one', () => {
     expect(await read(OWN, 'settings')).toEqual(own);
     expect(await read(COMMON, 'settings')).toEqual(common);
     expect(await read(COMMON, 'signInTheme')).toBe('night');
+  });
+
+  it('reads them again at the next start push of the same worker, and saves from then on', async() => {
+    await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
+    await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
+    const tab = await start(SERVER_ID, (worker) => {
+      vi.spyOn(worker.commonStateStorage, 'getStrict').mockRejectedValueOnce(new Error('disk failure'));
+    });
+    await tab.change('messagesTextSize', 20);
+
+    expect(await tab.push()).toMatchObject({messagesTextSize: 18});
+    await tab.change('theme', 'night');
+
+    expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 18, theme: 'night'});
   });
 
   it('a theme changed on the sign-in card replaces the saved one, once, and nothing else', async() => {

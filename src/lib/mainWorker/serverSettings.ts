@@ -1,6 +1,6 @@
 import {getCommonDatabaseState} from '@config/databases/state';
 import {getActiveServerId} from '@config/serverContext';
-import type {AppTheme, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
+import type {AppTheme, State, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import noop from '@helpers/noop';
 import validateInitObject from '@helpers/object/validateInitObject';
 import type AppStateManager from '@appManagers/appStateManager';
@@ -49,9 +49,8 @@ function withSignInTheme(settings: StateSettings, theme: AppTheme['name']): Stat
 
 async function start(managers: AppStateManager[], pageSettings: StateSettings, defaults: StateSettings) {
   const [manager] = managers;
-  if(manager.keepsSettingsUnsaved) return;
-
-  let {settings} = await manager.getState();
+  // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
+  let {settings} = manager.keepsSettingsUnsaved ? {} as State : await manager.getState();
   try {
     if(!settings) {
       settings = await readSettings(pageSettings);
@@ -67,6 +66,7 @@ async function start(managers: AppStateManager[], pageSettings: StateSettings, d
     return;
   }
 
+  managers.forEach((manager) => manager.keepsSettingsUnsaved = false);
   await manager.pushToState('settings', settings);
   // * a failure leaves the theme to be taken again, the start goes on
   await forgetSignInTheme().catch((error) => log.error('failed to forget the theme of the sign-in card', error));

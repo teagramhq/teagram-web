@@ -1485,19 +1485,33 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     let page = await context.newPage();
     await page.goto(appOrigin, {waitUntil: 'domcontentloaded'});
     await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
+    // the card shown before a server is chosen
+    await page.locator('#auth-pages button.btn-icon').click();
+    await expect(page.locator('html')).toHaveClass(/night/);
     await page.getByRole('textbox', {name: 'Server address'}).fill(CANCEL_SERVER_HOST);
     await page.getByRole('button', {name: 'Create account', exact: true}).click();
     await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click();
     await expect(page.getByRole('textbox', {name: 'Display name'})).toBeVisible({timeout: 30_000});
 
-    await page.locator('#auth-pages button.btn-icon').click();
+    /** The session stores of the default server and of the chosen one */
+    const readStore = (isOwn: boolean, key: string) => page.evaluate(async({isOwn, key}) => {
+      const names = (await indexedDB.databases()).map(({name}) => name!);
+      const name = isOwn ? names.find((name) => /^tweb-custom-.*-common$/.test(name))! : 'tweb-common';
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name).onsuccess = (e: any) => resolve(e.target.result));
+      return new Promise<any>((resolve) => db.transaction('session').objectStore('session').get(key).onsuccess = (e: any) => resolve(e.target.result));
+    }, {isOwn, key});
     await expect(page.locator('html')).toHaveClass(/night/);
-    const readOwnSettings = () => page.evaluate(async() => {
-      const {name} = (await indexedDB.databases()).find(({name}) => /^tweb-custom-.*-common$/.test(name!))!;
-      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open(name!).onsuccess = (e: any) => resolve(e.target.result));
-      return new Promise<any>((resolve) => db.transaction('session').objectStore('session').get('settings').onsuccess = (e: any) => resolve(e.target.result));
+    await expect.poll(async() => (await readStore(true, 'settings'))?.theme).toBe('night');
+    await expect.poll(() => readStore(false, 'signInTheme')).toBeNull();
+
+    // the default server is light from here on
+    await page.evaluate(async() => {
+      const db = await new Promise<IDBDatabase>((resolve) => indexedDB.open('tweb-common').onsuccess = (e: any) => resolve(e.target.result));
+      const transaction = db.transaction('session', 'readwrite');
+      const session = transaction.objectStore('session');
+      session.get('settings').onsuccess = (e: any) => session.put({...e.target.result, theme: 'system'}, 'settings');
+      await new Promise((resolve) => transaction.oncomplete = resolve);
     });
-    await expect.poll(async() => (await readOwnSettings())?.theme).toBe('night');
 
     await page.reload({waitUntil: 'domcontentloaded'});
     await expect(page.getByRole('textbox', {name: 'Username'})).toBeEnabled({timeout: 30_000});
@@ -1506,6 +1520,7 @@ test('private artifact keeps the dark theme of a custom server from the first pa
     console.log('reload', JSON.stringify(afterReload));
     expect(afterReload[0]).toBe(true);
     expect(afterReload).not.toContain(false);
+    expect((await readStore(false, 'settings')).theme).toBe('system');
 
     // a passcode turned on for this server, as far as the lock screen needs it
     await page.evaluate(async() => {
