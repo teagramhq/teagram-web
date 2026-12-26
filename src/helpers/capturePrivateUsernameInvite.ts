@@ -122,6 +122,12 @@ export function clearCapturedPrivateUsernameInvite(fragment: string) {
   return true;
 }
 
+// both copies of an invite: this one, and the one the app's invite module holds once it has loaded
+export function dropPrivateUsernameInvite(fragment: string) {
+  clearCapturedPrivateUsernameInvite(fragment);
+  runtime.__TEAGRAM_CLEAR_PRIVATE_USERNAME_INVITE__?.(fragment);
+}
+
 runtime.__TEAGRAM_CLEAR_CAPTURED_PRIVATE_USERNAME_INVITE__ = clearCapturedPrivateUsernameInvite;
 runtime.__TEAGRAM_REJECT_PRIVATE_USERNAME_INVITE_HANDOFF__ = (reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server') =>
   import('@helpers/privateUsernameInviteAccountHandoff')

@@ -655,6 +655,19 @@ describe('a link for a third server, opened while another server is being select
     expect(dependencies.routeLink).not.toHaveBeenCalled();
   });
 
+  it('asks about an invite for the server it names before a reload would lose it', async() => {
+    const {dependencies, capture, answer} = await switching('match');
+    const invite = inviteLink(OTHER);
+
+    capture.capturePrivateUsernameInviteFragment(invite);
+    answer();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(invite));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expectSelectionOver(dependencies);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+  });
+
   it.each([
     ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(inviteLink('third.example')); }],
     ['a chat link', () => openInAddressBar(THIRD)]
@@ -720,6 +733,98 @@ describe('a link for a third server, opened while the saved server\'s app loads'
     expect(sent).not.toHaveBeenCalled();
     expect(dependencies.startApp).toHaveBeenCalledOnce();
     expect(dependencies.routeLink).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a third server\'s link dismissed while a server of Teagram\'s is being connected', () => {
+  it.each([
+    [OWN, 'server.teagram.io'],
+    ['server.teagram.io', OWN],
+    [OTHER, OWN]
+  ])('goes back to %s without the name typed for %s', async(saved, typed) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, saved);
+    mocks.resolveServerProfile.mockReturnValueOnce(new Promise(() => {}))
+    .mockImplementation(async(host: string) => profile(host));
+    const {card, dependencies} = await setup();
+    const question = later<boolean>();
+    dependencies.routeLink.mockReturnValue(question.promise);
+    await card.change(saved);
+    type(hostField(), typed);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledOnce());
+
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalled());
+    expect(username().value).toBe('');
+    (location as any).hash = '';
+    question.resolve(false);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(username().value).toBe('');
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(saved);
+  });
+});
+
+describe('a link newer than an invite, opened after the app loaded and before its card', () => {
+  async function loading(atStartup: (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => void) {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const context = await setup(atStartup);
+    let invites: typeof import('@/pages/privateUsernameInvite');
+    context.dependencies.startApp.mockImplementation(async() => {
+      invites = await import('@/pages/privateUsernameInvite');
+    });
+    await context.card.own(OWN);
+    expect(context.dependencies.startApp).toHaveBeenCalledOnce();
+    return {...context, invites};
+  }
+
+  it.each([
+    ['a chat link', chatLink()],
+    ['a chat link that names web.teagram.io', chatLink(OWN)]
+  ])('leaves the app no invite after %s', async(_name, link) => {
+    const {capture, invites} = await loading((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+
+    openInAddressBar(link);
+
+    await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+  });
+
+  it('leaves the app no invite of the older form either', async() => {
+    const secret = 'ab'.repeat(32);
+    Object.assign(location, {hash: '#' + secret, href: 'https://web.teagram.io/#' + secret});
+    const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    const {invites} = await loading(() => {
+      (location as any).hash = '';
+      replaced.mockRestore();
+    });
+
+    openInAddressBar(chatLink());
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(invites.takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+  });
+});
+
+describe('"Try again" on the blocked card', () => {
+  it('starts one check however often it is pressed, until that one has failed', async() => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card} = await setup();
+    const retry = vi.fn(() => { void mocks.resolveServerProfile(OTHER); });
+    await card.blocked(OTHER, 'Teagram.Server.LockedUnreachable', retry);
+    const again = button('Try again');
+
+    again.click();
+    again.click();
+    username().dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(again.getAttribute('aria-disabled')).toBe('true');
+
+    await card.blocked(OTHER, 'Teagram.Server.LockedUnreachable', retry);
+    press('Try again');
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -2536,6 +2641,8 @@ describe('a link for a third server while the other name of Teagram\'s server is
     await new Promise((resolve) => setTimeout(resolve, 0));
     // the address moves on after the prompt
     (location as any).hash = '';
+    expect(username().value).toBe('');
+    type(username(), 'Bob_123');
 
     press('Next');
 

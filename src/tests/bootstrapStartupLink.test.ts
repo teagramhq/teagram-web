@@ -75,6 +75,20 @@ vi.mock('../bootstrapServerCard', () => ({
   }
 }));
 
+// a card made by an earlier test still listens on this window, and would take the next one's links
+const hashListeners: EventListener[] = [];
+const addEventListener = window.addEventListener.bind(window);
+beforeEach(() => {
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: any, options?: any) => {
+    if(type === 'hashchange') hashListeners.push(listener);
+    addEventListener(type, listener, options);
+  });
+});
+afterEach(() => {
+  hashListeners.splice(0).forEach((listener) => window.removeEventListener('hashchange', listener));
+  vi.mocked(window.addEventListener).mockRestore?.();
+});
+
 const OLDER = chatLink();
 const THIRD = chatLink('third.example');
 const INVITE = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
@@ -235,17 +249,25 @@ describe('a link opened while the server card loads, with another server saved',
     await vi.waitFor(() => expect(document.body.textContent).toContain(line), {timeout: 5_000});
   }, 60_000);
 
-  it('goes on to Teagram\'s server for an invite opened while "Use another server" loads', async() => {
+  it.each([
+    ['an invite', INVITE],
+    ['a chat link', OLDER]
+  ])('goes on to Teagram\'s server for %s opened while "Use another server" loads', async(_name, link) => {
     localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
     sessionStorage.setItem(SERVER_CHANGE_KEY, 'web.teagram.io');
     let capture: typeof import('@helpers/capturePrivateUsernameInvite');
-    mocks.whileCardLoads = () => { capture.capturePrivateUsernameInviteFragment(INVITE); };
+    mocks.whileCardLoads = () => {
+      if(capture.capturePrivateUsernameInviteFragment(link)) return;
+      open(link);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
     mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
 
     void start((_capture) => capture = _capture);
 
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('web.teagram.io', expect.anything(), expect.anything()), {timeout: 30_000});
-    expect(capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(link === INVITE ? INVITE : undefined);
+    expect(location.hash).toBe(link === INVITE ? '' : link);
   }, 60_000);
 
   it('asks once, and contacts nothing, about an invite for a third server opened while the card loads on a first visit', async() => {

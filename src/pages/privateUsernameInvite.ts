@@ -62,8 +62,15 @@ export function restorePrivateUsernameV1InviteFragment(fragment: string, afterRe
 }
 
 export function clearPrivateUsernameV1InviteFragment(fragment: string) {
-  if(v1InviteFragment !== fragment) return false;
-  v1InviteFragment = undefined;
+  // the older form, a bare secret, is held apart
+  if(inviteSecretFromFragment && fragment.slice(1).toLowerCase() === inviteSecretFromFragment) {
+    inviteSecretFromFragment = undefined;
+  } else if(v1InviteFragment === fragment) {
+    v1InviteFragment = undefined;
+  } else {
+    return false;
+  }
+
   if(!inviteSecretFromFragment && !getCapturedPrivateUsernameInvite()) {
     let hasStoredSecret = false;
     try {
