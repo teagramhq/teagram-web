@@ -1,29 +1,45 @@
 import I18n from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import type {LangPackString} from '@layer';
-import type {LangPackKey} from '@lib/langPack';
+import type {FormatterArguments, LangPackKey} from '@lib/langPack';
 
 const SERVER_LANG_PACK_PREFIX = 'Teagram.Server.';
 
 function needsLocalFallback(string: LangPackString | undefined, key: string) {
-  return !string || (string._ === 'langPackString' && (!string.value || string.value === key));
+  if(!string || string._ === 'langPackStringDeleted') return true;
+  return string._ === 'langPackString' && (!string.value?.trim() || string.value === key);
 }
+
+const loading: Map<LangPackKey, Promise<void>> = new Map();
 
 export function ensureServerLangPackFallbacks() {
   return ensureLangPackFallbacks((key) => key.startsWith(SERVER_LANG_PACK_PREFIX));
 }
 
-/** Words `key` from the bundled pack where the cached one lacks it: false when neither has it */
-export async function ensureLangPackString(key: LangPackKey) {
-  if(!needsLocalFallback(I18n.strings.get(key), key)) return true;
+/**
+ * `key` worded as it reads now, from the bundled pack where the cached one lacks it: nothing when neither
+ * has it. The words themselves, so that a later language update cannot take them away
+ */
+export async function wordLangPackString(key: LangPackKey, args?: FormatterArguments) {
+  if(needsLocalFallback(I18n.strings.get(key), key)) {
+    let load = loading.get(key);
+    if(!load) {
+      // * callers that overlap share one read of the whole bundle
+      load = ensureLangPackFallbacks((wanted) => wanted === key)
+      .catch((error) => console.error(error))
+      .finally(() => loading.delete(key));
+      loading.set(key, load);
+    }
 
-  try {
-    await ensureLangPackFallbacks((wanted) => wanted === key);
-  } catch(error) {
-    console.error(error);
+    await load;
   }
 
-  return !needsLocalFallback(I18n.strings.get(key), key);
+  if(needsLocalFallback(I18n.strings.get(key), key)) return;
+
+  const words = document.createDocumentFragment();
+  // * a number among them is appended as its digits
+  words.append(...I18n.format(key, false, args) as (string | Node)[]);
+  return words;
 }
 
 async function ensureLangPackFallbacks(isWanted: (key: string) => boolean) {

@@ -5,6 +5,7 @@ import type {PeerType} from '@appManagers/appPeersManager';
 
 const mocks = vi.hoisted(() => ({
   showPeerPopup: vi.fn(),
+  toast: vi.fn(),
   toastNew: vi.fn(),
   managers: {
     appPeersManager: {
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@components/popups/peer', () => ({default: mocks.showPeerPopup}));
-vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
+vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toastNew}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: vi.fn(async() => 'Title')}));
 vi.mock('@lib/rootScope', () => ({default: {
   managers: mocks.managers,
@@ -32,11 +33,25 @@ vi.mock('@lib/rootScope', () => ({default: {
   dispatchEventSingle: vi.fn()
 }}));
 
-import showDeleteDialogPopup from '@components/popups/deleteDialog';
-import I18n from '@lib/langPack';
+import showDeleteDialogPopup, {leaveChat} from '@components/popups/deleteDialog';
+import I18n, {i18n} from '@lib/langPack';
 
 const WARNING = 'Teagram.DeleteGroupForEveryone';
 const NOT_CLEARED = 'Teagram.LeftNotCleared';
+const WARNING_TEXT = 'This deletes the group Title for all members.';
+const NOT_CLEARED_TEXT = 'You left, but the history wasn\'t cleared.';
+
+const deleted = (key: string) => ({_: 'langPackStringDeleted' as const, key});
+const toasted = () => mocks.toast.mock.calls.map(([content]) => (content as Node).textContent);
+
+// * the description on screen, built as the popup builds it
+function renderWarning(options: PopupPeerOptions) {
+  const element = document.createElement('p');
+  if(options.descriptionLangKey) element.append(i18n(options.descriptionLangKey, options.descriptionLangArgs));
+  else element.append(options.description as Node);
+  document.body.replaceChildren(element);
+  return element;
+}
 
 const peerId = -100 as PeerId;
 const chatId = 100 as ChatId;
@@ -112,8 +127,7 @@ describe('delete dialog opened without a callback', () => {
   it('tells the creator of a basic group that it is deleted for everyone, and deletes it', async() => {
     const options = await open('group', true);
 
-    expect(options.descriptionLangKey).toBe('Teagram.DeleteGroupForEveryone');
-    expect(options.descriptionLangArgs).toEqual(['Title']);
+    expect(renderWarning(options).textContent).toBe(WARNING_TEXT);
     expect(options.checkboxes).toBeUndefined();
 
     await confirm(options);
@@ -125,12 +139,55 @@ describe('delete dialog opened without a callback', () => {
   it('words the warning from the bundle for a cached pack that lacks it, before anything is deleted', async() => {
     const options = await open('group', true);
 
-    const warning = I18n.format(options.descriptionLangKey, true, options.descriptionLangArgs);
-    expect(warning).toBe('This deletes the group Title for all members.');
+    expect(renderWarning(options).textContent).toBe(WARNING_TEXT);
     expect(I18n.saveLangPack).toHaveBeenCalledWith(expect.objectContaining({
       strings: [expect.objectContaining({key: WARNING})]
     }), true);
     expect(appChatsManager.delete).not.toHaveBeenCalled();
+  });
+
+  it('words the warning from the bundle when the pack marks it deleted', async() => {
+    I18n.strings.set(WARNING, deleted(WARNING));
+    vi.mocked(I18n.getCacheLangPack).mockResolvedValue({
+      _: 'langPackDifference',
+      lang_code: 'en',
+      from_version: 0,
+      version: 1,
+      strings: [deleted(WARNING)]
+    });
+
+    const options = await open('group', true);
+
+    expect(renderWarning(options).textContent).toBe(WARNING_TEXT);
+    expect(I18n.saveLangPack).toHaveBeenCalledWith(expect.objectContaining({
+      strings: [expect.objectContaining({_: 'langPackString', key: WARNING})]
+    }), true);
+  });
+
+  it('keeps the warning on screen when an update deletes it under the open dialog', async() => {
+    // * gives the module a current language, without which it applies no pack
+    await I18n.getCacheLangPackAndApply();
+    const element = renderWarning(await open('group', true));
+
+    I18n.applyLangPack({_: 'langPackDifference', lang_code: 'en', from_version: 1, version: 2, strings: [deleted(WARNING)]});
+
+    expect(element.textContent).toBe(WARNING_TEXT);
+  });
+
+  it.each([
+    ['deleted', deleted(WARNING)],
+    ['blank', {_: 'langPackString' as const, key: WARNING, value: '  '}]
+  ])('offers no delete for everyone when the warning is %s in both packs', async(_, string) => {
+    vi.mocked(I18n.getCacheLangPack).mockResolvedValue({_: 'langPackDifference', lang_code: 'en', from_version: 0, version: 1, strings: [string]});
+    vi.spyOn(I18n, 'loadLocalLangPack').mockResolvedValue({_: 'langPackDifference', lang_code: 'en', from_version: 0, version: 1, strings: [string]});
+    I18n.strings.set(WARNING, string);
+    appPeersManager.getDialogType.mockResolvedValue('group');
+    appChatsManager.hasRights.mockResolvedValue(true);
+
+    await showDeleteDialogPopup(peerId);
+
+    expect(mocks.showPeerPopup).not.toHaveBeenCalled();
+    expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
   });
 
   it('offers no delete for everyone when the warning cannot be worded', async() => {
@@ -185,7 +242,7 @@ describe('delete dialog opened without a callback', () => {
 
     await confirm(await open('group'));
 
-    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: NOT_CLEARED}));
+    await vi.waitFor(() => expect(toasted()).toEqual([NOT_CLEARED_TEXT]));
   });
 
   it('only logs an uncleared history it has no words for, since the leave went through', async() => {
@@ -202,6 +259,7 @@ describe('delete dialog opened without a callback', () => {
     expect(appChatsManager.leave).toHaveBeenCalledExactlyOnceWith(chatId);
     expect(log).toHaveBeenCalledWith(refusal);
     expect(mocks.toastNew).not.toHaveBeenCalled();
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it('shows an error and clears nothing when the server refuses', async() => {
@@ -230,8 +288,8 @@ describe('delete dialog opened without a callback', () => {
 
     await confirm(await open('group'));
 
-    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: NOT_CLEARED}));
-    expect(I18n.format(NOT_CLEARED, true)).toBe('You left, but the history wasn\'t cleared.');
+    await vi.waitFor(() => expect(toasted()).toEqual([NOT_CLEARED_TEXT]));
+    expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 
   it('leaves a supergroup without asking to clear it, which the server cannot do', async() => {
@@ -239,6 +297,20 @@ describe('delete dialog opened without a callback', () => {
 
     expect(appChatsManager.leave).toHaveBeenCalledExactlyOnceWith(chatId);
     expect(appMessagesManager.flushHistory).not.toHaveBeenCalled();
+  });
+});
+
+describe('overlapping leaves', () => {
+  it('share one load of the wording, and still leave and clear each group', async() => {
+    const loadLocal = vi.spyOn(I18n, 'loadLocalLangPack');
+    const otherPeerId = -200 as PeerId;
+
+    await Promise.all([leaveChat(peerId, true), leaveChat(otherPeerId, true)]);
+
+    expect(loadLocal).toHaveBeenCalledOnce();
+    expect(I18n.saveLangPack).toHaveBeenCalledOnce();
+    expect(appChatsManager.leave.mock.calls).toEqual([[chatId], [200]]);
+    expect(appMessagesManager.flushHistory.mock.calls).toEqual([[{peerId}], [{peerId: otherPeerId}]]);
   });
 });
 

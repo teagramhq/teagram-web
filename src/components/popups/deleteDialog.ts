@@ -3,7 +3,7 @@ import {FormatterArguments, LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import showPeerPopup, {PopupPeerButtonCallbackCheckboxes, PopupPeerOptions} from '@components/popups/peer';
-import {toastNew} from '@components/toast';
+import {toast, toastNew} from '@components/toast';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 // * logs a failed request and says so
@@ -13,11 +13,10 @@ const failed = (langPackKey: LangPackKey) => (error: unknown) => {
 };
 
 // * a cached language pack can be older than the bundle, and then a string added since reads as its key
-const hasString = (key: LangPackKey) => import('@components/popups/serverLangPackFallback')
-.then((fallback) => fallback.ensureLangPackString(key))
-.catch((error) => {
+const wordString = (key: LangPackKey, args?: FormatterArguments) => import('@components/popups/serverLangPackFallback')
+.then((fallback) => fallback.wordLangPackString(key, args))
+.catch((error): undefined => {
   console.error(error);
-  return false;
 });
 
 /**
@@ -28,8 +27,7 @@ const hasString = (key: LangPackKey) => import('@components/popups/serverLangPac
 export async function leaveChat(peerId: PeerId, flush?: boolean) {
   const managers = bindManagersToSession(rootScope.managers);
   // * worded before the leave is sent: what fails the clearing would likely fail this too
-  const langPackKey: LangPackKey = 'Teagram.LeftNotCleared';
-  const worded = flush && await hasString(langPackKey);
+  const words = flush && await wordString('Teagram.LeftNotCleared');
   await managers.appChatsManager.leave(peerId.toChatId());
   if(!flush) return;
 
@@ -37,7 +35,7 @@ export async function leaveChat(peerId: PeerId, flush?: boolean) {
   await managers.appMessagesManager.flushHistory({peerId}).catch((error) => {
     console.error(error);
     // * with no words for it the log is all: a general error would read as a refused leave
-    if(worded) toastNew({langPackKey});
+    if(words) toast(words);
   });
 }
 
@@ -107,6 +105,7 @@ export default async function showDeleteDialogPopup(
     titleArgs: FormatterArguments,
     description: LangPackKey,
     descriptionArgs: FormatterArguments,
+    warning: DocumentFragment,
     buttons: PopupPeerOptions['buttons'],
     checkboxes: PopupPeerOptions['checkboxes'];
   switch(peerType) {
@@ -236,14 +235,11 @@ export default async function showDeleteDialogPopup(
         title = 'DeleteMegaMenu';
         // * the server does not let the creator of a basic group leave it: deleting it is all there is
         const isBasicGroup = peerType === 'group';
-        // * never offered without the words that say the group goes for everyone
-        if(isBasicGroup && !await hasString('Teagram.DeleteGroupForEveryone')) {
-          return failed('Error.AnError')('no warning');
-        }
-
         if(isBasicGroup) {
-          description = 'Teagram.DeleteGroupForEveryone';
-          descriptionArgs = [peerTitleElement];
+          // * worded here and now: no language update can take the warning off the open dialog
+          warning = await wordString('Teagram.DeleteGroupForEveryone', [peerTitleElement]);
+          // * never offered without the words that say the group goes for everyone
+          if(!warning) return failed('Error.AnError')('no warning');
         } else {
           description = 'AreYouSureDeleteAndExit';
           checkboxes = [{
@@ -278,6 +274,7 @@ export default async function showDeleteDialogPopup(
     titleLangArgs: titleArgs,
     descriptionLangKey: description,
     descriptionLangArgs: descriptionArgs,
+    description: warning,
     buttons,
     checkboxes
   });
