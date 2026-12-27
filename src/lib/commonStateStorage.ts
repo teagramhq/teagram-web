@@ -61,7 +61,7 @@ const setPasscodeMode = (settings: StateSettings, enabled: boolean): StateSettin
  * `settings.passcode.enabled` only repeats the persisted passcode mode. A tab that has not heard of a change saves
  * its settings with the old value, so it is taken from the mode on every read and write
  */
-export class CommonIDBStorage extends IDBStorage<CommonDatabase> {
+class CommonIDBStorage extends IDBStorage<CommonDatabase> {
   public async get(keys: any, ...args: any[]): Promise<any> {
     const values = await super.get<any>(keys, ...args);
     const index = keys.indexOf('settings');

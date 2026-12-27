@@ -4,9 +4,10 @@ import type {AppTheme, State, StateSettings} from '@config/state'; // * only the
 import noop from '@helpers/noop';
 import validateInitObject from '@helpers/object/validateInitObject';
 import type AppStateManager from '@appManagers/appStateManager';
-import commonStateStorage, {CommonIDBStorage} from '@lib/commonStateStorage';
+import commonStateStorage from '@lib/commonStateStorage';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
+import {isPasscodeStoragePersisted} from '@lib/passcode/storageLock';
 
 const log = logger('server-settings');
 let queue: Promise<unknown> = Promise.resolve();
@@ -15,14 +16,12 @@ export function isCustomServer() {
   return getActiveServerId().startsWith('custom-');
 }
 
-/**
- * A page keeps to the default server's common store: its name is fixed before the page knows its server. Read as the
- * page reads it, with the passcode flag of this server's mode: the stored one can be old
- */
-async function readPageStoreSettings(): Promise<StateSettings> {
-  const store = new CommonIDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
-  const [settings] = await store.get(['settings']);
-  return settings;
+/** A page keeps to the default server's common store: its name is fixed before the page knows its server */
+async function readPageStoreSettings() {
+  const store = new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+  const settings = await store.get('settings') as StateSettings;
+  // * the stored passcode flag can be old: as a page reads it, it goes by this server's mode
+  return settings && {...settings, passcode: {...settings.passcode, enabled: await isPasscodeStoragePersisted().catch(() => settings.passcode?.enabled)}};
 }
 
 /**
