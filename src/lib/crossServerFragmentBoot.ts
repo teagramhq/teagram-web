@@ -2,6 +2,7 @@ import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
 import {decodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
+import {markPrivateUsernameInviteForElsewhere} from '@helpers/capturePrivateUsernameInvite';
 import {isPrivateUsernameInviteAccountHandoffPending, preparePrivateUsernameInviteAccountHandoff, rejectPrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 export type CrossServerBootPanel = {
@@ -128,6 +129,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     let inviteForOtherServer = false;
     let targetUnavailable = false;
     if(link.type === 5) {
+      markPrivateUsernameInviteForElsewhere(fragment);
       inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
         targetWindow: context.targetWindow,
         targetHost: link.host,

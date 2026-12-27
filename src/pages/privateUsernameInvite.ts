@@ -3,6 +3,7 @@ import {
   getPrivateUsernameInviteCaptureCount,
   INVITE_SECRET_PATTERN,
   INVITE_SECRET_SESSION_KEY,
+  isPrivateUsernameInviteForElsewhere,
   V1_INVITE_PREFIX,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
@@ -53,7 +54,8 @@ function consumeCapture(isTaken: (captured: string) => boolean) {
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
   v1InviteFragment = undefined;
-  if(fragment) consumeCapture((captured) => captured === fragment);
+  if(!fragment || isPrivateUsernameInviteForElsewhere(fragment)) return;
+  consumeCapture((captured) => captured === fragment);
   return fragment;
 }
 

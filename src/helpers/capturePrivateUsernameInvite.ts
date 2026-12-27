@@ -37,6 +37,8 @@ const historyRuntime = history as any;
 let capturedInviteFragment: string | undefined;
 // tells one capture from another without keeping its code
 let captureCount = 0;
+// the capture on its way to another server: still held for that, and not for the app that loads here
+let elsewhereCapture: number;
 const capturedInviteFragmentListeners = new Set<(fragment: string) => void>();
 
 export function capturePrivateUsernameInviteFragment(fragment: string) {
@@ -156,6 +158,13 @@ export function subscribeToCapturedPrivateUsernameInviteFragment(listener: (frag
 }
 
 export const getPrivateUsernameInviteCaptureCount = () => captureCount;
+
+export function markPrivateUsernameInviteForElsewhere(fragment: string) {
+  if(capturedInviteFragment === fragment) elsewhereCapture = captureCount;
+}
+
+export const isPrivateUsernameInviteForElsewhere = (fragment: string) =>
+  capturedInviteFragment === fragment && elsewhereCapture === captureCount;
 
 export function getCapturedPrivateUsernameInvite(consume = false) {
   const fragment = capturedInviteFragment;

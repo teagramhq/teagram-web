@@ -29,6 +29,7 @@ import {
   dropPrivateUsernameInvite,
   getCapturedPrivateUsernameInvite,
   getPrivateUsernameInviteCaptureCount,
+  markPrivateUsernameInviteForElsewhere,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
@@ -249,28 +250,36 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // A reload cuts off an invite that is still being handed from this page to its new tab, and one
   // that failed is tried again from here. So a reload the page starts by itself waits for it, and
-  // after a failure is left to the visitor, as "Try again". `keep` stores what the next page needs,
-  // as the card stands by then: only this page holds it, so the card stays when that fails.
+  // after a failure is left to the visitor, as "Try again", which waits for one tried again since.
+  // `keep` stores what the next page needs, as the card stands by then. It answers false when it
+  // can't: only this page holds that, so the card stays. Nothing when it took the card elsewhere.
   // `unedited` is false for a name changed on a card that stayed, which is a draft and no press
-  async function reloadOnceHandedOver(keep: (unedited: boolean) => boolean = () => true) {
+  async function reloadOnceHandedOver(keep: (unedited: boolean) => boolean | Promise<boolean | void> = () => true) {
     const own = controller;
     // the name as it was when the card first stayed: an edit holds across later tries
     let left: string;
-    const reload = () => {
-      if(keep(left === undefined || card.view.username === left)) location.reload();
-      else stay('Teagram.Server.SaveFailed');
-    };
     const stay = (failed?: BootShellString) => {
       left ??= card.view.username;
-      onSubmit = reload;
+      onSubmit = () => {
+        card.view.patch({busy: 'Teagram.Server.Connecting'});
+        void reload().catch((error) => console.error('Could not reload', error));
+      };
       card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true, ...failed && {error: {key: failed}}});
       card.view.show();
     };
-    const arrived = await dependencies.inviteHandedOver?.();
-    // a newer action has taken over by now
-    if(controller !== own) return;
-    if(arrived === false) stay();
-    else reload();
+    const reload = async() => {
+      const arrived = await dependencies.inviteHandedOver?.();
+      // a newer action has taken over by now
+      if(controller !== own) return;
+      if(arrived === false) {
+        stay();
+        return;
+      }
+      const kept = await keep(left === undefined || card.view.username === left);
+      if(kept) location.reload();
+      else if(kept === false) stay('Teagram.Server.SaveFailed');
+    };
+    await reload();
   }
 
   // An invite for another server stays held while it is handed over, so what has been asked about is
@@ -291,7 +300,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // resolves once the question about the link is answered
   async function routeElsewhere(fragment: string) {
     if(asked(fragment)) return;
-    if(isInvite(fragment)) askedCapture = getPrivateUsernameInviteCaptureCount();
+    if(isInvite(fragment)) {
+      askedCapture = getPrivateUsernameInviteCaptureCount();
+      markPrivateUsernameInviteForElsewhere(fragment);
+    }
     try {
       await dependencies.routeLink(fragment);
       if(isInvite(fragment)) routedInvite = fragment;
@@ -427,9 +439,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
       if(keep && !keep()) throw new Error('Could not keep the username');
+      // the largest write goes first: storage that refuses it leaves the saved choice as it was
+      storeSavedServerTarget(server);
       localStorage.setItem(SERVER_CHOICE_KEY, host);
       localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
-      storeSavedServerTarget(server);
     });
     return followed;
   }
@@ -833,34 +846,32 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await check(server.host, pressed, baseline);
     }
 
+    // Nothing is saved, and no name kept to be sent, until the page can reload: a card that stays
+    // for an invite has changed nothing, so it can still be left for the server saved
     async function save(host: string, server: DiscoveredServer, attempt: Attempt, pressed: Pressed, baseline: string) {
-      try {
-        const id = getServerProfileId(host, server.id);
-        // the session is written first: storage that refuses it leaves the saved choice as it was
-        const followed = await writeChoice(attempt, host, id, server, baseline, () => {
-          if(!keepUsername(host, pressed)) return false;
-          sessionStorage.setItem(SERVER_READY_KEY, host);
-          if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+      await reloadOnceHandedOver(async(unedited) => {
+        try {
+          const id = getServerProfileId(host, server.id);
+          const followed = await writeChoice(attempt, host, id, server, baseline, () => {
+            if(!(unedited ? keepUsername(host, pressed) : storeUsernameDraft(host, view.username))) return false;
+            // the session is written first: storage that refuses it leaves the saved choice as it was
+            sessionStorage.setItem(SERVER_READY_KEY, host);
+            if(unedited && pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+            return true;
+          });
+          if(!attempt.current() || followed) {
+            takeUsernameToSubmit(host);
+            if(followed && attempt.current()) await follow(followed);
+            return;
+          }
           return true;
-        });
-        if(!attempt.current() || followed) {
-          takeUsernameToSubmit(host);
-          if(followed && attempt.current()) await follow(followed);
-          return;
+        } catch(error) {
+          // a name kept for "Next" is not sent when the switch never happened
+          cancelCarriedPress(host);
+          if(!attempt.current()) return;
+          console.error('Could not save server choice', error);
+          return false;
         }
-      } catch(error) {
-        // a name kept for "Next" is not sent when the switch never happened
-        cancelCarriedPress(host);
-        if(!attempt.current()) return;
-        console.error('Could not save server choice', error);
-        fail('Teagram.Server.SaveFailed');
-        return;
-      }
-      await reloadOnceHandedOver((unedited) => {
-        if(unedited) return keepUsername(host, pressed);
-        // the press stored before the wait was for the name as it was
-        takeUsernameToSubmit(host);
-        return storeUsernameDraft(host, view.username);
       });
     }
 
@@ -898,12 +909,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
 
+      // a server another tab saved while this one did not connect is followed: a retry would take it
+      // for the choice it started from, and save this one over it
+      const followedElsewhere = async() => {
+        const elsewhere = !onSelected && savedElsewhere(baseline, host);
+        if(elsewhere) await follow(elsewhere);
+        return !!elsewhere;
+      };
+
       let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
       try {
         profile = await resolveServerProfile(host, fetch, attempt.signal);
       } catch(error) {
         if(!attempt.current()) return;
         console.error('Server discovery failed', error);
+        if(await followedElsewhere()) return;
         const key = discoveryErrorKey(error);
         fail(key, key === 'Teagram.Server.Unreachable' || key === 'Teagram.Server.OwnKeyMismatch');
         return;
@@ -952,6 +972,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
       if(!reachable) {
+        if(await followedElsewhere()) return;
         fail('Teagram.Server.WebSocketFailed', true, [location.origin]);
         return;
       }
@@ -1020,7 +1041,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         await own(host, {pressed: true, submit: !register && !!pressed.name, register});
         return;
       }
-      await check(host, pressed, undefined, dependencies.dropWaitingLink(host));
+      // "Try again" is still the attempt begun under that choice
+      const baseline = view.state.retry ? checkedFrom : undefined;
+      await check(host, pressed, baseline, dependencies.dropWaitingLink(host));
     }
 
     // S8 back to S7: the saved server, as it was. "Next" or "Create account" pressed with its host
