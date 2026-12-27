@@ -61,9 +61,11 @@ export function isSignInThemeTaken(picked: SignInTheme) {
  */
 async function readSignInTheme(picked: SignInTheme, settings: SettingsRecord) {
   if(!picked || settings?.takenSignInTheme === picked.when) return;
-  // * a failure here is not one to read the server's settings: those go on as they are, and the theme stays to be taken
+  // * a failure here is not one to read the server's settings: those go on as they are. The theme of the card then
+  // * counts as taken, so the tab forgets it: kept for later, it would go over what the user has chosen meanwhile
   const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
     log.error('failed to read which themes of the sign-in card are taken', error);
+    takenThemes.add(picked);
     return true;
   });
   if(!isTaken) return picked;

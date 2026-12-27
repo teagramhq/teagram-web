@@ -1185,10 +1185,11 @@ describe('the settings of a custom server and of the default one', () => {
 
     expect(tab.settings).toMatchObject({theme: 'tinted'});
     expect(await read(OWN, 'settings')).toMatchObject({theme: 'tinted', messagesTextSize: 20});
-    expect(await readTaken('1')).toBeUndefined(); // * still to be taken
-    expect(tab.isCardTaken).toBe(false);
-    // * it waits in the tab for the next start, which can read the record
-    expect((await start()).settings.theme).toBe('night');
+    // * it cannot be told whether a server has taken it: it is given up, not kept to go over a later choice
+    expect(tab.isCardTaken).toBe(true);
+    window.sessionStorage.removeItem(SIGN_IN_THEME_KEY); // * what the page does then
+    await tab.change('theme', 'day');
+    expect((await start()).settings.theme).toBe('day');
   });
 
   it('keeps its own theme when it was not changed on the sign-in card', async() => {
