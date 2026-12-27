@@ -193,14 +193,14 @@ describe('a passcode turned on for a custom server in the previous build', () =>
 
   it('sends the page what the default server holds, with no account in the first slot', async() => {
     await write(OWN, 'data', encryptForTest({account2: {userId: 7}}), 'localStorage__encrypted');
-    await write(COMMON, 'settings', {...settingsOf(true), temperatureUnit: 'fahrenheit'});
+    await write(COMMON, 'settings', {...settingsOf(true), passcode: {enabled: true, autoLockTimeoutMins: 5}, temperatureUnit: 'fahrenheit'});
     await write(OWN, 'settings', savedSettings({theme: 'night'}));
 
     const tab = await start();
 
     // * what the first account's load has then: the defaults, not what the store of the default server holds
     expect(tab.loaded.passcode.enabled).toBe(false);
-    expect(tab.sent.passcode).toMatchObject({enabled: true});
+    expect(tab.sent.passcode).toMatchObject({autoLockTimeoutMins: 5});
     expect(tab.sent).toHaveProperty('temperatureUnit', undefined);
   });
 
@@ -1301,5 +1301,18 @@ describe('the passcode through a start, a theme change and a reload of a custom 
     const common = (await read(COMMON, 'settings')).passcode;
 
     await expectThroughout(false, {record: undefined, part: common, ownRecord: undefined, ownPart: {...common, enabled: false}});
+  });
+
+  it.each([
+    ['on', true], ['off', false]
+  ])('is sent to the page as %s for this server, though the default one\'s copy of the flag says otherwise', async(_name, enabled) => {
+    if(enabled) await (await start()).enablePasscode(PASSCODE);
+    await write(COMMON, 'settings', savedSettings({passcode: part(!enabled, 5)}));
+
+    const tab = await start();
+
+    expect(tab.isLocked).toBe(enabled);
+    for(const sent of [tab.lockScreenSettings, tab.sent]) expect(sent.passcode).toMatchObject({enabled, autoLockTimeoutMins: 5});
+    expect((await read(COMMON, 'settings')).passcode.enabled).toBe(!enabled);
   });
 });

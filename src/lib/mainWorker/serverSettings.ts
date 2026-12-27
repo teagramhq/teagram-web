@@ -4,7 +4,7 @@ import type {AppTheme, State, StateSettings} from '@config/state'; // * only the
 import noop from '@helpers/noop';
 import validateInitObject from '@helpers/object/validateInitObject';
 import type AppStateManager from '@appManagers/appStateManager';
-import commonStateStorage from '@lib/commonStateStorage';
+import commonStateStorage, {CommonIDBStorage} from '@lib/commonStateStorage';
 import IDBStorage from '@lib/files/idb';
 import {logger} from '@lib/logger';
 
@@ -15,9 +15,14 @@ export function isCustomServer() {
   return getActiveServerId().startsWith('custom-');
 }
 
-/** A page keeps to the default server's common store: its name is fixed before the page knows its server */
-function getPageStore() {
-  return new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+/**
+ * A page keeps to the default server's common store: its name is fixed before the page knows its server. Read as the
+ * page reads it, with the passcode flag of this server's mode: the stored one can be old
+ */
+async function readPageStoreSettings(): Promise<StateSettings> {
+  const store = new CommonIDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+  const [settings] = await store.get(['settings']);
+  return settings;
 }
 
 /**
@@ -87,7 +92,7 @@ export function takeSignInTheme(picked: SignInTheme) {
 async function readSettings(pageSettings?: StateSettings): Promise<StateSettings> {
   const own = await commonStateStorage.getStrict('settings');
   // * the default one's are read here only where no page has given them
-  const page = pageSettings ?? await getPageStore().get('settings') as StateSettings;
+  const page = pageSettings ?? await readPageStoreSettings();
   const settings = own ?? page;
   return settings && {...settings, passcode: page?.passcode};
 }
@@ -166,9 +171,9 @@ export default function startServerSettings(
   const result = queue.then(async() => {
     // * what the page has loaded is what the default server's store holds. What it pushes is not, where no account is
     // * in the first slot: those are the defaults
-    const stored = await getPageStore().get('settings').catch((error) => {
+    const stored = await readPageStoreSettings().catch((error): undefined => {
       log.error('failed to read the settings of the default server', error);
-    }) as StateSettings;
+    });
     const pageSettings = {...pushed, ...stored};
     const settings = await start(managers, pageSettings, defaults, signInTheme);
     return settings && toPageSettings(replacingPageSettings(pageSettings, settings));
