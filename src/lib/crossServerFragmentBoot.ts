@@ -38,10 +38,10 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
 
   // the invites on their way from this page to their new tabs
   const handovers = new Set<Promise<boolean>>();
-  // the links whose invite did not arrive and can be tried again from here
-  const toRetry = new Set<string>();
-  // the panel that says why an invite was discarded, until another one takes its place
-  let discardedShell: HTMLElement | undefined;
+  // the panel that says why an invite did not arrive, until another one takes its place
+  let failureShell: HTMLElement | undefined;
+  // the presses of "Try again" not yet answered, whose question stands where that panel was
+  let retrying = 0;
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
   const pendingTransferFailures: PendingTransferFailure[] = [];
@@ -50,7 +50,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
     const failures = pendingTransferFailures.splice(0);
     const {shell, card} = showPanel('Could not open this server');
-    if(failures.some(({reason}) => reason !== 'transfer-failed')) discardedShell = shell;
+    failureShell = shell;
     failures.forEach((failure) => {
       addError(card, failure.reason === 'server-identity-mismatch' ?
         'The server identity changed. The invite was discarded for your safety.' : failure.reason === 'server-identity-unavailable' ?
@@ -147,8 +147,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         const reportTransferFailure = () => {
           const reason: TransferFailureReason = identityRejected ? 'server-identity-mismatch' :
             targetUnavailable ? 'server-identity-unavailable' : inviteForOtherServer ? 'invite-for-other-server' : 'transfer-failed';
-          if(reason === 'transfer-failed') toRetry.add(fragment);
-          else clearSourceHash(fragment);
+          if(reason !== 'transfer-failed') clearSourceHash(fragment);
           try {
             context.targetWindow.close();
           } catch(error) {
@@ -162,7 +161,6 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           else reportTransferFailure();
           return transferred;
         };
-        toRetry.delete(fragment);
         const handover: Promise<boolean> = inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
           console.error('invite account handoff failed', error);
           return finishTransfer(false);
@@ -198,21 +196,21 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');
       await open(link, context, signal, fragment);
     },
-    onCancel: (fragment) => {
-      toRetry.delete(fragment);
-      clearSourceHash(fragment);
-    },
+    onCancel: clearSourceHash,
     onError: () => {
       const {card} = showPanel('Could not open this server');
       addError(card, 'The separate server tab could not be opened. Check browser storage and pop-up settings.');
     }
   });
-  retryRoute = (fragment) => { void router.route(fragment, true); };
+  retryRoute = (fragment) => {
+    retrying++;
+    void router.route(fragment, true).finally(() => retrying--);
+  };
   router.listen(window);
-  // resolves to whether no invite still needs this page: none failed on the way, waits for a retry,
-  // or was discarded with the reason still to be read
+  // resolves to whether no invite still needs this page: none failed on the way, is being tried
+  // again, or has its failure still to be read
   const handedOver = async() => (await Promise.all(Array.from(handovers))).every(Boolean) &&
-    !toRetry.size && !pendingTransferFailures.length && !discardedShell?.isConnected;
+    !retrying && !pendingTransferFailures.length && !failureShell?.isConnected;
   return Object.assign(router, {handedOver});
 }
 

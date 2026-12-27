@@ -230,6 +230,42 @@ describe('cross-server profile boot', () => {
     }
   });
 
+  it.each(['Cancel', 'Confirm and open'])('stops waiting for a failed invite whose retry a newer link replaced, after "%s"', async(answer) => {
+    await captureHostedInvite();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare
+    .mockReturnValueOnce({transferTo: vi.fn(async() => false), cancel: vi.fn()})
+    .mockReturnValueOnce({transferTo: vi.fn(async() => true), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', createPanelUi());
+    const button = (label: string) => Array.from(document.querySelectorAll('button'))
+    .find((element) => element.textContent === label);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      button('Confirm and open')!.click();
+      await routing;
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const later = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      expect(button('Try again')).toBeUndefined();
+      button(answer)!.click();
+      await later;
+
+      await vi.waitFor(async() => expect(await router.handedOver()).toBe(true));
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('reports a pending transfer failure after router invalidation without silently discarding the invite', async() => {
     const capture = await captureHostedInvite();
     const ui = createPanelUi();
