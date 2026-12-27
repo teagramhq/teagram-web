@@ -7,7 +7,8 @@ import {InviteLink} from '@components/sidebarLeft/tabs/inviteLink';
 import {toastNew} from '@components/toast';
 
 export class ChatInviteLink extends InviteLink {
-  private usernameBuildId = 0;
+  // * also bumped by whoever puts another link over one still being built
+  public usernameBuildId = 0;
 
   public async setUsername(username: string) {
     const buildId = ++this.usernameBuildId;
@@ -15,13 +16,6 @@ export class ChatInviteLink extends InviteLink {
     const url = await buildFragmentLinkURLOrReport(() => ({type: 1, username}), () => toastNew({langPackKey: 'Error.AnError'}));
     if(buildId !== this.usernameBuildId) return;
     if(url) this.setUrl(url);
-  }
-
-  // * the invite link, or none: a username link still being built is not put over it
-  public setInviteLink(url?: string) {
-    ++this.usernameBuildId;
-    if(url) this.setUrl(url);
-    else this.clearUrl();
   }
 }
 

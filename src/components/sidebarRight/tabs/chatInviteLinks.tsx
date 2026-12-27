@@ -96,7 +96,11 @@ const ChatInviteLinks: Component = () => {
           return;
         }
 
-        inviteLink.setInviteLink(invite.link());
+        // * a username link still being built is not put over the invite link
+        ++inviteLink.usernameBuildId;
+        const link = invite.link();
+        if(link) inviteLink.setUrl(link);
+        else inviteLink.clearUrl();
       });
 
       return (
