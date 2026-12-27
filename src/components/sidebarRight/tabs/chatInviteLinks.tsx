@@ -96,9 +96,7 @@ const ChatInviteLinks: Component = () => {
           return;
         }
 
-        const link = invite.link();
-        if(link) inviteLink.setUrl(link);
-        else inviteLink.clearUrl();
+        inviteLink.setInviteLink(invite.link());
       });
 
       return (

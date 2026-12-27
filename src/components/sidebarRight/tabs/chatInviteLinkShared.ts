@@ -16,6 +16,13 @@ export class ChatInviteLink extends InviteLink {
     if(buildId !== this.usernameBuildId) return;
     if(url) this.setUrl(url);
   }
+
+  // * the invite link, or none: a username link still being built is not put over it
+  public setInviteLink(url?: string) {
+    ++this.usernameBuildId;
+    if(url) this.setUrl(url);
+    else this.clearUrl();
+  }
 }
 
 export function getImportersLoader({

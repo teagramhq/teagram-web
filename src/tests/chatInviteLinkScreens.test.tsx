@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   chat: undefined as any,
   collected: [] as Promise<void>[],
   confirm: vi.fn(),
+  copy: vi.fn(),
+  share: vi.fn(),
   listeners: new Map<string, Set<(value: any) => void>>(),
   logError: vi.fn(),
   menus: [] as any[],
@@ -122,7 +124,8 @@ vi.mock('@components/sidebarLeft/tabs/purchaseUsernameCaption', () => ({
   purchaseUsernameCaption: () => ({setUsername: vi.fn(), element: document.createElement('p')})
 }));
 vi.mock('@components/popups/channelsTooMuch', () => ({handleChannelsTooMuch: vi.fn()}));
-vi.mock('@components/popups/shareUrl', () => ({default: vi.fn()}));
+vi.mock('@components/popups/shareUrl', () => ({default: mocks.share}));
+vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: mocks.copy}));
 vi.mock('@components/appSelectPeers', () => ({default: class {}}));
 vi.mock('@components/putPreloader', () => ({setButtonLoader: vi.fn()}));
 vi.mock('@components/ripple', () => ({default: vi.fn()}));
@@ -311,6 +314,8 @@ beforeEach(() => {
   mocks.listeners.clear();
   mocks.confirm.mockReset().mockResolvedValue(undefined);
   mocks.toastNew.mockReset();
+  mocks.copy.mockReset();
+  mocks.share.mockReset();
   mocks.logError.mockReset();
   mocks.serverUsernames = undefined;
   mocks.publicLink.mockReset().mockResolvedValue('https://web.teagram.io/#~username');
@@ -772,6 +777,31 @@ describe('a public channel', () => {
     expect(screen.link()).toBe(shown(ChatInviteLinks, OLD));
     expect(screen.canRevoke()).toBe(true);
     expect(exports(server.calls)).toBe(0);
+  });
+
+  it('keeps to the invite link on Invite Links when the username link is built after it', async() => {
+    let build: (url: string) => void;
+    mocks.publicLink.mockImplementation(() => new Promise<string>((resolve) => build = resolve));
+    const {server, manager} = createServer(OLD);
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+    mocks.chat.usernames = undefined;
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await settle();
+
+    build('https://web.teagram.io/#~username');
+    await settle();
+
+    expect(screen.link()).toBe(shown(ChatInviteLinks, OLD));
+    const menu = (text: string) => mocks.menus[0].find((button: any) => button.text === text);
+    menu('CopyLink').onClick();
+    menu('ShareLink').onClick();
+    screen.revoke();
+    await settle();
+
+    expect(mocks.copy.mock.calls).toEqual([[OLD]]);
+    expect(mocks.share.mock.calls).toEqual([[{url: OLD, openAfter: true}]]);
+    expect(server.revoked).toEqual([OLD]);
   });
 
   it('shows its username on Invite Links, with nothing to revoke', async() => {
