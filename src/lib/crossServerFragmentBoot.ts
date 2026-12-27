@@ -38,8 +38,10 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
 
   // the invites on their way from this page to their new tabs
   const handovers = new Set<Promise<boolean>>();
-  // the links whose invite did not arrive: this page says so, and may offer another try
-  const failed = new Set<string>();
+  // the links whose invite did not arrive and can be tried again from here
+  const toRetry = new Set<string>();
+  // the panel that says why an invite was discarded, until another one takes its place
+  let discardedShell: HTMLElement | undefined;
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
   const pendingTransferFailures: PendingTransferFailure[] = [];
@@ -47,7 +49,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   function showPendingTransferFailures() {
     if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
     const failures = pendingTransferFailures.splice(0);
-    const {card} = showPanel('Could not open this server');
+    const {shell, card} = showPanel('Could not open this server');
+    if(failures.some(({reason}) => reason !== 'transfer-failed')) discardedShell = shell;
     failures.forEach((failure) => {
       addError(card, failure.reason === 'server-identity-mismatch' ?
         'The server identity changed. The invite was discarded for your safety.' : failure.reason === 'server-identity-unavailable' ?
@@ -144,8 +147,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         const reportTransferFailure = () => {
           const reason: TransferFailureReason = identityRejected ? 'server-identity-mismatch' :
             targetUnavailable ? 'server-identity-unavailable' : inviteForOtherServer ? 'invite-for-other-server' : 'transfer-failed';
-          failed.add(fragment);
-          if(reason !== 'transfer-failed') clearSourceHash(fragment);
+          if(reason === 'transfer-failed') toRetry.add(fragment);
+          else clearSourceHash(fragment);
           try {
             context.targetWindow.close();
           } catch(error) {
@@ -159,7 +162,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
           else reportTransferFailure();
           return transferred;
         };
-        failed.delete(fragment);
+        toRetry.delete(fragment);
         const handover: Promise<boolean> = inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
           console.error('invite account handoff failed', error);
           return finishTransfer(false);
@@ -196,7 +199,7 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       await open(link, context, signal, fragment);
     },
     onCancel: (fragment) => {
-      failed.delete(fragment);
+      toRetry.delete(fragment);
       clearSourceHash(fragment);
     },
     onError: () => {
@@ -206,8 +209,10 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   });
   retryRoute = (fragment) => { void router.route(fragment, true); };
   router.listen(window);
-  // resolves to whether no invite still needs this page: none failed, on the way or before
-  const handedOver = async() => (await Promise.all(Array.from(handovers))).every(Boolean) && !failed.size;
+  // resolves to whether no invite still needs this page: none failed on the way, waits for a retry,
+  // or was discarded with the reason still to be read
+  const handedOver = async() => (await Promise.all(Array.from(handovers))).every(Boolean) &&
+    !toRetry.size && !pendingTransferFailures.length && !discardedShell?.isConnected;
   return Object.assign(router, {handedOver});
 }
 

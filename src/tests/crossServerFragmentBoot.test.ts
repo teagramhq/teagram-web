@@ -409,6 +409,8 @@ describe('cross-server profile boot', () => {
       rejectFirstTransfer!();
       await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBe(SECOND_HOSTED_INVITE));
       expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull();
+      // the failure still waits to be told
+      await expect(router.handedOver()).resolves.toBe(false);
 
       Array.from(document.querySelectorAll('button'))
       .find((button) => button.textContent === 'Cancel')!.click();
@@ -455,6 +457,15 @@ describe('cross-server profile boot', () => {
       .some((button) => button.textContent === 'Try again')).toBe(false);
       // the failure is told on this page, so a reload must not take it away
       await expect(router.handedOver()).resolves.toBe(false);
+
+      // a newer link's panel takes the failure's place, which leaves nothing to keep the page for
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const later = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull());
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(later).resolves.toBe(false);
+      await expect(router.handedOver()).resolves.toBe(true);
       expect(handoffMocks.prepare).toHaveBeenCalledOnce();
     } finally {
       router.dispose();
