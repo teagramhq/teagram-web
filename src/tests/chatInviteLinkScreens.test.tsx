@@ -167,6 +167,7 @@ function createServer(link?: string) {
   };
   const fullChat: any = {_: 'channelFull', pFlags: {}};
   const manager = new AppProfileManager() as any;
+  manager.rootScope = rootScope;
   const save = (newLink: string) => {
     fullChat.exported_invite = newLink ? {_: 'chatInviteExported', link: newLink, pFlags: {}} : undefined;
     rootScope.dispatchEvent('chat_full_update', CHAT_ID);
@@ -525,6 +526,38 @@ describe('Invite Links that cannot read the chat again', () => {
   });
 });
 
+describe.each([
+  ['Channel Type', ChatType],
+  ['Invite Links', ChatInviteLinks]
+])('%s when the export answers late', (_name, component) => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows the link once the server has made it', async() => {
+    vi.useFakeTimers();
+    const {server, manager, fullChat} = createServer();
+    let answer: VoidFunction;
+    server.create = () => new Promise<void>((resolve) => answer = resolve);
+
+    const screen = await open(component, manager);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+    // * nothing the cache holds is taken for an answer of the server
+    fullChat.exported_invite = {_: 'chatInviteExported', link: OLDER, pFlags: {}};
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.link()).toBeUndefined();
+
+    answer();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(screen.link()).toBe(shown(component, NEW));
+    expect(screen.canRevoke()).toBe(true);
+    expect(exports(server.calls)).toBe(1);
+  });
+});
+
 describe('both invite link screens', () => {
   it('create one link when opened at once', async() => {
     const {server, manager} = createServer();
@@ -779,6 +812,23 @@ describe('a public channel', () => {
     expect(exports(server.calls)).toBe(0);
   });
 
+  it('is followed on Invite Links through a rename', async() => {
+    mocks.publicLink.mockImplementation(async(getLink: () => {username: string}) => `https://web.teagram.io/#~${getLink().username}`);
+    const {manager} = createServer();
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+
+    mocks.chat.usernames = [{_: 'username', username: 'renamed', pFlags: {active: true, editable: true}}];
+    rootScope.dispatchEvent('chat_update', CHAT_ID);
+    await settle();
+
+    expect(screen.link()).toBe('web.teagram.io/#~renamed');
+    mocks.menus[0].find((button: any) => button.text === 'CopyLink').onClick();
+    mocks.menus[0].find((button: any) => button.text === 'ShareLink').onClick();
+    expect(mocks.copy.mock.calls).toEqual([['https://web.teagram.io/#~renamed']]);
+    expect(mocks.share.mock.calls).toEqual([[{url: 'https://web.teagram.io/#~renamed', openAfter: true}]]);
+  });
+
   it('keeps to the invite link on Invite Links when the username link is built after it', async() => {
     let build: (url: string) => void;
     mocks.publicLink.mockImplementation(() => new Promise<string>((resolve) => build = resolve));
@@ -802,6 +852,25 @@ describe('a public channel', () => {
     expect(mocks.copy.mock.calls).toEqual([[OLD]]);
     expect(mocks.share.mock.calls).toEqual([[{url: OLD, openAfter: true}]]);
     expect(server.revoked).toEqual([OLD]);
+  });
+
+  it('is not said on Invite Links to have a link that can be revoked', async() => {
+    mocks.chat.usernames = undefined;
+    const {server, manager} = createServer(OLD);
+    server.revoke = () => server.link = OLDER;
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+    screen.revoke();
+    await settle();
+    expect(screen.caption()).toContain(STILL_WORKS);
+
+    mocks.chat.usernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+    rootScope.dispatchEvent('chat_full_update', CHAT_ID);
+    await settle();
+
+    expect(screen.link()).toBe('web.teagram.io/#~username');
+    expect(screen.canRevoke()).toBe(false);
+    expect(screen.caption()).not.toContain(STILL_WORKS);
   });
 
   it('shows its username on Invite Links, with nothing to revoke', async() => {

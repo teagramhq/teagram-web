@@ -63,6 +63,7 @@ function setup(options: {link?: string, rights?: boolean, usernames?: string[]} 
     appChatsManager: {getChat: () => chat},
     appPeersManager: {getInputPeerById: (peerId: PeerId) => ({_: 'inputPeerChannel', channel_id: -peerId})},
     getChatFull,
+    rootScope: {dispatchEvent: vi.fn()},
     modifyCachedFullChat: (_id: ChatId, modify: (full: any) => void) => modify(fullChat),
     expireCachedFullChat: vi.fn()
   });

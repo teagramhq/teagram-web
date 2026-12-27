@@ -34,13 +34,16 @@ const ChatInviteLinks: Component = () => {
   };
 
   // * a fresh read of the chat can say it is public while the cached one did not
-  tab.listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
+  const followUsername = (updatedChatId: ChatId) => {
     if(updatedChatId !== chatId) return;
     readUsername().catch((error: ApiError) => {
       // * the type or name only: no invite link is logged
       log.error('chat username not read', error?.type ?? error?.name);
     });
-  });
+  };
+  tab.listenerSetter.add(rootScope)('chat_full_update', followUsername);
+  // * a rename comes with the chat alone
+  tab.listenerSetter.add(rootScope)('chat_update', followUsername);
 
   const invite = createChatInviteLink({
     chatId,
@@ -108,7 +111,7 @@ const ChatInviteLinks: Component = () => {
           <Show when={username() ? usernameShown() : invite.link()}>
             <Section
               name="InviteLink"
-              caption={invite.isOlder() ? <span role="status">{i18n('Teagram.InviteLink.StillWorks')}</span> : undefined}
+              caption={!username() && invite.isOlder() ? <span role="status">{i18n('Teagram.InviteLink.StillWorks')}</span> : undefined}
             >
               {inviteLink.container}
             </Section>

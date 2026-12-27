@@ -672,6 +672,7 @@ export class AppProfileManager extends AppManager {
       this.publishChannelFull(id, () => this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
         chatFull.exported_invite = exportedInvite;
       }));
+      this.rootScope.dispatchEvent('chat_invite_link_exported', {chatId: id, link: exportedInvite.link});
 
       return exportedInvite.link;
     }).finally(() => {

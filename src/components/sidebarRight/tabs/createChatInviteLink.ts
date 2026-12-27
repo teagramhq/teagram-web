@@ -30,6 +30,13 @@ export default function createChatInviteLink({chatId, managers, listenerSetter}:
     if(revocation.chatId === chatId) setOlderLink(revocation.olderLink);
   });
 
+  // * a link the server has just made is its answer, whether or not the request was still waited for
+  listenerSetter.add(rootScope)('chat_invite_link_exported', (made) => {
+    if(made.chatId !== chatId) return;
+    answered = true;
+    setLink(made.link);
+  });
+
   listenerSetter.add(rootScope)('chat_full_update', (updatedChatId) => {
     if(updatedChatId !== chatId || !answered) return;
 
