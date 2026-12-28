@@ -630,8 +630,10 @@ export const PollMessageContent =
             use:ripple={isFooterClickable()}
             onClick={onFooterClick}
           >
+            {/* a label that leaves before it has faded in has no transition to end, so it is removed by time */}
             <Transition
               name='fade-2'
+              duration={300}
               onAfterExit={() => {
                 setCanFooterBeClickable(willFooterBeClickable());
               }}
