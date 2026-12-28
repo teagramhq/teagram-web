@@ -493,6 +493,8 @@ jobs:
     timeout-minutes: 30
     env:
       K3S_IMAGE: mirror.gcr.io/rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
+      KUBERNETES_VERSION: 1.37.1
+      KUBECONFORM_SCHEMA_LOCATION: ".github/kubeconform-schemas/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json"
     outputs:
       run_deploy_test: ${{ steps.scope.outputs.run_deploy_test }}
 
@@ -547,9 +549,10 @@ jobs:
       - name: Install kubeconform
         run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
+      - name: Test that kubeconform needs a committed schema
+        run: PATH="$(go env GOPATH)/bin:$PATH" bash .github/scripts/test-kubeconform-schemas.sh
+
       - name: Install kubectl for the pinned Kubernetes version
-        env:
-          KUBERNETES_VERSION: 1.37.1
         run: bash .github/scripts/install-kubectl.sh
 
       - name: Install k3d
@@ -558,12 +561,9 @@ jobs:
       - name: Start a throwaway Kubernetes API for client dry-runs
         env:
           K3D_CLUSTER: teagram-web-manifest-check
-          KUBERNETES_VERSION: 1.37.1
         run: bash .github/scripts/start-k3d-cluster.sh
 
       - name: Render and validate production, failover, failover-test, and CI overlays
-        env:
-          KUBERNETES_VERSION: 1.37.1
         run: |
           set -euo pipefail
           source_commit="$(printf '%040d' 1)"
@@ -593,24 +593,28 @@ jobs:
           kubectl kustomize deploy/k8s/overlays/ci >"$ci_manifest"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$ci_manifest"
           prod_manifest="$RUNNER_TEMP/teagram-web-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$prod_manifest"
           failover_manifest="$RUNNER_TEMP/web-failover-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$failover_manifest"
           failover_test_manifest="$RUNNER_TEMP/web-failover-test-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$failover_test_manifest"
