@@ -32,6 +32,8 @@ export type LoadStateResult = {
   userId: UserId
   snapshotOwner?: ChatPageKey
   refetchStorages?: boolean
+  /** For a worker, which cannot load them, to complete what a custom server has saved */
+  init?: State['settings']
 };
 
 const TEST_MULTI_MIGRATION = false;
@@ -569,6 +571,7 @@ async function loadStateForAllAccounts() {
   } else {
     stateForFirstAccount = await loadStateForAccount(1);
   }
+  stateForFirstAccount.init = COMMON_STATE_INIT.settings;
 
   applyBuildVersionToStorage();
 

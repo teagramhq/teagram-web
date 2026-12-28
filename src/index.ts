@@ -67,10 +67,8 @@ import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
-import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
-import {unwrap} from 'solid-js/store';
+import {appSettings as tabSettings, useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
-import type {AppTheme} from '@config/state';
 import {isUserCollapsedLeft} from '@helpers/updateColumnWidths';
 import {useMediaSizes} from '@helpers/mediaSizes';
 import useHasFoldersSidebar, {useIsSidebarCollapsed} from '@stores/foldersSidebar';
@@ -517,20 +515,9 @@ const onDocumentReady = async() => {
     });
 
     const {mountAuthFlow} = await import('./pages/mountAuthFlow');
-    // The account worker is not running yet, so auth-screen theme changes go straight to common state.
-    const persistTheme = async(name: AppTheme['name']) => {
-      const [settings] = useAppSettings();
-      setAppSettingsSilent('theme', name);
-      if(name === 'night' || name === 'tinted') {
-        setAppSettingsSilent('lastThemeNames', 'dark', name);
-      } else if(name === 'day' || name === 'light') {
-        setAppSettingsSilent('lastThemeNames', 'light', name);
-      }
-      await commonStateStorage.set({settings: unwrap(settings)});
-    };
     const accountNumber = getCurrentAccount();
     // * loaded on the sign-in path only, so the chat list's startup bytes do not carry it
-    const {backToPreviousAccount} = await import('./pages/backToPreviousAccount');
+    const {backToPreviousAccount, keepTheme: persistTheme} = await import('./pages/backToPreviousAccount');
     mountAuthFlow({_ : 'authStateSignIn'}, {
       accountNumber,
       managers: rootScope.managers,
@@ -554,7 +541,8 @@ const onDocumentReady = async() => {
 
   await PasscodeLockScreenController.waitForUnlock(async() => {
     const settings = await commonStateStorage.get('settings');
-    settings && setAppSettingsSilent(settings);
+    // * the worker of a custom server has sent the server's own already
+    tabSettings.theme || settings && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 
     appChatBackground.attach();
@@ -567,6 +555,11 @@ const onDocumentReady = async() => {
     // const timeFormat =
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
+
+  // * the theme a custom server's worker has sent, before anything of the app is drawn. Not marked as applied: what
+  // * applies it once the app is up has nothing to cross over to. Behind the lock screen, which has applied a theme,
+  // * nothing is done
+  tabSettings.theme && !themeController.applied && (themeController.setThemeListener(), themeController.applied = false);
 
   console.time(TIME_LABEL);
 

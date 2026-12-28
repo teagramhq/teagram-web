@@ -4,6 +4,7 @@ import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import settleAll from '@helpers/settleAll';
 import {setAppSettingsSilent, useAppSettings} from '@stores/appSettings';
 import {SETTINGS_INIT} from '@config/state';
+import {getActiveServerId} from '@config/serverContext';
 
 import AccountController from '@lib/accounts/accountController';
 import commonStateStorage, {type PasscodeStorageValue} from '@lib/commonStateStorage';
@@ -229,7 +230,10 @@ export function usePasscodeActions() {
       await setAppSettings('passcode', 'enabled', true);
       const state = await managers.appStateManager.getState();
       if(!state.settings) throw new Error('Passcode settings are unavailable for durable persistence');
-      await commonStateStorage.setDurably({settings: state.settings});
+      // * on a custom server this store is the default one's: its other settings are not this server's to replace
+      const stored = await commonStateStorage.getStrict('settings');
+      // * whole where it holds none: a record of the passcode alone would start a new server with no themes
+      await commonStateStorage.setDurably({settings: {...(stored ?? SETTINGS_INIT), passcode: state.settings.passcode}});
       EncryptionKeyStore.save(encryptionKey);
       DeferredIsUsingPasscode.resolveDeferred(true);
       await AccountController.updateStorageForLegacy(null); // remove access keys from unencrypted local storage
@@ -342,7 +346,10 @@ export function usePasscodeActions() {
       const currentSettings = settings === undefined ? SETTINGS_INIT : settings;
       const recoveredSettings = {...currentSettings, passcode: {...currentSettings.passcode, enabled: true}};
       await commonStateStorage.setDurably({settings: recoveredSettings});
-      setAppSettingsSilent(recoveredSettings);
+      // * the page of a custom server has its own settings but for this part
+      // * by the id, not by `isCustomServer` of the worker: a startup export for this costs more than the bundle has
+      const isCustomServer = getActiveServerId().startsWith('custom-');
+      setAppSettingsSilent(isCustomServer ? {passcode: recoveredSettings.passcode} : recoveredSettings);
       if(apiManagerProxy.hasSentAllStates) {
         const [, setAppSettings] = useAppSettings();
         await setAppSettings('passcode', 'enabled', true);
