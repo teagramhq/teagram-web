@@ -89,9 +89,13 @@ vi.mock('@helpers/dom/safePlay', () => ({default: vi.fn()}));
 vi.mock('@components/rtmp/adminStreamPopup', () => ({AdminStreamPopup: vi.fn()}));
 vi.mock('solid-js/web', () => ({render: vi.fn()}));
 vi.mock('@components/popups/shareUrl', () => ({default: vi.fn()}));
+vi.mock('@lib/calls/callAccount', () => ({showCallAccount: async() => true}));
 
 import {AppMediaViewerRtmp} from '@components/mediaViewer/rtmp';
+import {toastNew} from '@components/toast';
+import shareUrlToPeers from '@components/popups/shareUrl';
 import deferred from './helpers/deferred';
+import {getCurrentAccount, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 
 
 function makeCall(id: string, peerId: PeerId) {
@@ -101,6 +105,7 @@ function makeCall(id: string, peerId: PeerId) {
     inputCall: {_: 'inputGroupCall', id, access_hash: `${id}-hash`},
     peerId,
     ssrc: 1,
+    accountNumber: getCurrentAccount(),
     // * the stream's account
     managers: {
       appChatsManager: {getChat: vi.fn()},
@@ -247,5 +252,80 @@ describe('RTMP media viewer call ownership', () => {
     expect(schedule).not.toHaveBeenCalled();
     expect(mocks.currentCall).toBe(call);
     schedule.mockRestore();
+  });
+});
+
+describe('RTMP media viewer forwarding', () => {
+  function forwarding() {
+    const viewer = new AppMediaViewerRtmp('https://web.teagram.io/#~revoked');
+    const call = makeCall('a', -5 as PeerId);
+    Object.assign(viewer as any, {joinedCall: call, peerId: call.peerId, managers: call.managers});
+    mocks.currentCall = call;
+    return {viewer: viewer as any, call};
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ['the tab switches to another account', () => setCurrentAccount(2)],
+    ['the tab switches away and back', () => {
+      const account = getCurrentAccount();
+      setCurrentAccount(2);
+      setCurrentAccount(account);
+    }],
+    ['the call is left', () => { mocks.currentCall = undefined; }]
+  ])('shares nothing when %s while the link is read', async(_name, leave) => {
+    const {viewer} = forwarding();
+    const account = getCurrentAccount();
+    const link = deferred<string>();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockReturnValue(link.promise);
+
+    const done = viewer.onForward();
+    await vi.waitFor(() => expect(getShareUrl).toHaveBeenCalled());
+    leave();
+    link.resolve('https://web.teagram.io/#~live');
+    await done;
+
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
+    setCurrentAccount(account);
+    getShareUrl.mockRestore();
+  });
+
+  it('shares the link of now, not the one it opened with', async() => {
+    const {viewer, call} = forwarding();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockResolvedValue('https://web.teagram.io/#~live');
+
+    await (viewer as any).onForward();
+
+    expect(getShareUrl).toHaveBeenCalledWith(5, call.managers);
+    expect(shareUrlToPeers).toHaveBeenCalledWith(expect.objectContaining({url: 'https://web.teagram.io/#~live'}));
+    getShareUrl.mockRestore();
+  });
+
+  it('says that there is no link to share', async() => {
+    const {viewer} = forwarding();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockResolvedValue(undefined);
+    vi.mocked(shareUrlToPeers).mockClear();
+    vi.mocked(toastNew).mockClear();
+
+    await (viewer as any).onForward();
+
+    expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.InviteLink.None'});
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
+    getShareUrl.mockRestore();
+  });
+
+  it('says and logs that the link of now cannot be read', async() => {
+    const {viewer, call} = forwarding();
+    const getShareUrl = vi.spyOn(AppMediaViewerRtmp, 'getShareUrl').mockRejectedValue({type: 'TIMEOUT'});
+    vi.mocked(shareUrlToPeers).mockClear();
+
+    await (viewer as any).onForward();
+
+    expect((viewer as any).log.error.mock.calls).toEqual([[expect.any(String), 'TIMEOUT']]);
+    expect(shareUrlToPeers).not.toHaveBeenCalled();
+    getShareUrl.mockRestore();
   });
 });

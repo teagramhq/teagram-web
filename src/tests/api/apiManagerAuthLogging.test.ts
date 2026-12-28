@@ -3,11 +3,13 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {ApiManager} from '@appManagers/apiManager';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 import {ApiManager as BaseApiManager} from '../../lib/appManagers/apiManager';
-import {secureAuthNetworker} from '../../lib/appManagers/authLogRedaction';
+import {getAuthMethod, secureAuthNetworker} from '../../lib/appManagers/authLogRedaction';
+import {ApiUpdatesManager} from '@appManagers/apiUpdatesManager';
 import {clearLogBuffer, getLogEntries, isLogBufferEnabled, setLogBufferEnabled} from '@lib/debug/logsBuffer';
 import {LogTypes, logger} from '@lib/logger';
 import MTPNetworker from '@lib/mtproto/networker';
 import deferredPromise from '@helpers/cancellablePromise';
+import ctx from '@environment/ctx';
 
 const AUTH_METHODS = ['auth.sendCode', 'auth.signIn', 'auth.checkPassword'] as const;
 
@@ -910,5 +912,351 @@ describe.skipIf(!__MTPROTO_PRIVATE__)('private username auth logging and retries
     .rejects.toMatchObject({code: 0, type: 'NETWORK_BAD_RESPONSE'});
 
     expect(wrapApiCall).toHaveBeenCalledOnce();
+  });
+});
+
+describe('invite link logging', () => {
+  const code = 'QQECAwQFBgcICQoLDA0ODxA';
+  const link = `https://web.teagram.io/#~${code}`;
+  const calls: Array<[string, any]> = [
+    ['messages.revokeExportedChatInvite', {peer: {_: 'inputPeerChannel', channel_id: 7, access_hash: '1'}, hash: link}],
+    ['messages.checkChatInvite', {hash: code}],
+    ['messages.importChatInvite', {hash: code}]
+  ];
+
+  it.each(calls)('keeps the link of a slow, then failed %s out of the console', async(method, params) => {
+    let stillProcessing: () => void;
+    vi.spyOn(ctx, 'setInterval').mockImplementation(((callback: () => void) => {
+      stillProcessing = callback;
+      return 0;
+    }) as any);
+    let fail: (error: {code: number, type: string}) => void;
+    const networker = createNetworkerForCall();
+    const wrapApiCall = vi.fn(() => new Promise((_resolve, reject) => { fail = reject; }));
+    Object.assign(networker, {wrapApiCall, attachPromise: vi.fn(), isStopped: () => false});
+    const {manager, logError} = createStandardManager(networker);
+
+    const request = manager.invokeApi(method as any, params);
+    const failed = expect(request).rejects.toMatchObject({type: 'INVITE_HASH_INVALID'});
+    await vi.waitFor(() => expect(wrapApiCall).toHaveBeenCalled());
+    stillProcessing();
+    fail({code: 400, type: 'INVITE_HASH_INVALID'});
+    await failed;
+
+    expect(logError.mock.calls.map((args) => args[0])).toEqual(['Request is still processing:', 'Error']);
+    const output = JSON.stringify(logError.mock.calls);
+    expect(output).not.toContain(code);
+    expect(output).toContain(method);
+  });
+
+  it.each(calls)('keeps the link of %s out of the networker call log', async(method, params) => {
+    const networker = createNetworkerForCall();
+    const loggedArgs = vi.fn();
+    const rawLogger = Object.assign((...args: any[]) => loggedArgs(...args), {bindPrefix: () => rawLogger});
+    Object.assign(networker, {log: rawLogger});
+
+    await secureAuthNetworker(networker).wrapApiCall(method, params);
+
+    const callArgs = loggedArgs.mock.calls.find((args) => args[0] === 'call');
+    expect(JSON.stringify(callArgs)).not.toContain(code);
+    expect(callArgs?.[2]).toBe('[REDACTED]');
+  });
+});
+
+describe('invite link logging', () => {
+  const LINK = 'https://web.teagram.io/#~RAEBAQEBAQEBAQEBAQEBAQE';
+  const exported = {_: 'chatInviteExported', link: LINK, pFlags: {}};
+
+  it('keeps the link of a slow, rejected share out of the manager and networker logs', async() => {
+    const networker = createNetworkerForCall();
+    (networker as any).log = logger('NET-SHARE-TEST', LogTypes.Log | LogTypes.Error | LogTypes.Debug, true);
+    let reject: (error: ApiError) => void;
+    Object.assign(networker, {
+      wrapApiCall: vi.fn(() => new Promise((_resolve, _reject) => { reject = _reject; })),
+      attachPromise: vi.fn()
+    });
+    const {manager} = createStandardManager(networker);
+    Object.assign(manager, {log: logger('API-SHARE-TEST', LogTypes.Error, true)});
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const params = {peer: {_: 'inputPeerSelf'}, message: LINK, random_id: '1'};
+    const message = {msg_id: 'share-message-id', humanReadable: 'messages.sendMessage', body: 'body'};
+
+    setLogBufferEnabled(true);
+    vi.useFakeTimers();
+    try {
+      await manager.getNetworker(2);
+      (networker as any).log('call', 'messages.sendMessage', message, params, {});
+      const request = expect(manager.invokeApi('messages.sendMessage', params as any, {dcId: 2, ignoreErrors: true}))
+      .rejects.toMatchObject({type: 'PEER_ID_INVALID'});
+      await vi.advanceTimersByTimeAsync(5_000);
+      reject({type: 'PEER_ID_INVALID', code: 400});
+      await request;
+
+      const logged = JSON.stringify({console: consoleLog.mock.calls, errors: consoleError.mock.calls, buffer: getLogEntries()});
+      expect(logged).toContain('Request is still processing:');
+      expect(logged).toContain('PEER_ID_INVALID');
+      expect(logged).not.toContain('#~');
+    } finally {
+      vi.useRealTimers();
+      setLogBufferEnabled(originalBufferState);
+    }
+  });
+
+  it('keeps a shared link out of the logged update and of the history read after it', async() => {
+    const sharedMessage = {_: 'message', message: `join ${LINK}`};
+    const update = {_: 'updates', updates: [{_: 'updateNewMessage', message: sharedMessage}], users: [] as unknown[], chats: [] as unknown[]};
+    const updates = new ApiUpdatesManager() as any;
+    const processUpdate = vi.fn();
+    Object.assign(updates, {
+      log: logger('UPDATES-SHARE-TEST', LogTypes.Log, true),
+      appUsersManager: {saveApiUsers: vi.fn()},
+      appChatsManager: {saveApiChats: vi.fn()},
+      processUpdate
+    });
+    const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    let updateOutput: string;
+
+    setLogBufferEnabled(true);
+    try {
+      updates.processUpdateMessage(update);
+      updateOutput = JSON.stringify({console: consoleLog.mock.calls, buffer: getLogEntries()});
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+    }
+
+    expect(updateOutput).toContain('join https://web.teagram.io/[REDACTED]');
+    expect(updateOutput).not.toContain('#~');
+    // * only what is logged is changed
+    expect(processUpdate).toHaveBeenCalledWith(update.updates[0], expect.anything());
+    expect(sharedMessage.message).toContain(LINK);
+
+    clearLogBuffer();
+    consoleLog.mockRestore();
+    const history = {_: 'messages.channelMessages', messages: [sharedMessage], chats: [] as unknown[], users: [] as unknown[]};
+    const captured = await capturePrivateRpcResponse(history, 'messages.getHistory');
+    expect(captured.responseLog).toBeTruthy();
+    expect(captured.consoleOutput).not.toContain('#~');
+    expect(captured.bufferedOutput).not.toContain('#~');
+    expect(captured.deferred.resolve).toHaveBeenCalledWith(history);
+    expect(sharedMessage.message).toContain(LINK);
+  });
+
+  it('reads nothing of what it logs while nothing is written', () => {
+    const read = vi.fn(() => LINK);
+    const quiet = logger('QUIET-TEST', LogTypes.Error, true);
+    const originalBufferState = isLogBufferEnabled();
+
+    setLogBufferEnabled(false);
+    try {
+      quiet.debug({get message() { return read(); }});
+      quiet({get message() { return read(); }});
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+    }
+
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  function loggedError(value: unknown) {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    logger('WALK-TEST', LogTypes.Error, true).error('x', value);
+    return consoleError.mock.calls[0];
+  }
+
+  it('cuts the link out of an argument that holds itself', () => {
+    const value: any = {text: LINK, list: [] as unknown[], map: new Map()};
+    value.self = value;
+    value.list.push(value);
+    value.map.set('back', value);
+
+    const written = loggedError(value).slice(-1)[0];
+
+    expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
+    expect(written.self).toBe(written);
+    expect(written.list[0]).toBe(written);
+    expect(written.map).toEqual([['back', written]]);
+    expect(value.text).toBe(LINK);
+    expect(value.self).toBe(value);
+  });
+
+  it('cuts the link out from however deep it is', () => {
+    let value: any = {text: LINK};
+    for(let level = 0; level < 11; ++level) value = {inner: value};
+
+    let written = loggedError(value).slice(-1)[0];
+    for(let level = 0; level < 11; ++level) written = written.inner;
+
+    expect(written.text).toBe('https://web.teagram.io/[REDACTED]');
+  });
+
+  it('copies nothing of what holds no link', () => {
+    const list = ['text'];
+    const copy = vi.spyOn(list, 'slice');
+    const value = {list, map: new Map([['key', list]])};
+
+    expect(loggedError(value).slice(-1)[0]).toBe(value);
+    // * the copy takes no bounds, unlike what the log buffer reads of a list
+    expect(copy).not.toHaveBeenCalledWith();
+  });
+
+  it('names what stopped an argument from being read, and writes the others', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const unreadable = {
+      get broken(): string {
+        throw new TypeError(LINK);
+      }
+    };
+
+    logger('WALK-TEST', LogTypes.Error, true).error(LINK, unreadable, 'after');
+
+    expect(consoleError.mock.calls[0].slice(-3)).toEqual(
+      ['https://web.teagram.io/[REDACTED]', '[unreadable] TypeError', 'after']
+    );
+  });
+
+  it('cuts the link out of a set and of the keys of a map and of an object, in the console and in the buffer', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const without = 'https://web.teagram.io/[REDACTED]';
+    const set = new Set([LINK]);
+    const map = new Map([[LINK, 'value']]);
+    const keyed = {[LINK]: 'value'};
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('KEYS-TEST', LogTypes.Error, true).error(set, map, keyed);
+
+      // * a set and a map that hold a link are written as the lists of what they hold
+      expect(consoleError.mock.calls[0].slice(-3)).toEqual([[without], [[without, 'value']], {[without]: 'value'}]);
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect([...set, ...map.keys(), ...Object.keys(keyed)]).toEqual([LINK, LINK, LINK]);
+  });
+
+  it('hands on a set and a map that hold no link as they are', () => {
+    const set = new Set(['text']);
+    const map = new Map([['key', set]]);
+
+    expect(loggedError(map).slice(-1)[0]).toBe(map);
+  });
+
+  it('cuts the link out of an error, in the console and in the buffer', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const error = new TypeError(LINK);
+    const without = 'https://web.teagram.io/[REDACTED]';
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('ERROR-TEST', LogTypes.Error, true).error('worker task error:', error);
+
+      const [text, stack] = consoleError.mock.calls[0].slice(-1)[0];
+      expect(text).toBe(`TypeError: ${without}`);
+      expect(stack).toContain(without);
+      expect(stack).not.toContain('#~');
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect(error.message).toBe(LINK);
+  });
+
+  it('cuts the link out of the cause and the errors of an error that does not hold it itself', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const originalBufferState = isLogBufferEnabled();
+    const without = 'https://web.teagram.io/[REDACTED]';
+    // * set this way the cause is not enumerable, unlike an assigned one
+    const cause = new (Error as any)('safe', {cause: LINK});
+    const error = new (Error as any)('also safe', {cause});
+    // * as `settleAll` throws, whose list is not enumerable either
+    const several = new (globalThis as any).AggregateError([{originalError: LINK}], 'safe too');
+
+    clearLogBuffer();
+    setLogBufferEnabled(true);
+    try {
+      logger('CAUSE-TEST', LogTypes.Error, true).error(error, several);
+
+      const [[text, , written], [, , , errors]] = consoleError.mock.calls[0].slice(-2);
+      expect(text).toBe('Error: also safe');
+      expect(written[2]).toBe(without);
+      expect(errors).toEqual([{originalError: without}]);
+
+      const buffered = JSON.stringify(getLogEntries());
+      expect(buffered).toContain(without);
+      expect(buffered).not.toContain('#~');
+    } finally {
+      setLogBufferEnabled(originalBufferState);
+      clearLogBuffer();
+    }
+
+    expect(cause.cause).toBe(LINK);
+  });
+
+  it('hands on an error that holds no link as it is', () => {
+    const error = new TypeError('no link');
+
+    expect(loggedError(error).slice(-1)[0]).toBe(error);
+  });
+
+  it.each([
+    ['contacts.getContactsByIds', 'id'],
+    ['messages.getCustomEmojiDocuments', 'document_id']
+  ])('does not walk the batch of %s to tell what to redact', (method, key) => {
+    const read = vi.fn();
+    const batch = new Proxy([1, 2, 3], {
+      get: (target, property, receiver) => {
+        read(property);
+        return Reflect.get(target, property, receiver);
+      },
+      ownKeys: (target) => {
+        read('keys');
+        return Reflect.ownKeys(target);
+      }
+    });
+
+    expect(getAuthMethod(method, {[key]: batch})).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'the reply to a share',
+      'messages.sendMessage',
+      {_: 'updates', updates: [{_: 'updateNewMessage', message: {_: 'message', message: LINK}}]},
+      {message: LINK}
+    ],
+    ['an exported invite', 'messages.exportChatInvite', exported, undefined],
+    [
+      'a full channel',
+      'channels.getFullChannel',
+      {_: 'messages.chatFull', full_chat: {_: 'channelFull', exported_invite: exported}, chats: [] as unknown[]},
+      undefined
+    ]
+  ])('keeps the link out of the logged result of %s', async(_name, method, result, params) => {
+    const captured = await capturePrivateRpcResponse(result, method, params);
+
+    expect(captured.responseLog).toBeTruthy();
+    expect(captured.consoleOutput).not.toContain('#~');
+    expect(captured.bufferedOutput).not.toContain('#~');
+    // * the caller still gets what the server answered
+    expect(captured.deferred.resolve).toHaveBeenCalledWith(result);
+    expect(JSON.stringify(result)).toContain(LINK);
   });
 });
