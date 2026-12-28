@@ -1043,7 +1043,12 @@ describe('a link for a third server, after another tab saved a server during the
     context.dependencies.routeLink.mockImplementation((fragment) => routed.router.route(fragment, true));
     context.dependencies.inviteHandedOver.mockImplementation(() => routed.router.handedOver());
     open(context.capture);
-    await vi.waitFor(() => expect(routed.press['Confirm and open']).toBeDefined());
+    // The router hears an address change by itself, so its prompt can be up before the card has read
+    // the link. An answer then, faster than a person's, takes the link from under the card
+    await vi.waitFor(() => {
+      expect(context.dependencies.routeLink).toHaveBeenCalled();
+      expect(routed.press['Confirm and open']).toBeDefined();
+    });
     routed.press['Confirm and open']();
     return {...context, ...routed};
   }
@@ -1271,8 +1276,19 @@ describe('a link for a third server, after another tab saved a server during the
     leave();
   });
 
-  it('connects the saved server once a chat link is opened in its own tab', async() => {
+  it.each([
+    ['', 0],
+    [', also when the card is slow to read it', 200]
+  ])('connects the saved server once a chat link is opened in its own tab%s', async(_name, delay) => {
+    vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
+      const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
+      return {...actual, readLinkHost: async(fragment: string) => {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        return actual.readLinkHost(fragment);
+      }};
+    });
     const context = await confirming(links[0][1]);
+    vi.doUnmock('@helpers/refusedServerLink');
 
     await expectSavedConnected(context);
     expect(context.target.location.replace).toHaveBeenCalledOnce();
