@@ -57,6 +57,15 @@ test.describe('the label at the bottom of a poll', () => {
     });
   }
 
+  test('is one when the poll ends with an answer chosen and not sent', async({page}) => {
+    await openPoll(page, {voters: 0, multiple: true});
+    await answer(page);
+    await expectFooter(page, 'submit_vote', 'Vote');
+
+    await updatePoll(page, {voters: 0, multiple: true, closed: true});
+    await expectFooter(page, 'poll_votes', 'No votes');
+  });
+
   test('is one after a vote is retracted and cast again at once', async({page}) => {
     await openPoll(page, {voters: 0});
     await answer(page);

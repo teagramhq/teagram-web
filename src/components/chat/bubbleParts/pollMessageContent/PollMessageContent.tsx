@@ -299,8 +299,9 @@ export const PollMessageContent =
       onSuccess: resetInteractiveState
     });
 
+    // a choice that was not sent goes when it can no longer be sent
     createEffect(() => {
-      if(activeVoteRestriction()) untrack(resetInteractiveState);
+      if(closed() || activeVoteRestriction()) untrack(resetInteractiveState);
     });
 
     // Make the footer unclickable immediately when there are pending requests
