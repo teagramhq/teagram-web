@@ -43,6 +43,12 @@ export function getRefusedServerLink(server: string, consume?: boolean) {
   return refusal && refusal.host === server ? refusal.key : undefined;
 }
 
+// The visitor has moved on: the line goes, also from a card that has already taken it
+export function dismissRefusedServerLink() {
+  getRefusedServerLink('', true);
+  listeners.forEach((listener) => listener());
+}
+
 export function subscribeToRefusedServerLink(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };

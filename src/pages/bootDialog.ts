@@ -73,6 +73,11 @@ export function showBootDialog({title, body, action, cancel, danger, vertical, s
       }
     });
 
+    // a press on nothing focusable would leave the focus on the page, where no key reaches the dialog
+    overlay.addEventListener('mousedown', (event) => {
+      if(!(event.target as Element).closest('button, [tabindex]')) event.preventDefault();
+    });
+
     signal?.addEventListener('abort', onAbort, {once: true});
     document.body.append(overlay);
     text.focus();

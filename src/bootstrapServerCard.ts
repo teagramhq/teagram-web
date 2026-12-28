@@ -247,17 +247,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let changing = false;
   const addingAccount = () => !changing && dependencies.addingAccount();
 
-  // Until the app's card stands in this one's place, nothing else handles such a link.
-  function linkOpened(opened = true): Promise<void> | void {
+  // Until the app's card stands in this one's place, nothing else handles such a link. Nor, after it,
+  // an invite `held` here so that no app took it: another server's app would drop it without a word
+  function linkOpened(opened = true, held?: string): Promise<void> | void {
     if(!card) missed = true;
-    if(!card || card.view.gone) return;
     const other = appHost && appHost !== DEFAULT_SERVER_HOST ? appHost : undefined;
+    if(!card || card.view.gone && !(held && other)) return;
     if(!other) {
       onLink(opened);
       return;
     }
     if(opened) cancelPressed();
-    return dependencies.dropWaitingLink(other);
+    // then the app's own copy of the invite, which it would otherwise take once the hold ends
+    return dependencies.dropWaitingLink(other).then(() => {
+      if(held) dropPrivateUsernameInvite(held);
+    });
   }
 
   const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
@@ -352,7 +356,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // one that names a host is for Teagram's server only when that host is it. `replace` runs once it is
   // known to be the latest link, whichever server it is for
-  function whenRead(fragment: string, forTeagram: () => unknown, replace = () => {}) {
+  function whenRead(fragment: string, forTeagram: (held?: string) => unknown, replace = () => {}) {
     const own = ++linkCount;
     // it has not left the address since. An invite never stays there: it is current while it is held
     const current = () => location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
@@ -370,7 +374,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       replace();
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
-      if(host === DEFAULT_SERVER_HOST) return forTeagram();
+      if(host === DEFAULT_SERVER_HOST) return forTeagram(release && fragment);
       else if(!asked(fragment)) {
         if(!card) missed = true;
         else if(release || !card.view.gone) onOtherLink(host, fragment);
@@ -407,7 +411,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  function readAddressLink(forTeagram: () => unknown = linkOpened) {
+  function readAddressLink(forTeagram: (held?: string) => unknown = () => linkOpened()) {
     if(!location.hash.startsWith('#~')) return;
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
@@ -419,13 +423,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     });
   }
 
-  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, linkOpened));
+  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, (held) => linkOpened(true, held)));
   window.addEventListener('hashchange', () => readAddressLink());
 
   // What no handler took: a link opened while the card's chunk or its strings loaded. One for
   // Teagram's server is acted on only when it is newer than startup, and is otherwise its app's
   function readMissedLink(newer: boolean) {
-    const forTeagram = () => newer ? linkOpened(false) : undefined;
+    const forTeagram = (held?: string) => newer ? linkOpened(false, held) : undefined;
     const invite = getCapturedPrivateUsernameInvite();
     if(location.hash.startsWith('#~')) readAddressLink(forTeagram);
     else if(invite) whenRead(invite, forTeagram);
@@ -586,7 +590,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         leaveForServerField(host, view.username);
         return;
       }
-      void change(host, initialChoice);
+      // after a failed switch from another saved server, the field is over that one, not over `host`
+      void change(savedOtherServer() || host, initialChoice);
     };
     onCreateAccount = onCancel = onHostInput = () => {};
     onOtherLink = (_linkHost, fragment) => {

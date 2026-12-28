@@ -690,6 +690,42 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe('Teagram.Server.SaveFailed'));
   });
 
+  it.each([
+    ['before the app\'s card has taken the line', false],
+    ['after the app\'s card has taken the line', true]
+  ])('does not bring back a refused link the visitor typed past on the startup card %s', async(_name, mountedFirst) => {
+    const host = 'server.teagram.io';
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = host;
+    setServerSelectionAction(serverAction(host));
+    refuseServerLink('Teagram.Server.LinkUnopened', host);
+    const early = createBootSignInCard((key) => [key], {submit: vi.fn()});
+    early.update({refused: {key: 'Teagram.Server.LinkUnopened'}});
+    document.body.classList.add('has-auth-pages');
+    early.show();
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    const mountApp = () => {
+      document.body.append(app);
+      dispose = render(() => <PrivateSignInCard spec={{name: 'signIn'}}/>, app);
+    };
+    if(mountedFirst) {
+      mountApp();
+      expect(app.textContent).toContain('Teagram.Server.LinkUnopened');
+    }
+
+    const typed = document.querySelector<HTMLInputElement>('input[aria-label="Username"]');
+    typed.value = USERNAME;
+    typed.dispatchEvent(new Event('input', {bubbles: true}));
+    if(!mountedFirst) mountApp();
+    early.handOver(() => false);
+    await flushAuthFlow();
+
+    expect(early.gone).toBe(true);
+    expect(app.querySelector<HTMLInputElement>('input[aria-label="Username"]').value).toBe(USERNAME);
+    expect(app.textContent).not.toContain('Teagram.Server.LinkUnopened');
+    document.body.classList.remove('has-auth-pages');
+  });
+
   it('sends the name "Next" was pressed with, also while a guest is still being restored', async() => {
     let restored: (result: {kind: 'noGuest'}) => void;
     mocks.reauthenticateGuest.mockReturnValueOnce(new Promise((resolve) => restored = resolve));
@@ -708,6 +744,32 @@ describe('private username sign-in card', () => {
 
     await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
     expect(mocks.invokeApi.mock.calls[0].slice(0, 2)).toEqual(['auth.sendCode', expect.objectContaining({phone_number: USERNAME})]);
+  });
+
+  it('keeps "Next" under way while a guest is being restored, with registration open', async() => {
+    let restored: (result: {kind: 'noGuest'}) => void;
+    mocks.reauthenticateGuest.mockReturnValueOnce(new Promise((resolve) => restored = resolve));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    const create = button('Create account') as HTMLButtonElement;
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    const next = button('Next') as HTMLButtonElement;
+
+    next.click();
+
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect(next.textContent).not.toBe('Next');
+    expect(create.disabled).toBe(true);
+    create.click();
+    restored({kind: 'noGuest'});
+
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    expect(mocks.invokeApi.mock.calls[0].slice(0, 2)).toEqual(['auth.sendCode', expect.objectContaining({phone_number: USERNAME})]);
+    expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
   });
 
   it('lets a failed key exchange start again for a press of "Next", not by itself', async() => {
@@ -1528,6 +1590,8 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => {
       expect(next.getAttribute('aria-disabled')).toBe('true');
       expect(next.textContent).toBe('Please wait…');
+      // the card is busy from the press on, before the request is there to reject
+      expect(mocks.invokeApi).toHaveBeenCalledOnce();
     });
     expect(next.disabled).toBe(false);
     expect(next.querySelector('.preloader-circular')).not.toBeNull();

@@ -1206,6 +1206,35 @@ describe('a link for a third server, after another tab saved a server during the
     leave();
   });
 
+  it.each([
+    ['before the app listens', false],
+    ['with the app listening', true]
+  ])('refuses on the saved server an invite naming Teagram\'s that arrived %s and was read once it was on screen', async(_name, listening) => {
+    const leave = onCustomServer();
+    const {app, capture, dependencies, decode} = await loadingApp(OTHER);
+    await withRealDrop(dependencies);
+    const {getRefusedServerLink} = await import('@helpers/refusedServerLink');
+    const invite = inviteLink(OWN);
+    if(listening) {
+      app.listen();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    capture.capturePrivateUsernameInviteFragment(invite);
+    app.listen();
+    app.mount();
+    await app.mounted;
+    decode();
+
+    await vi.waitFor(() => expect(getRefusedServerLink(OTHER)).toBe('Teagram.Server.LinkRefused'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(app.taken).toEqual([]);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    const invites = await import('@/pages/privateUsernameInvite');
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+    leave();
+  });
+
   it('drops and tells an invite the router fails on after the app has taken over', async() => {
     const leave = onCustomServer();
     const {app, capture, dependencies, decode} = await loadingApp(OTHER);
@@ -3615,5 +3644,26 @@ describe('a switch whose write the browser rejects', () => {
     expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe(ID);
     expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
     expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe('a switch from another saved server to Teagram\'s that failed', () => {
+  it('opens the server field over the saved server, which then refuses a link without a host', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockImplementation(async(host: string) => profile(host));
+    const {card, dependencies} = await setup();
+    await card.change(OTHER);
+    press('Use Teagram\'s server');
+    await vi.waitFor(() => expect(button('Use another server')).toBeDefined());
+
+    press('Use another server');
+    await vi.waitFor(() => expect(hostField()?.value).toBe(OTHER));
+    openInAddressBar(chatLink());
+
+    await vi.waitFor(() => expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, false));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
   });
 });

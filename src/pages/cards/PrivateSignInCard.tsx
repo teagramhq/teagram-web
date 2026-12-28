@@ -230,8 +230,10 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       if(!server.change(usernameField.value)) showError('serverSaveFailed');
     }) : undefined;
   foot?.button.append(i18n('Teagram.Server.UseAnother'));
+  // "Next" or "Create account" is under way, also while it still waits for the guest restore
+  const underWay = () => submitting() || nameWaiting();
   createEffect(() => {
-    if(foot) foot.button.disabled = submitting() || guestSubmitting() || nameWaiting();
+    if(foot) foot.button.disabled = underWay() || guestSubmitting();
   });
 
   let cancelled = false;
@@ -803,7 +805,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
 
   function startRegistration() {
-    if(registrationMode() === 'closed' || submitting() || guestSubmitting()) return;
+    if(registrationMode() === 'closed' || underWay() || guestSubmitting()) return;
     if(registrationMode() === 'invite') restoreRetainedV1InviteSecret();
     setCreatingAccount(true);
     setError(undefined);
@@ -1185,20 +1187,20 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             <>
               <Button
                 class={classNames(guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary',
-                  submitting() && styles.serverSelectionProgress)}
-                disabled={!submitting() && (!hasValidInput() || guestSubmitting())}
-                aria-disabled={submitting() ? 'true' : undefined}
+                  underWay() && styles.serverSelectionProgress)}
+                disabled={!underWay() && (!hasValidInput() || guestSubmitting())}
+                aria-disabled={underWay() ? 'true' : undefined}
                 ref={(element) => element.dataset.handOver = 'next'}
                 onClick={onSubmit}
               >
-                {submitting() ? waitingLabel() : 'Next'}
+                {underWay() ? waitingLabel() : 'Next'}
               </Button>
               {guestSignUpAvailable && (
                 <Button
                   class="btn-primary btn-color-primary"
                   aria-label={(guestSubmitting() ? i18n('Teagram.Guest.Creating') :
                     i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')).textContent || 'Try it as a guest'}
-                  disabled={submitting() || guestSubmitting() || restoringGuest()}
+                  disabled={underWay() || guestSubmitting() || restoringGuest()}
                   ref={(element) => guestSignUpButton = element}
                   onClick={tryAsGuest}
                 >
@@ -1206,7 +1208,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
                 </Button>
               )}
               {registrationMode() !== 'closed' && (
-                <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={startRegistration}>
+                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={startRegistration}>
                   {i18n('Teagram.Registration.CreateAccount')}
                 </Button>
               )}
@@ -1214,16 +1216,16 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           ) : (
             <>
               <Button
-                class={classNames('btn-primary btn-color-primary', submitting() && styles.serverSelectionProgress)}
-                disabled={!submitting() && (!hasValidRegistrationInput() || guestSubmitting())}
-                aria-disabled={submitting() ? 'true' : undefined}
+                class={classNames('btn-primary btn-color-primary', underWay() && styles.serverSelectionProgress)}
+                disabled={!underWay() && (!hasValidRegistrationInput() || guestSubmitting())}
+                aria-disabled={underWay() ? 'true' : undefined}
                 ref={(element) => registrationCreateButton = element}
                 onClick={onSubmit}
               >
-                {submitting() ? waitingLabel() : i18n('Teagram.Registration.CreateAccount')}
+                {underWay() ? waitingLabel() : i18n('Teagram.Registration.CreateAccount')}
               </Button>
               {!pendingPasswordUser() && (
-                <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={returnToSignIn}>
+                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={returnToSignIn}>
                   {i18n('Teagram.Registration.SignIn')}
                 </Button>
               )}

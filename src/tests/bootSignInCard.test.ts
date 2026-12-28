@@ -1,6 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {createBootSignInCard, type BootText} from '@/pages/bootSignInCard';
 import {createServerFoot} from '@/pages/serverFoot';
+import {getRefusedServerLink, refuseServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
 
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
@@ -183,5 +184,45 @@ describe('the card drawn before the app', () => {
     expect(shown()).toBe(true);
     card.host = 'chat.example';
     expect(shown()).toBe(false);
+  });
+});
+
+describe('the line about a refused link on the card drawn before the app', () => {
+  const HOST = 'chat.example';
+  const element = <T extends Element = HTMLElement>(selector: string) => bootCard().querySelector<T & HTMLElement>(selector);
+  const type = (selector: string) => {
+    const input = element<HTMLInputElement>(selector);
+    input.value = 'a';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+  };
+  const click = (label: string) => [...bootCard().querySelectorAll('button')]
+  .find((button) => button.textContent === label).click();
+
+  it.each([
+    ['an edit of the username', () => type('input[aria-label="Username"]')],
+    ['an edit of the server address', () => type('#server-address')],
+    ['"Next"', () => element<HTMLButtonElement>('[data-hand-over="next"]').click()],
+    ['Enter in the username', () => element('input[aria-label="Username"]')
+    .dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}))],
+    ['"Create account"', () => click('Teagram.Registration.CreateAccount')],
+    ['"Cancel"', () => click('Cancel')],
+    ['the foot link', () => click('Teagram.Server.UseAnother')]
+  ])('goes, from the card and from storage, on %s', (_name, act) => {
+    refuseServerLink('Teagram.Server.LinkRefused', HOST);
+    const heard = vi.fn();
+    const unsubscribe = subscribeToRefusedServerLink(heard);
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({field: 'entry', createAccount: true, cancel: true, foot: 'Teagram.Server.UseAnother', refused: {key: 'Teagram.Server.LinkRefused'}});
+    card.host = HOST;
+    card.username = 'alice_123';
+    card.show();
+
+    act();
+
+    expect(element('[role="status"]').hidden).toBe(true);
+    expect(card.state.refused).toBeUndefined();
+    expect(getRefusedServerLink(HOST)).toBeUndefined();
+    expect(heard).toHaveBeenCalledOnce();
+    unsubscribe();
   });
 });

@@ -8,6 +8,7 @@ import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import {isPrivateUsername} from '@/pages/privateUsernameAuth';
 import {createServerFoot} from '@/pages/serverFoot';
 import {createCarriedInputEvent} from '@helpers/serverUsername';
+import {dismissRefusedServerLink} from '@helpers/refusedServerLink';
 import {createBootWallpaper} from '@/pages/bootWallpaper';
 import styles from '@/pages/authFlow.module.scss';
 
@@ -167,6 +168,17 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   refused.setAttribute('role', 'status');
 
   const actions = createElement('div', styles.registrationActions);
+  // the next edit or action takes a refused link's line with it
+  const dismissRefused = () => {
+    if(!state.refused) return;
+    state = {...state, refused: undefined};
+    dismissRefusedServerLink();
+    render();
+  };
+  const act = (handler?: () => void) => {
+    dismissRefused();
+    handler?.();
+  };
   const button = (className: string, onClick: () => void) => {
     const element = createElement('button', className);
     element.type = 'button';
@@ -174,19 +186,19 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     return element;
   };
   const primary = button('btn-primary btn-color-primary', () => {
-    if(!state.busy) handlers.submit();
+    if(!state.busy) act(handlers.submit);
   });
   primary.dataset.handOver = 'next';
-  const createAccount = button('btn-secondary', () => handlers.createAccount?.());
+  const createAccount = button('btn-secondary', () => act(handlers.createAccount));
   createAccount.append(...text('Teagram.Registration.CreateAccount'));
-  const cancel = button('btn-primary btn-secondary btn-primary-transparent primary', () => handlers.cancel?.());
+  const cancel = button('btn-primary btn-secondary btn-primary-transparent primary', () => act(handlers.cancel));
   cancel.append(...text('Cancel'));
   actions.append(primary, createAccount, cancel);
 
   const live = createElement('span', styles.serverSelectionVisuallyHidden);
   live.setAttribute('aria-live', 'polite');
 
-  const foot = createServerFoot(() => handlers.foot?.());
+  const foot = createServerFoot(() => act(handlers.foot));
   body.append(fieldBlock, fieldError, username.container, error, refused, actions, live, foot.element);
   // the control of this card that had the focus last
   let lastFocused: HTMLElement;
@@ -251,23 +263,26 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     renderPrimary();
   }
 
-  username.input.addEventListener('input', renderPrimary);
+  username.input.addEventListener('input', () => {
+    dismissRefused();
+    renderPrimary();
+  });
   server.input.addEventListener('input', () => {
-    handlers.hostInput?.();
+    act(handlers.hostInput);
     renderPrimary();
   });
   [username.input, server.input].forEach((input) => input.addEventListener('keydown', (event) => {
     if(event.key === 'Enter') {
       event.preventDefault();
-      if(!primary.disabled && !state.busy) handlers.submit();
+      if(!primary.disabled && !state.busy) act(handlers.submit);
     }
   }));
   server.input.addEventListener('keydown', (event) => {
     if(event.key !== 'Escape') return;
     event.preventDefault();
     if(state.locked) return;
-    if(state.cancel) handlers.cancel?.();
-    else if(state.foot) handlers.foot?.();
+    if(state.cancel) act(handlers.cancel);
+    else if(state.foot) act(handlers.foot);
   });
 
   // The app's own card takes over in the task it becomes visible: same pixels, the typed
