@@ -52,11 +52,6 @@
             "type": "image/png"
         }
     ],
-    "screenshots" : [{
-        "src": "assets/img/screenshot.jpg",
-        "sizes": "1280x910",
-        "type": "image/jpeg"
-    }],
     "share_target": {
         "action": "./share/",
         "method": "POST",

@@ -762,7 +762,7 @@ export class AppMediaPlaybackController extends EventListenerBase<{
       if(IS_APPLE) {
         if(IS_TOUCH_SUPPORTED) {
           artwork.push({
-            src: `/assets/img/apple-touch-icon-precomposed.png`,
+            src: `/assets/img/apple-touch-icon-precomposed.png?v=teagram20261228`,
             sizes: '180x180',
             type: 'image/png'
           });
