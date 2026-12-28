@@ -24,6 +24,9 @@ const headerMenu = () => {
     // * instance fields the menu binds as it is built
     onCallClick: vi.fn(),
     verifyCallButton: vi.fn(),
+    verifyVideoChatButton: vi.fn(),
+    verifyRtmpButton: vi.fn(),
+    onJoinGroupCallClick: vi.fn(),
     onToggleFeeClick: vi.fn()
   });
   topbar.constructUtils();
