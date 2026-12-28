@@ -95,7 +95,17 @@ test.describe('the label at the bottom of a poll', () => {
   test('leaves no hidden label behind when two votes arrive at once', async({page}) => {
     await openPoll(page, {voters: 0});
 
-    await updatePoll(page, {voters: 1, chosen: 0}, {voters: 1});
+    // read before the page draws a frame: the labels on their way out are in the document still
+    const labels = await page.evaluate(async(footer) => {
+      const {updatePoll} = await window.e2eImport('/e2e/fixtures/pollFooter.ts');
+      updatePoll({voters: 1, chosen: 0}, {voters: 1});
+      return Array.from(document.querySelectorAll<HTMLElement>(`${footer} > :not(.c-ripple)`))
+      .map((label) => ({text: label.textContent, hidden: label.ariaHidden === 'true', inert: label.inert}));
+    }, FOOTER);
+    const shown = labels.filter((label) => !label.hidden || !label.inert);
+    expect(shown).toEqual([{text: 'Select an option', hidden: false, inert: false}]);
+    expect(labels.length).toBeGreaterThan(shown.length);
+
     await expectFooter(page, 'select_option', 'Select an option');
   });
 });

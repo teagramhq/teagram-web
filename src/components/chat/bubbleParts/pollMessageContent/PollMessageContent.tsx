@@ -634,6 +634,11 @@ export const PollMessageContent =
             <Transition
               name='fade-2'
               duration={300}
+              onBeforeExit={(label) => {
+                // it stays in the document while it goes, and is no longer the one shown
+                label.setAttribute('aria-hidden', 'true');
+                label.setAttribute('inert', '');
+              }}
               onAfterExit={() => {
                 setCanFooterBeClickable(willFooterBeClickable());
               }}
