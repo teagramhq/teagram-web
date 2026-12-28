@@ -685,7 +685,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           showError(!isCreatingAccount && isPrivateUsernameRateLimitError(result.errorType) ? 'tooManyAttempts' : 'network');
           break;
       }
-    } catch{
+    } catch(error) {
+      log.error('private username sign-in failed', error);
       if(!cancelled && !takenBack) showError('network');
     } finally {
       // a press that was taken back has left the card to what came after it

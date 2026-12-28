@@ -144,6 +144,8 @@ function savedOtherServer() {
     return host === DEFAULT_SERVER_HOST ? undefined : host;
   } catch(error) {
     console.error('Could not read the saved server address', error);
+    // whose a link without a host is can't be told: it is refused, as with another server saved
+    return choice;
   }
 }
 
@@ -302,22 +304,27 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         }
         // the name is read before the lock is there, so it can't be edited from here on
         card.view.patch({busy: 'Teagram.Server.Connecting', usernameReadOnly: true});
-        void reload().catch((error) => console.error('Could not reload', error));
+        void reload();
       };
       card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true, ...failed && {error: {key: failed}}});
       card.view.show();
     };
     const reload = async() => {
-      const arrived = await dependencies.inviteHandedOver?.();
-      // a newer action has taken over by now
-      if(controller !== own) return;
-      if(arrived === false) {
-        stay();
-        return;
+      try {
+        const arrived = await dependencies.inviteHandedOver?.();
+        // a newer action has taken over by now
+        if(controller !== own) return;
+        if(arrived === false) {
+          stay();
+          return;
+        }
+        const kept = await keep(left === undefined || card.view.username === left);
+        if(kept) location.reload();
+        else if(kept === false) stay('Teagram.Server.SaveFailed');
+      } catch(error) {
+        console.error('Could not reload', error);
+        if(controller === own) stay('Teagram.Server.SaveFailed');
       }
-      const kept = await keep(left === undefined || card.view.username === left);
-      if(kept) location.reload();
-      else if(kept === false) stay('Teagram.Server.SaveFailed');
     };
     await reload();
   }
@@ -488,6 +495,43 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // The server passed and the app did not load, say after a release replaced its files. A failed
   // import is not fetched again, so "Try again" reloads into the app.
+  function showLoadFailure(host: string, submitted: () => boolean) {
+    const {view} = card;
+    const own = isOwnServerHost(host);
+    // an invite from a link lives only in this document, so the reload drops it
+    const invite = getCapturedPrivateUsernameInvite() !== undefined;
+    // the name as it was sent: one edited since stays a draft
+    let sent = submitted() ? view.username : '';
+    cancelPressed = () => {
+      sent = '';
+      cancelCarriedPress(host);
+    };
+    onSubmit = () => {
+      if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
+        view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+        return;
+      }
+      try {
+        sessionStorage.setItem(SERVER_READY_KEY, host);
+      } catch(error) {
+        // without it the reload checks the server on the card first, and still loads the app
+        console.error('Could not remember the checked server', error);
+      }
+      location.reload();
+    };
+    onFoot = () => leaveForServerField(host, view.username);
+    onCreateAccount = onCancel = onHostInput = () => {};
+    onLink = onOtherLink = () => cancelPressed();
+    view.update({
+      createAccount: false,
+      foot: otherServerLink(),
+      serverLine: own ? undefined : host,
+      retry: true,
+      error: {key: invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed'}
+    });
+    view.show();
+  }
+
   async function startApp(host: string, id: string, discovered: DiscoveredServer, submitted: () => boolean) {
     appHost = host;
     if(routedInvite && isInvite(routedInvite)) dropPrivateUsernameInvite(routedInvite);
@@ -495,40 +539,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await dependencies.startApp(host, id, discovered);
     } catch(error) {
       console.error('Could not load the app', error);
-      const {view} = card;
-      const own = isOwnServerHost(host);
-      // an invite from a link lives only in this document, so the reload drops it
-      const invite = getCapturedPrivateUsernameInvite() !== undefined;
-      // the name as it was sent: one edited since stays a draft
-      let sent = submitted() ? view.username : '';
-      cancelPressed = () => {
-        sent = '';
-        cancelCarriedPress(host);
-      };
-      onSubmit = () => {
-        if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
-          view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
-          return;
-        }
-        try {
-          sessionStorage.setItem(SERVER_READY_KEY, host);
-        } catch(error) {
-          // without it the reload checks the server on the card first, and still loads the app
-          console.error('Could not remember the checked server', error);
-        }
-        location.reload();
-      };
-      onFoot = () => leaveForServerField(host, view.username);
-      onCreateAccount = onCancel = onHostInput = () => {};
-      onLink = onOtherLink = () => cancelPressed();
-      view.update({
-        createAccount: false,
-        foot: otherServerLink(),
-        serverLine: own ? undefined : host,
-        retry: true,
-        error: {key: invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed'}
-      });
-      view.show();
+      showLoadFailure(host, submitted);
     }
   }
 
@@ -738,7 +749,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await startApp(host, profile.id, profile.server, () => submit);
     } catch(error) {
       if(!attempt.current()) return;
-      if(connected) throw error;
+      // the card is already handing over to the app
+      if(connected) {
+        console.error('Could not load the app', error);
+        showLoadFailure(host, () => submit);
+        return;
+      }
       reportOwnServerError(error);
       // a server another tab saved meanwhile is followed: a retry would keep the link for this one
       const elsewhere = savedElsewhere(initialChoice, host);

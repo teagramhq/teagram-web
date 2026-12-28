@@ -1099,7 +1099,12 @@ export function readOwnServerKeys(rootDirectory = PRIVATE_ARTIFACT_REPOSITORY_RO
   .map((file) => {
     const pem = readFileSync(file, 'utf8');
     if(PRIVATE_KEY_BLOCK.test(pem)) throw new Error('[MT] own server key file contains private key material');
-    const der = createPublicKey(pem).export({type: 'spki', format: 'der'});
+    let der;
+    try {
+      der = createPublicKey(pem).export({type: 'spki', format: 'der'});
+    } catch(error) {
+      throw new Error(`[MT] own server key file ${file} holds no readable public key`, {cause: error});
+    }
     return createHash('sha256').update(der).digest('hex');
   });
 }

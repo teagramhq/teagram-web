@@ -1,6 +1,6 @@
 import {SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
 import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
-import {dropWaitingLink, getRefusedServerLink, refuseOpenedLinks, refuseServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
+import {dismissRefusedServerLink, dropWaitingLink, getRefusedServerLink, refuseOpenedLinks, refuseServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import {capturePrivateUsernameInviteFragment, getCapturedPrivateUsernameInvite} from '@helpers/capturePrivateUsernameInvite';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -22,7 +22,7 @@ describe('a refused link', () => {
     expect(getRefusedServerLink('chat.example')).toBe('Teagram.Server.LinkRefused');
     logged.mockClear();
     expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
-    expect(logged).toHaveBeenCalledWith('Could not read the refused link', expect.any(DOMException));
+    expect(logged).toHaveBeenCalledWith('Could not forget the refused link', expect.any(DOMException));
     expect(getRefusedServerLink('chat.example')).toBeUndefined();
   });
 
@@ -378,4 +378,33 @@ describe('a chat link opened when its check does not load', () => {
     expect(location.hash).toBe('');
     expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
   }, 60_000);
+});
+
+describe('forgetting a refused link', () => {
+  const KEY = 'teagram.server-link-refused.v1';
+  afterEach(() => {
+    vi.restoreAllMocks();
+    sessionStorage.removeItem(KEY);
+  });
+
+  it('removes a stored value that cannot be read', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem(KEY, '{');
+
+    dismissRefusedServerLink();
+
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('logs a failed removal as such', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failure = new Error('denied');
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw failure;
+    });
+
+    dismissRefusedServerLink();
+
+    expect(error.mock.calls).toEqual([['Could not forget the refused link', failure]]);
+  });
 });

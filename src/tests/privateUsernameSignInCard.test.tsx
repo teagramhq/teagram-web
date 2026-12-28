@@ -888,6 +888,21 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledOnce());
   });
 
+  it('logs a sign-in that fails before anything is sent', async() => {
+    const failure = new Error('worker gone');
+    mocks.allowKeyExchange.mockRejectedValueOnce(failure);
+    const input = mount();
+    await flushAuthFlow();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+
+    button('Next').click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBeTruthy());
+    const logged = consoleError.mock.calls.find((call: unknown[]) => call.includes(failure));
+    expect(logged).toContain('private username sign-in failed');
+  });
+
   it('lets a failed key exchange start again for a press of "Next", not by itself', async() => {
     mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
     const input = mount();

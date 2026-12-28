@@ -35,9 +35,17 @@ export function getRefusedServerLink(server: string, consume?: boolean) {
   if(consume) refused = undefined;
   try {
     refusal ||= JSON.parse(sessionStorage.getItem(REFUSED_LINK_KEY) || 'null');
-    if(consume) sessionStorage.removeItem(REFUSED_LINK_KEY);
   } catch(error) {
     console.error('Could not read the refused link', error);
+  }
+
+  // also when it could not be read
+  if(consume) {
+    try {
+      sessionStorage.removeItem(REFUSED_LINK_KEY);
+    } catch(error) {
+      console.error('Could not forget the refused link', error);
+    }
   }
 
   return refusal && refusal.host === server ? refusal.key : undefined;

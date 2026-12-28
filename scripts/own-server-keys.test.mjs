@@ -50,6 +50,14 @@ describe('own server keys', () => {
     expect(() => readOwnServerKeys(repositoryWith({}))).toThrow();
   });
 
+  it.each([
+    'private-mtproto-server-public.pem',
+    'private-mtproto-server-public.next.pem'
+  ])('names %s when it holds no key', (name) => {
+    const root = repositoryWith({'private-mtproto-server-public.pem': current, [name]: 'not a key'});
+    expect(() => readOwnServerKeys(root)).toThrow(name);
+  });
+
   describe.each(releases)('a release with %s', (_name, files, keys) => {
     const root = () => repositoryWith(files);
 

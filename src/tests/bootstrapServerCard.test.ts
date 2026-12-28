@@ -3720,3 +3720,58 @@ describe('"Use another server" after a failed switch', () => {
     expect(dependencies.dropWaitingLink).not.toHaveBeenCalledWith(OWN_ALIAS, false);
   });
 });
+
+describe('a step that fails on the way to a server', () => {
+  it('offers "Try again" when the invite handover throws, also on the retry', async() => {
+    const {card, dependencies} = await setup();
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host, 'match'));
+    dependencies.inviteHandedOver.mockRejectedValueOnce(new Error('handover'))
+    .mockRejectedValueOnce(new Error('handover')).mockResolvedValue(true);
+    await card.change();
+    type(username(), 'Alice_123');
+    type(hostField(), OTHER);
+    press('Next');
+
+    for(let attempt = 1; attempt <= 2; ++attempt) {
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+      expect(dependencies.inviteHandedOver).toHaveBeenCalledTimes(attempt);
+      expect(root().textContent).toContain('Could not save this server');
+      expect(username().readOnly).toBe(false);
+      expect(reload).not.toHaveBeenCalled();
+      press('Try again');
+    }
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+  });
+
+  it('shows the load failure when handing over to the app throws', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    const observe = vi.spyOn(MutationObserver.prototype, 'observe').mockImplementationOnce(() => {
+      throw new Error('hand over');
+    });
+
+    await card.own(OWN);
+
+    expect(button('Try again')).toBeDefined();
+    expect(root().textContent).toContain('Teagram couldn\'t load.');
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    observe.mockRestore();
+  });
+
+  it('refuses a link without a host while the saved server cannot be parsed', async() => {
+    const corrupt = 'not a host';
+    localStorage.setItem(SERVER_CHOICE_KEY, corrupt);
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => {
+      if(host === corrupt) throw new Error('offline');
+      return profile(host);
+    });
+    const {card, dependencies, capture} = await setup((capture) => { capture.capturePrivateUsernameInviteFragment(INVITE); });
+    await withRealDrop(dependencies);
+
+    await card.saved(corrupt, 0, corrupt);
+
+    await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
+    expect(JSON.parse(sessionStorage.getItem('teagram.server-link-refused.v1')).host).toBe(corrupt);
+  });
+});
