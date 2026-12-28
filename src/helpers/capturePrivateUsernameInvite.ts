@@ -170,16 +170,17 @@ export const isPrivateUsernameInviteForElsewhere = (fragment: string) =>
   capturedInviteFragment === fragment && elsewhereCapture === captureCount;
 
 // Answers the release. Only the latest reservation of a capture holds it, so an older read of the
-// same one, which was given up, releases nothing
+// same one, which was given up, releases nothing. One that a newer link `superseded` goes to no app
 export function reservePrivateUsernameInvite(fragment: string) {
   const own = {capture: captureCount};
   if(capturedInviteFragment === fragment) reservation = own;
-  return () => {
+  return (superseded?: boolean) => {
     if(reservation !== own) return;
     reservation = undefined;
-    if(capturedInviteFragment === fragment && captureCount === own.capture) {
-      releasedInviteListeners.forEach((listener) => listener(fragment));
-    }
+    if(capturedInviteFragment !== fragment || captureCount !== own.capture) return;
+    if(!superseded) releasedInviteListeners.forEach((listener) => listener(fragment));
+    // one on its way to another server is not the app's either way
+    else if(elsewhereCapture !== captureCount) dropPrivateUsernameInvite(fragment);
   };
 }
 

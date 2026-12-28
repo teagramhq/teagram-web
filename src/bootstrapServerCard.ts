@@ -381,7 +381,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // Whose link it is can't be told, so on another server's card it can't stay in the address.
       // Teagram's app reads it for itself, and an invite is held, which "Next" asks about
       if(own === linkCount && current() && cardHost !== DEFAULT_SERVER_HOST) return refuseUnread(fragment);
-    }).finally(release).catch(reportUnreadLink);
+    }).finally(() => release?.(own !== linkCount)).catch(reportUnreadLink);
   }
 
   async function refuseUnread(fragment: string) {

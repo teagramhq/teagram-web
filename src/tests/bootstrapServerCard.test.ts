@@ -1114,11 +1114,13 @@ describe('a link for a third server, after another tab saved a server during the
   async function loadingApp(saved: string) {
     if(saved === OTHER) saveOther();
     mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
-    // the decoder does not say which server a link names until `decode`
+    // the decoder does not say which server an invite names until `decode`, and no other link's at all
     const decoder = later<void>();
     vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
       const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
-      return {...actual, readLinkHost: (fragment: string) => decoder.promise.then(() => actual.readLinkHost(fragment))};
+      const {V1_INVITE_PREFIX} = await import('@helpers/capturePrivateUsernameInvite');
+      const held = (fragment: string) => V1_INVITE_PREFIX.test(fragment) ? decoder.promise : new Promise<void>(() => {});
+      return {...actual, readLinkHost: (fragment: string) => held(fragment).then(() => actual.readLinkHost(fragment))};
     });
     const context = await setup();
     vi.doUnmock('@helpers/refusedServerLink');
@@ -1154,6 +1156,35 @@ describe('a link for a third server, after another tab saved a server during the
     await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(third));
     expect(app.taken).toEqual([]);
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(third);
+    leave();
+  });
+
+  it.each([
+    ['a chat link naming a server, with the app on screen', chatLink('fourth.example'), true],
+    ['a chat link naming a server, with the app still loading', chatLink('fourth.example'), false],
+    ['a chat link without a host, with the app on screen', chatLink(), true]
+  ])('gives no app an invite replaced while it was read by %s', async(_name, newer, mounted) => {
+    const leave = onCustomServer();
+    const {app, capture, dependencies, decode} = await loadingApp(OTHER);
+    const invite = inviteLink(OTHER);
+    capture.capturePrivateUsernameInviteFragment(invite);
+    app.listen();
+    if(mounted) {
+      app.mount();
+      await app.mounted;
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    openInAddressBar(newer);
+    decode();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    app.mount();
+    await app.mounted;
+
+    expect(app.taken).toEqual([]);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(dependencies.routeLink).not.toHaveBeenCalledWith(invite);
     leave();
   });
 
