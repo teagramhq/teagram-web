@@ -76,8 +76,8 @@ const handlebarsPlugin = handlebars({
   context: {
     title: 'Teagram Web',
     description: 'Self-hosted messaging that speaks the Telegram protocol.',
-    url: 'https://web.telegram.org/k/',
-    origin: 'https://web.telegram.org/'
+    url: 'https://web.teagram.io/',
+    origin: 'https://web.teagram.io/'
   }
 });
 
