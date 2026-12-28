@@ -11,6 +11,8 @@ export type PollFooterState = {
   voters: number,
   /** several answers, chosen first and then sent by the footer */
   multiple?: boolean,
+  /** no list of who voted, so no "View Votes" */
+  anonymous?: boolean,
   /** the answer this account voted for */
   chosen?: number,
   closed?: boolean
@@ -20,7 +22,7 @@ const ANSWERS = ['yes', 'no'];
 
 const plain = (text: string): TextWithEntities.textWithEntities => ({_: 'textWithEntities', text, entities: []});
 
-function buildPoll({voters, multiple, chosen, closed}: PollFooterState): {poll: Poll, results: PollResults} {
+function buildPoll({voters, multiple, anonymous, chosen, closed}: PollFooterState): {poll: Poll, results: PollResults} {
   const option = (idx: number) => new Uint8Array([idx]);
   return {
     poll: {
@@ -28,7 +30,7 @@ function buildPoll({voters, multiple, chosen, closed}: PollFooterState): {poll: 
       id: '1',
       hash: '0',
       pFlags: {
-        public_voters: true,
+        ...(anonymous ? {} : {public_voters: true}),
         ...(multiple ? {multiple_choice: true} : {}),
         ...(closed ? {closed: true} : {})
       },
@@ -59,7 +61,7 @@ export function updatePoll(...states: PollFooterState[]) {
 }
 
 /**
- * A group's public poll in a bubble, drawn by the app's own component in its own styles, with the managers a vote
+ * A group's poll in a bubble, drawn by the app's own component in its own styles, with the managers a vote
  * asks answered here: a vote's update arrives before the request resolves, as the server sends it.
  */
 export async function mountPollFooter(state: PollFooterState) {

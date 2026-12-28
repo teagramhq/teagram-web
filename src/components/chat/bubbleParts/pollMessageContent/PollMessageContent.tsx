@@ -301,7 +301,7 @@ export const PollMessageContent =
 
     // a choice that was not sent goes when it can no longer be sent
     createEffect(() => {
-      if(closed() || activeVoteRestriction()) untrack(resetInteractiveState);
+      if(isShowingResult() || activeVoteRestriction()) untrack(resetInteractiveState);
     });
 
     // Make the footer unclickable immediately when there are pending requests
