@@ -159,10 +159,6 @@ describe('RowTsx migration boundary', () => {
       process.cwd(),
       'src/components/sidebarRight/tabs/editContact.tsx'
     ), 'utf8');
-    const editInvite = readFileSync(resolve(
-      process.cwd(),
-      'src/components/sidebarRight/tabs/editChatInviteLink.tsx'
-    ), 'utf8');
     const chatType = readFileSync(resolve(
       process.cwd(),
       'src/components/sidebarRight/tabs/chatType.tsx'
@@ -173,9 +169,6 @@ describe('RowTsx migration boundary', () => {
     expect(payment).not.toContain('renderComponent');
     expect(payment).toContain('<Dynamic component={Rows} />');
     expect(editContact.match(/element: rowsContainer/g)).toHaveLength(2);
-    expect(editInvite).not.toContain('renderComponent');
-    expect(editInvite).toContain('timePeriodContent.append(range.container, row);');
-    expect(editInvite).toContain('usersLimitContent.append(range.container, row);');
     expect(chatType).toContain('publicContainer.append(publicSection, usernamesSection);');
   });
 

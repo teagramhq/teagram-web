@@ -739,7 +739,7 @@ function EditChatForm(props: {
             <Row clickable={() => {
               tab.slider.createTab(hotReloadGuard.tabs.AppChatInviteLinksTab).open({
                 chatId: chatId(),
-                p: hotReloadGuard.tabs.AppChatInviteLinksTab.getInitArgs(chatId())
+                p: hotReloadGuard.tabs.AppChatInviteLinksTab.getInitArgs()
               });
             }}>
               <Row.Icon icon="link_filled" />

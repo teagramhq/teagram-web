@@ -17,8 +17,7 @@ export class UsernameInputField extends InputField {
     isActive?: () => boolean,
     invalidText: LangPackKey,
     takenText: LangPackKey,
-    availableText: LangPackKey,
-    head?: string
+    availableText: LangPackKey
   };
   public error: ApiError;
 
@@ -65,13 +64,7 @@ export class UsernameInputField extends InputField {
   }
 
   public getValue() {
-    let value = this.value;
-    if(this.options.head) {
-      value = value.slice(this.options.head.length);
-      this.setValueSilently(this.options.head + value);
-    }
-
-    return value;
+    return this.value;
   }
 
   private checkUsername(username: string) {

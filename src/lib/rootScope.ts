@@ -31,6 +31,10 @@ import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 
 export type BroadcastEvents = {
   'chat_full_update': ChatId,
+  /** this tab only: every open screen says when a revocation brought up `olderLink` */
+  'chat_invite_link_revoked': {chatId: ChatId, olderLink: string | undefined},
+  /** the server has made `link`, which may be long after the screen that asked gave up */
+  'chat_invite_link_exported': {chatId: ChatId, link: string},
   'chat_update': ChatId,
   'chat_toggle_forum': {chatId: ChatId, enabled: boolean},
   'chat_participant': Update.updateChannelParticipant,
