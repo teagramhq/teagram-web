@@ -16,12 +16,19 @@ export function isCustomServer() {
   return getActiveServerId().startsWith('custom-');
 }
 
-/** A page keeps to the default server's common store: its name is fixed before the page knows its server */
-async function readPageStoreSettings() {
-  const store = new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
-  const settings = await store.get('settings') as StateSettings;
-  // * the stored passcode flag can be old: as a page reads it, it goes by this server's mode
-  return settings && {...settings, passcode: {...settings.passcode, enabled: await isPasscodeStoragePersisted().catch(() => settings.passcode?.enabled)}};
+/**
+ * A page keeps to the default server's common store: its name is fixed before the page knows its server. Nothing where
+ * that cannot be read, so what this server has saved is still used
+ */
+async function readPageStoreSettings(): Promise<StateSettings> {
+  try {
+    const store = new IDBStorage({...getCommonDatabaseState(), name: 'tweb-common'}, 'session');
+    const settings = await store.get('settings') as StateSettings;
+    // * the stored passcode flag can be old: as a page reads it, it goes by this server's mode
+    return settings && {...settings, passcode: {...settings.passcode, enabled: await isPasscodeStoragePersisted().catch(() => settings.passcode?.enabled)}};
+  } catch(error) {
+    log.error('failed to read the settings of the default server', error);
+  }
 }
 
 /**
@@ -64,7 +71,8 @@ export function isSignInThemeTaken(picked: SignInTheme) {
  * record for all servers has failed
  */
 async function readSignInTheme(picked: SignInTheme, settings: SettingsRecord) {
-  if(!picked || settings?.takenSignInTheme === picked.when) return;
+  // * one given up on a failed read stays so, though the record can be read by the next push
+  if(!picked || isSignInThemeTaken(picked) || settings?.takenSignInTheme === picked.when) return;
   // * a failure here is not one to read the server's settings: those go on as they are. The theme of the card then
   // * counts as taken, so the tab forgets it: kept for later, it would go over what the user has chosen meanwhile
   const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
@@ -173,10 +181,7 @@ export default function startServerSettings(
   const result = queue.then(async() => {
     // * what the page has loaded is what the default server's store holds. What it pushes is not, where no account is
     // * in the first slot: those are the defaults
-    const stored = await readPageStoreSettings().catch((error): undefined => {
-      log.error('failed to read the settings of the default server', error);
-    });
-    const pageSettings = {...pushed, ...stored};
+    const pageSettings = {...pushed, ...await readPageStoreSettings()};
     const settings = await start(managers, pageSettings, defaults, signInTheme);
     return settings && toPageSettings(replacingPageSettings(pageSettings, settings));
   });

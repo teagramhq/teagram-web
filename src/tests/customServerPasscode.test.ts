@@ -757,6 +757,15 @@ async function start(serverId = SERVER_ID, arrangeWorker?: (worker: Awaited<Retu
   return {...page, ...worker, isLocked, lockScreenSettings, settings, change, push, loaded: states[1].common.settings, sent, isCardTaken};
 }
 
+/** The worker, and it alone, cannot read the settings of the default server */
+async function failDefaultSettingsRead() {
+  const {default: IDBStorage} = await import('@lib/files/idb');
+  const get = IDBStorage.prototype.get;
+  vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
+    return this.idb.name === COMMON && args[0] === 'settings' ? Promise.reject(new Error('disk failure')) : (get as any).apply(this, args);
+  } as any);
+}
+
 const readTaken = (when: string) => read('', when, 'taken', TAKEN_DB);
 
 /** The record of the themes servers have taken cannot be written */
@@ -1055,17 +1064,22 @@ describe('the settings of a custom server and of the default one', () => {
   it('keeps saving the settings of the server when only the default one\'s cannot be read', async() => {
     await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
     await write(OWN, 'settings', savedSettings({messagesTextSize: 18}));
-    const tab = await start(SERVER_ID, async() => {
-      const {default: IDBStorage} = await import('@lib/files/idb');
-      const get = IDBStorage.prototype.get;
-      vi.spyOn(IDBStorage.prototype, 'get').mockImplementation(function(this: any, ...args: any[]) {
-        return this.idb.name === COMMON && args[0] === 'settings' ? Promise.reject(new Error('disk failure')) : (get as any).apply(this, args);
-      } as any);
-    });
+    const tab = await start(SERVER_ID, failDefaultSettingsRead);
 
     expect(tab.sent).toMatchObject({messagesTextSize: 18});
     await tab.change('messagesTextSize', 20);
     expect(await read(OWN, 'settings')).toMatchObject({messagesTextSize: 20});
+  });
+
+  it('draws a locked start in the theme of the server when only the default one\'s settings cannot be read', async() => {
+    await turnOnInPreviousBuild();
+    await write(OWN, 'settings', savedSettings({theme: 'night', passcode: {enabled: true}}));
+
+    const tab = await start(SERVER_ID, failDefaultSettingsRead);
+
+    expect(tab.isLocked).toBe(true);
+    expect(tab.lockScreenSettings).toMatchObject({theme: 'night'});
+    expect(tab.lockScreenSettings).not.toHaveProperty('passcode');
   });
 
   it('sends nothing before the start when the settings of the server cannot be read', async() => {
@@ -1190,7 +1204,8 @@ describe('the settings of a custom server and of the default one', () => {
         return args[0] === '1' ? Promise.reject(new Error('disk failure')) : (get as any).apply(this, args);
       });
     });
-    vi.restoreAllMocks();
+    vi.restoreAllMocks(); // * the record can be read again
+    await tab.push(); // * the second push of the same start
     await tab.change('messagesTextSize', 20);
 
     expect(tab.settings).toMatchObject({theme: 'tinted'});
