@@ -873,6 +873,25 @@ describe('a public channel', () => {
     expect(screen.caption()).not.toContain(STILL_WORKS);
   });
 
+  it('revokes nothing from a menu opened on Invite Links before the channel turned public', async() => {
+    mocks.chat.usernames = undefined;
+    const {server, manager} = createServer(OLD);
+    const screen = await open(ChatInviteLinks, manager);
+    await settle();
+    // * what an open menu holds: its items were verified when it opened
+    expect(screen.canRevoke()).toBe(true);
+
+    mocks.chat.usernames = [{_: 'username', username: 'links_test', pFlags: {active: true, editable: true}}];
+    rootScope.dispatchEvent('chat_update', CHAT_ID);
+    await settle();
+    expect(screen.link()).toBe('web.teagram.io/#~username');
+    screen.revoke();
+    await settle();
+
+    expect(mocks.confirm).not.toHaveBeenCalled();
+    expect(server.revoked).toEqual([]);
+  });
+
   it('shows its username on Invite Links, with nothing to revoke', async() => {
     const {server, manager} = createServer();
     const screen = await open(ChatInviteLinks, manager);

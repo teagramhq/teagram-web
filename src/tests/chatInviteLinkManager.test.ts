@@ -2,6 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import '@helpers/peerIdPolyfill';
 import {AppProfileManager} from '@appManagers/appProfileManager';
 import {createFragmentLink, encodeFragmentLink} from '@lib/fragmentLink';
+import {logger, LogTypes} from '@lib/logger';
 
 const CHAT_ID = 7 as ChatId;
 
@@ -472,6 +473,31 @@ describe('an answer that is not published, with nothing cached', () => {
     await refresh;
 
     expect(published()).toEqual([undefined, NEW]);
+  });
+});
+
+describe('an answer already written to the debug console', () => {
+  it('does not get the link that is exported after it', async() => {
+    const written = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const {manager} = setupHeldReads();
+    const log = logger('NET', LogTypes.Log, true);
+    const {apiManager} = manager as any;
+    // * as the networker does it: the answer is written as it came, then handed on
+    apiManager.invokeApiSingleProcess = async({processResult}: any) => {
+      const result = {full_chat: {_: 'channelFull'}};
+      log('rpc result', result);
+      return processResult(result);
+    };
+    // * the real one, which puts the link into the cache
+    delete (manager as any).modifyCachedFullChat;
+
+    await expect(manager.getChatInviteLink(CHAT_ID)).resolves.toBe(NEW);
+
+    expect(manager.getCachedFullChat(CHAT_ID)).toMatchObject({exported_invite: {link: NEW}});
+    const captured = JSON.stringify(written.mock.calls);
+    written.mockRestore();
+    expect(captured).toContain('channelFull');
+    expect(captured).not.toContain('#~');
   });
 });
 

@@ -669,9 +669,13 @@ export class AppProfileManager extends AppManager {
       }
 
       // * a read sent before now may say there is no link: it is not published any more
-      this.publishChannelFull(id, () => this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
-        chatFull.exported_invite = exportedInvite;
-      }));
+      this.publishChannelFull(id, () => {
+        // * the debug console still holds the server's answer as it came: the link goes on a copy
+        if(this.chatsFull[id]) this.chatsFull[id] = {...this.chatsFull[id]};
+        this.modifyCachedFullChat<ChatFull.channelFull>(id, (chatFull) => {
+          chatFull.exported_invite = exportedInvite;
+        });
+      });
       this.rootScope.dispatchEvent('chat_invite_link_exported', {chatId: id, link: exportedInvite.link});
 
       return exportedInvite.link;

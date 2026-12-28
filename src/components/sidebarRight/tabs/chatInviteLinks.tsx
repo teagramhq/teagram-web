@@ -67,6 +67,7 @@ const ChatInviteLinks: Component = () => {
     caption.classList.add('caption');
     caption.append(i18n(isBroadcast ? 'ChannelLinkInfo' : 'Teagram.GroupLinkInfo'));
 
+    const canRevoke = () => !username() && !!invite.link() && !invite.revoking();
     const menuButtons: ButtonMenuItemOptionsVerifiable[] = [{
       icon: 'copy',
       text: 'CopyLink',
@@ -81,8 +82,9 @@ const ChatInviteLinks: Component = () => {
       icon: 'delete',
       className: 'danger',
       text: 'RevokeLink',
-      onClick: invite.revoke,
-      verify: () => !username() && !!invite.link() && !invite.revoking()
+      // * asked again on the click: the chat may have turned public while the menu was open
+      onClick: () => canRevoke() && invite.revoke(),
+      verify: canRevoke
     }];
 
     const inviteLink = new ChatInviteLink({
