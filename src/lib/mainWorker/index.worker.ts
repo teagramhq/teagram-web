@@ -21,6 +21,8 @@ import {IS_POPUP_SANDBOX} from '@config/debug';
 import {IS_WORKER} from '@helpers/context';
 import {ActiveAccountNumber} from '@lib/accounts/types';
 import commonStateStorage from '@lib/commonStateStorage';
+import startServerSettings, {isCustomServer, isSignInThemeTaken, PageSettings, parseSignInTheme, readSettingsBeforeStart, SignInTheme, takeSignInTheme} from '@lib/mainWorker/serverSettings';
+import type {StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 import AppStorage from '@lib/storage';
 import clearLeftoverRecords from '@lib/passcode/clearLeftoverRecords';
@@ -103,6 +105,24 @@ function finishLogOut() {
     finishingLogOut = undefined;
   });
 }
+
+/** Over the channel of the settings a user changes, ahead of the reply the page waits for */
+function sendSettings(settings: PageSettings, source: MessageEventSource) {
+  port.invokeVoid('event', {
+    name: 'settings_updated',
+    args: [{key: 'settings', value: settings, settings}],
+    accountNumber: undefined // * not of one account
+  }, source);
+}
+
+/** Resolves once the push of the first account has given a custom server's settings to the states of them all */
+let serverSettingsGiven: Promise<StateSettings>;
+
+/** What each tab has kept of the card shown before its server was chosen, told as it starts */
+const signInThemes = new WeakMap<object, SignInTheme>();
+
+/** The tabs that have handed a key over as they start */
+const tabsWithKey = new WeakSet<object>();
 
 const singleManagers = {
   [pushSingleManager.name]: pushSingleManager,
@@ -209,10 +229,26 @@ port.addMultipleEventsListeners({
 
   setLogBufferEnabled: (enabled) => setLogBufferEnabled(enabled),
 
-  state: ({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages}) => {
+  state: async({state, resetStorages, pushedKeys, newVersion, oldVersion, userId, snapshotOwner, accountNumber, common, refetchStorages, init}, source) => {
     // if(haveState) {
     //   return;
     // }
+
+    if(accountNumber === 1) {
+      const signInTheme = signInThemes.get(source);
+      if(isCustomServer()) {
+        const managers = Object.values(appManagersManager.stateManagersByAccount);
+        const settings = await (serverSettingsGiven = startServerSettings(managers, common.settings, init, signInTheme));
+        settings && sendSettings(settings, source);
+        delete common.settings; // * the server's state has its settings now
+      } else if(signInTheme) {
+        // * the default server has it already, so no other one is to take it from this tab
+        takeSignInTheme(signInTheme).catch((error) => log.error('failed to take the theme of the sign-in card', error));
+      }
+    } else {
+      // * the managers of an account read the settings as they are made, which is once its own push is through
+      await serverSettingsGiven?.catch((error) => log.error('failed to give the settings of the server to account', accountNumber, error));
+    }
 
     log('got state', accountNumber, state, pushedKeys);
 
@@ -255,6 +291,8 @@ port.addMultipleEventsListeners({
       }
     });
     // haveState = true;
+    // * the tab forgets the theme of the card it had once a server has taken it, so none takes it again from this tab
+    return isSignInThemeTaken(signInThemes.get(source));
   },
 
   toggleStorages: ({enabled, clearWrite}) => {
@@ -542,7 +580,19 @@ port.addMultipleEventsListeners({
     });
   },
 
-  isLocked: async(_, source) => {
+  isLocked: async(kept, source) => {
+    const signInTheme = parseSignInTheme(kept);
+    signInThemes.set(source, signInTheme);
+    // * asked first by a starting tab: the lock screen and the saved chat list are drawn before the start push
+    if(isCustomServer()) {
+      const settings = await readSettingsBeforeStart(signInTheme);
+      settings && sendSettings(settings, source);
+    }
+
+    // * a tab that has handed its key over starts with it, and has nothing else to wait for: it asks only for the
+    // * settings above, and to tell of its card
+    if(tabsWithKey.has(source)) return false;
+
     const isUsingPasscode = await DeferredIsUsingPasscode.isUsingPasscode();
     if(isUsingPasscode) {
       try {
@@ -582,6 +632,8 @@ port.addMultipleEventsListeners({
     }
 
     await port.invokeExceptSourceAsync('saveEncryptionKey', payload, source);
+    // * only now: a tab whose handoff fails has not taken the key, and is sent it when it asks
+    tabsWithKey.add(source);
   },
 
   localStorageEncryptedProxy: (payload) => {

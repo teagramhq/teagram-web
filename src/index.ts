@@ -67,7 +67,7 @@ import PopupElement, {createPopup} from '@components/popups/indexTsx';
 import {toastNew} from '@components/toast';
 import PasscodeLockScreenController from '@components/passcodeLock/passcodeLockScreenController'; PasscodeLockScreenController;
 import commonStateStorage from '@lib/commonStateStorage';
-import {useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
+import {appSettings as tabSettings, useAppSettings, setAppSettingsSilent} from '@stores/appSettings';
 import {isUserCollapsedLeft} from '@helpers/updateColumnWidths';
 import {useMediaSizes} from '@helpers/mediaSizes';
 import useHasFoldersSidebar, {useIsSidebarCollapsed} from '@stores/foldersSidebar';
@@ -513,7 +513,8 @@ const onDocumentReady = async() => {
 
   await PasscodeLockScreenController.waitForUnlock(async() => {
     const settings = await commonStateStorage.get('settings');
-    settings && setAppSettingsSilent(settings);
+    // * the worker of a custom server has sent the server's own already
+    tabSettings.theme || settings && setAppSettingsSilent(settings);
     themeController.setThemeListener();
 
     appChatBackground.attach();
@@ -526,6 +527,11 @@ const onDocumentReady = async() => {
     // const timeFormat =
     // I18n.setTimeFormat(settings?.timeFormat || STATE_INIT.settings?.timeFormat);
   });
+
+  // * the theme a custom server's worker has sent, before anything of the app is drawn. Not marked as applied: what
+  // * applies it once the app is up has nothing to cross over to. Behind the lock screen, which has applied a theme,
+  // * nothing is done
+  tabSettings.theme && !themeController.applied && (themeController.setThemeListener(), themeController.applied = false);
 
   console.time(TIME_LABEL);
 

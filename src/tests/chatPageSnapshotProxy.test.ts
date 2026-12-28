@@ -60,6 +60,16 @@ beforeEach(() => {
   vi.spyOn(AccountController, 'withAccountWriteLock').mockImplementation(async(_account, callback) => callback());
 });
 
+it.each([true, false])('forgets the tab\'s card theme once the first account\'s worker has taken it: %s', async(isTaken) => {
+  window.sessionStorage.setItem('card', '1 night');
+  const proxy = Object.create(Object.getPrototypeOf(apiManagerProxy));
+  Object.assign(proxy, {invoke: async(_name: string, {accountNumber}: {accountNumber: number}) => accountNumber === 1 && isTaken});
+
+  await proxy.sendAllStates({} as any);
+
+  expect(window.sessionStorage.getItem('card')).toBe(isTaken ? '' : '1 night');
+});
+
 it.each(['normal', 'reset', 'rejected'] as const)('preloads the snapshot alongside account state: %s', async(mode) => {
   testState.reset = mode === 'reset';
   testState.reject = mode === 'rejected';
