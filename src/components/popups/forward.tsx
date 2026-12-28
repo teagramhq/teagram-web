@@ -23,9 +23,7 @@ import ChatInput from '@components/chat/input';
 import ListenerSetter from '@helpers/listenerSetter';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import SendMenu from '@components/chat/sendContextMenu';
-import showScheduleSendingPopup from '@components/popups/scheduleSendingPopup';
 import {getMiddleware} from '@helpers/middleware';
-import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
@@ -74,7 +72,7 @@ async function openForwardPopup(
   onClose: () => void,
   story: ForwardPopupStory
 ) {
-  const {default: ForwardUnsent, canWaitForOnline, describePostLink, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
+  const {default: ForwardUnsent, describePostLink, describeShared, forwardInto, getSendMenuPeer, resolveChatRightsActions} = await import('@components/popups/forwardUnsent');
   const chatRightsActions: ChatRights[] = story ? ['send_media'] : peerIdMids ? await resolveChatRightsActions(peerIdMids, managers, getMediaFromMessage) : [];
   if(!chatRightsActions.length) {
     chatRightsActions.push('send_plain');
@@ -98,8 +96,6 @@ async function openForwardPopup(
   const sendMenuMiddleware = getMiddleware();
   let sendMenu: SendMenu | undefined;
   let silent = false;
-  let scheduleDate: number | undefined;
-  let scheduleRepeatPeriod: number | undefined;
 
   // eslint-disable-next-line prefer-const -- referenced by starsState memo created before the popup handle is assigned
   let handle: ReturnType<typeof showPickUserPopup>;
@@ -139,7 +135,6 @@ async function openForwardPopup(
   const report = (batch: {key: string, peerId: PeerId}[], succeeded: typeof batch) => {
     // * what this press asked for is used up: the next tap is a tap again
     finalizingThroughButton = silent = false;
-    scheduleDate = scheduleRepeatPeriod = undefined;
 
     return unsent.finish(
       handle, batch, succeeded, {media: storyMedia, forwarding: peerIdMids}, story, messageCount, rootScope.myId,
@@ -173,9 +168,7 @@ async function openForwardPopup(
         // * the direct messages thread picked: a shared story has always gone there, a forward is
         // * left as it was
         replyToMonoforumPeerId: storyMedia ? monoforumThreadId : undefined,
-        silent: silent || undefined,
-        scheduleDate: scheduleDate || undefined,
-        scheduleRepeatPeriod: scheduleRepeatPeriod || undefined
+        silent: silent || undefined
       },
       forwarding: peerIdMids,
       media: storyMedia,
@@ -198,7 +191,7 @@ async function openForwardPopup(
   const getPickedPeers = () => getPicked().filter((k): k is PeerId => k.isPeerId());
 
   const updateSendMenuPeerParams = () => {
-    sendMenu?.setPeerParams(getSendMenuPeer(getPickedPeers(), rootScope.myId, handle?.selector?.starsAmountByPeer));
+    sendMenu?.setPeerParams(getSendMenuPeer(getPickedPeers(), rootScope.myId));
   };
 
   // * a send through the button or its menu goes at once, to whatever is picked
@@ -216,21 +209,6 @@ async function openForwardPopup(
         silent = true;
         press();
       },
-      onScheduleClick: () => {
-        showScheduleSendingPopup({
-          onPick: (timestamp, repeatPeriod) => {
-            scheduleDate = timestamp;
-            scheduleRepeatPeriod = repeatPeriod;
-            press();
-          },
-          canSendWhenOnline: false
-        });
-      },
-      onSendWhenOnlineClick: () => {
-        scheduleDate = SEND_WHEN_ONLINE_TIMESTAMP;
-        press();
-      },
-      canSendWhenOnline: () => canWaitForOnline(getPickedPeers(), rootScope.myId, managers),
       middleware: sendMenuMiddleware.get(),
       openSide: 'top-left',
       onContextElement: btn,

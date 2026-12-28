@@ -1,16 +1,13 @@
 import {AnimationItemGroup} from '@components/animationIntersector';
 import {AppMediaViewerStaticTargetType} from '@components/mediaViewer/static';
 import {ButtonIconTsx} from '@components/buttonIconTsx';
-import InputField from '@components/inputField';
 import type LazyLoadQueue from '@components/lazyLoadQueue';
-import {useCreatePollLimits} from '@components/popups/createPoll/useCreatePollLimits';
 import {RemainingTime} from '@components/remainingTime';
 import ripple from '@components/ripple';
 import Space from '@components/space';
 import {toastNew} from '@components/toast';
 import PhotoTsx from '@components/wrappers/photoTsx';
 import VideoTsx from '@components/wrappers/videoTsx';
-import placeCaretAtEnd from '@helpers/dom/placeCaretAtEnd';
 import SuperIntersectionObserver from '@helpers/dom/superIntersectionObserver';
 import {keepMe} from '@helpers/keepMe';
 import mediaSizes from '@helpers/mediaSizes';
@@ -34,14 +31,12 @@ import {
   PollVoteRestriction,
   PollVoteRestrictionState
 } from '@appManagers/utils/polls/pollVoteRestriction';
-import {sliceTextWithEntities} from '@lib/richTextProcessor/sliceTextWithEntities';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {useAppConfig} from '@stores/appState';
 import {usePeer} from '@stores/peers';
-import {batch, createEffect, createMemo, createSelector, createSignal, For, Match, onCleanup, Show, Switch, untrack} from 'solid-js';
-import {createStore, reconcile, unwrap} from 'solid-js/store';
+import {createEffect, createMemo, createSelector, createSignal, For, Match, onCleanup, Show, Switch, untrack} from 'solid-js';
+import {unwrap} from 'solid-js/store';
 import {Transition, TransitionGroup} from 'solid-transition-group';
-import {AddOption} from './AddOption';
 import {PollMessageContentPropsContext} from './context';
 import {AutoStartedConfetti, AvatarGroup, Explanation, GeoPreview, PollType, PollVotes} from './parts';
 import {PollOption} from './PollOption';
@@ -54,7 +49,7 @@ import styles from './styles.module.scss';
 import {usePollDerivedProps} from './usePollDerivedProps';
 import {usePollMutations, type PollVoteStatus} from './usePollMutations';
 import {usePollOptionsStore} from './usePollOptionsStore';
-import {attachSpoilerOverlay, dataPollViewerIdx, hasSelectedCorrectAnswers, NewOptionValues} from './utils';
+import {attachSpoilerOverlay, dataPollViewerIdx, hasSelectedCorrectAnswers} from './utils';
 
 
 keepMe(ripple);
@@ -106,7 +101,6 @@ export const PollMessageContent =
 
     // ----- Setup / external dependencies -----
     const {rootScope, AppMediaViewerStatic, appSidebarRight, AppPollResultsTab, TranslatableMessageTsx, DocumentTsx} = useHotReloadGuard();
-    const {maxOptionLength} = useCreatePollLimits();
     const middleware = createMiddleware().get();
 
     // ----- Local state -----
@@ -115,18 +109,12 @@ export const PollMessageContent =
     const [votePending, setVotePending] = createSignal(false);
     const [voteStatus, setVoteStatus] = createSignal<PollVoteStatus>('idle');
     const [canFooterBeClickable, setCanFooterBeClickable] = createSignal(false);
-    const [isAddingNewOptionActive, setIsAddingNewOptionActive] = createSignal(false);
-    const [newOption, setNewOption] = createStore<NewOptionValues>({
-      text: '',
-      entities: []
-    });
     const [descriptionElement, setDescriptionElement] = createSignal<HTMLDivElement>();
     const [isConfettiActive, setIsConfettiActive] = createSignal(false);
     const [highlightedIndexes, setHighlightedIndexes] = createSignal<number[]>([]);
     const [slowHighlightedIndexes, setSlowHighlightedIndexes] = createSignal<number[]>([]);
     const [serverVoteRestriction, setServerVoteRestriction] = createSignal<PollVoteRestrictionState>();
 
-    let inputField: InputField;
     let voteRestrictionExpiryTimeout: number;
     const elementByIndexMap = new Map<number, HTMLElement>();
 
@@ -225,8 +213,6 @@ export const PollMessageContent =
       hasExplanation,
       hasSelectedSomething,
       isShowingResult,
-      hasTypedNewOption,
-      canShowAddOption,
       canShowCloseTimer,
       canShowViewResults,
       willFooterBeClickable,
@@ -252,7 +238,6 @@ export const PollMessageContent =
       props,
       pollOptions,
       chosenIndexes,
-      newOptionText: () => newOption.text,
       activeVoteRestriction,
       votePending
     });
@@ -263,7 +248,6 @@ export const PollMessageContent =
       if(voteRestrictionDisplayState().showVotersCount) return 'restriction_votes';
       if(canShowViewResults()) return 'view_votes';
       if(hasSelectedSomething()) return 'submit_vote';
-      if(hasTypedNewOption() && !isShowingResult()) return 'save';
       if(isShowingResult()) return 'poll_votes';
       return 'select_option';
     });
@@ -273,24 +257,16 @@ export const PollMessageContent =
     setCanFooterBeClickable(willFooterBeClickable());
 
     // ----- Mutations -----
-    const resetInteractiveState = () => batch(() => {
-      setChosenIndexes([]);
-      setIsAddingNewOptionActive(false);
-      setNewOption(reconcile({text: '', entities: []}));
-      inputField?.setValueSilently('');
-    });
+    const resetInteractiveState = () => setChosenIndexes([]);
 
     const {
       sendVoteMutation,
       wrappedSendVote,
-      delayedSendVotePending,
-      addOptionMutation,
-      wrappedAddOption
+      delayedSendVotePending
     } = usePollMutations({
       getOverridenMessage,
       isShowingResult,
       initialIdxFromShuffledIdx,
-      newOption,
       activeVoteRestriction,
       setVotePending,
       setVoteStatus,
@@ -304,7 +280,7 @@ export const PollMessageContent =
     });
 
     // Make the footer unclickable immediately when there are pending requests
-    const isFooterClickable = createMemo(() => canFooterBeClickable() && !sendVoteMutation.isPending() && !addOptionMutation.isPending() && newOption.attachment?.type !== 'pending');
+    const isFooterClickable = createMemo(() => canFooterBeClickable() && !sendVoteMutation.isPending());
 
     // ----- Media viewer payload -----
     const mediaViewerPayload = createMemo(() => {
@@ -359,26 +335,6 @@ export const PollMessageContent =
       });
     };
 
-    const handleNewOptionChanged = (values: Partial<NewOptionValues>) => batch(() => {
-      const previousAttachment = unwrap(newOption.attachment);
-      let nextAttachment = 'attachment' in values ? values.attachment : previousAttachment;
-      const hasTextUpdate = 'text' in values && 'entities' in values;
-      const sliced = hasTextUpdate ?
-        sliceTextWithEntities(values.text ?? '', values.entities ?? [], 0, maxOptionLength()) :
-        undefined;
-
-      if(sliced && !sliced.text) nextAttachment = undefined;
-
-      if(previousAttachment !== nextAttachment) setNewOption({attachment: nextAttachment});
-      if(!sliced) return;
-
-      setNewOption(sliced.text ? sliced : {...sliced, attachment: undefined});
-      if(sliced.text.length < inputField?.value.length) {
-        inputField?.setValueSilently(sliced);
-        placeCaretAtEnd(inputField?.input, true);
-      }
-    });
-
     onCleanup(() => {
       cleaned = true;
       self.clearTimeout(voteRestrictionExpiryTimeout);
@@ -395,7 +351,6 @@ export const PollMessageContent =
     const onFooterClick = wrapAsyncClickHandler(async() => {
       if(canShowViewResults()) openViewResults();
       else if(hasSelectedSomething()) await wrappedSendVote(chosenIndexes());
-      else if(hasTypedNewOption()) await wrappedAddOption();
     });
 
     // ----- Effects & subscriptions -----
@@ -598,21 +553,6 @@ export const PollMessageContent =
           </For>
         </TransitionGroup>
 
-        <Show when={canShowAddOption()}>
-          <div style={{overflow: 'hidden'}}>
-            <AddOption
-              inputFieldRef={(value: InputField) => void (inputField = value)}
-              value={newOption.text}
-              attachment={newOption.attachment}
-              onPartialChange={handleNewOptionChanged}
-              onEnter={wrappedAddOption}
-              active={isAddingNewOptionActive()}
-              onActiveChange={setIsAddingNewOptionActive}
-              isPending={addOptionMutation.isPending()}
-            />
-          </div>
-        </Show>
-
         <Space amount='0.25rem' />
         <div class={styles.footer}>
           <div
@@ -650,9 +590,6 @@ export const PollMessageContent =
                 </Match>
                 <Match when={footerBranch() === 'submit_vote'}>
                   <I18nTsx key='Chat.Poll.SubmitVote' />
-                </Match>
-                <Match when={footerBranch() === 'save'}>
-                  <I18nTsx key='Save' />
                 </Match>
                 <Match when={footerBranch() === 'poll_votes'}>
                   <PollVotes

@@ -4896,6 +4896,8 @@ const lang = {
   'Teagram.Server.Unreachable': 'Could not connect to this server. Check the address and your connection, then try again.',
   'Teagram.Server.Unsupported': 'This server could not complete the connection. Check the address or contact your server administrator.',
   'Teagram.Server.WebSocketFailed': 'Could not connect to this server from Teagram Web. Your server administrator can allow %s in TG_WEBSOCKET_ALLOWED_ORIGINS.',
+  'Teagram.Server.FeatureUnavailable': 'This feature isn\'t available on this server.',
+  'Teagram.Server.UsernameReadOnly': 'Changing your username isn\'t available on this server.',
   'Teagram.Server.SaveFailed': 'Could not save this server in this browser. Allow site data for this site, then try again.',
   'Teagram.Server.PinUnavailable': 'This browser can\'t pin the server fingerprint safely. Update it or use another browser.',
   'Teagram.Server.DeleteFailed': 'This server\'s data could not be deleted, so it stays blocked. Close other tabs that use it, then try again.',

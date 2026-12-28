@@ -1,4 +1,4 @@
-import {Accessor, For, JSX, Ref, Show} from 'solid-js';
+import {For, JSX, Ref, Show} from 'solid-js';
 import {getDirection} from '@helpers/dom/setInnerHTML';
 import classNames from '@helpers/string/classNames';
 import {IconTsx} from '@components/iconTsx';
@@ -9,11 +9,10 @@ import {Dynamic} from 'solid-js/web';
 const className = 'webpage';
 
 // * The footer's button split into buttons of their own, each with its own action (a shared
-// * contact's MESSAGE | ADD) — where the caption stands for the whole box (INSTANT VIEW), these do not
+// * contact's MESSAGE) — where the caption stands for the whole box (INSTANT VIEW), these do not
 export type WebPageFooterButton = {
   content: JSX.Element,
-  ref?: (el: HTMLElement) => void,
-  visible?: Accessor<boolean>
+  ref?: (el: HTMLElement) => void
 };
 
 function WebPageFooter(props: {
@@ -38,11 +37,9 @@ function WebPageFooter(props: {
       {props.buttons ? (
         <For each={props.buttons}>
           {(button) => (
-            <Show when={button.visible?.() ?? true}>
-              <A11yButton ripple class={`${className}-footer-button`} ref={button.ref}>
-                {button.content}
-              </A11yButton>
-            </Show>
+            <A11yButton ripple class={`${className}-footer-button`} ref={button.ref}>
+              {button.content}
+            </A11yButton>
           )}
         </For>
       ) : props.content}

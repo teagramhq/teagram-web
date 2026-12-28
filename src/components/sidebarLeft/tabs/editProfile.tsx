@@ -1,4 +1,4 @@
-import {createEffect, createMemo, createResource, createSignal, JSX, on, onCleanup, onMount, Show} from 'solid-js';
+import {createEffect, createResource, createSignal, JSX, onCleanup, onMount, Show} from 'solid-js';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
@@ -13,9 +13,6 @@ import EditPeer from '@components/editPeer';
 import InputField from '@components/inputField';
 import {UsernameInputField} from '@components/usernameInputField';
 import UsernamesSection from '@components/usernamesSection';
-import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
-import showPickUserPopup from '@components/popups/pickUser';
-import PopupElement from '@components/popups/indexTsx';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import {toastNew} from '@components/toast';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
@@ -109,13 +106,6 @@ const EditProfileForm = (props: {
     tab.listenerSetter.add(field.input)('input', editPeer.handleChange);
   };
 
-  const initialPersonalChannelId: ChatId = userFull.personal_channel_id ?
-    userFull.personal_channel_id.toChatId() :
-    0;
-  const [originalPersonalChannelId, setOriginalPersonalChannelId] = createSignal(initialPersonalChannelId);
-  const [personalChannelId, setPersonalChannelId] = createSignal<ChatId>(initialPersonalChannelId);
-  const [personalChannelTitle, setPersonalChannelTitle] = createSignal<JSX.Element>(i18n('EditProfile.PersonalChannel.Add'));
-  const [hasBirthday, setHasBirthday] = createSignal(!!userFull.birthday);
   const premium = usePremium();
   const [businessWorkHours, setBusinessWorkHours] = createSignal(userFull.business_work_hours);
   const [businessLocation, setBusinessLocation] = createSignal(userFull.business_location);
@@ -171,9 +161,6 @@ const EditProfileForm = (props: {
 
   loadConnectedBot(props.connectedBot);
 
-  const isPersonalChannelChanged = createMemo(() => personalChannelId() !== originalPersonalChannelId());
-  const origIsChanged = editPeer.isChanged;
-  editPeer.isChanged = () => origIsChanged() || isPersonalChannelChanged();
   let saveInProgress = false;
   const originalHandleChange = editPeer.handleChange;
   editPeer.handleChange = () => {
@@ -185,19 +172,6 @@ const EditProfileForm = (props: {
   };
 
   const {setUsername: setPurchaseUsername, element: purchaseEl} = purchaseUsernameCaption();
-
-  let personalChannelTitleVersion = 0;
-  createEffect(on(personalChannelId, async(channelId) => {
-    const version = ++personalChannelTitleVersion;
-    if(channelId) {
-      const title = await wrapPeerTitle({peerId: channelId.toPeerId(true)});
-      if(!cleanedUp && version === personalChannelTitleVersion) {
-        setPersonalChannelTitle(title);
-      }
-    } else {
-      setPersonalChannelTitle(i18n('EditProfile.PersonalChannel.Add'));
-    }
-  }));
 
   let chatAutomationTitleVersion = 0;
   createEffect(() => {
@@ -250,54 +224,6 @@ const EditProfileForm = (props: {
     tab.slider.createTab(hotReloadGuard.tabs.AppChatAutomationTab).open({connectedBot: connectedBot()});
   };
 
-  const openPersonalChannelPicker = async() => {
-    if(cleanedUp) return;
-    let channelIds: ChatId[];
-    try {
-      channelIds = await tab.managers.appProfileManager.getAdminedPersonalChannels();
-    } catch(err) {
-      if(!cleanedUp) {
-        toastNew({langPackKey: 'Error.AnError'});
-      }
-      return;
-    }
-    if(cleanedUp) return;
-
-    if(!channelIds.length && !personalChannelId()) {
-      toastNew({langPackKey: 'EditProfile.PersonalChannel.NoChannels'});
-      return;
-    }
-
-    const peerIds = channelIds.map((id) => id.toPeerId(true));
-
-    showPickUserPopup({
-      titleLangKey: 'EditProfile.PersonalChannel.PickerTitle',
-      peerType: ['custom'],
-      getMoreCustom: async() => ({result: peerIds, isEnd: true}),
-      noSearch: true,
-      onSelect: (chosen) => {
-        if(cleanedUp) return;
-        const newChatId = chosen[0].peerId.toChatId();
-        if(newChatId === personalChannelId()) return;
-        setPersonalChannelId(newChatId);
-        editPeer.handleChange();
-      },
-      footer: () => (
-        <Show when={personalChannelId()}>
-          <PopupElement.FooterButton
-            color="danger"
-            langKey="EditProfile.PersonalChannel.Remove"
-            callback={() => {
-              if(cleanedUp) return;
-              setPersonalChannelId(0);
-              editPeer.handleChange();
-            }}
-          />
-        </Show>
-      )
-    });
-  };
-
   const onSave = async() => {
     if(cleanedUp || saveInProgress) return;
 
@@ -310,9 +236,8 @@ const EditProfileForm = (props: {
       about: bioInputField.value
     };
     const usernameValue = usernameInputField.value;
-    const personalChannelValue = personalChannelId() || undefined;
     const avatarUpload = editPeer.uploadAvatar;
-    type WriteKind = 'profile' | 'username' | 'personalChannel' | 'photo';
+    type WriteKind = 'profile' | 'username' | 'photo';
     const writes: Array<{kind: WriteKind, value?: unknown, promise: Promise<unknown>}> = [];
     const addWrite = (kind: WriteKind, value: unknown, write: () => Promise<unknown> | unknown) => {
       writes.push({kind, value, promise: Promise.resolve().then(write)});
@@ -347,10 +272,6 @@ const EditProfileForm = (props: {
       addWrite('username', usernameValue, () => tab.managers.appUsersManager.updateUsername(usernameValue));
     }
 
-    if(isPersonalChannelChanged()) {
-      addWrite('personalChannel', personalChannelValue, () => tab.managers.appProfileManager.updatePersonalChannel(personalChannelValue));
-    }
-
     try {
       const results = await Promise.allSettled(writes.map((write) => write.promise));
       if(cleanedUp) return;
@@ -382,11 +303,6 @@ const EditProfileForm = (props: {
             break;
           }
 
-          case 'personalChannel': {
-            setOriginalPersonalChannelId((write.value as ChatId | undefined) || 0);
-            break;
-          }
-
           case 'photo': {
             if(editPeer.uploadAvatar === write.value) {
               editPeer.uploadAvatar = undefined;
@@ -407,7 +323,6 @@ const EditProfileForm = (props: {
         lastNameInputField.value !== profileValues.lastName ||
         bioInputField.value !== profileValues.about ||
         usernameInputField.value !== usernameValue ||
-        personalChannelId() !== (personalChannelValue || 0) ||
         !!editPeer.uploadAvatar;
       if(!hasFailure && !usernameInputField.hasSaveError() && !hasUnsubmittedChanges) {
         tab.close();
@@ -468,23 +383,6 @@ const EditProfileForm = (props: {
             }}
           />
         </div>
-        <Show when={!hasBirthday()}>
-          <Row clickable={() => {
-            showBirthdayPopup({
-            onSave: async(date) => {
-              if(await saveMyBirthday(date)) {
-                if(cleanedUp) return true;
-                setHasBirthday(true);
-                  return true;
-                }
-                return false;
-              }
-            });
-          }}>
-            <Row.Icon icon="gift_filled" />
-            <Row.Title>{i18n('EditProfile.AddBirthdayRow')}</Row.Title>
-          </Row>
-        </Show>
       </Section>
 
       <UsernameSection
@@ -504,18 +402,6 @@ const EditProfileForm = (props: {
         peer={user}
         usernameInputField={usernameInputField}
       />
-
-      <Section
-        name="EditProfile.PersonalChannel.Title"
-        caption="EditProfile.PersonalChannel.Description"
-      >
-        <Row clickable={openPersonalChannelPicker}>
-          <Row.Icon icon="newchannel_filled" />
-          <Row.Title titleRight={!personalChannelId() && <span class="primary">{personalChannelTitle()}</span>}>
-            {personalChannelId() ? personalChannelTitle() : i18n('EditProfile.PersonalChannel.Label')}
-          </Row.Title>
-        </Row>
-      </Section>
 
       <Section
         name="TelegramBusiness"
@@ -568,6 +454,7 @@ const UsernameSection = (props: {
   usernameInputFieldRef: (ref: UsernameInputField) => void
 }) => {
   const [tab] = useSuperTab<AppEditProfileTabType>();
+  const signsInWithUsername = !props.user.phone;
 
   const onChange = () => {
     props.editPeer.handleChange();
@@ -589,8 +476,13 @@ const UsernameSection = (props: {
   }, tab.managers);
 
   props.usernameInputFieldRef(inputField);
+  (inputField.input as HTMLInputElement).readOnly = signsInWithUsername;
 
   const captionContent = (() => {
+    if(signsInWithUsername) {
+      return i18n('Teagram.Server.UsernameReadOnly');
+    }
+
     const fragment = document.createDocumentFragment();
     fragment.append(props.purchaseEl, i18n('UsernameHelp'));
     return fragment;

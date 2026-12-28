@@ -331,7 +331,6 @@ describe('DialogsContextMenu on a Community chat row', () => {
       'AddToFolder',
       'ChatList.Context.Pin',
       'ChatList.Context.Unmute',
-      'Archive',
       'Community.RemoveChat',
       'ClearHistory',
       'Delete'

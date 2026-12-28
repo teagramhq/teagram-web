@@ -192,7 +192,6 @@ import {makeContactPhoneFormatter} from '@components/wrappers/formatUserPhone';
 import parseVcard, {isVcardPhoneType} from '@helpers/parseVcard';
 import showContactDetailsPopup from '@components/popups/contactDetails';
 import {copyPhoneNumber} from '@helpers/copyContact';
-import showCreateContactPopup from '@components/popups/createContact';
 import wrapPeerColorPattern from '@components/wrappers/peerColorPattern';
 import showTooltip from '@components/tooltip';
 import wrapTextWithEntities from '@lib/richTextProcessor/wrapTextWithEntities';
@@ -13021,11 +13020,6 @@ export default class ChatBubbles {
       });
     };
     const showDetails = () => showContactDetailsPopup(vcardItems, formatContactPhone);
-    const addContact = () => showCreateContactPopup({
-      firstName: contact.first_name,
-      lastName: contact.last_name,
-      phone
-    });
     const copyPhone = () => copyPhoneNumber(phoneText);
 
     // * The box itself shows the vCard when there is one, as tdesktop's does; otherwise it opens
@@ -13039,31 +13033,15 @@ export default class ChatBubbles {
 
     const footerButton = (
       langKey: LangPackKey,
-      callback: (e: MouseEvent) => void,
-      visible?: () => boolean
+      callback: (e: MouseEvent) => void
     ): WebPageFooterButton => ({
       content: i18n(langKey),
-      ref: (element) => this.webPageClickCallbacks.set(element, callback),
-      visible
+      ref: (element) => this.webPageClickCallbacks.set(element, callback)
     });
 
     let footer: Parameters<typeof WebPageBox>[0]['footer'];
     if(user) {
-      const buttons = [footerButton('SharedContactMessage', openChat)];
-      if(!user.pFlags.self) {
-        // * ADD goes away once they are in the contacts, and comes back if they leave them
-        const [isContact, setIsContact] = createSignal(!!user.pFlags.contact);
-        const onContactsUpdate = (updatedUserId: UserId) => {
-          if(updatedUserId !== userId) return;
-          this.managers.appUsersManager.isContact(userId).then(setIsContact);
-        };
-        rootScope.addEventListener('contacts_update', onContactsUpdate);
-        middleware.onDestroy(() => rootScope.removeEventListener('contacts_update', onContactsUpdate));
-
-        buttons.push(footerButton('SharedContactAdd', addContact, () => !isContact()));
-      }
-
-      footer = {buttons};
+      footer = {buttons: [footerButton('SharedContactMessage', openChat)]};
     } else if(vcardItems.length) {
       // * VIEW CONTACT does what the box does, so it is the box's caption, as INSTANT VIEW is
       footer = {content: i18n('ViewContact')};

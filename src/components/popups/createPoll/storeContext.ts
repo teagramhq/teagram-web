@@ -160,7 +160,7 @@ export const createPollStoreContextValue = (extra: CreatePollContextExtra): Crea
     ],
     showWhoVoted: true,
     allowMultipleAnswers: true,
-    allowAddingOptions: true,
+    allowAddingOptions: false,
     allowRevoting: true,
     shuffleOptions: true,
     hasCorrectAnswer: false,

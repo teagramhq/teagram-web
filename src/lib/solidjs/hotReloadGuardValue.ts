@@ -23,7 +23,6 @@ import PasswordMonkey from '@components/monkeys/password';
 import PasswordInputField from '@components/passwordInputField';
 import PeerProfileAvatars from '@components/peerProfileAvatars';
 import {PeerTitleTsx} from '@components/peerTitleTsx';
-import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
 import {useStickersDropdown} from '@components/popups/createPoll/stickersDropdown';
 import showLimitPopup from '@components/popups/limit';
 import showForwardPopup from '@components/popups/forward';
@@ -31,7 +30,6 @@ import showMyQrCodePopup from '@components/popups/lazyMyQrCode';
 import showPeerProfilePopup from '@components/popups/peerProfile';
 import {showSharingPickerPopup} from '@components/popups/pickUser';
 import showPremiumPopup, {showBusinessPopup} from '@components/popups/premium';
-import showSendGiftPopup from '@components/popups/sendGift';
 import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import showStarsRatingPopup from '@components/popups/starsRating';
 import showStarsPopup from '@components/popups/stars';
@@ -131,11 +129,8 @@ registerHotReloadGuard({
   BusinessHours,
   avatarNew,
   PeerTitleTsx,
-  showSendGiftPopup,
   showStarGiftInfoPopup,
   openEmojiStatusPicker,
-  showBirthdayPopup,
-  saveMyBirthday,
   showMyQrCodePopup,
   useAppSettings,
   ChatType,

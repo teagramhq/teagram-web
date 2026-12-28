@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   fields: {} as Record<string, any>,
   usernameField: undefined as any,
   toastNew: vi.fn(),
-  personalChannelPicker: undefined as any,
   globalUpdateUsername: vi.fn()
 }));
 
@@ -149,21 +148,6 @@ vi.mock('@components/usernameInputField', async(importOriginal) => {
   };
 });
 
-vi.mock('@components/popups/birthday', () => ({
-  default: vi.fn(),
-  saveMyBirthday: vi.fn()
-}));
-
-vi.mock('@components/popups/pickUser', () => ({
-  default: (options: any) => {
-    mocks.personalChannelPicker = options;
-  }
-}));
-
-vi.mock('@components/popups/indexTsx', () => ({
-  default: {FooterButton: () => <button />}
-}));
-
 vi.mock('@components/wrappers/peerTitle', () => ({
   default: vi.fn().mockResolvedValue('Channel')
 }));
@@ -224,10 +208,7 @@ function makeTab(options: {
   updateProfile?: () => Promise<unknown>,
   updateUsername?: (username: string) => Promise<unknown>,
   checkUsername?: (username: string) => Promise<boolean>,
-  updatePersonalChannel?: (channelId?: number) => Promise<unknown>,
-  uploadProfilePhoto?: (photo: any) => Promise<unknown>,
-  getAdminedPersonalChannels?: () => Promise<number[]>,
-  personalChannelId?: number
+  uploadProfilePhoto?: (photo: any) => Promise<unknown>
 } = {}) {
   const content = document.createElement('div');
   const appUsersManager = {
@@ -236,9 +217,7 @@ function makeTab(options: {
   };
   const appProfileManager = {
     updateProfile: vi.fn(options.updateProfile || (() => Promise.resolve(undefined))),
-    updatePersonalChannel: vi.fn(options.updatePersonalChannel || (() => Promise.resolve(undefined))),
-    uploadProfilePhoto: vi.fn(options.uploadProfilePhoto || (() => Promise.resolve(undefined))),
-    getAdminedPersonalChannels: vi.fn(options.getAdminedPersonalChannels || (() => Promise.resolve([20])))
+    uploadProfilePhoto: vi.fn(options.uploadProfilePhoto || (() => Promise.resolve(undefined)))
   };
 
   mocks.tab = {
@@ -252,13 +231,12 @@ function makeTab(options: {
         first_name: 'Ada',
         last_name: 'Lovelace',
         username: 'operator',
+        phone: '15550000000',
         status: {_: 'userStatusEmpty'}
       },
       userFull: {
         _: 'userFull',
         about: 'mathematician',
-        personal_channel_id: options.personalChannelId,
-        personal_channel_message: undefined,
         birthday: undefined
       },
       connectedBot: undefined
@@ -304,20 +282,10 @@ function enter(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText'}));
 }
 
-async function selectPersonalChannel(content: HTMLElement, id = 20) {
-  const channelRow = [...content.querySelectorAll<HTMLElement>('.row')]
-    .find((element) => element.textContent?.includes('EditProfile.PersonalChannel.Label'));
-  channelRow?.click();
-  await flushPromises();
-  mocks.personalChannelPicker.onSelect([{peerId: {toChatId: () => id}}]);
-  await flushPromises();
-}
-
 beforeEach(() => {
   vi.useFakeTimers();
   mocks.fields = {};
   mocks.usernameField = undefined;
-  mocks.personalChannelPicker = undefined;
   mocks.editPeer = undefined;
   mocks.globalUpdateUsername.mockReset();
   mocks.toastNew.mockReset();
@@ -534,44 +502,6 @@ describe('profile save outcomes', () => {
     expect(bio.isChanged()).toBe(true);
     expect(username.originalValue).toBe('newhandle');
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
-  });
-
-  it('records personal channel success while keeping a refused username pending', async() => {
-    const {tab, content, button, appProfileManager} = await mountEditor({
-      updateUsername: () => Promise.reject({type: 'USERNAME_IMMUTABLE'}),
-      updatePersonalChannel: () => Promise.resolve(undefined)
-    });
-    await selectPersonalChannel(content);
-    enter(mocks.usernameField.input, 'newhandle');
-
-    simulateClickEvent(button);
-    await flushPromises();
-
-    expect(tab.close).not.toHaveBeenCalled();
-    expect(appProfileManager.updatePersonalChannel).toHaveBeenCalledTimes(1);
-    expect(appProfileManager.updatePersonalChannel).toHaveBeenCalledWith(20);
-    expect(mocks.usernameField.originalValue).toBe('operator');
-    expect(mocks.toastNew).not.toHaveBeenCalled();
-
-    simulateClickEvent(button);
-    await flushPromises();
-
-    expect(appProfileManager.updatePersonalChannel).toHaveBeenCalledTimes(1);
-    expect(tab.close).not.toHaveBeenCalled();
-  });
-
-  it('reports a personal channel failure without closing', async() => {
-    const {tab, content, button} = await mountEditor({
-      updatePersonalChannel: () => Promise.reject(new Error('private channel detail'))
-    });
-    await selectPersonalChannel(content);
-
-    simulateClickEvent(button);
-    await flushPromises();
-
-    expect(tab.close).not.toHaveBeenCalled();
-    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
-    expect(document.body.innerHTML).not.toContain('private channel detail');
   });
 
   it('reports a photo failure without closing', async() => {

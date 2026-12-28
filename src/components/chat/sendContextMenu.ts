@@ -29,20 +29,16 @@ export function mountSendMenu(element: HTMLElement, trigger: HTMLElement, direct
 }
 
 export default class SendMenu {
-  private type: 'schedule' | 'reminder';
-  private isPaid: boolean;
+  private isSelf: boolean;
   private middlewareHelper: MiddlewareHelper;
 
   constructor(private options: {
     onSilentClick: () => void,
-    onScheduleClick: () => void,
-    onSendWhenOnlineClick?: () => void,
     middleware: Middleware,
     openSide: ButtonMenuDirection,
     onContextElement: HTMLElement,
     onOpen?: () => boolean,
     onToggle?: (open: boolean) => void,
-    canSendWhenOnline?: () => boolean | Promise<boolean>,
     withEffects?: () => boolean,
     // * no room past the menu's end: the effects bar keeps over the menu, with no bubble at the button
     effectsWithinMenu?: () => boolean,
@@ -53,9 +49,8 @@ export default class SendMenu {
     this.createMenu();
   }
 
-  public setPeerParams(params: {peerId: PeerId, isPaid: boolean}) {
-    this.type = params.peerId === rootScope.myId ? 'reminder' : 'schedule';
-    this.isPaid = params.isPaid;
+  public setPeerParams(params: {peerId: PeerId}) {
+    this.isSelf = params.peerId === rootScope.myId;
   }
 
   private createButtons(): ButtonMenuItemOptionsVerifiable[] {
@@ -63,22 +58,7 @@ export default class SendMenu {
       icon: 'mute',
       text: 'Chat.Send.WithoutSound',
       onClick: this.options.onSilentClick,
-      verify: () => this.type === 'schedule'
-    }, {
-      icon: 'schedule',
-      text: 'Chat.Send.ScheduledMessage',
-      onClick: this.options.onScheduleClick,
-      verify: () => this.type === 'schedule' && !this.isPaid
-    }, {
-      icon: 'schedule',
-      text: 'Chat.Send.SetReminder',
-      onClick: this.options.onScheduleClick,
-      verify: () => this.type === 'reminder'
-    }, {
-      icon: 'online',
-      text: 'Schedule.SendWhenOnline',
-      onClick: this.options.onSendWhenOnlineClick,
-      verify: async() => this.type === 'schedule' && (await this.options.canSendWhenOnline?.()) && !this.isPaid
+      verify: () => !this.isSelf
     }, {
       icon: 'crossround',
       text: 'Effect.Remove',
@@ -111,17 +91,23 @@ export default class SendMenu {
         }
 
         cancelEvent(e);
-        await Promise.all(buttons.map(async(button) => {
+        const shown = await Promise.all(buttons.map(async(button) => {
           const result = await verifyMenuItem(button);
           button.element.classList.toggle('hide', !result);
+          return result;
         }));
+        const withEffects = !!this.options.withEffects?.();
+        // * nothing to offer in Saved Messages: no empty menu
+        if(!withEffects && !shown.some(Boolean)) {
+          return;
+        }
 
         const middlewareHelper = getMiddleware();
         const middleware = middlewareHelper.get();
 
         const reactionsMenuPosition = 'horizontal';
         let reactionsMenu: ChatReactionsMenu;
-        if(this.options.withEffects?.()) {
+        if(withEffects) {
           reactionsMenu = new ChatReactionsMenu({
             managers,
             type: reactionsMenuPosition,
