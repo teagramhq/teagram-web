@@ -1,6 +1,6 @@
 import {getCommonDatabaseState} from '@config/databases/state';
 import {getActiveServerId} from '@config/serverContext';
-import type {AppTheme, State, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
+import type {AppTheme, StateSettings} from '@config/state'; // * only the type: the module needs a `document`, workers have none
 import noop from '@helpers/noop';
 import validateInitObject from '@helpers/object/validateInitObject';
 import type AppStateManager from '@appManagers/appStateManager';
@@ -52,11 +52,11 @@ function toPageSettings({takenSignInTheme, ...settings}: SettingsRecord): PageSe
   return settings;
 }
 
-/** The themes of the sign-in card a server has taken while this worker runs, whether or not that is recorded */
-const takenThemes = new WeakSet<SignInTheme>();
+/** When each theme of the sign-in card was picked that a server has taken while this worker runs, recorded or not */
+const takenThemes = new Set<string>();
 
 export function isSignInThemeTaken(picked: SignInTheme) {
-  return takenThemes.has(picked);
+  return takenThemes.has(picked?.when);
 }
 
 /**
@@ -69,7 +69,7 @@ async function readSignInTheme(picked: SignInTheme, settings: SettingsRecord) {
   // * counts as taken, so the tab forgets it: kept for later, it would go over what the user has chosen meanwhile
   const isTaken = await getTakenThemeStore().get(picked.when).catch((error) => {
     log.error('failed to read which themes of the sign-in card are taken', error);
-    takenThemes.add(picked);
+    takenThemes.add(picked.when);
     return true;
   });
   if(!isTaken) return picked;
@@ -80,7 +80,7 @@ async function readSignInTheme(picked: SignInTheme, settings: SettingsRecord) {
  * once would drop one another's from a list
  */
 export function takeSignInTheme(picked: SignInTheme) {
-  takenThemes.add(picked); // * the tab is told to forget it, whatever becomes of the record
+  takenThemes.add(picked.when); // * the tab is told to forget it, whatever becomes of the record
   return getTakenThemeStore().save(picked.when, true);
 }
 
@@ -88,12 +88,15 @@ export function takeSignInTheme(picked: SignInTheme) {
  * What this custom server has saved, or what the default one has while it has saved none, with the passcode part of
  * the default one. Rejects when its own cannot be read, which is not the same as having saved none
  */
-async function readSettings(pageSettings?: StateSettings): Promise<StateSettings> {
-  const own = await commonStateStorage.getStrict('settings');
+async function readSettings(pageSettings?: StateSettings): Promise<SettingsRecord> {
+  const own: SettingsRecord = await commonStateStorage.getStrict('settings');
   // * the default one's are read here only where no page has given them
   const page = pageSettings ?? await readPageStoreSettings();
   const settings = own ?? page;
-  return settings && {...settings, passcode: page?.passcode};
+  if(!settings) return;
+  const {passcode, ...rest} = settings;
+  // * no key rather than an empty one where there is no such part: what a page is sent goes over what it has
+  return (page ? {...rest, passcode: page.passcode} : rest) as SettingsRecord;
 }
 
 function withSignInTheme(settings: StateSettings, picked: SignInTheme): SettingsRecord {
@@ -112,7 +115,7 @@ async function start(
 ) {
   const [manager] = managers;
   // * after a failed read what is in memory is not the server's: it is read again, and the changes made to it are lost
-  let {settings} = manager.isSavingSettings() ? await manager.getState() : {} as State;
+  let settings: SettingsRecord = manager.isSavingSettings() ? (await manager.getState()).settings : undefined;
   try {
     const isKept = !!settings;
     if(!isKept) {
@@ -140,7 +143,7 @@ async function start(
     // * the same write, made to say when it fails: a plain one only logs it
     await commonStateStorage.setDurably({settings});
     // * only once it is saved, so a theme that is not stays to be taken again
-    signInTheme && (settings as SettingsRecord).takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
+    signInTheme && settings.takenSignInTheme === signInTheme.when && await takeSignInTheme(signInTheme);
   } catch(error) {
     log.error('failed to save the settings at the start', error); // * which goes on with them all the same
   }

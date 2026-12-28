@@ -824,6 +824,16 @@ describe('the settings of a custom server and of the default one', () => {
     expect((await start('default')).settings).toMatchObject({theme: 'tinted', messagesTextSize: 14});
   });
 
+  it('draws the first paint without emptying the passcode part of the page when the default one has saved nothing', async() => {
+    await write(OWN, 'settings', savedSettings({theme: 'night'}));
+
+    const tab = await start();
+
+    expect(tab.lockScreenSettings).toMatchObject({theme: 'night'});
+    // * what the page is sent goes over its own, so an empty key would take that away
+    expect(tab.lockScreenSettings).not.toHaveProperty('passcode');
+  });
+
   it('turning the passcode on writes only its part to the store of the default one', async() => {
     await write(COMMON, 'settings', savedSettings({messagesTextSize: 14}));
     await write(OWN, 'settings', savedSettings({messagesTextSize: 18, theme: 'night'}));
