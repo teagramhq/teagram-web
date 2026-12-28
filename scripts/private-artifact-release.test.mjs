@@ -876,7 +876,7 @@ describe('private artifact fonts', () => {
       const source = readFileSync(join(repositoryRoot, 'public/assets/fonts', name));
       const artifact = readFileSync(join(directory, 'assets/fonts', name));
       expect(source.length).toBeGreaterThan(0);
-      expect(artifact).toEqual(source);
+      expect(artifact.equals(source), name).toBe(true);
     }
 
     const server = createServer(express.static(directory, {fallthrough: false}));
@@ -895,9 +895,8 @@ describe('private artifact fonts', () => {
         });
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')?.split(';')[0]).toBe(mime);
-        expect(Buffer.from(await response.arrayBuffer())).toEqual(
-          readFileSync(join(repositoryRoot, 'public/assets/fonts', name))
-        );
+        const served = Buffer.from(await response.arrayBuffer());
+        expect(served.equals(readFileSync(join(repositoryRoot, 'public/assets/fonts', name))), name).toBe(true);
       }
     } finally {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
