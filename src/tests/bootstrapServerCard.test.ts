@@ -3667,3 +3667,56 @@ describe('a switch from another saved server to Teagram\'s that failed', () => {
     expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
   });
 });
+
+describe('"Use another server" after a failed switch', () => {
+  const OWN_ALIAS = 'server.teagram.io';
+
+  it('checks a saved server that never connected again, and warns again', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => {
+      if(host === OWN) throw new Error('offline');
+      return profile(host, 'mismatch');
+    });
+    mocks.showBootDialog.mockResolvedValue(false);
+    const {card, dependencies} = await setup();
+    await card.saved(OTHER, 0, OTHER);
+    press('Use Teagram\'s server');
+    await vi.waitFor(() => expect(button('Use another server')).toBeDefined());
+    press('Use another server');
+    await vi.waitFor(() => expect(hostField()?.value).toBe(OTHER));
+    expect(button('Cancel')).toBeUndefined();
+
+    press('Next');
+
+    await vi.waitFor(() => expect(mocks.showBootDialog).toHaveBeenCalledTimes(2));
+    expect(mocks.resolveServerProfile.mock.calls.map(([host]) => host)).toEqual([OTHER, OWN, OTHER]);
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['web.teagram.io saved', OWN],
+    ['no saved server', undefined]
+  ])('opens an invite without a host on Teagram\'s server after server.teagram.io failed, with %s', async(_name, saved) => {
+    if(saved) localStorage.setItem(SERVER_CHOICE_KEY, saved);
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockImplementation(async(host: string) => profile(host));
+    const {card, dependencies, capture} = await setup();
+    await withRealDrop(dependencies);
+    await card.change(saved);
+    type(hostField(), OWN_ALIAS);
+    press('Next');
+    await vi.waitFor(() => expect(button('Use another server')).toBeDefined());
+    press('Use another server');
+    await vi.waitFor(() => expect(hostField()).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const invite = inviteLink();
+
+    capture.capturePrivateUsernameInviteFragment(invite);
+
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledWith(OWN, 'default', expect.anything()));
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+    expect(dependencies.dropWaitingLink).not.toHaveBeenCalledWith(OWN_ALIAS, expect.anything(), expect.anything());
+    expect(dependencies.dropWaitingLink).not.toHaveBeenCalledWith(OWN_ALIAS, false);
+  });
+});

@@ -245,6 +245,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let cardHost: string;
   // "Use another server" was asked for, so no account is being added, whatever slot the tab is on
   let changing = false;
+  // the server the app left for the field: the only one "Cancel" and "Next" go back to unchecked
+  let connectedHost: string;
   const addingAccount = () => !changing && dependencies.addingAccount();
 
   // Until the app's card stands in this one's place, nothing else handles such a link. Nor, after it,
@@ -590,8 +592,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         leaveForServerField(host, view.username);
         return;
       }
-      // after a failed switch from another saved server, the field is over that one, not over `host`
-      void change(savedOtherServer() || host, initialChoice);
+      // after a failed switch the field is over the server saved, never over `host`
+      void change(savedOtherServer() || DEFAULT_SERVER_HOST, initialChoice);
     };
     onCreateAccount = onCancel = onHostInput = () => {};
     onOtherLink = (_linkHost, fragment) => {
@@ -1208,10 +1210,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   // "Use another server", before the app or from it: S1 from Teagram's server, S8 from another one
+  // that was connected. One that never was is checked again, with no "Cancel"
   async function change(saved?: string, baseline?: string) {
     changing = true;
     const other = !!saved && !isOwnServerHost(saved);
-    const {view} = await field({saved, value: other ? saved : '', cancel: other, baseline});
+    const {view} = await field({saved, value: other ? saved : '', cancel: other && saved === connectedHost, baseline});
     if(saved && !view.username) view.username = takeUsernameDraft(saved);
     view.show();
     view.focusHost(true);
@@ -1236,7 +1239,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       card?.view.handOver(() => false);
     },
 
-    change,
+    change(saved?: string, baseline?: string) {
+      connectedHost = saved;
+      return change(saved, baseline);
+    },
 
     saved: openSaved,
 

@@ -772,6 +772,44 @@ describe('private username sign-in card', () => {
     expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
   });
 
+  it.each([
+    ['is read before the guest restore answers', false],
+    ['is read after the guest restore answered', true]
+  ])('opens "Create account" and sends no name when an invite opened while "Next" waits %s', async(_name, readLate) => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    let restored: (result: {kind: 'noGuest'}) => void;
+    let decoded: () => void;
+    mocks.reauthenticateGuest.mockReturnValueOnce(new Promise((resolve) => restored = resolve));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    if(readLate) {
+      mocks.loadFragmentLinks.mockReturnValue(new Promise((resolve) => decoded = () => resolve({
+        decodeV1InviteSecret: mocks.decodeV1InviteSecret
+      })));
+    }
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+
+    capturePrivateUsernameInviteFragment(encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)}));
+    await flushAuthFlow();
+    restored({kind: 'noGuest'});
+    await flushAuthFlow();
+    decoded?.();
+
+    await vi.waitFor(() => expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]')?.value).toBe(secret));
+    await flushAuthFlow();
+    expect(document.querySelector('input[aria-label="Display name"]')).not.toBeNull();
+    expect(input.readOnly).toBe(false);
+    expect((button('Create account') as HTMLButtonElement).getAttribute('aria-disabled')).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
   it('lets a failed key exchange start again for a press of "Next", not by itself', async() => {
     mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
     const input = mount();

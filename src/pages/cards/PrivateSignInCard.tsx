@@ -243,6 +243,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   let cancelFocus: (() => void) | undefined;
   let guestRestorePromise: Promise<boolean> = Promise.resolve(false);
   let guestActionWaiting = false;
+  // takes back what "Next" or "Create account" still waits to send
+  let takeBackSubmit: () => void;
   let guestAuthorized = false;
 
   function getUsernameIssue(username: string): 'invalid' | undefined {
@@ -462,9 +464,16 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       setNameWaiting(waiting);
     };
     hold(true);
+    let takenBack = false;
+    takeBackSubmit = () => {
+      takenBack = true;
+      guestActionWaiting = false;
+      hold(false);
+    };
     guestActionWaiting = true;
     await guestRestorePromise;
     guestActionWaiting = false;
+    if(takenBack) return;
     if(cancelled || guestAuthorized || submitting() || guestSubmitting()) {
       hold(false);
       return;
@@ -473,12 +482,14 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     if(pendingV1InviteFragment) {
       if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
       await v1InviteLoadPromise;
+      if(takenBack) return;
       if(v1InviteLoadFailed) {
         hold(false);
         showError('network');
         return;
       }
     }
+    takeBackSubmit = undefined;
     hold(false);
 
     const isCreatingAccount = creatingAccount();
@@ -855,6 +866,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
       if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
+      // the newer action wins: what waits to be sent is not, as the invite opens "Create account"
+      if(!registrationConfigLoaded || configuredRegistrationMode !== 'closed') takeBackSubmit?.();
 
       setV1InviteSecretFromLink(secret);
       setV1InviteHostFromLink(inviteHost);
