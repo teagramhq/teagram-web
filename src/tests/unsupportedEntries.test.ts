@@ -3,6 +3,8 @@ import '@helpers/peerIdPolyfill';
 import ChatTopbar from '@components/chat/topbar';
 import SendMenu from '@components/chat/sendContextMenu';
 import DialogsSelection from '@components/dialogsSelection';
+import ChatContextMenu from '@components/chat/contextMenu';
+import rootScope from '@lib/rootScope';
 import {AppPeersManager} from '@appManagers/appPeersManager';
 
 // * the entries the server cannot serve are not built at all
@@ -64,6 +66,29 @@ test('the send menu offers no scheduling, only Send Without Sound and removing a
 test('a selection of chats cannot be archived', () => {
   const items = (DialogsSelection.prototype as any).getMenuItems.call({});
   expect(items.map((item: any) => item.action)).not.toContain('archive');
+});
+
+describe('reactions in Saved Messages', () => {
+  const self = (1 as UserId).toPeerId(false);
+  const isSavedTags = (peerId: PeerId, reactions?: {pFlags: {reactions_as_tags?: true}}) => {
+    rootScope.myId = self;
+    const menu = Object.assign(Object.create(ChatContextMenu.prototype), {message: {peerId, reactions}});
+    return menu.isSavedTags();
+  };
+
+  test('are tags, with no picker, until a message has ordinary ones', () => {
+    expect(isSavedTags(self)).toBe(true);
+    expect(isSavedTags(self, {pFlags: {reactions_as_tags: true}})).toBe(true);
+    expect(isSavedTags(self, {pFlags: {}})).toBe(false);
+  });
+
+  test('keep the picker out of the message menu only for tags', () => {
+    expect(read('components/chat/contextMenu.ts')).toMatch(/!this\.isSavedTags\(\) &&\s*!this\.reactionElement/);
+  });
+
+  test('are never tags anywhere else', () => {
+    expect(isSavedTags((2 as UserId).toPeerId(false))).toBe(false);
+  });
 });
 
 describe('pinning', () => {

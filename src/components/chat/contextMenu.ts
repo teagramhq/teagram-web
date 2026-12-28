@@ -723,6 +723,12 @@ export default class ChatContextMenu {
     }, reactionElement);
   }
 
+  /** in Saved Messages a message holds tags until it has ordinary reactions */
+  private isSavedTags() {
+    const reactions = (this.message as Message.message).reactions;
+    return this.message.peerId === rootScope.myId && (!reactions || !!reactions.pFlags.reactions_as_tags);
+  }
+
   private highlightPollAnswer() {
     if(!this.pollAnswer || !this.bubble) return;
 
@@ -1910,8 +1916,8 @@ export default class ChatContextMenu {
       !isEphemeralMessage(this.message) &&
       // a welcome template's id is no message's id: nothing to react to (desktop's `canReact`)
       !(this.message as Message.message).pFlags.welcome_template &&
-      // * reactions in Saved Messages are tags, which the server does not keep
-      this.message.peerId !== rootScope.myId &&
+      // * the server does not keep tags
+      !this.isSavedTags() &&
       !this.reactionElement
     ) {
       const reactionsMessage = this.message._ === 'message' ?
