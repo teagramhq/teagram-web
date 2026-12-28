@@ -1910,10 +1910,10 @@ export default class ChatContextMenu {
       !isEphemeralMessage(this.message) &&
       // a welcome template's id is no message's id: nothing to react to (desktop's `canReact`)
       !(this.message as Message.message).pFlags.welcome_template &&
+      // * reactions in Saved Messages are tags, which the server does not keep
+      this.message.peerId !== rootScope.myId &&
       !this.reactionElement
     ) {
-      const reactions = this.message.reactions;
-      const tags = this.message.peerId === rootScope.myId && (!reactions || reactions.pFlags.reactions_as_tags);
       const reactionsMessage = this.message._ === 'message' ?
         await this.managers.appMessagesManager.getGroupsFirstMessage(this.message) :
         this.message;
@@ -1934,20 +1934,11 @@ export default class ChatContextMenu {
             return;
           }
 
-          if(!rootScope.premium && tags) {
-            hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-            return;
-          }
-
           this.chat.sendReaction({message: reactionsMessage, reaction});
         },
-        // what is set, rather than asked to get Premium for, flies to the message
         onPick: (reaction, source) => {
-          if(rootScope.premium || !tags) {
-            holdReactionFlight({reaction, source, message: reactionsMessage, scrollable: this.chat.bubbles.scrollable.container});
-          }
-        },
-        isTags: tags
+          holdReactionFlight({reaction, source, message: reactionsMessage, scrollable: this.chat.bubbles.scrollable.container});
+        }
       });
       await reactionsMenu.init(reactionsMessage);
       // element.prepend(reactionsMenu.widthContainer);

@@ -480,7 +480,7 @@ const UsernameSection = (props: {
 
   const captionContent = (() => {
     if(signsInWithUsername) {
-      return i18n('Teagram.Server.UsernameReadOnly');
+      return i18n('Teagram.Server.UsernameReadOnlyHelp');
     }
 
     const fragment = document.createDocumentFragment();

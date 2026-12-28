@@ -1,4 +1,4 @@
-import {For, JSX, Ref, Show} from 'solid-js';
+import {For, JSX, Ref} from 'solid-js';
 import {getDirection} from '@helpers/dom/setInnerHTML';
 import classNames from '@helpers/string/classNames';
 import {IconTsx} from '@components/iconTsx';

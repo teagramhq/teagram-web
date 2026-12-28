@@ -191,6 +191,7 @@ import WebPageBox, {WebPageFooterButton} from '@components/wrappers/webPage';
 import {makeContactPhoneFormatter} from '@components/wrappers/formatUserPhone';
 import parseVcard, {isVcardPhoneType} from '@helpers/parseVcard';
 import showContactDetailsPopup from '@components/popups/contactDetails';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import {copyPhoneNumber} from '@helpers/copyContact';
 import wrapPeerColorPattern from '@components/wrappers/peerColorPattern';
 import showTooltip from '@components/tooltip';
@@ -4139,25 +4140,9 @@ export default class ChatBubbles {
       return;
     }
 
-    const callDiv: HTMLElement = findUpClassName(target, 'bubble-call');
-    if(callDiv) {
-      const conferenceMsgId = +callDiv.dataset.conferenceMsgId;
-      if(conferenceMsgId) {
-        // tdesktop resolves the conference from its invite message on any
-        // click on the bubble (history_view_call.cpp:71 -> resolveConferenceCall).
-        // `joinConference` owns the support gate, the confirmation and the
-        // dead-link toast, and rethrows what it already reported.
-        this.chat.appImManager.joinConference({
-          _: 'inputGroupCallInviteMessage',
-          msg_id: conferenceMsgId
-        }, {
-          // The invite's sender is who the confirmation names as inviting us.
-          inviterPeerId: this.chat.getMessage(bubbleFullMid)?.fromId
-        }).catch(noop);
-      } else {
-        this.chat.appImManager.callUser(this.peerId.toUserId(), callDiv.dataset.type as any);
-      }
-
+    // * an old call message: the server places no calls
+    if(findUpClassName(target, 'bubble-call')) {
+      showFeatureUnavailableToast();
       return;
     }
 
