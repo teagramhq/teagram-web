@@ -25,6 +25,9 @@ import {
 import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
+// Its database is named as it loads. Loaded here, before a server is set, so that the page of any server
+// keeps its passcode record, language and notification keys in `tweb-common`
+import '@lib/commonStateStorage';
 import '@/materialize.scss';
 import '@/scss/style.scss';
 import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
