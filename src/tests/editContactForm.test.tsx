@@ -176,6 +176,16 @@ describe('the contact form', () => {
     expect(container.querySelector('.btn-primary.danger')).not.toBeNull();
   });
 
+  it('offers an existing contact no photo to set or suggest, and no birthday to suggest', async() => {
+    const {container} = await openForm({isContact: true});
+
+    for(const key of ['SetPhotoFor', 'SuggestPhotoFor', 'SuggestBirthdayRow']) {
+      expect(container.innerHTML).not.toContain(key);
+    }
+    expect([...container.querySelectorAll('.btn-primary')].map((button) => button.classList.contains('danger')))
+    .toEqual([true]);
+  });
+
   it('stays open with a working button when the contact cannot be added', async() => {
     const {server, saveButton, close} = await openForm({refuseAdd: true});
     vi.spyOn(console, 'error').mockImplementation(() => {});

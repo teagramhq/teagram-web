@@ -263,4 +263,59 @@ describe('EditChat removed users summary', () => {
       expect(findRemovedUsersSubtitle(container)).toBe('1');
     });
   });
+
+  async function rowsOf(chat: {_: 'chat' | 'channel', pFlags: any}) {
+    mocks.chat.mockResolvedValue({id: chatId, title: 'Test', photo: {_: 'chatPhotoEmpty'}, date: 1, ...chat});
+    mocks.chatFull.mockResolvedValue({
+      _: chat._ === 'chat' ? 'chatFull' : 'channelFull',
+      id: chatId,
+      about: '',
+      pFlags: {},
+      participants_count: 4,
+      available_reactions: {_: 'chatReactionsNone'}
+    });
+    await renderTab();
+    await vi.waitFor(() => expect(container.textContent).toContain('PeerInfo.Administrators'));
+    return container.textContent;
+  }
+
+  // * every right is held here, so only what the server cannot serve is missing
+  const unsupported = [
+    'WelcomeMessages.Title',
+    'PeerInfo.Discussion',
+    'LinkedChannel',
+    'ChannelDirectMessages.Settings.Title',
+    'RecentActions',
+    'ChannelAutotranslation'
+  ];
+
+  it('offers a channel its type and invite links, and nothing the server lacks', async() => {
+    const text = await rowsOf({_: 'channel', pFlags: {creator: true, broadcast: true}});
+
+    expect(text).toContain('ChannelType');
+    expect(text).toContain('InviteLinks');
+    for(const key of unsupported) {
+      expect(text).not.toContain(key);
+    }
+  });
+
+  it('offers a supergroup its type, invite links, permissions and history', async() => {
+    const text = await rowsOf({_: 'channel', pFlags: {creator: true, megagroup: true}});
+
+    for(const key of ['GroupType', 'InviteLinks', 'ChannelPermissions', 'ChatHistory']) {
+      expect(text).toContain(key);
+    }
+    for(const key of unsupported) {
+      expect(text).not.toContain(key);
+    }
+  });
+
+  it('offers a basic group no type, invite links or history, which need a supergroup', async() => {
+    const text = await rowsOf({_: 'chat', pFlags: {creator: true}});
+
+    expect(text).toContain('ChannelPermissions');
+    for(const key of ['GroupType', 'InviteLinks', 'ChatHistory', ...unsupported]) {
+      expect(text).not.toContain(key);
+    }
+  });
 });

@@ -107,7 +107,7 @@ vi.mock('@components/editPeer', () => ({
 }));
 
 vi.mock('@components/section', () => ({
-  default: (props: any) => <section>{props.children}</section>
+  default: (props: any) => <section>{props.children}{props.caption}</section>
 }));
 
 vi.mock('@components/rowTsx', () => {
@@ -208,7 +208,8 @@ function makeTab(options: {
   updateProfile?: () => Promise<unknown>,
   updateUsername?: (username: string) => Promise<unknown>,
   checkUsername?: (username: string) => Promise<boolean>,
-  uploadProfilePhoto?: (photo: any) => Promise<unknown>
+  uploadProfilePhoto?: (photo: any) => Promise<unknown>,
+  phone?: string
 } = {}) {
   const content = document.createElement('div');
   const appUsersManager = {
@@ -231,7 +232,7 @@ function makeTab(options: {
         first_name: 'Ada',
         last_name: 'Lovelace',
         username: 'operator',
-        phone: '15550000000',
+        phone: 'phone' in options ? options.phone : '15550000000',
         status: {_: 'userStatusEmpty'}
       },
       userFull: {
@@ -443,6 +444,23 @@ describe('profile save outcomes', () => {
     expect(firstName.isChanged()).toBe(true);
     expect(button.classList.contains('is-visible')).toBe(true);
     expect(button.disabled).toBe(false);
+  });
+
+  it('shows the username of an account that signs in with it read-only, and says why', async() => {
+    const {content} = await mountEditor({phone: undefined});
+    const input = mocks.usernameField.input as HTMLInputElement;
+
+    expect(input.readOnly).toBe(true);
+    expect(input.value).toBe('operator');
+    expect(content.textContent).toContain('Teagram.Server.UsernameReadOnlyHelp');
+  });
+
+  it('lets an account that signs in by phone change its username, with no birthday or channel row', async() => {
+    const {content} = await mountEditor();
+
+    expect((mocks.usernameField.input as HTMLInputElement).readOnly).toBe(false);
+    expect(content.innerHTML).not.toContain('AddBirthdayRow');
+    expect(content.innerHTML).not.toContain('PersonalChannel');
   });
 
   it('closes once after a successful name-only save', async() => {

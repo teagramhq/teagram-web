@@ -208,6 +208,14 @@ describe('DialogsContextMenu on a Community chat row', () => {
     mocks.getDeleteButtonText.mockResolvedValue('DeleteChat');
   });
 
+  it.each([0, 1])('offers neither archiving nor unarchiving a chat of folder %s', async(folderId) => {
+    mocks.dialogs.get(+peerId).folder_id = folderId;
+    const buttons = await openMenu(makeRow({peerId}));
+
+    expect(texts(buttons)).not.toContain('Archive');
+    expect(texts(buttons)).not.toContain('Unarchive');
+  });
+
   it('offers the regular dialog actions on a joined chat', async() => {
     const buttons = await openMenu(makeRow({
       peerId,
