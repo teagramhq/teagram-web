@@ -19,6 +19,7 @@ import {
   SERVER_READY_KEY,
   SERVER_REGISTER_AFTER_SELECTION_KEY,
   SERVER_RESTORE_FOCUS_KEY,
+  SERVER_TARGET_KEY,
   storeSavedServerTarget,
   writeServerPin
 } from '@config/serverSelection';
@@ -29,7 +30,9 @@ import {
   dropPrivateUsernameInvite,
   getCapturedPrivateUsernameInvite,
   getPrivateUsernameInviteCaptureCount,
+  isPrivateUsernameInviteForElsewhere,
   markPrivateUsernameInviteForElsewhere,
+  reservePrivateUsernameInvite,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
 import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
@@ -156,6 +159,28 @@ function controlledByAnotherServer(id: string) {
   return !!controller && !isServiceWorkerForServer(controller, id);
 }
 
+// The checked target, the choice and the profile ID, all or none: a reload starts from them
+function writeSavedServer(host: string, id: string, server: DiscoveredServer) {
+  const previous = [SERVER_CHOICE_KEY, SERVER_TARGET_KEY].map((key) => [key, localStorage.getItem(key)] as const);
+  try {
+    // the largest write goes first: storage that refuses it has changed nothing
+    storeSavedServerTarget(server);
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
+  } catch(error) {
+    // newest first, so each one has the room it had
+    previous.forEach(([key, value]) => {
+      try {
+        if(value === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, value);
+      } catch(restoreError) {
+        console.error('Could not restore the saved server', restoreError);
+      }
+    });
+    throw error;
+  }
+}
+
 // every tab writes the choice under one lock, so none overwrites what another has just saved. A
 // switch also drops the workers under it, so none drops those of a server another tab just saved
 function withChoiceLock(write: () => void | Promise<void>): Promise<void> | void {
@@ -223,7 +248,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const addingAccount = () => !changing && dependencies.addingAccount();
 
   // Until the app's card stands in this one's place, nothing else handles such a link.
-  function linkOpened(opened = true) {
+  function linkOpened(opened = true): Promise<void> | void {
     if(!card) missed = true;
     if(!card || card.view.gone) return;
     const other = appHost && appHost !== DEFAULT_SERVER_HOST ? appHost : undefined;
@@ -232,7 +257,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       return;
     }
     if(opened) cancelPressed();
-    void dependencies.dropWaitingLink(other);
+    return dependencies.dropWaitingLink(other);
   }
 
   const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
@@ -256,12 +281,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // `unedited` is false for a name changed on a card that stayed, which is a draft and no press
   async function reloadOnceHandedOver(keep: (unedited: boolean) => boolean | Promise<boolean | void> = () => true) {
     const own = controller;
+    // what "Next" did before this switch
+    const submitBefore = onSubmit;
     // the name as it was when the card first stayed: an edit holds across later tries
     let left: string;
     const stay = (failed?: BootShellString) => {
       left ??= card.view.username;
       onSubmit = () => {
-        card.view.patch({busy: 'Teagram.Server.Connecting'});
+        // a newer action has superseded the switch: there is nothing left to retry
+        if(controller !== own) {
+          onSubmit = submitBefore;
+          onSubmit();
+          return;
+        }
+        // the name is read before the lock is there, so it can't be edited from here on
+        card.view.patch({busy: 'Teagram.Server.Connecting', usernameReadOnly: true});
         void reload().catch((error) => console.error('Could not reload', error));
       };
       card.view.patch({busy: undefined, locked: false, usernameReadOnly: false, retry: true, ...failed && {error: {key: failed}}});
@@ -318,7 +352,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // one that names a host is for Teagram's server only when that host is it. `replace` runs once it is
   // known to be the latest link, whichever server it is for
-  function whenRead(fragment: string, forTeagram: () => void, replace = () => {}) {
+  function whenRead(fragment: string, forTeagram: () => unknown, replace = () => {}) {
     const own = ++linkCount;
     // it has not left the address since. An invite never stays there: it is current while it is held
     const current = () => location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
@@ -327,16 +361,19 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       forTeagram();
       return;
     }
+    // No app takes an invite before it is known whose it is. One the card holds as it arrives stays the
+    // card's to route, also when an app has taken over meanwhile
+    const release = !card?.view.gone && isInvite(fragment) ? reservePrivateUsernameInvite(fragment) : undefined;
     const read = (host?: string) => {
       // not one that a newer link replaced
       if(own !== linkCount || !current()) return;
       replace();
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
-      if(host === DEFAULT_SERVER_HOST) forTeagram();
+      if(host === DEFAULT_SERVER_HOST) return forTeagram();
       else if(!asked(fragment)) {
         if(!card) missed = true;
-        else if(!card.view.gone) onOtherLink(host, fragment);
+        else if(release || !card.view.gone) onOtherLink(host, fragment);
       }
     };
     linkPending = readLinkHost(fragment).then(read, (error) => {
@@ -344,11 +381,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // Whose link it is can't be told, so on another server's card it can't stay in the address.
       // Teagram's app reads it for itself, and an invite is held, which "Next" asks about
       if(own === linkCount && current() && cardHost !== DEFAULT_SERVER_HOST) return refuseUnread(fragment);
-    }).catch(reportUnreadLink);
+    }).finally(release).catch(reportUnreadLink);
   }
 
   async function refuseUnread(fragment: string) {
-    if(!card || card.view.gone) return;
+    // an app on screen reads a link for itself, but no invite that is on its way elsewhere
+    if(!card || card.view.gone && !isPrivateUsernameInviteForElsewhere(fragment)) return;
     cancelPressed();
     await dependencies.dropWaitingLink(cardHost, true, fragment);
     if(!card.view.gone) card.view.patch({refused: refusedLine(cardHost)});
@@ -369,7 +407,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
-  function readAddressLink(forTeagram = linkOpened) {
+  function readAddressLink(forTeagram: () => unknown = linkOpened) {
     if(!location.hash.startsWith('#~')) return;
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
@@ -387,9 +425,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // What no handler took: a link opened while the card's chunk or its strings loaded. One for
   // Teagram's server is acted on only when it is newer than startup, and is otherwise its app's
   function readMissedLink(newer: boolean) {
-    const forTeagram = () => {
-      if(newer) linkOpened(false);
-    };
+    const forTeagram = () => newer ? linkOpened(false) : undefined;
     const invite = getCapturedPrivateUsernameInvite();
     if(location.hash.startsWith('#~')) readAddressLink(forTeagram);
     else if(invite) whenRead(invite, forTeagram);
@@ -439,10 +475,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
       if(keep && !keep()) throw new Error('Could not keep the username');
-      // the largest write goes first: storage that refuses it leaves the saved choice as it was
-      storeSavedServerTarget(server);
-      localStorage.setItem(SERVER_CHOICE_KEY, host);
-      localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
+      writeSavedServer(host, id, server);
     });
     return followed;
   }
@@ -866,8 +899,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           }
           return true;
         } catch(error) {
-          // a name kept for "Next" is not sent when the switch never happened
+          // a name kept for "Next" is not sent when the switch never happened, and no reload takes
+          // the server for a checked one
           cancelCarriedPress(host);
+          try {
+            sessionStorage.removeItem(SERVER_READY_KEY);
+          } catch(error) {
+            console.error('Could not forget the checked server', error);
+          }
           if(!attempt.current()) return;
           console.error('Could not save server choice', error);
           return false;

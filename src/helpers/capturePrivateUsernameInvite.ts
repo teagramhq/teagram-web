@@ -39,6 +39,9 @@ let capturedInviteFragment: string | undefined;
 let captureCount = 0;
 // the capture on its way to another server: still held for that, and not for the app that loads here
 let elsewhereCapture: number;
+// the capture whose server is still being read from it: no app takes it until that is known
+let reservation: {capture: number};
+const releasedInviteListeners = new Set<(fragment: string) => void>();
 const capturedInviteFragmentListeners = new Set<(fragment: string) => void>();
 
 export function capturePrivateUsernameInviteFragment(fragment: string) {
@@ -165,6 +168,28 @@ export function markPrivateUsernameInviteForElsewhere(fragment: string) {
 
 export const isPrivateUsernameInviteForElsewhere = (fragment: string) =>
   capturedInviteFragment === fragment && elsewhereCapture === captureCount;
+
+// Answers the release. Only the latest reservation of a capture holds it, so an older read of the
+// same one, which was given up, releases nothing
+export function reservePrivateUsernameInvite(fragment: string) {
+  const own = {capture: captureCount};
+  if(capturedInviteFragment === fragment) reservation = own;
+  return () => {
+    if(reservation !== own) return;
+    reservation = undefined;
+    if(capturedInviteFragment === fragment && captureCount === own.capture) {
+      releasedInviteListeners.forEach((listener) => listener(fragment));
+    }
+  };
+}
+
+export const isPrivateUsernameInviteReserved = (fragment: string) =>
+  capturedInviteFragment === fragment && reservation?.capture === captureCount;
+
+export function subscribeToReleasedPrivateUsernameInvite(listener: (fragment: string) => void) {
+  releasedInviteListeners.add(listener);
+  return () => releasedInviteListeners.delete(listener);
+}
 
 export function getCapturedPrivateUsernameInvite(consume = false) {
   const fragment = capturedInviteFragment;

@@ -602,3 +602,90 @@ describe('a chat link that arrives while a reload carrying "Next" to Teagram\'s 
     expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
   }, 60_000);
 });
+
+describe('a reload after a server switch', () => {
+  const ID = (letter: string) => 'custom-' + letter.repeat(64);
+  const discovered = (host: string, id: string) => ({
+    host,
+    id,
+    target: {mode: 'private', endpoint: `wss://${host}/apiws`},
+    pin: {host, endpoint: `wss://${host}/apiws`, dc_id: 2, key_fingerprint: 'a'.repeat(64)},
+    spkiFingerprint: 'a'.repeat(64),
+    guestSignUpEnabled: false
+  });
+  const TARGET = 'teagram.server-target.v1';
+
+  beforeEach(() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID('a'));
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+      close() {}
+    });
+  });
+
+  afterEach(() => {
+    mocks.whileCardLoads = undefined;
+    mocks.getSavedServerTarget.mockReset();
+    mocks.resolveServerProfile.mockReset();
+    mocks.saved.mockReset();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+    forgetActiveServer();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it.each([
+    ['the checked target', TARGET],
+    ['the choice', SERVER_CHOICE_KEY],
+    ['the profile ID', ACTIVE_SERVER_ID_KEY]
+  ])('opens the previous server when the browser rejected %s', async(_name, refused) => {
+    const server = discovered('new.example', ID('b'));
+    mocks.resolveServerProfile.mockResolvedValue({id: server.id, server, pin: server.pin, pinState: 'match'});
+    localStorage.setItem(TARGET, 'previous');
+    sessionStorage.setItem(SERVER_CHANGE_KEY, 'chat.example');
+    mocks.whileCardLoads = () => {};
+    await start();
+    const setItem = Storage.prototype.setItem;
+    let rejected = false;
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const refusing = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key === refused && !rejected) {
+        rejected = true;
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      setItem.call(this, key, value);
+    });
+    const field = document.querySelector<HTMLInputElement>('#server-address');
+    field.value = 'new.example';
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    document.querySelector<HTMLButtonElement>('[data-hand-over="next"]').click();
+    await vi.waitFor(() => expect(logged).toHaveBeenCalledWith('Could not save server choice', expect.any(DOMException)));
+    refusing.mockRestore();
+    document.body.replaceChildren();
+
+    mocks.whileCardLoads = undefined;
+    await start();
+
+    expect(mocks.saved).toHaveBeenCalledWith('chat.example', 1000, 'chat.example');
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe(ID('a'));
+    expect(localStorage.getItem(TARGET)).toBe('previous');
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
+  }, 60_000);
+
+  it('takes the profile from the checked target, not from a stored ID of another one', async() => {
+    mocks.getSavedServerTarget.mockReturnValue(discovered('chat.example', ID('b')));
+    sessionStorage.setItem(SERVER_READY_KEY, 'chat.example');
+
+    await start();
+
+    expect((window as any).__TEAGRAM_ACTIVE_SERVER_ID__).toBe(ID('b'));
+  }, 60_000);
+});

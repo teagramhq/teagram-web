@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   showBootDialog: vi.fn()
 }));
 
+
 vi.mock('@config/serverSelection', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverSelection')>(),
   resolveServerProfile: mocks.resolveServerProfile,
@@ -1082,6 +1083,112 @@ describe('a link for a third server, after another tab saved a server during the
     await expect(read).resolves.toBeUndefined();
     // still held for the server it is on its way to
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(third);
+    leave();
+  });
+
+  // the sign-in card as it takes an invite: at mount, and from then on as one is announced.
+  // `listen` is when the app's modules are there, `mount` when its card replaces the one on screen
+  function signingIn(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) {
+    const taken: string[] = [];
+    const listen = later<void>();
+    const mount = later<void>();
+    const mounted = later<void>();
+    dependencies.startApp.mockImplementation(async() => {
+      await listen.promise;
+      const invites = await import('@/pages/privateUsernameInvite');
+      invites.subscribeToPrivateUsernameV1InviteFragment((fragment) => {
+        taken.push(invites.takePrivateUsernameV1InviteFragment() || fragment);
+      });
+      await mount.promise;
+      const invite = invites.takePrivateUsernameV1InviteFragment();
+      if(invite) taken.push(invite);
+      const app = document.createElement('main');
+      app.id = 'auth-pages';
+      app.innerHTML = '<input aria-label="Username">';
+      document.body.append(app);
+      mounted.resolve();
+    });
+    return {taken, listen: () => listen.resolve(), mount: () => mount.resolve(), mounted: mounted.promise};
+  }
+
+  async function loadingApp(saved: string) {
+    if(saved === OTHER) saveOther();
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    // the decoder does not say which server a link names until `decode`
+    const decoder = later<void>();
+    vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
+      const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
+      return {...actual, readLinkHost: (fragment: string) => decoder.promise.then(() => actual.readLinkHost(fragment))};
+    });
+    const context = await setup();
+    vi.doUnmock('@helpers/refusedServerLink');
+    const app = signingIn(context.dependencies);
+    context.dependencies.routeLink.mockReturnValue(new Promise(() => {}));
+    void (saved === OTHER ? context.card.saved(OTHER, 0, OTHER) : context.card.own(OWN));
+    await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledOnce());
+    return {...context, app, decode: () => decoder.resolve()};
+  }
+
+  it.each([
+    ['the saved server\'s app, loaded after it arrived', OTHER, false],
+    ['the saved server\'s app, already listening', OTHER, true],
+    ['the app on Teagram\'s server, loaded after it arrived', OWN, false]
+  ])('keeps an invite whose server is still being read from %s', async(_name, saved, listening) => {
+    const leave = saved === OTHER ? onCustomServer() : () => {};
+    const {app, capture, dependencies, decode} = await loadingApp(saved);
+    if(listening) {
+      app.listen();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+
+    capture.capturePrivateUsernameInviteFragment(third);
+    app.listen();
+    app.mount();
+    await app.mounted;
+
+    expect(app.taken).toEqual([]);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(third);
+
+    decode();
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(third));
+    expect(app.taken).toEqual([]);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(third);
+    leave();
+  });
+
+  it('hands the saved server\'s app its own invite once the server it names is read', async() => {
+    const leave = onCustomServer();
+    const {app, capture, dependencies, decode} = await loadingApp(OTHER);
+    const invite = inviteLink(OTHER);
+
+    capture.capturePrivateUsernameInviteFragment(invite);
+    app.listen();
+    app.mount();
+    await app.mounted;
+    expect(app.taken).toEqual([]);
+    decode();
+
+    await vi.waitFor(() => expect(app.taken).toEqual([invite]));
+    expect(dependencies.routeLink).not.toHaveBeenCalled();
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    leave();
+  });
+
+  it('drops and tells an invite the router fails on after the app has taken over', async() => {
+    const leave = onCustomServer();
+    const {app, capture, dependencies, decode} = await loadingApp(OTHER);
+    dependencies.routeLink.mockRejectedValue(new TypeError('chunk'));
+
+    capture.capturePrivateUsernameInviteFragment(third);
+    app.listen();
+    app.mount();
+    await app.mounted;
+    decode();
+
+    await vi.waitFor(() => expect(dependencies.dropWaitingLink).toHaveBeenCalledWith(OTHER, true, third));
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(app.taken).toEqual([]);
     leave();
   });
 
@@ -3372,5 +3479,110 @@ describe('a link for a third server while the other name of Teagram\'s server is
     press('Next');
 
     await expectSaved(dependencies, saved, answer);
+  });
+});
+
+describe('a switch that could not be saved, then superseded by a link', () => {
+  async function failed() {
+    saveOther();
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    mocks.storeSavedServerTarget.mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    const context = await setup();
+    await context.card.change(OTHER);
+    type(hostField(), 'other.example');
+    press('Next');
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    return context;
+  }
+
+  it('goes back to the saved server on "Next" after a link without a host is refused', async() => {
+    await failed();
+
+    openInAddressBar(chatLink());
+    await vi.waitFor(() => expect(button('Next')).toBeDefined());
+    type(username(), 'Alice_123');
+    press('Next');
+
+    expect(reload).toHaveBeenCalledOnce();
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBe(OTHER);
+    expect(takeUsernameToSubmit(OTHER)).toBe('Alice_123');
+  });
+
+  it('checks the server in the field on "Next" after a link for a third one', async() => {
+    const {dependencies} = await failed();
+
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalled());
+    mocks.resolveServerProfile.mockClear();
+    press('Next');
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('other.example', expect.anything(), expect.anything()));
+  });
+});
+
+describe('"Try again" on a switch while the server choice lock is held', () => {
+  it('keeps the name read-only until it is saved', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    mocks.storeSavedServerTarget.mockImplementationOnce(() => { throw new DOMException('full', 'QuotaExceededError'); });
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    expect(username().readOnly).toBe(false);
+    const lock = later<void>();
+    const request = vi.mocked(navigator.locks.request);
+    request.mockClear();
+    request.mockImplementationOnce((async(_name: string, run: () => unknown) => (await lock.promise, run())) as any);
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+    expect(username().readOnly).toBe(true);
+    lock.resolve();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(takeUsernameToSubmit(OTHER)).toBe('Alice_123');
+  });
+});
+
+describe('a switch whose write the browser rejects', () => {
+  const NEW_ID = 'custom-' + 'b'.repeat(64);
+
+  it.each([
+    ['the checked target', 'teagram.server-target.v1'],
+    ['the choice', SERVER_CHOICE_KEY],
+    ['the profile ID', ACTIVE_SERVER_ID_KEY]
+  ])('leaves what was saved, and no ready flag, when it is %s', async(_name, refused) => {
+    saveOther();
+    localStorage.setItem('teagram.server-target.v1', 'previous');
+    const next = profile('other.example');
+    mocks.resolveServerProfile.mockResolvedValue({...next, id: NEW_ID, server: {...next.server, id: NEW_ID}});
+    mocks.storeSavedServerTarget.mockImplementation((server: unknown) => {
+      localStorage.setItem('teagram.server-target.v1', JSON.stringify(server));
+    });
+    const {card} = await setup();
+    await card.change(OTHER);
+    const setItem = Storage.prototype.setItem;
+    let rejected = false;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      // the write of the new value, not the one that puts the old one back
+      if(key === refused && !rejected) {
+        rejected = true;
+        throw new DOMException('full', 'QuotaExceededError');
+      }
+      setItem.call(this, key, value);
+    });
+    type(hostField(), 'other.example');
+
+    press('Next');
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(rejected).toBe(true);
+    expect(localStorage.getItem('teagram.server-target.v1')).toBe('previous');
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBe(ID);
+    expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
+    expect(reload).not.toHaveBeenCalled();
   });
 });

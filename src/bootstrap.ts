@@ -581,7 +581,8 @@ async function boot() {
       // so that one that is no longer listed is stopped before any socket opens.
       const discovered = savedHost && !isOwnServerHost(savedHost) ? getSavedServerTarget(savedHost) : undefined;
       if(discovered) {
-        await startServerApp(savedHost, localStorage.getItem(ACTIVE_SERVER_ID_KEY) || getServerProfileId(savedHost, discovered.id), discovered);
+        // the profile of the target that was checked, whatever ID is stored
+        await startServerApp(savedHost, getServerProfileId(savedHost, discovered.id), discovered);
         return;
       }
     }

@@ -4,8 +4,10 @@ import {
   INVITE_SECRET_PATTERN,
   INVITE_SECRET_SESSION_KEY,
   isPrivateUsernameInviteForElsewhere,
+  isPrivateUsernameInviteReserved,
   V1_INVITE_PREFIX,
-  subscribeToCapturedPrivateUsernameInviteFragment
+  subscribeToCapturedPrivateUsernameInviteFragment,
+  subscribeToReleasedPrivateUsernameInvite
 } from '@helpers/capturePrivateUsernameInvite';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {getServerSelectionAction} from '@config/serverSelection';
@@ -39,7 +41,7 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
   if(!isInviteForActiveServerKind(fragment)) {
     // one without a host that arrived while the app loaded is told, as one that arrives later
     if(!fragment.startsWith('#~Z') && canChooseServer()) refuseTeagramInvite();
-    else if(fromBootstrap) getCapturedPrivateUsernameInvite(true);
+    else if(fromBootstrap && !isPrivateUsernameInviteReserved(fragment)) getCapturedPrivateUsernameInvite(true);
     return;
   }
   v1InviteFragment = fragment;
@@ -53,6 +55,8 @@ function consumeCapture(isTaken: (captured: string) => boolean) {
 
 export function takePrivateUsernameV1InviteFragment() {
   const fragment = v1InviteFragment;
+  // stays held until it is known whose it is
+  if(fragment && isPrivateUsernameInviteReserved(fragment)) return;
   v1InviteFragment = undefined;
   if(!fragment || isPrivateUsernameInviteForElsewhere(fragment)) return;
   consumeCapture((captured) => captured === fragment);
@@ -124,13 +128,22 @@ subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
     inviteSecretFromFragment = fragment.slice(1).toLowerCase();
   } else if(V1_INVITE_PREFIX.test(fragment) && isInviteForActiveServerKind(fragment)) {
     v1InviteFragment = fragment;
-    v1InviteFragmentListeners.forEach((listener) => listener(fragment));
+    // a listener reads what it is handed, so a reserved one is announced once it is released
+    if(!isPrivateUsernameInviteReserved(fragment)) v1InviteFragmentListeners.forEach((listener) => listener(fragment));
     if(fragment.startsWith('#~Z') && canChooseServer()) {
       void refuseInviteNamingTeagram(fragment).catch((error) => console.error('Could not refuse the invite', error));
     }
   } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') && canChooseServer()) {
     refuseTeagramInvite();
   }
+});
+
+subscribeToReleasedPrivateUsernameInvite((fragment) => {
+  // on its way to another server
+  if(isPrivateUsernameInviteForElsewhere(fragment)) return;
+  if(v1InviteFragment === fragment) v1InviteFragmentListeners.forEach((listener) => listener(fragment));
+  // one this kind of server can't take, which was left held while it was read
+  else if(!isInviteForActiveServerKind(fragment)) consumeCapture((captured) => captured === fragment);
 });
 
 function isInviteForActiveServerKind(fragment: string) {
