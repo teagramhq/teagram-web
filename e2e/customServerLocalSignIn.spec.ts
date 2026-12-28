@@ -1744,7 +1744,7 @@ test('private artifact boots a configured default server without blocking discov
 test('private artifact starts the default server behind its passcode as before', async({browser}, testInfo) => {
   test.skip(testInfo.project.name !== 'private-artifact-chromium', 'requires the production artifact preview');
   const appOrigin = `https://${APP_HOST}`;
-  const rsaPublicKey = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')));
+  const rsaPublicKey = createPublicKey(readFileSync(resolve('ci/private-mtproto-server-public.pem')));
   const edgeProxy = await startTeagramEdgeProxy({
     appPort: Number(new URL(testInfo.project.use.baseURL as string).port),
     appProxyHost: 'localhost',
