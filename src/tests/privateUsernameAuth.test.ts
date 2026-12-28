@@ -43,6 +43,32 @@ describe('private username sign-in', () => {
     expect(await parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
   });
 
+  it('asks for no human check and sends nothing for a press taken back while the invite is read', async() => {
+    const invokeApi = vi.fn();
+    const requestTurnstile = vi.fn();
+
+    const result = await authenticatePrivateUsername(
+      USERNAME,
+      invokeApi,
+      () => true,
+      {
+        mode: 'invite',
+        inviteSource: 'legacy',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        inviteSecret: 'a'.repeat(64),
+        requestTermsAcceptance: vi.fn(),
+        updatePasswordSettings: vi.fn()
+      },
+      requestTurnstile,
+      'test-site-key'
+    );
+
+    expect(result).toEqual({kind: 'cancelled'});
+    expect(requestTurnstile).not.toHaveBeenCalled();
+    expect(invokeApi).not.toHaveBeenCalled();
+  });
+
   it('strips a valid invite fragment before handing it to the auth card', () => {
     const secret = 'b'.repeat(64);
     window.history.replaceState(window.history.state, '', `/?keep=1#${secret}`);

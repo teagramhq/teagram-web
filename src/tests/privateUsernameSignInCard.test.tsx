@@ -810,6 +810,84 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi).not.toHaveBeenCalled();
   });
 
+  const INVITE_SECRET = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+  const openInvite = () => capturePrivateUsernameInviteFragment(
+    encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)})
+  );
+  const inviteField = () => document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+
+  it.each([
+    ['opens before the press can be sent', false],
+    ['cannot be prepared any more, after the invite', true]
+  ])('sends no name when an invite opened while a key exchange %s', async(_name, fails) => {
+    let allow: () => void;
+    let refuse: (error: Error) => void;
+    mocks.allowKeyExchange.mockReturnValueOnce(new Promise<void>((resolve, reject) => {
+      allow = resolve;
+      refuse = reject;
+    }));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+    openInvite();
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+    if(fails) refuse(new Error('worker gone'));
+    else allow();
+    await flushAuthFlow();
+
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    expect(document.querySelector('input[aria-label="Display name"]')).not.toBeNull();
+    expect(input.readOnly).toBe(false);
+    expect((button('Create account') as HTMLButtonElement).getAttribute('aria-disabled')).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
+  });
+
+  it('takes back "Create account" that waits for the human check when an invite opens', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', turnstile: {site_key: 'test-site-key'}});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    const fill = (label: string, value: string) => {
+      const field = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      field.value = value;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    const challenge = () => document.querySelector('[data-testid="turnstile-challenge"]');
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    button('Create account').click();
+    await vi.waitFor(() => expect(challenge()).not.toBeNull());
+
+    openInvite();
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+    await flushAuthFlow();
+
+    expect(challenge()).toBeNull();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    expect(input.readOnly).toBe(false);
+    expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
+
+    // the next press is a new one, and goes with the invite
+    turnstileCallbacks = undefined as any;
+    button('Create account').click();
+    await vi.waitFor(() => expect(turnstileCallbacks).toBeDefined());
+    turnstileCallbacks.callback('token');
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledOnce());
+  });
+
   it('lets a failed key exchange start again for a press of "Next", not by itself', async() => {
     mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
     const input = mount();

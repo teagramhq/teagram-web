@@ -467,13 +467,20 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     let takenBack = false;
     takeBackSubmit = () => {
       takenBack = true;
+      takeBackSubmit = undefined;
       guestActionWaiting = false;
       hold(false);
+      if(!submitting()) return;
+      activeIdentifier = '';
+      setSubmitting(false);
+      updateSignInValidity();
+      turnstile.cancel();
     };
     guestActionWaiting = true;
     await guestRestorePromise;
-    guestActionWaiting = false;
+    // a press that was taken back may have a newer one waiting here by now
     if(takenBack) return;
+    guestActionWaiting = false;
     if(cancelled || guestAuthorized || submitting() || guestSubmitting()) {
       hold(false);
       return;
@@ -489,7 +496,6 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         return;
       }
     }
-    takeBackSubmit = undefined;
     hold(false);
 
     const isCreatingAccount = creatingAccount();
@@ -517,9 +523,10 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           registrationInviteHost = parsedInvite?.host;
         } catch(error) {
           log.error('parsing private username invite failed', error);
-          showError('network');
+          if(!takenBack) showError('network');
           return;
         }
+        if(takenBack) return;
         if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
@@ -551,7 +558,9 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
 
     try {
       await managers.apiManager.allowKeyExchange();
+      if(takenBack) return;
       if(isCreatingAccount && pendingPasswordUser()) {
+        takeBackSubmit = undefined;
         await finishPendingPasswordSetup();
         return;
       }
@@ -575,10 +584,14 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       };
       const result = await authenticatePrivateUsername(
         activeIdentifier,
-        (method, params, options) => options ?
-          managers.apiManager.invokeApi(method as any, params as any, options) :
-          managers.apiManager.invokeApi(method as any, params as any),
-        () => cancelled,
+        (method, params, options) => {
+          // the request has begun: from here on the press can't be taken back
+          takeBackSubmit = undefined;
+          return options ?
+            managers.apiManager.invokeApi(method as any, params as any, options) :
+            managers.apiManager.invokeApi(method as any, params as any);
+        },
+        () => cancelled || takenBack,
         registration,
         turnstile.request,
         turnstileSiteKey(),
@@ -592,6 +605,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         },
         appConfig
       );
+      if(takenBack) return;
       activeIdentifier = '';
 
       switch(result.kind) {
@@ -672,14 +686,18 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           break;
       }
     } catch{
-      if(!cancelled) showError('network');
+      if(!cancelled && !takenBack) showError('network');
     } finally {
-      activeIdentifier = '';
-      if(!cancelled) {
-        setSubmitting(false);
-        usernameInput.readOnly = false;
-        updateSignInValidity();
-        if(appConfigRefused) loadAppConfig();
+      // a press that was taken back has left the card to what came after it
+      if(!takenBack) {
+        takeBackSubmit = undefined;
+        activeIdentifier = '';
+        if(!cancelled) {
+          setSubmitting(false);
+          usernameInput.readOnly = false;
+          updateSignInValidity();
+          if(appConfigRefused) loadAppConfig();
+        }
       }
     }
   }
