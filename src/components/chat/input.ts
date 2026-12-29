@@ -1,5 +1,4 @@
 import type {RichMessageInputController, RichMessageInputOptions} from '@components/richMessageInput';
-import type {RichMediaUploadServices} from '@components/richMessageInput/media';
 import createAiEditorContext from '@components/chat/inputState/createAiEditorContext';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import getDocumentInput from '@appManagers/utils/docs/getDocumentInput';
@@ -194,7 +193,6 @@ import {getAttachRichMediaTarget} from '@components/chat/inputEditor/mediaPaste'
 import type {RichMediaItemInsertAction} from '@components/chat/inputEditor/mediaPaste';
 import {canShowAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
 import type {RichMessageAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
-import {getRichMessageMediaRequiredRight} from '@helpers/files/richMessageMediaInsertPolicy';
 import {SupportedMediaType} from '@components/popups/createPoll/storeContext';
 import {runWithHotReloadGuard} from '@lib/solidjs/runWithHotReloadGuard';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
@@ -316,33 +314,6 @@ export default class ChatInput {
       this.editMsgId === editMsgId && this.inputValueGeneration === inputGeneration;
   }
 
-  private createMediaServices(): RichMediaUploadServices {
-    return {
-      capture: () => {
-        const peerId = this.chat.peerId;
-        const isCurrent = this.captureMessageInputContext();
-        return {
-          isCurrent,
-          authorize: async(files, asFile) => {
-            const rights = [...new Set(files.map(file => getRichMessageMediaRequiredRight(getFileMimeType(file), file.name, asFile)))];
-            const allowed = await Promise.all(rights.map(right => this.chat.canSend(right)));
-            if(!isCurrent()) return false;
-            const denied = rights.find((_right, index) => !allowed[index]);
-            if(denied) toastNew({langPackKey: POSTING_NOT_ALLOWED_MAP[denied]});
-            return !denied;
-          },
-          prepare: (sendFileDetails, uploadingFileName, asFile) => this.managers.appMessagesManager.prepareRichMessageMedia({sendFileDetails, uploadingFileName, asFile}),
-          upload: (sendFileDetails, uploadingFileName, asFile) => this.managers.appMessagesManager.uploadRichMessageMedia({peerId, sendFileDetails, uploadingFileName, asFile}),
-          cancel: (fileName) => {void this.managers.appMessagesManager.cancelRichMessageMedia(fileName);}
-        };
-      },
-      subscribeProgress: (listener) => {
-        rootScope.addEventListener('download_progress', listener);
-        return () => rootScope.removeEventListener('download_progress', listener);
-      }
-    };
-  }
-
   private mountMessageInput() {
     this.newMessageWrapper = document.createElement('div');
     this.newMessageWrapper.className = 'new-message-wrapper rows-wrapper-row';
@@ -379,7 +350,7 @@ export default class ChatInput {
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
 
-  private createRichMessageInputOptions(): RichMessageInputOptions {
+  private createRichMessageInputOptions(chatServices: Partial<RichMessageInputOptions>): RichMessageInputOptions {
     return {
       layoutElement: this.chatInput,
       expandable: this.hasExpandedEditor,
@@ -387,31 +358,9 @@ export default class ChatInput {
       row: this.newMessageWrapper,
       content: this.inputMessageContainer,
       captureContext: () => this.captureMessageInputContext(),
-      media: this.createMediaServices(),
+      ...chatServices,
       ai: this.getAiEditorContext(),
       isAiHidden: () => this.inputState.store.messageCount !== 1,
-      canInsertMap: async() => {
-        if(!await this.managers.appMessagesManager.isRichMessageMapAvailable()) return false;
-        if(rootScope.premium) return true;
-        hotReloadGuard.showPremiumPopup();
-        return false;
-      },
-      getPremiumRequired: async() => {
-        const state = await this.managers.appMessagesManager.getRichMessagePostingState();
-        return state.mode === 'premium' && !state.allowed;
-      },
-      // as Android has it: where the server turned rich messages off, the field is a plain one
-      canWriteRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).available,
-      // without Premium the folded field is a plain one: no lists from `1. `, no Premium formatting
-      canSendRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).allowed,
-      subscribeCapabilities: (update) => {
-        rootScope.addEventListener('premium_toggle', update);
-        rootScope.addEventListener('app_config', update);
-        return () => {
-          rootScope.removeEventListener('premium_toggle', update);
-          rootScope.removeEventListener('app_config', update);
-        };
-      },
       onSubmit: () => {void this.sendMessage();},
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
       onExpandedChange: (expanded) => {
@@ -446,13 +395,15 @@ export default class ChatInput {
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
-    this.richMessageInputLoad = import('@components/richMessageInput').then(({default: RichMessageInput}) => {
+    this.richMessageInputLoad = import('@components/chat/richMessageComposer').then(({default: RichMessageInput, createChatServices}) => {
       if(!this.middlewareHelper.get()()) return;
       const {value, entities, caretPos} = getRichValueWithCaret(this.inputField.input, true, true);
       const hadFocus = this.messageInput.ownerDocument.activeElement === this.messageInput;
       runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(
         RichMessageInput,
-        this.createRichMessageInputOptions()
+        this.createRichMessageInputOptions(createChatServices(
+          this.chat, this.managers, () => this.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP
+        ))
       ), this.middlewareHelper.get()));
       if(value || entities?.length) this.messageInputField.setValueSilently({text: value, entities});
       if(hadFocus) {
