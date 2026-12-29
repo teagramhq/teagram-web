@@ -97,6 +97,21 @@ describe('open private post links', () => {
     expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 
+  // the server marks a channel as left only in the public view, which anyone may read
+  it('opens a public channel that the user has not joined', async() => {
+    const chat = {_: 'channel', id: 42, username: 'public', pFlags: {left: true}};
+    mocks.managers.appChatsManager.getChat.mockResolvedValue(chat);
+
+    await openPrivatePostLink({
+      _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+      channel: '42',
+      post: '123'
+    } as any);
+
+    expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: chat}));
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
   const link = {_: INTERNAL_LINK_TYPE.PRIVATE_POST, channel: '42', post: '2'} as any;
   const fragment = encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(2)});
   // the two ways in: the address bar, and a click on a link in a chat
