@@ -48,7 +48,8 @@ export default async function blockUserWithConfirmation(options: {
 
   const promise = Promise.all([
     reportSpam && managers.appMessagesManager.reportSpam(peerId),
-    deleteChat && managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: true}),
+    // * nothing here asks about the other person's copy, so only our own goes
+    deleteChat && managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: false}),
     managers.appUsersManager.toggleBlock(peerId, true)
   ]);
 

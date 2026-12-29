@@ -6,6 +6,7 @@ import {ChatType} from '@components/chat/chatType';
 import {AppPeersManager} from '@appManagers/appPeersManager';
 import rootScope from '@lib/rootScope';
 import {getMiddleware} from '@helpers/middleware';
+import contextMenuController from '@helpers/contextMenuController';
 
 // * what a message's menu and the send button's menu offer of the things the server cannot do, and keep
 
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   popup: undefined as any,
   effectStrips: vi.fn(),
   menu: undefined as HTMLElement,
+  onClose: undefined as () => void,
   toastNew: vi.fn()
 }));
 
@@ -53,11 +55,25 @@ vi.mock('@components/chat/reactionsMenu', () => ({
     cleanup() {}
   }
 }));
-vi.mock('@helpers/contextMenuController', () => ({default: {isOpened: () => false, openBtnMenu: (): void => undefined, close: (): void => undefined, addEventListener: (): void => undefined}}));
+vi.mock('@helpers/contextMenuController', () => ({default: {
+  isOpened: () => false,
+  openBtnMenu: (element: HTMLElement, onClose: () => void) => {
+    element.classList.add('active');
+    mocks.onClose = onClose;
+  },
+  close: () => {
+    const onClose = mocks.onClose;
+    mocks.onClose = undefined;
+    document.querySelector('.menu-send.active')?.classList.remove('active');
+    onClose?.();
+  },
+  addEventListener: (): void => undefined
+}}));
 
 beforeEach(() => {
   mocks.popup = undefined;
   mocks.menu = undefined;
+  mocks.onClose = undefined;
   mocks.effectStrips.mockClear();
   mocks.toastNew.mockClear();
 });
@@ -143,11 +159,17 @@ it('the menu of a tag on an old saved message says the server does not have the 
 });
 
 describe('the send button\'s menu', () => {
-  const open = async(effects: unknown[]) => {
-    rootScope.managers = {appReactionsManager: {getAvailableEffects: async() => effects}} as any;
+  const user = (id: number) => (id as UserId).toPeerId(false);
+
+  // * the effects are asked of the server, which answers whenever it does
+  const open = async() => {
+    let answer: (effects: unknown[]) => void;
+    const pending = new Promise<unknown[]>((resolve) => answer = resolve);
+    const getAvailableEffects = vi.fn(() => pending);
+    rootScope.managers = {appReactionsManager: {getAvailableEffects}} as any;
     const trigger = document.createElement('button');
     document.body.append(trigger);
-    new SendMenu({
+    const sendMenu = new SendMenu({
       onSilentClick: (): void => undefined,
       middleware: getMiddleware().get(),
       openSide: 'top-left',
@@ -155,21 +177,78 @@ describe('the send button\'s menu', () => {
       withEffects: () => true,
       onEffect: (): void => undefined,
       effect: (): undefined => undefined
-    } as any).setPeerParams({peerId: (2 as UserId).toPeerId(false)});
+    } as any);
+    sendMenu.setPeerParams({peerId: user(2)});
     trigger.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true}));
-    await vi.waitFor(() => expect(mocks.menu?.isConnected).toBe(true));
-    // * the strip, when there is one, wraps the items
-    const silent = [...mocks.menu.querySelectorAll('div')].find((item) => item.textContent === 'Chat.Send.WithoutSound' && !item.children.length);
-    expect(silent.classList.contains('hide')).toBe(false);
+    await vi.waitFor(() => expect(getAvailableEffects).toHaveBeenCalled());
+
+    const menu = mocks.menu;
+    const silent = [...menu.querySelectorAll('div')].find((item) => item.textContent === 'Chat.Send.WithoutSound');
+    return {
+      sendMenu,
+      menu,
+      silent,
+      answer: async(effects: unknown[]) => {
+        answer(effects);
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+    };
   };
 
+  const effects = [{_: 'availableEffect', id: '1'}];
+
+  it('offers to send without sound before the effects are known', async() => {
+    const {menu, silent} = await open();
+
+    expect(menu.classList.contains('active')).toBe(true);
+    expect(silent.classList.contains('hide')).toBe(false);
+  });
+
   it('has no effects strip when the server has no effects', async() => {
-    await open([]);
+    const {answer} = await open();
+    await answer([]);
+
     expect(mocks.effectStrips).not.toHaveBeenCalled();
   });
 
-  it('has the strip when it has some', async() => {
-    await open([{_: 'availableEffect', id: '1'}]);
+  it('adds the strip to the open menu, which keeps the focus', async() => {
+    const {menu, silent, answer} = await open();
+    silent.tabIndex = 0;
+    silent.focus();
+    await answer(effects);
+
     expect(mocks.effectStrips).toHaveBeenCalledTimes(1);
+    expect(menu.classList.contains('has-items-wrapper')).toBe(true);
+    expect(menu.classList.contains('active')).toBe(true);
+    expect(document.activeElement).toBe(silent);
+  });
+
+  it('closes with its chat and drops effects that answer after it', async() => {
+    const {sendMenu, menu, answer} = await open();
+    sendMenu.setPeerParams({peerId: user(3)});
+    await answer(effects);
+
+    expect(menu.classList.contains('active')).toBe(false);
+    expect(mocks.effectStrips).not.toHaveBeenCalled();
+    expect(document.querySelector('.menu-send.active')).toBeNull();
+  });
+
+  it('stays open when the same chat is set again', async() => {
+    const {sendMenu, menu, answer} = await open();
+    sendMenu.setPeerParams({peerId: user(2)});
+    await answer(effects);
+
+    expect(menu.classList.contains('active')).toBe(true);
+    expect(mocks.effectStrips).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops effects that answer after it was closed', async() => {
+    const {menu, answer} = await open();
+    contextMenuController.close();
+    await answer(effects);
+
+    expect(menu.classList.contains('active')).toBe(false);
+    expect(mocks.effectStrips).not.toHaveBeenCalled();
+    expect(document.querySelector('.menu-send.active')).toBeNull();
   });
 });

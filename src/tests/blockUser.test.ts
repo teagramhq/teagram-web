@@ -39,5 +39,6 @@ it.each([
 
   expect(mocks.toggleBlock).toHaveBeenCalledWith(peerId, true);
   expect(mocks.reportSpam).toHaveBeenCalledTimes(reports ? 1 : 0);
-  expect(mocks.flushHistory).toHaveBeenCalledTimes(deletes ? 1 : 0);
+  // * nothing asks about the other person's copy, so it is left to them
+  expect(mocks.flushHistory.mock.calls).toEqual(deletes ? [[{peerId, justClear: false, revoke: false}]] : []);
 });

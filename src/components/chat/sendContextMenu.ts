@@ -30,7 +30,11 @@ export function mountSendMenu(element: HTMLElement, trigger: HTMLElement, direct
 
 export default class SendMenu {
   private isSelf: boolean;
+  private peerId: PeerId;
+  private element: HTMLElement;
   private middlewareHelper: MiddlewareHelper;
+  // * the menu being built or open
+  private openingHelper: MiddlewareHelper;
 
   constructor(private options: {
     onSilentClick: () => void,
@@ -50,6 +54,13 @@ export default class SendMenu {
   }
 
   public setPeerParams(params: {peerId: PeerId}) {
+    // * a menu belongs to the chat it was opened in
+    if(this.peerId !== params.peerId) {
+      this.openingHelper?.destroy();
+      if(this.element.classList.contains('active')) contextMenuController.close();
+    }
+
+    this.peerId = params.peerId;
     this.isSelf = params.peerId === rootScope.myId;
   }
 
@@ -79,7 +90,7 @@ export default class SendMenu {
 
     this.createButtons();
     const buttons = this.createButtons();
-    const element = ButtonMenuSync({buttons, listenerSetter});
+    const element = this.element = ButtonMenuSync({buttons, listenerSetter});
     element.classList.add('menu-send', this.options.openSide);
 
     attachContextMenuListener({
@@ -91,56 +102,18 @@ export default class SendMenu {
         }
 
         cancelEvent(e);
+        this.openingHelper?.destroy();
+        const middlewareHelper = this.openingHelper = getMiddleware();
+        const middleware = middlewareHelper.get();
+
         const shown = await Promise.all(buttons.map(async(button) => {
           const result = await verifyMenuItem(button);
           button.element.classList.toggle('hide', !result);
           return result;
         }));
-        // * no strip on a server that has no effects
-        const withEffects = !!this.options.withEffects?.() &&
-          !!(await managers.appReactionsManager.getAvailableEffects().catch((): [] => [])).length;
-        // * nothing to offer in Saved Messages: no empty menu
-        if(!withEffects && !shown.some(Boolean)) {
-          return;
-        }
-
-        const middlewareHelper = getMiddleware();
-        const middleware = middlewareHelper.get();
-
-        const reactionsMenuPosition = 'horizontal';
-        let reactionsMenu: ChatReactionsMenu;
-        if(withEffects) {
-          reactionsMenu = new ChatReactionsMenu({
-            managers,
-            type: reactionsMenuPosition,
-            middleware,
-            onFinish: async(reaction) => {
-              contextMenuController.close();
-              reaction = await reaction;
-              if(!reaction) {
-                return;
-              }
-
-              const stickerDocId = (reaction as Reaction.reactionCustomEmoji).document_id;
-              if(!rootScope.premium && !reactionsMenu.freeCustomEmoji.has(stickerDocId)) {
-                hotReloadGuard.showPremiumPopup({feature: 'premium_stickers'});
-                return;
-              }
-
-              const availableEffects = await managers.appReactionsManager.getAvailableEffects();
-              const availableEffect = availableEffects.find((effect) => effect.effect_sticker_id === stickerDocId);
-              this.options.onEffect(availableEffect.id);
-            },
-            isEffects: true
-          });
-
-          await reactionsMenu.init();
-
-          // const menuPadding = ChatContextMenu.getReactionsMenuPadding(reactionsMenuPosition);
-        }
-
-        // * the owner went away while the menu was being built
-        if(!menuMiddleware()) {
+        // * the chat changed or the owner went away meanwhile, or there is nothing to offer
+        // * (Saved Messages): no empty menu
+        if(!middleware() || !menuMiddleware() || !shown.some(Boolean)) {
           middlewareHelper.destroy();
           return;
         }
@@ -148,8 +121,9 @@ export default class SendMenu {
         const trigger = this.options.onContextElement;
         element.classList.toggle('effects-within-menu', !!this.options.effectsWithinMenu?.());
         mountSendMenu(element, trigger, this.options.openSide, menuMiddleware);
-        const reactionsCallbacks = reactionsMenu && ChatContextMenu.appendReactionsMenu({element: element, reactionsMenu, reactionsMenuPosition});
 
+        // * there is none until the strip is in; the menu may close first
+        let reactionsCallbacks: ReturnType<typeof ChatContextMenu.appendReactionsMenu> = undefined;
         this.options.onToggle?.(true);
         contextMenuController.openBtnMenu(element, () => {
           this.options.onToggle?.(false);
@@ -162,7 +136,53 @@ export default class SendMenu {
           }, 400);
         }, trigger);
 
-        reactionsCallbacks?.onAfterInit();
+        // * the effects strip joins the open menu once the server has answered, which sending without
+        // * sound does not wait for
+        if(!this.options.withEffects?.()) {
+          return;
+        }
+
+        const effects = await managers.appReactionsManager.getAvailableEffects().catch((): [] => []);
+        // * no strip on a server that has no effects, nor on a menu closed meanwhile
+        if(!effects.length || !middleware()) {
+          return;
+        }
+
+        const reactionsMenuPosition = 'horizontal';
+        const reactionsMenu = new ChatReactionsMenu({
+          managers,
+          type: reactionsMenuPosition,
+          middleware,
+          onFinish: async(reaction) => {
+            contextMenuController.close();
+            reaction = await reaction;
+            if(!reaction) {
+              return;
+            }
+
+            const stickerDocId = (reaction as Reaction.reactionCustomEmoji).document_id;
+            if(!rootScope.premium && !reactionsMenu.freeCustomEmoji.has(stickerDocId)) {
+              hotReloadGuard.showPremiumPopup({feature: 'premium_stickers'});
+              return;
+            }
+
+            const availableEffects = await managers.appReactionsManager.getAvailableEffects();
+            const availableEffect = availableEffects.find((effect) => effect.effect_sticker_id === stickerDocId);
+            this.options.onEffect(availableEffect.id);
+          },
+          isEffects: true
+        });
+
+        await reactionsMenu.init();
+        if(!middleware()) {
+          return;
+        }
+
+        // * the items move into a wrapper beside the strip, which takes the focus from the one holding it
+        const focused = element.ownerDocument.activeElement as HTMLElement;
+        reactionsCallbacks = ChatContextMenu.appendReactionsMenu({element: element, reactionsMenu, reactionsMenuPosition});
+        if(element.contains(focused)) focused.focus();
+        reactionsCallbacks.onAfterInit();
       },
       listenerSetter
     });

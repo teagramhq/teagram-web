@@ -117,7 +117,7 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({
   useHotReloadGuard: () => ({
     AvatarNewTsx: (): null => null,
     ChatType: {Logs: 'logs'},
-    CommunityLinkSection: (): null => null,
+    CommunityLinkSection: (props: any) => <section>{props.addText}</section>,
     I18n: {format: (): string => ''},
     PeerTitleTsx: (): null => null,
     PopupElement: {createPopup: vi.fn()},
@@ -294,7 +294,7 @@ describe('EditChat removed users summary', () => {
 
     expect(text).toContain('ChannelType');
     expect(text).toContain('InviteLinks');
-    for(const key of unsupported) {
+    for(const key of ['Community.AddChannel', ...unsupported]) {
       expect(text).not.toContain(key);
     }
   });
@@ -305,7 +305,7 @@ describe('EditChat removed users summary', () => {
     for(const key of ['GroupType', 'InviteLinks', 'ChannelPermissions', 'ChatHistory']) {
       expect(text).toContain(key);
     }
-    for(const key of unsupported) {
+    for(const key of ['Community.AddGroup', ...unsupported]) {
       expect(text).not.toContain(key);
     }
   });
@@ -314,7 +314,7 @@ describe('EditChat removed users summary', () => {
     const text = await rowsOf({_: 'chat', pFlags: {creator: true}});
 
     expect(text).toContain('ChannelPermissions');
-    for(const key of ['GroupType', 'InviteLinks', 'ChatHistory', ...unsupported]) {
+    for(const key of ['GroupType', 'InviteLinks', 'ChatHistory', 'Community.AddGroup', ...unsupported]) {
       expect(text).not.toContain(key);
     }
   });
