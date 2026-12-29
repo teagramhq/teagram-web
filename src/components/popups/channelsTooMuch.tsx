@@ -16,7 +16,8 @@ export async function handleChannelsTooMuch(getPromise: () => Promise<any>) {
   try {
     return await getPromise();
   } catch(err) {
-    if((err as ApiError).type === 'CHANNELS_TOO_MUCH') {
+    // * a canceled confirmation rejects with nothing
+    if((err as ApiError)?.type === 'CHANNELS_TOO_MUCH') {
       await showChannelsTooMuchPopup();
       return handleChannelsTooMuch(getPromise);
     }
