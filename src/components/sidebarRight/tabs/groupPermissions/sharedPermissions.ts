@@ -338,13 +338,6 @@ export class ChatAdministratorRights extends CheckboxFields<AdministratorRightsC
   }
 }
 
-export function toastSaveError(err: unknown) {
-  // * a canceled or closed confirmation is not a refusal
-  if(err && err !== 'canceled' && err !== 'closed') {
-    toastNew({langPackKey: 'Error.AnError'});
-  }
-}
-
 type CreateSolidTabStateProps = {
   tab: SliderSuperTab,
   save: () => Promise<any>,
@@ -395,7 +388,11 @@ export const createSolidTabState = <StateStore extends object>({tab, save, alway
       tab.close();
     } catch(err) {
       setSaving(false);
-      toastSaveError(err);
+      // * a canceled or closed confirmation is not a refusal
+      if(err && err !== 'canceled' && err !== 'closed') {
+        toastNew({langPackKey: 'Error.AnError'});
+      }
+
       throw err;
     }
   };
