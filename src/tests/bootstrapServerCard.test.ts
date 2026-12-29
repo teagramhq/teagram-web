@@ -3881,3 +3881,27 @@ describe('the key warnings, with strings another server saved', () => {
     expect(root().textContent).not.toContain('Routine update');
   });
 });
+
+describe('a signed-in start on Teagram\'s server that takes a while', () => {
+  it('shows "Connecting…" with no name to type, not a card to sign in on', async() => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card} = await setup();
+
+    void card.own(OWN, {signedIn: true});
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    expect(root().textContent).toContain('Connecting…');
+    expect(button('Next')).toBeUndefined();
+    expect(username().readOnly).toBe(true);
+  });
+
+  it('offers "Try again" with the name free when it fails', async() => {
+    mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+    const {card} = await setup();
+
+    await card.own(OWN, {signedIn: true});
+
+    expect(button('Try again')).toBeDefined();
+    expect(username().readOnly).toBe(false);
+  });
+});

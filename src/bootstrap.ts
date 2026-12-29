@@ -596,9 +596,11 @@ async function boot() {
     if(changeChoice && savedHost) {
       await card.change(savedHost, savedChoice);
     } else if(!savedChoice || isOwnServerHost(savedHost)) {
+      const signedIn = !!savedHost && hasSignedInAccount(savedHost);
       await card.own(savedHost || DEFAULT_SERVER_HOST, {
         baseline: savedChoice,
-        delay: savedHost && hasSignedInAccount(savedHost) ? 1000 : 0,
+        delay: signedIn ? 1000 : 0,
+        signedIn,
         resume
       });
     } else {

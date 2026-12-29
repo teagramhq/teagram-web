@@ -558,7 +558,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // T1, T4, T5 and T6: the page connects by itself, and says so only in answer to a press.
   // `baseline` is the choice the page started with; another tab may have saved one since
-  async function own(host: string, options: {pressed?: boolean, delay?: number, register?: boolean, submit?: boolean, baseline?: string, resume?: boolean} = {}) {
+  // `signedIn` when the browser has an account on `host`: the card then has nothing to ask for
+  async function own(host: string, options: {pressed?: boolean, delay?: number, register?: boolean, submit?: boolean, baseline?: string, resume?: boolean, signedIn?: boolean} = {}) {
     const {view} = await getCard();
     const attempt = begin();
     const initialChoice = options.baseline ?? read(SERVER_CHOICE_KEY);
@@ -643,7 +644,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // "Next" starts again
       const stopped = begin();
       const connect = (pressed?: boolean) => {
-        const connecting = teagram ? own(saved, {pressed, submit: pressed, baseline: initialChoice}) : openSaved(saved, 0, saved);
+        const connecting = teagram ? own(saved, {pressed, submit: pressed, baseline: initialChoice, signedIn: options.signedIn}) :
+          openSaved(saved, 0, saved);
         void connecting.catch((error) => console.error('Could not connect after the link', error));
       };
       onSubmit = () => connect(true);
@@ -690,6 +692,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
 
     if(options.pressed || submit) waiting();
+    // a card to sign in on would read as being signed out
+    else if(options.signedIn) view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: true});
     else view.update(base());
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();

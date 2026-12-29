@@ -234,7 +234,7 @@ const findI18nKey = (node) => {
  */
 const collectLangKeys = () => {
   const keys = new Map();
-  for(const file of ['lang.ts', 'langSign.ts']) {
+  for(const file of ['lang.ts', 'langBoot.ts', 'langSign.ts']) {
     babel.traverse(parseFile(path.join(SRC, file)), {
       VariableDeclarator(p) {
         if(p.node.id.type !== 'Identifier' || p.node.init?.type !== 'ObjectExpression') return;

@@ -10,10 +10,12 @@ const f = (key, value, plural) => {
 
 let out = '';
 
-['lang', 'langSign'].forEach(part => {
+['lang', 'langBoot', 'langSign'].forEach(part => {
   const filePath = path.join(__dirname, `../${part}.ts`);
 
   let str = fs.readFileSync(filePath).toString()
+  // another part taken in, which is read as a part of its own
+  .replace(/^\s*\.\.\.\w+,\n/gm, '')
   .replace(/\s+\/\/.+/g, '')
   // .replace(/\\'/g, '')
   .replace(/"/g, `\\"`)

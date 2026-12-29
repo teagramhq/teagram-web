@@ -46,10 +46,10 @@ export type BootCardHandlers = {
 // strings, the key warnings among them, are always built in: any server a visitor has used can
 // write the saved ones
 export async function loadBootText(): Promise<BootText> {
-  const english = (await import('@/lang')).default as Record<string, unknown>;
+  const english: Record<string, string> = (await import('@/langBoot')).default;
   const saved = getBootShell().strings;
   return (key, ...args) => {
-    const template = (!key.startsWith('Teagram.Server.') && saved?.[key]) || english[key] as string;
+    const template = (!key.startsWith('Teagram.Server.') && saved?.[key]) || english[key];
     return template.split(/%(?:\d+\$)?s/).flatMap((part, index) => index && args.length ? [args.shift(), part] : [part]);
   };
 }
@@ -131,11 +131,16 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   </div></div>
   <div class="${styles.placeholder}"></div>
 </div>`;
-  // jsdom and a browser without a 2d canvas draw no wallpaper, and still the card
-  try {
-    shell.prepend(createBootWallpaper(document.documentElement.classList.contains('night')));
-  } catch(error) {
-    console.warn('Could not draw the wallpaper', error);
+  // drawn as the card is first shown: most starts never show it, and the app draws its own
+  let wallpaper: ReturnType<typeof createBootWallpaper>;
+  function drawWallpaper() {
+    // jsdom and a browser without a 2d canvas draw no wallpaper, and still the card
+    try {
+      wallpaper = createBootWallpaper(document.documentElement.classList.contains('night'));
+      shell.prepend(wallpaper.layer);
+    } catch(error) {
+      console.warn('Could not draw the wallpaper', error);
+    }
   }
   const card = shell.querySelector<HTMLElement>(`.${styles.card}`);
   const wrapper = shell.querySelector<HTMLElement>('.input-wrapper');
@@ -298,6 +303,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     clearTimeout(showTimeout);
     observer?.disconnect();
     shell.remove();
+    // its renderers hold the canvas for as long as the tab lives, unless told
+    wallpaper?.cleanup();
+    wallpaper = undefined;
   }
 
   function handOver(submit: () => boolean) {
@@ -305,7 +313,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     clearTimeout(showTimeout);
     observer?.disconnect();
     const takeOver = () => {
-      if(!document.body.classList.contains('has-auth-pages')) return remove();
+      // the app opens on its passcode lock: there is no card of its to hand over to, and a field
+      // left under the lock would take what is typed into it
+      if(!document.body.classList.contains('has-auth-pages') || document.querySelector('.passcode-lock-screen')) return remove();
       const app = [...document.querySelectorAll<HTMLElement>('#auth-pages')].find((host) => host !== shell);
       if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
       const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
@@ -341,6 +351,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       showTimeout = window.setTimeout(show, delay);
       return;
     }
+    drawWallpaper();
     document.body.prepend(shell);
     if(!IS_TOUCH_SUPPORTED) (state.field === 'entry' ? server.input : username.input).focus();
   }

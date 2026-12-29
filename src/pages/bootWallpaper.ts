@@ -17,5 +17,11 @@ export function createBootWallpaper(night: boolean) {
   slot.className = `${styles.Slot} ${styles.SlotActive} ${styles.IsPattern}`;
   slot.append(built.gradientCanvas, built.patternCanvas);
 
-  return layer;
+  return {
+    layer,
+    cleanup() {
+      built.patternRenderer?.cleanup(built.patternCanvas);
+      built.gradientRenderer?.cleanup();
+    }
+  };
 }
