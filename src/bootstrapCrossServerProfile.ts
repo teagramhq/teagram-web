@@ -1,5 +1,5 @@
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
-import type {DiscoveredServer, ServerSelectionAction} from '@config/serverSelection';
+import {OwnServerKeyError, type DiscoveredServer, type ServerSelectionAction} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {clearCrossServerProfileFragment, readCrossServerProfileContext} from '@lib/crossServerFragment';
 
@@ -17,8 +17,13 @@ type Dependencies = {
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: 'server-identity-mismatch') => Promise<unknown>,
   importApp: () => Promise<unknown>,
-  // the card with the linked server fixed in it; resolves to the function that checks it
-  startLinkedSelection: (host: string, onSelected: (host: string) => Promise<void>) => Promise<() => Promise<unknown>>
+  // the card with the linked server fixed in it; resolves to the function that checks it. "refused"
+  // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
+  startLinkedSelection: (
+    host: string,
+    onSelected: (host: string) => Promise<void>,
+    refused?: OwnServerKeyError
+  ) => Promise<() => Promise<unknown>>
 };
 
 export async function bootCrossServerProfileContext(dependencies: Dependencies) {
@@ -38,6 +43,7 @@ export async function bootCrossServerProfileContext(dependencies: Dependencies) 
 export async function bootCrossServerProfile(context: CrossServerProfileContext, dependencies: Dependencies) {
   const {host} = context;
   const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
+  let refused: OwnServerKeyError;
   await boot(context, {
     showPanel: dependencies.showPanel,
     createButton: dependencies.createButton,
@@ -55,14 +61,22 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
           dependencies.setConnectPolicy(host, profile.server.target, true);
           dependencies.setServerSelectionAction(dependencies.createAppAction(host, true));
           await dependencies.startPrivateUsernameInviteHandoff();
-          await dependencies.importApp();
+          try {
+            await dependencies.importApp();
+          } catch(error) {
+            // the server passed: checking it again would only reload into the same missing file
+            console.error('Could not load the app', error);
+            const {card} = dependencies.showPanel('Could not load Teagram');
+            card.append(dependencies.createButton('Reload Page', () => location.reload()));
+          }
           return true;
         }
       } catch(error) {
         console.error('Could not restore the linked server profile', error);
+        if(error instanceof OwnServerKeyError) refused = error;
       }
       return false;
     },
-    startSelection: (onSelected) => dependencies.startLinkedSelection(host, onSelected)
+    startSelection: (onSelected) => dependencies.startLinkedSelection(host, onSelected, refused)
   });
 }

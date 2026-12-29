@@ -87,6 +87,8 @@ function selectionError(error: unknown): BootShellString {
 export function discoveryErrorKey(error: unknown): BootShellString {
   if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch';
   if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed';
+  // discovery of Teagram's own server writes its pin, which the browser can refuse
+  if(isStorageError(error)) return 'Teagram.Server.SaveFailed';
   const message = error instanceof Error ? error.message : '';
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
@@ -817,10 +819,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
       const discovery = discoveryErrorKey(error);
       // the lines about "this server" and its address don't fit a server the visitor never named
-      const told = ['Teagram.Server.OwnKeyMismatch', 'Teagram.Server.PinUnavailable', 'Teagram.Server.LoadFailed'];
-      const key: BootShellString = told.includes(discovery) ? discovery :
-        isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.OwnUnreachable';
-      offerRetry(key);
+      const told = ['Teagram.Server.OwnKeyMismatch', 'Teagram.Server.PinUnavailable', 'Teagram.Server.LoadFailed',
+        'Teagram.Server.SaveFailed'];
+      offerRetry(told.includes(discovery) ? discovery : 'Teagram.Server.OwnUnreachable');
     }
   }
 
@@ -890,6 +891,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       view.show();
       if(!pinned) view.focusHost();
     };
+
+    function failDiscovery(error: unknown) {
+      const key = discoveryErrorKey(error);
+      fail(key, ['Teagram.Server.Unreachable', 'Teagram.Server.OwnKeyMismatch', 'Teagram.Server.SaveFailed'].includes(key));
+    }
 
     async function confirmFirstUse(server: DiscoveredServer, attempt: Attempt) {
       return showBootDialog({
@@ -1039,8 +1045,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
         console.error('Server discovery failed', error);
         if(await followedElsewhere()) return;
-        const key = discoveryErrorKey(error);
-        fail(key, key === 'Teagram.Server.Unreachable' || key === 'Teagram.Server.OwnKeyMismatch');
+        failDiscovery(error);
         return;
       }
       // a link still being read may replace this check, which then asks, pins and probes nothing
@@ -1275,7 +1280,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // A linked server's tab carries its app's own link in the address. With another server saved,
     // startup leaves no link for Teagram's server behind, so one found here is newer
     if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnparseable() || isChoiceUnreadable() || missed);
-    return {view, check, show: () => view.show(options.delay)};
+    return {view, check, failDiscovery, show: () => view.show(options.delay)};
   }
 
   // "Use another server", before the app or from it: S1 from Teagram's server, S8 from another one
@@ -1320,10 +1325,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     saved: openSaved,
 
     // a tab opened for a linked server, which is not confirmed or has changed
-    async linked(host: string, onSelected: OnSelected) {
-      const {check, show} = await field({saved: host, value: host, fixed: true, onSelected});
+    async linked(host: string, onSelected: OnSelected, refused?: OwnServerKeyError) {
+      const {check, failDiscovery, show} = await field({saved: host, value: host, fixed: true, onSelected});
       show();
-      return () => check(host);
+      return async() => refused ? failDiscovery(refused) : check(host);
     },
 
     // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again"

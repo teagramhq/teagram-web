@@ -1,5 +1,6 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
+import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -317,6 +318,100 @@ describe('a tab opened for a linked server', () => {
 
     press('Try again');
     await vi.waitFor(() => expect(onSelected).toHaveBeenCalledWith(host));
+  });
+
+  it('says that the browser could not save Teagram\'s server, before any WebSocket', async() => {
+    const {card, dependencies} = await setup();
+    const {updateServerPins} = await import('@config/serverSelection');
+    // the pin write that discovery of Teagram's own server makes itself
+    mocks.resolveServerProfile.mockImplementation(() => updateServerPins(() => {}));
+    const check = await card.linked('server.teagram.io', vi.fn(async() => {}));
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+
+    await check();
+
+    expectNoOwnName();
+    expect(root().textContent).toContain('Could not save this server in this browser.');
+    expect(root().textContent).not.toContain('Could not connect to Teagram\'s server');
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(button('Try again').disabled).toBe(false);
+  });
+
+  // a tab that selected its server and reloaded for it
+  async function restoreTab(
+    {card, dependencies}: Awaited<ReturnType<typeof setup>>,
+    host: string,
+    importApp = vi.fn(async(): Promise<void> => {})
+  ) {
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host, ready: true}));
+    const {bootCrossServerProfileContext} = await import('../bootstrapCrossServerProfile');
+    await bootCrossServerProfileContext({
+      showPanel: () => {
+        const shell = document.createElement('main');
+        document.body.append(shell);
+        return {shell, card: shell};
+      },
+      createButton: (label: string, onClick: () => void) => {
+        const element = document.createElement('button');
+        element.textContent = label;
+        element.addEventListener('click', onClick);
+        return element;
+      },
+      addError: () => {},
+      setServerSelectionPolicy: () => {},
+      resolveServerProfile: mocks.resolveServerProfile,
+      probeWebSocket: dependencies.probeWebSocket,
+      setActiveContext: () => {},
+      setConnectPolicy: () => {},
+      setServerSelectionAction: () => {},
+      createAppAction: () => undefined,
+      startPrivateUsernameInviteHandoff: async() => {},
+      rejectPendingPrivateUsernameInviteHandoff: async() => {},
+      importApp,
+      startLinkedSelection: card.linked
+    });
+    return {importApp};
+  }
+
+  it('blocks a restored tab on the first unexpected key of Teagram\'s server, until "Try again"', async() => {
+    const host = 'server.teagram.io';
+    mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(host));
+    const tab = await setup();
+
+    const {importApp} = await restoreTab(tab, host);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('doesn\'t match the one this page expects'));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expectNoOwnName();
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(tab.dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(importApp).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    press('Try again');
+
+    // the listed key: the tab records its server and reloads into it
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
+    expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
+  });
+
+  it('offers "Reload Page", and reloads nothing by itself, when a restored tab\'s app does not load', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+    const tab = await setup();
+
+    await restoreTab(tab, OTHER, vi.fn(async() => { throw new TypeError('chunk'); }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+    expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
+    const offered = [...document.querySelectorAll('button')].find((element) => element.textContent === 'Reload Page');
+    expect(offered).toBeDefined();
+    offered.click();
+    expect(reload).toHaveBeenCalledOnce();
   });
 });
 
