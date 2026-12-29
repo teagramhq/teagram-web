@@ -13,7 +13,8 @@ import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import {
   type AdministratorRightsCheckboxFieldsField,
   ChatAdministratorRights,
-  createSolidTabState
+  createSolidTabState,
+  toastSaveError
 } from '@components/sidebarRight/tabs/groupPermissions/sharedPermissions';
 import {usePromiseCollector}
 from '@components/solidJsTabs/promiseCollector';
@@ -266,7 +267,8 @@ const CommunityUserPermissions: Component = () => {
           tab.close();
         } catch(error) {
           toggle();
-          throw error;
+          toastSaveError(error);
+          console.error('dismiss admin error', error);
         }
       }, {listenerSetter: tab.listenerSetter});
       tab.scrollable.append(wrapSolidComponent(() => (
