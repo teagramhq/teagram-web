@@ -297,10 +297,13 @@ function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageIn
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
   private richMessageInputLoad: Promise<void>;
+  /** of the editor's own attach menu entries chosen while it loads, only the latest acts */
+  private attachEditorRequest = 0;
   private inputField: InputFieldAnimated;
   public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
   private get messageInputEditor() {return this.richMessageInput?.editor;}
   private get messageInputExpanded() {return this.richMessageInput?.expanded;}
+  private get hasExpandedEditor() {return this.className === 'chat-input-main' && !this.chat.isPreview;}
 
   public getAiEditorContext() {return createAiEditorContext(this);}
 
@@ -379,7 +382,7 @@ export default class ChatInput {
   private createRichMessageInputOptions(): RichMessageInputOptions {
     return {
       layoutElement: this.chatInput,
-      expandable: this.className === 'chat-input-main' && !this.chat.isPreview,
+      expandable: this.hasExpandedEditor,
       fieldInstance: this.inputField,
       row: this.newMessageWrapper,
       content: this.inputMessageContainer,
@@ -463,6 +466,31 @@ export default class ChatInput {
       console.error('Failed to load the rich message composer', error);
     });
     return this.richMessageInputLoad;
+  }
+
+  /** The editor's word on rich text, and before it has loaded the one it is going to start from. */
+  private canWriteRichMessage(): MaybePromise<boolean> {
+    if(this.richMessageInput) return this.richMessageInput.canWriteRich;
+    // no answer counts as yes, as it does for the editor
+    return this.managers.appMessagesManager.getRichMessagePostingState().then(({available}) => available, () => true);
+  }
+
+  /**
+   * Loads the editor for an attach menu entry of its own. False where it did not load, or where the
+   * field or the choice has moved on meanwhile.
+   */
+  private async loadMessageInputForAttach() {
+    const isCurrent = this.captureMessageInputContext();
+    const request = ++this.attachEditorRequest;
+    await this.ensureRichMessageInput();
+    await this.richMessageInput?.richReady;
+    if(!isCurrent() || request !== this.attachEditorRequest) return false;
+    if(!this.messageInputEditor) {
+      toastNew({langPackKey: 'Error.AnError'});
+      return false;
+    }
+
+    return true;
   }
 
   private messageInputAccessoriesBefore: Node[] = [];
@@ -1521,20 +1549,37 @@ export default class ChatInput {
       icon: 'location',
       richMessageAction: 'location',
       textElement: createAttachPremiumLabel('AttachLocation'),
-      onClick: () => void this.richMessageInput?.showMap(attachMenuEditorSelection),
+      onClick: async() => {
+        if(!this.richMessageInput) {
+          if(!await this.loadMessageInputForAttach()) return;
+          // the place goes after what the field holds
+          this.messageInputEditor.focusAtEnd(false);
+        }
+
+        void this.richMessageInput.showMap(attachMenuEditorSelection);
+      },
       // a map is a rich message's block: none in a plain field
-      verify: () => (
-        !this.editMsgId &&
-        !!this.messageInputEditor &&
-        !!this.richMessageInput?.canWriteRich &&
-        this.managers.appMessagesManager.isRichMessageMapAvailable()
-      )
+      verify: async() => {
+        if(this.editMsgId || this.chat.isPreview) return false;
+        const {appMessagesManager} = this.managers;
+        return await this.canWriteRichMessage() && appMessagesManager.isRichMessageMapAvailable();
+      }
     }, {
       // opens the expanded editor even when it is empty, where the expand button is not shown yet
       icon: 'text_add',
       richMessageAction: 'article',
       textElement: createAttachPremiumLabel('Chat.Input.Attach.Article', true),
-      onClick: () => {
+      onClick: async() => {
+        if(!this.richMessageInput) {
+          contextMenuController.close();
+          // focused while the click lasts: a phone raises no keyboard for a later focus
+          this.messageInput.focus();
+          if(!await this.loadMessageInputForAttach()) return;
+          this.setMessageInputExpanded(true, true);
+          this.messageInputEditor.focusAtEnd();
+          return;
+        }
+
         this.setMessageInputExpanded(true, true);
         // the menu's focus trap would pull the caret back and then hand it to the attach button
         contextMenuController.close();
@@ -1543,7 +1588,9 @@ export default class ChatInput {
           return true;
         });
       },
-      verify: () => !!this.richMessageInput?.expandable
+      verify: () => this.richMessageInput ?
+        this.richMessageInput.expandable :
+        this.hasExpandedEditor && this.canWriteRichMessage()
     }, {
       icon: 'group',
       richMessageAction: 'groupCollage',
