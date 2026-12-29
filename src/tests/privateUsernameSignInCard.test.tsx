@@ -1080,9 +1080,11 @@ describe('private username sign-in card', () => {
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', turnstile: {site_key: 'test-site-key'}});
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
     setServerSelectionAction(serverAction('web.teagram.io'));
+    const user = {_: 'user', id: 42, first_name: 'Alice Example'};
     mocks.invokeApi
     .mockResolvedValueOnce(SENT_CODE)
-    .mockResolvedValue({_: 'auth.authorizationSignUpRequired', terms_of_service: {}});
+    .mockResolvedValueOnce({_: 'auth.authorizationSignUpRequired', terms_of_service: {}})
+    .mockResolvedValueOnce({_: 'auth.authorization', user});
     mount();
     await vi.waitFor(() => expect(button('Create account')).toBeDefined());
     button('Create account').click();
@@ -1103,10 +1105,14 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi).not.toHaveBeenCalled();
     load();
 
-    await vi.waitFor(() => expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toContain('auth.signUp'));
-    expect(mocks.invokeApi.mock.calls[0]).toEqual(['invokeWithReCaptcha', expect.objectContaining({
+    await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalledOnce());
+    expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toEqual(['invokeWithReCaptcha', 'auth.signIn', 'auth.signUp']);
+    expect(mocks.invokeApi.mock.calls[0][1]).toEqual(expect.objectContaining({
       token: 'token', query: expect.objectContaining({_: 'auth.sendCode'})
-    }), expect.anything()]);
+    }));
+    expect(mocks.updatePasswordSettings).toHaveBeenCalledWith({newPassword: 'StrongPassword123'});
+    expect(mocks.setUser).toHaveBeenCalledWith(user, true);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 
   function guestAndRegistration() {
@@ -1184,6 +1190,52 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
 
     expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
+  });
+
+  it.each([
+    ['before', true],
+    ['after', false]
+  ])('creates no guest when a newer invite cannot be read, the failure coming %s the worker answers', async(_name, failsFirst) => {
+    const allow = guestAndRegistration();
+    const decoder = slowDecoder();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Try it as a guest').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+    openInvite();
+    if(failsFirst) decoder.fail();
+    await flushAuthFlow();
+    allow();
+    await flushAuthFlow();
+    if(!failsFirst) decoder.fail();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBeTruthy());
+    expect(mocks.createGuest).not.toHaveBeenCalled();
+    expect((button('Try it as a guest') as HTMLButtonElement).disabled).toBe(false);
+
+    button('Try it as a guest').click();
+    await vi.waitFor(() => expect(mocks.createGuest).toHaveBeenCalledOnce());
+  });
+
+  it('keeps the sent name locked on the card the app is entered from', async() => {
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValueOnce({_: 'auth.authorization', user: {_: 'user', id: 42}});
+    const input = mount();
+    await flushAuthFlow();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+
+    button('Next').click();
+    await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalled());
+    await flushAuthFlow();
+
+    expect(input.value).toBe(USERNAME);
+    expect(input.readOnly).toBe(true);
+    expect(document.body.textContent).toContain('Please wait…');
   });
 
   it('says that the guest button can be pressed again when a key exchange cannot be allowed', async() => {

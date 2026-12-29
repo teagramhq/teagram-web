@@ -242,6 +242,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   let cancelFocus: (() => void) | undefined;
   let guestRestorePromise: Promise<boolean> = Promise.resolve(false);
   let guestActionWaiting = false;
+  // a press is taking the visitor off this card, which stays as it is until it is gone
+  let movingOn = false;
   // takes back what "Next" or "Create account" still waits to send
   let takeBackSubmit: () => void;
   let guestAuthorized = false;
@@ -430,6 +432,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       if(cancelled) return;
       await managers.apiManager.setUser(user, true);
       await toIm();
+      movingOn = true;
       setPendingPasswordUser(undefined);
     } catch(error) {
       if(cancelled) return;
@@ -439,6 +442,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         if(passwordState.current_algo) {
           await managers.apiManager.setUser(user, true);
           await toIm();
+          movingOn = true;
           setPendingPasswordUser(undefined);
           return;
         }
@@ -485,8 +489,9 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
       await sendPress(usernameField.value, () => takenBack);
     } finally {
-      // a press that was taken back has left the card to what came after it
-      if(!takenBack) release();
+      // a press that was taken back has left the card to what came after it. One that leads off the
+      // card leaves it as it is: it is on screen until the next one is there
+      if(!takenBack && !cancelled && !movingOn) release();
     }
   }
 
@@ -678,11 +683,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
           }
           markPrivateUsernameLogin();
+          movingOn = true;
           navigate({name: 'password'});
           break;
         case 'authorized':
           await managers.apiManager.setUser(result.user, isCreatingAccount);
           await toIm();
+          movingOn = true;
           const authorizedInviteSecret = v1InviteSecretFromLink();
           if(!isCreatingAccount && authorizedInviteSecret) {
             try {
@@ -846,6 +853,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       setGuestSubmitting(false);
     };
     setGuestSubmitting(true);
+    const readAtPress = v1InviteLoadPromise;
     try {
       await guestRestorePromise;
       if(takenBack || cancelled || guestAuthorized || submitting()) return;
@@ -853,6 +861,10 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       // one still being read may take this back
       await settleInviteReads();
       if(takenBack || cancelled) return;
+      if(v1InviteLoadFailed && v1InviteLoadPromise !== readAtPress) {
+        showError('guestNetwork');
+        return;
+      }
     } catch(error) {
       log.error('allowing a new key exchange failed', error);
       if(!takenBack && !cancelled) showError('guestNetwork');
@@ -1144,7 +1156,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     turnstile.cancel();
     activeIdentifier = '';
     setPendingPasswordUser(undefined);
-    usernameField.setValueSilently('');
+    // the name that was sent stays on the outgoing card, shown while the next one loads
+    if(!nameWaiting()) usernameField.setValueSilently('');
     displayNameField.setValueSilently('');
     inviteSecretField.setValueSilently('');
     passwordField.setValueSilently('');
