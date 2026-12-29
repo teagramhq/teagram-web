@@ -850,6 +850,147 @@ describe('private username sign-in card', () => {
     expect(document.querySelector('[role="alert"]')?.textContent || '').toBe('');
   });
 
+  // the invite's decoder, held until the test lets it load or fail
+  function slowDecoder() {
+    let load: () => void;
+    let fail: (error: Error) => void;
+    mocks.loadFragmentLinks.mockReturnValue(new Promise((resolve, reject) => {
+      load = () => resolve({decodeV1InviteSecret: mocks.decodeV1InviteSecret});
+      fail = reject;
+    }));
+    return {load: () => load(), fail: () => fail(new Error('chunk'))};
+  }
+
+  async function pressedWhileKeyExchangeStarts() {
+    let allow: () => void;
+    mocks.allowKeyExchange.mockReturnValueOnce(new Promise<void>((resolve) => allow = resolve));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+    return {input, allow: () => allow()};
+  }
+
+  it('sends nothing while a newer invite is read, and opens "Create account" with it', async() => {
+    const decoder = slowDecoder();
+    const {input, allow} = await pressedWhileKeyExchangeStarts();
+
+    openInvite();
+    allow();
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    decoder.load();
+
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+    await flushAuthFlow();
+    expect(document.querySelector('input[aria-label="Display name"]')).not.toBeNull();
+    expect(input.readOnly).toBe(false);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['names no secret', (decoder: ReturnType<typeof slowDecoder>) => {
+      mocks.decodeV1InviteSecret.mockReturnValue(undefined);
+      decoder.load();
+    }, 1],
+    ['cannot be read for a failed load', (decoder: ReturnType<typeof slowDecoder>) => decoder.fail(), 0]
+  ])('goes on with the press only for a newer invite that %s', async(_name, finish, requests) => {
+    const decoder = slowDecoder();
+    const {allow} = await pressedWhileKeyExchangeStarts();
+
+    openInvite();
+    allow();
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    finish(decoder);
+    await flushAuthFlow();
+    await flushAuthFlow();
+
+    expect(mocks.invokeApi).toHaveBeenCalledTimes(requests);
+  });
+
+  it('sends nothing for a human check solved while a newer invite is read', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', turnstile: {site_key: 'test-site-key'}});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const decoder = slowDecoder();
+    mount();
+    const fill = (label: string, value: string) => {
+      const field = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      field.value = value;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+    button('Create account').click();
+    await vi.waitFor(() => expect(turnstileCallbacks).toBeDefined());
+
+    openInvite();
+    turnstileCallbacks.callback('token');
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    decoder.load();
+
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+    await flushAuthFlow();
+    expect(document.querySelector('[data-testid="turnstile-challenge"]')).toBeNull();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it('sends one request for two presses of Enter while an invite is read', async() => {
+    const decoder = slowDecoder();
+    mocks.decodeV1InviteSecret.mockReturnValue(undefined);
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await flushAuthFlow();
+    openInvite();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+
+    enter();
+    await flushAuthFlow();
+    enter();
+    await flushAuthFlow();
+    decoder.load();
+    await flushAuthFlow();
+    await flushAuthFlow();
+
+    expect(mocks.invokeApi).toHaveBeenCalledOnce();
+  });
+
+  it('says that the guest button can be pressed again when a key exchange cannot be allowed', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', demo: {guest_sign_up: false}});
+    (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
+    (window as any).__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = 'validated-site-key';
+    mocks.allowKeyExchange.mockRejectedValueOnce(new Error('worker gone'));
+    mount();
+    await flushAuthFlow();
+
+    button('Try it as a guest').click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBeTruthy());
+    expect(mocks.createGuest).not.toHaveBeenCalled();
+    expect((button('Try it as a guest') as HTMLButtonElement).disabled).toBe(false);
+
+    button('Try it as a guest').click();
+    await vi.waitFor(() => expect(mocks.createGuest).toHaveBeenCalledOnce());
+  });
+
   it('takes back "Create account" that waits for the human check when an invite opens', async() => {
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', turnstile: {site_key: 'test-site-key'}});
     vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');

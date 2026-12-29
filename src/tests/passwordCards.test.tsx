@@ -116,6 +116,7 @@ vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
   default: vi.fn()
 }));
 
+import {getRefusedServerLink, refuseServerLink} from '@helpers/refusedServerLink';
 import PrivatePasswordCard from '@/pages/cards/PrivatePasswordCard';
 import StandardPasswordCard from '@/pages/cards/PasswordCard';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin, markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
@@ -185,6 +186,34 @@ describe('password cards', () => {
     expect(document.body.textContent).not.toContain('PASSWORD_HASH_INVALID');
     expect(mocks.getInputCheckPassword).toHaveBeenCalledWith('mock-password', {hint: ''});
     expect(mocks.pushToState).toHaveBeenCalledWith('authState', {_: 'authStatePassword'});
+  });
+
+  it('sends no password, and can be submitted again, when a key exchange cannot be allowed', async() => {
+    mocks.allowKeyExchange.mockRejectedValueOnce(new Error('worker gone'));
+    const input = await mount();
+    input.value = 'mock-password';
+    const next = document.querySelector('button') as HTMLButtonElement;
+
+    next.click();
+
+    await vi.waitFor(() => expect(next.textContent).toContain('Error.AnError'));
+    expect(next.disabled).toBe(false);
+    expect(input.disabled).toBe(false);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+
+    next.click();
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledOnce());
+  });
+
+  it('tells a link refused on this card at once, and leaves no toast for later', async() => {
+    const host = 'chat.example';
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', host);
+    await mount();
+
+    refuseServerLink('Teagram.Server.LinkRefused', host);
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink(host)).toBeUndefined();
   });
 
   it('lets a failed key exchange start again when the password is submitted', async() => {

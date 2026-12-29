@@ -5,6 +5,7 @@ import PasswordInputField from '@components/passwordInputField';
 import PasswordMonkey from '@components/monkeys/password';
 import MediaHeader from '@components/mediaHeader';
 import {toastNew} from '@components/toast';
+import {getActiveServerHost} from '@config/serverContext';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
@@ -22,6 +23,7 @@ import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import showPasswordRecoveryUnavailable from '@/pages/showPasswordRecoveryUnavailable';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
 import {invokeTurnstileProtected} from '@/pages/turnstileSignup';
+import {RefusedServerLinkLine, useRefusedServerLink} from '@/pages/refusedServerLinkLine';
 import {takePrivateUsernameV1InviteForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 import {
   clearPrivateUsernameLogin,
@@ -72,6 +74,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
 
   const [submitting, setSubmitting] = createSignal(false);
   const [nextKey, setNextKey] = createSignal<LangPackKey>('Login.Next');
+  const [refusedLink, setRefusedLink] = useRefusedServerLink();
 
   /* ---------- input ---------- */
 
@@ -128,6 +131,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
     if(e) cancelEvent(e);
 
     privateCredentialErrorLabel?.remove();
+    setRefusedLink(undefined);
 
     if(!passwordInput.value.length) {
       passwordInput.classList.add('error');
@@ -142,15 +146,17 @@ export default function PasswordCard(_props: {spec: Spec}) {
     passwordInputField.setValueSilently('' + Math.random()); // prevent saving suggestion
     passwordInputField.setValueSilently(value);
 
-    // not awaited: the worker gets it ahead of the request below
-    managers.apiManager.allowKeyExchange();
-    invokeTurnstileProtected<any>(
-      (method, params) => managers.apiManager.invokeApi(method as any, params as any),
-      'auth.checkPassword',
-      () => managers.passwordManager.getInputCheckPassword(value, state).then((password) => ({password})),
-      'signin',
-      turnstile.request
-    )
+    const check = async() => {
+      await managers.apiManager.allowKeyExchange();
+      return invokeTurnstileProtected<any>(
+        (method, params) => managers.apiManager.invokeApi(method as any, params as any),
+        'auth.checkPassword',
+        () => managers.passwordManager.getInputCheckPassword(value, state).then((password) => ({password})),
+        'signin',
+        turnstile.request
+      );
+    };
+    check()
     .then(async(response) => {
       switch(response._) {
         case 'auth.authorization':
@@ -260,6 +266,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
       <Show when={turnstile.challenge()} keyed>
         {(challenge) => <TurnstileChallenge {...challenge}/>}
       </Show>
+      <RefusedServerLinkLine link={refusedLink()} host={getActiveServerHost()}/>
       {resetLink}
       <Button
         class="btn-primary btn-color-primary"

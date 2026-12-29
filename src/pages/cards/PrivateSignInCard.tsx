@@ -9,7 +9,6 @@ import {toastNew} from '@components/toast';
 import {putPreloader} from '@components/putPreloader';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
-import {getRefusedServerLink, subscribeToRefusedServerLink} from '@helpers/refusedServerLink';
 import {isCarriedInput, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
@@ -33,6 +32,7 @@ import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import ServerSelectionField from '@/pages/ServerSelectionField';
 import {createServerFoot} from '@/pages/serverFoot';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
+import {RefusedServerLinkLine, useRefusedServerLink} from '@/pages/refusedServerLinkLine';
 import {
   authenticatePrivateUsername,
   getPrivateUsernameRegistrationError,
@@ -219,9 +219,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
   const [error, setError] = createSignal<PrivateUsernameUiError>();
   const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
-  const takeRefusedLink = () => getRefusedServerLink(getActiveServerHost(), true);
-  const [refusedLink, setRefusedLink] = createSignal(takeRefusedLink());
-  onCleanup(subscribeToRefusedServerLink(() => setRefusedLink(takeRefusedLink())));
+  const [refusedLink, setRefusedLink] = useRefusedServerLink();
 
   // The other choice, last on the card. A linked server's tab and an account being added, over the app
   // or on its own page, keep theirs.
@@ -452,9 +450,15 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   }
 
+  // until every invite opened so far is read
+  async function settleInviteReads() {
+    let read: Promise<void>;
+    while(read !== v1InviteLoadPromise) await (read = v1InviteLoadPromise);
+  }
+
   async function onSubmit(event?: Event): Promise<void> {
     if(event) cancelEvent(event);
-    if(cancelled || submitting() || guestSubmitting() || guestActionWaiting) return;
+    if(cancelled || underWay() || guestSubmitting() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
     // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
@@ -497,6 +501,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
     }
     hold(false);
+    // an invite opened from here on is newer than this press
+    const readAtPress = v1InviteLoadPromise;
 
     const isCreatingAccount = creatingAccount();
     const appConfig = usernameAppConfig();
@@ -585,11 +591,19 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       const result = await authenticatePrivateUsername(
         activeIdentifier,
         (method, params, options) => {
-          // the request has begun: from here on the press can't be taken back
-          takeBackSubmit = undefined;
-          return options ?
-            managers.apiManager.invokeApi(method as any, params as any, options) :
-            managers.apiManager.invokeApi(method as any, params as any);
+          const send = () => {
+            // the request has begun: from here on the press can't be taken back
+            takeBackSubmit = undefined;
+            return options ?
+              managers.apiManager.invokeApi(method as any, params as any, options) :
+              managers.apiManager.invokeApi(method as any, params as any);
+          };
+          if(!takeBackSubmit || v1InviteLoadPromise === readAtPress) return send();
+          // a newer invite may take the press back, so nothing is sent before it is read
+          return settleInviteReads().then(() => {
+            if(takenBack || v1InviteLoadFailed) throw new Error('The press was not sent');
+            return send();
+          });
         },
         () => cancelled || takenBack,
         registration,
@@ -821,7 +835,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     guestActionWaiting = false;
     if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
     termsDialogReturnFocusTarget = guestSignUpButton;
-    await managers.apiManager.allowKeyExchange();
+    try {
+      await managers.apiManager.allowKeyExchange();
+    } catch(error) {
+      log.error('allowing a new key exchange failed', error);
+      if(!cancelled) showError('guestNetwork');
+      return;
+    }
     await createGuest();
     if(!cancelled && termsDeclined()) guestSignUpButton.focus();
   }
@@ -1103,12 +1123,6 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     cancelFocus?.();
   });
 
-  function serverName() {
-    const name = document.createElement('strong');
-    name.textContent = server?.host;
-    return name;
-  }
-
   return (
     <AuthCard
       class={styles.pageSignIn}
@@ -1194,11 +1208,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             {i18n('Teagram.Terms.Declined')}
           </div>
         )}
-        {refusedLink() && (
-          <div class={styles.registrationConfigError} role="status">
-            {i18n(refusedLink(), [serverName()])}
-          </div>
-        )}
+        <RefusedServerLinkLine link={refusedLink()} host={server?.host}/>
         {restoringGuest() && !creatingAccount() && !autoGuestPending() && (
           <div class={styles.guestLoading} role="status" aria-live="polite">
             {i18n('Teagram.Guest.Restoring')}
