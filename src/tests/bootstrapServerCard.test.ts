@@ -4011,3 +4011,33 @@ describe('a press taken back while the browser keeps no draft', () => {
     expect(takeUsernameToSubmit(host)).toBe('');
   });
 });
+
+describe('a newer invite that arrives while an older link fails to be dropped', () => {
+  const HOST = 'server.teagram.io';
+  const OLDER_INVITE = inviteLink(OWN);
+  const NEWER_INVITE = inviteLink('third.example');
+
+  it.each([
+    ['the drop', 1],
+    ['the retry', 2]
+  ])('is left for its own server when it arrives during %s', async(_name, attempt) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup();
+    let calls = 0;
+    dependencies.dropWaitingLink.mockImplementation(async() => {
+      if(++calls === attempt) capture.capturePrivateUsernameInviteFragment(NEWER_INVITE);
+      throw new TypeError('denied');
+    });
+    void card.saved(HOST, 0, HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    capture.capturePrivateUsernameInviteFragment(OLDER_INVITE);
+
+    await vi.waitFor(() => expect(dependencies.routeLink).toHaveBeenCalledWith(NEWER_INVITE));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(NEWER_INVITE);
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledTimes(attempt);
+    expect(root().textContent).not.toContain('This link couldn\'t be opened in this browser.');
+  });
+});

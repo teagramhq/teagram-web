@@ -30,19 +30,36 @@ function take(key: string, host: string) {
   }
 }
 
+// a name "Next" carried that storage would not keep as a draft, held for this page: the card that
+// mounts next still shows it. Like a stored one, only for its server and once
+let unkept: {host: string, username: string};
+
 // typed, not submitted
-export const storeUsernameDraft = (host: string, username: string) => store(SERVER_USERNAME_DRAFT_KEY, host, username);
-export const takeUsernameDraft = (host: string) => take(SERVER_USERNAME_DRAFT_KEY, host);
+export function storeUsernameDraft(host: string, username: string) {
+  const kept = store(SERVER_USERNAME_DRAFT_KEY, host, username);
+  if(kept) unkept = undefined;
+  return kept;
+}
+
+export function takeUsernameDraft(host: string) {
+  const held = unkept?.host === host ? unkept.username : '';
+  unkept = undefined;
+  const stored = take(SERVER_USERNAME_DRAFT_KEY, host);
+  // the held one is newer than what storage still has
+  return held || stored;
+}
+
 // submitted with "Next": sent once the server is there
 export const storeUsernameToSubmit = (host: string, username: string) => store(SERVER_LOGIN_USERNAME_KEY, host, username);
 export const takeUsernameToSubmit = (host: string) => take(SERVER_LOGIN_USERNAME_KEY, host);
 
 // Takes back what "Next" or "Create account" carries to a later load, for a newer link or a switch
-// that did not happen. The name stays, as a draft. Answers it when it can't be kept as one: storage
-// no longer has it then, and only the caller can still show it
+// that did not happen. The name stays, as a draft. Answers it when storage would not keep it as one,
+// which the card says
 export function cancelCarriedPress(host: string) {
   const username = takeUsernameToSubmit(host);
   const lost = username && !storeUsernameDraft(host, username) ? username : '';
+  if(lost) unkept = {host, username};
   try {
     sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
   } catch(error) {

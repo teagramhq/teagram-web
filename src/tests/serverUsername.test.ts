@@ -1,6 +1,6 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
-import {cancelCarriedPress, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
+import {cancelCarriedPress, storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
 
 describe('a kept username that cannot be read', () => {
   afterEach(() => {
@@ -31,6 +31,43 @@ describe('a press taken back', () => {
 
     expect(cancelCarriedPress(HOST)).toBe('');
     expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+  });
+
+  it('holds a name storage refuses for this page, for that server only and once', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const setItem = Storage.prototype.setItem;
+    const refusing = () => vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key === SERVER_USERNAME_DRAFT_KEY) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    // an older draft that storage still has gives way to the newer name
+    storeUsernameDraft(HOST, 'Older');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+    refusing();
+
+    cancelCarriedPress(HOST);
+    cancelCarriedPress(HOST);
+
+    expect(takeUsernameDraft(HOST)).toBe('Alice_123');
+    expect(takeUsernameDraft(HOST)).toBe('');
+    storeUsernameToSubmit(HOST, 'Alice_123');
+    cancelCarriedPress(HOST);
+    expect(takeUsernameDraft('example.org')).toBe('');
+    expect(takeUsernameDraft(HOST)).toBe('');
+  });
+
+  it('forgets the held name once a newer draft is kept', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    storeUsernameToSubmit(HOST, 'Alice_123');
+    const refused = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    cancelCarriedPress(HOST);
+    refused.mockRestore();
+
+    storeUsernameDraft(HOST, '');
+
+    expect(takeUsernameDraft(HOST)).toBe('');
   });
 
   it('answers the name that can\'t be kept as a draft', () => {

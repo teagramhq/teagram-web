@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY} from '@config/serverSelection';
+import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
 import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -142,6 +142,26 @@ describe('a startup link replaced while it is read, with another server saved', 
     await mocks.routerLinksRead();
 
     expect(mocks.linksRead).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('keeps the name "Next" sent for the card when storage takes no draft as startup takes it back', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, JSON.stringify({host: 'chat.example', username: 'Alice_123'}));
+    const setItem = Storage.prototype.setItem;
+    const refusing = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key === SERVER_USERNAME_DRAFT_KEY) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+    let shown: string;
+    mocks.saved.mockImplementation(async() => {
+      shown = (await import('@helpers/serverUsername')).takeUsernameDraft('chat.example');
+    });
+    open(OLDER);
+
+    await start();
+    refusing.mockRestore();
+
+    expect(shown).toBe('Alice_123');
   }, 60_000);
 
   it('leaves a newer link for a third server, which startup takes instead', async() => {

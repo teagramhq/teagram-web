@@ -425,18 +425,21 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   async function refuseLink(host: string) {
     const own = linkCount;
     const {hash} = location;
+    // one captured from here on is a newer link's, which handles it
+    const held = getCapturedPrivateUsernameInvite();
     const unreadable = hash.startsWith('#~') && await isUnreadableLink(hash);
     if(own !== linkCount) return;
     try {
       await dependencies.dropWaitingLink(host, unreadable);
     } catch(error) {
       reportUnreadLink(error);
+      if(own !== linkCount) return;
       // whose link it is can't be told: it goes, or the server would be contacted with it held
-      const held = getCapturedPrivateUsernameInvite();
       try {
         await dependencies.dropWaitingLink(host, true, held);
       } catch(error) {
         console.error('Could not drop the waiting link on the second try', error);
+        if(own !== linkCount) return;
         if(held !== undefined && getCapturedPrivateUsernameInvite() === held) dropPrivateUsernameInvite(held);
         refuseServerLink('Teagram.Server.LinkUnopened', host);
         if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
@@ -597,7 +600,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // a link that arrived while this chunk loaded is newer than what was carried
       if(missed) lost = cancelCarriedPress(host);
       const sent = takeUsernameToSubmit(host);
-      view.username = sent || lost || takeUsernameDraft(host);
+      // taken in any case, so that a held one is not left to come back later
+      const draft = takeUsernameDraft(host);
+      view.username = sent || draft;
       submit ||= !!sent;
     }
     let connected = false;
