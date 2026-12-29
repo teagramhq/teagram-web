@@ -367,12 +367,14 @@ export function readServerPins(): Record<string, ServerPin> {
   }
 }
 
-export function updateServerPins(update: (pins: Record<string, ServerPin>) => void) {
+// `settle` runs once the lock is held, before `update` looks at anything: a wait for the lock can be long
+export function updateServerPins(update: (pins: Record<string, ServerPin>) => void, settle?: () => Promise<unknown>) {
   if(typeof navigator === 'undefined' || !navigator.locks) {
     return Promise.reject(new Error('This browser cannot safely confirm this server'));
   }
 
-  return navigator.locks.request(SERVER_PINS_LOCK, () => {
+  return navigator.locks.request(SERVER_PINS_LOCK, async() => {
+    await settle?.();
     const pins = readServerPins();
     update(pins);
     localStorage.setItem(SERVER_PINS_KEY, JSON.stringify(pins));
@@ -429,12 +431,11 @@ export async function resolveServerProfile(
     if(!OWN_SERVER_KEYS.length) throw new OwnServerKeyListError();
     if(!OWN_SERVER_KEYS.includes(discovered.spkiFingerprint)) throw new OwnServerKeyError(discovered.spkiFingerprint);
     if(!pin || !pinMatches(discovered, pin)) {
-      await beforePin?.();
       await updateServerPins((pins) => {
         // a superseded attempt pins nothing
         signal?.throwIfAborted();
         pins[discovered.host] = discovered.pin;
-      });
+      }, beforePin);
       pin = discovered.pin;
     }
   }
@@ -446,7 +447,7 @@ export async function resolveServerProfile(
   };
 }
 
-export function writeServerPin(discovered: DiscoveredServer, signal?: AbortSignal) {
+export function writeServerPin(discovered: DiscoveredServer, signal?: AbortSignal, beforePin?: () => Promise<unknown>) {
   if(discovered.pin.host !== discovered.host) {
     return Promise.reject(new Error('The server identity does not match the confirmed host'));
   }
@@ -459,7 +460,7 @@ export function writeServerPin(discovered: DiscoveredServer, signal?: AbortSigna
       throw new Error('This server identity changed. Forget this server before confirming it again.');
     }
     if(!current) pins[discovered.host] = discovered.pin;
-  });
+  }, beforePin);
 }
 
 export async function forgetServer(hostInput: string, profileId: string) {

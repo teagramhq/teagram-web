@@ -1070,7 +1070,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           return;
         }
         try {
-          await writeServerPin(server, attempt.signal);
+          await writeServerPin(server, attempt.signal, settleLinks);
         } catch(error) {
           console.error('Could not safely pin server fingerprint', error);
           if(attempt.current()) fail('Teagram.Server.SaveFailed');

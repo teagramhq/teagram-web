@@ -875,8 +875,14 @@ const onDocumentReady = async() => {
   }
 };
 
+// a card drawn before the app waits for the app's own, and says so when the start fails first
+const startDocument = () => onDocumentReady().catch((error) => {
+  console.error('Could not start the app', error);
+  window.dispatchEvent(new Event('teagram-auth-card-failed'));
+});
+
 if(document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', onDocumentReady, {once: true});
+  document.addEventListener('DOMContentLoaded', startDocument, {once: true});
 } else {
-  void onDocumentReady();
+  void startDocument();
 }

@@ -4112,3 +4112,37 @@ describe('an app whose sign-in card does not load', () => {
     expect(sessionStorage.length).toBe(0);
   });
 });
+
+describe('a link to another server that arrives while a confirmed pin waits for its lock', () => {
+  it('is read under the lock before anything is pinned', async() => {
+    const read = later<void>();
+    vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
+      const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
+      return {...actual, readLinkHost: async(fragment: string) => {
+        await read.promise;
+        return actual.readLinkHost(fragment);
+      }};
+    });
+    const actual = await vi.importActual<typeof import('@config/serverSelection')>('@config/serverSelection');
+    mocks.writeServerPin.mockImplementation(actual.writeServerPin);
+    mocks.resolveServerProfile.mockResolvedValueOnce(profile(OTHER, 'first-use')).mockReturnValue(new Promise(() => {}));
+    const lock = later<void>();
+    vi.mocked(navigator.locks.request).mockImplementation((async(name: string, run: () => unknown) => {
+      if(name === 'teagram.server-pins.v1') await lock.promise;
+      return run();
+    }) as any);
+    const {card} = await setup();
+    vi.doUnmock('@helpers/refusedServerLink');
+    void card.saved(OTHER, 0);
+    await vi.waitFor(() => expect(mocks.writeServerPin).toHaveBeenCalled());
+
+    openInAddressBar(chatLink('third.example'));
+    lock.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(actual.getServerPin(OTHER)).toBeUndefined();
+    read.resolve();
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(actual.getServerPin(OTHER)).toBeUndefined();
+  });
+});

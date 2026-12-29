@@ -226,7 +226,19 @@ async function activateServer(
   const receivePrivateInvite = beforeApp ||
     (hasDeferredPrivateUsernameInviteAccountHandoff() ? startPrivateUsernameInviteHandoff : undefined);
   await receivePrivateInvite?.();
-  await import('./index');
+  await importFixedApp();
+}
+
+// The app, for a server that is fixed. A card released to it says when it does not load: checking the
+// server again would only ask for the same missing file
+async function importFixedApp() {
+  try {
+    await import('./index');
+  } catch(error) {
+    if(!serverCard) throw error;
+    console.error('Could not load the app', error);
+    window.dispatchEvent(new Event('teagram-auth-card-failed'));
+  }
 }
 
 // "Use another server": the server field opens before the app, on the reloaded page. The saved
@@ -415,7 +427,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     releaseBlocked: releaseServerCard,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
-    importApp: () => import('./index')
+    importApp: importFixedApp
   });
 }
 

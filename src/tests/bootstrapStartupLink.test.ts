@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
+import {PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY} from '@config/serverHost';
 import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -573,6 +574,69 @@ describe('"Try again" on a site locked to one server', () => {
     mocks.blocked.mock.lastCall[2]();
 
     await vi.waitFor(() => expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBe(HOST));
+  }, 60_000);
+
+  it.each([
+    ['a locked site', () => { mocks.config = {server: HOST, autoGuest: false}; }],
+    ['a reserved account tab', () => {
+      const transferId = '12345678-1234-1234-1234-123456789abc';
+      window.name = `teagram-v1-invite:${transferId}`;
+      open('?account=2');
+      sessionStorage.setItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY, JSON.stringify({transferId, host: HOST, id: ID, pin: discovered.pin}));
+    }]
+  ])('says on %s that the app did not load, and reloads into it', async(_name, arrange) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.stubGlobal('WebSocket', class {
+      static CLOSING = 2;
+      public readyState = 1;
+      public close() {}
+      public removeEventListener() {}
+      public addEventListener(type: string, listener: () => void) {
+        if(type === 'open') queueMicrotask(listener);
+      }
+    });
+    // the app's files are gone, as after a release
+    vi.doMock('../index', () => { throw new TypeError('chunk'); });
+    vi.doMock('@helpers/privateUsernameInviteHandoff', () => ({
+      capturePrivateUsernameInviteAccountHandoff: async() => true,
+      rejectPrivateUsernameInviteAccountHandoff: () => true,
+      isPrivateUsernameInviteAccountHandoffPending: () => false,
+      preparePrivateUsernameInviteAccountHandoff: () => {}
+    }));
+    document.body.classList.add('has-auth-pages');
+    // a site that already served this profile, so it connects without a reload of its own
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+    // the real card
+    mocks.whileCardLoads = () => {};
+    arrange();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new TypeError('offline'))
+    .mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'match'});
+    const card = () => document.querySelector<HTMLElement>('#auth-pages');
+    const button = (label: string) => [...card().querySelectorAll('button')]
+    .find((element) => element.textContent === label && !element.closest('[hidden]') && !element.hidden);
+
+    try {
+      await start();
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined(), {timeout: 20_000});
+      button('Try again').click();
+
+      await vi.waitFor(() => expect(card().textContent).toContain('Teagram couldn\'t load.'), {timeout: 20_000});
+      expect(button('Use another server')).toBeUndefined();
+      const reload = vi.fn();
+      vi.stubGlobal('location', {reload, hash: '', origin: 'http://localhost', pathname: '/', search: ''});
+      button('Try again').click();
+      expect(reload).toHaveBeenCalledOnce();
+    } finally {
+      mocks.whileCardLoads = undefined;
+      vi.doMock('../index', () => ({}));
+      vi.doUnmock('@helpers/privateUsernameInviteHandoff');
+      document.body.replaceChildren();
+      document.body.classList.remove('has-auth-pages');
+      window.name = '';
+      // the address is read again from the real location
+      vi.unstubAllGlobals();
+      open('');
+    }
   }, 60_000);
 });
 

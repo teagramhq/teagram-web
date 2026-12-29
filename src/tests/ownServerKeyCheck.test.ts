@@ -61,6 +61,28 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('Teagram\'s own server as
     expect(getServerPin(host)).toBeUndefined();
   });
 
+  it('pins nothing when a link arrives while the pin lock is queued and is read after it opens', async() => {
+    let open: () => void;
+    const lock = new Promise<void>((resolve) => open = resolve);
+    const request = vi.fn(async(_name: string, run: () => unknown) => (await lock, run()));
+    Object.defineProperty(navigator, 'locks', {configurable: true, value: {request}});
+    const controller = new AbortController();
+    let pending: Promise<unknown> = Promise.resolve();
+    const resolving = resolveServerProfile(host, serve(host, current), controller.signal, async() => pending);
+    const refused = expect(resolving).rejects.toThrow(/abort/i);
+    await vi.waitFor(() => expect(request).toHaveBeenCalled());
+
+    let read: () => void;
+    pending = new Promise<void>((resolve) => read = resolve).then(() => controller.abort());
+    open();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getServerPin(host)).toBeUndefined();
+    read();
+
+    await refused;
+    expect(getServerPin(host)).toBeUndefined();
+  });
+
   it('replaces a pin that differs in key, endpoint or DC when the presented key is listed', async() => {
     const stale = await validateDiscoveryDocument(host, document('server.teagram.io', other, 4));
     await updateServerPins((pins) => { pins[host] = stale.pin; });
