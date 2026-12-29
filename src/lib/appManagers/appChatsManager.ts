@@ -910,7 +910,9 @@ export class AppChatsManager extends AppManager {
     id: ChatId,
     participant: PeerId | ChannelParticipant | ChatParticipant,
     rights: ChatAdminRights,
-    rank?: string
+    rank?: string,
+    returnParticipant?: false,
+    addIfMissing?: boolean
   ): Promise<ChatId>;
   public editAdmin(
     id: ChatId,
@@ -924,7 +926,8 @@ export class AppChatsManager extends AppManager {
     participant: PeerId | ChannelParticipant | ChatParticipant,
     rights: ChatAdminRights,
     rank: string = '',
-    returnParticipant = false
+    returnParticipant = false,
+    addIfMissing = false
   ): Promise<ChatId | ChannelParticipant> {
     const wasChannel = this.isChannel(id) || this.isCommunity(id);
     const peerId = getParticipantPeerId(participant);
@@ -941,7 +944,8 @@ export class AppChatsManager extends AppManager {
       try {
         await editChatAdmin();
       } catch(err) {
-        if(!makingAdmin || (err as ApiError)?.type !== 'USER_NOT_PARTICIPANT') {
+        // * only an explicit addition may bring someone in: a member who has left stays out
+        if(!addIfMissing || !makingAdmin || (err as ApiError)?.type !== 'USER_NOT_PARTICIPANT') {
           throw err;
         }
 

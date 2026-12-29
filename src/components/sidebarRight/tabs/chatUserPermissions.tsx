@@ -107,7 +107,7 @@ const ChatUserPermissions: Component = () => {
 
     const editAdmin = async(rights: ChatAdminRights, rank: string) => {
       try {
-        return await tab.managers.appChatsManager.editAdmin(chatId, participant, rights, rank);
+        return await tab.managers.appChatsManager.editAdmin(chatId, participant, rights, rank, false, !!addingBot);
       } catch(err) {
         // * the screen stays open either way; a basic group's also says that nothing was saved
         if(isBasicGroupAdmin) {
@@ -474,7 +474,8 @@ const ChatUserPermissions: Component = () => {
       } catch(err) {
         saveCallback = callback;
         toggle();
-        throw err;
+        // * whoever calls this is a click: the screen stays for another try
+        console.error('save error', err);
       }
     };
 

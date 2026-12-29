@@ -391,7 +391,10 @@ export const createSolidTabState = <StateStore extends object>({tab, save, alway
     }
   };
 
-  const detach = attachClickEvent(saveIcon(), initiateSaving);
+  // * a refused save stays on screen for another try; only the close guard needs to hear of it
+  const detach = attachClickEvent(saveIcon(), () => {
+    initiateSaving().catch((err) => console.error('save error', err));
+  });
   onCleanup(detach);
 
   tab.isConfirmationNeededOnClose = async() => {

@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => {
   return {
     collected: undefined as Promise<void> | undefined,
     confirmationPopup: vi.fn(),
+    setInnerPeer: vi.fn(),
     toastNew: vi.fn(),
     titleFields: [] as HTMLInputElement[],
     myId: undefined as PeerId,
@@ -144,6 +145,9 @@ registerHotReloadGuard({
       options.container.append(row);
       return {dom: {lastMessageSpan}};
     }
+  },
+  appImManager: {
+    setInnerPeer: mocks.setInnerPeer
   }
 } as any);
 
@@ -168,7 +172,7 @@ describe('group administrator screen', () => {
   let invokeApi: ReturnType<typeof vi.fn>;
   let processLocalUpdate: ReturnType<typeof vi.fn>;
 
-  const open = async(chat: any, participant: any) => {
+  const open = async(chat: any, participant: any, addingBot?: {existingAdmin: boolean}) => {
     const manager = new AppChatsManager();
     Object.assign(manager as any, {
       chats: {[chatId]: chat},
@@ -219,14 +223,14 @@ describe('group administrator screen', () => {
           editAdmin: manager.editAdmin.bind(manager)
         },
         appPeersManager: {
-          isAnyGroup: async() => true
+          isAnyGroup: async() => !chat.pFlags.broadcast
         },
         appUsersManager: {
-          getUser: async() => ({_: 'user', id: userId, pFlags: {}, first_name: 'test2'})
+          getUser: async() => ({_: 'user', id: userId, pFlags: addingBot ? {bot: true} : {}, first_name: 'test2'})
         }
       },
       middlewareHelper: {get: () => middleware},
-      payload: {chatId, userId, participant, editingAdmin: true}
+      payload: {chatId, userId, participant, editingAdmin: true, addingBot}
     };
 
     const {container, header, content, scrollable} = mocks.tab;
@@ -251,6 +255,18 @@ describe('group administrator screen', () => {
   const saveButton = () => (mocks.tab.header as HTMLElement).querySelector<HTMLElement>('.appear-zoom');
   const screen = () => mocks.tab.scrollable as HTMLElement;
   const calledMethods = () => invokeApi.mock.calls.map(([method]) => method);
+  const dismissButton = () => screen().querySelector<HTMLButtonElement>('.danger');
+  const refuse = (type: string) => invokeApi.mockRejectedValue({type});
+  const expectRefusal = async() => {
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'}));
+    // * an escaped rejection would be reported by now
+    await waitForStateUpdate();
+    expect(mocks.tab.close).not.toHaveBeenCalled();
+    expect(processLocalUpdate).not.toHaveBeenCalled();
+  };
+  const rightBox = (langKey: string) => [...screen().querySelectorAll('label')]
+  .find((label) => label.textContent === langKey)
+  .querySelector<HTMLInputElement>('input');
 
   beforeEach(() => {
     mocks.myId = myUserId.toPeerId(false);
@@ -307,16 +323,87 @@ describe('group administrator screen', () => {
     expect(processLocalUpdate).toHaveBeenCalledWith(expect.objectContaining({is_admin: false}));
   });
 
-  it('shows an error and stays open when the server refuses', async() => {
-    invokeApi.mockRejectedValue({type: 'CHAT_ADMIN_REQUIRED'});
+  it('shows an error and stays open when Save is refused', async() => {
+    refuse('CHAT_ADMIN_REQUIRED');
     await open(basicGroup(), member());
 
-    // the close guard saves through the same callback, and hands the refusal back to be awaited
+    press(saveButton());
+    await expectRefusal();
+
+    // * and can be tried again
+    press(saveButton());
+    await vi.waitFor(() => expect(invokeApi).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows an error and stays open when Dismiss is refused', async() => {
+    refuse('CHAT_ADMIN_REQUIRED');
+    await open(basicGroup(), admin());
+
+    press(dismissButton());
+    await expectRefusal();
+
+    press(dismissButton());
+    await vi.waitFor(() => expect(invokeApi).toHaveBeenCalledTimes(2));
+  });
+
+  it('hands a refusal back to the close guard', async() => {
+    refuse('CHAT_ADMIN_REQUIRED');
+    await open(basicGroup(), member());
+
     await expect(mocks.tab.isConfirmationNeededOnClose()).rejects.toThrow();
 
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
     expect(mocks.tab.close).not.toHaveBeenCalled();
-    expect(processLocalUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not invite back a member who left before Save', async() => {
+    refuse('USER_NOT_PARTICIPANT');
+    await open(basicGroup(), member());
+
+    press(saveButton());
+    await expectRefusal();
+
+    expect(calledMethods()).toEqual(['messages.editChatAdmin']);
+  });
+
+  it('still adds a missing bot that is explicitly being added as administrator', async() => {
+    invokeApi
+    .mockRejectedValueOnce({type: 'USER_NOT_PARTICIPANT'})
+    .mockResolvedValueOnce({_: 'messages.invitedUsers', updates: {_: 'updates', updates: []}, missing_invitees: []})
+    .mockResolvedValue(true);
+    await open(basicGroup(), {_: 'channelParticipant', user_id: userId, date: 1}, {existingAdmin: false});
+
+    press(saveButton());
+    await vi.waitFor(() => expect(mocks.tab.close).toHaveBeenCalledOnce());
+
+    expect(calledMethods()).toEqual(['messages.editChatAdmin', 'messages.addChatUser', 'messages.editChatAdmin']);
+  });
+
+  it('sends single rights for a broadcast channel', async() => {
+    invokeApi.mockResolvedValue({_: 'updates', updates: []});
+    await open({
+      _: 'channel',
+      id: chatId,
+      title: 'Channel',
+      pFlags: {creator: true, broadcast: true}
+    }, {
+      _: 'channelParticipant',
+      user_id: userId,
+      date: 1
+    });
+
+    expect(rightBox('EditAdminPostMessages').checked).toBe(true);
+    rightBox('EditAdminPostMessages').click();
+    await waitForStateUpdate();
+
+    press(saveButton());
+    await vi.waitFor(() => expect(mocks.tab.close).toHaveBeenCalledOnce());
+
+    expect(calledMethods()).toEqual(['channels.editAdmin']);
+    const {pFlags} = invokeApi.mock.calls[0][1].admin_rights;
+    expect(pFlags.post_messages).toBeUndefined();
+    expect(pFlags).toMatchObject({edit_messages: true, delete_messages: true, change_info: true});
+    expect(pFlags.ban_users).toBeUndefined();
   });
 
   it('still sends single rights and the title for a supergroup', async() => {
