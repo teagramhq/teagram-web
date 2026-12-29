@@ -127,7 +127,6 @@ import createSubmenuTrigger from '@components/createSubmenuTrigger';
 import {ButtonMenuItemOptionsVerifiable, ButtonMenuSync, setButtonMenuItemDisabled} from '@components/buttonMenu';
 import {PLAYBACK_RATES, getPlaybackRateIcon, getPlaybackRateMenuButton, setPlaybackRateMenuState} from '@components/playbackRateButton';
 import {getStoryVideoDocuments, isStoryHighQuality, showStoryQualityUpgradePopup, STORY_QUALITY_ICON} from '@components/stories/quality';
-import {createAddToAlbumSubmenuTrigger, openCreateAlbumPopup} from '@components/stories/albums';
 import {createStoriesNotifyMuteButtons} from '@components/stories/notifyMute';
 import {TranslatableMessageTsx} from '@components/translatableMessage';
 import detectLanguageForTranslation from '@helpers/detectLanguageForTranslation';
@@ -2801,38 +2800,6 @@ const Stories = (props: {
     }
   });
 
-  const albumButton = createAddToAlbumSubmenuTrigger({
-    getPeerId: () => props.state.peerId,
-    getStoryIds: () => [story.id],
-    getAlbums: () => rootScope.managers.appStoriesManager.getAlbums(props.state.peerId),
-    verify: () => canEdit,
-    onCreateAlbum: async() => {
-      const managers = bindManagersToSession(rootScope.managers);
-      const peerId = props.state.peerId;
-      ignoreOnClose = true;
-      const onAnyPopupClose = bindOnAnyPopupClose(wasPlaying);
-      let albumId: number;
-      try {
-        albumId = await openCreateAlbumPopup(peerId, [story.id]);
-      } catch(err) {
-        toastNew({langPackKey: 'Error.AnError'});
-      } finally {
-        onAnyPopupClose();
-      }
-
-      if(albumId === undefined) {
-        return;
-      }
-
-      const albums = await managers.appStoriesManager.getAlbums(peerId);
-      const album = albums.find((album) => album.album_id === albumId);
-      toastNew({
-        langPackKey: 'Story.AddedToAlbum',
-        langPackArguments: [wrapEmojiText(album?.title ?? '')]
-      });
-    }
-  });
-
   const setHighQuality = (highQuality: boolean) => {
     setAppSettings('stories', 'highQuality', highQuality);
     setQuizHint({
@@ -2911,10 +2878,10 @@ const Stories = (props: {
   const containedPacksButtons = [createContainedPacksButton('stickers'), createContainedPacksButton('emoji')];
 
   // * the submenus and the packs' items set themselves up on the menu built
-  const menuButtonsWithSetup = [albumButton, speedButton, ...containedPacksButtons];
+  const menuButtonsWithSetup = [speedButton, ...containedPacksButtons];
 
   const btnMenu = ButtonMenuToggle({
-    buttons: [albumButton, speedButton, {
+    buttons: [speedButton, {
       icon: 'settings',
       text: 'StorySettings',
       onClick: () => {

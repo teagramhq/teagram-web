@@ -34,14 +34,13 @@ export async function openCreateAlbumPopup(peerId: PeerId, storyIds?: number[]):
 }
 
 // * "Add to Album": the albums of the peer, each checked when every one of the stories is in it, and
-// * clicking one puts them in or takes them out. `onCreateAlbum` puts "New Album" first
+// * clicking one puts them in or takes them out
 export function createAddToAlbumSubmenuTrigger(options: {
   // * read when the submenu opens: a menu built once serves whichever story it is opened on
   getPeerId: () => PeerId,
   getStoryIds: () => number[],
   getAlbums: () => MaybePromise<StoryAlbum[]>,
   verify: ButtonMenuItemOptionsVerifiable['verify'],
-  onCreateAlbum?: () => void,
   listenerSetter?: ListenerSetter
 }) {
   const managers = bindManagersToSession(rootScope.managers);
@@ -87,14 +86,6 @@ export function createAddToAlbumSubmenuTrigger(options: {
           keepOpen: true
         };
       });
-
-      if(options.onCreateAlbum) {
-        buttons.unshift({
-          icon: 'folder_add',
-          text: 'Stories.Albums.CreateTitle',
-          onClick: options.onCreateAlbum
-        });
-      }
 
       return ButtonMenuSync({buttons, listenerSetter: options.listenerSetter});
     }
