@@ -385,7 +385,7 @@ describe('a tab opened for a linked server', () => {
       rejectPendingPrivateUsernameInviteHandoff: async() => {},
       importApp,
       startLinkedSelection: card.linked,
-      showLoadFailed: card.loadFailed
+      standBy: card.standBy
     });
     return {importApp, showPanel, capture};
   }
@@ -488,7 +488,9 @@ describe('a tab opened for a linked server', () => {
     mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
     const tab = await setup();
 
-    const {showPanel} = await restoreTab(tab, OTHER, vi.fn(async() => { throw new TypeError('chunk'); }), {
+    // as the bootstrap reports an app that did not load
+    const failApp = vi.fn(async(): Promise<void> => { window.dispatchEvent(new Event('teagram-auth-card-failed')); });
+    const {showPanel} = await restoreTab(tab, OTHER, failApp, {
       startPrivateUsernameInviteHandoff: async() => {
         if(invited) tab.capture.capturePrivateUsernameInviteFragment(INVITE);
       }

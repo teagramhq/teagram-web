@@ -75,6 +75,8 @@ describe('v1 signup invite flow', () => {
 
     expect(mocks.prepareInviteHandoff).toHaveBeenCalledWith(secret, window, expect.objectContaining({
       accountProfile: expect.objectContaining({host: 'server.teagram.io', id: 'default'}),
+      // the account tab can offer "Try again", so the invite waits for it
+      timeoutMs: 300_000,
       onIdentityMismatch: expect.any(Function),
       onInviteForOtherServer: expect.any(Function),
       onTargetUnavailable: expect.any(Function)

@@ -217,9 +217,9 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
             <ErrorBoundary fallback={(error) => {
               console.error('auth card failed to load', error);
               props.onCardLoadError?.(error);
-              // for a card drawn before the app, which waits to hand over to one of these
-              window.dispatchEvent(new Event('teagram-auth-card-failed'));
-              return props.onCardLoadError ? <></> : (
+              // a card drawn before the app, which waits to hand over to one of these, says so in its place
+              const unclaimed = window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+              return props.onCardLoadError || !unclaimed ? <></> : (
                 <Button primary text="BotWebViewReloadPage" onClick={() => appNavigationController.reload()} />
               );
             }}>

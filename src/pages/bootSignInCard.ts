@@ -320,7 +320,12 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     const takeOver = () => {
       // the app opens on its passcode lock: there is no card of its to hand over to, and a field
       // left under the lock would take what is typed into it
-      if(!document.body.classList.contains('has-auth-pages') || document.querySelector('.passcode-lock-screen')) return remove();
+      if(!document.body.classList.contains('has-auth-pages')) return remove();
+      if(document.querySelector('.passcode-lock-screen')) {
+        // one that never came on screen holds no field, and waits for the card behind the lock
+        if(shell.isConnected) remove();
+        return;
+      }
       const app = [...document.querySelectorAll<HTMLElement>('#auth-pages')].find((host) => host !== shell);
       if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
       const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');

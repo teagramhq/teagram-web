@@ -87,6 +87,7 @@ describe('reserved private username invite account profile', () => {
     await boot(profile, deps);
 
     expect(deps.showBlocked).toHaveBeenCalledWith('server.teagram.io', 'Teagram.Server.OwnKeyMismatch', expect.any(Function));
+    expect(deps.rejectPendingPrivateUsernameInviteHandoff).not.toHaveBeenCalled();
     expect(deps.importApp).not.toHaveBeenCalled();
     expect(deps.probeWebSocket).not.toHaveBeenCalled();
   });

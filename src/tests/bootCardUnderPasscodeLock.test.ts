@@ -36,4 +36,23 @@ describe('the card drawn before the app, when the app opens on its passcode lock
     expect(username.isConnected).toBe(false);
     expect(document.activeElement).not.toBe(username);
   });
+
+  // a tab that has taken an invite: the card stands by for the app's, which comes after the unlock
+  it('keeps one that never came on screen waiting, to say that the app\'s card did not load', async() => {
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({});
+    const failed = vi.fn(() => card.show());
+    card.handOver(() => false, failed);
+    const lock = document.createElement('div');
+    lock.classList.add('passcode-lock-screen');
+    document.body.append(lock);
+    await flush();
+    lock.remove();
+    await flush();
+
+    window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+
+    expect(failed).toHaveBeenCalledOnce();
+    expect(document.querySelector('#auth-pages')).not.toBeNull();
+  });
 });

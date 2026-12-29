@@ -17,8 +17,8 @@ type Dependencies = {
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: 'server-identity-mismatch') => Promise<unknown>,
   importApp: () => Promise<unknown>,
-  // the card says that the app did not load, and reloads when asked
-  showLoadFailed: (host: string) => Promise<void>,
+  // a card stands by, unseen, to say that the app or its first card did not load
+  standBy: (host: string) => Promise<void>,
   // the card with the linked server fixed in it; resolves to the function that checks it. "refused"
   // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
   startLinkedSelection: (
@@ -62,14 +62,9 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
           dependencies.setActiveContext(profile.id, host, profile.server.target, profile.server);
           dependencies.setConnectPolicy(host, profile.server.target, true);
           dependencies.setServerSelectionAction(dependencies.createAppAction(host, true));
+          await dependencies.standBy(host);
           await dependencies.startPrivateUsernameInviteHandoff();
-          try {
-            await dependencies.importApp();
-          } catch(error) {
-            // the server passed: checking it again would only reload into the same missing file
-            console.error('Could not load the app', error);
-            await dependencies.showLoadFailed(host);
-          }
+          await dependencies.importApp();
           return true;
         }
       } catch(error) {

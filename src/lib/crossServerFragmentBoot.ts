@@ -2,7 +2,7 @@ import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
 import {decodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
-import {markPrivateUsernameInviteForElsewhere} from '@helpers/capturePrivateUsernameInvite';
+import {markPrivateUsernameInviteForElsewhere, RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS} from '@helpers/capturePrivateUsernameInvite';
 import {isPrivateUsernameInviteAccountHandoffPending, preparePrivateUsernameInviteAccountHandoff, rejectPrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 export type CrossServerBootPanel = {
@@ -138,7 +138,7 @@ export function createBootCrossServerRouter(
       inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
         targetWindow: context.targetWindow,
         targetHost: link.host,
-        timeoutMs: 300_000,
+        timeoutMs: RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS,
         onIdentityMismatch: () => { identityRejected = true; },
         onInviteForOtherServer: () => { inviteForOtherServer = true; },
         onTargetUnavailable: () => { targetUnavailable = true; }

@@ -650,6 +650,33 @@ describe('AuthCardsHost target-specific routing', () => {
     }
   });
 
+  it('leaves its reload button to a startup card that says so itself', async() => {
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw new Error('chunk'); });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const claim = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('teagram-auth-card-failed', claim);
+    consoleSpies.push(vi.spyOn(console, 'error').mockImplementation(() => {}));
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-claimed');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(claim).toHaveBeenCalled());
+      expect(document.body.textContent).not.toContain('Reload Page');
+      expect(document.body.textContent).not.toContain('BotWebViewReloadPage');
+    } finally {
+      window.removeEventListener('teagram-auth-card-failed', claim);
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      vi.resetModules();
+    }
+  });
+
   it('logs a rejected card import when the host has no load-error handler', async() => {
     mocks.privateCardImportError = new Error('private sign-in card chunk failed');
     vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });

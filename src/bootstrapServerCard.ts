@@ -1321,16 +1321,26 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     await check(host, NOT_PRESSED, baseline, undefined, true);
   }
 
+  // the app's card takes over from one that was shown for an error, on a site or a tab whose server is
+  // fixed
+  function release() {
+    card?.view.handOver(() => false, () => showLoadFailure(cardHost, () => false, true));
+  }
+
   return {
     own,
 
     // once every link opened so far is read
     linksRead: settleLinks,
 
-    // the app's card takes over from one that was shown for an error, on a site or a tab whose
-    // server is fixed
-    release() {
-      card?.view.handOver(() => false, () => showLoadFailure(cardHost, () => false, true));
+    release,
+
+    // A linked or account tab takes its invite before the app is in, and only a card can say how to get
+    // it back. This one stands by, unseen, until the app's first card is up
+    async standBy(host: string) {
+      await getCard();
+      cardHost = host;
+      release();
     },
 
     change(saved?: string, baseline?: string) {
@@ -1350,13 +1360,6 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(refused) failDiscovery(host, refused);
         else await checkFixed();
       };
-    },
-
-    // the app of a linked server's tab did not load, and no card is there yet to say so
-    async loadFailed(host: string) {
-      await getCard();
-      cardHost = host;
-      showLoadFailure(host, () => false, true);
     },
 
     // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again"

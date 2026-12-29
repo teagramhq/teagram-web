@@ -302,6 +302,11 @@ async function releaseServerCard() {
   (await serverCard)?.release();
 }
 
+// as above, for a tab that takes an invite: a card is there for it also when none was shown
+async function standByServerCard(host: string) {
+  await (await getServerCard()).standBy(host);
+}
+
 function probeWebSocket(endpoint: string, signal = new AbortController().signal) {
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -424,7 +429,7 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     async showBlocked(host, key, retry) {
       await (await getServerCard()).blocked(host, key, retry);
     },
-    releaseBlocked: releaseServerCard,
+    releaseBlocked: standByServerCard,
     startPrivateUsernameInviteHandoff,
     rejectPendingPrivateUsernameInviteHandoff,
     importApp: importFixedApp
@@ -499,8 +504,8 @@ async function boot() {
       createAppAction,
       startPrivateUsernameInviteHandoff,
       rejectPendingPrivateUsernameInviteHandoff,
-      importApp: () => import('./index'),
-      showLoadFailed: async(host) => (await getServerCard()).loadFailed(host),
+      standBy: standByServerCard,
+      importApp: importFixedApp,
       startLinkedSelection: async(...args) => (await getServerCard()).linked(...args)
     })) return;
   }

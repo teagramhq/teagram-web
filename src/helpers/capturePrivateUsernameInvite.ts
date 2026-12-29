@@ -6,6 +6,8 @@ export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
 // Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
 export const PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
+// How long the sender of an invite keeps it for a tab that can offer "Try again". The tab closes after that
+export const RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS = 300_000;
 
 // * a slot reserved for an invite the tab carries: a stored invite of the account switch from the start, a handoff
 // * once accepted (its window name is cleared on the way, so the name alone no longer says it)
