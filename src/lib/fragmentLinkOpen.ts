@@ -10,6 +10,7 @@ import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
+import {openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
 
 const log = logger('FragmentLinkOpen');
 type FragmentLinkRuntime = typeof globalThis & {
@@ -40,7 +41,7 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
     case 2:
       return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number, !single);
     case 3:
-      return internalLinkProcessor.processPrivatePostLink({
+      return openPrivatePostLinkOrThrow({
         _: INTERNAL_LINK_TYPE.PRIVATE_POST,
         channel: link.channelId.toString(),
         post: link.messageId.toString(),

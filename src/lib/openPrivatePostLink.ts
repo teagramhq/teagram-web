@@ -11,7 +11,8 @@ const log = logger('PrivatePostLink');
 // * the server's answers that refuse a channel: asking again gets the same
 const REFUSALS: Set<ErrorType> = new Set(['PEER_ID_INVALID', 'CHANNEL_PRIVATE', 'CHANNEL_INVALID']);
 
-export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
+// Throws what is not a refusal, so that the address bar can keep the link for another try.
+export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLinkPrivatePost) {
   const managers = bindManagersToSession(rootScope.managers);
   const channelId = BigInt(link.channel);
   const numericChannelId = Number(channelId);
@@ -58,9 +59,9 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
   });
 }
 
-// The address bar reports a failure itself and keeps the link for another try; a click has nobody else to.
-export function openPrivatePostLinkFromClick(link: InternalLink.InternalLinkPrivatePost) {
-  return openPrivatePostLink(link).catch((error) => {
+// For a click, where nobody else reports a failure.
+export function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
+  return openPrivatePostLinkOrThrow(link).catch((error) => {
     log.error('opening a private post link failed', error);
     toastNew({langPackKey: 'Error.AnError'});
   });

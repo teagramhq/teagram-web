@@ -6,7 +6,7 @@ export {openFragmentHash, openFragmentHashFromNavigation, openFragmentLink, resu
 export {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@lib/fragmentLinkBuild';
 export {createStickerSetShareLink} from '@lib/stickerSetShareLink';
 export {openChatInvitePopup} from '@lib/openChatInvitePopup';
-export {openPrivatePostLink, openPrivatePostLinkFromClick} from '@lib/openPrivatePostLink';
+export {openPrivatePostLink} from '@lib/openPrivatePostLink';
 
 type PrivateUsernameInviteFlow = typeof import('@/pages/privateUsernameInviteFlow');
 

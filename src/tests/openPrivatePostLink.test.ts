@@ -11,16 +11,13 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
 vi.mock('@lib/rootScope', () => ({default: {myId: 1, managers: mocks.managers}}));
-// the address bar reaches the post through the link processor, which is too much of the app to load here
-vi.mock('@lib/internalLinkProcessor', async() => {
-  const {openPrivatePostLink} = await import('@/lib/openPrivatePostLink');
-  return {default: {processPrivatePostLink: openPrivatePostLink}};
-});
+// too much of the app to load here, and a private post link does not go through it
+vi.mock('@lib/internalLinkProcessor', () => ({default: {}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
 import {openFragmentHash} from '@/lib/fragmentLinkOpen';
-import {openPrivatePostLink, openPrivatePostLinkFromClick} from '@/lib/openPrivatePostLink';
+import {openPrivatePostLink, openPrivatePostLinkOrThrow} from '@/lib/openPrivatePostLink';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 describe('open private post links', () => {
@@ -51,7 +48,7 @@ describe('open private post links', () => {
   });
 
   it('rejects an unsafe post ID before resolving or navigating to the channel', async() => {
-    await expect(openPrivatePostLink({
+    await expect(openPrivatePostLinkOrThrow({
       _: INTERNAL_LINK_TYPE.PRIVATE_POST,
       channel: '42',
       post: '9007199254740993'
@@ -88,7 +85,7 @@ describe('open private post links', () => {
     history.replaceState(null, '', fragment);
     return openFragmentHash(fragment, true);
   };
-  const click = () => openPrivatePostLinkFromClick(link);
+  const click = () => openPrivatePostLink(link);
   const toasts = () => mocks.toastNew.mock.calls.map(([options]) => options.langPackKey);
 
   const refusals: [string, () => void][] = [
