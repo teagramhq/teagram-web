@@ -59,7 +59,7 @@ const EditProfileTab = () => {
   ]);
   promiseCollector.collect(loadPromise);
 
-  const [data] = createResource(() => loadPromise.then(([bioMaxLength, user, userFull]) => ({bioMaxLength, user, userFull})));
+  const [data] = createResource(() => loadPromise.then(([bioMaxLength, user, userFull, usernameHelp]) => ({bioMaxLength, user, userFull, usernameHelp})));
 
   return (
     <Show when={data()}>
@@ -73,7 +73,8 @@ export default EditProfileTab;
 type FormData = {
   bioMaxLength: number,
   user: User.user,
-  userFull: UserFull.userFull
+  userFull: UserFull.userFull,
+  usernameHelp: DocumentFragment
 };
 
 const EditProfileForm = (props: {
@@ -392,6 +393,7 @@ const EditProfileForm = (props: {
         user={user}
         editPeer={editPeer}
         purchaseEl={purchaseEl}
+        readOnlyHelp={props.data.usernameHelp}
         onPurchaseUsernameChange={setPurchaseUsername}
         isActive={() => !cleanedUp}
         usernameInputFieldRef={(ref) => {
@@ -452,6 +454,7 @@ const UsernameSection = (props: {
   user: User.user,
   editPeer: EditPeer,
   purchaseEl: HTMLElement,
+  readOnlyHelp: DocumentFragment,
   onPurchaseUsernameChange: (username: string) => void,
   isActive: () => boolean,
   usernameInputFieldRef: (ref: UsernameInputField) => void
@@ -483,7 +486,8 @@ const UsernameSection = (props: {
 
   const captionContent = (() => {
     if(signsInWithUsername) {
-      return i18n('Teagram.Server.UsernameReadOnlyHelp');
+      // * spelled out too: with no wording loaded the caption would show the key
+      return props.readOnlyHelp ?? 'Changing your username isn\'t available on this server.';
     }
 
     const fragment = document.createDocumentFragment();

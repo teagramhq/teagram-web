@@ -11,8 +11,8 @@ const mocks = vi.hoisted(() => ({
   usernameField: undefined as any,
   toastNew: vi.fn(),
   globalUpdateUsername: vi.fn(),
-  // * strings the cached language pack lacks until they are loaded from the bundled one
-  loaded: {} as Record<string, string>
+  // * the chunk the bundled wording comes from fails to load
+  wordingLost: false
 }));
 
 vi.hoisted(() => {
@@ -167,11 +167,12 @@ vi.mock('@stores/avatarUpload', () => ({
 }));
 
 vi.mock('@components/popups/wordString', () => ({default: async(key: string) => {
-  mocks.loaded[key] = (await import('@/lang')).default[key as 'Teagram.Server.UsernameReadOnlyHelp'] as string;
+  if(mocks.wordingLost) return;
+  return (await import('@/lang')).default[key as 'Teagram.Server.UsernameReadOnlyHelp'] as string;
 }}));
 
 vi.mock('@lib/langPack', () => ({
-  i18n: (key: string) => mocks.loaded[key] ?? key,
+  i18n: (key: string) => key,
   _i18n: (element: HTMLElement, key: string) => {
     element.textContent = key;
     return element;
@@ -296,7 +297,7 @@ beforeEach(() => {
   mocks.editPeer = undefined;
   mocks.globalUpdateUsername.mockReset();
   mocks.toastNew.mockReset();
-  mocks.loaded = {};
+  mocks.wordingLost = false;
 });
 
 afterEach(() => {
@@ -453,7 +454,11 @@ describe('profile save outcomes', () => {
     expect(button.disabled).toBe(false);
   });
 
-  it('shows the username of an account that signs in with it read-only, and says why', async() => {
+  it.each([
+    ['', false],
+    [', even with its wording not loaded', true]
+  ])('shows the username of an account that signs in with it read-only, and says why%s', async(_, wordingLost) => {
+    mocks.wordingLost = wordingLost;
     const {content} = await mountEditor({phone: undefined});
     await vi.waitFor(() => expect(mocks.usernameField).toBeDefined());
     const input = mocks.usernameField.input as HTMLInputElement;
