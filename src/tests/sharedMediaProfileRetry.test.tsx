@@ -6,7 +6,8 @@ import SharedMedia from '@components/sidebarRight/tabs/sharedMedia';
 const mocks = vi.hoisted(() => ({
   tab: undefined as any,
   profileRenderCount: 0,
-  canEdit: vi.fn()
+  canEdit: vi.fn(),
+  menu: [] as {text?: string}[]
 }));
 
 vi.mock('@environment/webpSupport', () => ({default: false}));
@@ -88,7 +89,10 @@ vi.mock('@components/addChatUsers', () => ({default: vi.fn()}));
 vi.mock('@appManagers/utils/peers/getPeerId', () => ({default: () => 1}));
 vi.mock('@components/wrappers/peerTitle', () => ({default: () => document.createTextNode('Peer')}));
 vi.mock('@components/buttonMenuToggle', () => ({
-  default: () => document.createElement('div'),
+  default: ({buttons}: {buttons: {text?: string}[]}) => {
+    mocks.menu = buttons;
+    return document.createElement('div');
+  },
   createButtonMenuVisibility: () => () => {}
 }));
 vi.mock('@stores/appState', () => ({
@@ -110,7 +114,7 @@ vi.mock('@stores/stars', () => ({default: () => () => 0, hasTonTransactions: () 
 vi.mock('@components/solidJsTabs/providedTabs', () => ({providedTabs: {}}));
 vi.mock('@components/solidJsTabs', () => ({providedTabs: {}}));
 vi.mock('@components/stargifts/profileList', () => ({profileStarGiftsButtonMenu: (): never[] => []}));
-vi.mock('@components/stories/profileList', () => ({profileStoriesButtonMenu: (): never[] => []}));
+vi.mock('@components/stories/profileList', () => ({profileStoriesButtonMenu: () => [{text: 'story-albums-and-archive'}]}));
 vi.mock('@helpers/namedPromises', () => ({
   default: async(values: Record<string, unknown>) => Object.fromEntries(await Promise.all(
     Object.entries(values).map(async([key, value]) => [key, await value])
@@ -217,4 +221,29 @@ describe('shared-media profile preparation', () => {
     expect(scrollable.querySelectorAll('.profile-container')).toHaveLength(1);
     expect(mocks.canEdit).toHaveBeenCalledTimes(2);
   });
+});
+
+test('the profile\'s menu offers no story albums or archive', () => {
+  mocks.tab = {
+    peerId: 2 as PeerId,
+    container: document.createElement('div'),
+    closeBtn: document.createElement('button'),
+    title: document.createElement('div'),
+    header: document.createElement('div'),
+    content: document.createElement('div'),
+    scrollable: document.createElement('div'),
+    listenerSetter: {add: () => () => {}},
+    middlewareHelper: {get: () => () => true, onDestroy: vi.fn()},
+    managers: {},
+    slider: {}
+  };
+
+  createRoot((dispose) => {
+    SharedMedia({} as any);
+    dispose();
+  });
+
+  const texts = mocks.menu.map((button) => button.text);
+  expect(texts).toContain('SavedViewAsMessages');
+  expect(texts).not.toContain('story-albums-and-archive');
 });

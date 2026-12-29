@@ -1,0 +1,80 @@
+import {loadChatBubbles, LOAD_CHAT_BUBBLES_TIMEOUT} from '@/tests/helpers/chatBubbles';
+import '@helpers/peerIdPolyfill';
+import {getMiddleware} from '@helpers/middleware';
+
+// * what a message in the chat offers of the things the server cannot do
+
+const toastNew = vi.hoisted(() => vi.fn());
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew, hideToast: vi.fn()}));
+vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
+vi.mock('@components/avatarNew', () => ({avatarNew: () => ({node: document.createElement('div')})}));
+vi.mock('@helpers/dom/setPeerColorToElement', () => ({setPeerColorToElement: vi.fn()}));
+
+let ChatBubbles: typeof import('@components/chat/bubbles').default;
+
+beforeAll(async() => {
+  // * the helper stubs the proxy too: registered later, this one is the one the bubbles get
+  vi.doMock('@lib/apiManagerProxy', () => ({default: {
+    getUser: () => ({_: 'user', id: 5, pFlags: {}}),
+    addEventListener: vi.fn()
+  }}));
+  ChatBubbles = (await loadChatBubbles()).bubbles.default;
+}, LOAD_CHAT_BUBBLES_TIMEOUT * 3);
+
+test.each([
+  ['a one-to-one call', {type: 'voice'}],
+  ['a conference call', {conferenceMsgId: '7'}]
+])('a click on %s message says the server does not have the feature, and calls nobody', async(_, dataset) => {
+  toastNew.mockClear();
+  const callUser = vi.fn(async() => {});
+  const joinConference = vi.fn(async() => {});
+  const chat = {
+    peerId: 2,
+    isPreview: false,
+    selection: {isSelecting: false},
+    appImManager: {getStackFromElement: vi.fn(), callUser, joinConference},
+    getMessage: vi.fn()
+  };
+  // * the click handler is a field of the instance, so the list is made for real, without its DOM
+  vi.spyOn(ChatBubbles.prototype as any, 'constructBubbles').mockImplementation(function(this: any) {
+    this.chatInner = document.createElement('div');
+    this.scrollable = {container: document.createElement('div')};
+  });
+  const bubbles = new ChatBubbles(chat as any, {} as any);
+  const bubble = document.createElement('div');
+  bubble.classList.add('bubble');
+  bubble.dataset.mid = '7';
+  bubble.dataset.peerId = '2';
+  const call = document.createElement('div');
+  call.classList.add('bubble-call');
+  Object.assign(call.dataset, dataset);
+  bubble.append(call);
+
+  await bubbles.onBubblesClick({target: call, preventDefault: vi.fn(), stopPropagation: vi.fn()} as any);
+
+  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(callUser).not.toHaveBeenCalled();
+  expect(joinConference).not.toHaveBeenCalled();
+});
+
+test('a shared contact offers to message the person, not to add them', () => {
+  const bubbles = Object.assign(Object.create(ChatBubbles.prototype), {
+    chat: {},
+    managers: {appUsersManager: {isContact: async() => false}},
+    webPageClickCallbacks: new WeakMap()
+  });
+  const messageDiv = document.createElement('div');
+  const middleware = getMiddleware();
+
+  bubbles.renderSharedContact({
+    contact: {_: 'messageMediaContact', user_id: 5, phone_number: '15550100', first_name: 'Ada', last_name: '', vcard: ''},
+    isOut: false,
+    messageDiv,
+    timeSpan: undefined,
+    middleware: middleware.get()
+  });
+
+  const buttons = [...messageDiv.querySelectorAll('[class$="footer-button"], [class*="footer-button "]')].map((button) => button.textContent);
+  expect(buttons).toEqual(['SharedContactMessage']);
+  middleware.destroy();
+});

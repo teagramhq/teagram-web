@@ -187,6 +187,12 @@ describe('ChatMembers Hide Members', () => {
     return (mocks.tab.content as HTMLElement).querySelector<HTMLInputElement>('input[type="checkbox"]');
   };
 
+  it('is not offered in a basic group, which the server cannot turn into a supergroup', async() => {
+    mocks.tab.managers.appChatsManager.getChat.mockResolvedValue({_: 'chat', id: 42 as ChatId, participants_count: 500, pFlags: {}});
+
+    expect(await renderTab()).toBeNull();
+  });
+
   it('sends both directions after each value is confirmed', async() => {
     const input = await renderTab();
 
