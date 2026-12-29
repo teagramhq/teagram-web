@@ -116,7 +116,6 @@ const MyStories: Component = () => {
           isArchive: isArchive,
           slider: tab.slider,
           verify: () => true,
-          onAlbumCreated: (albumId) => setAlbum(albumId),
           canEdit: () => state.canEdit
         }),
         {

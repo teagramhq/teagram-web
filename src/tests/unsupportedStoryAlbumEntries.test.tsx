@@ -62,6 +62,7 @@ vi.mock('@components/sidebarRight', () => ({default: {}}));
 import {createRoot} from 'solid-js';
 import {createStoriesStore} from '@components/stories/store';
 import {createStoriesViewer} from '@components/stories/viewer';
+import {profileStoriesButtonMenu} from '@components/stories/profileList';
 
 it('the menu of my story offers no album', async() => {
   const story = {_: 'storyItem', id: 1, date: 1, expire_date: 2, pFlags: {}, media: {_: 'messageMediaEmpty'}} as any;
@@ -77,6 +78,16 @@ it('the menu of my story offers no album', async() => {
   const texts = mocks.menus.flat().map((button) => button.text);
   expect(texts).toContain('Story.AddToProfile');
   expect(texts).not.toContain('Stories.Albums.AddToAlbum');
+});
+
+it('the menu of my stories offers no new album', () => {
+  const texts = profileStoriesButtonMenu({
+    peerId: 1 as PeerId,
+    slider: {} as any,
+    verify: () => true
+  }).map((button) => button.text);
+
+  expect(texts).toEqual(['MyStories.ShowArchive']);
 });
 
 it('the stories of a profile load without asking for albums', async() => {

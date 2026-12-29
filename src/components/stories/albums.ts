@@ -6,32 +6,7 @@ import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 import {ButtonMenuItemOptions, ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import CheckboxField from '@components/checkboxField';
 import createSubmenuTrigger from '@components/createSubmenuTrigger';
-import InputField from '@components/inputField';
-import confirmationPopup from '@components/confirmationPopup';
 import {toastNew} from '@components/toast';
-
-// * asks for a name and makes an album of it, with these stories in it when given
-export async function openCreateAlbumPopup(peerId: PeerId, storyIds?: number[]): Promise<number | undefined> {
-  const managers = bindManagersToSession(rootScope.managers);
-  const inputField = new InputField({
-    maxLength: 64,
-    placeholder: 'Stories.Albums.CreatePlaceholder',
-    required: true
-  });
-
-  try {
-    await confirmationPopup({
-      titleLangKey: 'Stories.Albums.CreateTitle',
-      inputField,
-      button: {langKey: 'Create'}
-    });
-  } catch(e) {
-    return;
-  }
-
-  const album = await managers.appStoriesManager.createAlbum(peerId, inputField.value, storyIds);
-  return album.album_id;
-}
 
 // * "Add to Album": the albums of the peer, each checked when every one of the stories is in it, and
 // * clicking one puts them in or takes them out
