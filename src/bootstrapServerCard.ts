@@ -35,7 +35,7 @@ import {
   reservePrivateUsernameInvite,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost} from '@helpers/refusedServerLink';
+import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost, refuseServerLink} from '@helpers/refusedServerLink';
 import {
   cancelCarriedPress,
   storeUsernameDraft,
@@ -432,7 +432,20 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     } catch(error) {
       reportUnreadLink(error);
       // whose link it is can't be told: it goes, or the server would be contacted with it held
-      await dependencies.dropWaitingLink(host, true, getCapturedPrivateUsernameInvite());
+      const held = getCapturedPrivateUsernameInvite();
+      try {
+        await dependencies.dropWaitingLink(host, true, held);
+      } catch(error) {
+        console.error('Could not drop the waiting link on the second try', error);
+        if(held !== undefined && getCapturedPrivateUsernameInvite() === held) dropPrivateUsernameInvite(held);
+        refuseServerLink('Teagram.Server.LinkUnopened', host);
+        if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
+        // not a newer link that stands there by now
+        if(hash.startsWith('#~') && location.hash === hash) {
+          history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+        }
+        return;
+      }
     }
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
@@ -510,6 +523,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     return followed;
   }
 
+  // "Next" or "Create account" is taken back after its name was stored for a reload. The card says so
+  // when the name can't be kept
+  function takeBackCarriedPress(host: string) {
+    if(cancelCarriedPress(host)) card.view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+  }
+
   // The server passed and the app did not load, say after a release replaced its files. A failed
   // import is not fetched again, so "Try again" reloads into the app.
   function showLoadFailure(host: string, submitted: () => boolean) {
@@ -521,7 +540,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let sent = submitted() ? view.username : '';
     cancelPressed = () => {
       sent = '';
-      cancelCarriedPress(host);
+      takeBackCarriedPress(host);
     };
     onSubmit = () => {
       if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
@@ -573,11 +592,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     let register = !!options.register;
     cardHost = host;
     // what the card held before it reloaded the page: the name "Next" sent, else a draft
+    let lost = '';
     if(options.resume) {
       // a link that arrived while this chunk loaded is newer than what was carried
-      if(missed) cancelCarriedPress(host);
+      if(missed) lost = cancelCarriedPress(host);
       const sent = takeUsernameToSubmit(host);
-      view.username = sent || takeUsernameDraft(host);
+      view.username = sent || lost || takeUsernameDraft(host);
       submit ||= !!sent;
     }
     let connected = false;
@@ -596,7 +616,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     cancelPressed = () => {
       submit = register = false;
       unsent = '';
-      cancelCarriedPress(host);
+      takeBackCarriedPress(host);
       view.patch({usernameReadOnly: false, locked: false});
     };
 
@@ -701,6 +721,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // a card to sign in on would read as being signed out
     else if(options.signedIn) view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: true});
     else view.update(base());
+    if(lost) view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
     // under server.teagram.io, one that waits is dropped before it is contacted
@@ -1161,7 +1182,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     cancelPressed = () => {
       asked.name = '';
       asked.register = false;
-      cancelCarriedPress(saved);
+      takeBackCarriedPress(saved);
       view.patch({usernameReadOnly: false});
     };
     onCreateAccount = () => void submit(true);

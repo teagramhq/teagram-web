@@ -3928,3 +3928,86 @@ describe('a waiting invite that fails to be dropped', () => {
     expect(heldAtContact).toBeUndefined();
   });
 });
+
+describe('a refused link that fails to be dropped twice', () => {
+  const HOST = 'server.teagram.io';
+  const NAMED_INVITE = inviteLink(OWN);
+
+  it.each([
+    ['a chat link', () => openInAddressBar(chatLink())],
+    ['an invite', (capture: typeof import('@helpers/capturePrivateUsernameInvite')) => { capture.capturePrivateUsernameInviteFragment(NAMED_INVITE); }]
+  ])('leaves %s neither waiting nor in the address, and says so', async(_name, open) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup();
+    dependencies.dropWaitingLink.mockRejectedValue(new TypeError('denied'));
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    void card.saved(HOST, 0, HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    open(capture);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    expect(dependencies.dropWaitingLink).toHaveBeenCalledTimes(2);
+    expect((location as any).hash).toBe('');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  });
+});
+
+describe('a press taken back while the browser keeps no draft', () => {
+  const NAME = 'Alice_123';
+
+  // room for the name "Next" sends, none for a draft
+  function refuseDrafts() {
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function(this: Storage, key: string, value: string) {
+      if(key.includes('username-draft')) throw new DOMException('full', 'QuotaExceededError');
+      setItem.call(this, key, value);
+    });
+  }
+
+  it('keeps the name on the reloaded card and says it could not be saved', async() => {
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    storeUsernameToSubmit(OWN, NAME);
+    const {card, capture} = await setup();
+    // a link that arrived while the card loaded
+    capture.capturePrivateUsernameInviteFragment(INVITE);
+    refuseDrafts();
+
+    void card.own(OWN, {resume: true});
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    expect(username().value).toBe(NAME);
+    expect(root().textContent).toContain('Could not save this server');
+  });
+
+  it.each([
+    ['another saved server', OTHER],
+    // under this name a link without a host is refused, and the name stays on the card
+    ['server.teagram.io', 'server.teagram.io']
+  ])('says so on the card of %s when a link arrives as the page reloads', async(_name, host) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, host);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, 'an-earlier-profile');
+    Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller: {}}});
+    const discovery = later<ReturnType<typeof profile>>();
+    mocks.resolveServerProfile.mockReturnValue(discovery.promise);
+    const {card, dependencies} = await setup();
+    await withRealDrop(dependencies);
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    // "Next" as the page connects to Teagram's server, or back to the other server from its field
+    if(host !== OTHER) void card.own(host, {baseline: host});
+    else await card.change(host);
+    await vi.waitFor(() => expect(root()).not.toBeNull());
+    type(username(), NAME);
+    press('Next');
+    discovery.resolve(profile(host));
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+    refuseDrafts();
+
+    openInAddressBar(chatLink());
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(username().value).toBe(NAME);
+    expect(takeUsernameToSubmit(host)).toBe('');
+  });
+});

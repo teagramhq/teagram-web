@@ -38,15 +38,17 @@ export const storeUsernameToSubmit = (host: string, username: string) => store(S
 export const takeUsernameToSubmit = (host: string) => take(SERVER_LOGIN_USERNAME_KEY, host);
 
 // Takes back what "Next" or "Create account" carries to a later load, for a newer link or a switch
-// that did not happen. The name stays, as a draft
+// that did not happen. The name stays, as a draft. Answers it when it can't be kept as one: storage
+// no longer has it then, and only the caller can still show it
 export function cancelCarriedPress(host: string) {
   const username = takeUsernameToSubmit(host);
-  if(username) storeUsernameDraft(host, username);
+  const lost = username && !storeUsernameDraft(host, username) ? username : '';
   try {
     sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
   } catch(error) {
     console.error('Could not drop the pressed "Create account"', error);
   }
+  return lost;
 }
 
 const CARRIED_INPUT = 'carried-username';
