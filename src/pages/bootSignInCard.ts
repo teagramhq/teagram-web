@@ -42,12 +42,14 @@ export type BootCardHandlers = {
   hostInput?: () => void
 };
 
-// The saved strings of the language the app last used, else the built-in English ones.
+// The saved strings of the language the app last used, else the built-in English ones. The server
+// strings, the key warnings among them, are always built in: any server a visitor has used can
+// write the saved ones
 export async function loadBootText(): Promise<BootText> {
   const english = (await import('@/lang')).default as Record<string, unknown>;
   const saved = getBootShell().strings;
   return (key, ...args) => {
-    const template = saved?.[key] ?? english[key] as string;
+    const template = (!key.startsWith('Teagram.Server.') && saved?.[key]) || english[key] as string;
     return template.split(/%(?:\d+\$)?s/).flatMap((part, index) => index && args.length ? [args.shift(), part] : [part]);
   };
 }

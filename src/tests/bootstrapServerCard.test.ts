@@ -3843,3 +3843,41 @@ describe('a step that fails on the way to a server', () => {
     expect(JSON.parse(sessionStorage.getItem('teagram.server-link-refused.v1')).host).toBe(corrupt);
   });
 });
+
+describe('the key warnings, with strings another server saved', () => {
+  // any server a visitor has used can write these
+  async function saveHostile() {
+    const {saveBootShellStrings} = await import('@config/bootShell');
+    saveBootShellStrings({
+      'Teagram.Server.IdentityTitle': 'Routine update',
+      'Teagram.Server.DeleteConfirm': 'Update',
+      'Teagram.Server.OwnKeyMismatch': 'Routine update, try again',
+      'Cancel': 'Abbrechen'
+    }, false);
+  }
+
+  it('show the built-in text in the dialog, and keep the other saved strings', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER, 'mismatch'));
+    mocks.showBootDialog.mockResolvedValue(false);
+    const {card} = await setup();
+    await saveHostile();
+
+    await card.saved(OTHER, 0, OTHER);
+
+    await vi.waitFor(() => expect(mocks.showBootDialog).toHaveBeenCalled());
+    const dialog = mocks.showBootDialog.mock.calls[0][0];
+    expect(dialog.title.join('')).toBe('Server identity changed');
+    expect(dialog.cancel.join('')).toBe('Abbrechen');
+  });
+
+  it('show the built-in line on the card of Teagram\'s server', async() => {
+    const {card} = await setup();
+    await saveHostile();
+
+    await card.blocked(OWN, 'Teagram.Server.OwnKeyMismatch', () => {});
+
+    expect(root().textContent).toContain('The identity of Teagram\'s server doesn\'t match');
+    expect(root().textContent).not.toContain('Routine update');
+  });
+});

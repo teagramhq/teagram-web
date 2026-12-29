@@ -188,7 +188,8 @@ import {
   capturePrivateUsernameInviteSecretFromFragment,
   restorePrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment,
-  takePrivateUsernameV1InviteFragment
+  takePrivateUsernameV1InviteFragment,
+  storePrivateUsernameInviteSecretForAccountSwitch
 } from '@/pages/privateUsernameInvite';
 import {takePrivateUsernameV1InviteForPassword, takePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
@@ -2416,9 +2417,24 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi).not.toHaveBeenCalled();
   });
 
+  it('neither fills in nor sends an invite stored on another server', async() => {
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'web.teagram.io';
+    storePrivateUsernameInviteSecretForAccountSwitch('f'.repeat(64));
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'example.org';
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]').value).toBe('');
+    expect(sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
   it('prefers a fresh v1 invite over a stale legacy invite in session storage', async() => {
     const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
-    sessionStorage.setItem('teagram-invite-secret', 'f'.repeat(64));
+    storePrivateUsernameInviteSecretForAccountSwitch('f'.repeat(64));
     history.replaceState(history.state, '', `${location.pathname}${location.search}${encodeFragmentLink({
       type: 5,
       secret: Uint8Array.from({length: 32}, (_, index) => index)

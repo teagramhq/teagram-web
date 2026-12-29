@@ -13,6 +13,9 @@ import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {getServerSelectionAction} from '@config/serverSelection';
 import {getRefusedServerLinkKey, isForTeagramServer, refuseServerLink} from '@helpers/refusedServerLink';
 
+// the server a stored secret is for: it goes to no other one
+const INVITE_SECRET_HOST_SESSION_KEY = 'teagram-invite-secret-host';
+
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
 const v1InviteFragmentListeners = new Set<(fragment: string) => void>();
@@ -163,8 +166,10 @@ export function takePrivateUsernameInviteSecretFromFragment() {
 
   if(typeof window !== 'undefined') {
     try {
-      if(!secret) secret = window.sessionStorage.getItem(INVITE_SECRET_SESSION_KEY) || undefined;
+      const here = window.sessionStorage.getItem(INVITE_SECRET_HOST_SESSION_KEY) === (getActiveServerHost() || null);
+      if(!secret && here) secret = window.sessionStorage.getItem(INVITE_SECRET_SESSION_KEY) || undefined;
       window.sessionStorage.removeItem(INVITE_SECRET_SESSION_KEY);
+      window.sessionStorage.removeItem(INVITE_SECRET_HOST_SESSION_KEY);
     } catch(err) {}
   }
   if(secret) consumeCapture((captured) => captured.slice(1).toLowerCase() === secret.toLowerCase());
@@ -177,6 +182,10 @@ export function storePrivateUsernameInviteSecretForAccountSwitch(secret: string)
   if(!INVITE_SECRET_PATTERN.test(secret)) return false;
 
   try {
+    const host = getActiveServerHost();
+    // first, so that a secret is never stored without it
+    if(host) window.sessionStorage.setItem(INVITE_SECRET_HOST_SESSION_KEY, host);
+    else window.sessionStorage.removeItem(INVITE_SECRET_HOST_SESSION_KEY);
     window.sessionStorage.setItem(INVITE_SECRET_SESSION_KEY, secret.toLowerCase());
     return true;
   } catch(err) {
