@@ -534,7 +534,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   // The server passed and the app did not load, say after a release replaced its files. A failed
   // import is not fetched again, so "Try again" reloads into the app.
-  function showLoadFailure(host: string, submitted: () => boolean) {
+  // `fixed` when there is no other server to choose: the reload then only checks this one anew
+  function showLoadFailure(host: string, submitted: () => boolean, fixed?: boolean) {
     const {view} = card;
     const own = isOwnServerHost(host);
     // an invite from a link lives only in this document, so the reload drops it
@@ -546,6 +547,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       takeBackCarriedPress(host);
     };
     onSubmit = () => {
+      if(fixed) {
+        location.reload();
+        return;
+      }
       if(!(sent && view.username === sent ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) {
         view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
         return;
@@ -563,7 +568,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     onLink = onOtherLink = () => cancelPressed();
     view.update({
       createAccount: false,
-      foot: otherServerLink(),
+      foot: fixed ? undefined : otherServerLink(),
       serverLine: own ? undefined : host,
       retry: true,
       error: {key: invite ? 'Teagram.Server.LoadFailedInvite' : 'Teagram.Server.LoadFailed'}
@@ -1301,9 +1306,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // once every link opened so far is read
     linksRead: settleLinks,
 
-    // the app's card takes over from one that was shown for an error
+    // the app's card takes over from one that was shown for an error, on a site or a tab whose
+    // server is fixed
     release() {
-      card?.view.handOver(() => false);
+      card?.view.handOver(() => false, () => showLoadFailure(cardHost, () => false, true));
     },
 
     change(saved?: string, baseline?: string) {

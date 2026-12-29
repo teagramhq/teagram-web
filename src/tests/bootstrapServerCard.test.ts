@@ -4096,4 +4096,19 @@ describe('an app whose sign-in card does not load', () => {
     press('Try again');
     expect(reload).toHaveBeenCalledOnce();
   });
+
+  // only a server that is fixed releases its card, after a "Try again" on it worked
+  it('keeps a released card with "Try again" and no way to another server', async() => {
+    const {card} = await setup();
+    await card.blocked(OTHER, 'Teagram.Server.LockedUnreachable', () => {});
+    card.release();
+
+    window.dispatchEvent(new Event('teagram-auth-card-failed'));
+
+    expect(root()?.textContent).toContain('Teagram couldn\'t load.');
+    expect(button('Use another server')).toBeUndefined();
+    press('Try again');
+    expect(reload).toHaveBeenCalledOnce();
+    expect(sessionStorage.length).toBe(0);
+  });
 });
