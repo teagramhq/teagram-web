@@ -216,6 +216,21 @@ describe('password cards', () => {
     expect(getRefusedServerLink(host)).toBeUndefined();
   });
 
+  it.each([
+    ['an edit of the password', (input: HTMLInputElement) => input.dispatchEvent(new Event('input', {bubbles: true}))],
+    ['"Next"', () => (document.querySelector('button') as HTMLButtonElement).click()]
+  ])('takes the line about a refused link away on %s', async(_name, act) => {
+    const host = 'chat.example';
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', host);
+    const input = await mount();
+    refuseServerLink('Teagram.Server.LinkRefused', host);
+    expect(document.querySelector('[role="status"]')).not.toBeNull();
+
+    act(input);
+
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
   it('lets a failed key exchange start again when the password is submitted', async() => {
     const input = await mount();
     input.value = 'mock-password';

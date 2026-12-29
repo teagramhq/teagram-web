@@ -3,6 +3,7 @@ import {render} from 'solid-js/web';
 import {refuseServerLink} from '@helpers/refusedServerLink';
 
 const mocks = vi.hoisted(() => ({
+  parsingInvite: undefined as Promise<void>,
   accountNumber: 1,
   invokeApi: vi.fn(),
   allowKeyExchange: vi.fn(),
@@ -24,6 +25,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@helpers/themeController', () => ({default: {setThemeListener: vi.fn()}}));
+// a pasted invite can be held while it is parsed
+vi.mock('@/pages/privateUsernameInviteParse', async(importOriginal) => {
+  const actual = await importOriginal<typeof import('@/pages/privateUsernameInviteParse')>();
+  return {...actual, parsePrivateUsernameInvite: async(value: string) => {
+    await mocks.parsingInvite;
+    return actual.parsePrivateUsernameInvite(value);
+  }};
+});
 vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/loadFragmentLinks')>(),
   loadFragmentLinks: mocks.loadFragmentLinks
@@ -227,6 +236,7 @@ describe('private username sign-in card', () => {
 
   beforeEach(() => {
     mocks.accountNumber = 1;
+    mocks.parsingInvite = undefined;
     takePrivateUsernameV1InviteForPassword();
     setServerSelectionAction(undefined);
     sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
@@ -974,6 +984,208 @@ describe('private username sign-in card', () => {
     expect(mocks.invokeApi).toHaveBeenCalledOnce();
   });
 
+  function fillRegistration(invite?: string) {
+    const fill = (label: string, value: string) => {
+      const field = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
+      field.value = value;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    fill('Username', USERNAME);
+    fill('Display name', 'Alice Example');
+    if(invite) fill('Invite link or code', invite);
+    fill('Password', 'StrongPassword123');
+    fill('Confirm password', 'StrongPassword123');
+  }
+
+  it('sends nothing while a second invite is read, after the first one "Next" waited for is read', async() => {
+    const second = 'ab'.repeat(32);
+    const loads: Array<() => void> = [];
+    mocks.loadFragmentLinks.mockImplementation(() => new Promise((resolve) => {
+      loads.push(() => resolve({decodeV1InviteSecret: mocks.decodeV1InviteSecret}));
+    }));
+    mocks.decodeV1InviteSecret.mockReturnValueOnce(second);
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    openInvite();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    button('Next').click();
+    await flushAuthFlow();
+    capturePrivateUsernameInviteFragment(encodeFragmentLink({type: 5, secret: new Uint8Array(32).fill(0xab)}));
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+
+    // the first one, which is over, then the worker
+    loads[0]();
+    await flushAuthFlow();
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    loads[1]();
+
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(second));
+    await flushAuthFlow();
+    expect(input.readOnly).toBe(false);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it('keeps one press while a pasted invite is parsed', async() => {
+    let parsed: () => void;
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+    fillRegistration('cd'.repeat(32));
+    mocks.parsingInvite = new Promise<void>((resolve) => parsed = resolve);
+    const enter = () => input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+
+    enter();
+    await flushAuthFlow();
+    enter();
+    await flushAuthFlow();
+    expect(input.readOnly).toBe(true);
+    parsed();
+    await flushAuthFlow();
+    await flushAuthFlow();
+
+    expect(mocks.invokeApi).toHaveBeenCalledOnce();
+    expect(mocks.invokeApi.mock.calls[0][0]).toBe('auth.sendCode');
+  });
+
+  it('can be pressed again after a pasted invite is refused', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    mocks.invokeApi.mockImplementation(() => new Promise(() => {}));
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+    fillRegistration('not an invite');
+
+    button('Create account').click();
+    await flushAuthFlow();
+
+    expect(input.readOnly).toBe(false);
+    expect((button('Create account') as HTMLButtonElement).getAttribute('aria-disabled')).toBeNull();
+    fillRegistration('cd'.repeat(32));
+    button('Create account').click();
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledOnce());
+  });
+
+  it('creates the account it was pressed for while a malformed invite is read', async() => {
+    let allow: () => void;
+    let load: () => void;
+    mocks.allowKeyExchange.mockReturnValueOnce(new Promise<void>((resolve) => allow = resolve));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', turnstile: {site_key: 'test-site-key'}});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockResolvedValue({_: 'auth.authorizationSignUpRequired', terms_of_service: {}});
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Create account').click();
+    fillRegistration();
+    button('Create account').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+    // as the loader answers one it can't decode: nothing, and no failure
+    mocks.loadFragmentLinks.mockReturnValue(new Promise((resolve) => load = () => resolve(undefined)));
+    openInvite();
+    allow();
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    // the signup human check comes first
+    await vi.waitFor(() => expect(turnstileCallbacks?.action).toBe('signup'));
+    turnstileCallbacks.callback('token');
+    await flushAuthFlow();
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+    load();
+
+    await vi.waitFor(() => expect(mocks.invokeApi.mock.calls.map(([method]) => method)).toContain('auth.signUp'));
+    expect(mocks.invokeApi.mock.calls[0]).toEqual(['invokeWithReCaptcha', expect.objectContaining({
+      token: 'token', query: expect.objectContaining({_: 'auth.sendCode'})
+    }), expect.anything()]);
+  });
+
+  function guestAndRegistration() {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open', demo: {guest_sign_up: false}});
+    (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
+    (window as any).__TEAGRAM_ACTIVE_TURNSTILE_SITE_KEY__ = 'validated-site-key';
+    let allow: () => void;
+    mocks.allowKeyExchange.mockReturnValueOnce(new Promise<void>((resolve) => allow = resolve));
+    return () => allow();
+  }
+
+  it('keeps the other actions off while the guest one waits for the worker', async() => {
+    const allow = guestAndRegistration();
+    const input = mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+
+    button('Try it as a guest').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+    expect((button('Create account') as HTMLButtonElement).disabled).toBe(true);
+    button('Create account').click();
+    expect(document.querySelector('input[aria-label="Display name"]')).toBeNull();
+    input.value = USERNAME;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    allow();
+    await vi.waitFor(() => expect(mocks.createGuest).toHaveBeenCalledOnce());
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  it('takes the guest action back when an invite opens while it waits', async() => {
+    const allow = guestAndRegistration();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    button('Try it as a guest').click();
+    await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+    openInvite();
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+    allow();
+    await flushAuthFlow();
+    await flushAuthFlow();
+
+    expect(mocks.createGuest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['"Create account"', () => button('Create account').click()],
+    ['"Sign in" from the form', () => button('Sign in').click()],
+    ['the guest button', () => button('Try it as a guest').click()]
+  ])('takes the line about a refused link away on %s', async(name, act) => {
+    guestAndRegistration();
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    if(name.startsWith('"Sign in"')) button('Create account').click();
+    refuseServerLink('Teagram.Server.LinkRefused', 'demo.teagram.io');
+    expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
+
+    act();
+
+    expect(document.body.textContent).not.toContain('Teagram.Server.LinkRefused');
+  });
+
+  it('keeps the line about a refused link on a form that an invite opens', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    setServerSelectionAction(serverAction('web.teagram.io'));
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+    refuseServerLink('Teagram.Server.LinkRefused', 'demo.teagram.io');
+
+    openInvite();
+    await vi.waitFor(() => expect(inviteField()?.value).toBe(INVITE_SECRET));
+
+    expect(document.body.textContent).toContain('Teagram.Server.LinkRefused');
+  });
+
   it('says that the guest button can be pressed again when a key exchange cannot be allowed', async() => {
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'closed', demo: {guest_sign_up: false}});
     (window as any).__TEAGRAM_ACTIVE_GUEST_SIGN_UP__ = true;
@@ -1255,6 +1467,7 @@ describe('private username sign-in card', () => {
       requestTurnstile: expect.any(Function),
       turnstileSiteKey: 'validated-site-key'
     }));
+    await vi.waitFor(() => expect(mocks.createGuest).toHaveBeenCalledOnce());
     finishCreate({kind: 'authorized', user: {_: 'user', id: 42}});
     await vi.waitFor(() => expect(mocks.toIm).toHaveBeenCalledOnce());
   });

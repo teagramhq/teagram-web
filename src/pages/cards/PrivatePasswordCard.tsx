@@ -88,6 +88,7 @@ export default function PasswordCard(_props: {spec: Spec}) {
 
   const resetLink = i18n('ForgotPassword', [
     anchorCallback(() => {
+      setRefusedLink(undefined);
       if(resetLoading) return;
       resetLoading = true;
 
@@ -215,6 +216,9 @@ export default function PasswordCard(_props: {spec: Spec}) {
       getState();
     });
   }
+
+  // a line about a link goes with the next edit or action
+  passwordInput.addEventListener('input', () => setRefusedLink(undefined));
 
   passwordInput.addEventListener('keypress', function(this, e) {
     this.classList.remove('error');

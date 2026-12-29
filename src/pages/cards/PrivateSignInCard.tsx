@@ -225,6 +225,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   // or on its own page, keep theirs.
   const foot = server && !server.locked && !props.overApp && accountNumber === 1 ?
     createServerFoot(() => {
+      setRefusedLink(undefined);
       if(!server.change(usernameField.value)) showError('serverSaveFailed');
     }) : undefined;
   foot?.button.append(i18n('Teagram.Server.UseAnother'));
@@ -456,55 +457,63 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     while(read !== v1InviteLoadPromise) await (read = v1InviteLoadPromise);
   }
 
+  // "Next" or "Create account" holds the card until it is over, also while nothing is sent yet
   async function onSubmit(event?: Event): Promise<void> {
     if(event) cancelEvent(event);
     if(cancelled || underWay() || guestSubmitting() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
-    // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
-    const username = usernameField.value;
-    const hold = (waiting: boolean) => {
-      usernameInput.readOnly = waiting;
-      setNameWaiting(waiting);
-    };
-    hold(true);
     let takenBack = false;
+    const release = () => {
+      takeBackSubmit = undefined;
+      usernameInput.readOnly = false;
+      setNameWaiting(false);
+    };
     takeBackSubmit = () => {
       takenBack = true;
-      takeBackSubmit = undefined;
       guestActionWaiting = false;
-      hold(false);
+      release();
       if(!submitting()) return;
       activeIdentifier = '';
       setSubmitting(false);
       updateSignInValidity();
       turnstile.cancel();
     };
+    usernameInput.readOnly = true;
+    setNameWaiting(true);
+    try {
+      // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
+      await sendPress(usernameField.value, () => takenBack);
+    } finally {
+      // a press that was taken back has left the card to what came after it
+      if(!takenBack) release();
+    }
+  }
+
+  // `takenBack` once a newer invite has taken the press back, which then does nothing more
+  async function sendPress(username: string, takenBack: () => boolean): Promise<void> {
     guestActionWaiting = true;
     await guestRestorePromise;
     // a press that was taken back may have a newer one waiting here by now
-    if(takenBack) return;
+    if(takenBack()) return;
     guestActionWaiting = false;
-    if(cancelled || guestAuthorized || submitting() || guestSubmitting()) {
-      hold(false);
-      return;
-    }
+    if(cancelled || guestAuthorized || submitting() || guestSubmitting()) return;
 
     if(pendingV1InviteFragment) {
       if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
-      await v1InviteLoadPromise;
-      if(takenBack) return;
+      await settleInviteReads();
+      if(takenBack()) return;
       if(v1InviteLoadFailed) {
-        hold(false);
         showError('network');
         return;
       }
     }
-    hold(false);
     // an invite opened from here on is newer than this press
     const readAtPress = v1InviteLoadPromise;
 
     const isCreatingAccount = creatingAccount();
+    // as the card stood at the press: an invite being read closes registration for a moment
+    const mode = registrationMode();
     const appConfig = usernameAppConfig();
     if(!isPrivateUsername(username, appConfig)) return;
 
@@ -521,7 +530,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         showError('passwordMismatch');
         return;
       }
-      if(registrationMode() === 'invite') {
+      if(mode === 'invite') {
         if(!inviteSecretField.value.trim()) return;
         try {
           const parsedInvite = await parsePrivateUsernameInvite(inviteSecretField.value);
@@ -529,10 +538,10 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           registrationInviteHost = parsedInvite?.host;
         } catch(error) {
           log.error('parsing private username invite failed', error);
-          if(!takenBack) showError('network');
+          if(!takenBack()) showError('network');
           return;
         }
-        if(takenBack) return;
+        if(takenBack()) return;
         if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
@@ -553,6 +562,23 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
     }
 
+    const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
+      mode,
+      inviteSource: registrationInviteSource,
+      displayName: displayNameField.value,
+      password: passwordInput.value,
+      inviteSecret: inviteSecretField.value.trim(),
+      inviteHost: registrationInviteHost,
+      requestTermsAcceptance,
+      updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+    } : {
+      mode,
+      displayName: displayNameField.value,
+      password: passwordInput.value,
+      requestTermsAcceptance,
+      updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+    };
+
     termsDialogReturnFocusTarget = isCreatingAccount ? registrationCreateButton : undefined;
     activeIdentifier = username;
     // the name stays on the card, read-only, until the next card or an error
@@ -564,30 +590,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
 
     try {
       await managers.apiManager.allowKeyExchange();
-      if(takenBack) return;
+      if(takenBack()) return;
       if(isCreatingAccount && pendingPasswordUser()) {
         takeBackSubmit = undefined;
         await finishPendingPasswordSetup();
         return;
       }
 
-      const mode = registrationMode();
-      const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
-        mode,
-        inviteSource: registrationInviteSource,
-        displayName: displayNameField.value,
-        password: passwordInput.value,
-        inviteSecret: inviteSecretField.value.trim(),
-        inviteHost: registrationInviteHost,
-        requestTermsAcceptance,
-        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      } : {
-        mode,
-        displayName: displayNameField.value,
-        password: passwordInput.value,
-        requestTermsAcceptance,
-        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      };
       const result = await authenticatePrivateUsername(
         activeIdentifier,
         (method, params, options) => {
@@ -601,11 +610,11 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           if(!takeBackSubmit || v1InviteLoadPromise === readAtPress) return send();
           // a newer invite may take the press back, so nothing is sent before it is read
           return settleInviteReads().then(() => {
-            if(takenBack || v1InviteLoadFailed) throw new Error('The press was not sent');
+            if(takenBack() || v1InviteLoadFailed) throw new Error('The press was not sent');
             return send();
           });
         },
-        () => cancelled || takenBack,
+        () => cancelled || takenBack(),
         registration,
         turnstile.request,
         turnstileSiteKey(),
@@ -619,7 +628,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         },
         appConfig
       );
-      if(takenBack) return;
+      if(takenBack()) return;
       activeIdentifier = '';
 
       switch(result.kind) {
@@ -701,15 +710,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
     } catch(error) {
       log.error('private username sign-in failed', error);
-      if(!cancelled && !takenBack) showError('network');
+      if(!cancelled && !takenBack()) showError('network');
     } finally {
       // a press that was taken back has left the card to what came after it
-      if(!takenBack) {
-        takeBackSubmit = undefined;
+      if(!takenBack()) {
         activeIdentifier = '';
         if(!cancelled) {
           setSubmitting(false);
-          usernameInput.readOnly = false;
           updateSignInValidity();
           if(appConfigRefused) loadAppConfig();
         }
@@ -828,20 +835,35 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
 
   async function tryAsGuest(): Promise<void> {
-    if(!guestSignUpAvailable || cancelled || guestSubmitting() || submitting() || guestActionWaiting) return;
+    if(!guestSignUpAvailable || cancelled || guestSubmitting() || underWay() || guestActionWaiting) return;
     setTermsDeclined(false);
-    guestActionWaiting = true;
-    await guestRestorePromise;
-    guestActionWaiting = false;
-    if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
-    termsDialogReturnFocusTarget = guestSignUpButton;
+    setRefusedLink(undefined);
+    // the other actions stay off while this one waits to be sent; a newer invite takes it back
+    let takenBack = false;
+    takeBackSubmit = () => {
+      takenBack = true;
+      takeBackSubmit = undefined;
+      setGuestSubmitting(false);
+    };
+    setGuestSubmitting(true);
     try {
+      await guestRestorePromise;
+      if(takenBack || cancelled || guestAuthorized || submitting()) return;
       await managers.apiManager.allowKeyExchange();
+      // one still being read may take this back
+      await settleInviteReads();
+      if(takenBack || cancelled) return;
     } catch(error) {
       log.error('allowing a new key exchange failed', error);
-      if(!cancelled) showError('guestNetwork');
+      if(!takenBack && !cancelled) showError('guestNetwork');
       return;
+    } finally {
+      if(!takenBack) {
+        takeBackSubmit = undefined;
+        setGuestSubmitting(false);
+      }
     }
+    termsDialogReturnFocusTarget = guestSignUpButton;
     await createGuest();
     if(!cancelled && termsDeclined()) guestSignUpButton.focus();
   }
@@ -866,6 +888,12 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     if(registrationMode() === 'invite') inviteSecretInput.setAttribute('aria-describedby', 'registration-invite-secret-status');
     confirmPasswordInput.setAttribute('aria-describedby', 'registration-confirm-password-status');
     updateRegistrationValidity();
+  }
+
+  // the button, unlike a form that opens by itself, is the visitor's next action
+  function pressCreateAccount() {
+    setRefusedLink(undefined);
+    startRegistration();
   }
 
   function restoreRetainedV1InviteSecret() {
@@ -944,6 +972,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
 
   function returnToSignIn() {
     if(pendingPasswordUser()) return;
+    setRefusedLink(undefined);
     setCreatingAccount(false);
     setError(undefined);
     setGuestFloodWait(undefined);
@@ -1250,7 +1279,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
                 </Button>
               )}
               {registrationMode() !== 'closed' && (
-                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={startRegistration}>
+                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={pressCreateAccount}>
                   {i18n('Teagram.Registration.CreateAccount')}
                 </Button>
               )}
