@@ -1,0 +1,92 @@
+import {afterAll, afterEach, beforeEach, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
+
+// * what the popups of a gift in an old message offer of the things the server cannot do
+
+const mocks = vi.hoisted(() => {
+  vi.stubGlobal('Worker', class Worker {
+    addEventListener() {}
+    removeEventListener() {}
+    postMessage() {}
+    start() {}
+  });
+  vi.stubGlobal('fetch', () => new Promise(() => {}));
+  Object.defineProperty(window, 'matchMedia', {configurable: true, value: () => ({matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})});
+  return {showSendGiftPopup: vi.fn(), toastNew: vi.fn()};
+});
+
+vi.mock('@components/popups/sendGift', () => ({default: mocks.showSendGiftPopup}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/wrappers/sticker', () => ({StickerTsx: (): null => null, default: (): null => null}));
+vi.mock('@stores/appState', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/appState')>(),
+  useAppConfig: () => ({}),
+  useAppState: () => [{appConfig: {}}]
+}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {
+  addEventListener: vi.fn(),
+  getState: vi.fn(async() => ({})),
+  getPeer: (): undefined => undefined,
+  getUser: (): undefined => undefined,
+  getChat: (): undefined => undefined
+}}));
+vi.mock('@components/stargifts/stargiftBackdrop', () => ({StarGiftBackdrop: (): null => null, default: (): null => null}));
+vi.mock('@lib/appImManager', () => ({default: {}}));
+vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
+
+import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
+import showStarGiftValuePopup from '@components/popups/starGiftValue';
+import {myStarGift, myUniqueStarGift, starGiftValueInfo} from '@components/popupSandbox/fixtures';
+import rootScope from '@lib/rootScope';
+
+/** Anything asked of it is there, and every call of it resolves to nothing */
+const anything = (): any => new Proxy(function() {}, {
+  get: (_, key) => key === 'then' ? undefined : key === Symbol.toPrimitive ? () => '' : anything(),
+  apply: () => Promise.resolve(undefined)
+});
+
+beforeEach(() => {
+  mocks.showSendGiftPopup.mockClear();
+  mocks.toastNew.mockClear();
+  rootScope.myId = myStarGift.ownerId;
+  rootScope.managers = anything();
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+// * an opened popup leaves timers behind, which want the page still there
+afterAll(() => new Promise((resolve) => setTimeout(resolve, 1000)));
+
+const popup = async(selector: string) => {
+  await vi.waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
+  return document.querySelector<HTMLElement>(selector);
+};
+
+it('a received gift names its sender, with no button to send one back', async() => {
+  showStarGiftInfoPopup({gift: myStarGift});
+  const info = await popup('.popup-star-gift-info');
+
+  expect(info.textContent).toContain('StarGiftFromShort');
+  expect(info.textContent).not.toContain('StarGiftSendInline');
+});
+
+it('an attribute of a collectible gift says the server does not have the feature', async() => {
+  showStarGiftInfoPopup({gift: myUniqueStarGift});
+  const info = await popup('.popup-star-gift-info');
+
+  info.querySelector<HTMLElement>('.popup-star-gift-info-attribute-clickable').click();
+
+  expect(mocks.showSendGiftPopup).not.toHaveBeenCalled();
+  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+});
+
+it('the value of a collectible gift offers no gifts on sale', async() => {
+  showStarGiftValuePopup({gift: myUniqueStarGift, value: starGiftValueInfo});
+  const value = await popup('[aria-label="StarGiftValue"]');
+
+  expect(value.textContent).toContain('StarGiftValueAboutLastTelegram');
+  expect(value.textContent).not.toContain('StarGiftViewResaleTelegram');
+});

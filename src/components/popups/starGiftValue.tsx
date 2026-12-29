@@ -17,8 +17,6 @@ import bigInt from 'big-integer';
 import {i18n} from '@lib/langPack';
 import {IconTsx} from '@components/iconTsx';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
-import showSendGiftPopup from '@components/popups/sendGift';
-import rootScope from '@lib/rootScope';
 
 export default function showStarGiftValuePopup(options: {
   gift: MyStarGift,
@@ -159,34 +157,6 @@ export default function showStarGiftValuePopup(options: {
 
         </PopupElement.Body>
         <PopupElement.Footer class={/* @once */ styles.footer}>
-          {!!value.listed_count && (
-            <PopupElement.FooterButton
-              color="secondary"
-              callback={() => showSendGiftPopup({
-                peerId: rootScope.myId,
-                resaleParams: {
-                  giftId: gift.gift_id
-                }
-              })}
-            >
-              <I18nTsx
-                key="StarGiftViewResaleTelegram"
-                args={[
-                  <span>
-                    {value.listed_count}
-                    <StickerTsx
-                      sticker={myGift.sticker}
-                      width={24}
-                      height={24}
-                      autoStyle
-                      extraOptions={{play: false}}
-                    />
-                  </span>,
-                  <IconTsx icon="next" />
-                ]}
-              />
-            </PopupElement.FooterButton>
-          )}
           {!!value.fragment_listed_count && (
             <PopupElement.FooterButton
               color="secondary"
