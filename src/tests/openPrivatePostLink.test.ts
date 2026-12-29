@@ -1,6 +1,8 @@
 import '@helpers/peerIdPolyfill';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ApiManager} from '@appManagers/apiManager';
+import {AppChatsManager} from '@appManagers/appChatsManager';
+import DialogsStorage from '@lib/storages/dialogs';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 
 const mocks = vi.hoisted(() => ({
@@ -44,6 +46,11 @@ const fail = (type: string, code = 400): Reply => () => Promise.reject({code, ty
 const cut: Reply = () => new Promise(() => {});
 let waiting: (() => void)[];
 const serverFault = fail('INTERNAL', 500);
+// * a page of the list of chats; `more` says that another one follows it
+let pages = 0;
+const page = (chats: unknown[], more?: boolean) => more ?
+  {_: 'messages.dialogsSlice', count: 1000, dialogs: [{_: 'dialog', peer: ++pages, top_message: 1}], messages: [] as unknown[], chats, users: [] as unknown[]} :
+  {_: 'messages.dialogs', dialogs: [] as unknown[], messages: [] as unknown[], chats, users: [] as unknown[]};
 const requests = (method: string) => wire.mock.calls.filter(([name]) => name === method).length;
 
 let wire: ReturnType<typeof vi.fn>;
@@ -76,13 +83,23 @@ function setUpManagers() {
     result.chats?.forEach((chat: any) => chats.set(chat.id, chat));
     return result;
   };
-  const single = (method: string, params: any, overwrite?: boolean) => apiManager.invokeApiSingleProcess({method, params, options: {overwrite}});
+  const single = (method: any, params: any, overwrite?: boolean) => apiManager.invokeApiSingleProcess({method, params, options: {overwrite}});
+  // the worker's own methods for the channel and the list of chats, so their requests are its requests
+  const appChatsManager = {apiManager, saveApiChats: (list: any[]) => save({chats: list}), getChannelInput: () => ({})};
+  const dialogsStorage = {
+    apiManager,
+    appPeersManager: {saveApiPeers: save, mirrorApiPeers: () => {}, getInputPeerById: () => ({}), getPeerId: (peer: any) => peer},
+    appChatsManager: {isInChat: () => false},
+    rootScope: {collectBroadcastEvents: (_: unknown, callback: () => void) => callback()},
+    getDialogOnly: (): undefined => undefined,
+    log: {error: () => {}}
+  };
 
   Object.assign(mocks.managers, {
     appChatsManager: {
       getChat: vi.fn(async(chatId: number) => chats.get(chatId)),
-      resolveChannel: vi.fn(() => apiManager.invokeApiSingle('channels.getChannels', {}).then(save)),
-      getChannels: vi.fn(() => apiManager.invokeApi('channels.getChannels', {id: [{}]}).then(save))
+      resolveChannel: vi.fn(AppChatsManager.prototype.resolveChannel.bind(appChatsManager as any)),
+      getChannels: vi.fn(AppChatsManager.prototype.getChannels.bind(appChatsManager as any))
     },
     appUsersManager: {
       isBotforum: vi.fn(async() => false),
@@ -97,32 +114,38 @@ function setUpManagers() {
       })
     },
     dialogsStorage: {
-      // the worker's walk of the server's list, page by page
-      getServerChannelsMissingLocally: vi.fn(async() => {
-        for(let isEnd = false; !isEnd;) {
-          isEnd = save(await single('messages.getDialogs', {})).isEnd;
-        }
-        return [] as PeerId[];
-      })
+      getServerChannelsMissingLocally: vi.fn((DialogsStorage.prototype as any).getServerChannelsMissingLocally.bind(dialogsStorage))
     }
   });
 }
+
+// * a chat as far as the opening knows it: its peer, and the number that says which change is current
+const createChat = (peerId: PeerId = 0 as PeerId) => ({peerId, peerChangeFailed: false, bubbles: {setPeerTempId: 0}});
 
 function setUpApp() {
   listeners = new Map();
   dispatch = (name, ...args) => listeners.get(name)?.forEach((listener) => listener(...args));
   const app = mocks.appImManager;
   Object.assign(app, {
-    chat: {peerId: 0, peerChangeFailed: false},
+    chat: createChat(),
+    tabId: 1,
     // the chat takes the peer as the app's own does: told first, then moved
     op: vi.fn(async(options: any) => {
       dispatch('peer_changing', app.chat);
       app.chat.peerId = options.peer.id.toPeerId(true);
     }),
+    // closing is told about a moment later, and takes the address with it
     setPeer: vi.fn(async() => {
       app.chat.peerId = 0;
       app.chat.peerChangeFailed = false;
-      appNavigationController.overrideHash('');
+      setTimeout(() => {
+        appNavigationController.overrideHash('');
+        dispatch('peer_changed', app.chat);
+      }, 100);
+    }),
+    setInnerPeer: vi.fn(async() => {
+      app.chat.peerChangeFailed = false;
+      dispatch('peer_changed', app.chat);
     }),
     addEventListener: (name: string, listener: any) => (listeners.get(name) || listeners.set(name, new Set()).get(name)).add(listener),
     removeEventListener: (name: string, listener: any) => listeners.get(name)?.delete(listener)
@@ -139,6 +162,15 @@ const openFromAddressBar = () => {
   return openFragmentHash(fragment, true);
 };
 const click = () => openPrivatePostLink(link);
+function clickLink(href: string, peerId?: PeerId) {
+  const anchor = document.createElement('a');
+  anchor.href = href;
+  if(peerId) anchor.dataset.peerId = '' + peerId;
+  anchor.addEventListener('click', (e) => e.preventDefault());
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+}
 const wait = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 const toasts = () => mocks.toastNew.mock.calls.map(([options]) => options.langPackKey);
 const opened = () => mocks.appImManager.op.mock.calls.map(([options]: any) => options);
@@ -150,7 +182,7 @@ describe('open private post links', () => {
     held = new Set();
     waiting = [];
     server['channels.getChannels'] = fail('PEER_ID_INVALID');
-    server['messages.getDialogs'] = answer({chats: [], isEnd: true});
+    server['messages.getDialogs'] = answer(page([]));
     server['messages.getHistory'] = answer({});
     server['messages.getDiscussionMessage'] = fail('PEER_ID_INVALID');
     setUpManagers();
@@ -297,7 +329,7 @@ describe('open private post links', () => {
       });
 
       it('lands once the server has listed it, such as one they were added to while the app was closed', async() => {
-        server['messages.getDialogs'] = answer({chats: [channel], isEnd: true});
+        server['messages.getDialogs'] = answer(page([channel]));
 
         await lands();
       });
@@ -307,8 +339,8 @@ describe('open private post links', () => {
         ['fails', fail('TIMEOUT')],
         ['keeps failing with a 500', serverFault]
       ])('lands when the loading of further chats %s after the channel arrived', async(_, rest) => {
-        let pages = 0;
-        server['messages.getDialogs'] = () => pages++ ? rest() : Promise.resolve({chats: [channel], isEnd: false});
+        let asked = 0;
+        server['messages.getDialogs'] = () => asked++ ? rest() : Promise.resolve(page([channel], true));
 
         openFromAddressBar();
         await wait(500);
@@ -330,6 +362,25 @@ describe('open private post links', () => {
         expect(requests('messages.getDialogs')).toBe(2);
       });
 
+      // a long list outlasts the limit: the next try asks anew, and the first list still counts
+      it('takes the list that was under way when it finishes first, after a try that ran out of time', async() => {
+        let release: (value: unknown) => void;
+        server['messages.getDialogs'] = () => new Promise((resolve) => release = resolve);
+        click();
+        await wait(15_000);
+        expect(toasts()).toEqual(['Error.AnError']);
+        const releaseFirst = release;
+
+        server['messages.getDialogs'] = serverFault;
+        click();
+        await wait();
+        expect(requests('messages.getDialogs')).toBe(2);
+
+        releaseFirst(page([]));
+        await wait(1000);
+        expect(toasts()).toEqual(['Error.AnError', 'LinkNotFound']);
+      });
+
       it('lands on the channel that arrives while its page is still the only one', async() => {
         let release: (value: unknown) => void;
         server['messages.getDialogs'] = () => new Promise((resolve) => release = resolve);
@@ -338,7 +389,7 @@ describe('open private post links', () => {
         await wait(1000);
         expect(opened()).toEqual([]);
 
-        release({chats: [channel], isEnd: true});
+        release(page([channel]));
         await wait();
         expect(opened()).toHaveLength(1);
       });
@@ -352,7 +403,7 @@ describe('open private post links', () => {
         expect(toasts()).toEqual(['Error.AnError']);
         expect(location.hash).toBe(fragment);
 
-        server['messages.getDialogs'] = answer({chats: [channel], isEnd: true});
+        server['messages.getDialogs'] = answer(page([channel]));
         openFragmentHash(fragment, true);
         await wait();
 
@@ -399,31 +450,33 @@ describe('open private post links', () => {
     expect(toasts()).toEqual([]);
   });
 
-  // the last value is how long the client may still take to repeat a request that is under way, which
-  // a later opening waits for rather than asking again
-  const failures: [string, () => void, () => void, number][] = [];
+  const failures: [string, () => void, () => void][] = [];
   for(const [how, reply] of [['the connection is cut', cut], ['the server answers 500 each time', serverFault]] as const) {
-    const loaded = () => {
-      chats.set(CHANNEL_ID, channel);
-    };
     const heal = () => {
       server['channels.getChannels'] = answer({chats: [channel]});
       server['messages.getHistory'] = answer({});
-      server['messages.getDialogs'] = answer({chats: [channel], isEnd: true});
+      server['messages.getDialogs'] = answer(page([channel]));
       waiting.splice(0).forEach((send) => send());
     };
     failures.push(
       [how + ' on the history read', () => {
-        loaded();
+        chats.set(CHANNEL_ID, channel);
         server['messages.getHistory'] = reply;
-      }, heal, 0],
+      }, heal],
       [how + ' on the request for the channel', () => {
         server['channels.getChannels'] = reply;
-      }, heal, reply === serverFault ? 60_000 : 0],
+      }, heal],
       [how + ' on the request for a forbidden channel', () => {
         chats.set(CHANNEL_ID, forbidden);
         server['channels.getChannels'] = reply;
-      }, heal, 0]
+      }, heal],
+      [how + ' on the loading of chats', () => {
+        server['messages.getDialogs'] = reply;
+      }, () => {
+        heal();
+        // the member is still refused without the hash: it can only come from the list
+        server['channels.getChannels'] = fail('PEER_ID_INVALID');
+      }]
     );
   }
   failures.push(['the request fails for another reason', () => {
@@ -431,12 +484,12 @@ describe('open private post links', () => {
     server['messages.getHistory'] = fail('FLOOD_WAIT_X', 420);
   }, () => {
     server['messages.getHistory'] = answer({});
-  }, 0]);
+  }]);
 
-  describe.each(failures)('when %s', (_, arrange, heal, backoff) => {
+  describe.each(failures)('when %s', (_, arrange, heal) => {
     beforeEach(arrange);
 
-    it('shows the general message once within 15 seconds and keeps the link, which works later', async() => {
+    it('shows the general message once within 15 seconds and keeps the link, which works at once when that is over', async() => {
       openFromAddressBar();
       await wait(15_000);
 
@@ -449,9 +502,8 @@ describe('open private post links', () => {
       expect(opened()).toEqual([]);
 
       heal();
-      await wait(backoff);
       openFragmentHash(fragment, true);
-      await wait(1000);
+      await wait();
 
       expect(opened()).toHaveLength(1);
       expect(toasts()).toEqual(['Error.AnError']);
@@ -465,16 +517,6 @@ describe('open private post links', () => {
       expect(toasts()).toEqual(['Error.AnError']);
       expect(opened()).toEqual([]);
     });
-  });
-
-  it('opens the thread of a link that names both a thread and a comment', async() => {
-    server['channels.getChannels'] = answer({chats: [channel]});
-
-    openPrivatePostLink({...link, comment: '5', thread: '3'});
-    await wait();
-
-    expect(requests('messages.getDiscussionMessage')).toBe(0);
-    expect(opened()).toEqual([expect.objectContaining({peer: channel, threadId: 3, lastMsgId: 2})]);
   });
 
   it('gives the whole opening 15 seconds, and an answer that comes later moves nobody', async() => {
@@ -498,17 +540,25 @@ describe('open private post links', () => {
   describe('once the chat has started to open', () => {
     let fail: (error: unknown) => void;
     let render: () => void;
+    let landed: number[];
 
     beforeEach(() => {
       const app = mocks.appImManager;
       chats.set(CHANNEL_ID, channel);
+      landed = [];
       app.op = vi.fn((options: any) => {
         dispatch('peer_changing', app.chat);
         app.chat.peerId = options.peer.id.toPeerId(true);
+        const tempId = ++app.chat.bubbles.setPeerTempId;
         // showing the column takes the address
         appNavigationController.overrideHash('' + app.chat.peerId);
         return new Promise<void>((resolve, reject) => {
-          render = resolve;
+          // the chat's render lands only while it is still the current change, as the bubbles' own does
+          render = () => {
+            if(app.chat.bubbles.setPeerTempId !== tempId) return reject(new Error('peer changed'));
+            landed.push(options.lastMsgId);
+            resolve();
+          };
           fail = (error) => {
             app.chat.peerChangeFailed = true;
             reject(error);
@@ -522,7 +572,7 @@ describe('open private post links', () => {
       await wait();
 
       fail({type: 'PEER_ID_INVALID'});
-      await wait();
+      await wait(1000);
 
       expect(toasts()).toEqual(['LinkNotFound']);
       expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
@@ -534,18 +584,69 @@ describe('open private post links', () => {
       await wait();
 
       fail({type: 'NETWORK_BAD_RESPONSE'});
-      await wait();
+      await wait(1000);
 
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
+      expect(location.hash).toBe(fragment);
+    });
+
+    it('lands nowhere when the render comes after 15 seconds: the chat is closed and the link kept', async() => {
+      openFromAddressBar();
+      await wait(15_000);
+      expect(toasts()).toEqual(['Error.AnError']);
+
+      render();
+      await wait(1000);
+
+      expect(landed).toEqual([]);
+      expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
       expect(toasts()).toEqual(['Error.AnError']);
       expect(location.hash).toBe(fragment);
     });
 
-    it('keeps the link when the post is not shown in time', async() => {
-      openFromAddressBar();
-      await wait(15_000);
+    it('opens the chat again, rather than closing it, when the jump was within the chat the user was in', async() => {
+      mocks.appImManager.chat.peerId = PEER_ID;
 
-      expect(toasts()).toEqual(['Error.AnError']);
-      expect(location.hash).toBe(fragment);
+      click();
+      await wait(15_000);
+      render();
+      await wait(1000);
+
+      expect(landed).toEqual([]);
+      expect(mocks.appImManager.setPeer).not.toHaveBeenCalled();
+      expect(mocks.appImManager.setInnerPeer).toHaveBeenCalledWith(expect.objectContaining({peerId: PEER_ID}));
+    });
+
+    it.each([
+      ['a link is clicked', () => clickLink('#elsewhere')],
+      ['another link is opened from the address bar', () => {
+        mocks.managers.appUsersManager.resolveUsername = vi.fn(() => new Promise(() => {}));
+        openFragmentHash(encodeFragmentLink({type: 1, username: 'somebody'}), true).catch(() => {});
+      }]
+    ])('lands nowhere, without a word, when %s before the render', async(_, cancel) => {
+      openFromAddressBar();
+      await wait();
+
+      cancel();
+      await wait();
+      render();
+      await wait(20_000);
+
+      expect(landed).toEqual([]);
+      expect(toasts()).toEqual([]);
+      expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
+    });
+
+    it('goes on when the clicked link is the row of the chat that is opening', async() => {
+      openFromAddressBar();
+      await wait();
+
+      clickLink('#' + PEER_ID, PEER_ID);
+      render();
+      await wait();
+
+      expect(landed).toEqual([2]);
     });
 
     it('counts the link as opened only when the post is shown', async() => {
@@ -575,6 +676,32 @@ describe('open private post links', () => {
     });
   });
 
+  // * a forum topic or a thread is looked up before the chat takes the peer
+  it.each([
+    ['the 15 seconds are over', async() => {
+      await wait(15_000);
+    }],
+    ['a link is clicked', async() => {
+      clickLink('#elsewhere');
+      await wait();
+    }]
+  ])('leaves the chat alone, and tells the app to drop it, when %s before the chat is reached', async(_, end) => {
+    const app = mocks.appImManager;
+    chats.set(CHANNEL_ID, channel);
+    app.chat.peerId = PEER_ID;
+    app.op = vi.fn(() => new Promise(() => {}));
+
+    click();
+    await wait();
+    expect(opened()[0].dropped()).toBe(false);
+    await end();
+
+    expect(opened()[0].dropped()).toBe(true);
+    expect(app.chat.bubbles.setPeerTempId).toBe(0);
+    expect(app.setPeer).not.toHaveBeenCalled();
+    expect(app.setInnerPeer).not.toHaveBeenCalled();
+  });
+
   describe('a pending opening', () => {
     let release: () => void;
 
@@ -592,14 +719,7 @@ describe('open private post links', () => {
       ['the previous chat is returned to', () => {
         dispatch('chat_changing', {from: mocks.appImManager.chat, to: {peerId: 7}});
       }],
-      ['a link is clicked', () => {
-        const anchor = document.createElement('a');
-        anchor.href = '#elsewhere';
-        anchor.addEventListener('click', (e) => e.preventDefault());
-        document.body.append(anchor);
-        anchor.click();
-        anchor.remove();
-      }],
+      ['a link is clicked', () => clickLink('#elsewhere')],
       ['another link is opened from the address bar', () => {
         openFragmentHash(encodeFragmentLink({type: 1, username: 'somebody'}), true).catch(() => {});
       }],

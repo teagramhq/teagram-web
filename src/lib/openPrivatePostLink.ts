@@ -6,6 +6,7 @@ import type {AppManagers} from '@lib/managers';
 import rootScope from '@lib/rootScope';
 import namedPromises from '@helpers/namedPromises';
 import pause from '@helpers/schedulers/pause';
+import mediaSizes from '@helpers/mediaSizes';
 import appNavigationController from '@components/appNavigationController';
 import {toastNew} from '@components/toast';
 import {logger} from '@lib/logger';
@@ -25,10 +26,15 @@ export const CANCELLED = new Error('The private post link was cancelled');
 type Opening = {
   // * nothing may move the user once it is over
   over: boolean,
-  // * the chat has started to open
+  // * the app has been asked to open the chat, and `moving` until it answers
   shown: boolean,
+  moving?: boolean,
   // * the chat the link leads to: opening any other one cancels
-  peerId: PeerId
+  peerId: PeerId,
+  // * what the user had on screen when it was asked
+  from?: {chat: Chat, peerId: PeerId, change: number},
+  // * the closing of a chat that did not end in its post
+  closing?: Promise<unknown>
 };
 
 let cancelPending: () => void;
@@ -37,17 +43,54 @@ export function cancelPrivatePostLink() {
   cancelPending?.();
 }
 
-const listings: WeakMap<AccountSession, Promise<unknown>> = new WeakMap();
+type Listing = {walk: Promise<unknown>, stale?: boolean};
+const listings: WeakMap<AccountSession, Listing> = new WeakMap();
 
-// * the server's list of the account's chats; links opened meanwhile wait for the same one
+// * the server's list of the account's chats; links opened at once wait for the same one. After an
+// * opening ran out of time on it the next one asks anew, rather than wait out its retries, and
+// * takes whichever of the two is whole first
 function listServerChats(managers: AppManagers) {
   const session = getAccountSession();
-  let listing = listings.get(session);
-  if(!listing) {
-    listing = managers.dialogsStorage.getServerChannelsMissingLocally().finally(() => listings.delete(session));
-    listings.set(session, listing);
-  }
-  return listing;
+  const last = listings.get(session);
+  if(last && !last.stale) return last.walk;
+
+  const fresh: Promise<unknown> = managers.dialogsStorage.getServerChannelsMissingLocally();
+  // * the first to succeed of the two, and a failure only when both fail
+  const listing: Listing = {walk: last ? Promise.race([last.walk.catch(() => fresh), fresh.catch(() => last.walk)]) : fresh};
+  listings.set(session, listing);
+  const forget = () => {
+    if(listings.get(session) === listing) listings.delete(session);
+  };
+  listing.walk.then(forget, forget);
+  return listing.walk;
+}
+
+// * closes the chat, and resolves once the app has said so: it takes the address as it does
+function closeChat(reopen?: () => Promise<unknown>) {
+  // * on the chat list of a narrow screen there is nothing to close: it would show the chat instead
+  if(!appImManager.tabId && mediaSizes.isFloatingLeftSidebar) return;
+  const told = new Promise<unknown>((resolve) => appImManager.addEventListener('peer_changed', resolve, {once: true}));
+  return (reopen ? reopen() : appImManager.setPeer())
+  .then(() => Promise.race([told, pause(500)]))
+  .catch((error: unknown) => log.error('closing the chat failed', error));
+}
+
+/**
+ * Stops a chat that is still opening when its link is given up: what of it is still on its way lands
+ * nowhere, and the next opening of the chat starts over.
+ */
+function abandon({peerId, from}: Opening) {
+  const {chat} = appImManager;
+  // * not reached yet, which `dropped` sees to, or something else has taken its place
+  if(chat.peerId !== peerId || (chat === from.chat && chat.bubbles?.setPeerTempId === from.change)) return;
+  chat.bubbles.setPeerTempId++;
+  chat.peerChangeFailed = true;
+
+  // * a jump within the chat the user was in leaves them in it
+  const {threadId, type} = chat;
+  return closeChat(chat === from.chat && peerId === from.peerId ?
+    () => appImManager.setInnerPeer({peerId, threadId, type}) :
+    undefined);
 }
 
 const ask = <T>(request: Promise<T>) => request.catch((error: ApiError): never => {
@@ -173,17 +216,25 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   let stop: (reason: Error) => void;
   const stopped = new Promise<never>((_, reject) => stop = reject);
   const end = (reason: Error) => {
+    if(opening.over) return;
     opening.over = true;
+    // * an account switch closes its chats itself
+    if(opening.moving && !isSessionLeaving(session)) opening.closing = abandon(opening);
     stop(reason);
   };
   const cancel = cancelPending = () => end(CANCELLED);
   const timeout = setTimeout(() => {
-    end(isSessionLeaving(session) ? CANCELLED : new Error('The post was not shown in time'));
+    if(isSessionLeaving(session)) return end(CANCELLED);
+    const listing = listings.get(session);
+    if(listing) listing.stale = true;
+    end(new Error('The post was not shown in time'));
   }, OPENING_TIMEOUT);
 
   // * another chat or link opened meanwhile takes the place of this one
   const onClick = (e: Event) => {
-    if((e.target as Element).closest?.('a[href]')) cancel();
+    const anchor = (e.target as Element).closest?.<HTMLElement>('a[href]');
+    // * the chat list's row of the very chat that is opening asks for nothing else
+    if(anchor && anchor.dataset.peerId !== '' + opening.peerId) cancel();
   };
   // * the chat is told before it takes the peer
   const onPeerChanging = (chat: Chat) => queueMicrotask(() => {
@@ -198,24 +249,27 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
 
   const move = (options: Parameters<typeof appImManager.op>[0]) => {
     if(opening.over || isSessionLeaving(session)) throw CANCELLED;
-    opening.shown = true;
-    return ask(appImManager.op({...options, waitForRender: true, quiet: true}));
+    const {chat} = appImManager;
+    opening.from = {chat, peerId: chat.peerId, change: chat.bubbles?.setPeerTempId};
+    opening.shown = opening.moving = true;
+    return ask(appImManager.op({...options, waitForRender: true, quiet: true, dropped: () => opening.over}))
+    .finally(() => opening.moving = false);
   };
 
   try {
     await Promise.race([open(managers, link, chatId, numericChannelId.toUserId(), opening, move), stopped]);
   } catch(error) {
     if(error === CANCELLED || isSessionLeaving(session)) throw CANCELLED;
+    const {chat} = appImManager;
+    // * a chat that failed to open stays hidden by itself; one given up has been seen to already
+    if(!opening.over && opening.shown && chat.peerId === opening.peerId && chat.peerChangeFailed) {
+      opening.closing = closeChat();
+    }
     opening.over = true;
 
-    if(opening.shown) {
-      // * a chat that failed to open stays hidden by itself
-      const {chat} = appImManager;
-      if(chat.peerId === opening.peerId && chat.peerChangeFailed) {
-        await appImManager.setPeer().catch((error: unknown) => log.error('closing the failed chat failed', error));
-      }
-      // * the column that showed had taken the address
-      if(error !== REFUSED && address.startsWith('#~')) appNavigationController.overrideHash(address);
+    // * the column that showed had taken the address, and takes it again as it closes
+    if(opening.shown && error !== REFUSED && address.startsWith('#~')) {
+      void Promise.resolve(opening.closing).then(() => appNavigationController.overrideHash(address));
     }
 
     if(error !== REFUSED) throw error;

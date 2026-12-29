@@ -149,11 +149,7 @@ test('mirrors each reconciliation page before delivering its peer events', async
   const storage = Object.create((await import('@lib/storages/dialogs')).default.prototype) as DialogsStorage & any;
   Object.assign(storage, {
     apiManager: {
-      invokeApiSingleProcess: vi.fn(async({processResult}: any) => {
-        const result = pages.shift();
-        processResult(result);
-        return result;
-      })
+      invokeApi: vi.fn(async() => pages.shift())
     },
     appPeersManager: {
       getPeerId: ({id}: {id: number}) => id,
@@ -191,7 +187,7 @@ test('splits large pages into bounded mirror and notification tasks', async() =>
       capturedEvents = events;
       callback();
     }},
-    apiManager: {invokeApiSingleProcess: async({processResult}: any) => processResult(page)},
+    apiManager: {invokeApi: async() => page},
     appPeersManager: {
       saveApiPeers: (result: any, _trace: unknown, mirrorBatch: any) => result.chats.forEach((chat: any) => {
         mirrorBatch(String((-chat.id) as PeerId), chat);
@@ -225,7 +221,7 @@ test('keeps every mirror and notification task of a 100-peer page within the bat
       capturedEvents = events;
       callback();
     }},
-    apiManager: {invokeApiSingleProcess: async({processResult}: any) => processResult(page)},
+    apiManager: {invokeApi: async() => page},
     appPeersManager: {
       saveApiPeers: (result: any, _trace: unknown, mirrorBatch: any) => result.chats.forEach((chat: any) => {
         mirrorBatch(String((-chat.id) as PeerId), chat);
@@ -260,7 +256,7 @@ test('marks captured user updates for synchronous status reads', async() => {
       capturedEvents = events;
       callback();
     }},
-    apiManager: {invokeApiSingleProcess: async({processResult}: any) => processResult(page)},
+    apiManager: {invokeApi: async() => page},
     appPeersManager: {
       saveApiPeers: (result: any, _trace: unknown, mirrorBatch: any) => {
         mirrorBatch('7', result.users[0]);
@@ -287,16 +283,16 @@ test('a failed second page keeps first-page updates and retries on the next cach
   ], messages: [], chats: [{_: 'channel', id: 42}]};
   let capturedEvents: any[];
   const mirrorApiPeers = vi.fn();
-  const invokeApiSingleProcess = vi.fn()
-  .mockImplementationOnce(async({processResult}: any) => processResult(page))
+  const invokeApi = vi.fn()
+  .mockResolvedValueOnce(page)
   .mockRejectedValueOnce(failure)
-  .mockImplementationOnce(async({processResult}: any) => processResult({_: 'messages.dialogs', dialogs: [], messages: [], chats: []}));
+  .mockResolvedValueOnce({_: 'messages.dialogs', dialogs: [], messages: [], chats: []});
   const log = {error: vi.fn()};
   const storage = Object.create((await import('@lib/storages/dialogs')).default.prototype) as DialogsStorage & any;
   Object.assign(storage, {
     log,
     rootScope: {collectBroadcastEvents: (events: any[], callback: () => void) => { capturedEvents = events; callback(); }},
-    apiManager: {invokeApiSingleProcess},
+    apiManager: {invokeApi},
     appPeersManager: {
       saveApiPeers: (result: any, _trace: unknown, mirrorBatch: any) => result.chats.forEach((chat: any) => {
         mirrorBatch(String(-chat.id), chat);
@@ -317,7 +313,7 @@ test('a failed second page keeps first-page updates and retries on the next cach
   expect(log.error).toHaveBeenCalledWith('cached channel dialog reconcile failed', failure);
   expect(storage.cachedListReconciled).toBe(false);
   await storage.reconcileCachedChannelDialogs();
-  expect(invokeApiSingleProcess).toHaveBeenCalledTimes(3);
+  expect(invokeApi).toHaveBeenCalledTimes(3);
   expect(storage.cachedListReconciled).toBe(true);
 });
 
@@ -332,11 +328,11 @@ test('a failing final flush preserves the original walk error', async() => {
   const storage = Object.create((await import('@lib/storages/dialogs')).default.prototype) as DialogsStorage & any;
   Object.assign(storage, {
     log,
-    rootScope: {collectBroadcastEvents: (events: any[], callback: () => void) => callback()},
-    apiManager: {invokeApiSingleProcess: async({processResult}: any) => {
-      processResult({_: 'messages.dialogs', chats: [], users: [], dialogs: [], messages: []});
+    rootScope: {collectBroadcastEvents: (events: any[], callback: () => void) => {
+      callback();
       throw failure;
     }},
+    apiManager: {invokeApi: async(): Promise<unknown> => ({_: 'messages.dialogs', chats: [], users: [], dialogs: [], messages: []})},
     appPeersManager: {
       saveApiPeers: (_result: any, _trace: unknown, mirrorBatch: any) => mirrorBatch('-42', {}),
       mirrorApiPeers: vi.fn().mockImplementationOnce(() => { throw flushFailure; })

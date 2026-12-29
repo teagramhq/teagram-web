@@ -2390,26 +2390,20 @@ export default class DialogsStorage extends AppManager {
     try {
       for(;;) {
         if(finishTrace) performancePhaseTrace.setPageRequested(traceId!, performance.timeOrigin + performance.now());
-        const result = await this.apiManager.invokeApiSingleProcess({
-          method: 'messages.getDialogs',
-          params: {
-            folder_id: FOLDER_ID_ALL,
-            offset_date: offsetDate,
-            offset_id: offsetId,
-            offset_peer: offsetPeerId ? this.appPeersManager.getInputPeerById(offsetPeerId) : {_: 'inputPeerEmpty'},
-            limit,
-            hash: '0'
-          },
-          processResult: (result) => {
-            if(result._ !== 'messages.dialogsNotModified') {
-              this.rootScope.collectBroadcastEvents(events, () => this.appPeersManager.saveApiPeers(
-                result, trace, mirrorBatch, {skipEmptyChannelDialogReconciliation: true}
-              ));
-            }
-
-            return result;
-          }
+        // * not shared with an identical request under way, which may be waiting out its retries
+        const result = await this.apiManager.invokeApi('messages.getDialogs', {
+          folder_id: FOLDER_ID_ALL,
+          offset_date: offsetDate,
+          offset_id: offsetId,
+          offset_peer: offsetPeerId ? this.appPeersManager.getInputPeerById(offsetPeerId) : {_: 'inputPeerEmpty'},
+          limit,
+          hash: '0'
         });
+        if(result._ !== 'messages.dialogsNotModified') {
+          this.rootScope.collectBroadcastEvents(events, () => this.appPeersManager.saveApiPeers(
+            result, trace, mirrorBatch, {skipEmptyChannelDialogReconciliation: true}
+          ));
+        }
         if(finishTrace) performancePhaseTrace.setPageCount(traceId!, ++pageCount, performance.timeOrigin + performance.now());
         await flushPage();
 

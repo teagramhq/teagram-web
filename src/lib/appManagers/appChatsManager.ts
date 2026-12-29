@@ -1167,8 +1167,9 @@ export class AppChatsManager extends AppManager {
     );
   }
 
+  // * each call asks anew: a shared request would hand a later caller its wait between retries
   public resolveChannel(id: ChatId | InputChannel) {
-    return this.apiManager.invokeApiSingle('channels.getChannels', {
+    return this.apiManager.invokeApi('channels.getChannels', {
       id: [isObject(id) ? id : {
         _: 'inputChannel',
         channel_id: id,

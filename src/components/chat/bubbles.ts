@@ -1015,7 +1015,8 @@ export default class ChatBubbles {
   private updatePlaceholderPosition: () => void;
   private setPeerOptions: {lastMsgFullMid: FullMid, topMessageFullMid: FullMid, savedPosition: ChatSavedPosition};
 
-  private setPeerTempId: number = 0;
+  // * the current change of peer; moving it on stops the one under way
+  public setPeerTempId: number = 0;
   /** The first history page of a peer change, asked for while the chat is still being prepared. */
   private historyPrefetch?: {
     tempId: number,
