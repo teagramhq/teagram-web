@@ -681,7 +681,6 @@ describe('invited channel dialogs', () => {
     const dialogsStorage: any = client.managers.dialogsStorage;
     const apiManager: any = (client.managers.appMessagesManager as any).apiManager;
     const originalInvoke = apiManager.invokeApi;
-    const originalInvokeSingleProcess = apiManager.invokeApiSingleProcess;
     const allDialogsLoaded = dialogsStorage.allDialogsLoaded;
     const cachedListReconciled = dialogsStorage.cachedListReconciled;
     const cachedListReconcileRetryPeerIds = dialogsStorage.cachedListReconcileRetryPeerIds;
@@ -689,23 +688,20 @@ describe('invited channel dialogs', () => {
     const cachedListReconcileRecoveryPending = dialogsStorage.cachedListReconcileRecoveryPending;
     const requests: string[] = [];
     const listParams: any[] = [];
-    apiManager.invokeApiSingleProcess = (options: any) => {
-      if(options.method !== 'messages.getDialogs') {
-        return originalInvokeSingleProcess.call(apiManager, options);
-      }
-
-      requests.push(options.method);
+    const askList = (params: any) => {
+      requests.push('messages.getDialogs');
       if(failFirstList && requests.length === 1) {
         return Promise.reject(Object.assign(new Error('NETWORK_BAD_REQUEST'), {type: 'NETWORK_BAD_REQUEST'}));
       }
 
       // * the first page is the one asked from the top of the list, the rest follow its offset
-      const pageIndex = options.params.offset_peer._ === 'inputPeerEmpty' ? 0 : listParams.filter((params) => params.offset_peer._ !== 'inputPeerEmpty').length + 1;
-      listParams.push(options.params);
-      return Promise.resolve(options.processResult(pages[pageIndex]));
+      const pageIndex = params.offset_peer._ === 'inputPeerEmpty' ? 0 : listParams.filter((params) => params.offset_peer._ !== 'inputPeerEmpty').length + 1;
+      listParams.push(params);
+      return Promise.resolve(pages[pageIndex]);
     };
     let peerDialogsRequestCount = 0;
     apiManager.invokeApi = (method: string, ...args: any[]) => {
+      if(method === 'messages.getDialogs') return askList(args[0]);
       if(method !== 'messages.getPeerDialogs') {
         return originalInvoke.apply(apiManager, [method, ...args]);
       }
@@ -728,7 +724,6 @@ describe('invited channel dialogs', () => {
     dialogsStorage.cachedListReconciled = false;
     const restore = () => {
       apiManager.invokeApi = originalInvoke;
-      apiManager.invokeApiSingleProcess = originalInvokeSingleProcess;
       dialogsStorage.allDialogsLoaded = allDialogsLoaded;
       dialogsStorage.cachedListReconcileRetryPeerIds = cachedListReconcileRetryPeerIds;
       dialogsStorage.cachedListReconcileAttempts = cachedListReconcileAttempts;
