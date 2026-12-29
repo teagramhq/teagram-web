@@ -96,7 +96,9 @@ export default class SendMenu {
           button.element.classList.toggle('hide', !result);
           return result;
         }));
-        const withEffects = !!this.options.withEffects?.();
+        // * no strip on a server that has no effects
+        const withEffects = !!this.options.withEffects?.() &&
+          !!(await managers.appReactionsManager.getAvailableEffects().catch((): [] => [])).length;
         // * nothing to offer in Saved Messages: no empty menu
         if(!withEffects && !shown.some(Boolean)) {
           return;

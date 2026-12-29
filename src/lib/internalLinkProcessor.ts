@@ -6,7 +6,6 @@ import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import {MOUNT_CLASS_TO} from '@config/debug';
-import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
 import findUpClassName from '@helpers/dom/findUpClassName';
@@ -300,42 +299,40 @@ export class InternalLinkProcessor {
       }
     });
 
-    if(IS_GROUP_CALL_SUPPORTED) {
-      addAnchorListener<{
-        uriParams: Omit<InternalLink.InternalLinkVoiceChat, '_'>
-      }>({
-        name: 'voicechat',
-        protocol: 'tg',
-        callback: ({uriParams}) => {
-          const link = this.makeLink(INTERNAL_LINK_TYPE.VOICE_CHAT, uriParams);
-          return this.processInternalLink(link);
-        }
-      });
+    addAnchorListener<{
+      uriParams: Omit<InternalLink.InternalLinkVoiceChat, '_'>
+    }>({
+      name: 'voicechat',
+      protocol: 'tg',
+      callback: ({uriParams}) => {
+        const link = this.makeLink(INTERNAL_LINK_TYPE.VOICE_CHAT, uriParams);
+        return this.processInternalLink(link);
+      }
+    });
 
-      // t.me/call/<slug> — conference invite link
-      addAnchorListener<{pathnameParams: ['call', string]}>({
-        name: 'call',
-        callback: ({pathnameParams}) => {
-          if(!pathnameParams[1]) return;
-          const link: InternalLink = {
-            _: INTERNAL_LINK_TYPE.CONFERENCE_CALL,
-            slug: pathnameParams[1]
-          };
-          return this.processInternalLink(link);
-        }
-      });
+    // t.me/call/<slug> — conference invite link
+    addAnchorListener<{pathnameParams: ['call', string]}>({
+      name: 'call',
+      callback: ({pathnameParams}) => {
+        if(!pathnameParams[1]) return;
+        const link: InternalLink = {
+          _: INTERNAL_LINK_TYPE.CONFERENCE_CALL,
+          slug: pathnameParams[1]
+        };
+        return this.processInternalLink(link);
+      }
+    });
 
-      // tg://call?slug=<slug>
-      addAnchorListener<{uriParams: {slug: string}}>({
-        name: 'call',
-        protocol: 'tg',
-        callback: ({uriParams}) => {
-          if(!uriParams.slug) return;
-          const link = this.makeLink(INTERNAL_LINK_TYPE.CONFERENCE_CALL, uriParams);
-          return this.processInternalLink(link);
-        }
-      });
-    }
+    // tg://call?slug=<slug>
+    addAnchorListener<{uriParams: {slug: string}}>({
+      name: 'call',
+      protocol: 'tg',
+      callback: ({uriParams}) => {
+        if(!uriParams.slug) return;
+        const link = this.makeLink(INTERNAL_LINK_TYPE.CONFERENCE_CALL, uriParams);
+        return this.processInternalLink(link);
+      }
+    });
 
     type K1 = {thread?: string, comment?: string, t?: string, option?: string, single?: string};
     type K2 = {thread?: string, comment?: string, start?: string, startgroup?: string, startchannel?: string, admin?: string, t?: string, text?: string, option?: string, single?: string};

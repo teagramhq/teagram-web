@@ -110,3 +110,50 @@ test('a click on a boost message says the server does not have the feature, and 
   expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
   expect(showBoostPopup).not.toHaveBeenCalled();
 });
+
+test('a click on a tag of an old saved message says the server does not have the feature; a reaction still reacts', async() => {
+  toastNew.mockClear();
+  vi.spyOn(ChatBubbles.prototype as any, 'constructBubbles').mockImplementation(function(this: any) {
+    this.chatInner = document.createElement('div');
+    this.scrollable = {container: document.createElement('div')};
+  });
+  const {ReactionLayoutType} = await import('@components/chat/reaction');
+  const sendReaction = vi.fn();
+  const initSearch = vi.fn();
+  const chat = {
+    peerId: 2,
+    isPreview: false,
+    selection: {isSelecting: false},
+    appImManager: {getStackFromElement: vi.fn()},
+    searchSignal: (): undefined => undefined,
+    getMessage: vi.fn(),
+    sendReaction,
+    initSearch
+  };
+  const bubbles = new ChatBubbles(chat as any, {} as any);
+  const click = async(type: string) => {
+    const bubble = document.createElement('div');
+    bubble.classList.add('bubble');
+    bubble.dataset.mid = '7';
+    bubble.dataset.peerId = '2';
+    const reactions = Object.assign(document.createElement('div'), {
+      getType: () => type,
+      getContext: () => ({mid: 7}),
+      getReactionCount: () => ({reaction: {_: 'reactionEmoji', emoticon: '👍'}, count: 3})
+    });
+    // * the app's own element cannot be made by the document: it dresses itself as it is made
+    const reaction: HTMLElement = new (customElements.get('reaction-element') as any)();
+    reactions.append(reaction);
+    bubble.append(reactions);
+    await bubbles.onBubblesClick({target: reaction, preventDefault: vi.fn(), stopPropagation: vi.fn()} as any);
+  };
+
+  await click(ReactionLayoutType.Tag);
+
+  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(initSearch).not.toHaveBeenCalled();
+  expect(sendReaction).not.toHaveBeenCalled();
+
+  await click(ReactionLayoutType.Block);
+  expect(sendReaction).toHaveBeenCalledTimes(1);
+});

@@ -41,7 +41,10 @@ export default async function blockUserWithConfirmation(options: {
     checkboxes: checkboxes.filter(Boolean)
   });
 
-  const [reportSpam, deleteChat] = Array.isArray(checked) ? checked : [];
+  // * the answers are those of the checkboxes shown, in their order
+  const answers = Array.isArray(checked) ? checked.slice() : [];
+  const reportSpam = showReport && answers.shift();
+  const deleteChat = showDelete && answers.shift();
 
   const promise = Promise.all([
     reportSpam && managers.appMessagesManager.reportSpam(peerId),

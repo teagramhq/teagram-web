@@ -8,6 +8,7 @@ import showPinMessagePopup from '@components/popups/unpinMessage';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import showSendNowPopup from '@components/popups/sendNow';
 import {toastNew} from '@components/toast';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import getSelectionElementFromTarget from '@components/chat/getSelectionElementFromTarget';
@@ -432,6 +433,12 @@ export default class ChatContextMenu {
 
     const reactionElement = (e.target as HTMLElement).closest('reaction-element') as ReactionElement;
     const tagReactionElement = reactionElement?.classList.contains('reaction-tag') ? reactionElement : undefined;
+    // * a tag of an old saved message: the server keeps no tags
+    if(tagReactionElement) {
+      showFeatureUnavailableToast();
+      return;
+    }
+
     if(
       reactionElement &&
       !tagReactionElement &&
@@ -480,11 +487,6 @@ export default class ChatContextMenu {
       this.isUsernameTarget = this.target.tagName === 'A' && this.target.classList.contains('mention');
       this.isTag = !!tagReactionElement;
       this.reactionElement = tagReactionElement as ReactionElement;
-
-      if(this.isTag && !rootScope.premium) {
-        hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-        return;
-      }
 
       if(this.isTextSelected) {
         const range = getAppWindow().getSelection().getRangeAt(0);

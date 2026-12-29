@@ -4212,19 +4212,9 @@ export default class ChatBubbles {
       const reactionCount = reactionsElement.getReactionCount(reactionElement);
       const {reaction} = reactionCount;
 
+      // * a tag of an old saved message: the server keeps no tags
       if(reactionsElement.getType() === ReactionLayoutType.Tag) {
-        if(!rootScope.premium) {
-          hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-          return;
-        }
-
-        const search = this.chat.searchSignal();
-        if(reactionsEqual(search?.reaction, reaction)) {
-          this.chat.contextMenu.onContextMenu(e as MouseEvent);
-          return;
-        }
-
-        this.chat.initSearch({reaction: reaction});
+        showFeatureUnavailableToast();
       } else {
         const message = reactionsElement.getContext();
         this.chat.sendReaction({message, reaction});
