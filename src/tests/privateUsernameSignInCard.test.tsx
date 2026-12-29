@@ -898,9 +898,9 @@ describe('private username sign-in card', () => {
     ['names no secret', (decoder: ReturnType<typeof slowDecoder>) => {
       mocks.decodeV1InviteSecret.mockReturnValue(undefined);
       decoder.load();
-    }, 1],
-    ['cannot be read for a failed load', (decoder: ReturnType<typeof slowDecoder>) => decoder.fail(), 0]
-  ])('goes on with the press only for a newer invite that %s', async(_name, finish, requests) => {
+    }, 1, ''],
+    ['cannot be read for a failed load', (decoder: ReturnType<typeof slowDecoder>) => decoder.fail(), 0, 'Unable to sign in. Try again.']
+  ])('goes on with the press only for a newer invite that %s', async(_name, finish, requests, alert) => {
     const decoder = slowDecoder();
     const {allow} = await pressedWhileKeyExchangeStarts();
 
@@ -913,6 +913,7 @@ describe('private username sign-in card', () => {
     await flushAuthFlow();
 
     expect(mocks.invokeApi).toHaveBeenCalledTimes(requests);
+    expect(document.querySelector('[role="alert"]')?.textContent || '').toBe(alert);
   });
 
   it('sends nothing for a human check solved while a newer invite is read', async() => {
