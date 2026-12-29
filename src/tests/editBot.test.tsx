@@ -43,10 +43,6 @@ vi.mock('@components/stars/transactionHistory', () => ({
   default: (): null => null
 }));
 
-vi.mock('@components/communities/editBotCommunitySection', () => ({
-  default: (): null => null
-}));
-
 vi.mock('@components/inputFieldTsx', () => ({
   InputFieldTsx: (props: any) => {
     const input = document.createElement('input');
@@ -186,6 +182,14 @@ describe('EditBot', () => {
       );
       expect(mocks.tab.close).toHaveBeenCalledOnce();
     });
+  });
+
+  it('offers no community to add the bot to, and asks the server for none', async() => {
+    dispose = render(() => <EditBot />, container);
+    await mocks.collected;
+
+    expect(container.textContent).not.toContain('Community');
+    expect(mocks.tab.managers.appCommunitiesManager.getJoinedCommunities).not.toHaveBeenCalled();
   });
 
   it('keeps BotFather Telegram links routed after rendering', async() => {
