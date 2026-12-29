@@ -67,6 +67,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
             // the server passed: checking it again would only reload into the same missing file
             console.error('Could not load the app', error);
             const {card} = dependencies.showPanel('Could not load Teagram');
+            dependencies.addError(card, 'Reload this page to try again.');
             card.append(dependencies.createButton('Reload Page', () => location.reload()));
           }
           return true;

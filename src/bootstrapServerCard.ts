@@ -84,11 +84,11 @@ function selectionError(error: unknown): BootShellString {
   return 'Teagram.Server.SaveFailed';
 }
 
-export function discoveryErrorKey(error: unknown): BootShellString {
+export function discoveryErrorKey(host: string, error: unknown): BootShellString {
   if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch';
   if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed';
   // discovery of Teagram's own server writes its pin, which the browser can refuse
-  if(isStorageError(error)) return 'Teagram.Server.SaveFailed';
+  if(isOwnServerHost(host) && isStorageError(error)) return 'Teagram.Server.SaveFailed';
   const message = error instanceof Error ? error.message : '';
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
@@ -817,7 +817,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         await follow(elsewhere);
         return;
       }
-      const discovery = discoveryErrorKey(error);
+      const discovery = discoveryErrorKey(host, error);
       // the lines about "this server" and its address don't fit a server the visitor never named
       const told = ['Teagram.Server.OwnKeyMismatch', 'Teagram.Server.PinUnavailable', 'Teagram.Server.LoadFailed',
         'Teagram.Server.SaveFailed'];
@@ -892,8 +892,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(!pinned) view.focusHost();
     };
 
-    function failDiscovery(error: unknown) {
-      const key = discoveryErrorKey(error);
+    function failDiscovery(host: string, error: unknown) {
+      const key = discoveryErrorKey(host, error);
       fail(key, ['Teagram.Server.Unreachable', 'Teagram.Server.OwnKeyMismatch', 'Teagram.Server.SaveFailed'].includes(key));
     }
 
@@ -1045,7 +1045,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(!attempt.current()) return;
         console.error('Server discovery failed', error);
         if(await followedElsewhere()) return;
-        failDiscovery(error);
+        failDiscovery(host, error);
         return;
       }
       // a link still being read may replace this check, which then asks, pins and probes nothing
@@ -1328,7 +1328,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async linked(host: string, onSelected: OnSelected, refused?: OwnServerKeyError) {
       const {check, failDiscovery, show} = await field({saved: host, value: host, fixed: true, onSelected});
       show();
-      return async() => refused ? failDiscovery(refused) : check(host);
+      return async() => refused ? failDiscovery(host, refused) : check(host);
     },
 
     // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again"

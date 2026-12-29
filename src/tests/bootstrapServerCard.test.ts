@@ -339,6 +339,18 @@ describe('a tab opened for a linked server', () => {
     expect(button('Try again').disabled).toBe(false);
   });
 
+  // only the pin write of Teagram's own server says that the browser could not save it
+  it('says that another server cannot be reached when its discovery throws what storage would', async() => {
+    mocks.resolveServerProfile.mockRejectedValue(new DOMException('refused', 'SecurityError'));
+    const {card, dependencies} = await setup();
+
+    await (await card.linked(OTHER, vi.fn(async() => {})))();
+
+    expect(root().textContent).toContain('Could not connect to this server. Check the address and your connection, then try again.');
+    expect(root().textContent).not.toContain('Could not save this server');
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+  });
+
   // a tab that selected its server and reloaded for it
   async function restoreTab(
     {card, dependencies}: Awaited<ReturnType<typeof setup>>,
@@ -359,7 +371,7 @@ describe('a tab opened for a linked server', () => {
         element.addEventListener('click', onClick);
         return element;
       },
-      addError: () => {},
+      addError: (card: HTMLElement, message: string) => card.append(message),
       setServerSelectionPolicy: () => {},
       resolveServerProfile: mocks.resolveServerProfile,
       probeWebSocket: dependencies.probeWebSocket,
@@ -410,6 +422,7 @@ describe('a tab opened for a linked server', () => {
     expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
     const offered = [...document.querySelectorAll('button')].find((element) => element.textContent === 'Reload Page');
     expect(offered).toBeDefined();
+    expect(document.body.textContent).toContain('Reload this page to try again.');
     offered.click();
     expect(reload).toHaveBeenCalledOnce();
   });
