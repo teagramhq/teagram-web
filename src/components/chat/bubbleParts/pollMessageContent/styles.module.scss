@@ -348,8 +348,10 @@
     position: absolute;
   }
 
-  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter),
-  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter-active) {
+  // the accepted results are there at once; a label on its way out still has to fade, even one that had not
+  // finished coming in
+  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter:not(.fade-2-exit-active)),
+  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter-active:not(.fade-2-exit-active)) {
     opacity: 1;
   }
 

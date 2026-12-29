@@ -275,8 +275,9 @@ export const PollMessageContent =
       onSuccess: resetInteractiveState
     });
 
+    // a choice that was not sent goes when it can no longer be sent
     createEffect(() => {
-      if(activeVoteRestriction()) untrack(resetInteractiveState);
+      if(isShowingResult() || activeVoteRestriction()) untrack(resetInteractiveState);
     });
 
     // Make the footer unclickable immediately when there are pending requests
@@ -570,8 +571,15 @@ export const PollMessageContent =
             use:ripple={isFooterClickable()}
             onClick={onFooterClick}
           >
+            {/* a label that leaves before it has faded in has no transition to end, so it is removed by time */}
             <Transition
               name='fade-2'
+              duration={300}
+              onBeforeExit={(label) => {
+                // it stays in the document while it goes, and is no longer the one shown
+                label.setAttribute('aria-hidden', 'true');
+                label.setAttribute('inert', '');
+              }}
               onAfterExit={() => {
                 setCanFooterBeClickable(willFooterBeClickable());
               }}
