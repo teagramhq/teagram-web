@@ -29,7 +29,8 @@ const mocks = vi.hoisted(() => {
     toastNew: vi.fn(),
     titleFields: [] as HTMLInputElement[],
     myId: undefined as PeerId,
-    tab: undefined as any
+    tab: undefined as any,
+    chat: undefined as any
   };
 });
 
@@ -72,10 +73,6 @@ vi.mock('@components/memberTag/memberTagEditor', () => ({
   default: (): undefined => undefined
 }));
 
-vi.mock('@components/popups/channelsTooMuch', () => ({
-  handleChannelsTooMuch: (callback: () => Promise<unknown>) => callback()
-}));
-
 vi.mock('@components/popups/datePicker', () => ({
   default: vi.fn()
 }));
@@ -105,7 +102,10 @@ vi.mock('@components/wrappers/wrapDuration', () => ({
 }));
 
 vi.mock('@lib/apiManagerProxy', () => ({
-  default: {}
+  default: {
+    getChat: () => mocks.chat,
+    isForum: () => false
+  }
 }));
 
 vi.mock('@lib/langPack', () => ({
@@ -172,7 +172,13 @@ describe('group administrator screen', () => {
   let invokeApi: ReturnType<typeof vi.fn>;
   let processLocalUpdate: ReturnType<typeof vi.fn>;
 
-  const open = async(chat: any, participant: any, addingBot?: {existingAdmin: boolean}) => {
+  const open = async(
+    chat: any,
+    participant: any,
+    addingBot?: {existingAdmin: boolean},
+    editingAdmin = true
+  ) => {
+    mocks.chat = chat;
     const manager = new AppChatsManager();
     Object.assign(manager as any, {
       chats: {[chatId]: chat},
@@ -220,7 +226,8 @@ describe('group administrator screen', () => {
         appChatsManager: {
           getChat: async() => chat,
           isChannel: async() => manager.isChannel(chatId),
-          editAdmin: manager.editAdmin.bind(manager)
+          editAdmin: manager.editAdmin.bind(manager),
+          kickFromChat: manager.kickFromChat.bind(manager)
         },
         appPeersManager: {
           isAnyGroup: async() => !chat.pFlags.broadcast
@@ -230,7 +237,7 @@ describe('group administrator screen', () => {
         }
       },
       middlewareHelper: {get: () => middleware},
-      payload: {chatId, userId, participant, editingAdmin: true, addingBot}
+      payload: {chatId, userId, participant, editingAdmin, addingBot}
     };
 
     const {container, header, content, scrollable} = mocks.tab;
@@ -246,7 +253,8 @@ describe('group administrator screen', () => {
     _: 'chat',
     id: chatId,
     title: 'QA',
-    pFlags: {creator: true}
+    pFlags: {creator: true},
+    default_banned_rights: {_: 'chatBannedRights', pFlags: {}, until_date: 0x7fffffff}
   });
 
   const press = (element: HTMLElement) => {
@@ -354,6 +362,49 @@ describe('group administrator screen', () => {
 
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
     expect(mocks.tab.close).not.toHaveBeenCalled();
+  });
+
+  it('shows an error and stays open when a supergroup Save is refused', async() => {
+    refuse('CHAT_ADMIN_REQUIRED');
+    await open({
+      _: 'channel',
+      id: chatId,
+      title: 'Supergroup',
+      pFlags: {creator: true, megagroup: true}
+    }, {
+      _: 'channelParticipant',
+      user_id: userId,
+      date: 1
+    });
+
+    press(saveButton());
+    await expectRefusal();
+
+    expect(mocks.toastNew).toHaveBeenCalledOnce();
+    expect(calledMethods()).toEqual(['channels.editAdmin']);
+  });
+
+  it('shows an error and stays open when a kick is refused', async() => {
+    refuse('CHAT_ADMIN_REQUIRED');
+    await open(basicGroup(), member(), undefined, false);
+
+    press(dismissButton());
+    await expectRefusal();
+
+    expect(mocks.toastNew).toHaveBeenCalledOnce();
+    expect(calledMethods()).toEqual(['messages.deleteChatUser']);
+  });
+
+  it('shows no error when the kick confirmation is canceled', async() => {
+    mocks.confirmationPopup.mockRejectedValue(undefined);
+    await open(basicGroup(), member(), undefined, false);
+
+    press(dismissButton());
+    await waitForStateUpdate();
+
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+    expect(mocks.tab.close).not.toHaveBeenCalled();
+    expect(calledMethods()).toEqual([]);
   });
 
   it('does not invite back a member who left before Save', async() => {

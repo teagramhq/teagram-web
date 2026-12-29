@@ -18,6 +18,7 @@ import throttle from '@helpers/schedulers/throttle';
 import {PopupPeerOptions} from '@components/popups/peer';
 import confirmationPopup, {ConfirmationPopupRejectReason} from '@components/confirmationPopup';
 import toggleDisability from '@helpers/dom/toggleDisability';
+import {toastNew} from '@components/toast';
 import {isParticipantCreator} from '@lib/appManagers/utils/chats/isParticipantAdmin';
 import {BANNED_RIGHTS_UNTIL_FOREVER} from '@lib/appManagers/constants';
 
@@ -387,6 +388,11 @@ export const createSolidTabState = <StateStore extends object>({tab, save, alway
       tab.close();
     } catch(err) {
       setSaving(false);
+      // * a canceled or closed confirmation is not a refusal
+      if(err && err !== 'canceled' && err !== 'closed') {
+        toastNew({langPackKey: 'Error.AnError'});
+      }
+
       throw err;
     }
   };

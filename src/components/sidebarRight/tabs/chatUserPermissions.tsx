@@ -8,7 +8,6 @@ import {LangPackKey, i18n} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import Button from '@components/button';
 import confirmationPopup from '@components/confirmationPopup';
-import {toastNew} from '@components/toast';
 import InputField from '@components/inputField';
 import Section from '@components/section';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
@@ -105,17 +104,8 @@ const ChatUserPermissions: Component = () => {
         (isAdmin ? 'Teagram.BasicGroup.IsAdmin' : 'Teagram.BasicGroup.MakeAdmin');
     }
 
-    const editAdmin = async(rights: ChatAdminRights, rank: string) => {
-      try {
-        return await tab.managers.appChatsManager.editAdmin(chatId, participant, rights, rank, false, !!addingBot);
-      } catch(err) {
-        // * the screen stays open either way; a basic group's also says that nothing was saved
-        if(isBasicGroupAdmin) {
-          toastNew({langPackKey: 'Error.AnError'});
-        }
-
-        throw err;
-      }
+    const editAdmin = (rights: ChatAdminRights, rank: string) => {
+      return tab.managers.appChatsManager.editAdmin(chatId, participant, rights, rank, false, !!addingBot);
     };
 
     let goodTypes: (ChannelParticipant | ChatParticipant)['_'][];
@@ -396,22 +386,15 @@ const ChatUserPermissions: Component = () => {
           return;
         }
 
-        try {
-          if(checkboxField.checked) {
-            await tab.managers.appChatsManager.toggleJoinRequest(chatId, true, {guardBotId: userId});
-          } else {
-            // dropping the bot must not silently turn approvals off for the chat
-            await tab.managers.appChatsManager.toggleJoinRequest(
-              chatId,
-              !!(chat as Chat.channel).pFlags.join_request,
-              {clearGuardBot: true}
-            );
-          }
-        } catch(err) {
-          // the admin rights are already saved by now, so a rejected guard change would otherwise
-          // pass silently — the server refuses a bot it does not consider a guard bot at all
-          toastNew({langPackKey: 'Error.AnError'});
-          throw err;
+        if(checkboxField.checked) {
+          await tab.managers.appChatsManager.toggleJoinRequest(chatId, true, {guardBotId: userId});
+        } else {
+          // dropping the bot must not silently turn approvals off for the chat
+          await tab.managers.appChatsManager.toggleJoinRequest(
+            chatId,
+            !!(chat as Chat.channel).pFlags.join_request,
+            {clearGuardBot: true}
+          );
         }
       };
     }
@@ -461,7 +444,7 @@ const ChatUserPermissions: Component = () => {
       ), tab.middlewareHelper.get()));
     }
 
-    const saveSomethingDifferent = async(btn: HTMLElement, _callback: () => Promise<any>) => {
+    const saveSomethingDifferent = async(btn: HTMLElement, action: string, _callback: () => Promise<any>) => {
       if(solidState.saving()) {
         return;
       }
@@ -475,7 +458,7 @@ const ChatUserPermissions: Component = () => {
         saveCallback = callback;
         toggle();
         // * whoever calls this is a click: the screen stays for another try
-        console.error('save error', err);
+        console.error(`${action} error`, err);
       }
     };
 
@@ -493,7 +476,7 @@ const ChatUserPermissions: Component = () => {
         const removeAdmin = () => editAdmin({_: 'chatAdminRights', pFlags: {}}, '');
 
         attachClickEvent(btnDelete, () => {
-          saveSomethingDifferent(btnDelete, removeAdmin);
+          saveSomethingDifferent(btnDelete, 'dismiss admin', removeAdmin);
         }, {listenerSetter: tab.listenerSetter});
       }
 
@@ -569,7 +552,7 @@ const ChatUserPermissions: Component = () => {
         };
 
         attachClickEvent(btnDeleteException, () => {
-          saveSomethingDifferent(btnDeleteException, clearChannelParticipantBannedRights);
+          saveSomethingDifferent(btnDeleteException, 'unban', clearChannelParticipantBannedRights);
         }, {listenerSetter: tab.listenerSetter});
       }
 
@@ -592,7 +575,7 @@ const ChatUserPermissions: Component = () => {
       };
 
       attachClickEvent(btnDelete, async() => {
-        saveSomethingDifferent(btnDelete, kickFromChat);
+        saveSomethingDifferent(btnDelete, 'kick', kickFromChat);
       }, {listenerSetter: tab.listenerSetter});
 
       const section = wrapSolidComponent(() => (
