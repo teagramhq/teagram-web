@@ -3,6 +3,7 @@ import '@helpers/peerIdPolyfill';
 
 // * what the popups of a gift in an old message offer of the things the server cannot do
 
+const featureUnavailable = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => {
   vi.stubGlobal('Worker', class Worker {
     addEventListener() {}
@@ -12,11 +13,12 @@ const mocks = vi.hoisted(() => {
   });
   vi.stubGlobal('fetch', () => new Promise(() => {}));
   Object.defineProperty(window, 'matchMedia', {configurable: true, value: () => ({matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})});
-  return {showSendGiftPopup: vi.fn(), toastNew: vi.fn()};
+  return {showSendGiftPopup: vi.fn()};
 });
 
 vi.mock('@components/popups/sendGift', () => ({default: mocks.showSendGiftPopup}));
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@components/wrappers/sticker', () => ({StickerTsx: (): null => null, default: (): null => null}));
 vi.mock('@stores/appState', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/appState')>(),
@@ -48,7 +50,7 @@ const anything = (): any => new Proxy(function() {}, {
 
 beforeEach(() => {
   mocks.showSendGiftPopup.mockClear();
-  mocks.toastNew.mockClear();
+  featureUnavailable.mockClear();
   rootScope.myId = myStarGift.ownerId;
   rootScope.managers = anything();
 });
@@ -80,7 +82,7 @@ it('an attribute of a collectible gift says the server does not have the feature
   info.querySelector<HTMLElement>('.popup-star-gift-info-attribute-clickable').click();
 
   expect(mocks.showSendGiftPopup).not.toHaveBeenCalled();
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
 });
 
 it('the value of a collectible gift offers no gifts on sale', async() => {

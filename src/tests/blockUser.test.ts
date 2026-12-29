@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
   flushHistory: vi.fn(async() => {}),
   toggleBlock: vi.fn(async() => {}),
   toast: vi.fn(),
-  toastNew: vi.fn()
+  toastNew: vi.fn(),
+  words: vi.fn(async(key: string) => key)
 }));
 
 vi.mock('@components/confirmationPopup', () => ({default: mocks.confirmationPopup}));
@@ -14,19 +15,21 @@ vi.mock('@components/peerTitle', () => ({default: class {
   element = document.createElement('span');
 }}));
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toastNew}));
-vi.mock('@components/popups/serverLangPackFallback', () => ({wordLangPackString: async(key: string) => key}));
+vi.mock('@components/popups/serverLangPackFallback', () => ({wordLangPackString: mocks.words}));
 vi.mock('@lib/rootScope', () => ({default: {managers: {
   appMessagesManager: {flushHistory: mocks.flushHistory},
   appUsersManager: {toggleBlock: mocks.toggleBlock}
 }}}));
-vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: <T>(managers: T) => managers}));
 
 import blockUserWithConfirmation from '@components/blockUser';
+import lang from '@/lang';
+import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 
 const peerId = 2 as PeerId;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setCurrentAccount(1);
 });
 
 it.each([
@@ -84,4 +87,37 @@ it('says the chat is still there when only the deletion fails', async() => {
 
   expect(mocks.toast.mock.calls).toEqual([['Teagram.BlockedNotDeleted']]);
   expect(mocks.toastNew).not.toHaveBeenCalled();
+});
+
+it('still says the chat is there when the wording cannot be loaded either', async() => {
+  const log = vi.spyOn(console, 'error').mockImplementation((): void => undefined);
+  mocks.words.mockRejectedValue(new Error('chunk not loaded'));
+  mocks.flushHistory.mockRejectedValueOnce({type: 'INTERNAL'});
+
+  await blockAndDelete();
+
+  expect(mocks.toast.mock.calls).toEqual([[lang['Teagram.BlockedNotDeleted']]]);
+  expect(mocks.toastNew).not.toHaveBeenCalled();
+  mocks.words.mockImplementation(async(key) => key);
+  log.mockRestore();
+});
+
+// * what a switch of account does to a request on its way: its result, good or bad, is dropped
+it.each([
+  ['block', mocks.toggleBlock],
+  ['deletion', mocks.flushHistory]
+])('says nothing in the next account when it is switched to during the %s', async(_, request) => {
+  const log = vi.spyOn(console, 'error').mockImplementation((): void => undefined);
+  let drop: (error: unknown) => void;
+  request.mockReturnValueOnce(new Promise<void>((resolve, reject) => drop = reject));
+
+  const done = blockAndDelete().catch((error) => error);
+  await vi.waitFor(() => expect(request).toHaveBeenCalled());
+  setCurrentAccount(2);
+  drop({type: 'MIDDLEWARE'});
+  await done;
+
+  expect(mocks.toast).not.toHaveBeenCalled();
+  expect(mocks.toastNew).not.toHaveBeenCalled();
+  log.mockRestore();
 });

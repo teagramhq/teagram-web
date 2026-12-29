@@ -4,6 +4,7 @@ import '@helpers/peerIdPolyfill';
 
 // * what a story's menu and a way into boosting offer of the things the server cannot do
 
+const featureUnavailable = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => {
   vi.stubGlobal('Worker', class Worker {
     addEventListener() {}
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => {
   });
   vi.stubGlobal('fetch', () => new Promise(() => {}));
   Object.defineProperty(window, 'matchMedia', {configurable: true, value: () => ({matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})});
-  return {menu: [] as {text?: string}[], toastNew: vi.fn()};
+  return {menu: [] as {text?: string}[]};
 });
 
 vi.mock('@helpers/dom/createContextMenu', () => ({
@@ -26,7 +27,8 @@ vi.mock('@components/stories/store', () => ({
   StoriesProvider: (props: any) => props.children,
   useStories: () => [{peers: [] as any[]}, {toggleSorting: (): void => undefined}]
 }));
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {addEventListener: vi.fn(), getState: vi.fn(async() => ({}))}}));
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
@@ -65,7 +67,7 @@ it('a way into boosting says the server does not have the feature, and asks it n
     onClose
   });
 
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   expect(canViewStatistics).not.toHaveBeenCalled();
   expect(createTab).not.toHaveBeenCalled();
   expect(onClose).toHaveBeenCalled();

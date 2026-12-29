@@ -10,12 +10,12 @@ import contextMenuController from '@helpers/contextMenuController';
 
 // * what a message's menu and the send button's menu offer of the things the server cannot do, and keep
 
+const featureUnavailable = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => ({
   popup: undefined as any,
   effectStrips: vi.fn(),
   menu: undefined as HTMLElement,
-  onClose: undefined as () => void,
-  toastNew: vi.fn()
+  onClose: undefined as () => void
 }));
 
 vi.mock('@environment/standalone', () => ({default: false}));
@@ -25,7 +25,8 @@ vi.mock('@stores/appState', async(importOriginal) => ({
 }));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {}}));
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@components/popups/peer', () => ({default: (_: string, options: any) => {
   mocks.popup = options;
 }}));
@@ -75,7 +76,7 @@ beforeEach(() => {
   mocks.menu = undefined;
   mocks.onClose = undefined;
   mocks.effectStrips.mockClear();
-  mocks.toastNew.mockClear();
+  featureUnavailable.mockClear();
 });
 
 afterEach(() => {
@@ -154,7 +155,7 @@ it('the menu of a tag on an old saved message says the server does not have the 
 
   menu.onContextMenu({target: tag, clientX: 0, clientY: 0, preventDefault: vi.fn()} as any);
 
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   expect(init).not.toHaveBeenCalled();
 });
 

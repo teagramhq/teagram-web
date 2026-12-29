@@ -4,10 +4,11 @@ import {getMiddleware} from '@helpers/middleware';
 
 // * what a message in the chat offers of the things the server cannot do
 
-const toastNew = vi.hoisted(() => vi.fn());
+const featureUnavailable = vi.hoisted(() => vi.fn());
 const showBoostPopup = vi.hoisted(() => vi.fn());
 vi.mock('@components/popups/boost', () => ({default: showBoostPopup}));
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
 vi.mock('@components/avatarNew', async(importOriginal) => ({
   ...await importOriginal<typeof import('@components/avatarNew')>(),
@@ -30,7 +31,7 @@ test.each([
   ['a one-to-one call', {type: 'voice'}],
   ['a conference call', {conferenceMsgId: '7'}]
 ])('a click on %s message says the server does not have the feature, and calls nobody', async(_, dataset) => {
-  toastNew.mockClear();
+  featureUnavailable.mockClear();
   const callUser = vi.fn(async() => {});
   const joinConference = vi.fn(async() => {});
   const chat = {
@@ -57,7 +58,7 @@ test.each([
 
   await bubbles.onBubblesClick({target: call, preventDefault: vi.fn(), stopPropagation: vi.fn()} as any);
 
-  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   expect(callUser).not.toHaveBeenCalled();
   expect(joinConference).not.toHaveBeenCalled();
 });
@@ -85,7 +86,7 @@ test('a shared contact offers to message the person, not to add them', () => {
 });
 
 test('a click on a boost message says the server does not have the feature, and asks for no boosts', async() => {
-  toastNew.mockClear();
+  featureUnavailable.mockClear();
   vi.spyOn(ChatBubbles.prototype as any, 'constructBubbles').mockImplementation(function(this: any) {
     this.chatInner = document.createElement('div');
     this.scrollable = {container: document.createElement('div')};
@@ -107,12 +108,12 @@ test('a click on a boost message says the server does not have the feature, and 
 
   await bubbles.onBubblesClick({target: content, preventDefault: vi.fn(), stopPropagation: vi.fn()} as any);
 
-  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   expect(showBoostPopup).not.toHaveBeenCalled();
 });
 
 test('a click on a tag of an old saved message says the server does not have the feature; a reaction still reacts', async() => {
-  toastNew.mockClear();
+  featureUnavailable.mockClear();
   vi.spyOn(ChatBubbles.prototype as any, 'constructBubbles').mockImplementation(function(this: any) {
     this.chatInner = document.createElement('div');
     this.scrollable = {container: document.createElement('div')};
@@ -150,7 +151,7 @@ test('a click on a tag of an old saved message says the server does not have the
 
   await click(ReactionLayoutType.Tag);
 
-  expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   expect(initSearch).not.toHaveBeenCalled();
   expect(sendReaction).not.toHaveBeenCalled();
 

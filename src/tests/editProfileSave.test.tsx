@@ -10,7 +10,9 @@ const mocks = vi.hoisted(() => ({
   fields: {} as Record<string, any>,
   usernameField: undefined as any,
   toastNew: vi.fn(),
-  globalUpdateUsername: vi.fn()
+  globalUpdateUsername: vi.fn(),
+  // * strings the cached language pack lacks until they are loaded from the bundled one
+  loaded: {} as Record<string, string>
 }));
 
 vi.hoisted(() => {
@@ -164,8 +166,12 @@ vi.mock('@stores/avatarUpload', () => ({
   trackAvatarUpload: vi.fn()
 }));
 
+vi.mock('@components/popups/wordString', () => ({default: async(key: string) => {
+  mocks.loaded[key] = (await import('@/lang')).default[key as 'Teagram.Server.UsernameReadOnlyHelp'] as string;
+}}));
+
 vi.mock('@lib/langPack', () => ({
-  i18n: (key: string) => key,
+  i18n: (key: string) => mocks.loaded[key] ?? key,
   _i18n: (element: HTMLElement, key: string) => {
     element.textContent = key;
     return element;
@@ -290,6 +296,7 @@ beforeEach(() => {
   mocks.editPeer = undefined;
   mocks.globalUpdateUsername.mockReset();
   mocks.toastNew.mockReset();
+  mocks.loaded = {};
 });
 
 afterEach(() => {
@@ -448,11 +455,12 @@ describe('profile save outcomes', () => {
 
   it('shows the username of an account that signs in with it read-only, and says why', async() => {
     const {content} = await mountEditor({phone: undefined});
+    await vi.waitFor(() => expect(mocks.usernameField).toBeDefined());
     const input = mocks.usernameField.input as HTMLInputElement;
 
     expect(input.readOnly).toBe(true);
     expect(input.value).toBe('operator');
-    expect(content.textContent).toContain('Teagram.Server.UsernameReadOnlyHelp');
+    expect(content.textContent).toContain('Changing your username isn\'t available on this server.');
   });
 
   it('lets an account that signs in by phone change its username, with no birthday or channel row', async() => {

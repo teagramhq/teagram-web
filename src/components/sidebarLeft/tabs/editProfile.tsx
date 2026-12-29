@@ -14,6 +14,7 @@ import InputField from '@components/inputField';
 import {UsernameInputField} from '@components/usernameInputField';
 import UsernamesSection from '@components/usernamesSection';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
+import wordString from '@components/popups/wordString';
 import {toastNew} from '@components/toast';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import {purchaseUsernameCaption} from '@components/sidebarLeft/tabs/purchaseUsernameCaption';
@@ -52,7 +53,9 @@ const EditProfileTab = () => {
   const loadPromise = Promise.all([
     Promise.resolve(payload.bioMaxLength),
     Promise.resolve(payload.user),
-    Promise.resolve(payload.userFull)
+    Promise.resolve(payload.userFull),
+    // * the read-only username says why: a cached language pack older than that string would show its key
+    Promise.resolve(payload.user).then((user) => user.phone ? undefined : wordString('Teagram.Server.UsernameReadOnlyHelp'))
   ]);
   promiseCollector.collect(loadPromise);
 

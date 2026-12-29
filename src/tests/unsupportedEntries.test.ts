@@ -14,14 +14,15 @@ import {AppPeersManager} from '@appManagers/appPeersManager';
 
 // * the entries the server cannot serve are not built at all
 
+const featureUnavailable = vi.hoisted(() => vi.fn());
 const mocks = vi.hoisted(() => ({
   anchors: {} as Record<string, (args: any) => any>,
   contextMenu: undefined as any,
-  reactionPickers: vi.fn(),
-  toastNew: vi.fn()
+  reactionPickers: vi.fn()
 }));
 
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@components/buttonMenu', () => ({default: async() => document.createElement('div'), ButtonMenuSync: () => document.createElement('div')}));
 vi.mock('@components/chat/reactionsMenu', () => ({
   REACTION_CONTAINER_SIZE: 36,
@@ -165,14 +166,14 @@ test('the sticker menu offers no scheduling', () => {
 });
 
 test('a birthday suggestion is not answered: its button says the server does not have the feature', () => {
-  mocks.toastNew.mockClear();
+  featureUnavailable.mockClear();
   const container = document.createElement('div');
   document.body.append(container);
   const dispose = render(() => createComponent(SuggestBirthdayBubble, {birthday: {_: 'birthday', day: 1, month: 2}, title: document.createElement('div'), outgoing: false}), container);
 
   container.querySelector<HTMLElement>('.bubble-service-button').click();
 
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
   dispose();
   container.remove();
 });
@@ -190,12 +191,12 @@ describe('a link to something the server does not have says so, and asks the ser
   });
 
   beforeEach(() => {
-    mocks.toastNew.mockClear();
+    featureUnavailable.mockClear();
     asked.mockClear();
   });
 
   const expectUnavailable = () => {
-    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+    expect(featureUnavailable).toHaveBeenCalled();
     expect(asked).not.toHaveBeenCalled();
   };
 

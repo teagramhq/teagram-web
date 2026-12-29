@@ -2,11 +2,12 @@ import {beforeAll, beforeEach, expect, it, vi} from 'vitest';
 
 // * a call link says the server does not have the feature also in a browser that cannot call
 
-const mocks = vi.hoisted(() => ({toastNew: vi.fn()}));
+const featureUnavailable = vi.hoisted(() => vi.fn());
 
 vi.mock('@environment/groupCallSupport', () => ({default: false}));
 vi.mock('@environment/standalone', () => ({default: false}));
-vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: mocks.toastNew, hideToast: vi.fn()}));
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {}}));
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
@@ -19,7 +20,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  mocks.toastNew.mockClear();
+  featureUnavailable.mockClear();
 });
 
 it.each([
@@ -33,5 +34,5 @@ it.each([
   // * as a click on the link does
   await (window as any)[handler]?.(anchor);
 
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.Server.FeatureUnavailable'});
+  expect(featureUnavailable).toHaveBeenCalled();
 });
