@@ -7041,6 +7041,7 @@ export default class ChatBubbles {
         middleware,
         text: options.text,
         entities: options.entities,
+        quiet: options.quiet,
         deferUiCallbacks: true
       };
       preparedPeerChange = !samePeer ?

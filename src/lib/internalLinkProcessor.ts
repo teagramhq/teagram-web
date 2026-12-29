@@ -1168,7 +1168,8 @@ export class InternalLinkProcessor {
 
   // The ID handling is a separate chunk: private post links are rare and need exact 63-bit IDs.
   public processPrivatePostLink = (link: InternalLink.InternalLinkPrivatePost) =>
-    loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link));
+    // * the chunk may not load, and nobody else reports a failed click
+    loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link), () => toastNew({langPackKey: 'Error.AnError'}));
 
   public processStickerSetLink = (link: InternalLink.InternalLinkStickerSet | InternalLink.InternalLinkEmojiSet) => {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);

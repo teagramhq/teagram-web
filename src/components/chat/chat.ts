@@ -88,6 +88,8 @@ export type FinishPeerChangeOptions = {
   middleware: () => boolean,
   text?: string,
   entities?: MessageEntity[],
+  /** see `ChatSetPeerOptions.quiet` */
+  quiet?: boolean,
   /** takes the input's own layout (height, centering) to be run once the new history is mounted */
   deferInputLayout?: (layout: () => void) => void,
   /** the parts are prepared, and put up by the returned `apply` (see `DeferredPeerChange`) rather than at once */
@@ -1374,7 +1376,8 @@ export default class Chat extends EventListenerBase<{
     );
     // * a load that throws outright and one that rejects both come back as a rejection, which the caller logs
     const loadSharedMedia = async() => sharedMediaTab?.loadSidebarMedia(true);
-    let didReportPeerChangeFailure = false;
+    // * an opening that reports its own failure wants no toast from the chat
+    let didReportPeerChangeFailure = options.quiet;
     const failPeerChange = () => {
       if(!middleware()) {
         return;

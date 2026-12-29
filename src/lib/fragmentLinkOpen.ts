@@ -10,7 +10,7 @@ import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
-import {openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
+import {CANCELLED, cancelPrivatePostLink, openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
 
 const log = logger('FragmentLinkOpen');
 type FragmentLinkRuntime = typeof globalThis & {
@@ -78,6 +78,8 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
 }
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
+  // * whatever this link is, it takes the place of a private post still on its way
+  cancelPrivatePostLink();
   if(!isDefaultServer) {
     let link: FragmentLink;
     try {
@@ -172,6 +174,8 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
       (globalThis as FragmentLinkRuntime).__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
     }
   } catch(error) {
+    // * the address belongs to whatever took this link's place
+    if(error === CANCELLED) return;
     log.error('opening fragment link failed', error);
     if(isPrivateUsernameV1InviteFragment(fragment)) {
       if(!resolvePrivateUsernameV1InviteSecret(fragment)) {

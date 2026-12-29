@@ -2338,7 +2338,9 @@ export default class DialogsStorage extends AppManager {
     this.cachedListReconciled = false;
   }
 
-  private async getServerChannelsMissingLocally() {
+  // * walks the server's whole list and saves every chat in it, whatever was saved as loaded on an
+  // * earlier run; a private post link calls it for a channel the client does not hold
+  public async getServerChannelsMissingLocally() {
     const trace = import.meta.env.VITE_PERF_TRACE === '1' || import.meta.env.VITE_PERF_RECONCILE_TRACE === '1' ?
       'cachedChannelDialogsReconcile' as const :
       undefined;

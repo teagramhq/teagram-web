@@ -17,7 +17,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
-vi.mock('@lib/openPrivatePostLink', () => ({openPrivatePostLinkOrThrow: mocks.openPrivatePostLink}));
+vi.mock('@lib/openPrivatePostLink', () => ({
+  CANCELLED: new Error('cancelled'),
+  cancelPrivatePostLink: vi.fn(),
+  openPrivatePostLinkOrThrow: mocks.openPrivatePostLink
+}));
 vi.mock('@lib/rootScope', () => ({default: {get myId() { return mocks.myId; }, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {

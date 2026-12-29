@@ -229,6 +229,8 @@ export type ChatSetPeerOptions = {
   fromTemporaryThread?: boolean,
   /** Notification delivery waits for the chat to render before acknowledging the click. */
   waitForRender?: boolean,
+  /** the caller reports a failed opening itself, so the chat shows no toast of its own for it */
+  quiet?: boolean,
   messages?: MyMessage[]
 } & Partial<ChatSearchKeys>;
 
