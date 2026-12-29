@@ -1,9 +1,7 @@
 export const PENDING_SUGGESTION_PRIORITY = [
   'frozen',
   'notifications',
-  'passkey',
-  'birthdayContacts',
-  'birthdaySetup'
+  'passkey'
 ] as const;
 
 export type PendingSuggestionType = typeof PENDING_SUGGESTION_PRIORITY[number];
