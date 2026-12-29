@@ -47,7 +47,7 @@ import SendMenu from '@components/chat/sendContextMenu';
 import rootScope from '@lib/rootScope';
 import showPinMessagePopup from '@components/popups/unpinMessage';
 import tsNow from '@helpers/tsNow';
-import mediaSizes from '@helpers/mediaSizes';
+import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import appNavigationController, {NavigationItem} from '@components/appNavigationController';
 import {IS_MOBILE, IS_MOBILE_SAFARI} from '@environment/userAgent';
 import I18n, {FormatterArguments, i18n, join, LangPackKey} from '@lib/langPack';
@@ -295,7 +295,7 @@ function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageIn
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
   private richMessageInputLoad: Promise<void>;
-  /** of the editor's own attach menu entries chosen while it loads, only the latest acts */
+  /** moves on with each attach menu choice and on leaving the chat: what waits for the editor then does nothing */
   private attachEditorRequest = 0;
   private inputField: InputFieldAnimated;
   public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
@@ -424,22 +424,24 @@ export default class ChatInput {
     if(this.richMessageInput) return this.richMessageInput.canWriteRich;
     // no answer counts as yes, as it does for the editor
     return this.managers.appMessagesManager.getRichMessagePostingState().then(({available}) => available, (error) => {
+      // a flow the tab has left still stops the menu, as `verifyMenuItem` has it
+      if((error as ApiError)?.type === 'MIDDLEWARE') throw error;
       console.error('Failed to read the rich message posting state', error);
       return true;
     });
   }
 
   /**
-   * Loads the editor for an attach menu entry of its own. False where it did not load, or where the
-   * field or the choice has moved on meanwhile.
+   * Loads the editor for an attach menu entry of its own. False where it did not load or does not offer
+   * the entry after all, or where the field or the choice has moved on meanwhile.
    */
-  private async loadMessageInputForAttach() {
+  private async loadMessageInputForAttach(isOffered: (input: RichMessageInputController) => boolean) {
     const isCurrent = this.captureMessageInputContext();
-    const request = ++this.attachEditorRequest;
+    const request = this.attachEditorRequest;
     await this.ensureRichMessageInput();
     await this.richMessageInput?.richReady;
     if(!isCurrent() || request !== this.attachEditorRequest) return false;
-    if(!this.messageInputEditor) {
+    if(!this.messageInputEditor || !isOffered(this.richMessageInput)) {
       toastNew({langPackKey: 'Error.AnError'});
       return false;
     }
@@ -1504,12 +1506,10 @@ export default class ChatInput {
       richMessageAction: 'location',
       textElement: createAttachPremiumLabel('AttachLocation'),
       onClick: async() => {
-        if(!this.richMessageInput) {
-          if(!await this.loadMessageInputForAttach()) return;
-          // the place goes after what the field holds
-          this.messageInputEditor.focusAtEnd(false);
-        }
-
+        const wasMounted = !!this.richMessageInput;
+        if(!await this.loadMessageInputForAttach((input) => input.canWriteRich)) return;
+        // the place goes after what the field holds
+        if(!wasMounted) this.messageInputEditor.focusAtEnd(false);
         void this.richMessageInput.showMap(attachMenuEditorSelection);
       },
       // a map is a rich message's block: none in a plain field
@@ -1528,7 +1528,7 @@ export default class ChatInput {
           contextMenuController.close();
           // focused while the click lasts: a phone raises no keyboard for a later focus
           this.messageInput.focus();
-          if(!await this.loadMessageInputForAttach()) return;
+          if(!await this.loadMessageInputForAttach((input) => input.expandable)) return;
           this.setMessageInputExpanded(true, true);
           this.messageInputEditor.focusAtEnd();
           return;
@@ -1628,6 +1628,14 @@ export default class ChatInput {
       verify: () => !this.editMsgId && !this.chat.isMonoforum && !this.ephemeralComposer && !this.isWelcomeComposer
     }];
 
+    this.attachMenuButtons.forEach((button) => {
+      const {onClick} = button;
+      button.onClick = (e) => {
+        ++this.attachEditorRequest;
+        return onClick(e);
+      };
+    });
+
     const attachMenuButtons = this.attachMenuButtons.slice();
     this.attachMenu = new AttachMenuButton;
 
@@ -1660,6 +1668,7 @@ export default class ChatInput {
             richMessageAction: 'attachBot',
             regularText: wrapEmojiText(attachMenuBot.short_name),
             onClick: () => {
+              ++this.attachEditorRequest;
               this.chat.openWebApp({attachMenuBot, fromAttachMenu: true});
             },
             iconDoc: icon?.icon as MyDocument,
@@ -2077,10 +2086,17 @@ export default class ChatInput {
 
     this.listenerSetter.add(this.appImManager)('chat_changing', ({from, to}) => {
       if(this.chat === from) {
+        // this chat stays mounted under the next one, so its own context does not move on
+        if(from !== to) ++this.attachEditorRequest;
         this.autocompleteHelperController.toggleListNavigation(false);
       } else if(this.chat === to) {
         this.autocompleteHelperController.toggleListNavigation(true);
       }
+    });
+
+    this.listenerSetter.add(this.appImManager)('tab_changing', (tabId) => {
+      // a phone shows one column: the chat is off screen there, and stays mounted
+      if(tabId !== APP_TABS.CHAT && mediaSizes.activeScreen === ScreenSize.mobile) ++this.attachEditorRequest;
     });
 
     this.listenerSetter.add(rootScope)('scheduled_delete', ({peerId, mids}) => {

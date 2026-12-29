@@ -10,6 +10,12 @@ import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import contextMenuController from '@helpers/contextMenuController';
 import showRichMessageLocationPicker from '@components/popups/richMessageLocation';
 import {simulateClickEvent as simulateClick} from '@helpers/dom/clickEvent';
+import EventListenerBase from '@helpers/eventListenerBase';
+import deferredPromise from '@helpers/cancellablePromise';
+import makeError from '@helpers/makeError';
+import verifyMenuItem from '@helpers/verifyMenuItem';
+import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
+import {APP_TABS} from '@lib/appColumns';
 
 const mocks = vi.hoisted(() => ({editorLoaded: vi.fn(), failLoad: false}));
 
@@ -71,6 +77,10 @@ function mountComposer({isPreview = false, richAvailable = true, mapAvailable = 
     isTemporaryThread: false
   };
   const input = new ChatInput(chat as unknown as ChatInput['chat'], undefined, rootScope.managers as unknown as ChatInput['managers'], 'chat-input-main');
+  const appImManager = new EventListenerBase<{
+    chat_changing: (details: {from: unknown, to: unknown}) => void,
+    tab_changing: (tabId: APP_TABS) => void
+  }>();
   input.excludeParts = {reply: true, emoticons: true, mentionButton: true, scheduled: true, replyMarkup: true, botCommands: true};
   Object.assign(input, {
     chatInput: document.createElement('div'),
@@ -78,7 +88,7 @@ function mountComposer({isPreview = false, richAvailable = true, mapAvailable = 
     editMsgId,
     emoticonsDropdown: undefined,
     controlContainer: document.createElement('div'),
-    appImManager: new EventTarget(),
+    appImManager,
     inputState: {set: vi.fn(), store: {messageCount: 1}},
     onMessageInput: vi.fn(),
     updateSendBtn: vi.fn(),
@@ -99,7 +109,23 @@ function mountComposer({isPreview = false, richAvailable = true, mapAvailable = 
     vi.mocked(toastNew).mockClear();
     vi.mocked(showRichMessageLocationPicker).mockClear();
   });
-  return {input, chat};
+  return {input, chat, appImManager};
+}
+
+const editorOf = (input: ChatInput) => (input as any).richMessageInput;
+
+/** Past the editor's load and whatever a choice waiting for it does next. */
+async function editorSettled(input: ChatInput) {
+  await vi.waitFor(() => expect(editorOf(input)).toBeDefined(), LOAD);
+  await editorOf(input).richReady;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** Holds back the posting state, so that the editor mounts and its `richReady` waits. */
+function deferPostingState() {
+  const state = deferredPromise<{mode: 'enabled', available: boolean, allowed: boolean}>();
+  rootScope.managers.appMessagesManager.getRichMessagePostingState = () => state;
+  return () => state.resolve({mode: 'enabled', available: true, allowed: true});
 }
 
 async function openAttachMenu(input: ChatInput) {
@@ -214,6 +240,99 @@ describe('the attach menu around the lazy rich editor', () => {
     await vi.waitFor(() => expect(showRichMessageLocationPicker).toHaveBeenCalled(), LOAD);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(showRichMessageLocationPicker).toHaveBeenCalledTimes(1);
+  });
+
+  test('lets a flow the tab has left stop the menu, unlike an unreadable posting state', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const {input} = mountComposer({editMsgId: 1});
+    const gone = makeError('MIDDLEWARE');
+    rootScope.managers.appMessagesManager.getRichMessagePostingState = async() => {throw gone;};
+    const article = (input as any).attachMenuButtons.find((button: {richMessageAction: string}) => button.richMessageAction === 'article');
+
+    await expect(verifyMenuItem(article)).rejects.toBe(gone);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test.each(['article', 'location'] as const)('says so when the %s entry, listed for want of an answer, is off in the loaded editor', async(entry) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const {input} = mountComposer();
+    const messages = rootScope.managers.appMessagesManager;
+    const readState = messages.getRichMessagePostingState;
+    messages.getRichMessagePostingState = async() => {throw new Error('offline');};
+    const items = await openAttachMenu(input);
+    messages.getRichMessagePostingState = async() => ({...await readState(), available: false, allowed: false});
+    simulateClick(items[entry]);
+
+    await editorSettled(input);
+    expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+    expect(input.isRichMessageEditorExpanded()).toBe(false);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+  });
+
+  test('drops a Location choice for an Article chosen before the editor is ready', async() => {
+    const {input} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    const ready = deferPostingState();
+    simulateClick(location);
+    await vi.waitFor(() => expect(editorOf(input)).toBeDefined(), LOAD);
+    simulateClick((await openAttachMenu(input)).article);
+    ready();
+
+    await editorSettled(input);
+    expect(input.isRichMessageEditorExpanded()).toBe(true);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
+  test('drops an Article choice for a Location chosen before the editor is ready', async() => {
+    const {input} = mountComposer();
+    const {article} = await openAttachMenu(input);
+    const ready = deferPostingState();
+    simulateClick(article);
+    await vi.waitFor(() => expect(editorOf(input)).toBeDefined(), LOAD);
+    simulateClick((await openAttachMenu(input)).location);
+    ready();
+
+    await editorSettled(input);
+    await vi.waitFor(() => expect(showRichMessageLocationPicker).toHaveBeenCalledTimes(1), LOAD);
+    expect(input.isRichMessageEditorExpanded()).toBe(false);
+  });
+
+  test('drops a choice for another entry chosen while the editor loads', async() => {
+    const {input, chat} = mountComposer();
+    const giftPremium = vi.fn();
+    Object.assign(chat, {appImManager: {giftPremium}});
+    const {location} = await openAttachMenu(input);
+    simulateClick(location);
+    (input as any).attachMenuButtons.find((button: {richMessageAction: string}) => button.richMessageAction === 'giftPremium').onClick();
+    expect(giftPremium).toHaveBeenCalledWith(42);
+
+    await editorSettled(input);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+  });
+
+  // another screen goes over the chat, which stays mounted with the same peer
+  test.each<[string, (mounted: ReturnType<typeof mountComposer>) => void]>([
+    ['another chat opens over it', ({input, appImManager}) => {
+      appImManager.dispatchEvent('chat_changing', {from: input.chat, to: {}});
+    }],
+    ['a phone goes back to the chat list', ({appImManager}) => {
+      const {activeScreen} = mediaSizes;
+      onTestFinished(() => {mediaSizes.activeScreen = activeScreen;});
+      mediaSizes.activeScreen = ScreenSize.mobile;
+      appImManager.dispatchEvent('tab_changing', APP_TABS.CHATLIST);
+    }]
+  ])('drops a choice when %s while the editor loads', async(_name, leave) => {
+    const mounted = mountComposer();
+    const {location} = await openAttachMenu(mounted.input);
+    simulateClick(location);
+    leave(mounted);
+
+    await editorSettled(mounted.input);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
   });
 
   test('does nothing in the chat moved to while the editor was loading', async() => {
