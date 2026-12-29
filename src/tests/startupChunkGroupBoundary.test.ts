@@ -21,6 +21,7 @@ test('startup support group keeps the selected shared modules and their dependen
     'src/config/serverHost.ts',
     'src/config/telegramBotApi.ts',
     'src/components/putPreloader.ts',
+    'src/langBoot.ts',
     'src/helpers/dom/focusWhenSettled.ts',
     'src/components/chat/bubbles/backgroundContent.ts',
     'src/config/debug.ts',
