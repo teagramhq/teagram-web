@@ -11,8 +11,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
 vi.mock('@lib/rootScope', () => ({default: {myId: 1, managers: mocks.managers}}));
-// too much of the app to load here, and a private post link does not go through it
-vi.mock('@lib/internalLinkProcessor', () => ({default: {}}));
+// too much of the app to load here: its private post handler does no more than this
+vi.mock('@lib/internalLinkProcessor', () => ({default: {
+  processPrivatePostLink: (link: any) => import('@/lib/openPrivatePostLink')
+  .then(({openPrivatePostLink}) => openPrivatePostLink(link))
+}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
@@ -78,6 +81,22 @@ describe('open private post links', () => {
     expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
   });
 
+  it('opens a botforum, which has no chat, without resolving a channel', async() => {
+    const user = {_: 'user', id: 42};
+    mocks.managers.appUsersManager.isBotforum.mockResolvedValue(true);
+    mocks.managers.appUsersManager.getUser.mockResolvedValue(user);
+
+    await openPrivatePostLink({
+      _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+      channel: '42',
+      post: '123'
+    } as any);
+
+    expect(mocks.managers.appChatsManager.resolveChannel).not.toHaveBeenCalled();
+    expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: user}));
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
   const link = {_: INTERNAL_LINK_TYPE.PRIVATE_POST, channel: '42', post: '2'} as any;
   const fragment = encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(2)});
   // the two ways in: the address bar, and a click on a link in a chat
@@ -93,6 +112,12 @@ describe('open private post links', () => {
     // that does not exist is refused the same way
     ['a non-member, or a channel that does not exist', () => {
       mocks.managers.appChatsManager.resolveChannel.mockRejectedValue({type: 'PEER_ID_INVALID'});
+    }],
+    ['a channel refused as private', () => {
+      mocks.managers.appChatsManager.resolveChannel.mockRejectedValue({type: 'CHANNEL_PRIVATE'});
+    }],
+    ['a channel refused as invalid', () => {
+      mocks.managers.appChatsManager.resolveChannel.mockRejectedValue({type: 'CHANNEL_INVALID'});
     }],
     ['a reply that names no channel', () => {
       mocks.managers.appChatsManager.resolveChannel.mockResolvedValue(undefined);

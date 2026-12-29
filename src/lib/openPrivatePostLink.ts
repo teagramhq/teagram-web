@@ -32,17 +32,20 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     user: managers.appUsersManager.getUser(userId)
   });
 
+  let refusal: ErrorType;
   if(!chat && !isBotforum) {
     try {
       await managers.appChatsManager.resolveChannel(chatId);
       chat = await managers.appChatsManager.getChat(chatId);
     } catch(err) {
-      if(!REFUSALS.has((err as ApiError).type)) throw err;
+      refusal = (err as ApiError).type;
+      if(!REFUSALS.has(refusal)) throw err;
     }
   }
 
   // refused just now, or earlier: a former member's channel stays cached as forbidden
   if(!isBotforum && (!chat || chat._ === 'channelForbidden')) {
+    log.warn('no access to the channel of a private post link', link.channel, refusal || chat?._ || 'no chat');
     toastNew({langPackKey: 'LinkNotFound'});
     return;
   }
