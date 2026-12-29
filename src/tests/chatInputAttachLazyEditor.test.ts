@@ -136,6 +136,18 @@ describe('the attach menu before the rich editor has loaded', () => {
     expect(mocks.editorLoaded).not.toHaveBeenCalled();
   });
 
+  test('lists both entries and logs why when the posting state cannot be read', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const stateError = new Error('offline');
+    const {input} = mountComposer();
+    rootScope.managers.appMessagesManager.getRichMessagePostingState = async() => {throw stateError;};
+    const {article, location} = await openAttachMenu(input);
+    expect(article).toBeDefined();
+    expect(location).toBeDefined();
+    expect(error).toHaveBeenCalledWith('Failed to read the rich message posting state', stateError);
+  });
+
   test('choosing Article loads the editor and opens it expanded with the caret in it, keeping the text', async() => {
     const {input} = mountComposer();
     input.messageInput.textContent = 'kept';

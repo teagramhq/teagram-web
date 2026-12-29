@@ -423,7 +423,10 @@ export default class ChatInput {
   private canWriteRichMessage(): MaybePromise<boolean> {
     if(this.richMessageInput) return this.richMessageInput.canWriteRich;
     // no answer counts as yes, as it does for the editor
-    return this.managers.appMessagesManager.getRichMessagePostingState().then(({available}) => available, () => true);
+    return this.managers.appMessagesManager.getRichMessagePostingState().then(({available}) => available, (error) => {
+      console.error('Failed to read the rich message posting state', error);
+      return true;
+    });
   }
 
   /**
