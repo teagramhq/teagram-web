@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
     confirmationPopup: vi.fn().mockResolvedValue(undefined),
     guard: vi.fn(),
     myId: undefined as PeerId,
+    toastNew: vi.fn(),
     tab: undefined as any
   };
 });
@@ -37,6 +38,12 @@ vi.mock('@components/communities/useCommunityTabGuard', () => ({
 
 vi.mock('@components/confirmationPopup', () => ({
   default: mocks.confirmationPopup
+}));
+
+vi.mock('@components/toast', () => ({
+  toast: vi.fn(),
+  toastNew: mocks.toastNew,
+  hideToast: vi.fn()
 }));
 
 vi.mock('@components/inputField', () => ({
@@ -403,5 +410,36 @@ describe('community admin rights shared tab', () => {
         }
       })
     );
+  });
+
+  const pressDismiss = async() => {
+    dispose = render(() => <UserPermissions />, container);
+    await mocks.collected;
+    const button = (mocks.tab.scrollable as HTMLElement)
+    .querySelector<HTMLElement>('.danger');
+    button.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}));
+    await waitForStateUpdate();
+    return button;
+  };
+
+  it('shows an error and stays open when Dismiss is refused', async() => {
+    editAdmin.mockRejectedValue({type: 'CHAT_ADMIN_REQUIRED'});
+
+    const button = await pressDismiss();
+
+    expect(mocks.toastNew).toHaveBeenCalledOnce();
+    expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+    expect(mocks.tab.close).not.toHaveBeenCalled();
+    expect(button.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('shows no error when the Dismiss confirmation is canceled', async() => {
+    mocks.confirmationPopup.mockRejectedValueOnce(undefined);
+
+    await pressDismiss();
+
+    expect(editAdmin).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+    expect(mocks.tab.close).not.toHaveBeenCalled();
   });
 });
