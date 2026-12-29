@@ -4732,6 +4732,8 @@ const lang = {
   'Teagram.Story.ReactionNotSent': 'Reaction not sent. Try again.',
   'Teagram.DeleteGroupForEveryone': 'This deletes the group **%1$s** for all members.',
   'Teagram.LeftNotCleared': 'You left, but the history wasn\'t cleared.',
+  'Teagram.BlockFailed': 'Couldn\'t block this user. Try again.',
+  'Teagram.BlockedNotDeleted': 'You blocked this user, but the chat wasn\'t deleted.',
   'Teagram.Invite.Title': 'Invite friends',
   'Teagram.Invite.Title.SearchKeywords': 'invite, link, friends, sign up',
   'Teagram.Invite.About': 'Invite people you know to create an account on %s. Each invite link works once.',

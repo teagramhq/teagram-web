@@ -4,6 +4,7 @@ import rootScope from '@lib/rootScope';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
 import showPeerPopup, {PopupPeerButtonCallbackCheckboxes, PopupPeerOptions} from '@components/popups/peer';
 import {toast, toastNew} from '@components/toast';
+import wordString from '@components/popups/wordString';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 // * logs a failed request and says so
@@ -11,13 +12,6 @@ const failed = (langPackKey: LangPackKey) => (error: unknown) => {
   console.error(error);
   toastNew({langPackKey});
 };
-
-// * a cached language pack can be older than the bundle, and then a string added since reads as its key
-const wordString = (key: LangPackKey, args?: FormatterArguments) => import('@components/popups/serverLangPackFallback')
-.then((fallback) => fallback.wordLangPackString(key, args))
-.catch((error): undefined => {
-  console.error(error);
-});
 
 /**
  * Leaves a group or a channel, and with `flush` clears what is left of it here as well: a basic

@@ -1,13 +1,15 @@
 import type {PopupPeerCheckboxOptions} from '@components/popups/peer';
 import confirmationPopup from '@components/confirmationPopup';
 import PeerTitle from '@components/peerTitle';
-import {toastNew} from '@components/toast';
+import {toast, toastNew} from '@components/toast';
+import wordString from '@components/popups/wordString';
 import rootScope from '@lib/rootScope';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 /**
  * Blocks a user once the confirmation is accepted, optionally reporting the chat as spam and
  * deleting it as well (the checkboxes the confirmation offers). `onConfirmed` gets the requests.
+ * The chat is deleted only once the user is blocked, and a failed step is named in a toast.
  */
 export default async function blockUserWithConfirmation(options: {
   peerId: PeerId,
@@ -46,18 +48,44 @@ export default async function blockUserWithConfirmation(options: {
   const reportSpam = showReport && answers.shift();
   const deleteChat = showDelete && answers.shift();
 
+  // * worded before anything is sent: what fails a step would likely fail this too
+  const notBlocked = await wordString('Teagram.BlockFailed');
+  const notDeleted = deleteChat ? await wordString('Teagram.BlockedNotDeleted') : undefined;
+
+  const blockThenDelete = async() => {
+    try {
+      await managers.appUsersManager.toggleBlock(peerId, true);
+    } catch(error) {
+      console.error(error);
+      if(notBlocked) toast(notBlocked);
+      else toastNew({langPackKey: 'Error.AnError'});
+      throw error;
+    }
+
+    // * only now: a failed block must leave the chat where it is
+    if(deleteChat) {
+      try {
+        // * nothing here asks about the other person's copy, so only our own goes
+        await managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: false});
+      } catch(error) {
+        console.error(error);
+        // * with no words for it the log is all: a general error would read as a failed block
+        if(notDeleted) toast(notDeleted);
+        return;
+      }
+    }
+
+    toastNew({langPackKey: 'UserBlocked'});
+  };
+
   const promise = Promise.all([
     reportSpam && managers.appMessagesManager.reportSpam(peerId),
-    // * nothing here asks about the other person's copy, so only our own goes
-    deleteChat && managers.appMessagesManager.flushHistory({peerId, justClear: false, revoke: false}),
-    managers.appUsersManager.toggleBlock(peerId, true)
+    blockThenDelete()
   ]);
 
   onConfirmed?.(promise);
 
   await promise;
-
-  toastNew({langPackKey: 'UserBlocked'});
 }
 
 export function unblockUser(peerId: PeerId) {
