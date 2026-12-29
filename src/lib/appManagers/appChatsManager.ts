@@ -21,7 +21,6 @@ import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import callbackify from '@helpers/callbackify';
 import {SlicedCachedFetcher} from '@appManagers/utils/chats/slicedCachedFetcher';
-import {CHAT_LEGACY_ADMIN_RIGHTS} from '@lib/appManagers/utils/chats/constants';
 import {getStickerSetInputById} from '@lib/appManagers/utils/stickers/getStickerSetInput';
 import type {PeerMirrorBatch, PeerSaveOptions} from '@appManagers/peerMirrorBatch';
 
@@ -931,10 +930,8 @@ export class AppChatsManager extends AppManager {
     const peerId = getParticipantPeerId(participant);
     const userId = peerId.toUserId();
     const makingAdmin = Object.keys(rights.pFlags).length > 0;
-    // * a tag no longer needs a supergroup: a basic group keeps it apart from the rights (as desktop does)
-    const canStickToLegacy = !makingAdmin || deepEqual(rights, CHAT_LEGACY_ADMIN_RIGHTS);
-
-    if(!wasChannel && canStickToLegacy) {
+    // * a basic group knows only whether a member is an administrator: no single rights, no title
+    if(!wasChannel) {
       const editChatAdmin = () => this.apiManager.invokeApi('messages.editChatAdmin', {
         chat_id: id,
         user_id: this.appUsersManager.getUserInput(userId),
@@ -964,15 +961,9 @@ export class AppChatsManager extends AppManager {
         version: 0
       });
 
-      const prevRank = typeof(participant) === 'object' ? (participant as ChatParticipant.chatParticipant).rank : undefined;
-      if(makingAdmin && rank !== (prevRank || '')) {
-        await this.editParticipantRank(id, peerId, rank);
-      }
-
       return id;
     }
 
-    id = await this.migrateChat(id);
     const updates = await this.apiManager.invokeApi('channels.editAdmin', {
       channel: this.getChannelInput(id),
       user_id: this.appUsersManager.getUserInput(userId),

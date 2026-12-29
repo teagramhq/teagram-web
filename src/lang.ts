@@ -4722,6 +4722,8 @@ const lang = {
     'one_value': 'last seen %d hour ago',
     'other_value': 'last seen %d hours ago'
   },
+  'Teagram.BasicGroup.MakeAdmin': 'Saving makes this member an administrator of the group.',
+  'Teagram.BasicGroup.IsAdmin': 'This member is an administrator of the group.',
   'Teagram.Chat.PeerChangeFailed': '%@ couldn\'t be opened. Reopen it to try again.',
   'Teagram.Chat.PeerChangeFailedUnnamed': 'This chat couldn\'t be opened. Reopen it to try again.',
   'Teagram.Media.PhotoPreparationFailed': '%@ couldn\'t be prepared. Remove it or press Send to try again.',

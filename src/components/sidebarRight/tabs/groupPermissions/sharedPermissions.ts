@@ -19,7 +19,6 @@ import {PopupPeerOptions} from '@components/popups/peer';
 import confirmationPopup, {ConfirmationPopupRejectReason} from '@components/confirmationPopup';
 import toggleDisability from '@helpers/dom/toggleDisability';
 import {isParticipantCreator} from '@lib/appManagers/utils/chats/isParticipantAdmin';
-import {CHAT_LEGACY_ADMIN_RIGHTS} from '@lib/appManagers/utils/chats/constants';
 import {BANNED_RIGHTS_UNTIL_FOREVER} from '@lib/appManagers/constants';
 
 type PermissionsCheckboxFieldsField = CheckboxFieldsField & {
@@ -171,18 +170,6 @@ export class ChatAdministratorRights extends CheckboxFields<AdministratorRightsC
   protected defaultBannedRights: ChatAdminRights;
   protected restrictionText: LangPackKey;
 
-  protected static CHAT_LEGACY_ADMIN_RIGHTS: ChatAdminRights = {
-    _: 'chatAdminRights',
-    pFlags: {
-      change_info: true,
-      delete_messages: true,
-      ban_users: true,
-      invite_users: true,
-      pin_messages: true,
-      manage_call: true
-    }
-  };
-
   constructor(private options: {
     chatId: ChatId,
     listenerSetter: ListenerSetter,
@@ -247,8 +234,8 @@ export class ChatAdministratorRights extends CheckboxFields<AdministratorRightsC
       !isBroadcast && {flags: ['pin_messages'], text: 'EditAdminPinMessages'},
       isForum && {flags: ['manage_topics'], text: 'ManageTopicsPermission'},
       {flags: ['manage_call'], text: isBroadcast ? 'StartVoipChatPermission' : 'Channel.EditAdmin.ManageCalls'},
-      // * others' tags; a basic group's admin is not given it by default, as its legacy rights lack it (desktop)
-      !isBroadcast && {flags: ['manage_ranks'], text: 'EditAdminManageRanks', checked: rights || chat._ !== 'chat' ? undefined : false},
+      // * others' tags
+      !isBroadcast && {flags: ['manage_ranks'], text: 'EditAdminManageRanks'},
       isBroadcast && {flags: ['invite_users'], text: 'Channel.EditAdmin.PermissionInviteSubscribers'},
       isBroadcast && {flags: ['manage_direct_messages'], text: 'Channel.EditAdmin.ManageDirectMessages'},
       !isBroadcast && {flags: ['anonymous'], text: 'EditAdminSendAnonymously', checked: rights ? undefined : false},
@@ -312,7 +299,7 @@ export class ChatAdministratorRights extends CheckboxFields<AdministratorRightsC
   }
 
   public takeOut() {
-    let rights: ChatAdminRights = {
+    const rights: ChatAdminRights = {
       _: 'chatAdminRights',
       pFlags: this.options.preserveUnhandledRights ?
         {...this.rights?.pFlags} :
@@ -340,14 +327,6 @@ export class ChatAdministratorRights extends CheckboxFields<AdministratorRightsC
       })
     ) {
       rights.pFlags.manage_linked_peers = true;
-    }
-
-    // * fix missing flags
-    if(
-      this.options.chat?._ === 'chat' &&
-      deepEqual(rights, ChatAdministratorRights.CHAT_LEGACY_ADMIN_RIGHTS)
-    ) {
-      rights = CHAT_LEGACY_ADMIN_RIGHTS;
     }
 
     // Keep the participant an administrator even when every visible right is

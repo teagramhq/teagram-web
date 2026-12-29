@@ -41,6 +41,7 @@ import MemberTagEditor from '@components/memberTag/memberTagEditor';
 import createMemberTagInputField from '@components/memberTag/memberTagField';
 import {canEditMemberTag, canHaveMemberTags, cleanMemberTag, MemberTagRole} from '@appManagers/utils/chats/memberTag';
 import appendPermissionsPeerDialog from './permissionsPeerDialog';
+import {CHAT_LEGACY_ADMIN_RIGHTS} from '@appManagers/utils/chats/constants';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const ChatUserPermissions: Component = () => {
@@ -95,6 +96,27 @@ const ChatUserPermissions: Component = () => {
     const isAdmin = isParticipantAdmin(participant);
     const _canEditAdmin = canEditAdmin(chat, participant as ChannelParticipant, rootScope.myId);
     let addAsAdmin = true;
+    // * the server keeps only administrator yes or no for a basic group, so nothing else is offered
+    const isBasicGroupAdmin = editingAdmin && chat._ === 'chat';
+    let basicGroupCaption: LangPackKey;
+    if(isBasicGroupAdmin) {
+      basicGroupCaption = isCreator || !_canEditAdmin ?
+        'EditAdminCantEdit' :
+        (isAdmin ? 'Teagram.BasicGroup.IsAdmin' : 'Teagram.BasicGroup.MakeAdmin');
+    }
+
+    const editAdmin = async(rights: ChatAdminRights, rank: string) => {
+      try {
+        return await tab.managers.appChatsManager.editAdmin(chatId, participant, rights, rank);
+      } catch(err) {
+        // * the screen stays open either way; a basic group's also says that nothing was saved
+        if(isBasicGroupAdmin) {
+          toastNew({langPackKey: 'Error.AnError'});
+        }
+
+        throw err;
+      }
+    };
 
     let goodTypes: (ChannelParticipant | ChatParticipant)['_'][];
     if(editingAdmin) {
@@ -116,9 +138,9 @@ const ChatUserPermissions: Component = () => {
       let sectionContent!: HTMLElement, sectionTitle!: HTMLElement, sectionCaption: HTMLElement;
       const section = wrapSolidComponent(() => (
         <Section
-          name={editingAdmin ? 'EditAdminWhatCanDo' : 'UserRestrictionsCanDo'}
-          // when editing an admin the caption is filled in by attachAdminRightsCaption
-          caption={editingAdmin ? true : undefined}
+          name={isBasicGroupAdmin ? undefined : (editingAdmin ? 'EditAdminWhatCanDo' : 'UserRestrictionsCanDo')}
+          // when editing an admin's rights the caption is filled in by attachAdminRightsCaption
+          caption={basicGroupCaption || (editingAdmin ? true : undefined)}
           contentProps={{ref: (element) => sectionContent = element}}
           nameRef={(element) => sectionTitle = element}
           captionRef={(element) => sectionCaption = element}
@@ -152,22 +174,31 @@ const ChatUserPermissions: Component = () => {
       };
 
       if(editingAdmin) {
-        options.onSomethingChanged = () => solidState.set({rights: p.takeOut()});
-        const p = new ChatAdministratorRights(options);
-        if(isAdmin) {
-          solidState.setInitial({
-            rights: copy(existingAdminRights || (isChannel ? participantRights : p.takeOut()))
+        let takeRights: () => ChatAdminRights;
+        if(isBasicGroupAdmin) {
+          takeRights = () => copy(CHAT_LEGACY_ADMIN_RIGHTS);
+          if(!isAdmin) {
+            solidState.set({rights: takeRights()});
+          }
+        } else {
+          options.onSomethingChanged = () => solidState.set({rights: p.takeOut()});
+          const p = new ChatAdministratorRights(options);
+          takeRights = () => p.takeOut();
+          if(isAdmin) {
+            solidState.setInitial({
+              rights: copy(existingAdminRights || (isChannel ? participantRights : p.takeOut()))
+            });
+          }
+
+          options.onSomethingChanged();
+
+          attachAdminRightsCaption({
+            caption: sectionCaption,
+            permissions: p,
+            canEdit: _canEditAdmin,
+            listenerSetter: tab.listenerSetter
           });
         }
-
-        options.onSomethingChanged();
-
-        attachAdminRightsCaption({
-          caption: sectionCaption,
-          permissions: p,
-          canEdit: _canEditAdmin,
-          listenerSetter: tab.listenerSetter
-        });
 
         saveCallback = async() => {
           if(!_canEditAdmin) {
@@ -176,7 +207,7 @@ const ChatUserPermissions: Component = () => {
 
           await confirmGuardBotChange?.();
 
-          let rights = p.takeOut();
+          let rights = takeRights();
           if(addingBot && !addAsAdmin) {
             await tab.managers.appMessagesManager.addBotToChat(userId, chatId, addingBot.startParam);
             hotReloadGuard.appImManager.setInnerPeer({peerId: chatId.toPeerId(true)});
@@ -197,9 +228,7 @@ const ChatUserPermissions: Component = () => {
             }
           }
 
-          const resultChatId = await tab.managers.appChatsManager.editAdmin(
-            chatId,
-            participant,
+          const resultChatId = await editAdmin(
             rights,
             rankInputField && cleanMemberTag(rankInputField.value)
           );
@@ -393,6 +422,7 @@ const ChatUserPermissions: Component = () => {
     const peerId = userId.toPeerId(false);
     if(
       isGroup &&
+      !isBasicGroupAdmin &&
       canHaveMemberTags(chat) &&
       (editingAdmin || canEditMemberTag(chat, peerId, rootScope.myId, participant))
     ) {
@@ -459,12 +489,7 @@ const ChatUserPermissions: Component = () => {
       ) {
         btnDelete = Button('btn-primary btn-transparent danger', {icon: 'deleteuser', text: 'Channel.Admin.Dismiss'});
 
-        const removeAdmin = () => tab.managers.appChatsManager.editAdmin(
-          chatId,
-          participant,
-          {_: 'chatAdminRights', pFlags: {}},
-          ''
-        );
+        const removeAdmin = () => editAdmin({_: 'chatAdminRights', pFlags: {}}, '');
 
         attachClickEvent(btnDelete, () => {
           saveSomethingDifferent(btnDelete, removeAdmin);
