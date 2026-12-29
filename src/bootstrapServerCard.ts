@@ -144,8 +144,19 @@ function savedOtherServer() {
     return host === DEFAULT_SERVER_HOST ? undefined : host;
   } catch(error) {
     console.error('Could not read the saved server address', error);
-    // whose a link without a host is can't be told: it is refused, as with another server saved
-    return choice;
+  }
+}
+
+// a saved value that names no server, which `savedOtherServer` logs: whose a link without a host is
+// can't be told, and there is no server to go back to
+function isChoiceUnparseable() {
+  const choice = read(SERVER_CHOICE_KEY);
+  if(!choice) return false;
+  try {
+    normalizeServerHost(choice);
+    return false;
+  } catch{
+    return true;
   }
 }
 
@@ -1221,7 +1232,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     dependencies.setServerSelectionPolicy();
     // A linked server's tab carries its app's own link in the address. With another server saved,
     // startup leaves no link for Teagram's server behind, so one found here is newer
-    if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnreadable() || missed);
+    if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnparseable() || isChoiceUnreadable() || missed);
     return {view, check, show: () => view.show(options.delay)};
   }
 
@@ -1249,6 +1260,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
   return {
     own,
+
+    // once every link opened so far is read
+    linksRead: settleLinks,
 
     // the app's card takes over from one that was shown for an error
     release() {

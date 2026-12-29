@@ -22,7 +22,12 @@ export function createPendingTransferFailure(fragment: string, host: string, rea
 }
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
-export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
+export function createBootCrossServerRouter(
+  defaultHost: string,
+  ui: CrossServerBootPanel,
+  // resolves once whoever else reads an opened link has read it
+  linksRead?: () => Promise<unknown>
+) {
   const {showPanel, createButton, addError} = ui;
 
   function clearSourceHash(fragment: string) {
@@ -192,7 +197,12 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       }
     },
     getHash: () => location.hash,
-    confirm,
+    // either answer takes the link out of the address, also from under a reader that is still on it
+    confirm: async(...args) => {
+      const confirmation = await confirm(...args);
+      await linksRead?.();
+      return confirmation;
+    },
     resolveServer: async(host) => host,
     open: async(link, host, context, signal, fragment) => {
       if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');

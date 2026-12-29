@@ -1005,7 +1005,7 @@ describe('a link for a third server, after another tab saved a server during the
   });
 
   // the real router on a panel whose "Confirm and open" the test presses
-  async function realRouter() {
+  async function realRouter(linksRead?: () => Promise<unknown>) {
     const transfer = later<boolean>();
     const transferTo = vi.fn(() => transfer.promise);
     vi.doMock('@helpers/privateUsernameInviteHandoff', async(importOriginal) => ({
@@ -1021,16 +1021,17 @@ describe('a link for a third server, after another tab saved a server during the
     (location as any).href = 'https://web.teagram.io/';
     const press: Record<string, () => void> = {};
     const {createBootCrossServerRouter} = await import('@lib/crossServerFragmentBoot');
+    const showPanel = vi.fn(() => ({shell: document.createElement('div'), card: document.createElement('div')}));
     const router = createBootCrossServerRouter(OWN, {
-      showPanel: () => ({shell: document.createElement('div'), card: document.createElement('div')}),
+      showPanel,
       createButton: (label, onClick) => {
         press[label] = onClick;
         return document.createElement('button');
       },
       addError: () => {}
-    });
+    }, linksRead);
     vi.doUnmock('@helpers/privateUsernameInviteHandoff');
-    return {router, press, target, transfer, transferTo};
+    return {router, press, showPanel, target, transfer, transferTo};
   }
 
   async function confirming(
@@ -1039,16 +1040,12 @@ describe('a link for a third server, after another tab saved a server during the
     start = () => connecting(undefined, elsewhere)
   ) {
     const context = await start();
-    const routed = await realRouter();
+    const routed = await realRouter(() => context.card.linksRead());
     context.dependencies.routeLink.mockImplementation((fragment) => routed.router.route(fragment, true));
     context.dependencies.inviteHandedOver.mockImplementation(() => routed.router.handedOver());
     open(context.capture);
-    // The router hears an address change by itself, so its prompt can be up before the card has read
-    // the link. An answer then, faster than a person's, takes the link from under the card
-    await vi.waitFor(() => {
-      expect(context.dependencies.routeLink).toHaveBeenCalled();
-      expect(routed.press['Confirm and open']).toBeDefined();
-    });
+    // the router hears an address change by itself: its prompt can be up before the card has read the link
+    await vi.waitFor(() => expect(routed.press['Confirm and open']).toBeDefined());
     routed.press['Confirm and open']();
     return {...context, ...routed};
   }
@@ -1276,22 +1273,48 @@ describe('a link for a third server, after another tab saved a server during the
     leave();
   });
 
-  it.each([
-    ['', 0],
-    [', also when the card is slow to read it', 200]
-  ])('connects the saved server once a chat link is opened in its own tab%s', async(_name, delay) => {
+  // the card's read of a link, held until the test lets it go
+  function slowRead() {
+    const read = later<void>();
     vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
       const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
       return {...actual, readLinkHost: async(fragment: string) => {
-        await new Promise((resolve) => setTimeout(resolve, delay));
+        await read.promise;
         return actual.readLinkHost(fragment);
       }};
     });
+    return () => read.resolve();
+  }
+
+  it('connects the saved server once a chat link is opened in its own tab', async() => {
     const context = await confirming(links[0][1]);
-    vi.doUnmock('@helpers/refusedServerLink');
 
     await expectSavedConnected(context);
     expect(context.target.location.replace).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['Confirm and open', 1],
+    ['Cancel', 0]
+  ])('connects the saved server when "%s" is pressed before the card has read the link', async(answer, tabs) => {
+    const read = slowRead();
+    const context = await connecting();
+    vi.doUnmock('@helpers/refusedServerLink');
+    const routed = await realRouter(() => context.card.linksRead());
+    context.dependencies.routeLink.mockImplementation((fragment) => routed.router.route(fragment, true));
+    openInAddressBar(chatLink('third.example'));
+    await vi.waitFor(() => expect(routed.press[answer]).toBeDefined());
+
+    routed.press[answer]();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // the answer waits for the card: the link is still there to be read
+    expect((location as any).hash).not.toBe('');
+    expect(routed.target.location.replace).not.toHaveBeenCalled();
+    read();
+
+    await expectSavedConnected(context);
+    expect(routed.target.location.replace).toHaveBeenCalledTimes(tabs);
+    expect(routed.showPanel).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -3773,6 +3796,35 @@ describe('a step that fails on the way to a server', () => {
     expect(root().textContent).toContain('Teagram couldn\'t load.');
     expect(dependencies.startApp).not.toHaveBeenCalled();
     observe.mockRestore();
+  });
+
+  it.each([
+    ['"Use another server"', async() => {
+      press('Use another server');
+      await vi.waitFor(() => expect(hostField()).not.toBeNull());
+      expect(hostField().value).toBe('');
+    }],
+    ['a link for another server', async(dependencies: Awaited<ReturnType<typeof setup>>['dependencies']) => {
+      vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+      dependencies.routeLink.mockImplementation(async() => {
+        (location as any).hash = '';
+        return false;
+      });
+      openInAddressBar(chatLink('third.example'));
+      await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2));
+    }]
+  ])('keeps a saved value that cannot be parsed out of the field and off the network after %s', async(_name, act) => {
+    const corrupt = 'not a host';
+    localStorage.setItem(SERVER_CHOICE_KEY, corrupt);
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies} = await setup();
+    void card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    await act(dependencies);
+
+    expect(mocks.resolveServerProfile.mock.calls.map(([host]) => host)).not.toContain(corrupt);
+    expect(hostField()?.value || '').not.toBe(corrupt);
   });
 
   it('refuses a link without a host while the saved server cannot be parsed', async() => {

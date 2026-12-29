@@ -22,7 +22,9 @@ const mocks = vi.hoisted(() => ({
   release: vi.fn(),
   // a site locked to one server, and what runs while its configuration is fetched
   config: undefined as {server: string, autoGuest: boolean},
-  whileConfigLoads: undefined as () => void
+  whileConfigLoads: undefined as () => void,
+  linksRead: vi.fn(async() => {}),
+  routerLinksRead: undefined as () => Promise<unknown>
 }));
 
 vi.mock('@config/deploymentConfig', () => ({
@@ -63,12 +65,18 @@ vi.mock('@helpers/validateFragmentLink', async(importOriginal) => {
 });
 vi.mock('@lib/crossServerFragmentBoot', () => ({
   routeHostedStartupFragment: mocks.route,
-  createBootCrossServerRouter: () => ({route: mocks.routeAgain, handedOver: async() => true})
+  createBootCrossServerRouter: (_host: string, _ui: unknown, linksRead: () => Promise<unknown>) => {
+    mocks.routerLinksRead = linksRead;
+    return {route: mocks.routeAgain, handedOver: async() => true};
+  }
 }));
 vi.mock('../bootstrapServerCard', () => ({
   createServerCard: (dependencies: any) => {
     const loading = mocks.whileCardLoads;
-    if(!loading) return {saved: mocks.saved, change: mocks.change, own: mocks.own, blocked: mocks.blocked, release: mocks.release};
+    if(!loading) return {
+      saved: mocks.saved, change: mocks.change, own: mocks.own, blocked: mocks.blocked, release: mocks.release,
+      linksRead: mocks.linksRead
+    };
     loading(dependencies);
     return vi.importActual<typeof import('../bootstrapServerCard')>('../bootstrapServerCard')
     .then(({createServerCard}) => createServerCard(dependencies));
@@ -126,6 +134,15 @@ describe('a startup link replaced while it is read, with another server saved', 
     sessionStorage.clear();
     open('');
   });
+
+  it('has the router wait for the card to read a link before it answers', async() => {
+    await start();
+    await (window as any).__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__(THIRD);
+
+    await mocks.routerLinksRead();
+
+    expect(mocks.linksRead).toHaveBeenCalledOnce();
+  }, 60_000);
 
   it('leaves a newer link for a third server, which startup takes instead', async() => {
     open(OLDER);

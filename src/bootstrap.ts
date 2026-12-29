@@ -331,7 +331,9 @@ async function getCrossServerFragmentRouter() {
   if(crossServerRouter) return crossServerRouter;
   if(!crossServerRouterPromise) {
     crossServerRouterPromise = import('@lib/crossServerFragmentBoot').then(({createBootCrossServerRouter}) => {
-      crossServerRouter = createBootCrossServerRouter(DEFAULT_SERVER_HOST, {showPanel, createButton, addError});
+      // the card reads an opened link too; one that did not load reads none
+      crossServerRouter = createBootCrossServerRouter(DEFAULT_SERVER_HOST, {showPanel, createButton, addError},
+        async() => serverCard?.then((card) => card.linksRead(), () => {}));
       return crossServerRouter;
     });
   }
