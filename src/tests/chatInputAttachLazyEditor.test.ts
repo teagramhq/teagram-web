@@ -114,7 +114,7 @@ async function openAttachMenu(input: ChatInput) {
 }
 
 // * the editor's module stays in the registry once imported, so what may not load it goes first
-describe('the attach menu before the rich editor has loaded', () => {
+describe('the attach menu around the lazy rich editor', () => {
   test('lists Article and Location without loading the editor', async() => {
     const {input} = mountComposer();
     const {article, location} = await openAttachMenu(input);
@@ -158,6 +158,22 @@ describe('the attach menu before the rich editor has loaded', () => {
     expect(mocks.editorLoaded).toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(input.messageInput), LOAD);
     expect(input.messageInput.textContent).toBe('kept');
+  });
+
+  test.each<[string, Setup, boolean, boolean]>([
+    ['a normal chat', {}, true, true],
+    ['a preview chat', {isPreview: true}, false, false],
+    ['rich posting is unavailable', {richAvailable: false}, false, false],
+    ['maps are unavailable', {mapAvailable: false}, true, false]
+  ])('once the editor has loaded, lists what it offers where %s', async(_name, setup, hasArticle, hasLocation) => {
+    const {input} = mountComposer(setup);
+    input.messageInput.focus();
+    await vi.waitFor(() => expect((input as any).richMessageInput).toBeDefined(), LOAD);
+    await (input as any).richMessageInput.richReady;
+
+    const {article, location} = await openAttachMenu(input);
+    expect(!!article).toBe(hasArticle);
+    expect(!!location).toBe(hasLocation);
   });
 
   test('choosing Location opens the map picker and inserts the place after the text', async() => {
