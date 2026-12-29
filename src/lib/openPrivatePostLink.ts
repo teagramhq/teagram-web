@@ -8,7 +8,7 @@ import type {InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
 
 const log = logger('PrivatePostLink');
-// * the server's answers that refuse a channel: asking again gets the same
+// * the server's answers that refuse a channel for the access hash it was asked with
 const REFUSALS: Set<ErrorType> = new Set(['PEER_ID_INVALID', 'CHANNEL_PRIVATE', 'CHANNEL_INVALID']);
 
 // Throws what is not a refusal, so that the address bar can keep the link for another try.
@@ -36,11 +36,14 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   if(!chat && !isBotforum) {
     try {
       await managers.appChatsManager.resolveChannel(chatId);
-      chat = await managers.appChatsManager.getChat(chatId);
     } catch(err) {
       refusal = (err as ApiError).type;
       if(!REFUSALS.has(refusal)) throw err;
+      // * an unloaded channel was asked for without its hash, which refuses a member too;
+      // * a member's hash comes with the dialogs
+      await managers.appMessagesManager.fillConversations();
     }
+    chat = await managers.appChatsManager.getChat(chatId);
   }
 
   // refused just now, or earlier: a former member's channel stays cached as forbidden

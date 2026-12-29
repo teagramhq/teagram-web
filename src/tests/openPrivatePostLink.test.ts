@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   managers: {
     appChatsManager: {getChat: vi.fn(), resolveChannel: vi.fn()},
+    appMessagesManager: {fillConversations: vi.fn()},
     appUsersManager: {isBotforum: vi.fn(), getUser: vi.fn()}
   },
   op: vi.fn(),
@@ -37,6 +38,7 @@ describe('open private post links', () => {
     });
     mocks.managers.appChatsManager.getChat.mockReset();
     mocks.managers.appChatsManager.resolveChannel.mockReset();
+    mocks.managers.appMessagesManager.fillConversations.mockReset();
     mocks.managers.appUsersManager.isBotforum.mockReset();
     mocks.managers.appUsersManager.getUser.mockReset();
     mocks.op.mockReset();
@@ -121,6 +123,42 @@ describe('open private post links', () => {
   };
   const click = () => openPrivatePostLink(link);
   const toasts = () => mocks.toastNew.mock.calls.map(([options]) => options.langPackKey);
+
+  // without its access hash the server refuses a member too, and the hash comes with the dialogs
+  describe('for a member whose channel is not loaded yet', () => {
+    const resolvedChat = {_: 'channel', id: 42};
+    let chat: typeof resolvedChat;
+    const loadDialogs = async() => { chat = resolvedChat; };
+
+    beforeEach(() => {
+      chat = undefined;
+      mocks.managers.appChatsManager.getChat.mockImplementation(async() => chat);
+      mocks.managers.appChatsManager.resolveChannel.mockRejectedValue({type: 'PEER_ID_INVALID'});
+      mocks.managers.appMessagesManager.fillConversations.mockImplementation(loadDialogs);
+    });
+
+    it('opens the post once the dialogs are loaded', async() => {
+      await openFromAddressBar();
+
+      expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
+      expect(toasts()).toEqual([]);
+      expect(location.hash).toBe('');
+    });
+
+    it('keeps the link when the dialogs do not load, and opens it on the next try', async() => {
+      mocks.managers.appMessagesManager.fillConversations.mockRejectedValueOnce({type: 'NETWORK_BAD_RESPONSE'});
+
+      await openFromAddressBar();
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(location.hash).toBe(fragment);
+
+      await openFragmentHash(fragment, true);
+
+      expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
+      expect(location.hash).toBe('');
+    });
+  });
 
   const refusals: [string, () => void][] = [
     // the server names a channel only to someone who already holds its access hash, so a channel
