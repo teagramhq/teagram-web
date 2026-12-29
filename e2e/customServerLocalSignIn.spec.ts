@@ -2033,6 +2033,7 @@ test('private artifact preserves a v1 invite through default-server sign-in and 
     const secondControlledTab = await context.newPage();
     try {
       await secondControlledTab.goto(`${appOrigin}/?__invite-test-real-controller=1`, {waitUntil: 'domcontentloaded'});
+      await waitForAppSignInCard(secondControlledTab);
       await expect(secondControlledTab.locator('#auth-pages')).toBeVisible({timeout: 30_000});
       await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.isServiceWorkerOnline())).toBe(true);
       await expect.poll(() => secondControlledTab.evaluate(() => (window as any).apiManagerProxy.getOpenTabsCount())).toBeGreaterThan(1);
@@ -2661,6 +2662,7 @@ test('isolates two server tabs when a custom server worker takes control', async
       expect(new URL(page.url()).origin).toBe(appOriginString);
       expect(await page.evaluate(() => isSecureContext && !!crypto.subtle)).toBe(true);
 
+      await waitForAppSignInCard(page);
       await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
       await expect(page.getByRole('textbox', {name: 'Server address'})).toHaveCount(0);
       await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -2685,6 +2687,7 @@ test('isolates two server tabs when a custom server worker takes control', async
         const signInPage = await signInContext.newPage();
         await signInPage.goto(appOriginString, {waitUntil: 'domcontentloaded'});
         const auth = signInPage.locator('#auth-pages');
+        await waitForAppSignInCard(signInPage);
         await expect(auth.getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
         const warmup = await signInPage.evaluate(async(username) => {
           const moduleUrl = new URL('/src/pages/privateUsernameAuth.ts', window.location.origin).href;
