@@ -875,10 +875,25 @@ const onDocumentReady = async() => {
   }
 };
 
+// as where the app's sign-in card does not load, for a start with no card of its own to say so
+function showReloadButton() {
+  // the strings may be what did not load
+  const key = 'BotWebViewReloadPage';
+  const text = I18n.format(key, true);
+  const button = document.createElement('button');
+  button.className = 'btn-primary btn-color-primary';
+  button.textContent = text === key ? 'Reload Page' : text;
+  button.style.cssText = 'position: fixed; inset: 0; margin: auto; width: 17rem; height: 3rem; z-index: 1000';
+  button.onclick = () => appNavigationController.reload();
+  document.body.append(button);
+}
+
 // a card drawn before the app waits for the app's own, and says so when the start fails first
 const startDocument = () => onDocumentReady().catch((error) => {
   console.error('Could not start the app', error);
-  window.dispatchEvent(new Event('teagram-auth-card-failed'));
+  const unclaimed = window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+  // the class goes once the app is on screen
+  if(unclaimed && document.body.classList.contains('has-auth-pages')) showReloadButton();
 });
 
 if(document.readyState === 'loading') {

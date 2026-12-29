@@ -29,7 +29,8 @@ vi.mock('@lib/langPack', async(importOriginal) => {
     getLocalVersion: () => 0,
     getLangPackAndApply: async(): Promise<void> => {},
     setTimeFormat: () => {},
-    format: () => ''
+    // as with a pack that did not load
+    format: (key: string) => key
   });
   return {...actual, checkLangPackForUpdates: () => {}};
 });
@@ -63,6 +64,30 @@ afterEach(() => {
   sessionStorage.clear();
   document.body.replaceChildren();
   document.body.classList.remove('has-auth-pages');
+});
+
+const reloadButton = () => [...document.querySelectorAll('button')]
+.find((element) => element.textContent === 'Reload Page');
+
+// a site locked to one server and a resumed start load the app with no card of their own
+describe('an app that fails to start with no card waiting for it', () => {
+  it.each([
+    ['@/pages/mountAuthFlow'],
+    ['@/pages/backToPreviousAccount']
+  ])('offers a reload when %s does not load', async(path) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    document.body.classList.add('has-auth-pages');
+    vi.doMock('@/pages/mountAuthFlow', () => ({mountAuthFlow: () => {}}));
+    vi.doMock(path, () => { throw new TypeError('chunk'); });
+    const controller = (await import('@components/appNavigationController')).default;
+    const reload = vi.spyOn(controller, 'reload').mockImplementation(() => {});
+
+    await import('../index');
+
+    await vi.waitFor(() => expect(reloadButton()).toBeDefined(), {timeout: 60_000});
+    reloadButton().click();
+    expect(reload).toHaveBeenCalledOnce();
+  }, 120_000);
 });
 
 // a card drawn before the app hands over to the app's, and waits for it
@@ -107,5 +132,6 @@ describe('an app that does not get as far as its sign-in card', () => {
     expect(root().textContent).toContain('Teagram couldn\'t load.');
     expect(username().readOnly).toBe(false);
     expect(username().value).toBe('alice_123');
+    expect(reloadButton()).toBeUndefined();
   }, 120_000);
 });

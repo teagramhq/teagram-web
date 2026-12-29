@@ -344,7 +344,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       if(control) app.querySelector<HTMLElement>(`[data-hand-over="${control}"]`)?.focus();
       if(takes && submit()) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
     };
-    const onFailure = () => {
+    const onFailure = (event: Event) => {
+      // this card says so: nothing else has to
+      event.preventDefault();
       stopWaitingForApp();
       failed();
     };
