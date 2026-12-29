@@ -1418,11 +1418,8 @@ export default class ChatContextMenu {
       verify: () => !this.message.pFlags.out &&
         this.message._ === 'message' &&
         !this.message.pFlags.is_outgoing &&
-        (
-          isEphemeralMessage(this.message) || isAnchoredEphemeralMessage(this.message) ?
-            !this.chat.selection.isSelecting :
-            this.managers.appPeersManager.isChannel(this.messagePeerId)
-        ),
+        this.messagePeerId !== rootScope.myId &&
+        !((isEphemeralMessage(this.message) || isAnchoredEphemeralMessage(this.message)) && this.chat.selection.isSelecting),
       notDirect: () => true,
       withSelection: true
     }, {

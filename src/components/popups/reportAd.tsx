@@ -136,12 +136,22 @@ export default function showReportAdPopup(
         }
       };
 
-      let maxHeight: Accessor<number>, setMaxHeight: Setter<number>;
+      let maxHeight: Accessor<number>, setInputHeight: Setter<number>;
       let stickerDiv: HTMLDivElement, inputField: InputField, sendButton: HTMLButtonElement;
       let readyPromise: Promise<any> = Promise.resolve();
       const isComment = result._ === 'reportResultAddComment';
       if(isComment) {
+        const [stickerHeight, setStickerHeight] = createSignal(142);
+        const [inputHeight, _setInputHeight] = createSignal<number>();
+        setInputHeight = _setInputHeight;
+        maxHeight = () => inputHeight() + stickerHeight() + 147;
+
         stickerDiv = document.createElement('div');
+        const dropSticker = () => {
+          stickerDiv.remove();
+          setStickerHeight(12);
+        };
+
         const size = 130;
         readyPromise = wrapStickerEmoji({
           div: stickerDiv,
@@ -149,7 +159,13 @@ export default function showReportAdPopup(
           width: size,
           height: size,
           middleware: createMiddleware().get()
-        }).then(({render}) => render);
+        }).then((sticker) => {
+          if(!sticker) dropSticker(); // * no animated emoji on this server, leave no room for it
+          return sticker?.render;
+        }).catch((err) => {
+          console.error('report sticker error', err);
+          dropSticker();
+        });
         inputField = new InputField({
           label: 'ReportHint',
           maxLength: 512,
@@ -157,8 +173,6 @@ export default function showReportAdPopup(
           required: !result.pFlags.optional
         });
         inputField.input.setAttribute('aria-label', I18n.format('ReportHint', true));
-
-        [maxHeight, setMaxHeight] = createSignal<number>();
       } else {
         maxHeight = () => 48 * result.options.length;
       }
@@ -238,7 +252,7 @@ export default function showReportAdPopup(
 
         const onChange = () => {
           setDisabled(!inputField.isValid());
-          setMaxHeight((inputField.value ? inputField.container.offsetHeight : 54) + 142 + 147);
+          setInputHeight(inputField.value ? inputField.container.offsetHeight : 54);
         };
 
         inputField.input.addEventListener('input', onChange);
@@ -273,14 +287,17 @@ export default function showReportAdPopup(
       </div>
     );
 
+    const updateActiveSection = () => {
+      setActiveSection(sections()[sections().length - 1]);
+    };
+
     const transition = TransitionSlider({
       content: container,
       type: 'tabs',
       transitionTime: 150,
       animateFirst: false,
-      onTransitionStartAfter: () => {
-        setActiveSection(sections()[sections().length - 1]);
-      }
+      onTransitionStartAfter: updateActiveSection,
+      onTransitionEnd: updateActiveSection // * the only one called with animations off
     });
 
     const prevText = createMemo<string>((prev) => activeSection()?.prevText ?? prev);
