@@ -45,8 +45,8 @@
     "issue": "MAIN-5661"
   },
   {
-    "bytes": 90,
-    "reason": "Web performance CI measured 90 B of chat-list growth at 7400e65 (4,880,002 to 4,880,092 B): the report popup, which is on the chat-list path, leaves out an animated emoji the server does not have and sizes the comment step with animations off",
+    "bytes": 120,
+    "reason": "Chat-list growth of the report fix. Web performance CI measured 90 B at 7400e65 (4,880,002 to 4,880,092 B) for leaving out an animated emoji the server does not have and sizing the comment step with animations off; local private builds before and after give the same 90 B, and 120 B with Report offered in private chats and basic groups and a failed emoji download handled",
     "issue": "MAIN-5650"
   }
 ]

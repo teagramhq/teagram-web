@@ -147,6 +147,11 @@ export default function showReportAdPopup(
         maxHeight = () => inputHeight() + stickerHeight() + 147;
 
         stickerDiv = document.createElement('div');
+        const dropSticker = () => {
+          stickerDiv.remove();
+          setStickerHeight(12);
+        };
+
         const size = 130;
         readyPromise = wrapStickerEmoji({
           div: stickerDiv,
@@ -155,13 +160,11 @@ export default function showReportAdPopup(
           height: size,
           middleware: createMiddleware().get()
         }).then((sticker) => {
-          if(!sticker) { // * no animated emoji on this server, leave no room for it
-            stickerDiv.remove();
-            setStickerHeight(12);
-            return;
-          }
-
-          return sticker.render;
+          if(!sticker) dropSticker(); // * no animated emoji on this server, leave no room for it
+          return sticker?.render;
+        }).catch((err) => {
+          console.error('report sticker error', err);
+          dropSticker();
         });
         inputField = new InputField({
           label: 'ReportHint',

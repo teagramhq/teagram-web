@@ -27,7 +27,9 @@ import liteMode from '@helpers/liteMode';
 import PopupElement from '@components/popups/indexTsx';
 import {showMessageReport} from '@components/popups/reportAd';
 
-const OPTION = new Uint8Array([3]);
+// * the server's own values: choosing a reason asks for a comment, which is sent under a value of its own
+const REASON = new TextEncoder().encode('reason:other');
+const COMMENT = new TextEncoder().encode('comment:other');
 const reportMessages = vi.fn();
 const getAnimatedEmojiSticker = vi.fn();
 
@@ -66,8 +68,8 @@ describe('the comment step of a message report', () => {
     vi.useFakeTimers();
     // * the replies of the steps in order: the options, the comment step, then the report taken
     reportMessages
-    .mockResolvedValueOnce({_: 'reportResultChooseOption', title: 'Report', options: [{text: 'Other', option: OPTION}]})
-    .mockResolvedValueOnce({_: 'reportResultAddComment', option: OPTION, pFlags: {optional: true}})
+    .mockResolvedValueOnce({_: 'reportResultChooseOption', title: 'Report', options: [{text: 'Other', option: REASON}]})
+    .mockResolvedValueOnce({_: 'reportResultAddComment', option: COMMENT, pFlags: {optional: true}})
     .mockResolvedValue({_: 'reportResultReported'});
     rootScope.managers = {
       appMessagesManager: {reportMessages},
@@ -96,7 +98,7 @@ describe('the comment step of a message report', () => {
 
     await send(comment);
 
-    expect(reportMessages).toHaveBeenLastCalledWith(-1, [1], OPTION, comment);
+    expect(reportMessages).toHaveBeenLastCalledWith(-1, [1], COMMENT, comment);
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Reported2'});
     expect(find('.popup-report-ad.active')).toBeNull();
   });
@@ -122,6 +124,28 @@ describe('the comment step of a message report', () => {
     expect(commentStepHeight()).toBe('343px');
   });
 
+  test.each(['lookup', 'download'])('opens without the picture when the emoji %s fails', async(step) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const error = new Error(step);
+    if(step === 'lookup') {
+      getAnimatedEmojiSticker.mockRejectedValue(error);
+    } else {
+      getAnimatedEmojiSticker.mockReturnValue({id: 1});
+      mocks.wrapSticker.mockImplementation(async({div}: {div: HTMLElement}) => {
+        div.classList.add('media-sticker-wrapper');
+        const render = Promise.reject(error);
+        render.catch(() => {});
+        return {render};
+      });
+    }
+
+    await openCommentStep();
+
+    expect(find('.popup-report-ad .media-sticker-wrapper')).toBeNull();
+    expect(commentStepHeight()).toBe('213px');
+    expect(console.error).toHaveBeenCalledWith('report sticker error', error);
+  });
+
   test('can be used again after the request fails', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {}); // * the popup logs the failure
     await openCommentStep();
@@ -131,8 +155,12 @@ describe('the comment step of a message report', () => {
 
     expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
     expect(find<HTMLButtonElement>('.popup-report-ad-send-button').disabled).toBe(false);
+    expect(reportMessages).toHaveBeenLastCalledWith(-1, [1], COMMENT, '');
 
     await send();
+
+    expect(reportMessages).toHaveBeenCalledTimes(4);
+    expect(reportMessages).toHaveBeenLastCalledWith(-1, [1], COMMENT, '');
 
     expect(find('.popup-report-ad.active')).toBeNull();
   });
