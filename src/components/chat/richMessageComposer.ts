@@ -8,19 +8,21 @@ import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {ChatRights} from '@appManagers/appChatsManager';
 
-type ChatServices = Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities'>;
+type ChatServices = Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities' | 'isAiHidden' | 'onReadOnlyClick'>;
 
 // the composer loads this for its editor: what only the editor needs stays out of the app's startup
 export {default} from '@components/richMessageInput';
 
 /** What the editor of a chat's composer asks the chat and the server for. */
 export function createChatServices(
-  chat: ChatInput['chat'],
-  managers: ChatInput['managers'],
+  input: ChatInput,
   captureContext: () => () => boolean,
   deniedLangKeys: {[action in ChatRights]?: LangPackKey}
 ): ChatServices {
+  const {chat, managers} = input;
   return {
+    isAiHidden: () => input.inputState.store.messageCount !== 1,
+    onReadOnlyClick: () => toastNew({langPackKey: chat.isTemporaryThread ? 'WaitForTopicCreation' : deniedLangKeys.send_plain}),
     media: {
       capture: () => {
         const {peerId} = chat;

@@ -360,7 +360,6 @@ export default class ChatInput {
       captureContext: () => this.captureMessageInputContext(),
       ...chatServices,
       ai: this.getAiEditorContext(),
-      isAiHidden: () => this.inputState.store.messageCount !== 1,
       onSubmit: () => {void this.sendMessage();},
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
       onExpandedChange: (expanded) => {
@@ -368,7 +367,6 @@ export default class ChatInput {
         this.emoticonsDropdown?.toggle(false);
         this.autocompleteHelperController?.hideOtherHelpers();
       },
-      onReadOnlyClick: () => toastNew({langPackKey: this.chat.isTemporaryThread ? 'WaitForTopicCreation' : POSTING_NOT_ALLOWED_MAP.send_plain}),
       onChooseMedia: (selection, action) => {void this.onAttachClick(false, true, true, selection, false, action);},
       ref: (field) => {this.richMessageInput = field;}
     };
@@ -402,7 +400,7 @@ export default class ChatInput {
       runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(
         RichMessageInput,
         this.createRichMessageInputOptions(createChatServices(
-          this.chat, this.managers, () => this.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP
+          this, () => this.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP
         ))
       ), this.middlewareHelper.get()));
       if(value || entities?.length) this.messageInputField.setValueSilently({text: value, entities});

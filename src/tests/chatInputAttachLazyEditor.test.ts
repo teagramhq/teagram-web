@@ -335,6 +335,16 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(toastNew).not.toHaveBeenCalled();
   });
 
+  test('says why a read-only field of the loaded editor takes no text', async() => {
+    const {input, chat} = mountComposer();
+    input.messageInput.focus();
+    await editorSettled(input);
+    chat.isTemporaryThread = true;
+    input.messageInput.contentEditable = 'false';
+    simulateClick(input.messageInput);
+    expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'WaitForTopicCreation'});
+  });
+
   test('does nothing in the chat moved to while the editor was loading', async() => {
     const {input, chat} = mountComposer();
     const {location} = await openAttachMenu(input);

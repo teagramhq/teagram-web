@@ -58,7 +58,7 @@ function mountAudioInsert({canSend, prepareRichMessageMedia = async() => ({docum
   const uploads = new RichMediaUploads({
     getEditor: () => editor as unknown as ChatInputEditor,
     isExpanded: () => true,
-    services: createChatServices(host.chat, host.managers, () => host.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP).media
+    services: createChatServices(host, () => host.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP).media
   });
   vi.spyOn(uploads as any, 'run').mockResolvedValue(undefined);
   host.richMessageInput.insertMedia = uploads.insert.bind(uploads);
