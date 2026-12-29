@@ -3,7 +3,8 @@ import {attachContextMenuListener} from '@helpers/dom/attachContextMenuListener'
 import cancelEvent from '@helpers/dom/cancelEvent';
 import ListenerSetter from '@helpers/listenerSetter';
 import {getMiddleware, Middleware, MiddlewareHelper} from '@helpers/middleware';
-import {Reaction} from '@layer';
+import {AvailableEffect, Reaction} from '@layer';
+import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
 import {ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import ChatContextMenu from '@components/chat/contextMenu';
@@ -14,6 +15,8 @@ import {getOverlayRoot} from '@helpers/appWindow';
 import {positionMenuTrigger} from '@helpers/positionMenu';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
+
+const log = logger('SendMenu');
 
 /**
  * A send button's menu lives in the overlay root like every other menu, placed against the button:
@@ -142,7 +145,14 @@ export default class SendMenu {
           return;
         }
 
-        const effects = await managers.appReactionsManager.getAvailableEffects().catch((): [] => []);
+        let effects: AvailableEffect[];
+        try {
+          effects = await managers.appReactionsManager.getAvailableEffects();
+        } catch(err) {
+          log.error('the effects were not loaded', err);
+          return;
+        }
+
         // * no strip on a server that has no effects, nor on a menu closed meanwhile
         if(!effects.length || !middleware()) {
           return;

@@ -163,8 +163,11 @@ describe('the send button\'s menu', () => {
 
   // * the effects are asked of the server, which answers whenever it does
   const open = async() => {
-    let answer: (effects: unknown[]) => void;
-    const pending = new Promise<unknown[]>((resolve) => answer = resolve);
+    let answer: (effects: unknown[]) => void, refuse: (error: unknown) => void;
+    const pending = new Promise<unknown[]>((resolve, reject) => {
+      answer = resolve;
+      refuse = reject;
+    });
     const getAvailableEffects = vi.fn(() => pending);
     rootScope.managers = {appReactionsManager: {getAvailableEffects}} as any;
     const trigger = document.createElement('button');
@@ -191,6 +194,10 @@ describe('the send button\'s menu', () => {
       answer: async(effects: unknown[]) => {
         answer(effects);
         await new Promise((resolve) => setTimeout(resolve));
+      },
+      refuse: async(error: unknown) => {
+        refuse(error);
+        await new Promise((resolve) => setTimeout(resolve));
       }
     };
   };
@@ -209,6 +216,19 @@ describe('the send button\'s menu', () => {
     await answer([]);
 
     expect(mocks.effectStrips).not.toHaveBeenCalled();
+  });
+
+  it('logs why there is no strip when the effects request fails, and keeps the menu', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation((): void => undefined);
+    const {menu, silent, refuse} = await open();
+    const error = {type: 'INTERNAL'};
+    await refuse(error);
+
+    expect(logged.mock.calls.flat()).toContainEqual(error);
+    expect(mocks.effectStrips).not.toHaveBeenCalled();
+    expect(menu.classList.contains('active')).toBe(true);
+    expect(silent.classList.contains('hide')).toBe(false);
+    logged.mockRestore();
   });
 
   it('adds the strip to the open menu, which keeps the focus', async() => {
