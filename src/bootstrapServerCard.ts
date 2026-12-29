@@ -246,6 +246,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   let onHostInput: () => void = () => {};
   // takes back what "Next" or "Create account" waits to do, for a link that is refused
   let cancelPressed: () => void = () => {};
+  // a linked server's tab: a check ended with no "Try again"
+  let onGivenUp: () => void = () => {};
   // a link without a host is to be acted on. `opened` when it arrived just now, so after any press
   let onLink: (opened: boolean) => void = () => {};
   // the same for a link that names a server other than Teagram's
@@ -883,6 +885,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       refused: refusedLine(saved || DEFAULT_SERVER_HOST)
     });
 
+    // a saved address while it is checked: the link under it frees it, and leads nowhere else yet
+    const locked = (state: BootCardState): BootCardState =>
+      ({...state, field: 'readOnly', foot: state.foot ? 'Teagram.Server.UseAnother' : undefined});
+
     const fail = (key: BootShellString, retry?: boolean, args?: (string | Node)[]) => {
       checking = '';
       // the lines about "this server" ask the visitor to check an address they never typed
@@ -1009,7 +1015,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       checking = host;
       checkedFrom = baseline;
       reloadToRetry = false;
-      const working = (): BootCardState => ({...idle(), ...(lockHost && {field: 'readOnly'})});
+      const working = () => lockHost ? locked(idle()) : idle();
       view.update({...working(), busy: 'Teagram.Server.Checking', usernameReadOnly: !!pressed.name});
       if(dropping) {
         try {
@@ -1188,9 +1194,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       location.reload();
     }
 
+    const checkFixed = async(pressed?: Pressed) => {
+      await check(saved, pressed);
+      if(!view.state.retry) onGivenUp();
+    };
+
     const submitCard = () => {
       if(view.state.retry && reloadToRetry) location.reload();
-      else if(fixed) void check(saved, press(false));
+      else if(fixed) void checkFixed(press(false));
       else void submit(!!view.state.retry && asked.register);
     };
     onSubmit = submitCard;
@@ -1204,6 +1215,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     onCreateAccount = () => void submit(true);
     onCancel = () => restore();
     onFoot = () => {
+      if(view.state.foot === 'Teagram.Server.UseAnother') {
+        onHostInput();
+        view.focusHost(true);
+        return;
+      }
       const host = saved && isOwnServerHost(saved) ? saved : DEFAULT_SERVER_HOST;
       try {
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
@@ -1280,7 +1296,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // A linked server's tab carries its app's own link in the address. With another server saved,
     // startup leaves no link for Teagram's server behind, so one found here is newer
     if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnparseable() || isChoiceUnreadable() || missed);
-    return {view, check, failDiscovery, show: () => view.show(options.delay)};
+    return {view, check, checkFixed, locked: () => locked(idle()), failDiscovery, show: () => view.show(options.delay)};
   }
 
   // "Use another server", before the app or from it: S1 from Teagram's server, S8 from another one
@@ -1297,10 +1313,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   // another saved server that did not connect at once: S7 behind "Checking…", S4 or S9.
   // `baseline` is the choice the page started with
   async function openSaved(host: string, delay: number, baseline?: string) {
-    const {view, check, show} = await field({saved: host, value: host, delay, baseline});
+    const {view, check, locked, show} = await field({saved: host, value: host, delay, baseline});
     const draft = takeUsernameDraft(host);
     if(draft) view.username = draft;
-    view.update({field: 'readOnly', busy: 'Teagram.Server.Checking', foot: addingAccount() ? undefined : 'Teagram.Server.UseTeagram'});
+    view.update({...locked(), busy: 'Teagram.Server.Checking'});
     show();
     await check(host, NOT_PRESSED, baseline, undefined, true);
   }
@@ -1324,11 +1340,23 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     saved: openSaved,
 
-    // a tab opened for a linked server, which is not confirmed or has changed
+    // a tab opened for a linked server, which is not confirmed or has changed. `givenUp` once the card
+    // offers no way to try that server again
     async linked(host: string, onSelected: OnSelected, refused?: OwnServerKeyError) {
-      const {check, failDiscovery, show} = await field({saved: host, value: host, fixed: true, onSelected});
+      const {checkFixed, failDiscovery, show} = await field({saved: host, value: host, fixed: true, onSelected});
       show();
-      return async() => refused ? failDiscovery(host, refused) : check(host);
+      return async(givenUp: () => void = () => {}) => {
+        onGivenUp = givenUp;
+        if(refused) failDiscovery(host, refused);
+        else await checkFixed();
+      };
+    },
+
+    // the app of a linked server's tab did not load, and no card is there yet to say so
+    async loadFailed(host: string) {
+      await getCard();
+      cardHost = host;
+      showLoadFailure(host, () => false, true);
     },
 
     // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again"

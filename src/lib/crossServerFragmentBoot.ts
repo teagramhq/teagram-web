@@ -244,7 +244,7 @@ export type CrossServerProfileBootDeps = CrossServerBootPanel & {
   restore: (host: string) => Promise<boolean>,
   startSelection: (
     onSelected: (host: string) => Promise<void>
-  ) => Promise<() => Promise<unknown>>
+  ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
 
 // A tab opened for a linked server either restores that server's own profile or asks the user to confirm the server.
@@ -266,7 +266,8 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
     }
     location.reload();
   });
-  void select().then(() => {
+  // the sender of an invite keeps it, and this tab, for as long as its server can be tried again
+  void select(() => {
     if(!readCrossServerProfileContext()?.ready && isPrivateUsernameInviteAccountHandoffPending()) {
       rejectPrivateUsernameInviteAccountHandoff();
     }

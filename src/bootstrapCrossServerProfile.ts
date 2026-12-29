@@ -17,13 +17,15 @@ type Dependencies = {
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: 'server-identity-mismatch') => Promise<unknown>,
   importApp: () => Promise<unknown>,
+  // the card says that the app did not load, and reloads when asked
+  showLoadFailed: (host: string) => Promise<void>,
   // the card with the linked server fixed in it; resolves to the function that checks it. "refused"
   // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
   startLinkedSelection: (
     host: string,
     onSelected: (host: string) => Promise<void>,
     refused?: OwnServerKeyError
-  ) => Promise<() => Promise<unknown>>
+  ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
 
 export async function bootCrossServerProfileContext(dependencies: Dependencies) {
@@ -66,9 +68,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
           } catch(error) {
             // the server passed: checking it again would only reload into the same missing file
             console.error('Could not load the app', error);
-            const {card} = dependencies.showPanel('Could not load Teagram');
-            dependencies.addError(card, 'Reload this page to try again.');
-            card.append(dependencies.createButton('Reload Page', () => location.reload()));
+            await dependencies.showLoadFailed(host);
           }
           return true;
         }

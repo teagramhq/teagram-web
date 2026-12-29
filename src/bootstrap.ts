@@ -500,6 +500,7 @@ async function boot() {
       startPrivateUsernameInviteHandoff,
       rejectPendingPrivateUsernameInviteHandoff,
       importApp: () => import('./index'),
+      showLoadFailed: async(host) => (await getServerCard()).loadFailed(host),
       startLinkedSelection: async(...args) => (await getServerCard()).linked(...args)
     })) return;
   }

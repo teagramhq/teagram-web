@@ -351,20 +351,22 @@ describe('a tab opened for a linked server', () => {
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
   });
 
-  // a tab that selected its server and reloaded for it
+  // a tab that selected its server and reloaded for it, or with `ready` false, one just opened for it
   async function restoreTab(
-    {card, dependencies}: Awaited<ReturnType<typeof setup>>,
+    {card, dependencies, capture}: Awaited<ReturnType<typeof setup>>,
     host: string,
-    importApp = vi.fn(async(): Promise<void> => {})
+    importApp = vi.fn(async(): Promise<void> => {}),
+    {ready = true, startPrivateUsernameInviteHandoff = async(): Promise<void> => {}} = {}
   ) {
-    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host, ready: true}));
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host, ready}));
     const {bootCrossServerProfileContext} = await import('../bootstrapCrossServerProfile');
+    const showPanel = vi.fn(() => {
+      const shell = document.createElement('main');
+      document.body.append(shell);
+      return {shell, card: shell};
+    });
     await bootCrossServerProfileContext({
-      showPanel: () => {
-        const shell = document.createElement('main');
-        document.body.append(shell);
-        return {shell, card: shell};
-      },
+      showPanel,
       createButton: (label: string, onClick: () => void) => {
         const element = document.createElement('button');
         element.textContent = label;
@@ -379,13 +381,82 @@ describe('a tab opened for a linked server', () => {
       setConnectPolicy: () => {},
       setServerSelectionAction: () => {},
       createAppAction: () => undefined,
-      startPrivateUsernameInviteHandoff: async() => {},
+      startPrivateUsernameInviteHandoff,
       rejectPendingPrivateUsernameInviteHandoff: async() => {},
       importApp,
-      startLinkedSelection: card.linked
+      startLinkedSelection: card.linked,
+      showLoadFailed: card.loadFailed
     });
-    return {importApp};
+    return {importApp, showPanel, capture};
   }
+
+  // the tab the sender of an invite opened, which waits for the invite until it has its server. After
+  // `setup`: at this address the modules would take the invite as they load
+  function awaitingInvite() {
+    const opener = {postMessage: vi.fn()};
+    window.name = 'teagram-v1-invite:00000000-0000-4000-8000-000000000000';
+    Object.defineProperty(window, 'opener', {configurable: true, writable: true, value: opener});
+    return opener;
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  afterEach(() => {
+    window.name = '';
+    delete (window as any).opener;
+    window.opener = null;
+  });
+
+  it('leaves the invite with its sender while "Try again" is offered for an unexpected key', async() => {
+    const host = 'server.teagram.io';
+    mocks.resolveServerProfile
+    .mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64)))
+    .mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64)))
+    .mockResolvedValue(profile(host));
+    const tab = await setup();
+    const opener = awaitingInvite();
+
+    await restoreTab(tab, host, undefined, {ready: false});
+    await vi.waitFor(() => expect(root().textContent).toContain('doesn\'t match the one this page expects'));
+    await settle();
+
+    // told nothing, the sender neither closes this tab nor gives up on the invite
+    expect(opener.postMessage).not.toHaveBeenCalled();
+    expect(window.name).toContain('teagram-v1-invite:');
+
+    press('Try again');
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2));
+    await settle();
+
+    expect(opener.postMessage).not.toHaveBeenCalled();
+    expect(tab.dependencies.probeWebSocket).not.toHaveBeenCalled();
+
+    press('Try again');
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    await settle();
+
+    expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
+    // the reloaded page asks for it
+    expect(opener.postMessage).not.toHaveBeenCalled();
+    expect(window.name).toContain('teagram-v1-invite:');
+  });
+
+  it('tells the sender once a retried check ends with nothing to retry', async() => {
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER, 'first-use'));
+    mocks.showBootDialog.mockResolvedValue(false);
+    const tab = await setup();
+    const opener = awaitingInvite();
+
+    await restoreTab(tab, OTHER, undefined, {ready: false});
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    await settle();
+    expect(opener.postMessage).not.toHaveBeenCalled();
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(opener.postMessage).toHaveBeenCalledOnce());
+    expect(opener.postMessage.mock.calls[0][0].type).toBe('invite-secret-rejected');
+    expect(button('Try again')).toBeUndefined();
+  });
 
   it('blocks a restored tab on the first unexpected key of Teagram\'s server, until "Try again"', async() => {
     const host = 'server.teagram.io';
@@ -395,7 +466,7 @@ describe('a tab opened for a linked server', () => {
     const {importApp} = await restoreTab(tab, host);
 
     await vi.waitFor(() => expect(root().textContent).toContain('doesn\'t match the one this page expects'));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expectNoOwnName();
     expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
     expect(tab.dependencies.probeWebSocket).not.toHaveBeenCalled();
@@ -410,21 +481,61 @@ describe('a tab opened for a linked server', () => {
     expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
   });
 
-  it('offers "Reload Page", and reloads nothing by itself, when a restored tab\'s app does not load', async() => {
+  it.each([
+    ['with the invite it was handed', true, 'Teagram couldn\'t load. Try again, then open your invite link again.'],
+    ['with no invite', false, 'Teagram couldn\'t load. Try again.']
+  ])('says so on the card, and reloads only on request, when a restored tab\'s app does not load %s', async(_name, invited, line) => {
     mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
     const tab = await setup();
 
-    await restoreTab(tab, OTHER, vi.fn(async() => { throw new TypeError('chunk'); }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const {showPanel} = await restoreTab(tab, OTHER, vi.fn(async() => { throw new TypeError('chunk'); }), {
+      startPrivateUsernameInviteHandoff: async() => {
+        if(invited) tab.capture.capturePrivateUsernameInviteFragment(INVITE);
+      }
+    });
+    await settle();
 
+    expect(showPanel).not.toHaveBeenCalled();
+    expect(root().textContent).toContain(line);
+    expect(root().textContent).toContain('Server: ' + OTHER);
     expect(reload).not.toHaveBeenCalled();
     expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
     expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
-    const offered = [...document.querySelectorAll('button')].find((element) => element.textContent === 'Reload Page');
-    expect(offered).toBeDefined();
-    expect(document.body.textContent).toContain('Reload this page to try again.');
-    offered.click();
+
+    press('Try again');
+
     expect(reload).toHaveBeenCalledOnce();
+  });
+});
+
+describe('the foot link while a saved server is being checked', () => {
+  it('unlocks the address on the first press, and leads to Teagram\'s server only on the second', async() => {
+    saveOther();
+    let signal: AbortSignal;
+    mocks.resolveServerProfile.mockImplementation((_host: string, _fetch: typeof fetch, _signal: AbortSignal) => {
+      signal ||= _signal;
+      return new Promise(() => {});
+    });
+    const {card} = await setup();
+    void card.saved(OTHER, 0, OTHER);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledOnce());
+    expect(hostField().readOnly).toBe(true);
+    expect(button('Use Teagram\'s server')).toBeUndefined();
+
+    press('Use another server');
+
+    expect(signal.aborted).toBe(true);
+    expect(hostField().readOnly).toBe(false);
+    expect(document.activeElement).toBe(hostField());
+    expect([hostField().selectionStart, hostField().selectionEnd]).toEqual([0, OTHER.length]);
+    expect(button('Checking…')).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
+
+    press('Use Teagram\'s server');
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2));
+    expect(mocks.resolveServerProfile.mock.calls[1][0]).toBe(OWN);
   });
 });
 
