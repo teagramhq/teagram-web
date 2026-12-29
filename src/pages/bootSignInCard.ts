@@ -11,6 +11,8 @@ import {createCarriedInputEvent} from '@helpers/serverUsername';
 import {dismissRefusedServerLink} from '@helpers/refusedServerLink';
 import {createBootWallpaper} from '@/pages/bootWallpaper';
 import styles from '@/pages/authFlow.module.scss';
+// with this chunk, not after it: the server is asked for only once the card's strings are there
+import langBoot from '@/langBoot';
 
 export type BootText = (key: BootShellString, ...args: (string | Node)[]) => (string | Node)[];
 
@@ -46,7 +48,7 @@ export type BootCardHandlers = {
 // strings, the key warnings among them, are always built in: any server a visitor has used can
 // write the saved ones
 export async function loadBootText(): Promise<BootText> {
-  const english: Record<string, string> = (await import('@/langBoot')).default;
+  const english: Record<string, string> = langBoot;
   const saved = getBootShell().strings;
   return (key, ...args) => {
     const template = (!key.startsWith('Teagram.Server.') && saved?.[key]) || english[key];

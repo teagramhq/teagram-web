@@ -3905,3 +3905,26 @@ describe('a signed-in start on Teagram\'s server that takes a while', () => {
     expect(username().readOnly).toBe(false);
   });
 });
+
+describe('a waiting invite that fails to be dropped', () => {
+  it('is dropped unread before the saved server is contacted', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    const {card, dependencies, capture} = await setup((capture) => { capture.capturePrivateUsernameInviteFragment(INVITE); });
+    dependencies.dropWaitingLink.mockImplementation(async(..._args: unknown[]) => {
+      // as when the link has to be read, and can't be
+      if(_args[2] === undefined) throw new TypeError('Failed to fetch dynamically imported module');
+      capture.getCapturedPrivateUsernameInvite(true);
+    });
+    let heldAtContact: string = INVITE;
+    mocks.resolveServerProfile.mockImplementation(() => {
+      heldAtContact = capture.getCapturedPrivateUsernameInvite();
+      return new Promise(() => {});
+    });
+
+    void card.saved(OTHER, 0, OTHER);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    expect(heldAtContact).toBeUndefined();
+  });
+});

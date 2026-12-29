@@ -427,7 +427,13 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const {hash} = location;
     const unreadable = hash.startsWith('#~') && await isUnreadableLink(hash);
     if(own !== linkCount) return;
-    await dependencies.dropWaitingLink(host, unreadable);
+    try {
+      await dependencies.dropWaitingLink(host, unreadable);
+    } catch(error) {
+      reportUnreadLink(error);
+      // whose link it is can't be told: it goes, or the server would be contacted with it held
+      await dependencies.dropWaitingLink(host, true, getCapturedPrivateUsernameInvite());
+    }
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
