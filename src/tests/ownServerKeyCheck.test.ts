@@ -51,6 +51,16 @@ describe.each(['web.teagram.io', 'server.teagram.io'])('Teagram\'s own server as
     expect(getServerPin(host)).toEqual(profile.server.pin);
   });
 
+  it('pins nothing for an attempt that is superseded while the pin waits for a link', async() => {
+    const controller = new AbortController();
+    const beforePin = vi.fn(async() => controller.abort());
+
+    await expect(resolveServerProfile(host, serve(host, current), controller.signal, beforePin)).rejects.toThrow();
+
+    expect(beforePin).toHaveBeenCalledOnce();
+    expect(getServerPin(host)).toBeUndefined();
+  });
+
   it('replaces a pin that differs in key, endpoint or DC when the presented key is listed', async() => {
     const stale = await validateDiscoveryDocument(host, document('server.teagram.io', other, 4));
     await updateServerPins((pins) => { pins[host] = stale.pin; });

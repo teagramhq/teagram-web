@@ -164,6 +164,20 @@ describe('a startup link replaced while it is read, with another server saved', 
     expect(shown).toBe('Alice_123');
   }, 60_000);
 
+  it.each([
+    ['no account, the count stored as "0"', {number_of_accounts: '0'}, false],
+    ['a counted account', {number_of_accounts: '1'}, true],
+    ['an account on a slot though the count says none', {number_of_accounts: '0', account2: '{"userId":1}'}, true]
+  ])('takes a saved server with %s for signed in or not', async(_name, stored: Record<string, string>, signedIn) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'web.teagram.io');
+    Object.entries(stored).forEach(([key, value]) => localStorage.setItem(key, value));
+    mocks.own.mockReset();
+
+    await start();
+
+    expect(mocks.own).toHaveBeenCalledWith('web.teagram.io', expect.objectContaining({signedIn, delay: signedIn ? 1000 : 0}));
+  }, 60_000);
+
   it('leaves a newer link for a third server, which startup takes instead', async() => {
     open(OLDER);
     mocks.duringValidation = () => open(THIRD);
@@ -307,7 +321,7 @@ describe('a link opened while the server card loads, with another server saved',
 
     void start((_capture) => capture = _capture);
 
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('web.teagram.io', expect.anything(), expect.anything()), {timeout: 30_000});
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('web.teagram.io', expect.anything(), expect.anything(), expect.anything()), {timeout: 30_000});
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(link === INVITE ? INVITE : undefined);
     expect(location.hash).toBe(link === INVITE ? '' : link);
   }, 60_000);

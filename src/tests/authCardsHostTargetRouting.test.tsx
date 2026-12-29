@@ -625,6 +625,31 @@ describe('AuthCardsHost target-specific routing', () => {
     }
   });
 
+  it('tells a waiting startup card that the sign-in card did not load', async() => {
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw new Error('chunk'); });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const failed = vi.fn();
+    window.addEventListener('teagram-auth-card-failed', failed);
+    consoleSpies.push(vi.spyOn(console, 'error').mockImplementation(() => {}));
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-told');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+    } finally {
+      window.removeEventListener('teagram-auth-card-failed', failed);
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      vi.resetModules();
+    }
+  });
+
   it('logs a rejected card import when the host has no load-error handler', async() => {
     mocks.privateCardImportError = new Error('private sign-in card chunk failed');
     vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw mocks.privateCardImportError; });

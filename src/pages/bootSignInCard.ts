@@ -299,21 +299,24 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   let observer: MutationObserver;
   let showTimeout: number;
   let removed = false;
+  let stopWaitingForApp: () => void;
   function remove() {
     // a delayed card must not appear over what already replaced it
     removed = true;
     clearTimeout(showTimeout);
-    observer?.disconnect();
+    stopWaitingForApp?.();
     shell.remove();
     // its renderers hold the canvas for as long as the tab lives, unless told
     wallpaper?.cleanup();
     wallpaper = undefined;
   }
 
-  function handOver(submit: () => boolean) {
+  // `failed` when the app's card does not load, which leaves nothing to hand over to. Without it this
+  // card only gets out of the way of what the app shows for that
+  function handOver(submit: () => boolean, failed: () => void = remove) {
     // the check passed: a card still waiting out its delay has nothing left to say
     clearTimeout(showTimeout);
-    observer?.disconnect();
+    stopWaitingForApp?.();
     const takeOver = () => {
       // the app opens on its passcode lock: there is no card of its to hand over to, and a field
       // left under the lock would take what is typed into it
@@ -341,7 +344,16 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       if(control) app.querySelector<HTMLElement>(`[data-hand-over="${control}"]`)?.focus();
       if(takes && submit()) input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
     };
+    const onFailure = () => {
+      stopWaitingForApp();
+      failed();
+    };
     observer = new MutationObserver(takeOver);
+    stopWaitingForApp = () => {
+      observer.disconnect();
+      window.removeEventListener('teagram-auth-card-failed', onFailure);
+    };
+    window.addEventListener('teagram-auth-card-failed', onFailure);
     observer.observe(document.body, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style']});
     takeOver();
   }

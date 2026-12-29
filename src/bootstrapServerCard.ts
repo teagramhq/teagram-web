@@ -744,7 +744,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         offerRetry('Teagram.Server.SaveFailed');
         return;
       }
-      const profile = await resolveServerProfile(host, fetch, attempt.signal);
+      // a link still being read may replace this attempt, which then pins nothing
+      const profile = await resolveServerProfile(host, fetch, attempt.signal, settleLinks);
       if(!attempt.current()) return;
       await settleLinks();
       if(!attempt.current()) return;
@@ -792,7 +793,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
       if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
       connected = true;
-      view.handOver(() => submit);
+      view.handOver(() => submit, () => showLoadFailure(host, () => submit));
       await startApp(host, profile.id, profile.server, () => submit);
     } catch(error) {
       if(!attempt.current()) return;
@@ -1028,7 +1029,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
       let profile: Awaited<ReturnType<typeof resolveServerProfile>>;
       try {
-        profile = await resolveServerProfile(host, fetch, attempt.signal);
+        profile = await resolveServerProfile(host, fetch, attempt.signal, settleLinks);
       } catch(error) {
         if(!attempt.current()) return;
         console.error('Server discovery failed', error);
@@ -1116,7 +1117,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           return;
         }
         const send = () => !superseded && !pressed.register && !!pressed.name;
-        view.handOver(send);
+        view.handOver(send, () => showLoadFailure(host, send));
         await startApp(host, profile.id, server, send);
         return;
       }

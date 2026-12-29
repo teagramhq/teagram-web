@@ -414,7 +414,13 @@ export class OwnServerKeyListError extends Error {
   }
 }
 
-export async function resolveServerProfile(hostInput: string, fetcher?: typeof fetch, signal?: AbortSignal) {
+// `beforePin` resolves once whatever may still supersede the attempt has had its say
+export async function resolveServerProfile(
+  hostInput: string,
+  fetcher?: typeof fetch,
+  signal?: AbortSignal,
+  beforePin?: () => Promise<unknown>
+) {
   const discovered = await fetchServerDiscovery(hostInput, fetcher, signal);
   let pin = getServerPin(discovered.host);
   // Own server: the page checks the key itself, so the pin follows it without a question. This
@@ -423,6 +429,7 @@ export async function resolveServerProfile(hostInput: string, fetcher?: typeof f
     if(!OWN_SERVER_KEYS.length) throw new OwnServerKeyListError();
     if(!OWN_SERVER_KEYS.includes(discovered.spkiFingerprint)) throw new OwnServerKeyError(discovered.spkiFingerprint);
     if(!pin || !pinMatches(discovered, pin)) {
+      await beforePin?.();
       await updateServerPins((pins) => {
         // a superseded attempt pins nothing
         signal?.throwIfAborted();

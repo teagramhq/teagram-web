@@ -572,7 +572,7 @@ describe('a link that names web.teagram.io, opened while another server is check
     const {dependencies, other} = await switching();
 
     openInAddressBar(NAMED);
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything(), expect.anything()));
     other.resolve(profile(OTHER));
 
     await expectOwn(dependencies);
@@ -1621,7 +1621,7 @@ describe('a name on a card whose reload waits for an invite', () => {
     mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
     press('Next');
 
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenLastCalledWith('other.example', expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenLastCalledWith('other.example', expect.anything(), expect.anything(), expect.anything()));
     expect(reload).not.toHaveBeenCalled();
   });
 
@@ -1759,7 +1759,7 @@ describe('a link opened while the strings of "Use another server" load', () => {
   it('takes a newer link for Teagram\'s server there, also with web.teagram.io saved', async() => {
     await opening(OWN, () => openInAddressBar(chatLink()));
 
-    expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything());
+    expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything(), expect.anything());
   });
 
   it('leaves the link that the page started with to its app, with web.teagram.io saved', async() => {
@@ -3298,7 +3298,7 @@ describe('a link for Teagram\'s server opened while switching back to it from a 
     vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
     await card.saved(OTHER, 0, OTHER);
     press('Use Teagram\'s server');
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(OWN, expect.anything(), expect.anything(), expect.anything()));
 
     open(capture);
     discovery.resolve(profile(OWN));
@@ -3378,7 +3378,7 @@ describe('a link without a host opened while the other name of Teagram\'s server
     type(hostField(), typed);
     type(username(), 'Alice_123');
     press('Next');
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(typed, expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(typed, expect.anything(), expect.anything(), expect.anything()));
 
     capture.capturePrivateUsernameInviteFragment(INVITE);
     switching.resolve(profile(typed));
@@ -3539,7 +3539,7 @@ describe('a link for a third server while the other name of Teagram\'s server is
     type(hostField(), typed);
     type(username(), 'Alice_123');
     press('Next');
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(typed, expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith(typed, expect.anything(), expect.anything(), expect.anything()));
     return {...context, answer: () => pending.resolve(profile(typed))};
   }
 
@@ -3615,7 +3615,7 @@ describe('a switch that could not be saved, then superseded by a link', () => {
     mocks.resolveServerProfile.mockClear();
     press('Next');
 
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('other.example', expect.anything(), expect.anything()));
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledWith('other.example', expect.anything(), expect.anything(), expect.anything()));
   });
 });
 
@@ -4039,5 +4039,61 @@ describe('a newer invite that arrives while an older link fails to be dropped', 
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(NEWER_INVITE);
     expect(dependencies.dropWaitingLink).toHaveBeenCalledTimes(attempt);
     expect(root().textContent).not.toContain('This link couldn\'t be opened in this browser.');
+  });
+});
+
+describe('a link to another server still being read when discovery finishes', () => {
+  it('is read before Teagram\'s key is pinned, which the older attempt then does not do', async() => {
+    const read = later<void>();
+    vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
+      const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
+      return {...actual, readLinkHost: async(fragment: string) => {
+        await read.promise;
+        return actual.readLinkHost(fragment);
+      }};
+    });
+    const discovery = later<void>();
+    let pins: boolean;
+    // as `resolveServerProfile` does for Teagram's server: the hook, then the pin unless superseded
+    mocks.resolveServerProfile.mockImplementationOnce(async(host: string, _fetcher: unknown, signal: AbortSignal, beforePin: () => Promise<unknown>) => {
+      await discovery.promise;
+      await beforePin?.();
+      pins = !signal.aborted;
+      return profile(host);
+    }).mockReturnValue(new Promise(() => {}));
+    const {card} = await setup();
+    vi.doUnmock('@helpers/refusedServerLink');
+    void card.own(OWN);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+    openInAddressBar(chatLink('third.example'));
+    discovery.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pins).toBeUndefined();
+    read.resolve();
+
+    await vi.waitFor(() => expect(pins).toBe(false));
+  });
+});
+
+describe('an app whose sign-in card does not load', () => {
+  it('leaves the card with "Try again" instead of one waiting over a reload button', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    // the app is in, its card is not: nothing there takes the name over
+    dependencies.startApp.mockImplementation(async() => {
+      const app = document.createElement('main');
+      app.id = 'auth-pages';
+      document.body.append(app);
+    });
+    await card.own(OWN);
+
+    window.dispatchEvent(new Event('teagram-auth-card-failed'));
+
+    expect(button('Try again')).toBeDefined();
+    expect(root().textContent).toContain('Teagram couldn\'t load.');
+    expect(username().readOnly).toBe(false);
+    press('Try again');
+    expect(reload).toHaveBeenCalledOnce();
   });
 });

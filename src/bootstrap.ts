@@ -433,7 +433,8 @@ function hasSignedInAccount(host: string) {
   try {
     const id = localStorage.getItem(ACTIVE_SERVER_ID_KEY) || 'default';
     const prefix = host === DEFAULT_SERVER_HOST || id === 'default' ? '' : `teagram-${id}:`;
-    return !!localStorage.getItem(prefix + 'number_of_accounts') ||
+    // a signed-out visit stores a count of "0"
+    return Number(localStorage.getItem(prefix + 'number_of_accounts')) > 0 ||
       [1, 2, 3, 4].some((account) => !!JSON.parse(localStorage.getItem(`${prefix}account${account}`) || 'null')?.userId);
   } catch(error) {
     // the name of the error only: a parse message quotes what was stored
