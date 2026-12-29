@@ -119,4 +119,17 @@ describe('chat actions peer settings', () => {
     expect(setPeerSettings).toHaveBeenCalledWith(peerId, settings);
     expect(mocks.setHidden).toHaveBeenLastCalledWith(true);
   });
+
+  // * the server reports messages only, so the bar offers no report of the whole chat
+  test('draws no bar for a report alone', () => {
+    const plate = createChatActionsPlate(
+      {setFloating: vi.fn()} as any,
+      {bubbles: {setPeerSettings: vi.fn()}} as any,
+      {} as any
+    );
+
+    plate.set(-10 as PeerId, {_: 'peerSettings', pFlags: {report_spam: true}} as PeerSettings)();
+
+    expect(mocks.setHidden).toHaveBeenLastCalledWith(true);
+  });
 });

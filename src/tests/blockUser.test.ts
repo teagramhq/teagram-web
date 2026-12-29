@@ -3,7 +3,6 @@ import '@helpers/peerIdPolyfill';
 
 const mocks = vi.hoisted(() => ({
   confirmationPopup: vi.fn(),
-  reportSpam: vi.fn(async() => {}),
   flushHistory: vi.fn(async() => {}),
   toggleBlock: vi.fn(async() => {}),
   toast: vi.fn(),
@@ -17,7 +16,7 @@ vi.mock('@components/peerTitle', () => ({default: class {
 vi.mock('@components/toast', () => ({toast: mocks.toast, toastNew: mocks.toastNew}));
 vi.mock('@components/popups/serverLangPackFallback', () => ({wordLangPackString: async(key: string) => key}));
 vi.mock('@lib/rootScope', () => ({default: {managers: {
-  appMessagesManager: {reportSpam: mocks.reportSpam, flushHistory: mocks.flushHistory},
+  appMessagesManager: {flushHistory: mocks.flushHistory},
   appUsersManager: {toggleBlock: mocks.toggleBlock}
 }}}));
 vi.mock('@lib/accounts/bindManagersToAccount', () => ({bindManagersToSession: <T>(managers: T) => managers}));
@@ -31,17 +30,15 @@ beforeEach(() => {
 });
 
 it.each([
-  ['only "Delete this chat" is offered and ticked', {showDelete: true}, [true], false, true],
-  ['both are offered and only the chat is to be deleted', {showReport: true, showDelete: true}, [false, true], false, true],
-  ['both are offered and only the report is ticked', {showReport: true, showDelete: true}, [true, false], true, false],
-  ['only "Delete this chat" is offered and unticked', {showDelete: true}, [false], false, false]
-])('does what is ticked when %s', async(_, shown, ticked, reports, deletes) => {
-  mocks.confirmationPopup.mockResolvedValue(ticked);
+  ['the chat is ticked', true],
+  ['the chat is unticked', false]
+])('offers no report and does what is ticked when %s', async(_, deletes) => {
+  mocks.confirmationPopup.mockResolvedValue([deletes]);
 
-  await blockUserWithConfirmation({peerId, ...shown});
+  await blockUserWithConfirmation({peerId, showDelete: true});
 
+  expect(mocks.confirmationPopup.mock.calls[0][0].checkboxes.map((box: any) => box.text)).toEqual(['DeleteThisChat']);
   expect(mocks.toggleBlock).toHaveBeenCalledWith(peerId, true);
-  expect(mocks.reportSpam).toHaveBeenCalledTimes(reports ? 1 : 0);
   // * nothing asks about the other person's copy, so it is left to them
   expect(mocks.flushHistory.mock.calls).toEqual(deletes ? [[{peerId, justClear: false, revoke: false}]] : []);
 });

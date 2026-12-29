@@ -15337,12 +15337,6 @@ export class AppMessagesManager extends AppManager {
     });
   }
 
-  public reportSpam(peerId: PeerId) {
-    return this.apiManager.invokeApi('messages.reportSpam', {
-      peer: this.appPeersManager.getInputPeerById(peerId)
-    });
-  }
-
   public reportMusicListen(id: InputDocument, listenedDuration: number) {
     return this.apiManager.invokeApi('messages.reportMusicListen', {
       id,

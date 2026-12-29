@@ -7,29 +7,22 @@ import rootScope from '@lib/rootScope';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 /**
- * Blocks a user once the confirmation is accepted, optionally reporting the chat as spam and
- * deleting it as well (the checkboxes the confirmation offers). `onConfirmed` gets the requests.
+ * Blocks a user once the confirmation is accepted, optionally deleting the chat as well (the
+ * checkbox the confirmation offers). `onConfirmed` gets the request.
  * The chat is deleted only once the user is blocked, and a failed step is named in a toast.
  */
 export default async function blockUserWithConfirmation(options: {
   peerId: PeerId,
-  showReport?: boolean,
   showDelete?: boolean,
   onConfirmed?: (promise: Promise<any>) => void
 }) {
-  const {peerId, showReport, showDelete, onConfirmed} = options;
+  const {peerId, showDelete, onConfirmed} = options;
   // * the account the user is blocked on, whichever the tab shows once the confirmation is answered
   const managers = bindManagersToSession(rootScope.managers);
-  const checkboxes: PopupPeerCheckboxOptions[] = [
-    showReport && {
-      text: 'DeleteReportSpam',
-      checked: true
-    },
-    showDelete && {
-      text: 'DeleteThisChat',
-      checked: true
-    }
-  ];
+  const checkboxes: PopupPeerCheckboxOptions[] = showDelete ? [{
+    text: 'DeleteThisChat',
+    checked: true
+  }] : [];
 
   const checked = await confirmationPopup({
     peerId,
@@ -40,13 +33,10 @@ export default async function blockUserWithConfirmation(options: {
       langKey: 'BlockUser',
       isDanger: true
     },
-    checkboxes: checkboxes.filter(Boolean)
+    checkboxes
   });
 
-  // * the answers are those of the checkboxes shown, in their order
-  const answers = Array.isArray(checked) ? checked.slice() : [];
-  const reportSpam = showReport && answers.shift();
-  const deleteChat = showDelete && answers.shift();
+  const deleteChat = Array.isArray(checked) && checked[0];
 
   // * worded before anything is sent: what fails a step would likely fail this too
   const notBlocked = await wordString('Teagram.BlockFailed');
@@ -78,10 +68,7 @@ export default async function blockUserWithConfirmation(options: {
     toastNew({langPackKey: 'UserBlocked'});
   };
 
-  const promise = Promise.all([
-    reportSpam && managers.appMessagesManager.reportSpam(peerId),
-    blockThenDelete()
-  ]);
+  const promise = blockThenDelete();
 
   onConfirmed?.(promise);
 

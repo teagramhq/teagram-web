@@ -705,8 +705,8 @@ export default class ChatTopbar {
     }
   }
 
-  public blockUser(showReport?: boolean, showDelete?: boolean, onConfirmed?: (promise: Promise<any>) => void) {
-    return blockUserWithConfirmation({peerId: this.peerId, showReport, showDelete, onConfirmed});
+  public blockUser(showDelete?: boolean, onConfirmed?: (promise: Promise<any>) => void) {
+    return blockUserWithConfirmation({peerId: this.peerId, showDelete, onConfirmed});
   }
 
   public attachClickEvent(el: HTMLElement, cb: (e: MouseEvent) => void, noBlur?: boolean) {
