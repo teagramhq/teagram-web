@@ -10,11 +10,18 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
-vi.mock('@lib/rootScope', () => ({default: {managers: mocks.managers}}));
+vi.mock('@lib/rootScope', () => ({default: {myId: 1, managers: mocks.managers}}));
+// the address bar reaches the post through the link processor, which is too much of the app to load here
+vi.mock('@lib/internalLinkProcessor', async() => {
+  const {openPrivatePostLink} = await import('@/lib/openPrivatePostLink');
+  return {default: {processPrivatePostLink: openPrivatePostLink}};
+});
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openPrivatePostLink} from '@/lib/openPrivatePostLink';
+import {openFragmentHash} from '@/lib/fragmentLinkOpen';
+import {openPrivatePostLink, openPrivatePostLinkFromClick} from '@/lib/openPrivatePostLink';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
 describe('open private post links', () => {
   let numberIdMethods: PropertyDescriptorMap;
@@ -72,5 +79,84 @@ describe('open private post links', () => {
 
     expect(mocks.managers.appChatsManager.resolveChannel).toHaveBeenCalledWith(42);
     expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
+  });
+
+  const link = {_: INTERNAL_LINK_TYPE.PRIVATE_POST, channel: '42', post: '2'} as any;
+  const fragment = encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(2)});
+  // the two ways in: the address bar, and a click on a link in a chat
+  const openFromAddressBar = () => {
+    history.replaceState(null, '', fragment);
+    return openFragmentHash(fragment, true);
+  };
+  const click = () => openPrivatePostLinkFromClick(link);
+  const toasts = () => mocks.toastNew.mock.calls.map(([options]) => options.langPackKey);
+
+  const refusals: [string, () => void][] = [
+    // the server names a channel only to someone who already holds its access hash, so a channel
+    // that does not exist is refused the same way
+    ['a non-member, or a channel that does not exist', () => {
+      mocks.managers.appChatsManager.resolveChannel.mockRejectedValue({type: 'PEER_ID_INVALID'});
+    }],
+    ['a reply that names no channel', () => {
+      mocks.managers.appChatsManager.resolveChannel.mockResolvedValue(undefined);
+    }],
+    ['a former member whose channel is still cached', () => {
+      mocks.managers.appChatsManager.getChat.mockResolvedValue({_: 'channelForbidden', id: 42});
+    }]
+  ];
+
+  describe.each(refusals)('for %s', (_, arrange) => {
+    beforeEach(arrange);
+
+    it('shows only the members-only message and takes the link out of the address bar', async() => {
+      await openFromAddressBar();
+
+      expect(toasts()).toEqual(['LinkNotFound']);
+      expect(location.hash).toBe('');
+      expect(mocks.op).not.toHaveBeenCalled();
+    });
+
+    it('shows only the members-only message on a click', async() => {
+      await click();
+
+      expect(toasts()).toEqual(['LinkNotFound']);
+      expect(mocks.op).not.toHaveBeenCalled();
+    });
+  });
+
+  describe.each([
+    ['the connection is cut', {type: 'NETWORK_BAD_RESPONSE'}],
+    ['the request times out', {type: 'TIMEOUT'}],
+    ['the server fails', {code: 500, type: 'INTERNAL'}]
+  ])('when %s', (_, error) => {
+    const resolvedChat = {_: 'channel', id: 42};
+
+    beforeEach(() => {
+      let chat: typeof resolvedChat;
+      mocks.managers.appChatsManager.getChat.mockImplementation(async() => chat);
+      mocks.managers.appChatsManager.resolveChannel
+      .mockRejectedValueOnce(error)
+      .mockImplementation(async() => { chat = resolvedChat; });
+    });
+
+    it('shows the general message and keeps the link, which opens on the next try', async() => {
+      await openFromAddressBar();
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(location.hash).toBe(fragment);
+
+      await openFragmentHash(fragment, true);
+
+      expect(mocks.op).toHaveBeenCalledWith(expect.objectContaining({peer: resolvedChat}));
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(location.hash).toBe('');
+    });
+
+    it('shows the general message on a click', async() => {
+      await click();
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(mocks.op).not.toHaveBeenCalled();
+    });
   });
 });

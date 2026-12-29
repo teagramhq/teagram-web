@@ -1170,6 +1170,9 @@ export class InternalLinkProcessor {
   public processPrivatePostLink = (link: InternalLink.InternalLinkPrivatePost) =>
     loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link));
 
+  public processPrivatePostLinkClick = (link: InternalLink.InternalLinkPrivatePost) =>
+    loadFragmentLinks().then(({openPrivatePostLinkFromClick}) => openPrivatePostLinkFromClick(link));
+
   public processStickerSetLink = (link: InternalLink.InternalLinkStickerSet | InternalLink.InternalLinkEmojiSet) => {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);
   };
@@ -1677,7 +1680,7 @@ export class InternalLinkProcessor {
       [key in InternalLink['_']]?: (link: any) => any
     } = {
       [INTERNAL_LINK_TYPE.MESSAGE]: this.processMessageLink,
-      [INTERNAL_LINK_TYPE.PRIVATE_POST]: this.processPrivatePostLink,
+      [INTERNAL_LINK_TYPE.PRIVATE_POST]: this.processPrivatePostLinkClick,
       [INTERNAL_LINK_TYPE.EMOJI_SET]: this.processStickerSetLink,
       [INTERNAL_LINK_TYPE.STICKER_SET]: this.processStickerSetLink,
       [INTERNAL_LINK_TYPE.JOIN_CHAT]: this.processJoinChatLink,

@@ -2196,7 +2196,7 @@ const lang = {
   'Yesterday': 'yesterday',
   'LeaveAComment': 'Leave a comment',
   'ViewInChat': 'View in chat',
-  'LinkNotFound': 'Unfortunately, you can\'t access this message. You are not a member of the chat where it was posted.',
+  'LinkNotFound': 'You can\'t open this message. Only members of the chat where it was posted can see it.',
   'Create': 'Create',
   'ViewDiscussion': 'View discussion',
   'MessageScheduledUntilOnline': 'Scheduled until online',

@@ -3,8 +3,13 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import rootScope from '@lib/rootScope';
 import namedPromises from '@helpers/namedPromises';
 import {toastNew} from '@components/toast';
+import {logger} from '@lib/logger';
 import type {InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
+
+const log = logger('PrivatePostLink');
+// * the server's answers that refuse a channel: asking again gets the same
+const REFUSALS: Set<ErrorType> = new Set(['PEER_ID_INVALID', 'CHANNEL_PRIVATE', 'CHANNEL_INVALID']);
 
 export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
   const managers = bindManagersToSession(rootScope.managers);
@@ -31,9 +36,14 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
       await managers.appChatsManager.resolveChannel(chatId);
       chat = await managers.appChatsManager.getChat(chatId);
     } catch(err) {
-      toastNew({langPackKey: 'LinkNotFound'});
-      throw err;
+      if(!REFUSALS.has((err as ApiError).type)) throw err;
     }
+  }
+
+  // refused just now, or earlier: a former member's channel stays cached as forbidden
+  if(!isBotforum && (!chat || chat._ === 'channelForbidden')) {
+    toastNew({langPackKey: 'LinkNotFound'});
+    return;
   }
 
   return appImManager.op({
@@ -45,5 +55,13 @@ export async function openPrivatePostLink(link: InternalLink.InternalLinkPrivate
     stack: link.stack,
     mediaTimestamp: link.t && +link.t,
     wholeAlbum: link.single === undefined
+  });
+}
+
+// The address bar reports a failure itself and keeps the link for another try; a click has nobody else to.
+export function openPrivatePostLinkFromClick(link: InternalLink.InternalLinkPrivatePost) {
+  return openPrivatePostLink(link).catch((error) => {
+    log.error('opening a private post link failed', error);
+    toastNew({langPackKey: 'Error.AnError'});
   });
 }
