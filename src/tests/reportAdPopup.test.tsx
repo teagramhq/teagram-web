@@ -23,6 +23,7 @@ vi.mock('@helpers/solid/transitionGroup', () => ({
 }));
 
 import rootScope from '@lib/rootScope';
+import liteMode from '@helpers/liteMode';
 import PopupElement from '@components/popups/indexTsx';
 import {showMessageReport} from '@components/popups/reportAd';
 
@@ -62,14 +63,12 @@ const commentStepHeight = () => find('.popup-report-ad-send-button')
 
 describe('the comment step of a message report', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', async(url: unknown) => { console.log('DBGFETCH', String(url), new Error().stack); return new Response(''); });
     vi.useFakeTimers();
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    reportMessages.mockImplementation(async(peerId, mids, option: Uint8Array) => option.length ? (
-      reportMessages.mock.calls.length > 2 ?
-        {_: 'reportResultReported'} :
-        {_: 'reportResultAddComment', option: OPTION, pFlags: {optional: true}}
-    ) : {_: 'reportResultChooseOption', title: 'Report', options: [{text: 'Other', option: OPTION}]});
+    // * the replies of the steps in order: the options, the comment step, then the report taken
+    reportMessages
+    .mockResolvedValueOnce({_: 'reportResultChooseOption', title: 'Report', options: [{text: 'Other', option: OPTION}]})
+    .mockResolvedValueOnce({_: 'reportResultAddComment', option: OPTION, pFlags: {optional: true}})
+    .mockResolvedValue({_: 'reportResultReported'});
     rootScope.managers = {
       appMessagesManager: {reportMessages},
       appStickersManager: {
@@ -102,6 +101,14 @@ describe('the comment step of a message report', () => {
     expect(find('.popup-report-ad.active')).toBeNull();
   });
 
+  test('is sized for the comment step with animations off', async() => {
+    vi.spyOn(liteMode, 'getAnimationLevel').mockReturnValue(0);
+
+    await openCommentStep();
+
+    expect(commentStepHeight()).toBe('213px');
+  });
+
   test('shows the animated emoji when the server has it', async() => {
     getAnimatedEmojiSticker.mockReturnValue({id: 1});
     mocks.wrapSticker.mockImplementation(async({div}: {div: HTMLElement}) => {
@@ -116,6 +123,7 @@ describe('the comment step of a message report', () => {
   });
 
   test('can be used again after the request fails', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {}); // * the popup logs the failure
     await openCommentStep();
     reportMessages.mockRejectedValueOnce({type: 'INTERNAL'});
 
