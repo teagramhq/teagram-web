@@ -28,7 +28,7 @@ import showForwardPopup from '@components/popups/forward';
 import showMyQrCodePopup from '@components/popups/lazyMyQrCode';
 import showPeerProfilePopup from '@components/popups/peerProfile';
 import {showSharingPickerPopup} from '@components/popups/pickUser';
-import showPremiumPopup, {showBusinessPopup} from '@components/popups/premium';
+import showPremiumPopup from '@components/popups/premium';
 import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import showStarsRatingPopup from '@components/popups/starsRating';
 import showStarsPopup from '@components/popups/stars';
@@ -99,7 +99,6 @@ registerHotReloadGuard({
   PasswordInputField,
   PasswordMonkey,
   showPremiumPopup,
-  showBusinessPopup,
   EmoticonsDropdown,
   EmojiTab,
   appDialogsManager,

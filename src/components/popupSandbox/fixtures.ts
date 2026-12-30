@@ -451,14 +451,6 @@ export const premiumPromo: HelpPremiumPromo.helpPremiumPromo = {
   users: [premiumUser]
 };
 
-export const premiumGiftOptions: PremiumGiftCodeOption.premiumGiftCodeOption[] = [3, 6, 12].map((months) => ({
-  _: 'premiumGiftCodeOption',
-  users: 1,
-  months,
-  currency: 'EUR',
-  amount: months * 450
-}));
-
 export const boostsStatus: PremiumBoostsStatus.premiumBoostsStatus = {
   _: 'premium.boostsStatus',
   pFlags: {},

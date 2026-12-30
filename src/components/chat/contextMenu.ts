@@ -1140,16 +1140,6 @@ export default class ChatContextMenu {
         !!this.chat.input.messageInput &&
         await this.managers.appMessagesManager.canEditMessage(this.message, 'text')
     }, {
-      icon: 'plusround',
-      text: 'ChecklistAddTasks',
-      onClick: this.onAddTaskClick,
-      verify: async() => {
-        if(this.message._ !== 'message' || this.message.media?._ !== 'messageMediaToDo') return false
-        if(this.message.pFlags.is_outgoing) return false
-        return this.message.pFlags.out || this.message.media.todo.pFlags.others_can_append
-      }/* ,
-      cancelEvent: true */
-    }, {
       icon: 'factcheck',
       text: (this.mainMessage as Message.message)?.factcheck ? 'EditFactCheck' : 'AddFactCheck',
       onClick: this.onEditFactCheckClick,
@@ -2311,20 +2301,6 @@ export default class ChatContextMenu {
 
   private onStopPoll = () => {
     this.managers.appPollsManager.stopPoll(this.message as Message.message);
-  };
-
-  private onAddTaskClick = async() => {
-    if(!rootScope.premium) {
-      hotReloadGuard.showPremiumPopup();
-      return;
-    }
-
-    const {default: showChecklistPopup} = await import('@components/popups/checklist');
-    showChecklistPopup({
-      chat: this.chat,
-      editMessage: this.message as any,
-      appending: true
-    });
   };
 
   private onForwardClick = async() => {

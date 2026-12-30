@@ -51,7 +51,6 @@ vi.mock('@components/wrappers/peerTitle', () => ({default: async() => document.c
 vi.mock('@components/popups/indexTsx', () => ({default: Object.assign(() => null as any, {CloseButton: () => null as any})}));
 vi.mock('@components/popups/stickers', () => ({default: vi.fn()}));
 vi.mock('@components/popups/giftLink', () => ({shareGiftLink: vi.fn()}));
-vi.mock('@components/premium/premiumOptionsForm', () => ({default: () => null as any}));
 vi.mock('@components/sidebarLeft/tabs/inviteLink', () => ({InviteLink: class {}}));
 vi.mock('@components/mediaViewer', () => ({onMediaCaptionClick: vi.fn()}));
 vi.mock('@hooks/useProfileColors', () => ({
@@ -178,35 +177,6 @@ describe('a custom emoji the server does not have', {timeout: 90_000}, () => {
     expect(mocks.wrapEmojiPattern).toHaveBeenCalled();
     expect(failure).toBeUndefined();
     expect(host.querySelector('canvas')).toBeNull();
-  });
-
-  const showPromo = async(peerId?: PeerId) => {
-    const {default: PromoSlide} = await import('@components/premium/promoSlide');
-    const data = {
-      emojiStatusId: '42',
-      peerId,
-      type: 'premium',
-      isPremiumActive: true,
-      middleware: getMiddleware().get(),
-      features: [],
-      order: [],
-      premiumPromo: {period_options: []}
-    } as any;
-    dispose = render(() => <PromoSlide data={data} onSelectFeature={() => {}} onSelectPeriod={() => {}} onClose={() => {}} />, host);
-    await answered(getCustomEmojiDocument);
-  };
-
-  test('leaves the premium header without the status', async() => {
-    await showPromo();
-
-    expect(getCustomEmojiDocument).toHaveBeenCalledOnce();
-    expect(mocks.wrapSticker).not.toHaveBeenCalled();
-  });
-
-  test('titles the premium popup of a peer without naming a pack', async() => {
-    await showPromo(5 as PeerId);
-
-    await vi.waitFor(() => expect(host.querySelector('.popup-premium-heading-text-container').textContent).toContain('TelegramPremiumPeerTitleEmojiStatusNoPack'));
   });
 
   test('draws no story reaction', async() => {

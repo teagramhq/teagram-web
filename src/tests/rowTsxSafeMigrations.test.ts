@@ -144,15 +144,6 @@ describe('RowTsx migration boundary', () => {
     expect(source).not.toContain('<Row.Subtitle>{props.title}</Row.Subtitle>');
   });
 
-  it('preserves secondary styling for premium option prices', () => {
-    const source = readFileSync(resolve(
-      process.cwd(),
-      'src/components/premium/premiumOptionsForm.tsx'
-    ), 'utf8');
-
-    expect(source).toContain('<RowTsx.RightContent class="row-title-right-secondary">');
-  });
-
   it('keeps imperative siblings outside Solid render roots', () => {
     const payment = readFileSync(resolve(process.cwd(), 'src/components/popups/payment.tsx'), 'utf8');
     const editContact = readFileSync(resolve(

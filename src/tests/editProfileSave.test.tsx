@@ -39,7 +39,6 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({
 }));
 
 vi.mock('@components/solidJsTabs/tabs', () => ({
-  AppChatAutomationTab: class AppChatAutomationTab {},
   AppEditProfileTab: class AppEditProfileTab {}
 }));
 
@@ -246,8 +245,7 @@ function makeTab(options: {
         _: 'userFull',
         about: 'mathematician',
         birthday: undefined
-      },
-      connectedBot: undefined
+      }
     },
     container: content,
     content,
@@ -255,8 +253,7 @@ function makeTab(options: {
     middlewareHelper: {get: vi.fn()},
     managers: {
       appUsersManager,
-      appProfileManager,
-      appBusinessManager: {getConnectedBot: vi.fn().mockResolvedValue(undefined)}
+      appProfileManager
     },
     close: vi.fn()
   };
@@ -474,6 +471,9 @@ describe('profile save outcomes', () => {
     expect((mocks.usernameField.input as HTMLInputElement).readOnly).toBe(false);
     expect(content.innerHTML).not.toContain('AddBirthdayRow');
     expect(content.innerHTML).not.toContain('PersonalChannel');
+    expect(content.innerHTML).not.toContain('BusinessHours');
+    expect(content.innerHTML).not.toContain('BusinessLocation');
+    expect(content.innerHTML).not.toContain('ChatAutomation');
   });
 
   it('closes once after a successful name-only save', async() => {

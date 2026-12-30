@@ -104,8 +104,7 @@ const Settings = () => {
     buttons: [{
       icon: 'edit',
       text: 'EditAccount.Title',
-      // fresh args on every open, so a failed connected-bot request isn't retained
-      onClick: () => tab.slider.createTab(hotReloadGuard.tabs.AppEditProfileTab).open(hotReloadGuard.tabs.getEditProfileInitArgs(true))
+      onClick: () => tab.slider.createTab(hotReloadGuard.tabs.AppEditProfileTab).open(hotReloadGuard.tabs.getEditProfileInitArgs())
     }, {
       icon: 'qr',
       text: 'QRCode.Title',

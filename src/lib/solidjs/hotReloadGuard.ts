@@ -27,7 +27,7 @@ import showForwardPopup from '@components/popups/forward';
 import type showMyQrCodePopup from '@components/popups/myQrCode';
 import showPeerProfilePopup from '@components/popups/peerProfile';
 import {showSharingPickerPopup} from '@components/popups/pickUser';
-import showPremiumPopup, {showBusinessPopup} from '@components/popups/premium';
+import showPremiumPopup from '@components/popups/premium';
 import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import showStarsRatingPopup from '@components/popups/starsRating';
 import showStarsPopup from '@components/popups/stars';
@@ -100,7 +100,6 @@ export type SolidJSHotReloadGuardContextValue = {
   InputFieldTsx: typeof InputFieldTsx;
   PasswordMonkey: typeof PasswordMonkey;
   showPremiumPopup: typeof showPremiumPopup;
-  showBusinessPopup: typeof showBusinessPopup;
   EmoticonsDropdown: typeof EmoticonsDropdown;
   EmojiTab: typeof EmojiTab;
   appDialogsManager: AppDialogsManager;

@@ -1,12 +1,11 @@
 /*
- * Premium, limits, Stars and boosts.
+ * Limits, Stars and boosts.
  *
  * Popup modules are imported inside `open()` — see the note in `confirmations.ts`.
  */
 
 import noop from '@helpers/noop';
 import {defineStories} from '../registry';
-import {premiumGiftOptions} from '../fixtures';
 
 defineStories('Premium & Stars', [
   {
@@ -34,39 +33,6 @@ defineStories('Premium & Stars', [
     open: async(ctx) => {
       const {showChannelsTooMuchPopup} = await import('@components/popups/channelsTooMuch');
       showChannelsTooMuchPopup().catch(noop);
-    }
-  },
-  {
-    id: 'premium/boarding',
-    title: 'Telegram Premium',
-    open: async(ctx) => {
-      const {default: showPremiumPopup} = await import('@components/popups/premium');
-      showPremiumPopup();
-    }
-  },
-  {
-    id: 'premium/feature',
-    title: 'Telegram Premium — one feature',
-    open: async(ctx) => {
-      const {default: showPremiumPopup} = await import('@components/popups/premium');
-      showPremiumPopup({feature: 'stories'});
-    }
-  },
-  {
-    id: 'premium/business',
-    title: 'Telegram Business',
-    open: async(ctx) => {
-      const {showBusinessPopup} = await import('@components/popups/premium');
-      showBusinessPopup();
-    }
-  },
-  {
-    id: 'giftPremium',
-    fixtureOnly: true,
-    title: 'Gift Premium',
-    open: async(ctx) => {
-      const {default: showGiftPremiumPopup} = await import('@components/popups/giftPremium');
-      showGiftPremiumPopup(ctx.peer('private'), premiumGiftOptions);
     }
   },
   {

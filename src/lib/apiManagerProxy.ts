@@ -1832,10 +1832,9 @@ class ApiManagerProxy extends MTProtoMessagePort {
     });
   }
 
+  /** The server sells no Premium, so whatever upstream hides where it can't be bought stays hidden. */
   public isPremiumPurchaseBlocked(): MaybePromise<boolean> {
-    return callbackify(this.getAppConfig(), (appConfig) => {
-      return !!appConfig.premium_purchase_blocked;
-    });
+    return true;
   }
 
   public async hasSomeonePremium() {

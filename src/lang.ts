@@ -1421,7 +1421,7 @@ const lang = {
   'MultiAccount.SwitchFailedTitle': 'Account unavailable',
   'MultiAccount.SwitchFailed': 'No change.',
   'MultiAccount.TryAgain': 'Try again',
-  'MultiAccount.AccountsLimitDescription': 'You have reached the limit of **3** connected accounts. You can add more by subscribing to **Telegram Premium**.',
+  'MultiAccount.AccountsLimitDescription': 'You have reached the limit of **3** connected accounts.',
   'CtrlFSearchTipMac': 'Tip: Use **Cmd+F** to open Search',
   'InviteViaLink.Title': 'Invite via Link',
   'InviteViaLink.Subtitle': {
