@@ -433,6 +433,19 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(toastNew).not.toHaveBeenCalled();
   });
 
+  test.each(['article', 'location'] as const)('mounts no editor in a composer destroyed while %s loads it', async(entry) => {
+    const {input} = mountComposer();
+    const items = await openAttachMenu(input);
+    simulateClick(items[entry]);
+    const load: Promise<void> = (input as any).richMessageInputLoad;
+    expect(load).toBeDefined();
+    input.destroy();
+
+    await load;
+    expect(editorOf(input)).toBeUndefined();
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+  });
+
   test('says so when Article, chosen before the editor is ready, turns out to be off', async() => {
     const {input} = mountComposer();
     const {location} = await openAttachMenu(input);

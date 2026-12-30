@@ -396,8 +396,10 @@ export default class ChatInput {
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
+    // taken now: a destroyed helper hands out a live guard again
+    const middleware = this.middlewareHelper.get();
     this.richMessageInputLoad = import('@components/chat/richMessageComposer').then(({default: RichMessageInput, createChatServices}) => {
-      if(!this.middlewareHelper.get()()) return;
+      if(!middleware()) return;
       const {value, entities, caretPos} = getRichValueWithCaret(this.inputField.input, true, true);
       const hadFocus = this.messageInput.ownerDocument.activeElement === this.messageInput;
       runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(
@@ -405,7 +407,7 @@ export default class ChatInput {
         this.createRichMessageInputOptions(createChatServices(
           this, () => this.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP
         ))
-      ), this.middlewareHelper.get()));
+      ), middleware));
       if(value || entities?.length) this.messageInputField.setValueSilently({text: value, entities});
       if(hadFocus) {
         if(caretPos >= 0) this.messageInputEditor?.replaceTextRange(caretPos, caretPos, '');
