@@ -24,7 +24,7 @@ type Dependencies = {
   // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
   startLinkedSelection: (
     host: string,
-    onSelected: (host: string) => Promise<boolean | void>,
+    onSelected: (host: string) => Promise<boolean | void | OwnServerKeyError>,
     refused?: OwnServerKeyError
   ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
@@ -75,6 +75,11 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
       }
       return false;
     },
-    startSelection: (onSelected) => dependencies.startLinkedSelection(host, onSelected, refused)
+    startSelection: (onSelected) => dependencies.startLinkedSelection(host, async(selected) => {
+      // only what this switch is shown: an earlier refusal is not its answer
+      refused = undefined;
+      const switched = await onSelected(selected);
+      return switched === false && refused ? refused : switched;
+    }, refused)
   });
 }

@@ -84,6 +84,18 @@ export async function rejectPendingPrivateUsernameInviteHandoff(
   }
 }
 
+export async function discardPendingPrivateUsernameInviteHandoff() {
+  // * the slot stays reserved for the newer link, though the window name that said so goes
+  reserveInviteSlot();
+  try {
+    const {discardPrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+    return discardPrivateUsernameInviteAccountHandoff(window);
+  } catch(error) {
+    console.error('could not discard the older private username invite handoff', error);
+    return false;
+  }
+}
+
 export function hasDeferredPrivateUsernameInviteAccountHandoff() {
   return privateInviteHandoffPending && !crossServerProfilePending &&
     new URLSearchParams(location.search).has('account');

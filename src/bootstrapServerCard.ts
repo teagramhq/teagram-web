@@ -71,8 +71,9 @@ export type ServerCardDependencies = {
 
 type Card = {view: BootSignInCard, text: BootText};
 type Attempt = {signal: AbortSignal, current: () => boolean};
-// `false` when the server could not be switched to, which leaves the card to try again
-type OnSelected = (host: string) => Promise<boolean | void>;
+// `false`, or the key shown when it is not an expected one, when the server could not be switched to,
+// which leaves the card to try again
+type OnSelected = (host: string) => Promise<boolean | void | OwnServerKeyError>;
 // what a press of "Next" or "Create account" asked for; a check the page starts by itself asks nothing
 type Pressed = {register: boolean, name: string};
 const NOT_PRESSED: Pressed = {register: false, name: ''};
@@ -1110,7 +1111,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           fail('Teagram.Server.SaveFailed');
           return;
         }
-        if(await onSelected(host) === false && attempt.current()) fail('Teagram.Server.Unreachable', true);
+        const switched = await onSelected(host);
+        if(!attempt.current()) return;
+        if(switched instanceof OwnServerKeyError) failDiscovery(host, switched);
+        else if(switched === false) fail('Teagram.Server.Unreachable', true);
         return;
       }
 

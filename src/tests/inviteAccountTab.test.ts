@@ -2,6 +2,7 @@ import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest
 import {OwnServerKeyError} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {decodeV1InviteSecret} from '@/lib/fragmentLink';
+import {RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS} from '@helpers/capturePrivateUsernameInvite';
 import {createInviteTab} from './helpers/inviteTab';
 import {chatLink, inviteLink} from './helpers/fragmentLink';
 
@@ -128,6 +129,7 @@ async function start() {
 }
 
 const inviteSent = () => expect.objectContaining({type: 'invite-secret'});
+const inviteDropped = () => expect.objectContaining({type: 'invite-secret-superseded'});
 
 // the app, as its registration form takes the invite. `taken` answers what it got
 function appTakingTheInvite() {
@@ -194,9 +196,32 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
 
     expect(await taken.mock.results[0].value).toBeUndefined();
     expect(location.hash).toBe(chatLink());
-    // acknowledged, as a rejected invite has its sender close this tab
-    expect(account.tab.postMessage).toHaveBeenCalledExactlyOnceWith(inviteSent(), expect.any(String));
+    // dropped, not rejected: a rejected invite has its sender close this tab
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
     expect(account.tab.close).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
+  it('keeps the tab of a newer invite past the older one\'s timeout', async() => {
+    mocks.resolveServerProfile.mockRejectedValue(new OwnServerKeyError('b'.repeat(64)));
+    vi.useFakeTimers();
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    await start();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await openLink(inviteLink(OWN));
+    await vi.advanceTimersByTimeAsync(RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS);
+    await sent.done;
+
+    expect(account.tab.close).not.toHaveBeenCalled();
+    expect(window.name).toBe('');
+    // the slot stays this invite's, though the tab no longer carries the older one's name
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    expect(capture.isInviteReservedSlot()).toBe(true);
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
     expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 });
@@ -206,13 +231,17 @@ describe('a linked tab whose invite waits for "Try again"', () => {
   const id = 'custom-' + 'a'.repeat(64);
 
   // the tab, on its card after a check that failed. `transferred` is what the invite's sender is told
-  async function blockedLinkedTab() {
+  async function blockedLinkedTab(host = OTHER) {
     mocks.getRuntimeServerId.mockReturnValue(id);
-    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER, id));
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(host, id));
     const {preparePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
-    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET, window, {targetHost: OTHER});
+    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET, window, {
+      // an invite without a host is Teagram's own server's
+      targetHost: host === OTHER ? host : undefined,
+      timeoutMs: RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS
+    });
     const transferred = handoff.transferTo(new URL('/?__tg_cross_server_profile=1', location.origin));
-    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: OTHER, ready: false}));
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host, ready: false}));
     account.arrive('/?__tg_cross_server_profile=1');
     await start();
     await vi.waitFor(() => expect(button('Try again')).toBeDefined());
@@ -229,11 +258,65 @@ describe('a linked tab whose invite waits for "Try again"', () => {
     await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
     expect(taken).not.toHaveBeenCalled();
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
     expect(account.tab.postMessage).not.toHaveBeenCalled();
 
     button('Try again').click();
     await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
     expect(await taken.mock.results[0].value).toBe(newer);
+  });
+
+  it.each([
+    ['an invite', newer],
+    ['a chat link', chatLink(OTHER)]
+  ])('has its sender drop the older invite at once after %s, so a reload is not handed it', async(_name, link) => {
+    const taken = appTakingTheInvite();
+    const {transferred} = await blockedLinkedTab();
+
+    await openLink(link);
+
+    expect(await transferred).toBe(true);
+    expect(window.name).toBe('');
+    // the tab is reloaded before any check of the server passed, and the next one passes
+    document.body.replaceChildren();
+    location.hash = '';
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: OTHER, ready: true}));
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER, id));
+    await start();
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBeUndefined();
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+    expect(account.tab.close).not.toHaveBeenCalled();
+  });
+
+  it('is left open by the older invite\'s timeout after a newer invite', async() => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    const {transferred} = await blockedLinkedTab();
+
+    await openLink(newer);
+    await vi.advanceTimersByTimeAsync(RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS);
+
+    // a transfer that failed is what has the sender close this tab
+    expect(await transferred).toBe(true);
+    expect(account.tab.close).not.toHaveBeenCalled();
+  });
+
+  it('says the key is not the expected one when the switch in this document is shown such a key', async() => {
+    const taken = appTakingTheInvite();
+    await blockedLinkedTab('server.teagram.io');
+    await openLink(chatLink());
+    mocks.resolveServerProfile
+    .mockResolvedValueOnce(profile('server.teagram.io', id))
+    .mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64)));
+
+    button('Try again').click();
+
+    await vi.waitFor(() => expect(card().textContent).toContain('doesn\'t match the one this page expects'));
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(3);
+    expect(button('Try again')?.disabled).toBe(false);
+    expect(taken).not.toHaveBeenCalled();
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
   });
 
   it.each([

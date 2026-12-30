@@ -30,7 +30,12 @@ import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import '@lib/commonStateStorage';
 import '@/materialize.scss';
 import '@/scss/style.scss';
-import {getCapturedPrivateUsernameInvite, getPrivateUsernameInviteCaptureCount, PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX} from '@helpers/capturePrivateUsernameInvite';
+import {
+  getCapturedPrivateUsernameInvite,
+  getPrivateUsernameInviteCaptureCount,
+  PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX,
+  subscribeToCapturedPrivateUsernameInviteFragment
+} from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
@@ -283,6 +288,22 @@ const noteOpenedLink = () => {
 };
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
+// The sender of an invite holds it for this tab until a check of its server passes. A link opened
+// before that is newer: the sender drops its invite at once, so no reload is handed it and its
+// timeout does not close this tab
+function leaveOlderInviteForNewerLink() {
+  if(!window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
+  const onLink = (): void => {
+    if(!openedLinkSinceStartup() || !window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
+    void import('@helpers/privateUsernameInviteAccountHandoff')
+    .then(({discardPendingPrivateUsernameInviteHandoff}) => discardPendingPrivateUsernameInviteHandoff())
+    .catch((error) => console.error('Could not leave the older invite', error));
+  };
+  window.addEventListener('hashchange', onLink);
+  subscribeToCapturedPrivateUsernameInviteFragment(onLink);
+  onLink();
+}
+
 function getServerCard() {
   return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
     startupCaptures,
@@ -479,9 +500,13 @@ async function boot() {
       addError(card, 'The account tab could not confirm which server to use.');
       return;
     }
+    // not before this: the profile is told apart by the transfer name
+    leaveOlderInviteForNewerLink();
     await bootReservedInviteAccountProfile(profile, true);
     return;
   }
+
+  leaveOlderInviteForNewerLink();
 
   const accountProfile = hasPrivateUsernameInviteAccountProfileContext() ?
     (await import('@helpers/privateUsernameInviteAccountHandoff')).readPrivateUsernameInviteAccountProfileContext() : undefined;

@@ -11,7 +11,7 @@ const TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f
 const TRANSFER_TIMEOUT_MS = 15_000;
 
 type InviteHandoffMessage = {
-  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
+  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected' | 'invite-secret-superseded',
   transferId: string,
   reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server',
   fragment?: string
@@ -86,6 +86,8 @@ export function preparePrivateUsernameInviteAccountHandoff(
     }
 
     if(event.data.type === 'invite-secret-received' && secretSent) finish(true);
+    // a newer link took its place in the target: it is done with here, and that tab stays open
+    if(event.data.type === 'invite-secret-superseded') finish(true);
     if(event.data.type === 'invite-secret-rejected') {
       try {
         if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
@@ -229,10 +231,8 @@ export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Windo
   return targetWindow.name.startsWith(TRANSFER_NAME_PREFIX);
 }
 
-export function rejectPrivateUsernameInviteAccountHandoff(
-  targetWindow: Window = window,
-  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
-) {
+// takes the transfer name off the window, so that no later start of it asks the sender again
+function answerPendingHandoff(targetWindow: Window, answer: Omit<InviteHandoffMessage, 'transferId'>) {
   const transferName = targetWindow.name;
   if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;
   const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
@@ -240,13 +240,21 @@ export function rejectPrivateUsernameInviteAccountHandoff(
   targetWindow.name = '';
   if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
   try {
-    opener.postMessage({
-      type: 'invite-secret-rejected',
-      ...(reason ? {reason} : {}),
-      transferId
-    } satisfies InviteHandoffMessage, targetWindow.location.origin);
+    opener.postMessage({...answer, transferId} satisfies InviteHandoffMessage, targetWindow.location.origin);
   } catch{
     return false;
   }
   return true;
+}
+
+export function rejectPrivateUsernameInviteAccountHandoff(
+  targetWindow: Window = window,
+  reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
+) {
+  return answerPendingHandoff(targetWindow, {type: 'invite-secret-rejected', ...(reason ? {reason} : {})});
+}
+
+// The invite the sender still holds is older than a link opened in this tab: the sender drops it
+export function discardPrivateUsernameInviteAccountHandoff(targetWindow: Window = window) {
+  return answerPendingHandoff(targetWindow, {type: 'invite-secret-superseded'});
 }
