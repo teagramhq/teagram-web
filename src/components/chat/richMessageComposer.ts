@@ -8,19 +8,24 @@ import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {ChatRights} from '@appManagers/appChatsManager';
 
-type ChatServices = Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities' | 'isAiHidden' | 'onReadOnlyClick'>;
+export type ChatServices = Required<Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities' | 'isAiHidden' | 'onReadOnlyClick' | 'captureContext' | 'ai'>>;
+
+/** What of the chat's composer those services read. */
+type ChatServicesHost = Pick<ChatInput, 'chat' | 'managers' | 'inputState' | 'getAiEditorContext'> & {attachChoice: Pick<ChatInput['attachChoice'], 'get'>};
 
 // the composer loads this for its editor: what only the editor needs stays out of the app's startup
 export {default} from '@components/richMessageInput';
 
 /** What the editor of a chat's composer asks the chat and the server for. */
 export function createChatServices(
-  input: ChatInput,
+  input: ChatServicesHost,
   captureContext: () => () => boolean,
   deniedLangKeys: {[action in ChatRights]?: LangPackKey}
 ): ChatServices {
   const {chat, managers} = input;
   return {
+    captureContext,
+    ai: input.getAiEditorContext(),
     isAiHidden: () => input.inputState.store.messageCount !== 1,
     onReadOnlyClick: () => toastNew({langPackKey: chat.isTemporaryThread ? 'WaitForTopicCreation' : deniedLangKeys.send_plain}),
     media: {
@@ -48,7 +53,7 @@ export function createChatServices(
       }
     },
     canInsertMap: async() => {
-      const request = input.attachEditorRequest;
+      const isLatest = input.attachChoice.get();
       let available = false;
       try {
         available = await managers.appMessagesManager.isRichMessageMapAvailable();
@@ -59,7 +64,7 @@ export function createChatServices(
       }
 
       // what opened over the chat meanwhile gets no picker, popup or notice
-      if(request !== input.attachEditorRequest) return false;
+      if(!isLatest()) return false;
       if(!available) {
         toastNew({langPackKey: 'Error.AnError'});
         return false;

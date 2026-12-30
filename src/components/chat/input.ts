@@ -1,4 +1,5 @@
 import type {RichMessageInputController, RichMessageInputOptions} from '@components/richMessageInput';
+import type {ChatServices} from '@components/chat/richMessageComposer';
 import createAiEditorContext from '@components/chat/inputState/createAiEditorContext';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import getDocumentInput from '@appManagers/utils/docs/getDocumentInput';
@@ -292,14 +293,26 @@ function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageIn
     chat.monoforumThreadId === monoforumThreadId && messageInput.isConnected;
 }
 
+/**
+ * What an attach menu check that failed answers. A flow the tab has left still stops the menu, as
+ * `verifyMenuItem` has it.
+ */
+function answerFailedCheck(what: string, answer: boolean) {
+  return (error: unknown) => {
+    if((error as ApiError)?.type === 'MIDDLEWARE') throw error;
+    console.error('Failed to read ' + what, error);
+    return answer;
+  };
+}
+
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
   private richMessageInputLoad: Promise<void>;
   /**
-   * @internal — read by the composer's editor services too. Moves on with each attach menu choice and on
-   * leaving the chat: what waits for the editor then does nothing
+   * @internal — the composer's editor services read it too. Cleaned by each attach menu choice and on
+   * leaving the chat: what waits for the editor then does nothing.
    */
-  public attachEditorRequest = 0;
+  public readonly attachChoice = getMiddleware();
   private inputField: InputFieldAnimated;
   public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
   private get messageInputEditor() {return this.richMessageInput?.editor;}
@@ -308,13 +321,14 @@ export default class ChatInput {
 
   public getAiEditorContext() {return createAiEditorContext(this);}
 
-  private captureMessageInputContext() {
+  /** `followsValue`: whether the field's content being replaced makes it another one. */
+  private captureMessageInputContext(followsValue = true) {
     const {peerId, threadId} = this.chat;
     const editMsgId = this.editMsgId;
     const inputGeneration = this.inputValueGeneration;
     const middleware = this.getMiddleware();
     return () => middleware() && this.chat.peerId === peerId && this.chat.threadId === threadId &&
-      this.editMsgId === editMsgId && this.inputValueGeneration === inputGeneration;
+      this.editMsgId === editMsgId && (!followsValue || this.inputValueGeneration === inputGeneration);
   }
 
   private mountMessageInput() {
@@ -353,16 +367,14 @@ export default class ChatInput {
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
 
-  private createRichMessageInputOptions(chatServices: Partial<RichMessageInputOptions>): RichMessageInputOptions {
+  private createRichMessageInputOptions(chatServices: ChatServices): RichMessageInputOptions {
     return {
       layoutElement: this.chatInput,
       expandable: this.hasExpandedEditor,
       fieldInstance: this.inputField,
       row: this.newMessageWrapper,
       content: this.inputMessageContainer,
-      captureContext: () => this.captureMessageInputContext(),
       ...chatServices,
-      ai: this.getAiEditorContext(),
       onSubmit: () => {void this.sendMessage();},
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
       onExpandedChange: (expanded) => {
@@ -426,12 +438,10 @@ export default class ChatInput {
   private canWriteRichMessage(): MaybePromise<boolean> {
     if(this.richMessageInput) return this.richMessageInput.canWriteRich;
     // no answer counts as yes, as it does for the editor
-    return this.managers.appMessagesManager.getRichMessagePostingState().then(({available}) => available, (error) => {
-      // a flow the tab has left still stops the menu, as `verifyMenuItem` has it
-      if((error as ApiError)?.type === 'MIDDLEWARE') throw error;
-      console.error('Failed to read the rich message posting state', error);
-      return true;
-    });
+    return this.managers.appMessagesManager.getRichMessagePostingState().then(
+      ({available}) => available,
+      answerFailedCheck('the rich message posting state', true)
+    );
   }
 
   /**
@@ -439,11 +449,12 @@ export default class ChatInput {
    * the entry after all, or where the field or the choice has moved on meanwhile.
    */
   private async loadMessageInputForAttach(isOffered: (input: RichMessageInputController) => boolean) {
-    const isCurrent = this.captureMessageInputContext();
-    const request = this.attachEditorRequest;
+    // a draft applied or a send clearing the field meanwhile leaves the choice standing
+    const isCurrent = this.captureMessageInputContext(false);
+    const isLatest = this.attachChoice.get();
     await this.ensureRichMessageInput();
     await this.richMessageInput?.richReady;
-    if(!isCurrent() || request !== this.attachEditorRequest) return false;
+    if(!isCurrent() || !isLatest()) return false;
     if(!this.messageInputEditor || !isOffered(this.richMessageInput)) {
       toastNew({langPackKey: 'Error.AnError'});
       return false;
@@ -1519,7 +1530,8 @@ export default class ChatInput {
       verify: async() => {
         if(this.editMsgId || this.chat.isPreview) return false;
         const {appMessagesManager} = this.managers;
-        return await this.canWriteRichMessage() && appMessagesManager.isRichMessageMapAvailable();
+        return await this.canWriteRichMessage() &&
+          appMessagesManager.isRichMessageMapAvailable().catch(answerFailedCheck('the map availability', false));
       }
     }, {
       // opens the expanded editor even when it is empty, where the expand button is not shown yet
@@ -1635,7 +1647,7 @@ export default class ChatInput {
     this.attachMenuButtons.forEach((button) => {
       const {onClick} = button;
       button.onClick = (e) => {
-        ++this.attachEditorRequest;
+        this.attachChoice.clean();
         return onClick(e);
       };
     });
@@ -1672,7 +1684,7 @@ export default class ChatInput {
             richMessageAction: 'attachBot',
             regularText: wrapEmojiText(attachMenuBot.short_name),
             onClick: () => {
-              ++this.attachEditorRequest;
+              this.attachChoice.clean();
               this.chat.openWebApp({attachMenuBot, fromAttachMenu: true});
             },
             iconDoc: icon?.icon as MyDocument,
@@ -2085,7 +2097,7 @@ export default class ChatInput {
     this.listenerSetter.add(this.appImManager)('peer_changing', (chat) => {
       if(this.chat !== chat) return;
       // another direct messages thread of the channel keeps the peer and thread the field's context knows
-      ++this.attachEditorRequest;
+      this.attachChoice.clean();
       if(this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion) {
         this.saveDraft();
       }
@@ -2094,7 +2106,7 @@ export default class ChatInput {
     this.listenerSetter.add(this.appImManager)('chat_changing', ({from, to}) => {
       if(this.chat === from) {
         // this chat stays mounted under the next one, so its own context does not move on
-        if(from !== to) ++this.attachEditorRequest;
+        if(from !== to) this.attachChoice.clean();
         this.autocompleteHelperController.toggleListNavigation(false);
       } else if(this.chat === to) {
         this.autocompleteHelperController.toggleListNavigation(true);
@@ -2103,7 +2115,7 @@ export default class ChatInput {
 
     this.listenerSetter.add(this.appImManager)('tab_changing', (tabId) => {
       // a phone shows one column: the chat is off screen there, and stays mounted
-      if(tabId !== APP_TABS.CHAT && mediaSizes.activeScreen === ScreenSize.mobile) ++this.attachEditorRequest;
+      if(tabId !== APP_TABS.CHAT && mediaSizes.activeScreen === ScreenSize.mobile) this.attachChoice.clean();
     });
 
     this.listenerSetter.add(rootScope)('scheduled_delete', ({peerId, mids}) => {
@@ -4650,7 +4662,7 @@ export default class ChatInput {
       // type. Switching voice ↔ video is done via the button's context menu
       // (right-click / long-press), not by clicking.
       // what waits for the editor would cover the recording's controls
-      ++this.attachEditorRequest;
+      this.attachChoice.clean();
       this.recordingController.startActive();
     }
   };

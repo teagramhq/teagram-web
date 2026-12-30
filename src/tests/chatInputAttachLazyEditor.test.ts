@@ -1,16 +1,12 @@
-import '@/tests/mocks/chatInputIntegrationUi';
-import {onTestFinished, vi} from 'vitest';
-import ChatInput from '@components/chat/input';
-import {ChatType} from '@components/chat/chatType';
-import I18n from '@lib/langPack';
-import {getMiddleware} from '@helpers/middleware';
+import {mountComposer, openAttachMenu, type Setup} from '@/tests/helpers/attachMenuComposer';
+import {afterEach, onTestFinished, vi} from 'vitest';
+import type ChatInput from '@components/chat/input';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import contextMenuController from '@helpers/contextMenuController';
 import showRichMessageLocationPicker from '@components/popups/richMessageLocation';
 import {simulateClickEvent as simulateClick} from '@helpers/dom/clickEvent';
-import EventListenerBase from '@helpers/eventListenerBase';
 import deferredPromise from '@helpers/cancellablePromise';
 import makeError from '@helpers/makeError';
 import verifyMenuItem from '@helpers/verifyMenuItem';
@@ -41,78 +37,15 @@ vi.mock('@components/richMessageInput', async(importOriginal) => {
 const LOAD = {timeout: 30_000};
 vi.setConfig({testTimeout: 60_000});
 
+afterEach(() => {
+  mocks.failLoad = false;
+  mocks.showPremiumPopup.mockClear();
+  vi.mocked(toastNew).mockClear();
+  vi.mocked(showRichMessageLocationPicker).mockClear();
+});
+
 // the editor mounts under the app's top level, which holds nothing it needs here
 registerHotReloadGuard({showPremiumPopup: mocks.showPremiumPopup});
-
-type Setup = {
-  isPreview?: boolean,
-  richAvailable?: boolean,
-  mapAvailable?: boolean,
-  editMsgId?: number
-};
-
-function mountComposer({isPreview = false, richAvailable = true, mapAvailable = true, editMsgId}: Setup = {}) {
-  const previousManagers = rootScope.managers;
-  const previousPremium = rootScope.premium;
-  rootScope.premium = true;
-  rootScope.managers = {
-    apiManager: {getConfig: async() => ({message_length_max: 4096}), getAppConfig: async() => ({})},
-    appAttachMenuBotsManager: {getAttachMenuBots: async(): Promise<unknown[]> => []},
-    appSavedMusicManager: {getMyIds: async(): Promise<unknown[]> => []},
-    appMessagesManager: {
-      getRichMessagePostingState: async() => ({mode: richAvailable ? 'enabled' : 'disabled', available: richAvailable, allowed: richAvailable}),
-      isRichMessageMapAvailable: async() => mapAvailable
-    }
-  } as unknown as typeof rootScope.managers;
-  const chat = {
-    type: ChatType.Chat,
-    peerId: 42 as PeerId,
-    isPreview,
-    appConfig: {},
-    container: document.createElement('div'),
-    canSend: async() => true,
-    canGiftPremium: async() => false,
-    bubbles: {getMiddleware: () => () => true, scrollable: {loadedAll: {bottom: false}}},
-    destroyMiddlewareHelper: getMiddleware(),
-    isTemporaryThread: false
-  };
-  const input = new ChatInput(chat as unknown as ChatInput['chat'], undefined, rootScope.managers as unknown as ChatInput['managers'], 'chat-input-main');
-  const appImManager = new EventListenerBase<{
-    chat_changing: (details: {from: unknown, to: unknown}) => void,
-    tab_changing: (tabId: APP_TABS) => void,
-    peer_changing: (chat: unknown) => void
-  }>();
-  input.excludeParts = {reply: true, emoticons: true, mentionButton: true, scheduled: true, replyMarkup: true, botCommands: true};
-  Object.assign(input, {
-    chatInput: document.createElement('div'),
-    rowsWrapper: document.createElement('div'),
-    editMsgId,
-    emoticonsDropdown: undefined,
-    controlContainer: document.createElement('div'),
-    appImManager,
-    inputState: {set: vi.fn(), store: {messageCount: 1}},
-    onMessageInput: vi.fn(),
-    updateSendBtn: vi.fn(),
-    autocompleteHelperController: {destroy: vi.fn(), hideOtherHelpers: vi.fn()},
-    placeholderParamsMiddlewareHelper: {destroy: vi.fn()}
-  });
-  input.constructPeerHelpers();
-  input.chatInput.append((input as any).rowsWrapper);
-  document.body.append(input.chatInput);
-  onTestFinished(() => {
-    contextMenuController.close();
-    input.destroy();
-    input.chatInput.remove();
-    document.querySelectorAll('.btn-menu').forEach((menu) => menu.remove());
-    rootScope.managers = previousManagers;
-    rootScope.premium = previousPremium;
-    mocks.failLoad = false;
-    vi.mocked(toastNew).mockClear();
-    vi.mocked(showRichMessageLocationPicker).mockClear();
-    mocks.showPremiumPopup.mockClear();
-  });
-  return {input, chat, appImManager};
-}
 
 const editorOf = (input: ChatInput) => (input as any).richMessageInput;
 
@@ -130,40 +63,7 @@ function deferPostingState() {
   return (available = true) => state.resolve({mode: 'enabled', available, allowed: available});
 }
 
-async function openAttachMenu(input: ChatInput) {
-  simulateClick(input.attachMenu);
-  const items = await vi.waitFor(() => {
-    const items = Array.from(document.querySelectorAll<HTMLElement>('.btn-menu.active .btn-menu-item'));
-    expect(items.length).toBeGreaterThan(0);
-    return items;
-  });
-  const find = (key: 'Chat.Input.Attach.Article' | 'AttachLocation') => items.find((item) => item.textContent.includes(I18n.format(key, true)));
-  return {article: find('Chat.Input.Attach.Article'), location: find('AttachLocation')};
-}
-
-// * the editor's module stays in the registry once imported, so what may not load it goes first
 describe('the attach menu around the lazy rich editor', () => {
-  test('lists Article and Location without loading the editor', async() => {
-    const {input} = mountComposer();
-    const {article, location} = await openAttachMenu(input);
-    expect(article).toBeDefined();
-    expect(location).toBeDefined();
-    expect(mocks.editorLoaded).not.toHaveBeenCalled();
-  });
-
-  test.each<[string, Setup, boolean, boolean]>([
-    ['a preview chat', {isPreview: true}, false, false],
-    ['a message being edited', {editMsgId: 1}, true, false],
-    ['rich posting is unavailable', {richAvailable: false}, false, false],
-    ['maps are unavailable', {mapAvailable: false}, true, false]
-  ])('where %s, offers only what the loaded editor would', async(_name, setup, hasArticle, hasLocation) => {
-    const {input} = mountComposer(setup);
-    const {article, location} = await openAttachMenu(input);
-    expect(!!article).toBe(hasArticle);
-    expect(!!location).toBe(hasLocation);
-    expect(mocks.editorLoaded).not.toHaveBeenCalled();
-  });
-
   test('lists both entries and logs why when the posting state cannot be read', async() => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     onTestFinished(() => error.mockRestore());
@@ -174,6 +74,18 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(article).toBeDefined();
     expect(location).toBeDefined();
     expect(error).toHaveBeenCalledWith('Failed to read the rich message posting state', stateError);
+  });
+
+  test('leaves Location out and logs why when the map availability cannot be read', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const mapError = new Error('offline');
+    const {input} = mountComposer();
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = async() => {throw mapError;};
+    const {article, location} = await openAttachMenu(input);
+    expect(article).toBeDefined();
+    expect(location).toBeUndefined();
+    expect(error).toHaveBeenCalledWith('Failed to read the map availability', mapError);
   });
 
   test('choosing Article loads the editor and opens it expanded with the caret in it, keeping the text', async() => {
@@ -329,8 +241,8 @@ describe('the attach menu around the lazy rich editor', () => {
     ['another direct messages thread of the channel opens', ({input, chat, appImManager}) => {
       // only the thread's peer differs: `peerId` and `threadId` stay, and so does the field's own context
       input.saveDraft = vi.fn();
-      appImManager.dispatchEvent('peer_changing', chat);
       Object.assign(chat, {monoforumThreadId: 43});
+      appImManager.dispatchEvent('peer_changing', chat);
     }]
   ])('drops a choice when %s while the editor loads', async(_name, leave) => {
     const mounted = mountComposer();
@@ -446,6 +358,47 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
   });
 
+  /** A draft of this chat saved elsewhere, as the server reports it. */
+  const receiveDraft = () => rootScope.dispatchEventSingle('draft_updated', {
+    peerId: 42 as PeerId,
+    threadId: undefined,
+    monoforumThreadId: undefined,
+    draft: {_: 'draftMessage', pFlags: {}, message: 'from elsewhere', date: 1},
+    force: false
+  });
+  const replaceField: [string, (input: ChatInput) => void, string][] = [
+    ['a draft update arrives', () => receiveDraft(), 'from elsewhere'],
+    ['a sent message clears the field', (input) => (input as any).clearInput(), '']
+  ];
+
+  test.each(replaceField)('still opens Article where %s while the editor loads', async(_name, replace, text) => {
+    const {input} = mountComposer();
+    const {article} = await openAttachMenu(input);
+    simulateClick(article);
+    replace(input);
+
+    await editorSettled(input);
+    await vi.waitFor(() => expect(input.isRichMessageEditorExpanded()).toBe(true), LOAD);
+    await vi.waitFor(() => expect(input.messageInput.textContent).toBe(text), LOAD);
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
+  test.each(replaceField)('still inserts the place where %s while the editor loads', async(_name, replace, text) => {
+    const {input} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    // the worker answers the map check a while later
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = () => new Promise((resolve) => setTimeout(resolve, 50, true));
+    simulateClick(location);
+    replace(input);
+
+    await editorSettled(input);
+    const editor = () => (input as any).messageInputEditor;
+    await vi.waitFor(() => expect(editor().getRichMessage({draft: true}).input.blocks.map((block: {_: string}) => block._)).toContain('inputPageBlockMap'), LOAD);
+    expect(showRichMessageLocationPicker).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(input.messageInput.textContent).toContain(text), LOAD);
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
   test('says so when Article, chosen before the editor is ready, turns out to be off', async() => {
     const {input} = mountComposer();
     const {location} = await openAttachMenu(input);
@@ -470,6 +423,19 @@ describe('the attach menu around the lazy rich editor', () => {
 
     await editorSettled(input);
     expect(input.messageInput.getAttribute('contenteditable')).toBe('false');
+  });
+
+  test('logs why when the loading editor cannot read the posting state', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const stateError = new Error('offline');
+    const {input} = mountComposer();
+    const {article} = await openAttachMenu(input);
+    rootScope.managers.appMessagesManager.getRichMessagePostingState = async() => {throw stateError;};
+    simulateClick(article);
+
+    await editorSettled(input);
+    expect(error).toHaveBeenCalledWith('Failed to read the rich message posting state', stateError);
   });
 
   test('says why a read-only field of the loaded editor takes no text', async() => {

@@ -471,7 +471,8 @@ export class RichMessageInputController {
         this.options.canWriteRich?.() ?? true,
         this.options.canSendRich?.() ?? true
       ]);
-    } catch{
+    } catch(error) {
+      if((error as ApiError)?.type !== 'MIDDLEWARE') console.error('Failed to read the rich message posting state', error);
       return;
     }
     if(this.destroyed || generation !== this.richAvailableGeneration) return;
