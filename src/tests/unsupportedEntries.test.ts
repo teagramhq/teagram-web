@@ -11,6 +11,8 @@ import rootScope from '@lib/rootScope';
 import SendMenu from '@components/chat/sendContextMenu';
 import DialogsSelection from '@components/dialogsSelection';
 import {AppPeersManager} from '@appManagers/appPeersManager';
+import showGiftLinkPopup from '@components/popups/giftLink';
+import {setAppStateSilent} from '@stores/appState';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
 
 // * the entries the server cannot serve are not built at all
@@ -218,6 +220,7 @@ describe('a link to something the server does not have says so, and asks the ser
   };
 
   test.each([
+    'GIFT_CODE',
     'BOOST',
     'VOICE_CHAT',
     'CONFERENCE_CALL',
@@ -228,6 +231,33 @@ describe('a link to something the server does not have says so, and asks the ser
   ] as const)('%s', async(type) => {
     const link = {_: INTERNAL_LINK_TYPE[type], domain: 'somewhere', slug: 'abcdefghijklmnop', id: '1'};
     await Promise.resolve(internalLinkProcessor.processInternalLink(link as any)).catch((): void => undefined);
+    expectUnavailable();
+  });
+
+  // * the links copied from the search before these rows were removed
+  test.each([
+    ['notifications', 'ReactionsNotifyMessages'],
+    ['privacy/last-seen', 'HideReadTime'],
+    ['edit', 'BusinessHours']
+  ])('tg://settings/%s?highlight=%s', async(path, highlight) => {
+    await Promise.resolve(mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}})).catch((): void => undefined);
+    expectUnavailable();
+  });
+
+  // * an old gift code message and a giveaway's prize open this one
+  test('a gift code', async() => {
+    const previous = rootScope.managers;
+    rootScope.managers = new Proxy({}, {get: (_, name: string) => manager(name)}) as any;
+    await Promise.resolve(showGiftLinkPopup('abcdefghijklmnop')).catch((): void => undefined);
+    rootScope.managers = previous;
+    expectUnavailable();
+  });
+
+  // * translating a chat as it comes is a switch of its own on the server
+  test('tg://settings/language/translate-chats with only translation by hand', async() => {
+    setAppStateSilent('appConfig', {translations_manual_enabled: 'enabled'} as any);
+    await mocks.anchors.settings({pathnameParams: ['language', 'translate-chats'], uriParams: {}});
+    setAppStateSilent('appConfig', {} as any);
     expectUnavailable();
   });
 
@@ -242,8 +272,9 @@ describe('a link to something the server does not have says so, and asks the ser
     ['settings', 'language/translate-chats'],
     ['settings', 'language/do-not-translate'],
     ...removedSettingsLinks.map((path) => ['settings', path])
-  ])('tg://%s/%s', async(name, path) => {
-    const args = {pathnameParams: path.split('/'), uriParams: {}};
+  ])('tg://%s/%s', async(name, link) => {
+    const [path, highlight] = link.split('?highlight=');
+    const args = {pathnameParams: path.split('/'), uriParams: {highlight}};
     await Promise.resolve(mocks.anchors[name](args)).catch((): void => undefined);
     expectUnavailable();
   });

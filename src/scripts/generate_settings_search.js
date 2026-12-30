@@ -55,7 +55,9 @@ const DENY_KEY_SHAPE = /(Info\d*$|Caption|Desc$|Description|Help$|Notice|Hint$|S
 const STOP_KEYS = new Set([
   'On', 'Off', 'Delete', 'Clear', 'Save', 'Done', 'Cancel', 'OK', 'Ok', 'Edit', 'Add', 'Close',
   'Loading', 'Terminate', 'Continue', 'Next', 'Back', 'Yes', 'No', 'Search',
-  'Teagram.TwoStep.SkipHint'
+  'Teagram.TwoStep.SkipHint',
+  // what the Language screen says instead of its list, and the button to ask again
+  'Teagram.Language.ListFailed', 'Teagram.Server.TryAgain', 'Teagram.Server.FeatureUnavailable'
 ]);
 
 // A section's icon comes from the row that opens it. Edit Profile has no such

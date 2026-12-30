@@ -20,7 +20,6 @@ import type {
   PremiumBoostsStatus,
   PremiumGiftCodeOption,
   AccountPassword,
-  PaymentsCheckedGiftCode,
   PaymentsUniqueStarGiftValueInfo,
   PremiumMyBoosts,
   StoryItem,
@@ -609,18 +608,6 @@ export const userFullWithRating = {
   stars_my_pending_rating: {_: 'starsRating' as const, level: 5, current_level_stars: 2000, stars: 2100, next_level_stars: 4000},
   stars_my_pending_rating_date: NOW + 86400 * 7
 } as any;
-
-export const checkedGiftCode: PaymentsCheckedGiftCode.paymentsCheckedGiftCode = {
-  _: 'payments.checkedGiftCode',
-  pFlags: {},
-  from_id: {_: 'peerChannel', channel_id: CHANNEL_ID.toString()},
-  to_id: SELF_USER_ID,
-  date: NOW - 86400,
-  days: 90,
-  chats: [channelChat],
-  users: [selfUser],
-  slug: 'sandbox-gift-code'
-};
 
 export const passwordState: AccountPassword.accountPassword = {
   _: 'account.password',

@@ -6,7 +6,7 @@ import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
-import {hasLanguageScreen, isTranslationOn} from '@lib/languageScreen';
+import {hasLanguageScreen, isChatTranslationOn, isTranslationOn} from '@lib/languageScreen';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -834,7 +834,7 @@ export class InternalLinkProcessor {
         // them, so a path has to arrive here the same way it was addressed there
         const path = pathnameParams.join('/').replace(/\/$/, '');
         // settings the server does not have
-        if(removedSettingsLinks.includes(path)) {
+        if(removedSettingsLinks.includes(path) || removedSettingsLinks.includes(`${path}?highlight=${uriParams.highlight}`)) {
           return showFeatureUnavailableToast();
         }
 
@@ -854,9 +854,10 @@ export class InternalLinkProcessor {
           case 'language':
             return hasLanguageScreen().then((offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
           case 'language/show-button':
-          case 'language/translate-chats':
           case 'language/do-not-translate':
             return isTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();
+          case 'language/translate-chats':
+            return isChatTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();
 
           case '':
             // reuse the open Settings instead of stacking a second one

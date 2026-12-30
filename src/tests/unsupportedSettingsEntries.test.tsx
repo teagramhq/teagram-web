@@ -31,7 +31,7 @@ const mocks = vi.hoisted(() => {
       }
     })
   });
-  return {tab: undefined as any, managers, calls};
+  return {tab: undefined as any, managers, calls, answers};
 });
 
 vi.mock('@lib/rootScope', () => ({default: {myId: 1, premium: false, managers: mocks.managers, addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
@@ -79,6 +79,7 @@ import SpeakersAndCamera from '@components/sidebarLeft/tabs/speakersAndCamera';
 import ChatBackground from '@components/sidebarLeft/tabs/background';
 import StickersAndEmoji from '@components/sidebarLeft/tabs/stickersAndEmoji';
 import ChatFolders from '@components/sidebarLeft/tabs/chatFolders';
+import LastSeen from '@components/sidebarLeft/tabs/privacy/lastSeen';
 
 let dispose: VoidFunction;
 
@@ -127,6 +128,17 @@ it('Privacy offers Last Seen and no other privacy rule', async() => {
 
   const rows = titles(container.querySelector('.privacy-navigation-container'));
   expect(rows).toEqual(['LastSeenTitle']);
+});
+
+it('Last Seen offers who may see it, and no Hide Read Time', async() => {
+  mocks.answers.getPrivacy = [{_: 'privacyValueAllowContacts'}];
+
+  const container = await show(() => <LastSeen />);
+  mocks.answers.getPrivacy = [];
+
+  expect(titles(container)).toEqual(expect.arrayContaining(['PrivacySettingsController.Everbody', 'PrivacySettingsController.MyContacts', 'PrivacySettingsController.Nobody']));
+  expect(container.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.closest('.row').textContent).toContain('PrivacySettingsController.MyContacts');
+  expect(container.textContent).not.toContain('HideReadTime');
 });
 
 it('Privacy has no default auto-delete timer, cloud drafts or payment info', async() => {

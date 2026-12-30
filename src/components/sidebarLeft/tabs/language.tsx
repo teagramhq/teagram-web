@@ -1,5 +1,5 @@
 import {createMemo, createSignal, For, onMount, Show} from 'solid-js';
-import {getWebLanguages, isTranslationOn} from '@lib/languageScreen';
+import {getWebLanguages, isChatTranslationOn, isTranslationOn} from '@lib/languageScreen';
 import {randomLong} from '@helpers/random';
 import {LangPackLanguage} from '@layer';
 import I18n, {i18n, join} from '@lib/langPack';
@@ -7,11 +7,13 @@ import {pickLanguage} from '@components/chat/translation';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RadioFieldTsx from '@components/radioFieldTsx';
 import RowTsx from '@components/rowTsx';
+import Button from '@components/buttonTsx';
+import {PreloaderTsx} from '@components/putPreloader';
 import Section from '@components/section';
 import {useAppSettings} from '@stores/appSettings';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
-import {useAppConfig} from '@stores/appState';
+import styles from '@components/sidebarLeft/tabs/inviteFriends.module.scss';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — translation toggles + "Do not translate" picker
@@ -19,7 +21,6 @@ import {useAppConfig} from '@stores/appState';
 
 const TranslateSection = () => {
   const [appSettings, setAppSettings] = useAppSettings();
-  const appConfig = useAppConfig();
 
   const doNotTranslate = createMemo(() => {
     const arr = appSettings.translations.doNotTranslate;
@@ -47,7 +48,7 @@ const TranslateSection = () => {
         </RowTsx.CheckboxFieldToggle>
         <RowTsx.Title>{i18n('ShowTranslateButton')}</RowTsx.Title>
       </RowTsx>
-      {appConfig.translations_auto_enabled === 'enabled' && (<RowTsx>
+      {isChatTranslationOn() && (<RowTsx>
         <RowTsx.CheckboxFieldToggle>
           <CheckboxFieldTsx
             checked={appSettings.translations.enabled}
@@ -89,10 +90,21 @@ const LanguageListSection = () => {
   const [languages, setLanguages] = createSignal<LangPackLanguage[]>([]);
   const [selectedLanguage, setSelectedLanguage] = createSignal<string>();
   const radioName = randomLong();
+  const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
   let webLangCodes: string[] = [];
 
-  promiseCollector.collect((async() => {
-    const langs1 = await getWebLanguages();
+  const loadLanguages = async() => {
+    setState('loading');
+    let langs1: LangPackLanguage[];
+    try {
+      langs1 = await getWebLanguages();
+    } catch(err) {
+      console.error('language list failed', err);
+      setState('failed');
+      return;
+    }
+
+    setState('loaded');
     if(!langs1.length) return;
     // macos langpack disabled in legacy tab — kept the structure for parity
     const langs2: LangPackLanguage[] = [];
@@ -112,9 +124,37 @@ const LanguageListSection = () => {
     }
 
     setSelectedLanguage(langPack.lang_code);
-  })());
+  };
+
+  promiseCollector.collect(loadLanguages());
 
   return (
+    <>
+    <Show when={state() === 'loading'}>
+      <Section>
+        <div class={styles.loading} role="status" aria-label={i18n('Teagram.Invite.Loading').textContent}>
+          <PreloaderTsx />
+        </div>
+      </Section>
+    </Show>
+    <Show when={state() === 'failed'}>
+      <Section>
+        <div class={styles.failed} role="status">
+          <div>{i18n('Teagram.Language.ListFailed')}</div>
+          <Button
+            text="Teagram.Server.TryAgain"
+            primaryTransparent
+            class={styles.retryButton}
+            onClick={() => void loadLanguages()}
+          />
+        </div>
+      </Section>
+    </Show>
+    <Show when={state() === 'loaded' && !languages().length && !isTranslationOn()}>
+      <Section>
+        <div class={styles.empty} role="status">{i18n('Teagram.Server.FeatureUnavailable')}</div>
+      </Section>
+    </Show>
     <Show when={languages().length}>
       <Section>
         <form>
@@ -140,6 +180,7 @@ const LanguageListSection = () => {
         </form>
       </Section>
     </Show>
+    </>
   );
 };
 

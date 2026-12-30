@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => {
   vi.stubGlobal('Worker', class Worker {});
   const state = {languages: [] as any[], appConfig: {} as any, refusal: ''};
   const managers: any = new Proxy({}, {
-    get: (_, manager: string) => new Proxy({}, {
+    get: (target: any, manager: string) => target[manager] ?? new Proxy({}, {
       get: (_, method: string) => (...args: any[]) => {
         if(args[0] === 'langpack.getLanguages') {
           return state.refusal ? Promise.reject({type: state.refusal}) : Promise.resolve(state.languages);
@@ -46,6 +46,7 @@ vi.mock('@components/solidJsTabs/tabs', () => ({}));
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
 vi.mock('@components/solidJsTabs/promiseCollector', () => ({usePromiseCollector: () => ({collect: (promise: Promise<any>) => mocks.collected.push(promise)})}));
 
+import ApiManagerMethods from '@appManagers/apiManagerMethods';
 import ListenerSetter from '@helpers/listenerSetter';
 import {getMiddleware} from '@helpers/middleware';
 import I18n from '@lib/langPack';
@@ -149,4 +150,52 @@ it('the Language screen still opens with its switches when the server has no lan
   const container = await show(() => <Language />);
 
   expect(titles(container)).toEqual(['ShowTranslateButton']);
+});
+
+it('a language list that failed to load offers a retry, which asks the server again', async() => {
+  const invokeApi = vi.fn()
+  .mockRejectedValueOnce({type: 'INTERNAL'})
+  .mockResolvedValue([english]);
+  // * the real request cache, which keeps a refused request
+  mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    const container = await show(() => <Language />);
+
+    expect(container.textContent).toContain('Teagram.Language.ListFailed');
+    expect(titles(container)).toEqual([]);
+
+    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Teagram.Server.TryAgain'));
+    retry.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(invokeApi).toHaveBeenCalledTimes(2);
+    expect(titles(container)).toEqual(['English']);
+    expect(container.textContent).not.toContain('Teagram.Language.ListFailed');
+  } finally {
+    delete mocks.managers.apiManager;
+  }
+});
+
+it('a retry that finds no language, with translation off, says so and leaves no empty screen', async() => {
+  const invokeApi = vi.fn()
+  .mockRejectedValueOnce({type: 'INTERNAL'})
+  .mockRejectedValue({type: 'LANG_PACK_INVALID'});
+  mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    const container = await show(() => <Language />);
+
+    Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Teagram.Server.TryAgain')).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(container.textContent).toContain('Teagram.Server.FeatureUnavailable');
+    expect(container.textContent).not.toContain('Teagram.Language.ListFailed');
+  } finally {
+    delete mocks.managers.apiManager;
+  }
 });

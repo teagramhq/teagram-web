@@ -144,10 +144,11 @@ describe('a profile', () => {
   });
 
   it.each([
-    ['off', undefined, false],
-    ['on', 'enabled' as const, true]
-  ])('offers to translate a bio only while translation is on: %s', async(_, translations, offered) => {
-    setAppStateSilent('appConfig', {translations_manual_enabled: translations} as any);
+    ['off', {}, false],
+    ['on', {translations_manual_enabled: 'enabled'}, true],
+    ['on for a frozen account', {translations_manual_enabled: 'enabled', freeze_since_date: 1}, false]
+  ])('offers to translate a bio only while translation is on: %s', async(_, appConfig, offered) => {
+    setAppStateSilent('appConfig', appConfig as any);
     const userId = 5 as UserId;
     await show(userId.toPeerId(false), {_: 'user', id: userId, first_name: 'Ada', pFlags: {}}, {_: 'userFull', id: userId, about: 'Bonjour tout le monde', pFlags: {}});
 
