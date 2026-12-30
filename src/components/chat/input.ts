@@ -4647,6 +4647,8 @@ export default class ChatInput {
       // Empty input + not recording: LMB starts recording in the active media
       // type. Switching voice ↔ video is done via the button's context menu
       // (right-click / long-press), not by clicking.
+      // what waits for the editor would cover the recording's controls
+      ++this.attachEditorRequest;
       this.recordingController.startActive();
     }
   };

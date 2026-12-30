@@ -343,10 +343,14 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(toastNew).not.toHaveBeenCalled();
   });
 
-  test.each<[string, boolean]>([
-    ['the map picker', true],
-    ['the Premium popup', false]
-  ])('shows no %s over a screen opened while the map check is pending', async(_name, premium) => {
+  test.each<[string, boolean, (check: ReturnType<typeof deferredPromise<boolean>>) => void]>([
+    ['map picker', true, (check) => check.resolve(true)],
+    ['Premium popup', false, (check) => check.resolve(true)],
+    ['notice of missing maps', true, (check) => check.resolve(false)],
+    ['notice of a failed check', true, (check) => check.reject(new Error('offline'))]
+  ])('shows no %s over a screen opened while the map check is pending', async(_name, premium, settle) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
     const {input, appImManager} = mountComposer();
     const {location} = await openAttachMenu(input);
     rootScope.premium = premium;
@@ -356,11 +360,77 @@ describe('the attach menu around the lazy rich editor', () => {
     simulateClick(location);
     await vi.waitFor(() => expect(check).toHaveBeenCalled(), LOAD);
     appImManager.dispatchEvent('chat_changing', {from: input.chat, to: {}});
-    available.resolve(true);
+    settle(available);
 
     await editorSettled(input);
     expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
     expect(mocks.showPremiumPopup).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
+  test('says so when maps turn out to be gone once the editor has loaded', async() => {
+    const {input} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = async() => false;
+    simulateClick(location);
+
+    await editorSettled(input);
+    expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+  });
+
+  test('says so and logs why when the map check fails once the editor has loaded', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const checkError = new Error('offline');
+    const {input} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = async() => {throw checkError;};
+    simulateClick(location);
+
+    await editorSettled(input);
+    expect(toastNew).toHaveBeenCalledExactlyOnceWith({langPackKey: 'Error.AnError'});
+    expect(error).toHaveBeenCalledWith('Failed to check whether a map can be inserted', checkError);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+  });
+
+  test('stays quiet when the map check belongs to a flow the tab has left', async() => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    onTestFinished(() => error.mockRestore());
+    const {input} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    const check = vi.fn(async(): Promise<boolean> => {throw makeError('MIDDLEWARE');});
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = check;
+    simulateClick(location);
+
+    await editorSettled(input);
+    expect(check).toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  test.each(['article', 'location'] as const)('drops %s when a recording starts before the editor is ready', async(entry) => {
+    const {input} = mountComposer();
+    const startActive = vi.fn();
+    Object.assign(input, {recordingController: {
+      active: false,
+      consumeLongPressSuppression: () => false,
+      hasAnyRecorder: () => true,
+      startActive,
+      destroy: vi.fn()
+    }});
+    const items = await openAttachMenu(input);
+    const ready = deferPostingState();
+    simulateClick(items[entry]);
+    await vi.waitFor(() => expect(editorOf(input)).toBeDefined(), LOAD);
+    await (input as any).onBtnSendClick(new MouseEvent('click'));
+    expect(startActive).toHaveBeenCalledTimes(1);
+    ready();
+
+    await editorSettled(input);
+    expect(input.isRichMessageEditorExpanded()).toBe(false);
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
   });
 
   test('says so when Article, chosen before the editor is ready, turns out to be off', async() => {

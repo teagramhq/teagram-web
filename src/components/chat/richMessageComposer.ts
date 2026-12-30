@@ -49,8 +49,22 @@ export function createChatServices(
     },
     canInsertMap: async() => {
       const request = input.attachEditorRequest;
-      // what opened over the chat meanwhile gets neither the picker nor the Premium popup
-      if(!await managers.appMessagesManager.isRichMessageMapAvailable() || request !== input.attachEditorRequest) return false;
+      let available = false;
+      try {
+        available = await managers.appMessagesManager.isRichMessageMapAvailable();
+      } catch(error) {
+        // the tab has left this flow
+        if((error as ApiError)?.type === 'MIDDLEWARE') return false;
+        console.error('Failed to check whether a map can be inserted', error);
+      }
+
+      // what opened over the chat meanwhile gets no picker, popup or notice
+      if(request !== input.attachEditorRequest) return false;
+      if(!available) {
+        toastNew({langPackKey: 'Error.AnError'});
+        return false;
+      }
+
       if(rootScope.premium) return true;
       hotReloadGuard.showPremiumPopup();
       return false;
