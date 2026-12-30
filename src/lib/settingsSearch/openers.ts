@@ -82,14 +82,6 @@ const openTab = async(
  * it declares one and nothing otherwise.
  */
 const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
-  AppPrivacyLastSeenTab: async(slider, middleware) => {
-    const settings = await rootScope.managers.appPrivacyManager.getGlobalPrivacySettings();
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyLastSeenTab, middleware, settings);
-  },
-  AppPrivacyGiftsTab: async(slider, middleware) => {
-    const settings = await rootScope.managers.appPrivacyManager.getGlobalPrivacySettings();
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyGiftsTab, middleware, settings);
-  },
   AppActiveSessionsTab: async(slider, middleware) => {
     const managers = bindManagersToSession(rootScope.managers);
     const authorizations = await managers.appAccountManager.getAuthorizations();
@@ -118,10 +110,6 @@ const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
     } catch{}
 
     return openTab(slider, hotReloadGuard.tabs.AppChatAutomationTab, middleware, {connectedBot});
-  },
-  AppPrivacyMessagesTab: (slider, middleware) => {
-    // opened on its own, so there is no privacy row waiting for the new value
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyMessagesTab, middleware, {onSaved: () => {}});
   },
   // a free account gets the Business promo instead, as it does from Edit Profile
   AppBusinessHoursTab: (slider) => hotReloadGuard.tabs.openBusinessEditorTab(slider, hotReloadGuard.tabs.AppBusinessHoursTab),

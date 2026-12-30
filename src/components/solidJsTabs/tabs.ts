@@ -1,5 +1,5 @@
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
-import {AccountPasskeys, AccountPassword, Authorization, ChannelParticipant, Chat, ChatAdminRights, ChatParticipant, ConnectedBot, DialogFilter, ExportedChatlistInvite, GlobalPrivacySettings, MediaArea, Passkey, WebAuthorization} from '@layer';
+import {AccountPasskeys, AccountPassword, Authorization, ChannelParticipant, Chat, ChatAdminRights, ChatParticipant, ConnectedBot, DialogFilter, ExportedChatlistInvite, MediaArea, Passkey, WebAuthorization} from '@layer';
 import type SidebarSlider from '@components/slider';
 import type {SliderSuperTab} from '@components/slider';
 import getParticipantPeerId from '@appManagers/utils/chats/getParticipantPeerId';
@@ -95,17 +95,6 @@ export const AppPasscodeEnterPasswordTab =
   scaffoldSolidJSTab<AppPasscodeEnterPasswordTabPayload>({
     title: 'PasscodeLock.Title',
     getComponentModule: () => import('../sidebarLeft/tabs/passcodeLock/enterPasswordTab')
-  });
-
-
-type AppPrivacyMessagesTabPayload = {
-  onSaved: (globalPrivacy: CancellablePromise<GlobalPrivacySettings.globalPrivacySettings>) => void;
-};
-
-export const AppPrivacyMessagesTab =
-  scaffoldSolidJSTab<AppPrivacyMessagesTabPayload>({
-    title: 'PrivacyMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/messages/tab')
   });
 
 
@@ -278,17 +267,6 @@ export const AppInviteFriendsTab =
     getComponentModule: () => import('../sidebarLeft/tabs/inviteFriends')
   });
 
-type AppMessagesAutoDeleteTabPayload = {
-  period: number;
-  onSaved: (period: number) => void;
-};
-
-export const AppMessagesAutoDeleteTab =
-  scaffoldSolidJSTab<AppMessagesAutoDeleteTabPayload>({
-    title: 'AutoDeleteMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/autoDeleteMessages')
-  });
-
 export const AppArchiveSettingsTab =
   scaffoldSolidJSTab({
     title: 'ArchiveSettings',
@@ -442,74 +420,10 @@ export const AppNewGroupTab =
 
 // ─── Privacy sub-tabs (eventable: PrivacySection saves on the tab's destroy event) ───
 
-export const AppPrivacyAboutTab =
-  scaffoldSolidJSTabEventable({
-    title: 'UserBio',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/about')
-  });
-
-export const AppPrivacyCallsTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.VoiceCalls',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/calls')
-  });
-
-export const AppPrivacyVoicesTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyVoiceMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/voices')
-  });
-
-export const AppPrivacyAddToGroupsTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.Groups',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/addToGroups')
-  });
-
-export const AppPrivacyBirthdayTab =
-  scaffoldSolidJSTabEventable({
-    title: 'Birthday',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/birthday')
-  });
-
-export const AppPrivacyForwardMessagesTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.Forwards',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/forwardMessages')
-  });
-
-export const AppPrivacyProfilePhotoTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyProfilePhoto',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/profilePhoto')
-  });
-
-export const AppPrivacySavedMusicTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySavedMusic',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/savedMusic')
-  });
-
-export const AppPrivacyPhoneNumberTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyPhone',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/phoneNumber')
-  });
-
-type AppPrivacyGlobalTabEvents = {
-  privacy: (globalPrivacy: Promise<GlobalPrivacySettings>) => void
-};
-
 export const AppPrivacyLastSeenTab =
-  scaffoldSolidJSTabEventable<GlobalPrivacySettings, AppPrivacyGlobalTabEvents>({
+  scaffoldSolidJSTabEventable({
     title: 'PrivacyLastSeen',
     getComponentModule: () => import('../sidebarLeft/tabs/privacy/lastSeen')
-  });
-
-export const AppPrivacyGiftsTab =
-  scaffoldSolidJSTabEventable<GlobalPrivacySettings, AppPrivacyGlobalTabEvents>({
-    title: 'PrivacyGifts',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/gifts')
   });
 
 

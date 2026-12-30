@@ -11,6 +11,7 @@ import rootScope from '@lib/rootScope';
 import SendMenu from '@components/chat/sendContextMenu';
 import DialogsSelection from '@components/dialogsSelection';
 import {AppPeersManager} from '@appManagers/appPeersManager';
+import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
 
 // * the entries the server cannot serve are not built at all
 
@@ -222,7 +223,8 @@ describe('a link to something the server does not have says so, and asks the ser
     ['settings', 'edit/birthday'],
     ['settings', 'edit/channel'],
     ['settings', 'my-profile/posts/all-stories'],
-    ['settings', 'my-profile/archived-posts']
+    ['settings', 'my-profile/archived-posts'],
+    ...removedSettingsLinks.map((path) => ['settings', path])
   ])('tg://%s/%s', async(name, path) => {
     const args = {pathnameParams: path.split('/'), uriParams: {}};
     await Promise.resolve(mocks.anchors[name](args)).catch((): void => undefined);

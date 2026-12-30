@@ -5,6 +5,7 @@ import {showPickUser3Popup, showSharingPicker2Popup} from '@components/popups/pi
 import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
+import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -831,6 +832,11 @@ export class InternalLinkProcessor {
         // (`tg://settings/privacy/phone-number/`) and the generated index strips
         // them, so a path has to arrive here the same way it was addressed there
         const path = pathnameParams.join('/').replace(/\/$/, '');
+        // settings the server does not have
+        if(removedSettingsLinks.includes(path)) {
+          return showFeatureUnavailableToast();
+        }
+
         switch(path) {
           case '':
             // reuse the open Settings instead of stacking a second one
@@ -904,8 +910,6 @@ export class InternalLinkProcessor {
 
           // destinations that are a screen of their own: tdesktop opens the
           // Premium and Credits sections, and ours live in popups
-          case 'premium':
-            return showPremiumPopup();
           case 'stars':
             return showStarsPopup();
           case 'stars/gift':

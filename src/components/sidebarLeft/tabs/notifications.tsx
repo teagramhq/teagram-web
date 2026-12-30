@@ -2,7 +2,7 @@ import {SETTINGS_INIT} from '@config/state';
 import copy from '@helpers/object/copy';
 import {subscribeOn} from '@helpers/solid/subscribeOn';
 import convertKeyToInputKey from '@helpers/string/convertKeyToInputKey';
-import {InputNotifyPeer, InputPeerNotifySettings, PeerNotifySettings, ReactionNotificationsFrom, ReactionsNotifySettings, Update} from '@layer';
+import {InputNotifyPeer, InputPeerNotifySettings, PeerNotifySettings, Update} from '@layer';
 import {i18n, LangPackKey} from '@lib/langPack';
 import {MUTE_UNTIL} from '@appManagers/constants';
 import rootScope from '@lib/rootScope';
@@ -13,7 +13,7 @@ import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RangeSettingSelector from '@components/rangeSettingSelector';
 import Row from '@components/rowTsx';
 import Section from '@components/section';
-import {createEffect, createMemo, createSignal, getOwner, onCleanup, runWithOwner, Show} from 'solid-js';
+import {createEffect, createMemo, createSignal, onCleanup, Show} from 'solid-js';
 import {toastNew} from '@components/toast';
 import Button from '@components/buttonTsx';
 import cancelEvent from '@helpers/dom/cancelEvent';
@@ -231,155 +231,6 @@ const StoriesNotifySection = () => {
   );
 };
 
-// * Reactions notifications (account.getReactionsNotifySettings / set…). Each of
-// * messages / stories is a 3-state `ReactionNotificationsFrom`: absent = off,
-// * fromContacts, fromAll — chosen via a per-row menu (default "contacts" like iOS).
-// * `show_previews` (shown when either category is on) gates the sender's name.
-// * `sound` / `poll_votes_notify_from` have no UI here, so they're carried through.
-type ReactionsFrom = 'off' | 'contacts' | 'all';
-
-const ReactionsNotifySection = () => {
-  const [messages, setMessages] = createSignal<ReactionsFrom>('off');
-  const [stories, setStories] = createSignal<ReactionsFrom>('off');
-  const [showPreviews, setShowPreviews] = createSignal(true);
-  const [settings, setSettings] = createSignal<ReactionsNotifySettings>();
-
-  const fromToStr = (from: ReactionNotificationsFrom): ReactionsFrom =>
-    !from ? 'off' : (from._ === 'reactionNotificationsFromAll' ? 'all' : 'contacts');
-  const strToFrom = (v: ReactionsFrom): ReactionNotificationsFrom =>
-    v === 'off' ? undefined :
-      v === 'all' ? {_: 'reactionNotificationsFromAll'} : {_: 'reactionNotificationsFromContacts'};
-
-  createEffect(() => {
-    const s = settings();
-    if(!s) {
-      return;
-    }
-
-    setMessages(fromToStr(s.messages_notify_from));
-    setStories(fromToStr(s.stories_notify_from));
-    setShowPreviews(!!s.show_previews);
-  });
-
-  const save = () => {
-    const s = settings();
-    if(!s) {
-      return;
-    }
-
-    rootScope.managers.appNotificationsManager.setReactionsNotifySettings({
-      _: 'reactionsNotifySettings',
-      sound: s.sound,
-      show_previews: showPreviews(),
-      messages_notify_from: strToFrom(messages()),
-      stories_notify_from: strToFrom(stories()),
-      poll_votes_notify_from: s.poll_votes_notify_from
-    }).then(setSettings);
-  };
-
-  rootScope.managers.appNotificationsManager.getReactionsNotifySettings().then((s) => {
-    if(!settings()) {
-      setSettings(s);
-    }
-  });
-
-  const CategoryRows = (props: {
-    title: LangPackKey,
-    value: () => ReactionsFrom,
-    setValue: (v: ReactionsFrom) => void
-  }) => {
-    const set = (v: ReactionsFrom) => {
-      props.setValue(v);
-      save();
-    };
-
-    return (
-      <>
-        <Row>
-          <Row.CheckboxFieldToggle>
-            <CheckboxFieldTsx
-              checked={props.value() !== 'off'}
-              onChange={(checked) => set(checked ? 'contacts' : 'off')}
-              toggle
-            />
-          </Row.CheckboxFieldToggle>
-          <Row.Title>{i18n(props.title)}</Row.Title>
-        </Row>
-        <Show when={props.value() !== 'off'}>
-          <Row contextMenu={{
-            buttons: [{
-              text: 'ReactionsNotifyContacts',
-              onClick: () => set('contacts')
-            }, {
-              text: 'ReactionsNotifyEveryone',
-              onClick: () => set('all')
-            }]
-          }}>
-            <Row.Title
-              titleRight={i18n(props.value() === 'all' ? 'ReactionsNotifyEveryone' : 'ReactionsNotifyContacts')}
-              titleRightSecondary
-            >
-              {i18n('ReactionsNotifyFrom')}
-            </Row.Title>
-          </Row>
-        </Show>
-      </>
-    );
-  };
-
-  return (
-    <Section name="Reactions">
-      <CategoryRows title="ReactionsNotifyMessages" value={messages} setValue={setMessages} />
-      <CategoryRows title="ReactionsNotifyStories" value={stories} setValue={setStories} />
-      <Show when={messages() !== 'off' || stories() !== 'off'}>
-        <Row>
-          <Row.CheckboxFieldToggle>
-            <CheckboxFieldTsx
-              checked={showPreviews()}
-              onChange={(value) => {
-                setShowPreviews(value);
-                save();
-              }}
-              toggle
-            />
-          </Row.CheckboxFieldToggle>
-          <Row.Title>{i18n('NotificationsStoriesDisplayAuthor')}</Row.Title>
-        </Row>
-      </Show>
-    </Section>
-  );
-};
-
-const OtherSection = () => {
-  const [contactJoined, setContactJoined] = createSignal(true);
-  const owner = getOwner();
-  rootScope.managers.appNotificationsManager.getContactSignUpNotification().then((enabled) => {
-    setContactJoined(enabled);
-
-    runWithOwner(owner, () => onCleanup(() => {
-      const _enabled = contactJoined();
-      if(_enabled !== enabled) {
-        rootScope.managers.appNotificationsManager.setContactSignUpNotification(!_enabled);
-      }
-    }));
-  });
-
-  return (
-    <Section name="NotificationsOther">
-      <Row>
-        <Row.CheckboxFieldToggle>
-          <CheckboxFieldTsx
-            checked={contactJoined()}
-            onChange={setContactJoined}
-            toggle
-          />
-        </Row.CheckboxFieldToggle>
-        <Row.Title>{i18n('ContactJoined')}</Row.Title>
-      </Row>
-    </Section>
-  );
-};
-
 const NotificationsSection = () => {
   const {uiNotificationsManager} = useHotReloadGuard();
   const [appSettings, setAppSettings] = useAppSettings();
@@ -566,8 +417,6 @@ const Notifications = () => {
         inputKey="inputNotifyBroadcasts"
       />
       <StoriesNotifySection />
-      <ReactionsNotifySection />
-      <OtherSection />
     </>
   );
 }
