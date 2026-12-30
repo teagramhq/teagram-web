@@ -879,26 +879,8 @@ export class InternalLinkProcessor {
                 return;
               }
 
-              const [{findSettingsLink}, {focusControl, highlightSettingsEntry}] = await Promise.all([
-                import('@lib/settingsSearch/link'),
-                import('@lib/settingsSearch/highlight')
-              ]);
-
-              // which label a path names is the link table's business, the same
-              // table the search copies links from
-              const key = findSettingsLink(path)?.highlight;
-              if(!key) {
-                return;
-              }
-
-              // the personal channel is a row opening a picker, not a field to
-              // type in, so it is flashed the way the search points at it
-              if(path === 'edit/channel') {
-                highlightSettingsEntry(tab, key);
-                return;
-              }
-
-              focusControl(key, {root: tab.container, middleware: tab.middlewareHelper.get()});
+              const {pointAtProfileField} = await import('@lib/settingsSearch/navigate');
+              pointAtProfileField(tab, path);
             });
           }
           case 'edit/birthday':

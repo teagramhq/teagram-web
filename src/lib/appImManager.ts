@@ -117,6 +117,8 @@ import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {hasCrossServerProfileContext} from '@config/serverHost';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {linkAsked, onNextLink} from '@helpers/addAnchorListener';
+import deferredPromise from '@helpers/cancellablePromise';
 import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
@@ -337,6 +339,7 @@ export class AppImManager extends EventListenerBase<{
   public setPeerPromise: Promise<void> = null;
 
   private startupLink: FragmentRouteHost = {phase: 'starting', sequence: 0};
+  private startupReady = deferredPromise<void>();
   public tabId: APP_TABS;
 
   public chats: Chat[] = [];
@@ -2060,8 +2063,11 @@ export class AppImManager extends EventListenerBase<{
     // * the first chat builds its parts when the app is idle, which changes no peer
     const change = () => chat.bubbles?.setPeerTempId || 0;
     const was = change();
+    // * a newer link takes this one's place, one that changes no chat too
+    let outdated: boolean;
+    onNextLink.push(() => outdated = true);
     const askedAt = Date.now();
-    const left = () => isSessionLeaving(session) || this.chat !== chat || change() !== was;
+    const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
     // * whichever comes first: the code, or the end of the link's time
     return Promise.race([load, pause(15000).then((): never => {
       throw new Error();
@@ -2094,8 +2100,9 @@ export class AppImManager extends EventListenerBase<{
       }
     };
 
-    // * a private post's code (type 3) has the link's own limits, once the app can open one
-    if(this.startupLink.phase === 'ready' && /^#~[QY][w-z0-9_-]/.test(hash)) void this.openWhenLoaded(load, route);
+    // * a private post's code (type 3) has the link's own limits, the app's start included. One that
+    // * names a server is routed at once while the app starts, as other links are
+    if(/^#~[QY][w-z0-9_-]/.test(hash) && (hash[2] === 'Q' || this.startupLink.phase === 'ready')) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route);
     else void handleFragmentLinkLoad(load, route, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
@@ -2120,6 +2127,7 @@ export class AppImManager extends EventListenerBase<{
     startup.pending = undefined;
 
     if(routeId !== undefined) {
+      linkAsked();
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       if(hasCrossServerProfileContext()) {
         void this.routeCrossServerProfileFragment(hash, routeId);
@@ -2242,6 +2250,7 @@ export class AppImManager extends EventListenerBase<{
 
   public onFragmentLinksStartupReady() {
     this.startupLink.phase = 'ready';
+    this.startupReady.resolve();
     this.resumeFragmentLink();
   }
 

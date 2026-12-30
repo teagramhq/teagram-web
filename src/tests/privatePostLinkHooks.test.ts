@@ -1,6 +1,6 @@
 import '@/tests/mocks/chatInputIntegrationUi';
 import '@helpers/peerIdPolyfill';
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 import Chat from '@components/chat/chat';
 import DialogsStorage from '@lib/storages/dialogs';
@@ -14,7 +14,8 @@ import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
-const mocks = vi.hoisted(() => ({toastNew: vi.fn(), loadFragmentLinks: vi.fn(), showAddBotToChat: vi.fn()}));
+const mocks = vi.hoisted(() => ({toastNew: vi.fn(), loadFragmentLinks: vi.fn(), showAddBotToChat: vi.fn(), showStickers: vi.fn()}));
+vi.mock('@components/popups/stickers', () => ({default: mocks.showStickers}));
 vi.mock('@components/popups/addBotToChat', () => ({default: mocks.showAddBotToChat}));
 vi.mock('@components/toast', () => ({toast: mocks.toastNew, toastNew: mocks.toastNew}));
 vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
@@ -134,10 +135,16 @@ describe('a private post link whose code is still loading', () => {
     ['a click', () => void internalLinkProcessor.processPrivatePostLink(link)],
     ['the address bar', () => {
       const manager = appImManager as any;
-      manager.startupLink = {phase: 'ready', sequence: 0};
+      manager.startupLink = {phase: 'starting', sequence: 0};
+      manager.onFragmentLinksStartupReady();
       manager.loadFragmentRoute(fragment, true);
     }]
   ];
+
+  // * the app's own handlers for its links
+  beforeAll(() => internalLinkProcessor.construct({
+    apiManager: {getConfig: async() => ({me_url_prefix: 'https://t.me/'})}
+  } as any));
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -186,7 +193,12 @@ describe('a private post link whose code is still loading', () => {
 
     it.each([
       ['the account is switched', () => setCurrentAccount(2)],
-      ['another chat is opened', () => void ++chat.bubbles.setPeerTempId]
+      ['another chat is opened', () => void ++chat.bubbles.setPeerTempId],
+      // * it changes no chat
+      ['a link that only shows a popup is opened', () => {
+        appImManager.openUrl('https://t.me/addstickers/pack');
+        expect(mocks.showStickers).toHaveBeenCalled();
+      }]
     ])('does and says nothing when %s before the code arrives, or fails to', async(_, leave) => {
       ask();
       leave();
@@ -226,6 +238,79 @@ describe('a private post link whose code is still loading', () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+    });
+  });
+
+  describe('in the address bar of a page that is starting', () => {
+    const manager = appImManager as any;
+    const general = [[{langPackKey: 'Error.AnError'}]];
+    const start = () => manager.onFragmentLinksStartupReady();
+    const ask = (code = fragment) => {
+      history.replaceState(null, '', '/' + code);
+      manager.onHashChange(true);
+    };
+
+    beforeEach(() => {
+      manager.startupLink = {phase: 'starting', sequence: 0};
+      manager.startupReady = deferredPromise<void>();
+    });
+
+    afterEach(() => history.replaceState(null, '', '/'));
+
+    it.each([
+      ['its code never arrives', () => {}],
+      ['the app does not start', () => load.resolve(code)]
+    ])('shows the general message once at 15 seconds and keeps the link when %s', async(_, arrive) => {
+      ask();
+      arrive();
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.toastNew.mock.calls).toEqual(general);
+
+      start();
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.toastNew).toHaveBeenCalledTimes(1);
+      expect(location.hash).toBe(fragment);
+    });
+
+    it('opens once the app has started, with its 15 seconds counted from the start', async() => {
+      const askedAt = Date.now();
+      let told: number;
+      open.mockImplementation(() => told = manager.linkAskedAt);
+      ask();
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(open).not.toHaveBeenCalled();
+
+      start();
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(told).toBe(askedAt);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+
+    it('shows the general message at once when its code cannot load', async() => {
+      ask();
+      load.reject(new TypeError('Failed to fetch dynamically imported module'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocks.toastNew.mock.calls).toEqual(general);
+    });
+
+    it('speaks for the newer of two links alone', async() => {
+      ask();
+      await vi.advanceTimersByTimeAsync(5_000);
+      ask(encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(3)}));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(mocks.toastNew.mock.calls).toEqual(general);
     });
   });
 });

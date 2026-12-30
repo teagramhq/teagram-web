@@ -44,6 +44,10 @@ export const UNSAFE_ANCHOR_LINK_TYPES: Set<InternalLinkAnchorType> = new Set([
   'execBotCommand'
 ]);
 
+/** Each is told once, of the next link asked for: by a click, by `openUrl` or in the address bar */
+export const onNextLink: (() => void)[] = [];
+export const linkAsked = () => onNextLink.splice(0).forEach((tell) => tell());
+
 export default function addAnchorListener<
   Params extends {
     pathnameParams?: any,
@@ -64,6 +68,8 @@ export default function addAnchorListener<
     if(!href) {
       return;
     }
+
+    linkAsked();
 
     let pathnameParams: any[];
     let uriParams: any;

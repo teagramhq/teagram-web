@@ -27,6 +27,7 @@ import {openPrivatePostLink, openPrivatePostLinkOrThrow} from '@/lib/openPrivate
 import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import appNavigationController from '@components/appNavigationController';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
+import addAnchorListener from '@helpers/addAnchorListener';
 
 const CHANNEL_ID = 42;
 const PEER_ID = CHANNEL_ID.toPeerId(true);
@@ -656,6 +657,11 @@ describe('open private post links', () => {
 
     it.each([
       ['a link is clicked', () => clickLink('#elsewhere')],
+      // * as a bot's button follows its link, with no click on an anchor in the page
+      ['an in-app link is followed by other means', () => {
+        addAnchorListener({name: 'addstickers', callback: () => {}});
+        (window as any).addstickers(Object.assign(document.createElement('a'), {href: 'https://t.me/addstickers/pack'}));
+      }],
       ['another link is opened from the address bar', () => {
         mocks.managers.appUsersManager.resolveUsername = vi.fn(() => new Promise(() => {}));
         openFragmentHash(encodeFragmentLink({type: 1, username: 'somebody'}), true).catch(() => {});

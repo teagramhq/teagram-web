@@ -13,6 +13,7 @@ import {logger} from '@lib/logger';
 import type {InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
 import {makeFullMid} from '@appManagers/utils/messages/fullMid';
+import {onNextLink} from '@helpers/addAnchorListener';
 
 const log = logger('PrivatePostLink');
 // * the server's answers that refuse a channel, to a request made for this link
@@ -275,6 +276,8 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     if(to.peerId && away(to)) cancel();
   };
   document.addEventListener('click', onClick, true);
+  // * a link can be followed with no click on an anchor, such as by a bot's button
+  onNextLink.push(cancel);
   appImManager.addEventListener('peer_changing', onPeerChanging);
   appImManager.addEventListener('chat_changing', onChatChanging);
 
