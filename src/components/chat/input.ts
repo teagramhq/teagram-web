@@ -145,7 +145,6 @@ import {FontFull} from '@config/font';
 import {ChatType} from './chatType';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import idleController from '@helpers/idleController';
-import getFileMimeType from '@helpers/files/getFileMimeType';
 import Icon from '@components/icon';
 import {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
