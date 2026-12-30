@@ -280,3 +280,7 @@ export type InternalLinkTypeMap = {
   [INTERNAL_LINK_TYPE.CONFERENCE_CALL]: InternalLink.InternalLinkConferenceCall,
   [INTERNAL_LINK_TYPE.ADD_AI_STYLE]: InternalLink.InternalLinkAddAiStyle,
 };
+
+/** Each is told once, of the next link asked for: by a click, by `openUrl` or in the address bar */
+export const onNextLink: (() => void)[] = [];
+export const linkAsked = () => onNextLink.splice(0).forEach((tell) => tell());

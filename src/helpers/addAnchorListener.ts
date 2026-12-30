@@ -1,5 +1,6 @@
 import wrapUrl from '@lib/richTextProcessor/wrapUrl';
 import matchTelegramUrlHost from '@lib/richTextProcessor/matchTelegramUrlHost';
+import {linkAsked} from '@lib/internalLink';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import parseUriParams from '@helpers/string/parseUriParams';
 
@@ -43,10 +44,6 @@ export const UNSAFE_ANCHOR_LINK_TYPES: Set<InternalLinkAnchorType> = new Set([
   'showMaskedAlert',
   'execBotCommand'
 ]);
-
-/** Each is told once, of the next link asked for: by a click, by `openUrl` or in the address bar */
-export const onNextLink: (() => void)[] = [];
-export const linkAsked = () => onNextLink.splice(0).forEach((tell) => tell());
 
 export default function addAnchorListener<
   Params extends {

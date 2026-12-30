@@ -10,10 +10,9 @@ import mediaSizes from '@helpers/mediaSizes';
 import appNavigationController from '@components/appNavigationController';
 import {toastNew} from '@components/toast';
 import {logger} from '@lib/logger';
-import type {InternalLink} from '@lib/internalLink';
+import {onNextLink, type InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
 import {makeFullMid} from '@appManagers/utils/messages/fullMid';
-import {onNextLink} from '@helpers/addAnchorListener';
 
 const log = logger('PrivatePostLink');
 // * the server's answers that refuse a channel, to a request made for this link
