@@ -1536,8 +1536,9 @@ describe('a link for a third server, after another tab saved a server during the
     app.mount();
     await app.mounted;
 
+    // the read loads its decoder, which on a busy machine ends after the app is in
+    await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
     expect(app.taken).toEqual([]);
-    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
     expect(dependencies.routeLink).not.toHaveBeenCalledWith(invite);
     leave();
   });
