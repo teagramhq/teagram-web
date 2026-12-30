@@ -225,6 +225,11 @@ export default abstract class ApiManagerMethods extends AppManager {
     return p;
   }
 
+  // * the next of these requests is sent anew, rather than join one that may be waiting out its retries
+  public forgetSingleProcess(method: keyof MethodDeclMap) {
+    this.apiPromisesSingleProcess[method]?.clear();
+  }
+
   public invokeApiCacheable<
     T extends keyof MethodDeclMap,
     O extends InvokeApiOptions & Partial<{cacheSeconds: number, override: boolean, syncIfHasResult: boolean}>

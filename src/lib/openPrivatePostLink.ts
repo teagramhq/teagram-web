@@ -12,15 +12,17 @@ import {toastNew} from '@components/toast';
 import {logger} from '@lib/logger';
 import type {InternalLink} from '@lib/internalLink';
 import {parsePrivatePostLinkIds, toAppMessageId} from '@lib/privatePostLinkIds';
+import {makeFullMid} from '@appManagers/utils/messages/fullMid';
 
 const log = logger('PrivatePostLink');
 // * the server's answers that refuse a channel, to a request made for this link
 const REFUSALS: Set<ErrorType> = new Set(['PEER_ID_INVALID', 'CHANNEL_PRIVATE', 'CHANNEL_INVALID']);
 const REFUSED = new Error('The channel was refused');
+const MISSING = new Error('The post was not found');
 // * one limit for the whole opening, from the link to the post on screen
 const OPENING_TIMEOUT = 15000;
 
-/** How a cancelled opening ends: nobody is to hear of it, and the address is no longer its own. */
+/** How an opening ends that has nothing more to say: nobody is to hear of it, and the address is left as it is. */
 export const CANCELLED = new Error('The private post link was cancelled');
 
 type Opening = {
@@ -35,8 +37,11 @@ type Opening = {
   threadId?: number,
   // * what the user had on screen when it was asked
   from?: {chat: Chat, peerId: PeerId, change: number},
-  // * the closing of a chat that did not end in its post
-  closing?: Promise<unknown>
+  // * the closing of a chat that did not end in its post, and the chat it goes back to
+  closing?: Promise<unknown>,
+  back?: PeerId,
+  // * the user has gone on to something else
+  left?: boolean
 };
 
 let cancelPending: () => void;
@@ -68,9 +73,10 @@ function listServerChats(managers: AppManagers) {
 }
 
 // * closes the chat, and resolves once the app has said so: it takes the address as it does
-function closeChat(reopen?: () => Promise<unknown>) {
+function closeChat(opening: Opening, reopen?: () => Promise<unknown>) {
   // * on the chat list of a narrow screen there is nothing to close: it would show the chat instead
   if(!appImManager.tabId && mediaSizes.isFloatingLeftSidebar) return;
+  opening.back = reopen ? opening.peerId : appImManager.chats?.[appImManager.chats.length - 2]?.peerId;
   const told = new Promise<unknown>((resolve) => appImManager.addEventListener('peer_changed', resolve, {once: true}));
   return (reopen ? reopen() : appImManager.setPeer())
   .then(() => Promise.race([told, pause(500)]))
@@ -95,7 +101,7 @@ function abandon(opening: Opening) {
 
   // * a jump within the chat the user was in leaves them in it
   const {threadId, type} = chat;
-  return closeChat(chat === from.chat && peerId === from.peerId ?
+  return closeChat(opening, chat === from.chat && peerId === from.peerId ?
     () => appImManager.setInnerPeer({peerId, threadId, type}) :
     undefined);
 }
@@ -103,6 +109,10 @@ function abandon(opening: Opening) {
 const ask = <T>(request: Promise<T>) => request.catch((error: ApiError): never => {
   throw REFUSALS.has(error.type) ? REFUSED : error;
 });
+
+// * this opening's own read of the post, never one already waiting out its retries
+const readPost = (managers: AppManagers, peerId: PeerId, offsetId: number) =>
+  ask(managers.appMessagesManager.requestHistory({peerId, offsetId, limit: 1}, true));
 
 /**
  * A channel the client does not hold is asked for without its access hash, which refuses a member
@@ -197,18 +207,23 @@ async function open(
   // * is cached around it says nothing about who may read it now
   const held = chat._ !== 'channelForbidden' && await managers.appMessagesManager.getMessageByPeer(opening.peerId, mid);
   if(!held) {
-    await ask(managers.appMessagesManager.requestHistory({peerId: opening.peerId, offsetId: mid, limit: 1}, true));
+    await readPost(managers, opening.peerId, mid);
   }
 
-  return move({...options, peer: chat});
+  // * the read can have brought the channel itself where only its forbidden form was held, and the app
+  // * finds the post in the first alone
+  return move({...options, peer: held ? chat : await managers.appChatsManager.getChat(chatId)});
 }
 
 /**
  * Resolves once the post is shown, or the link is refused and the user told so. Throws what is not a
- * refusal, so that the address bar can keep the link for another try, and CANCELLED.
+ * refusal, so that the address bar can keep the link for another try, and CANCELLED, which is also how
+ * an opening ends whose post is not there.
  */
 export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLinkPrivatePost) {
   cancelPrivatePostLink();
+  // * when the link was asked for, if its code had to be loaded first
+  const askedAt = appImManager.linkAskedAt || Date.now();
   const managers = bindManagersToSession(rootScope.managers);
   const channelId = BigInt(link.channel);
   const numericChannelId = Number(channelId);
@@ -229,13 +244,16 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     if(opening.moving && !isSessionLeaving(session)) opening.closing = abandon(opening);
     stop(reason);
   };
-  const cancel = cancelPending = () => end(CANCELLED);
+  const cancel = cancelPending = () => {
+    opening.left = true;
+    end(CANCELLED);
+  };
   const timeout = setTimeout(() => {
     if(isSessionLeaving(session)) return end(CANCELLED);
     const listing = listings.get(session);
     if(listing) listing.stale = true;
     end(new Error('The post was not shown in time'));
-  }, OPENING_TIMEOUT);
+  }, askedAt + OPENING_TIMEOUT - Date.now());
 
   // * another chat or link opened meanwhile takes the place of this one
   const onClick = (e: Event) => {
@@ -243,14 +261,18 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     if(!anchor) return;
     const {peerId, threadId} = anchor.dataset;
     // * the chat list's row of the very chat that is opening asks for nothing else
-    if(!leadsTo(opening, {peerId: +peerId, threadId: threadId ? +threadId : undefined})) cancel();
+    if(opening.over || !leadsTo(opening, {peerId: +peerId, threadId: threadId ? +threadId : undefined})) cancel();
   };
+  // * once it is over, the closing of its own chat is still under way, and moves the app by itself
+  const away = (to: Destination) => opening.over ?
+    !!to.peerId && to.peerId !== opening.back :
+    !leadsTo(opening, to);
   // * the chat is told before it takes the peer
   const onPeerChanging = (chat: Chat) => queueMicrotask(() => {
-    if(chat === appImManager.chat && !leadsTo(opening, chat)) cancel();
+    if(chat === appImManager.chat && away(chat)) cancel();
   });
   const onChatChanging = ({to}: {to: Chat}) => {
-    if(to.peerId && !leadsTo(opening, to)) cancel();
+    if(to.peerId && away(to)) cancel();
   };
   document.addEventListener('click', onClick, true);
   appImManager.addEventListener('peer_changing', onPeerChanging);
@@ -269,9 +291,31 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       opening.threadId = to.threadId;
       return false;
     };
-    return ask(appImManager.op({...options, waitForRender: true, quiet: true, dropped}))
-    .finally(() => opening.moving = false);
+    const target = {...options, waitForRender: true, quiet: true, dropped};
+    // * the chat's render asks for its own history, which must not join a request of an earlier try
+    void managers.appMessagesManager.forgetPendingHistory();
+    return appImManager.op(target).then(async() => {
+      // * a bot's topic has no post to show
+      if(opening.over || target.peer?._ === 'user') return;
+      // * for a post that is not there the chat goes to a neighbour of it, or nowhere
+      const {chat} = appImManager;
+      const shown = target.lastMsgId && await chat.bubbles.getMountedBubble(makeFullMid(chat.peerId, target.lastMsgId));
+      if(!shown) throw MISSING;
+    }, async(error: ApiError) => {
+      // * the chat reads more than the post, the old group of an upgraded one too: only the server's
+      // * answer for the post itself refuses the link
+      if(REFUSALS.has(error.type)) await readPost(managers, opening.peerId, target.lastMsgId);
+      throw error;
+    }).finally(() => opening.moving = false);
   };
+
+  const unlisten = () => {
+    document.removeEventListener('click', onClick, true);
+    appImManager.removeEventListener('peer_changing', onPeerChanging);
+    appImManager.removeEventListener('chat_changing', onChatChanging);
+    if(cancelPending === cancel) cancelPending = undefined;
+  };
+  let restored: Promise<void>;
 
   try {
     await Promise.race([open(managers, link, chatId, numericChannelId.toUserId(), opening, move), stopped]);
@@ -281,24 +325,31 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     const {chat} = appImManager;
     // * a chat that failed to open stays hidden by itself; one given up has been seen to already
     if(!opening.over && opening.shown && chat.peerId === opening.peerId && chat.peerChangeFailed) {
-      opening.closing = closeChat();
+      opening.closing = closeChat(opening);
     }
     opening.over = true;
 
     // * the column that showed had taken the address, and takes it again as it closes
     if(opening.shown && error !== REFUSED && address.startsWith('#~')) {
-      void Promise.resolve(opening.closing).then(() => appNavigationController.overrideHash(address));
+      restored = Promise.resolve(opening.closing).then(() => {
+        // * closing takes a moment, and the user may have gone on meanwhile
+        if(!opening.left && !isSessionLeaving(session)) appNavigationController.overrideHash(address);
+      });
     }
 
+    if(error === MISSING) {
+      // * in place of the chat's own word on it, not after it
+      toastNew({langPackKey: 'MessageNotFound'});
+      throw CANCELLED;
+    }
     if(error !== REFUSED) throw error;
     log.warn('no access to the channel of a private post link', link.channel);
     toastNew({langPackKey: 'LinkNotFound'});
   } finally {
     clearTimeout(timeout);
-    document.removeEventListener('click', onClick, true);
-    appImManager.removeEventListener('peer_changing', onPeerChanging);
-    appImManager.removeEventListener('chat_changing', onChatChanging);
-    if(cancelPending === cancel) cancelPending = undefined;
+    // * until the link is back in the address, going elsewhere still counts
+    if(restored) void restored.then(unlisten);
+    else unlisten();
   }
 }
 

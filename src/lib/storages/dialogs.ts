@@ -2386,6 +2386,8 @@ export default class DialogsStorage extends AppManager {
       }
     };
     let offsetDate = 0, offsetId = 0, offsetPeerId: PeerId;
+    // * the first page's: the server counts the channels, which are all on it, there alone
+    let count: number;
     let walkFailed = false;
     try {
       for(;;) {
@@ -2434,7 +2436,7 @@ export default class DialogsStorage extends AppManager {
         if(
           result._ !== 'messages.dialogsSlice' ||
           !hasNewPeer ||
-          seenPeerIds.size >= result.count
+          seenPeerIds.size >= (count ??= result.count)
         ) {
           return missingPeerIds;
         }

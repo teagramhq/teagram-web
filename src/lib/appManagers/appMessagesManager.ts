@@ -14218,6 +14218,12 @@ export class AppMessagesManager extends AppManager {
     return historyResult;
   }
 
+  // * for a caller whose own request has run out of patience with the ones under way
+  public forgetPendingHistory() {
+    this.apiManager.forgetSingleProcess('messages.getHistory');
+    this.apiManager.forgetSingleProcess('messages.getReplies');
+  }
+
   public requestHistory(
     requestOptions: RequestHistoryOptions,
     overwrite = false

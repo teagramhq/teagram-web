@@ -2047,8 +2047,39 @@ export class AppImManager extends EventListenerBase<{
     toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
   };
 
+  /** when the link being opened was asked for, if its code had to be loaded first */
+  public linkAskedAt: number;
+
+  /**
+   * Opens a link once its code is there. The link's account, place and 15 seconds are taken here, so that
+   * code which arrives late, or not at all, does and says nothing the link no longer may.
+   */
+  public openWhenLoaded<T>(load: Promise<T>, open: (loaded: T) => unknown) {
+    const session = getAccountSession();
+    const {chat} = this;
+    // * the first chat builds its parts when the app is idle, which changes no peer
+    const change = () => chat.bubbles?.setPeerTempId || 0;
+    const was = change();
+    const askedAt = Date.now();
+    const left = () => isSessionLeaving(session) || this.chat !== chat || change() !== was;
+    // * whichever comes first: the code, or the end of the link's time
+    return Promise.race([load, pause(15000).then((): never => {
+      throw new Error();
+    })]).then((loaded) => {
+      if(left()) return;
+      // * read by `open` before it first waits
+      this.linkAskedAt = askedAt;
+      const opening = open(loaded);
+      this.linkAskedAt = undefined;
+      return opening;
+    }).catch((error: unknown) => {
+      if(!left()) this.reportFragmentLinkLoadFailure(error);
+    });
+  }
+
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
-    void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
+    const load = loadFragmentLinks(hash, isDefaultServer);
+    const route = (fragmentLinks: Awaited<typeof load>) => {
       if(fragmentLinks) return fragmentLinks.routeFragmentHash(
         this.startupLink,
         hash,
@@ -2061,7 +2092,11 @@ export class AppImManager extends EventListenerBase<{
         history.replaceState(history.state, '', `${location.pathname}${location.search}`);
         appNavigationController.overrideHash('');
       }
-    }, (error) => this.reportFragmentLinkLoadFailure(error, hash));
+    };
+
+    // * a private post's code (type 3) has the link's own limits, once the app can open one
+    if(this.startupLink.phase === 'ready' && /^#~[QY][w-z0-9_-]/.test(hash)) void this.openWhenLoaded(load, route);
+    else void handleFragmentLinkLoad(load, route, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   // A tab opened for a linked server holds its first link until that server's sign-in is ready.

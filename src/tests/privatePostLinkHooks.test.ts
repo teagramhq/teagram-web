@@ -1,14 +1,21 @@
 import '@/tests/mocks/chatInputIntegrationUi';
 import '@helpers/peerIdPolyfill';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 import Chat from '@components/chat/chat';
 import DialogsStorage from '@lib/storages/dialogs';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
-import {AppImManager} from '@lib/appImManager';
+import appImManager, {AppImManager} from '@lib/appImManager';
+import deferredPromise from '@helpers/cancellablePromise';
+import rootScope from '@lib/rootScope';
+import {openBotAddToChatLink} from '@lib/openChatInvitePopup';
+import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
+import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
-const mocks = vi.hoisted(() => ({toastNew: vi.fn(), loadFragmentLinks: vi.fn()}));
+const mocks = vi.hoisted(() => ({toastNew: vi.fn(), loadFragmentLinks: vi.fn(), showAddBotToChat: vi.fn()}));
+vi.mock('@components/popups/addBotToChat', () => ({default: mocks.showAddBotToChat}));
 vi.mock('@components/toast', () => ({toast: mocks.toastNew, toastNew: mocks.toastNew}));
 vi.mock('@helpers/loadFragmentLinks', async(importOriginal) => ({
   ...await importOriginal<typeof import('@helpers/loadFragmentLinks')>(),
@@ -90,11 +97,146 @@ it.each([[true, 0], [false, 1]])('opens nothing for a caller that has given up: 
   expect(manager.setPeer).toHaveBeenCalledTimes(opened);
 });
 
-it('shows the general message when the code for private post links cannot load on the first click', async() => {
-  mocks.loadFragmentLinks.mockRejectedValue(new TypeError('Failed to fetch dynamically imported module'));
+it('does not replay a jump that waited for the chat to open once its link has been given up', async() => {
+  const opening = deferredPromise<void>();
+  const chat = Object.assign(Object.create(Chat.prototype), {
+    inited: true,
+    peerId: -42,
+    setPeerPromise: opening,
+    setPeerPromiseStartedAt: Date.now(),
+    openingPeer: true,
+    appImManager: {isSamePeer: () => true},
+    log: Object.assign(vi.fn(), {error: vi.fn(), warn: vi.fn()})
+  }) as Chat;
+  Object.defineProperty(chat, 'openingPeer', {value: true});
+  let given = false;
+  const queued = chat.setPeer({peerId: -42 as PeerId, lastMsgId: 2, waitForRender: true, dropped: () => given} as any);
+  const replay = vi.spyOn(chat, 'setPeer');
 
-  await internalLinkProcessor.processPrivatePostLink({_: 'internalLinkTypePrivatePost', channel: '42', post: '2'} as any);
+  given = true;
+  opening.resolve();
 
-  expect(mocks.toastNew).toHaveBeenCalledTimes(1);
-  expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Error.AnError'});
+  await expect(queued).rejects.toBe(PEER_CHANGED_ERROR);
+  expect(replay).not.toHaveBeenCalled();
+});
+
+// * the first link of a run loads the code for private posts, which can stall or fail
+describe('a private post link whose code is still loading', () => {
+  const link = {_: 'internalLinkTypePrivatePost', channel: '42', post: '2'} as any;
+  // * a type 3 fragment link: channel 42, post 2
+  const fragment = encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(2)});
+  let load: ReturnType<typeof deferredPromise<any>>;
+  let open: ReturnType<typeof vi.fn>;
+  let code: any;
+  let chat: {bubbles: {setPeerTempId: number}};
+
+  const ways: [string, () => void][] = [
+    ['a click', () => void internalLinkProcessor.processPrivatePostLink(link)],
+    ['the address bar', () => {
+      const manager = appImManager as any;
+      manager.startupLink = {phase: 'ready', sequence: 0};
+      manager.loadFragmentRoute(fragment, true);
+    }]
+  ];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setCurrentAccount(1);
+    load = deferredPromise();
+    open = vi.fn();
+    code = {openPrivatePostLink: open, routeFragmentHash: open};
+    mocks.loadFragmentLinks.mockReturnValue(load);
+    chat = {bubbles: {setPeerTempId: 0}};
+    Object.assign(appImManager as any, {chats: [chat], log: {error: vi.fn()}});
+  });
+
+  afterEach(() => {
+    setCurrentAccount(1);
+    vi.useRealTimers();
+  });
+
+  describe.each(ways)('from %s', (_, ask) => {
+    // * at boot the first chat builds its parts when the app is idle
+    it('opens when the chat built its parts while the code was on its way', async() => {
+      const bare: {bubbles?: {setPeerTempId: number}} = {};
+      (appImManager as any).chats = [bare];
+      ask();
+      bare.bubbles = {setPeerTempId: 0};
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenCalledTimes(1);
+    });
+
+    it('opens once the code is there, and tells it when the link was asked for', async() => {
+      const askedAt = Date.now();
+      let told: number;
+      open.mockImplementation(() => told = (appImManager as any).linkAskedAt);
+      ask();
+      await vi.advanceTimersByTimeAsync(10_000);
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+      expect(told).toBe(askedAt);
+      // * a link opened by other means later has a time of its own
+      expect((appImManager as any).linkAskedAt).toBeUndefined();
+    });
+
+    it.each([
+      ['the account is switched', () => setCurrentAccount(2)],
+      ['another chat is opened', () => void ++chat.bubbles.setPeerTempId]
+    ])('does and says nothing when %s before the code arrives, or fails to', async(_, leave) => {
+      ask();
+      leave();
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(0);
+
+      load = deferredPromise();
+      mocks.loadFragmentLinks.mockReturnValue(load);
+      setCurrentAccount(1);
+      ask();
+      leave();
+      load.reject(new TypeError('Failed to fetch dynamically imported module'));
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['arrives', () => load.resolve(code)],
+      ['fails', () => load.reject(new TypeError('Failed to fetch dynamically imported module'))]
+    ])('shows the general message once at 15 seconds, and nothing when the code %s later', async(_, late) => {
+      ask();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+
+      late();
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.toastNew).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows the general message when the code cannot load', async() => {
+      ask();
+      load.reject(new TypeError('Failed to fetch dynamically imported module'));
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+    });
+  });
+});
+
+// * its code loads with the other link code, so that startup does not carry it
+it('asks where to add the bot for a startgroup link, once its code is loaded', async() => {
+  Object.assign(appImManager as any, {chats: [{bubbles: {setPeerTempId: 0}}]});
+  rootScope.managers = {appUsersManager: {resolveUsername: vi.fn(async() => ({_: 'user', id: 7, pFlags: {bot: true}}))}} as any;
+  mocks.loadFragmentLinks.mockResolvedValue({openBotAddToChatLink});
+
+  await internalLinkProcessor.processMessageLink({_: 'internalLinkTypeMessage', domain: 'somebot', startgroup: 'payload'} as any);
+
+  expect(mocks.showAddBotToChat).toHaveBeenCalledWith(expect.objectContaining({botId: 7, scope: 'all', startParam: 'payload'}));
 });

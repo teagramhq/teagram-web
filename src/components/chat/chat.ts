@@ -1220,7 +1220,8 @@ export default class Chat extends EventListenerBase<{
         const queued = pending.then(() => {
           if(this.queuedJump === options) {
             this.queuedJump = undefined;
-            if(appImManager.isSamePeer(this, options)) return this.setPeer(options);
+            // * whoever asked for the jump may have given it up while it waited
+            if(appImManager.isSamePeer(this, options) && !options.dropped?.(options as typeof options & {peerId: PeerId})) return this.setPeer(options);
           }
           throw PEER_CHANGED_ERROR;
         });

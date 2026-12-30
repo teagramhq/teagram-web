@@ -2,6 +2,7 @@ import '@helpers/peerIdPolyfill';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ApiManager} from '@appManagers/apiManager';
 import {AppChatsManager} from '@appManagers/appChatsManager';
+import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import DialogsStorage from '@lib/storages/dialogs';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 
@@ -108,7 +109,8 @@ function setUpManagers() {
     appMessagesIdsManager: {generateMessageId: vi.fn(async(id: number) => OFFSET + id)},
     appMessagesManager: {
       getMessageByPeer: vi.fn(async(_peerId: number, mid: number) => held.has(mid) ? {mid} : undefined),
-      requestHistory: vi.fn((options: any, overwrite?: boolean) => single('messages.getHistory', options, overwrite)),
+      requestHistory: vi.fn((options: any, overwrite?: boolean) => single('messages.getHistory', options, overwrite).then(save)),
+      forgetPendingHistory: vi.fn(AppMessagesManager.prototype.forgetPendingHistory?.bind({apiManager} as any)),
       getDiscussionMessage: vi.fn((_peerId: PeerId, _mid: number, overwrite?: boolean) => {
         return single('messages.getDiscussionMessage', {}, overwrite).then(save).then((result: any) => result.message);
       })
@@ -120,7 +122,11 @@ function setUpManagers() {
 }
 
 // * a chat as far as the opening knows it: its peer, and the number that says which change is current
-const createChat = (peerId: PeerId = 0 as PeerId) => ({peerId, peerChangeFailed: false, bubbles: {setPeerTempId: 0}});
+const createChat = (peerId: PeerId = 0 as PeerId) => ({peerId, peerChangeFailed: false, bubbles: {
+  setPeerTempId: 0,
+  // * every post asked for is there, unless a test says otherwise
+  getMountedBubble: vi.fn(async(_fullMid: string): Promise<unknown> => ({bubble: {}}))
+}});
 
 function setUpApp() {
   listeners = new Map();
@@ -599,6 +605,8 @@ describe('open private post links', () => {
       openFromAddressBar();
       await wait();
 
+      // * let go of between the two reads
+      server['messages.getHistory'] = () => Promise.reject({code: 400, type: 'PEER_ID_INVALID'});
       fail({type: 'PEER_ID_INVALID'});
       await wait(1000);
 
@@ -901,5 +909,166 @@ describe('open private post links', () => {
       expect(toasts()).toEqual(['Error.AnError']);
       expect(location.hash).toBe(fragment);
     });
+  });
+
+  // * the chat's render asks for more than the opening's own read, and shares a request already under way
+  describe('when the chat reads the history to render the post', () => {
+    const render = (peerId: PeerId) => mocks.managers.appMessagesManager.requestHistory({peerId, offsetId: POST_MID, limit: 50});
+
+    beforeEach(() => {
+      const app = mocks.appImManager;
+      chats.set(CHANNEL_ID, channel);
+      app.op = vi.fn(async(options: any) => {
+        dispatch('peer_changing', app.chat);
+        app.chat.peerId = options.peer.id.toPeerId(true);
+        try {
+          await render(app.chat.peerId);
+        } catch(error) {
+          app.chat.peerChangeFailed = true;
+          throw error;
+        }
+      });
+    });
+
+    it('asks anew on the next try, while the first request waits out its retries', async() => {
+      server['messages.getHistory'] = (params) => params.limit === 1 ? Promise.resolve({}) : serverFault();
+      openFromAddressBar();
+      await wait(15_000);
+      expect(toasts()).toEqual(['Error.AnError']);
+      // the client waits a minute between retries by now
+      await wait(300_000);
+
+      server['messages.getHistory'] = answer({});
+      const landed = vi.fn();
+      openPrivatePostLinkOrThrow(link).then(landed, () => {});
+      await wait(1000);
+
+      expect(landed).toHaveBeenCalled();
+      expect(toasts()).toEqual(['Error.AnError']);
+    });
+
+    // * an upgraded group's older messages are read from the group it was, which may refuse
+    it('keeps the link when what is refused is not the post asked for', async() => {
+      server['messages.getHistory'] = (params) => params.peerId === PEER_ID ? Promise.resolve({}) : fail('PEER_ID_INVALID')();
+      mocks.appImManager.op = vi.fn(async(options: any) => {
+        mocks.appImManager.chat.peerId = options.peer.id.toPeerId(true);
+        mocks.appImManager.chat.peerChangeFailed = true;
+        await render(-7 as PeerId);
+      });
+
+      openFromAddressBar();
+      await wait(1000);
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(location.hash).toBe(fragment);
+    });
+
+    it('refuses the link when the post itself is refused by then', async() => {
+      let read = 0;
+      server['messages.getHistory'] = () => read++ ? fail('CHANNEL_PRIVATE')() : Promise.resolve({});
+
+      openFromAddressBar();
+      await wait(1000);
+
+      expect(toasts()).toEqual(['LinkNotFound']);
+      expect(location.hash).toBe('');
+    });
+  });
+
+  // * the app turns the post's number into a message ID only for a channel it may read
+  it('opens the post of a channel that was held as forbidden but whose history the server gives', async() => {
+    chats.set(CHANNEL_ID, forbidden);
+    server['channels.getChannels'] = answer({chats: [forbidden]});
+    server['messages.getHistory'] = answer({chats: [channel]});
+    const app = mocks.appImManager;
+    app.op = vi.fn(async(options: any) => {
+      if(options.peer._ === 'channel') options.lastMsgId += OFFSET;
+      app.chat.peerId = options.peer.id.toPeerId(true);
+    });
+
+    click();
+    await wait();
+
+    expect(opened()[0].lastMsgId).toBe(POST_MID);
+    expect(app.chat.bubbles.getMountedBubble).toHaveBeenCalledWith(`${PEER_ID}_${POST_MID}`);
+    expect(toasts()).toEqual([]);
+  });
+
+  // * the chat then goes to a neighbour of it, or stays where it was
+  it('does not count a post that is not there as opened', async() => {
+    chats.set(CHANNEL_ID, channel);
+    mocks.appImManager.chat.bubbles.getMountedBubble.mockResolvedValue(undefined);
+
+    openFromAddressBar();
+    await wait(1000);
+
+    expect(opened()).toHaveLength(1);
+    expect(toasts()).toEqual(['MessageNotFound']);
+    expect(location.hash).toBe(fragment);
+
+    await wait(20_000);
+    expect(toasts()).toEqual(['MessageNotFound']);
+    expect(mocks.appImManager.setPeer).not.toHaveBeenCalled();
+  });
+
+  // * closing the chat that failed takes a moment, and the address is restored after it
+  describe.each([
+    ['a second link is opened', () => {
+      server['messages.getHistory'] = cut;
+      openFragmentHash(encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(3)}), true);
+    }],
+    ['another chat\'s row is clicked', () => clickLink('#7', 7 as PeerId)],
+    ['another chat is opened', () => {
+      const {chat} = mocks.appImManager;
+      chat.peerId = 7;
+      dispatch('peer_changing', chat);
+    }],
+    ['the account is switched', () => setCurrentAccount(2)]
+  ])('when %s before a failed chat has closed', (_, act) => {
+    it('does not put the failed link back', async() => {
+      chats.set(CHANNEL_ID, channel);
+      const app = mocks.appImManager;
+      app.op = vi.fn(async(options: any) => {
+        app.chat.peerId = options.peer.id.toPeerId(true);
+        app.chat.peerChangeFailed = true;
+        throw {type: 'NETWORK_BAD_RESPONSE'};
+      });
+      openFromAddressBar();
+      await wait();
+      expect(app.setPeer).toHaveBeenCalledTimes(1);
+
+      act();
+      await wait(1000);
+
+      expect(location.hash).not.toBe(fragment);
+    });
+  });
+
+  it('counts the 15 seconds from the link, not from when its code arrived', async() => {
+    chats.set(CHANNEL_ID, channel);
+    server['messages.getHistory'] = cut;
+    mocks.appImManager.linkAskedAt = Date.now() - 10_000;
+
+    click();
+    await wait(5000);
+    expect(toasts()).toEqual(['Error.AnError']);
+  });
+
+  it('is not refused while a later page of the list of chats is still on its way', async() => {
+    const slice = (count: number, length: number) => answer({
+      _: 'messages.dialogsSlice', count, messages: [], chats: [], users: [],
+      dialogs: Array.from({length}, () => ({_: 'dialog', peer: ++pages, top_message: 1}))
+    });
+    // * the server counts the channels on the first page alone
+    const list = [slice(202, 101), slice(201, 100), cut];
+    let asked = 0;
+    server['messages.getDialogs'] = () => list[asked++]();
+
+    openFromAddressBar();
+    await wait(15_000);
+
+    expect(requests('messages.getDialogs')).toBe(3);
+    expect(toasts()).toEqual(['Error.AnError']);
+    expect(location.hash).toBe(fragment);
   });
 });

@@ -55,8 +55,6 @@ import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
 import {getStickerSetInputByShortName} from '@lib/appManagers/utils/stickers/getStickerSetInput';
 import {AppMyStoriesTab} from '@components/solidJsTabs/tabs';
 import showAddBotToChat from '@components/popups/addBotToChat';
-import getBotAddToChatScope from '@appManagers/utils/bots/getBotAddToChatScope';
-import parseBotAdminRights from '@appManagers/utils/bots/parseBotAdminRights';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
@@ -1128,24 +1126,9 @@ export class InternalLinkProcessor {
   }
 
   public processMessageLink = (link: InternalLink.InternalLinkMessage) => {
+    // * rare enough to load when asked for
     if(link.startgroup !== undefined || link.startchannel !== undefined) {
-      const requestedRights = parseBotAdminRights(link.admin);
-      const scope = getBotAddToChatScope(link, requestedRights);
-      return this.managers.appUsersManager.resolveUsername(link.domain).then(async(peer) => {
-        if(peer._ === 'user' && peer.pFlags.bot) {
-          await showAddBotToChat({
-            botId: peer.id as BotId,
-            scope,
-            startParam: link.startgroup,
-            requestedRights
-          });
-          return;
-        }
-
-        await appImManager.openUsername({userName: link.domain});
-      }, (err: ApiError) => {
-        this.showUsernameResolveError(err);
-      });
+      return appImManager.openWhenLoaded(loadFragmentLinks(), ({openBotAddToChatLink}) => openBotAddToChatLink(link, this, showAddBotToChat));
     }
 
     const postId = link.post ? +link.post : undefined;
@@ -1168,8 +1151,7 @@ export class InternalLinkProcessor {
 
   // The ID handling is a separate chunk: private post links are rare and need exact 63-bit IDs.
   public processPrivatePostLink = (link: InternalLink.InternalLinkPrivatePost) =>
-    // * the chunk may not load, and nobody else reports a failed click
-    loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link), () => toastNew({langPackKey: 'Error.AnError'}));
+    appImManager.openWhenLoaded(loadFragmentLinks(), ({openPrivatePostLink}) => openPrivatePostLink(link));
 
   public processStickerSetLink = (link: InternalLink.InternalLinkStickerSet | InternalLink.InternalLinkEmojiSet) => {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);
