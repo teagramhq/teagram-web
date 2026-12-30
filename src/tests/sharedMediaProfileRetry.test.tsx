@@ -114,7 +114,6 @@ vi.mock('@stores/stars', () => ({default: () => () => 0, hasTonTransactions: () 
 vi.mock('@components/solidJsTabs/providedTabs', () => ({providedTabs: {}}));
 vi.mock('@components/solidJsTabs', () => ({providedTabs: {}}));
 vi.mock('@components/stargifts/profileList', () => ({profileStarGiftsButtonMenu: (): never[] => []}));
-vi.mock('@components/stories/profileList', () => ({profileStoriesButtonMenu: () => [{text: 'story-albums-and-archive'}]}));
 vi.mock('@helpers/namedPromises', () => ({
   default: async(values: Record<string, unknown>) => Object.fromEntries(await Promise.all(
     Object.entries(values).map(async([key, value]) => [key, await value])
@@ -245,5 +244,4 @@ test('the profile\'s menu offers no story albums or archive', () => {
 
   const texts = mocks.menu.map((button) => button.text);
   expect(texts).toContain('SavedViewAsMessages');
-  expect(texts).not.toContain('story-albums-and-archive');
 });

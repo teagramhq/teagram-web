@@ -94,14 +94,6 @@ defineStories('Premium & Stars', [
       const {default: showMakePaidPopup} = await import('@components/popups/makePaid');
       showMakePaidPopup(noop);
     }
-  },
-  {
-    id: 'boost/channel',
-    title: 'Boost a channel',
-    open: async(ctx) => {
-      const {default: showBoostPopup} = await import('@components/popups/boost');
-      showBoostPopup(ctx.peer('channel'));
-    }
   }
 ]);
 

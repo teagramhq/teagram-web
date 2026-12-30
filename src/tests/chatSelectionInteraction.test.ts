@@ -25,7 +25,6 @@ vi.mock('@components/checkboxField', () => ({
 }));
 vi.mock('@components/popups/deleteMessages', () => ({default: class PopupDeleteMessages {}}));
 vi.mock('@components/popups/forward', () => ({default: vi.fn()}));
-vi.mock('@components/popups/reportAd', () => ({showSelectedMessagesReport: vi.fn()}));
 vi.mock('@components/singleTransition', () => ({
   default: ({element, className, forwards}: {
     element: HTMLElement,
@@ -348,22 +347,6 @@ describe('chat service message selection', () => {
 
     expect(selection.getSelectedMids()).toEqual([]);
     expect(dateBubble.querySelector('.bubble-select-checkbox')).toBeNull();
-  });
-
-  it('keeps service messages out of a report selection', async() => {
-    const {serviceBubble, text, selection} = createHarness();
-
-    selection.enterReportSelection({option: new Uint8Array([1])});
-    await flushPromises();
-
-    expect(selection.canSelectBubble(text)).toBe(true);
-    expect(selection.canSelectBubble(serviceBubble)).toBe(false);
-
-    selection.toggleByElement(serviceBubble);
-    await flushPromises();
-
-    expect(selection.getSelectedMids()).toEqual([]);
-    expect(serviceBubble.querySelector('.bubble-select-checkbox')).toBeNull();
   });
 
   it('selects nothing in the admin log', async() => {

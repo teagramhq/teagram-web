@@ -63,10 +63,8 @@ vi.mock('@components/solidJsTabs/superTabProvider', () => ({
 vi.mock('@components/solidJsTabs/tabs', () => {
   const tab = {};
   return {
-    AppAddGroupToCommunityTab: tab,
     AppAdminRecentActionsTab: tab,
     AppChatAdministratorsTab: tab,
-    AppChatDiscussionTab: tab,
     AppChatInviteLinksTab: tab,
     AppChatMembersTab: tab,
     AppChatReactionsTab: tab,
@@ -117,7 +115,6 @@ vi.mock('@lib/solidjs/hotReloadGuard', () => ({
   useHotReloadGuard: () => ({
     AvatarNewTsx: (): null => null,
     ChatType: {Logs: 'logs'},
-    CommunityLinkSection: (props: any) => <section>{props.addText}</section>,
     I18n: {format: (): string => ''},
     PeerTitleTsx: (): null => null,
     PopupElement: {createPopup: vi.fn()},

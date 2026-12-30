@@ -180,7 +180,6 @@ export const createStoriesStore = (props: {
   archive?: boolean,
   manualLoad?: boolean,
   onLoad?: (fullLoad: boolean) => void,
-  initialAlbumId?: number,
   singleStory?: boolean,
   /** the found stories, in the order found: a peer once for each story */
   search?: StoriesSearch
@@ -278,7 +277,7 @@ export const createStoriesStore = (props: {
     },
     getNearestStory,
     getNearestStories,
-    albumId: props.initialAlbumId as number | undefined,
+    albumId: undefined as number | undefined,
     loaded: false,
     canEdit: false,
     foundCount: 0,

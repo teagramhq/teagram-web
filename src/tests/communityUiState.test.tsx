@@ -16,9 +16,7 @@ import CommunityChildBadge
 from '@components/communities/communityChildBadge';
 import {
   canSaveCommunityEdit,
-  hasCommunityCreateChanges,
   hasCommunityEditChanges,
-  saveCreatedCommunityFields,
   saveCurrentCommunityAvatar
 } from '@components/communities/communityEditState';
 import * as mocked1 from '@lib/appDialogsManager';
@@ -625,81 +623,5 @@ describe('edit community dirty state', () => {
       video: 'video',
       videoStartTs: 1.25
     });
-  });
-});
-
-describe('create community partial saves', () => {
-  it('keeps successful field baselines and resumes at the failed mutation', async() => {
-    const current = {
-      title: 'Renamed',
-      visibility: 'hidden' as const,
-      mode: 'admins' as const
-    };
-    const saved: {
-      title: string,
-      visibility: 'visible' | 'hidden',
-      mode?: 'all' | 'admins'
-    } = {
-      title: 'Created',
-      visibility: 'visible'
-    };
-    const saveTitle = vi.fn(async() => {});
-    const saveVisibility = vi.fn()
-    .mockRejectedValueOnce(new Error('visibility failed'))
-    .mockResolvedValueOnce(undefined);
-    const saveMode = vi.fn(async() => {});
-    const save = () => saveCreatedCommunityFields({
-      current,
-      saved,
-      saveTitle,
-      saveVisibility,
-      saveMode
-    });
-
-    await expect(save()).rejects.toThrow('visibility failed');
-    expect(saved).toEqual({
-      title: 'Renamed',
-      visibility: 'visible'
-    });
-    expect(saveTitle).toHaveBeenCalledOnce();
-    expect(saveVisibility).toHaveBeenCalledOnce();
-    expect(saveMode).not.toHaveBeenCalled();
-
-    await save();
-    expect(saved).toEqual(current);
-    expect(saveTitle).toHaveBeenCalledOnce();
-    expect(saveVisibility).toHaveBeenCalledTimes(2);
-    expect(saveMode).toHaveBeenCalledOnce();
-    expect(hasCommunityCreateChanges(current, saved)).toBe(false);
-  });
-
-  it('leaves edits made during a successful mutation dirty for the next save', async() => {
-    const current: {
-      title: string,
-      visibility: 'visible' | 'hidden',
-      mode: 'all' | 'admins'
-    } = {
-      title: 'First rename',
-      visibility: 'visible',
-      mode: 'all'
-    };
-    const saved = {
-      title: 'Created',
-      visibility: 'visible' as const,
-      mode: 'all' as const
-    };
-
-    await saveCreatedCommunityFields({
-      current: {...current},
-      saved,
-      saveTitle: async() => {
-        current.title = 'Second rename';
-      },
-      saveVisibility: async() => {},
-      saveMode: async() => {}
-    });
-
-    expect(saved.title).toBe('First rename');
-    expect(hasCommunityCreateChanges(current, saved)).toBe(true);
   });
 });

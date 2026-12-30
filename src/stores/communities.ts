@@ -66,10 +66,6 @@ export function useCollapsedCommunityDialogsKey() {
   ));
 }
 
-export function useCommunityFulls() {
-  return communityFull;
-}
-
 export function useJoinedCommunities() {
   const peers = usePeers();
   return createMemo(() => {

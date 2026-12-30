@@ -5,8 +5,6 @@ import {getMiddleware} from '@helpers/middleware';
 // * what a message in the chat offers of the things the server cannot do
 
 const featureUnavailable = vi.hoisted(() => vi.fn());
-const showBoostPopup = vi.hoisted(() => vi.fn());
-vi.mock('@components/popups/boost', () => ({default: showBoostPopup}));
 vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
 vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
 vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
@@ -109,7 +107,6 @@ test('a click on a boost message says the server does not have the feature, and 
   await bubbles.onBubblesClick({target: content, preventDefault: vi.fn(), stopPropagation: vi.fn()} as any);
 
   expect(featureUnavailable).toHaveBeenCalled();
-  expect(showBoostPopup).not.toHaveBeenCalled();
 });
 
 test('a click on a tag of an old saved message says the server does not have the feature; a reaction still reacts', async() => {

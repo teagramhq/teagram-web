@@ -25,7 +25,6 @@ vi.mock('@lib/rootScope', () => ({default: {myId: 1, addEventListener: vi.fn(), 
 vi.mock('@lib/apiManagerProxy', () => ({default: {}, apiManagerProxy: {}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@components/popups/deleteContacts', () => ({default: vi.fn()}));
-vi.mock('@components/popups/birthday', () => ({default: vi.fn(), suggestUserBirthday: vi.fn()}));
 vi.mock('@components/confirmationPopup', () => ({default: vi.fn()}));
 vi.mock('@components/avatarEdit', () => ({default: class {}, pickAvatarAndUpload: vi.fn()}));
 vi.mock('@components/avatarNew', () => ({avatarNew: () => ({node: document.createElement('div')})}));

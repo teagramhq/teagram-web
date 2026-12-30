@@ -5,7 +5,6 @@
  * Popup modules are imported inside `open()` — see the note in `confirmations.ts`.
  */
 
-import noop from '@helpers/noop';
 import {defineStories} from '../registry';
 
 defineStories('Feature details', [
@@ -36,14 +35,6 @@ defineStories('Feature details', [
     open: async(ctx) => {
       const {default: showAboutAdPopup} = await import('@components/popups/aboutAd');
       showAboutAdPopup();
-    }
-  },
-  {
-    id: 'noForwards',
-    title: 'Disable sharing',
-    open: async(ctx) => {
-      const {default: showNoForwardsPopup} = await import('@components/popups/noForwards');
-      showNoForwardsPopup(noop);
     }
   },
   {

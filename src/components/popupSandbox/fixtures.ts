@@ -630,16 +630,6 @@ export const checkedGiftCode: PaymentsCheckedGiftCode.paymentsCheckedGiftCode = 
   slug: 'sandbox-gift-code'
 };
 
-export const myBoosts: PremiumMyBoosts.premiumMyBoosts = {
-  _: 'premium.myBoosts',
-  my_boosts: [
-    {_: 'myBoost', slot: 1, date: NOW - 86400 * 10, expires: NOW + 86400 * 20},
-    {_: 'myBoost', slot: 2, peer: {_: 'peerChannel', channel_id: CHANNEL_ID.toString()}, date: NOW - 86400 * 5, expires: NOW + 86400 * 25}
-  ],
-  chats: [channelChat],
-  users: []
-};
-
 export const passwordState: AccountPassword.accountPassword = {
   _: 'account.password',
   pFlags: {has_password: true},
@@ -665,20 +655,5 @@ export const aiToneExample: AiComposeToneExample = {
   from: {_: 'textWithEntities', text: 'Hello, friend!', entities: []},
   to: {_: 'textWithEntities', text: 'Ahoy, matey!', entities: []}
 };
-
-export const starsGiveawayOptions: StarsGiveawayOption[] = [500, 1000].map((stars) => ({
-  _: 'starsGiveawayOption',
-  pFlags: {},
-  stars,
-  yearly_boosts: stars / 100,
-  currency: 'EUR',
-  amount: stars,
-  winners: [1, 5].map((users) => ({
-    _: 'starsGiveawayWinnersOption',
-    pFlags: {},
-    users,
-    per_user_stars: stars / users
-  }))
-}));
 
 export const EMBEDDED_PAGE_URL = 'data:text/html,' + encodeURIComponent('<!doctype html><html lang="en"><head><title>Sandbox embedded page</title></head><body><main><h1>Sandbox embedded page</h1><p>Local fixture. No Telegram traffic.</p></main></body></html>');

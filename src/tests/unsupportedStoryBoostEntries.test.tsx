@@ -33,7 +33,6 @@ vi.mock('@lib/apiManagerProxy', () => ({default: {addEventListener: vi.fn(), get
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
-vi.mock('@components/popups/boost', () => ({default: vi.fn()}));
 
 import StoriesList from '@components/stories/list';
 import openBoosts from '@components/openBoosts';

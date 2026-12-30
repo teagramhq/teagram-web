@@ -17,7 +17,7 @@ import {getCollectibleName} from '@appManagers/utils/gifts/getCollectibleName';
 import {PeerTitleTsx} from '@components/peerTitleTsx';
 import classNames from '@helpers/string/classNames';
 import {StickerTsx} from '@components/wrappers/sticker';
-import showBoostPopup from './boost';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
@@ -55,7 +55,8 @@ export default function showStarGiftWearPopup(options: {
       setShow(false);
     }).catch((err: ApiError) => {
       if(err.type === 'BOOSTS_REQUIRED') {
-        showBoostPopup(peerId);
+        // * only boosting would unlock it, and the server has no boosts
+        showFeatureUnavailableToast();
         return;
       }
       toastNew({langPackKey: 'Error.AnError'});

@@ -980,37 +980,11 @@ function StoriesSelectionToolbar(props: {
   );
 }
 
-export function profileStoriesButtonMenu(props: {
-  peerId: PeerId,
-  slider: SidebarSlider,
-  verify: () => boolean,
-  isArchive?: boolean,
-  canEdit?: () => boolean | Promise<boolean>,
-}): ButtonMenuItemOptionsVerifiable[] {
-  return [{
-    icon: 'archive',
-    text: 'MyStories.ShowArchive',
-    onClick: () => {
-      props.slider.createTab(hotReloadGuard.tabs.AppMyStoriesTab).open({
-        ...hotReloadGuard.tabs.AppMyStoriesTab.getInitArgs(),
-        isArchive: true,
-        chatId: props.peerId.isAnyChat() ? props.peerId.toChatId() : undefined
-      });
-    },
-    verify: () => Promise.resolve(props.canEdit?.() ?? true).then((canEdit) => (
-      props.verify() &&
-      !props.isArchive &&
-      canEdit
-    ))
-  }];
-}
-
 export function StoriesProfileList(props: {
   class?: string,
   peerId: PeerId
   pinned?: boolean
   archive?: boolean
-  initialAlbumId?: number
   scrollable: Scrollable
   listenerSetter: ListenerSetter
   withSelection?: boolean
@@ -1024,7 +998,6 @@ export function StoriesProfileList(props: {
     peerId: props.peerId,
     pinned: props.pinned,
     archive: props.archive,
-    initialAlbumId: props.initialAlbumId,
     manualLoad: true,
     onLoad: props.onLoad
   });

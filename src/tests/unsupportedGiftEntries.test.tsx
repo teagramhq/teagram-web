@@ -39,6 +39,7 @@ vi.mock('@components/sidebarRight', () => ({default: {}}));
 
 import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import showStarGiftValuePopup from '@components/popups/starGiftValue';
+import showStarGiftWearPopup from '@components/popups/starGiftWear';
 import {myStarGift, myUniqueStarGift, starGiftValueInfo} from '@components/popupSandbox/fixtures';
 import rootScope from '@lib/rootScope';
 
@@ -91,4 +92,18 @@ it('the value of a collectible gift offers no gifts on sale', async() => {
 
   expect(value.textContent).toContain('StarGiftValueAboutLastTelegram');
   expect(value.textContent).not.toContain('StarGiftViewResaleTelegram');
+});
+
+it('a channel that would have to be boosted to wear a gift says the server does not have the feature', async() => {
+  const invokeApiSingleProcess = vi.fn(async() => { throw {type: 'BOOSTS_REQUIRED'}; });
+  rootScope.managers = new Proxy({apiManager: {invokeApiSingleProcess}} as any, {
+    get: (target, name: string) => target[name] ?? anything()
+  });
+
+  showStarGiftWearPopup({gift: myUniqueStarGift, peerId: -7 as PeerId});
+  await vi.waitFor(() => expect(document.querySelector('.popup-footer button')).not.toBeNull());
+  document.querySelector<HTMLElement>('.popup-footer button').click();
+
+  await vi.waitFor(() => expect(featureUnavailable).toHaveBeenCalled());
+  expect(invokeApiSingleProcess).toHaveBeenCalled();
 });
