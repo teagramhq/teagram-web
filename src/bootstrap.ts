@@ -31,6 +31,7 @@ import '@lib/commonStateStorage';
 import '@/materialize.scss';
 import '@/scss/style.scss';
 import {
+  discardPrivateUsernameInviteHandoff,
   getCapturedPrivateUsernameInvite,
   getPrivateUsernameInviteCaptureCount,
   PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX,
@@ -294,10 +295,8 @@ const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptu
 function leaveOlderInviteForNewerLink() {
   if(!window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
   const onLink = (): void => {
-    if(!openedLinkSinceStartup() || !window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
-    void import('@helpers/privateUsernameInviteAccountHandoff')
-    .then(({discardPendingPrivateUsernameInviteHandoff}) => discardPendingPrivateUsernameInviteHandoff())
-    .catch((error) => console.error('Could not leave the older invite', error));
+    // does nothing once the name is off the window
+    if(openedLinkSinceStartup()) discardPrivateUsernameInviteHandoff();
   };
   window.addEventListener('hashchange', onLink);
   subscribeToCapturedPrivateUsernameInviteFragment(onLink);

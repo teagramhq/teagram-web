@@ -226,6 +226,32 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
   });
 });
 
+describe('a chat link opened after an invite, before the app is in', () => {
+  it('leaves only the chat link when both arrive during the account tab\'s first check', async() => {
+    const taken = appTakingTheInvite();
+    let pass: () => void;
+    mocks.resolveServerProfile.mockImplementation(() => new Promise((resolve) => { pass = () => resolve(profile(OWN, 'default')); }));
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    const started = start();
+    await vi.waitFor(() => expect(pass).toBeDefined());
+
+    // links without a host: the invite leaves the address as it is captured
+    await openLink(INVITE);
+    await openLink(chatLink());
+    pass();
+    await started;
+
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBeUndefined();
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(location.hash).toBe(chatLink());
+    expect(account.tab.close).not.toHaveBeenCalled();
+    await sent.done;
+  });
+});
+
 describe('a linked tab whose invite waits for "Try again"', () => {
   const newer = inviteLink(OTHER);
   const id = 'custom-' + 'a'.repeat(64);
@@ -273,10 +299,16 @@ describe('a linked tab whose invite waits for "Try again"', () => {
     const taken = appTakingTheInvite();
     const {transferred} = await blockedLinkedTab();
 
-    await openLink(link);
+    // looked at as the link lands, before any chunk asked for then can have come
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    if(!capture.capturePrivateUsernameInviteFragment(link)) {
+      const landed = new Promise((resolve) => window.addEventListener('hashchange', resolve, {once: true}));
+      location.hash = link;
+      await landed;
+    }
 
-    expect(await transferred).toBe(true);
     expect(window.name).toBe('');
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
     // the tab is reloaded before any check of the server passed, and the next one passes
     document.body.replaceChildren();
     location.hash = '';
@@ -285,6 +317,7 @@ describe('a linked tab whose invite waits for "Try again"', () => {
     await start();
     await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
     expect(await taken.mock.results[0].value).toBeUndefined();
+    expect(await transferred).toBe(true);
     expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
     expect(account.tab.postMessage).not.toHaveBeenCalled();
     expect(account.tab.close).not.toHaveBeenCalled();

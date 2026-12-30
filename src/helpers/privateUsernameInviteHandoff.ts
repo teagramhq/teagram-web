@@ -4,10 +4,13 @@ import {
   DEFAULT_SERVER_HOST,
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY
 } from '@config/serverHost';
+import {
+  answerPrivateUsernameInviteHandoff,
+  HANDOFF_TRANSFER_ID_PATTERN,
+  PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX as TRANSFER_NAME_PREFIX
+} from '@helpers/capturePrivateUsernameInvite';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
-const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
-const TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const TRANSFER_TIMEOUT_MS = 15_000;
 
 type InviteHandoffMessage = {
@@ -160,7 +163,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
   const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
   targetWindow.name = '';
   const opener = targetWindow.opener;
-  if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return Promise.resolve(false);
+  if(!HANDOFF_TRANSFER_ID_PATTERN.test(transferId) || !opener) return Promise.resolve(false);
 
   const targetOrigin = targetWindow.location.origin;
   let complete: (received: boolean) => void;
@@ -231,30 +234,9 @@ export function isPrivateUsernameInviteAccountHandoffPending(targetWindow: Windo
   return targetWindow.name.startsWith(TRANSFER_NAME_PREFIX);
 }
 
-// takes the transfer name off the window, so that no later start of it asks the sender again
-function answerPendingHandoff(targetWindow: Window, answer: Omit<InviteHandoffMessage, 'transferId'>) {
-  const transferName = targetWindow.name;
-  if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;
-  const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
-  const opener = targetWindow.opener;
-  targetWindow.name = '';
-  if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
-  try {
-    opener.postMessage({...answer, transferId} satisfies InviteHandoffMessage, targetWindow.location.origin);
-  } catch{
-    return false;
-  }
-  return true;
-}
-
 export function rejectPrivateUsernameInviteAccountHandoff(
   targetWindow: Window = window,
   reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
 ) {
-  return answerPendingHandoff(targetWindow, {type: 'invite-secret-rejected', ...(reason ? {reason} : {})});
-}
-
-// The invite the sender still holds is older than a link opened in this tab: the sender drops it
-export function discardPrivateUsernameInviteAccountHandoff(targetWindow: Window = window) {
-  return answerPendingHandoff(targetWindow, {type: 'invite-secret-superseded'});
+  return answerPrivateUsernameInviteHandoff(targetWindow, {type: 'invite-secret-rejected', ...(reason ? {reason} : {})});
 }

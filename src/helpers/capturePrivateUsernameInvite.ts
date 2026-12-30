@@ -4,8 +4,8 @@ export const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
 // Version 1, type 5 (invite), with or without a host: the first two code characters.
 export const V1_INVITE_PREFIX = /^#~[RZ][Q-Za-f]/;
 export const INVITE_SECRET_SESSION_KEY = 'teagram-invite-secret';
-// Must match the transfer name prefix in privateUsernameInviteHandoff, which loads only in a tab opened for a handoff.
 export const PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX = 'teagram-v1-invite:';
+export const HANDOFF_TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 // How long the sender of an invite keeps it for a tab that can offer "Try again". The tab closes after that
 export const RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS = 300_000;
 
@@ -24,6 +24,34 @@ export function reserveInviteSlot() {
 export function isInviteReservedSlot(href = window.location.href, name = window.name) {
   return (inviteSlotReserved || name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) &&
     new URL(href).searchParams.has(CURRENT_ACCOUNT_QUERY_PARAM);
+}
+
+// Answers the sender of the invite handed to this tab, and takes the transfer name off the window, so
+// that no later start of it asks that sender again
+export function answerPrivateUsernameInviteHandoff(
+  targetWindow: Window,
+  answer: {type: 'invite-secret-rejected' | 'invite-secret-superseded', reason?: string}
+) {
+  const transferName = targetWindow.name;
+  if(!transferName.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return false;
+  const transferId = transferName.slice(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX.length);
+  const opener = targetWindow.opener;
+  targetWindow.name = '';
+  if(!HANDOFF_TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
+  try {
+    opener.postMessage({...answer, transferId}, targetWindow.location.origin);
+  } catch{
+    return false;
+  }
+  return true;
+}
+
+// The invite the sender still holds is older than a link opened in this tab: the sender drops it. At
+// once, with no chunk to wait for, as a reload may come next
+export function discardPrivateUsernameInviteHandoff() {
+  // the slot stays reserved for the newer link, though the window name that said so goes
+  reserveInviteSlot();
+  return answerPrivateUsernameInviteHandoff(window, {type: 'invite-secret-superseded'});
 }
 
 const HISTORY_CAPTURE_INSTALLED_KEY = '__teagramPrivateUsernameInviteHistoryCaptureInstalled';

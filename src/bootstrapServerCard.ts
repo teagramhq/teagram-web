@@ -1345,6 +1345,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     async standBy(host: string) {
       await getCard();
       cardHost = host;
+      // one opened before this card listened: an invite leaves the address as it is captured, so a
+      // link still there is newer than the one held
+      const held = getCapturedPrivateUsernameInvite();
+      if(held !== undefined && location.hash.startsWith('#~')) dropPrivateUsernameInvite(held);
       release();
     },
 
