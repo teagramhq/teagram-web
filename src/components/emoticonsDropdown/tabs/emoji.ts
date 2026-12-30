@@ -34,7 +34,6 @@ import CustomEmojiElement from '@lib/customEmoji/element';
 import {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
 import Icon from '@components/icon';
 import {NULL_PEER_ID} from '@appManagers/constants';
-import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import findUpAsChild from '@helpers/dom/findUpAsChild';
 import {onCleanup} from 'solid-js';
@@ -1262,7 +1261,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
       !this.canUsePremiumEmojiAlways
     ) {
       if(showToast) {
-        showFeatureUnavailableToast();
+        hotReloadGuard.showPremiumPopup();
       }
 
       return false;
