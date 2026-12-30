@@ -107,3 +107,19 @@ it('a channel that would have to be boosted to wear a gift says the server does 
   await vi.waitFor(() => expect(featureUnavailable).toHaveBeenCalled());
   expect(invokeApiSingleProcess).toHaveBeenCalled();
 });
+
+it('opening a collectible gift of my own asks for no gifts on sale', async() => {
+  const getStarGiftOptions = vi.fn(async(): Promise<any[]> => []);
+  const appGiftsManager = new Proxy({getStarGiftOptions} as any, {
+    get: (target, name: string) => target[name] ?? anything()
+  });
+  rootScope.managers = new Proxy({appGiftsManager} as any, {
+    get: (target, name: string) => target[name] ?? anything()
+  });
+  rootScope.myId = myUniqueStarGift.ownerId;
+
+  showStarGiftInfoPopup({gift: myUniqueStarGift});
+  await popup('.popup-star-gift-info');
+
+  expect(getStarGiftOptions).not.toHaveBeenCalled();
+});

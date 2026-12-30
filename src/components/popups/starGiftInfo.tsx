@@ -1026,11 +1026,6 @@ export default function showStarGiftInfoPopup(options: {
 
     let stickerContainer!: HTMLDivElement;
     onMount(() => {
-      if(isEditableUniqueGift) {
-        // ! preload options for resale floor price
-        context.managers.appGiftsManager.getStarGiftOptions().catch(() => {})
-      }
-
       wrapSticker({
         doc: sticker,
         div: stickerContainer,
