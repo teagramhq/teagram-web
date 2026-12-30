@@ -93,6 +93,7 @@ const LanguageListSection = () => {
 
   promiseCollector.collect((async() => {
     const langs1 = await getWebLanguages();
+    if(!langs1.length) return;
     // macos langpack disabled in legacy tab — kept the structure for parity
     const langs2: LangPackLanguage[] = [];
 

@@ -6,11 +6,13 @@ import '@helpers/peerIdPolyfill';
 
 const mocks = vi.hoisted(() => {
   vi.stubGlobal('Worker', class Worker {});
-  const state = {languages: [] as any[], appConfig: {} as any};
+  const state = {languages: [] as any[], appConfig: {} as any, refusal: ''};
   const managers: any = new Proxy({}, {
     get: (_, manager: string) => new Proxy({}, {
       get: (_, method: string) => (...args: any[]) => {
-        if(args[0] === 'langpack.getLanguages') return Promise.resolve(state.languages);
+        if(args[0] === 'langpack.getLanguages') {
+          return state.refusal ? Promise.reject({type: state.refusal}) : Promise.resolve(state.languages);
+        }
         if(method === 'getAuthorizations') return Promise.resolve({authorizations: []});
         return Promise.resolve();
       }
@@ -57,6 +59,7 @@ afterEach(() => {
   document.body.replaceChildren();
   mocks.state.languages = [];
   mocks.state.appConfig = {};
+  mocks.state.refusal = '';
   mocks.collected.length = 0;
 });
 
@@ -128,4 +131,22 @@ it('the Language screen has the switches and no empty list while translation is 
   expect(container.querySelector('input[type="radio"]')).toBeNull();
   expect(container.querySelector('form')).toBeNull();
   expect(container.textContent).not.toContain('Premium');
+});
+
+// * a server with no pack for the web app refuses the question instead of answering with an empty list
+it('Settings has no Language entry when the server has no language pack for the web app', async() => {
+  mocks.state.refusal = 'LANG_PACK_INVALID';
+
+  const container = await show(() => <Settings />);
+
+  expect(titles(container).join()).not.toContain('AccountSettings.Language');
+});
+
+it('the Language screen still opens with its switches when the server has no language pack for the web app', async() => {
+  mocks.state.refusal = 'LANG_PACK_INVALID';
+  mocks.state.appConfig = {translations_manual_enabled: 'enabled'};
+
+  const container = await show(() => <Language />);
+
+  expect(titles(container)).toEqual(['ShowTranslateButton']);
 });
