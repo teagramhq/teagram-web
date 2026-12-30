@@ -18,8 +18,8 @@ test('flushes current peers page by page without restoring peers cleared later',
   const apiManager = Object.create(ApiManager.prototype) as any;
   apiManager.performanceRpcTrace = new PerformanceRpcTrace(true);
   const pendingPages: Array<(result: any) => void> = [];
-  apiManager.invokeApi = vi.fn(() => new Promise<any>((resolve) => {
-    pendingPages.push(resolve);
+  apiManager.invokeApiSingleProcess = vi.fn(({processResult}: {processResult?: (result: any) => any}) => new Promise<any>((resolve) => {
+    pendingPages.push((result) => resolve(processResult ? processResult(result) : result));
   }));
 
   const dialog = {peerId: 1};

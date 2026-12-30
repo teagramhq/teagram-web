@@ -2012,9 +2012,9 @@ export class AppImManager extends EventListenerBase<{
     }
   };
 
-  private reportFragmentLinkLoadFailure = (error: unknown, fragment = '') => {
+  private reportFragmentLinkLoadFailure = (error: unknown, fragment = '', silent?: boolean) => {
     this.log.error('fragment route loading failed', error);
-    toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
+    if(!silent) toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
   };
 
   /** when the link being opened was asked for, if its code had to be loaded first */
@@ -2028,7 +2028,7 @@ export class AppImManager extends EventListenerBase<{
     const session = getAccountSession();
     const {chat} = this;
     // * the first chat builds its parts when the app is idle, which changes no peer
-    const change = () => chat.bubbles?.setPeerTempId || 0;
+    const change = () => chat.bubbles?.peerChangeId || 0;
     const was = change();
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
@@ -2037,7 +2037,7 @@ export class AppImManager extends EventListenerBase<{
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
     // * whichever comes first: the code, or the end of the link's time
     return Promise.race([load, pause(15000).then((): never => {
-      throw new Error();
+      throw new Error('link code timeout (15 s)');
     })]).then((loaded) => {
       if(left()) return;
       // * read by `open` before it first waits
@@ -2045,9 +2045,7 @@ export class AppImManager extends EventListenerBase<{
       const opening = open(loaded);
       this.linkAskedAt = undefined;
       return opening;
-    }).catch((error: unknown) => {
-      if(!left()) this.reportFragmentLinkLoadFailure(error);
-    });
+    }).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, '', left()));
   }
 
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {

@@ -45,7 +45,7 @@ describe('the server\'s list of chats', () => {
     const invoke = vi.fn(async() => page);
     const dialogs = storage(invoke);
 
-    await dialogs.getServerChannelsMissingLocally();
+    await dialogs.getServerChannelsMissingLocally(true);
 
     expect(invoke).toHaveBeenCalledWith('messages.getDialogs', expect.objectContaining({offset_id: 0}));
     expect((dialogs as any).appPeersManager.saveApiPeers).toHaveBeenCalledWith(page, undefined, expect.anything(), expect.anything());
@@ -130,7 +130,7 @@ describe('a private post link whose code is still loading', () => {
   let load: ReturnType<typeof deferredPromise<any>>;
   let open: ReturnType<typeof vi.fn>;
   let code: any;
-  let chat: {bubbles: {setPeerTempId: number}};
+  let chat: {bubbles: {peerChangeId: number}};
 
   const ways: [string, () => void][] = [
     ['a click', () => void internalLinkProcessor.processPrivatePostLink(link)],
@@ -154,7 +154,7 @@ describe('a private post link whose code is still loading', () => {
     open = vi.fn();
     code = {openPrivatePostLink: open, routeFragmentHash: open};
     mocks.loadFragmentLinks.mockReturnValue(load);
-    chat = {bubbles: {setPeerTempId: 0}};
+    chat = {bubbles: {peerChangeId: 0}};
     Object.assign(appImManager as any, {chats: [chat], log: {error: vi.fn()}});
   });
 
@@ -166,10 +166,10 @@ describe('a private post link whose code is still loading', () => {
   describe.each(ways)('from %s', (_, ask) => {
     // * at boot the first chat builds its parts when the app is idle
     it('opens when the chat built its parts while the code was on its way', async() => {
-      const bare: {bubbles?: {setPeerTempId: number}} = {};
+      const bare: {bubbles?: {peerChangeId: number}} = {};
       (appImManager as any).chats = [bare];
       ask();
-      bare.bubbles = {setPeerTempId: 0};
+      bare.bubbles = {peerChangeId: 0};
       load.resolve(code);
       await vi.advanceTimersByTimeAsync(0);
 
@@ -194,7 +194,7 @@ describe('a private post link whose code is still loading', () => {
 
     it.each([
       ['the account is switched', () => setCurrentAccount(2)],
-      ['another chat is opened', () => void ++chat.bubbles.setPeerTempId],
+      ['another chat is opened', () => void ++chat.bubbles.peerChangeId],
       // * it changes no chat
       ['a link that only shows a popup is opened', () => {
         appImManager.openUrl('https://t.me/addstickers/pack');
@@ -216,6 +216,7 @@ describe('a private post link whose code is still loading', () => {
 
       expect(open).not.toHaveBeenCalled();
       expect(mocks.toastNew).not.toHaveBeenCalled();
+      expect((appImManager as any).log.error).toHaveBeenCalledWith(expect.anything(), expect.any(TypeError));
     });
 
     it.each([
@@ -325,10 +326,9 @@ describe('a private post link still being read', () => {
     vi.useFakeTimers();
     setCurrentAccount(1);
     read = deferredPromise();
-    op = vi.fn(async(): Promise<void> => undefined);
     manager.startupLink = {phase: 'ready', sequence: 0};
-    Object.assign(manager, {chats: [{peerId: 0, bubbles: {setPeerTempId: 0}}], log: Object.assign(vi.fn(), {error: vi.fn()})});
-    vi.spyOn(manager, 'op').mockImplementation(op);
+    Object.assign(manager, {chats: [{peerId: 0, bubbles: {peerChangeId: 0}}], log: Object.assign(vi.fn(), {error: vi.fn()})});
+    op = vi.spyOn(manager, 'op').mockResolvedValue(undefined);
     // * the route that takes its place takes long to resolve
     vi.spyOn(manager, 'openUsername').mockImplementation(() => new Promise(() => {}));
     rootScope.managers = {
@@ -360,6 +360,29 @@ describe('a private post link still being read', () => {
     await vi.advanceTimersByTimeAsync(0);
   }
 
+  // * it does so only for a channel it may read
+  it('opens the post of a channel that was held as forbidden but whose history the server gives', async() => {
+    const OFFSET = 0x100000000;
+    let held: any = {_: 'channelForbidden', id: 42};
+    const getMountedBubble = vi.fn(async() => ({}));
+    const setInnerPeer = vi.spyOn(manager, 'setInnerPeer').mockResolvedValue(undefined);
+    op.mockRestore();
+    manager.chats[0].bubbles.getMountedBubble = getMountedBubble;
+    Object.assign(rootScope.managers.appChatsManager, {getChat: async() => held, getChannels: async(): Promise<void> => undefined});
+    Object.assign(rootScope.managers.appMessagesIdsManager, {
+      generateMessageId: async(id: number, channelId?: number) => channelId && id < OFFSET ? OFFSET + id : id
+    });
+    Object.assign(rootScope.managers.appMessagesManager, {requestHistory: async() => held = {_: 'channel', id: 42, pFlags: {}}});
+    manager.managers = rootScope.managers;
+    manager.chats[0].peerId = -42;
+
+    await openPrivatePostLink({_: 'internalLinkTypePrivatePost', channel: '42', post: '2'} as any);
+
+    expect(setInnerPeer).toHaveBeenCalledWith(expect.objectContaining({peerId: -42, lastMsgId: OFFSET + 2}));
+    expect(getMountedBubble).toHaveBeenCalledWith(`-42_${OFFSET + 2}`);
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
   it.each(['#/im?p=@somebody', '#@somebody'])('moves nobody once %s is in the address bar', async(hash) => {
     await openThenType(hash);
 
@@ -378,11 +401,44 @@ describe('a private post link still being read', () => {
 
 // * its code loads with the other link code, so that startup does not carry it
 it('asks where to add the bot for a startgroup link, once its code is loaded', async() => {
-  Object.assign(appImManager as any, {chats: [{bubbles: {setPeerTempId: 0}}]});
+  Object.assign(appImManager as any, {chats: [{bubbles: {peerChangeId: 0}}]});
   rootScope.managers = {appUsersManager: {resolveUsername: vi.fn(async() => ({_: 'user', id: 7, pFlags: {bot: true}}))}} as any;
   mocks.loadFragmentLinks.mockResolvedValue({openBotAddToChatLink});
 
   await internalLinkProcessor.processMessageLink({_: 'internalLinkTypeMessage', domain: 'somebot', startgroup: 'payload'} as any);
 
   expect(mocks.showAddBotToChat).toHaveBeenCalledWith(expect.objectContaining({botId: 7, scope: 'all', startParam: 'payload'}));
+});
+
+// * the code of these links can arrive late, or not at all
+describe('a startgroup link whose code is still loading', () => {
+  let load: ReturnType<typeof deferredPromise<any>>;
+  let chat: {bubbles: {peerChangeId: number}};
+  const ask = () => internalLinkProcessor.processMessageLink({_: 'internalLinkTypeMessage', domain: 'somebot', startgroup: 'payload'} as any);
+
+  beforeEach(() => {
+    setCurrentAccount(1);
+    load = deferredPromise();
+    mocks.loadFragmentLinks.mockReturnValue(load);
+    chat = {bubbles: {peerChangeId: 0}};
+    Object.assign(appImManager as any, {chats: [chat], log: {error: vi.fn()}});
+  });
+
+  it('is dropped when another chat is opened meanwhile', async() => {
+    const asked = ask();
+    ++chat.bubbles.peerChangeId;
+    load.resolve({openBotAddToChatLink});
+    await asked;
+
+    expect(mocks.showAddBotToChat).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
+  it('shows the general message when the code cannot load', async() => {
+    const asked = ask();
+    load.reject(new TypeError('Failed to fetch dynamically imported module'));
+    await asked;
+
+    expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+  });
 });

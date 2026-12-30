@@ -1014,8 +1014,7 @@ export default class ChatBubbles {
   private updatePlaceholderPosition: () => void;
   private setPeerOptions: {lastMsgFullMid: FullMid, topMessageFullMid: FullMid, savedPosition: ChatSavedPosition};
 
-  // * the current change of peer; moving it on stops the one under way
-  public setPeerTempId: number = 0;
+  private setPeerTempId: number = 0;
   /** The first history page of a peer change, asked for while the chat is still being prepared. */
   private historyPrefetch?: {
     tempId: number,
@@ -6395,6 +6394,16 @@ export default class ChatBubbles {
     const visible = (!this.scrolledDown || !this.scrollable.loadedAll.bottom) &&
                     !this.container.classList.contains('search-results-active');
     this.chat.container.classList.toggle('is-go-down-visible', visible);
+  }
+
+  /** Which change of peer is the current one. */
+  public get peerChangeId() {
+    return this.setPeerTempId;
+  }
+
+  /** Stops the change of peer under way: what of it is still to come lands nowhere. */
+  public cancelPeerChange() {
+    ++this.setPeerTempId;
   }
 
   public cleanup(bubblesToo = false) {

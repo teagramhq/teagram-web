@@ -8,7 +8,7 @@
 import deepEqual from '@helpers/object/deepEqual';
 import isObject from '@helpers/object/isObject';
 import safeReplaceObject from '@helpers/object/safeReplaceObject';
-import {ChannelAdminLogEvent, ChannelParticipant, ChannelsCreateChannel, ChannelsGetAdminLog, ChannelsGetAdminedPublicChannels, ChannelsSendAsPeers, Chat, ChatAdminRights, ChatBannedRights, ChatFull, ChatInvite, ChatParticipant, ChatPhoto, ChatReactions, EmojiStatus, InputChannel, InputChatPhoto, InputFile, InputPeer, InputUser, MessagesChats, MessagesChatInviteJoinResult, MessagesSponsoredMessages, MissingInvitee, Peer, SponsoredMessage, SponsoredPeer, StickerSet, Update, Updates} from '@layer';
+import {ChannelAdminLogEvent, ChannelParticipant, ChannelsCreateChannel, ChannelsGetAdminLog, ChannelsGetAdminedPublicChannels, ChannelsSendAsPeers, Chat, ChatAdminRights, ChatBannedRights, ChatFull, ChatInvite, ChatParticipant, ChatPhoto, ChatReactions, EmojiStatus, InputChannel, InputChatPhoto, InputFile, InputPeer, InputUser, MessagesChats, MessagesChatInviteJoinResult, MessagesSponsoredMessages, MethodDeclMap, MissingInvitee, Peer, SponsoredMessage, SponsoredPeer, StickerSet, Update, Updates} from '@layer';
 import {AppManager} from '@appManagers/manager';
 import hasRights, {isSendRight} from '@appManagers/utils/chats/hasRights';
 import getParticipantPeerId from '@appManagers/utils/chats/getParticipantPeerId';
@@ -1167,15 +1167,19 @@ export class AppChatsManager extends AppManager {
     );
   }
 
-  // * each call asks anew: a shared request would hand a later caller its wait between retries
-  public resolveChannel(id: ChatId | InputChannel) {
-    return this.apiManager.invokeApi('channels.getChannels', {
+  // * `fresh` asks anew: a shared request would hand its caller the wait between retries
+  public resolveChannel(id: ChatId | InputChannel, fresh?: boolean) {
+    const params: MethodDeclMap['channels.getChannels']['req'] = {
       id: [isObject(id) ? id : {
         _: 'inputChannel',
         channel_id: id,
         access_hash: '0'
       }]
-    }).then((messagesChats) => {
+    };
+    return (fresh ?
+      this.apiManager.invokeApi('channels.getChannels', params) :
+      this.apiManager.invokeApiSingle('channels.getChannels', params)
+    ).then((messagesChats) => {
       this.saveApiChats(messagesChats.chats);
     });
   }

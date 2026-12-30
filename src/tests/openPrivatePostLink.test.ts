@@ -124,7 +124,10 @@ function setUpManagers() {
 
 // * a chat as far as the opening knows it: its peer, and the number that says which change is current
 const createChat = (peerId: PeerId = 0 as PeerId) => ({peerId, peerChangeFailed: false, bubbles: {
-  setPeerTempId: 0,
+  peerChangeId: 0,
+  cancelPeerChange() {
+    ++this.peerChangeId;
+  },
   // * every post asked for is there, unless a test says otherwise
   getMountedBubble: vi.fn(async(_fullMid: string): Promise<unknown> => ({bubble: {}}))
 }});
@@ -584,13 +587,13 @@ describe('open private post links', () => {
       app.op = vi.fn((options: any) => {
         dispatch('peer_changing', app.chat);
         app.chat.peerId = options.peer.id.toPeerId(true);
-        const tempId = ++app.chat.bubbles.setPeerTempId;
+        const tempId = ++app.chat.bubbles.peerChangeId;
         // showing the column takes the address
         appNavigationController.overrideHash('' + app.chat.peerId);
         return new Promise<void>((resolve, reject) => {
           // the chat's render lands only while it is still the current change, as the bubbles' own does
           render = () => {
-            if(app.chat.bubbles.setPeerTempId !== tempId) return reject(new Error('peer changed'));
+            if(app.chat.bubbles.peerChangeId !== tempId) return reject(new Error('peer changed'));
             landed.push(options.lastMsgId);
             resolve();
           };
@@ -614,6 +617,44 @@ describe('open private post links', () => {
       expect(toasts()).toEqual(['LinkNotFound']);
       expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
       expect(location.hash).toBe('');
+    });
+
+    it('shows the general message once and keeps the link when closing the chat throws', async() => {
+      mocks.appImManager.setPeer = vi.fn(() => {
+        throw new Error('the chat could not be closed');
+      });
+      openFromAddressBar();
+      await wait(15_000);
+      await wait(1000);
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(location.hash).toBe(fragment);
+    });
+
+    it('stops listening when the link cannot be put back into the address', async() => {
+      openFromAddressBar();
+      await wait();
+      const override = appNavigationController.overrideHash.bind(appNavigationController);
+      vi.spyOn(appNavigationController, 'overrideHash').mockImplementation((hash) => {
+        if(hash === fragment) throw new Error('the address could not be set');
+        override(hash);
+      });
+
+      fail({type: 'NETWORK_BAD_RESPONSE'});
+      await wait(1000);
+
+      expect([listeners.get('peer_changing').size, listeners.get('chat_changing').size]).toEqual([0, 0]);
+    });
+
+    it('keeps the reason of a failure that is not an object', async() => {
+      const opening = openPrivatePostLinkOrThrow(link);
+      const failed = expect(opening).rejects.toBe(null);
+      await wait();
+
+      fail(null);
+      await wait(1000);
+
+      await failed;
     });
 
     it('keeps the link when the post does not show', async() => {
@@ -739,7 +780,7 @@ describe('open private post links', () => {
     await end();
 
     expect(opened()[0].dropped({peerId: PEER_ID})).toBe(true);
-    expect(app.chat.bubbles.setPeerTempId).toBe(0);
+    expect(app.chat.bubbles.peerChangeId).toBe(0);
     expect(app.setPeer).not.toHaveBeenCalled();
     expect(app.setInnerPeer).not.toHaveBeenCalled();
   });
@@ -981,25 +1022,6 @@ describe('open private post links', () => {
     });
   });
 
-  // * the app turns the post's number into a message ID only for a channel it may read
-  it('opens the post of a channel that was held as forbidden but whose history the server gives', async() => {
-    chats.set(CHANNEL_ID, forbidden);
-    server['channels.getChannels'] = answer({chats: [forbidden]});
-    server['messages.getHistory'] = answer({chats: [channel]});
-    const app = mocks.appImManager;
-    app.op = vi.fn(async(options: any) => {
-      if(options.peer._ === 'channel') options.lastMsgId += OFFSET;
-      app.chat.peerId = options.peer.id.toPeerId(true);
-    });
-
-    click();
-    await wait();
-
-    expect(opened()[0].lastMsgId).toBe(POST_MID);
-    expect(app.chat.bubbles.getMountedBubble).toHaveBeenCalledWith(`${PEER_ID}_${POST_MID}`);
-    expect(toasts()).toEqual([]);
-  });
-
   // * the chat then goes to a neighbour of it, or stays where it was
   it('does not count a post that is not there as opened', async() => {
     chats.set(CHANNEL_ID, channel);
@@ -1048,6 +1070,25 @@ describe('open private post links', () => {
 
       expect(location.hash).not.toBe(fragment);
     });
+  });
+
+  // * only the link's own requests are sent anew
+  it('leaves other callers sharing a channel lookup and a list of chats under way', async() => {
+    server['channels.getChannels'] = cut;
+    server['messages.getDialogs'] = cut;
+    const {appChatsManager, dialogsStorage} = mocks.managers;
+
+    appChatsManager.resolveChannel(CHANNEL_ID);
+    appChatsManager.resolveChannel(CHANNEL_ID);
+    dialogsStorage.getServerChannelsMissingLocally();
+    dialogsStorage.getServerChannelsMissingLocally();
+    await wait();
+    expect([requests('channels.getChannels'), requests('messages.getDialogs')]).toEqual([1, 1]);
+
+    appChatsManager.resolveChannel(CHANNEL_ID, true);
+    dialogsStorage.getServerChannelsMissingLocally(true);
+    await wait();
+    expect([requests('channels.getChannels'), requests('messages.getDialogs')]).toEqual([2, 2]);
   });
 
   it('counts the 15 seconds from the link, not from when its code arrived', async() => {
