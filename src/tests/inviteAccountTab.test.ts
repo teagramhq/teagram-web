@@ -4,7 +4,7 @@ import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {decodeV1InviteSecret} from '@/lib/fragmentLink';
 import {RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS} from '@helpers/capturePrivateUsernameInvite';
 import {createInviteTab} from './helpers/inviteTab';
-import {chatLink, inviteLink} from './helpers/fragmentLink';
+import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   getRuntimeServerId: vi.fn(),
@@ -265,6 +265,53 @@ describe('a chat link opened after an invite, before the app is in', () => {
     expect(location.hash).toBe(chatLink());
     expect(account.tab.close).not.toHaveBeenCalled();
     await sent.done;
+  });
+});
+
+// no tab is opened for a handoff with a link of its own, so one there at its start is the visitor's
+describe('a handoff tab that starts with a link already in its address', () => {
+  const links = [
+    ['a username link', encodeFragmentLink({type: 1, username: 'somebody'})],
+    ['a message link', encodeFragmentLink({type: 2, username: 'somebody', messageId: BigInt(1)})],
+    ['a channel message link', encodeFragmentLink({type: 3, channelId: BigInt(1), messageId: BigInt(1)})]
+  ] as const;
+
+  async function expectOnlyTheLink(taken: ReturnType<typeof appTakingTheInvite>, link: string) {
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBeUndefined();
+    expect(location.hash).toBe(link);
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+    expect(account.tab.close).not.toHaveBeenCalled();
+  }
+
+  it.each(links)('leaves the account tab no older invite beside %s', async(_name, link) => {
+    const taken = appTakingTheInvite();
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN, 'default'));
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2' + link);
+
+    await start();
+
+    await expectOnlyTheLink(taken, link);
+    await sent.done;
+  });
+
+  it.each(links)('leaves a linked tab no older invite beside %s', async(_name, link) => {
+    const taken = appTakingTheInvite();
+    const id = 'custom-' + 'a'.repeat(64);
+    mocks.getRuntimeServerId.mockReturnValue(id);
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER, id));
+    const {preparePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET, window, {targetHost: OTHER});
+    const transferred = handoff.transferTo(new URL('/?__tg_cross_server_profile=1', location.origin));
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: OTHER, ready: true}));
+    account.arrive('/?__tg_cross_server_profile=1' + link);
+
+    await start();
+
+    await expectOnlyTheLink(taken, link);
+    expect(await transferred).toBe(true);
   });
 });
 

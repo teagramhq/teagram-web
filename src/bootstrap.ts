@@ -291,12 +291,13 @@ const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptu
 
 // The sender of an invite holds it for this tab until a check of its server passes. A link opened
 // before that is newer: the sender drops its invite at once, so no reload is handed it and its
-// timeout does not close this tab
+// timeout does not close this tab. No tab is opened for a handoff with a link of its own, so one that
+// is in the address already is newer too
 function leaveOlderInviteForNewerLink() {
   if(!window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
   const onLink = (): void => {
     // does nothing once the name is off the window
-    if(openedLinkSinceStartup()) discardPrivateUsernameInviteHandoff();
+    if(openedLinkSinceStartup() || location.hash.startsWith('#~')) discardPrivateUsernameInviteHandoff();
   };
   window.addEventListener('hashchange', onLink);
   subscribeToCapturedPrivateUsernameInviteFragment(onLink);
