@@ -203,6 +203,21 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
     expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 
+  it('keeps no slot for a link opened after the invite was rejected', async() => {
+    mocks.resolveServerProfile.mockResolvedValue({...profile(OWN, 'default'), pinState: 'mismatch'});
+    await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    await start();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    expect(window.name).toBe('');
+
+    await openLink(chatLink());
+
+    // an empty slot kept for no invite would be signed in to, past the accounts after it
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    expect(capture.isInviteReservedSlot()).toBe(false);
+  });
+
   it('keeps the tab of a newer invite past the older one\'s timeout', async() => {
     mocks.resolveServerProfile.mockRejectedValue(new OwnServerKeyError('b'.repeat(64)));
     vi.useFakeTimers();

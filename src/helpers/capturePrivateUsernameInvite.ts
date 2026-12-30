@@ -49,6 +49,8 @@ export function answerPrivateUsernameInviteHandoff(
 // The invite the sender still holds is older than a link opened in this tab: the sender drops it. At
 // once, with no chunk to wait for, as a reload may come next
 export function discardPrivateUsernameInviteHandoff() {
+  // none left to drop, as after a rejection: a slot kept for it would stand empty
+  if(!window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return false;
   // the slot stays reserved for the newer link, though the window name that said so goes
   reserveInviteSlot();
   return answerPrivateUsernameInviteHandoff(window, {type: 'invite-secret-superseded'});
