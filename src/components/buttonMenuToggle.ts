@@ -173,7 +173,8 @@ export default function ButtonMenuToggle({
     onOpen: async(e) => {
       const _tempId = ++tempId;
       await onOpenBefore?.(e);
-      if(_tempId !== tempId) return;
+      // the menu kept from a moment ago shows without reaching the check below
+      if(_tempId !== tempId || canOpen?.() === false) return;
       if(closeTimeout) {
         clearCloseTimeout();
         if(element?.isConnected) {

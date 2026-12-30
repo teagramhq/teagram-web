@@ -92,9 +92,17 @@ describe('the attach menu around the lazy rich editor', () => {
     const {input} = mountComposer();
     input.messageInput.textContent = 'kept';
     const {article} = await openAttachMenu(input);
+    const toggle = vi.fn();
+    input.emoticonsDropdown = {toggle} as any;
+    const hideOtherHelpers = vi.fn();
+    input.autocompleteHelperController.hideOtherHelpers = hideOtherHelpers;
     simulateClick(article);
 
     await vi.waitFor(() => expect(input.isRichMessageEditorExpanded()).toBe(true), LOAD);
+    // the expanded editor covers what was open around the plain field
+    expect(toggle).toHaveBeenCalledWith(false);
+    expect(hideOtherHelpers).toHaveBeenCalled();
+    input.emoticonsDropdown = undefined;
     expect(mocks.editorLoaded).toHaveBeenCalled();
     await vi.waitFor(() => expect(document.activeElement).toBe(input.messageInput), LOAD);
     expect(input.messageInput.textContent).toBe('kept');
@@ -278,6 +286,37 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
     expect(mocks.showPremiumPopup).not.toHaveBeenCalled();
     expect(toastNew).not.toHaveBeenCalled();
+  });
+
+  test('shows no menu over a screen opened while its own map check is pending', async() => {
+    const {input, appImManager} = mountComposer();
+    const available = deferredPromise<boolean>();
+    const check = vi.fn(() => available);
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = check;
+    simulateClick(input.attachMenu);
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    appImManager.dispatchEvent('chat_changing', {from: input.chat, to: {}});
+    available.resolve(true);
+
+    // past the frames the menu waits for before it shows
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector('.btn-menu.active')).toBeNull();
+  });
+
+  test('keeps a just closed menu shut over a screen opened while it reopens', async() => {
+    const {input, appImManager} = mountComposer();
+    await openAttachMenu(input);
+    contextMenuController.close();
+    const bots = deferredPromise<unknown[]>();
+    const read = vi.fn(() => bots);
+    rootScope.managers.appAttachMenuBotsManager.getAttachMenuBots = read as any;
+    simulateClick(input.attachMenu);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    appImManager.dispatchEvent('chat_changing', {from: input.chat, to: {}});
+    bots.resolve([]);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector('.btn-menu.active')).toBeNull();
   });
 
   test('says so when maps turn out to be gone once the editor has loaded', async() => {

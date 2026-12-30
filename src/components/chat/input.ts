@@ -377,11 +377,6 @@ export default class ChatInput {
       ...chatServices,
       onSubmit: () => {void this.sendMessage();},
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
-      onExpandedChange: (expanded) => {
-        if(!expanded) return;
-        this.emoticonsDropdown?.toggle(false);
-        this.autocompleteHelperController?.hideOtherHelpers();
-      },
       onChooseMedia: (selection, action) => {void this.onAttachClick(false, true, true, selection, false, action);},
       ref: (field) => {this.richMessageInput = field;}
     };
@@ -1654,6 +1649,7 @@ export default class ChatInput {
 
     const attachMenuButtons = this.attachMenuButtons.slice();
     this.attachMenu = new AttachMenuButton;
+    let isAttachMenuWanted: () => boolean;
 
     ButtonMenuToggle({
       container: this.attachMenu,
@@ -1662,6 +1658,8 @@ export default class ChatInput {
       direction: 'top-right',
       buttons: this.attachMenuButtons,
       onOpenBefore: this.excludeParts.attachMenu ? undefined : async() => {
+        // leaving the chat while the menu is still being checked drops it, like a choice from it
+        isAttachMenuWanted = this.attachChoice.get();
         attachMenuEditorSelection = this.messageInputEditor?.captureSelection();
         const richMessageEditorExpanded = this.messageInputExpanded;
         const attachMenuBots = (
@@ -1725,7 +1723,8 @@ export default class ChatInput {
       },
       onClose: () => {
         this.onMenuToggle?.(false);
-      }
+      },
+      canOpen: () => isAttachMenuWanted?.() ?? true
     });
     this.attachMenu.classList.add('attach-file');
 

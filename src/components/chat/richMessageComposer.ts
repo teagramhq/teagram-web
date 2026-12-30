@@ -8,10 +8,10 @@ import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import type {ChatRights} from '@appManagers/appChatsManager';
 
-export type ChatServices = Required<Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities' | 'isAiHidden' | 'onReadOnlyClick' | 'captureContext' | 'ai'>>;
+export type ChatServices = Required<Pick<RichMessageInputOptions, 'media' | 'canInsertMap' | 'getPremiumRequired' | 'canWriteRich' | 'canSendRich' | 'subscribeCapabilities' | 'isAiHidden' | 'onReadOnlyClick' | 'captureContext' | 'ai' | 'onExpandedChange'>>;
 
 /** What of the chat's composer those services read. */
-type ChatServicesHost = Pick<ChatInput, 'chat' | 'managers' | 'inputState' | 'getAiEditorContext'> & {attachChoice: Pick<ChatInput['attachChoice'], 'get'>};
+type ChatServicesHost = Pick<ChatInput, 'chat' | 'managers' | 'inputState' | 'getAiEditorContext' | 'emoticonsDropdown' | 'autocompleteHelperController'> & {attachChoice: Pick<ChatInput['attachChoice'], 'get'>};
 
 // the composer loads this for its editor: what only the editor needs stays out of the app's startup
 export {default} from '@components/richMessageInput';
@@ -27,6 +27,11 @@ export function createChatServices(
     captureContext,
     ai: input.getAiEditorContext(),
     isAiHidden: () => input.inputState.store.messageCount !== 1,
+    onExpandedChange: (expanded) => {
+      if(!expanded) return;
+      input.emoticonsDropdown?.toggle(false);
+      input.autocompleteHelperController?.hideOtherHelpers();
+    },
     onReadOnlyClick: () => toastNew({langPackKey: chat.isTemporaryThread ? 'WaitForTopicCreation' : deniedLangKeys.send_plain}),
     media: {
       capture: () => {
