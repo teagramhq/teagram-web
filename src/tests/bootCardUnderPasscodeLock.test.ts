@@ -37,6 +37,36 @@ describe('the card drawn before the app, when the app opens on its passcode lock
     expect(document.activeElement).not.toBe(username);
   });
 
+  // the app's card can still fail to load after the unlock, and one that loads starts with its own text
+  it('keeps waiting for the app\'s card, and hands it nothing once it left the page', async() => {
+    const submit = vi.fn(() => true);
+    const card = createBootSignInCard(text, {submit: vi.fn()});
+    card.update({});
+    card.show();
+    card.username = 'Alice_123';
+    card.handOver(submit);
+    const lock = document.createElement('div');
+    lock.classList.add('passcode-lock-screen');
+    document.body.append(lock);
+    await flush();
+    expect(card.gone).toBe(true);
+    lock.remove();
+
+    const app = document.createElement('main');
+    app.id = 'auth-pages';
+    const field = document.createElement('input');
+    field.setAttribute('aria-label', 'Username');
+    field.value = 'kept';
+    app.append(field);
+    document.body.append(app);
+    await flush();
+
+    expect(field.value).toBe('kept');
+    expect(submit).not.toHaveBeenCalled();
+    // the app's card is in: what fails from here on is its own to say
+    expect(window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}))).toBe(true);
+  });
+
   // a tab that has taken an invite: the card stands by for the app's, which comes after the unlock
   it('keeps one that never came on screen waiting, to say that the app\'s card did not load', async() => {
     const card = createBootSignInCard(text, {submit: vi.fn()});

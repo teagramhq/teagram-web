@@ -6,6 +6,7 @@ import {
 } from '@config/serverHost';
 import {
   capturePrivateUsernameInviteFragment,
+  getPrivateUsernameInviteCaptureCount,
   PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX,
   reserveInviteSlot
 } from '@helpers/capturePrivateUsernameInvite';
@@ -60,7 +61,9 @@ export async function startPrivateUsernameInviteHandoff() {
     // * an accepted invite keeps its slot reserved from here on: the handoff has cleared the window name it came in with
     return await capturePrivateUsernameInviteAccountHandoff((fragment) => {
       reserveInviteSlot();
-      capturePrivateUsernameInviteFragment(fragment);
+      // one opened in this tab while the sender kept this one is newer, and stays. The handover is still
+      // acknowledged: a rejected one has the sender close this tab
+      if(!getPrivateUsernameInviteCaptureCount()) capturePrivateUsernameInviteFragment(fragment);
     }, window, activeHost);
   } catch(error) {
     console.error('could not start private username invite handoff', error);

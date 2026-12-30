@@ -299,16 +299,22 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
   let observer: MutationObserver;
   let showTimeout: number;
   let removed = false;
+  // taken off the page by the app's passcode lock, while the card still waits for the app's
+  let lockedAway = false;
   let stopWaitingForApp: () => void;
+  function detach() {
+    shell.remove();
+    // its renderers hold the canvas for as long as the tab lives, unless told
+    wallpaper?.cleanup();
+    wallpaper?.layer.remove();
+    wallpaper = undefined;
+  }
   function remove() {
     // a delayed card must not appear over what already replaced it
     removed = true;
     clearTimeout(showTimeout);
     stopWaitingForApp?.();
-    shell.remove();
-    // its renderers hold the canvas for as long as the tab lives, unless told
-    wallpaper?.cleanup();
-    wallpaper = undefined;
+    detach();
   }
 
   // `failed` when the app's card does not load, which leaves nothing to hand over to. Without it this
@@ -318,22 +324,29 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     clearTimeout(showTimeout);
     stopWaitingForApp?.();
     const takeOver = () => {
-      // the app opens on its passcode lock: there is no card of its to hand over to, and a field
-      // left under the lock would take what is typed into it
+      // the app opens on its passcode lock: there is no card of its to hand over to yet, and this one
+      // still waits for it, to say that it did not load
       if(!document.body.classList.contains('has-auth-pages')) return remove();
       if(document.querySelector('.passcode-lock-screen')) {
-        // one that never came on screen holds no field, and waits for the card behind the lock
-        if(shell.isConnected) remove();
+        // a field left under the lock would take what is typed into it. One that never came on screen
+        // holds none
+        if(shell.isConnected) {
+          detach();
+          lockedAway = true;
+        }
         return;
       }
       const app = [...document.querySelectorAll<HTMLElement>('#auth-pages')].find((host) => host !== shell);
       if(!app || app.style.opacity === '0' || !app.querySelector('input')) return;
       const input = app.querySelector<HTMLInputElement>('input[aria-label="Username"]');
+      // one the lock took, or one that only stood by with no name, has nothing to hand over
+      const carries = !lockedAway && (shell.isConnected || !!username.input.value);
       // the app's deferred focus can run while its card is still fading in under this one
-      const held = document.activeElement === lastFocused || app.contains(document.activeElement) ? lastFocused : undefined;
+      const held = carries && (document.activeElement === lastFocused || app.contains(document.activeElement)) ?
+        lastFocused : undefined;
       const {selectionStart, selectionEnd} = username.input;
       remove();
-      const takes = !!input && !input.disabled && !input.readOnly;
+      const takes = carries && !!input && !input.disabled && !input.readOnly;
       if(takes) {
         if(input.value !== username.input.value) {
           input.value = username.input.value;
@@ -372,6 +385,7 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
       showTimeout = window.setTimeout(show, delay);
       return;
     }
+    lockedAway = false;
     drawWallpaper();
     document.body.prepend(shell);
     if(!IS_TOUCH_SUPPORTED) (state.field === 'entry' ? server.input : username.input).focus();
@@ -390,9 +404,9 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     get state() {
       return state;
     },
-    // replaced by the app's card
+    // replaced by the app's card, or behind its passcode lock
     get gone() {
-      return removed;
+      return removed || lockedAway;
     },
     get username() {
       return username.input.value;

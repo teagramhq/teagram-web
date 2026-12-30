@@ -2,7 +2,7 @@ import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest
 import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
-import {chatLink, inviteLink} from './helpers/fragmentLink';
+import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   resolveServerProfile: vi.fn(),
@@ -266,7 +266,27 @@ describe('a tab opened for a linked server', () => {
 
     await vi.waitFor(() => expect(onSelected).toHaveBeenCalledOnce());
     expect(takeUsernameToSubmit(OTHER)).toBe('');
-    expect(takeUsernameDraft(OTHER)).toBe('Alice_123');
+
+    // the reload: the tab restores its server, and the app's card starts with the draft
+    document.body.replaceChildren();
+    const sent = vi.fn();
+    const field = document.createElement('input');
+    const mountApp = vi.fn(async() => {
+      const app = document.createElement('main');
+      app.id = 'auth-pages';
+      field.setAttribute('aria-label', 'Username');
+      field.value = takeUsernameDraft(OTHER);
+      field.addEventListener('keydown', (event) => event.key === 'Enter' && sent(field.value));
+      app.append(field);
+      document.body.append(app);
+    });
+    await restoreTab(await setup(), OTHER, mountApp);
+    await settle();
+
+    expect(mountApp).toHaveBeenCalledOnce();
+    expect(document.querySelectorAll('#auth-pages')).toHaveLength(1);
+    expect(field.value).toBe('Alice_123');
+    expect(sent).not.toHaveBeenCalled();
   });
 
   // never either name of Teagram's server, in a field or in a line
@@ -404,6 +424,102 @@ describe('a tab opened for a linked server', () => {
     window.name = '';
     delete (window as any).opener;
     window.opener = null;
+  });
+
+  // an account tab opened with an invite, blocked by an unlisted key. Its sender answers when asked
+  async function blockedAccountTab(
+    {card}: Awaited<ReturnType<typeof setup>>,
+    importApp: () => Promise<unknown>,
+    answering = () => {}
+  ) {
+    const opener = awaitingInvite();
+    opener.postMessage.mockImplementation((message: {type: string, transferId: string}) => {
+      if(message.type !== 'invite-secret-ready') return;
+      answering();
+      const event = new Event('message');
+      Object.defineProperties(event, {
+        origin: {value: window.location.origin},
+        source: {value: opener},
+        data: {value: {type: 'invite-secret', transferId: message.transferId, fragment: INVITE}}
+      });
+      window.dispatchEvent(event);
+    });
+    mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(OWN));
+    const {bootReservedInviteAccountProfile} = await import('../bootstrapPrivateUsernameInviteAccount');
+    const handoff = await import('@helpers/privateUsernameInviteAccountHandoff');
+    await bootReservedInviteAccountProfile({host: OWN, id: 'default', pin: profile(OWN).pin}, false, {
+      pageHost: OWN,
+      pinMatches: () => true,
+      resolveServerProfile: mocks.resolveServerProfile,
+      setServerSelectionPolicy: () => {},
+      setActiveContext: () => {},
+      setConnectPolicy: () => {},
+      setServerSelectionAction: () => {},
+      createAppAction: () => undefined,
+      probeWebSocket: async() => true,
+      showPanel: vi.fn(),
+      addError: vi.fn(),
+      showBlocked: card.blocked,
+      releaseBlocked: card.standBy,
+      startPrivateUsernameInviteHandoff: handoff.startPrivateUsernameInviteHandoff,
+      rejectPendingPrivateUsernameInviteHandoff: handoff.rejectPendingPrivateUsernameInviteHandoff,
+      importApp
+    });
+    expect(button('Try again')).toBeDefined();
+    return opener;
+  }
+
+  it.each([
+    ['while the tab is blocked', false],
+    ['while the sender answers', true]
+  ])('registers only the invite opened %s, not the one its sender still holds', async(_name, late) => {
+    const newer = encodeFragmentLink({type: 5, secret: new Uint8Array(32).fill(0xcc)});
+    const tab = await setup();
+    let registered: string;
+    const importApp = vi.fn(async() => {
+      const invite = await import('@/pages/privateUsernameInvite');
+      registered = invite.takePrivateUsernameV1InviteFragment();
+    });
+    const open = () => { tab.capture.capturePrivateUsernameInviteFragment(newer); };
+    const opener = await blockedAccountTab(tab, importApp, late ? open : undefined);
+    if(!late) open();
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(importApp).toHaveBeenCalledOnce());
+    await settle();
+    expect(registered).toBe(newer);
+    expect(tab.capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    // a rejected invite has its sender close this tab
+    expect(opener.postMessage.mock.calls.map(([message]) => message.type))
+    .toEqual(['invite-secret-ready', 'invite-secret-received']);
+    expect(window.name).toBe('');
+  });
+
+  it('says that the invite is to be opened again when the app\'s card fails after a passcode unlock', async() => {
+    const tab = await setup();
+    // the app is in and opens on its lock: no card of its own yet
+    const importApp = vi.fn(async() => {
+      const lock = document.createElement('div');
+      lock.classList.add('passcode-lock-screen');
+      document.body.append(lock);
+    });
+    const opener = await blockedAccountTab(tab, importApp);
+
+    press('Try again');
+
+    await vi.waitFor(() => expect(importApp).toHaveBeenCalledOnce());
+    await settle();
+    expect(opener.postMessage.mock.lastCall[0].type).toBe('invite-secret-received');
+    // no field under the lock takes what is typed
+    expect(root()).toBeNull();
+    document.querySelector('.passcode-lock-screen').remove();
+    await settle();
+
+    const unclaimed = window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+
+    expect(unclaimed).toBe(false);
+    expect(root().textContent).toContain('Teagram couldn\'t load. Try again, then open your invite link again.');
   });
 
   it('leaves the invite with its sender while "Try again" is offered for an unexpected key', async() => {
