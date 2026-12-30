@@ -552,7 +552,7 @@ export default class ChatTopbar {
         });
       },
       verify: async() => {
-        if(!this.chat.peerTranslation.areTranslationsAvailable()) {
+        if(!this.chat.peerTranslation.canTranslate()) {
           return false;
         }
 

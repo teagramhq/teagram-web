@@ -21,12 +21,11 @@ import {SliderSuperTabConstructable, SliderSuperTabEventable} from '@components/
 import {AccountAuthorizations, Authorization, ConnectedBot} from '@layer';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import Section from '@components/section';
-import apiManagerProxy from '@lib/apiManagerProxy';
+import {hasLanguageScreen} from '@lib/languageScreen';
 import useStars, {hasTonTransactions} from '@stores/stars';
 import {renderPeerProfile} from '@components/peerProfile';
 import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import showMyQrCodePopup from '@components/popups/lazyMyQrCode';
-import showSendGiftPicker from '@components/popups/sendGiftPicker';
 import {formatNanoton} from '@helpers/paymentsWrapCurrencyAmount';
 import showLogOutPopup from '@components/popups/logOut';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -346,13 +345,9 @@ const Settings = () => {
     subTab.open({authorizations, connectedBot, ttlDays: authorizationTTLDays});
   };
 
-  // ── Premium section. Signal-backed so `<Show>` re-evaluates when the
-  //    "purchase blocked" check resolves before `selectTab` fires — the section
-  //    either appears with the rest of the tab, or doesn't appear at all.
-  const [premiumBlocked, setPremiumBlocked] = createSignal(false);
-  promiseCollector.collect(
-    Promise.resolve(apiManagerProxy.isPremiumPurchaseBlocked()).then(setPremiumBlocked)
-  );
+  // ── The Language row. Not collected: a tab that waits for it would not open offline.
+  const [hasLanguage, setHasLanguage] = createSignal(false);
+  hasLanguageScreen().then(setHasLanguage);
 
   // ── Reactive star balances drive the titleRight text and stars row
   //    visibility. Keep the starsTon row available when it has a balance or
@@ -419,12 +414,14 @@ const Settings = () => {
               {i18n('Devices')}
             </Row.Title>
           </Row>
-          <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppLanguageTab).open()}>
-            <Row.Icon icon="web_filled" />
-            <Row.Title titleRight={i18n('LanguageName')} titleRightSecondary>
-              {i18n('AccountSettings.Language')}
-            </Row.Title>
-          </Row>
+          <Show when={hasLanguage()}>
+            <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppLanguageTab).open()}>
+              <Row.Icon icon="web_filled" />
+              <Row.Title titleRight={i18n('LanguageName')} titleRightSecondary>
+                {i18n('AccountSettings.Language')}
+              </Row.Title>
+            </Row>
+          </Show>
           <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppKeyboardShortcutsTab).open()}>
             <Row.Icon icon="keyboard_filled" />
             <Row.Title>{i18n('KeyboardShortcuts.Title')}</Row.Title>
@@ -439,16 +436,8 @@ const Settings = () => {
           </Row>
         </Section>
       </Show>
-      <Show when={!premiumBlocked()}>
+      <Show when={!!stars() || hasTonTransactions() || String(starsTon()) !== '0'}>
         <Section>
-          <Row clickable={() => hotReloadGuard.showPremiumPopup()}>
-            <Row.Icon icon="premium_badge" />
-            <Row.Title>{i18n('Premium.Boarding.Title')}</Row.Title>
-          </Row>
-          <Row clickable={() => hotReloadGuard.showBusinessPopup()}>
-            <Row.Icon icon="business_filled" />
-            <Row.Title>{i18n('TelegramBusiness')}</Row.Title>
-          </Row>
           <Show when={!!stars()}>
             <Row clickable={() => hotReloadGuard.showStarsPopup()}>
               <Row.Icon icon="star_circle_filled" />
@@ -465,10 +454,6 @@ const Settings = () => {
               </Row.Title>
             </Row>
           </Show>
-          <Row clickable={() => showSendGiftPicker()}>
-            <Row.Icon icon="gift_filled" />
-            <Row.Title>{i18n('Chat.Menu.SendGift')}</Row.Title>
-          </Row>
         </Section>
       </Show>
       <A11yButton class={styles.version} onClick={openExperimental}>

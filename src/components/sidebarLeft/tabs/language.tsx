@@ -1,10 +1,8 @@
-import {createMemo, createSignal, For, onMount} from 'solid-js';
-import anchorCallback from '@helpers/dom/anchorCallback';
+import {createMemo, createSignal, For, onMount, Show} from 'solid-js';
+import {getWebLanguages, isTranslationOn} from '@lib/languageScreen';
 import {randomLong} from '@helpers/random';
 import {LangPackLanguage} from '@layer';
 import I18n, {i18n, join} from '@lib/langPack';
-import rootScope from '@lib/rootScope';
-import usePremium from '@stores/premium';
 import {pickLanguage} from '@components/chat/translation';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RadioFieldTsx from '@components/radioFieldTsx';
@@ -13,7 +11,7 @@ import Section from '@components/section';
 import {useAppSettings} from '@stores/appSettings';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {useAppConfig} from '@stores/appState';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — translation toggles + "Do not translate" picker
@@ -21,7 +19,7 @@ import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const TranslateSection = () => {
   const [appSettings, setAppSettings] = useAppSettings();
-  const isPremium = usePremium();
+  const appConfig = useAppConfig();
 
   const doNotTranslate = createMemo(() => {
     const arr = appSettings.translations.doNotTranslate;
@@ -35,10 +33,7 @@ const TranslateSection = () => {
   return (
     <Section
       name="TranslateMessages"
-      caption={isPremium() ? 'Translation.DoNotShow' : 'Language.TranslateMessages.Channel.Premium'}
-      captionArgs={[anchorCallback(() => {
-        hotReloadGuard.showPremiumPopup({feature: 'translations'});
-      })]}
+      caption="Translation.DoNotShow"
     >
       <RowTsx>
         <RowTsx.CheckboxFieldToggle>
@@ -52,13 +47,7 @@ const TranslateSection = () => {
         </RowTsx.CheckboxFieldToggle>
         <RowTsx.Title>{i18n('ShowTranslateButton')}</RowTsx.Title>
       </RowTsx>
-      <RowTsx
-        fakeDisabled={!isPremium()}
-        clickable={!isPremium() ? (e) => {
-          e.preventDefault();
-          hotReloadGuard.showPremiumPopup({feature: 'translations'});
-        } : undefined}
-      >
+      {appConfig.translations_auto_enabled === 'enabled' && (<RowTsx>
         <RowTsx.CheckboxFieldToggle>
           <CheckboxFieldTsx
             checked={appSettings.translations.enabled}
@@ -69,7 +58,7 @@ const TranslateSection = () => {
           />
         </RowTsx.CheckboxFieldToggle>
         <RowTsx.Title>{i18n('ShowTranslateChatButton')}</RowTsx.Title>
-      </RowTsx>
+      </RowTsx>)}
       {appSettings.translations.enabled && (<RowTsx
         clickable={async() => {
           const languages = await pickLanguage(true, doNotTranslate());
@@ -103,9 +92,7 @@ const LanguageListSection = () => {
   let webLangCodes: string[] = [];
 
   promiseCollector.collect((async() => {
-    const langs1 = await rootScope.managers.apiManager.invokeApiCacheable('langpack.getLanguages', {
-      lang_pack: 'web'
-    });
+    const langs1 = await getWebLanguages();
     // macos langpack disabled in legacy tab — kept the structure for parity
     const langs2: LangPackLanguage[] = [];
 
@@ -127,29 +114,31 @@ const LanguageListSection = () => {
   })());
 
   return (
-    <Section>
-      <form>
-        <For each={languages()}>{(language) => (
-          <RowTsx>
-            <RowTsx.RadioField>
-              <RadioFieldTsx
-                class="disable-hover"
-                checked={selectedLanguage() === language.lang_code}
-                name={radioName}
-                value={language.lang_code}
-                onChange={(checked) => {
-                  if(!checked) return;
-                  setSelectedLanguage(language.lang_code);
-                  I18n.getLangPackAndApply(language.lang_code, webLangCodes.includes(language.lang_code));
-                }}
-              />
-            </RowTsx.RadioField>
-            <RowTsx.Title>{language.name}</RowTsx.Title>
-            <RowTsx.Subtitle>{language.native_name}</RowTsx.Subtitle>
-          </RowTsx>
-        )}</For>
-      </form>
-    </Section>
+    <Show when={languages().length}>
+      <Section>
+        <form>
+          <For each={languages()}>{(language) => (
+            <RowTsx>
+              <RowTsx.RadioField>
+                <RadioFieldTsx
+                  class="disable-hover"
+                  checked={selectedLanguage() === language.lang_code}
+                  name={radioName}
+                  value={language.lang_code}
+                  onChange={(checked) => {
+                    if(!checked) return;
+                    setSelectedLanguage(language.lang_code);
+                    I18n.getLangPackAndApply(language.lang_code, webLangCodes.includes(language.lang_code));
+                  }}
+                />
+              </RowTsx.RadioField>
+              <RowTsx.Title>{language.name}</RowTsx.Title>
+              <RowTsx.Subtitle>{language.native_name}</RowTsx.Subtitle>
+            </RowTsx>
+          )}</For>
+        </form>
+      </Section>
+    </Show>
   );
 };
 
@@ -167,7 +156,9 @@ const Language = () => {
 
   return (
     <>
-      <TranslateSection />
+      <Show when={isTranslationOn()}>
+        <TranslateSection />
+      </Show>
       <LanguageListSection />
     </>
   );

@@ -36,5 +36,7 @@
   "privacy/profile-photos/never",
   "privacy/voice",
   "privacy/voice/always",
-  "privacy/voice/never"
+  "privacy/voice/never",
+  "send-gift",
+  "send-gift/self"
 ]

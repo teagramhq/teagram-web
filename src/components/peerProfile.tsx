@@ -1054,20 +1054,16 @@ PeerProfile.Bio = () => {
             icon: 'premium_translate',
             text: 'TranslateMessage',
             onClick: async() => {
-              if(!peerTranslation.canTranslate(true)) {
-                showPremiumPopup({feature: 'translations'});
-              } else {
-                const {openTranslatePopup} = await import('@components/popups/translate');
-                openTranslatePopup({
-                  peerId: context.peerId,
-                  textWithEntities: {
-                    _: 'textWithEntities',
-                    text: about(),
-                    entities: []
-                  },
-                  detectedLanguage: await bioLanguagePromise()
-                }, HotReloadGuard);
-              }
+              const {openTranslatePopup} = await import('@components/popups/translate');
+              openTranslatePopup({
+                peerId: context.peerId,
+                textWithEntities: {
+                  _: 'textWithEntities',
+                  text: about(),
+                  entities: []
+                },
+                detectedLanguage: await bioLanguagePromise()
+              }, HotReloadGuard);
             },
             verify: async() => !!(await bioLanguagePromise())
           }]

@@ -234,12 +234,13 @@ describe('a link to something the server does not have says so, and asks the ser
   test.each([
     ['new', 'contact'],
     ['contacts', 'new'],
-    ['settings', 'send-gift'],
-    ['settings', 'send-gift/self'],
     ['settings', 'edit/birthday'],
     ['settings', 'edit/channel'],
     ['settings', 'my-profile/posts/all-stories'],
     ['settings', 'my-profile/archived-posts'],
+    ['settings', 'language/show-button'],
+    ['settings', 'language/translate-chats'],
+    ['settings', 'language/do-not-translate'],
     ...removedSettingsLinks.map((path) => ['settings', path])
   ])('tg://%s/%s', async(name, path) => {
     const args = {pathnameParams: path.split('/'), uriParams: {}};

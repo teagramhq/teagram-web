@@ -1255,26 +1255,22 @@ export default class ChatContextMenu {
         const messageLanguage = this.messageLanguage;
         const isTextSelected = this.isTextSelected;
 
-        if(!this.chat.peerTranslation.canTranslate(true)) {
-          hotReloadGuard.showPremiumPopup({feature: 'translations'});
-        } else {
-          let textWithEntities: TextWithEntities;
-          if(isTextSelected) {
-            const {text, entities} = this.getQuotedText();
-            textWithEntities = {_: 'textWithEntities', text, entities};
-          }
-          if(message?._ === 'message' && message.media?._ === 'messageMediaPoll') {
-            textWithEntities = await this.getPollTextWithEntities(message);
-          }
-
-          const {openTranslatePopup} = await import('@components/popups/translate');
-          openTranslatePopup({
-            peerId: textWithEntities ? peerId : message.peerId,
-            textWithEntities,
-            message: textWithEntities ? undefined : message as Message.message,
-            detectedLanguage: messageLanguage
-          }, SolidJSHotReloadGuardProvider);
+        let textWithEntities: TextWithEntities;
+        if(isTextSelected) {
+          const {text, entities} = this.getQuotedText();
+          textWithEntities = {_: 'textWithEntities', text, entities};
         }
+        if(message?._ === 'message' && message.media?._ === 'messageMediaPoll') {
+          textWithEntities = await this.getPollTextWithEntities(message);
+        }
+
+        const {openTranslatePopup} = await import('@components/popups/translate');
+        openTranslatePopup({
+          peerId: textWithEntities ? peerId : message.peerId,
+          textWithEntities,
+          message: textWithEntities ? undefined : message as Message.message,
+          detectedLanguage: messageLanguage
+        }, SolidJSHotReloadGuardProvider);
       },
       verify: () => !!this.messageLanguage
     }, {

@@ -1,0 +1,131 @@
+import {afterEach, expect, it, vi} from 'vitest';
+import {render} from 'solid-js/web';
+import '@helpers/peerIdPolyfill';
+
+// * the Settings list and the Language screen follow what the server offers
+
+const mocks = vi.hoisted(() => {
+  vi.stubGlobal('Worker', class Worker {});
+  const state = {languages: [] as any[], appConfig: {} as any};
+  const managers: any = new Proxy({}, {
+    get: (_, manager: string) => new Proxy({}, {
+      get: (_, method: string) => (...args: any[]) => {
+        if(args[0] === 'langpack.getLanguages') return Promise.resolve(state.languages);
+        if(method === 'getAuthorizations') return Promise.resolve({authorizations: []});
+        return Promise.resolve();
+      }
+    })
+  });
+  return {tab: undefined as any, collected: [] as Promise<any>[], state, managers};
+});
+
+vi.mock('@lib/rootScope', () => ({default: {myId: 1, premium: false, managers: mocks.managers, addEventListener: vi.fn(), removeEventListener: vi.fn()}}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {isPremiumPurchaseBlocked: async() => false, isPremiumFeaturesHidden: async() => false}}));
+vi.mock('@lib/appImManager', () => ({default: {}}));
+vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
+vi.mock('@stores/appState', () => ({useAppConfig: () => mocks.state.appConfig, useAppState: () => [{appConfig: mocks.state.appConfig}], useIsFrozen: () => false}));
+vi.mock('@stores/appSettings', () => ({useAppSettings: () => [{translations: {doNotTranslate: [] as string[], showInMenu: true, enabled: false}}, vi.fn()]}));
+vi.mock('@stores/premium', () => ({default: () => () => false}));
+vi.mock('@stores/stars', () => ({default: () => () => 0, hasTonTransactions: () => false}));
+vi.mock('@components/chat/translation', () => ({pickLanguage: vi.fn()}));
+vi.mock('@components/peerProfile', () => ({renderPeerProfile: () => document.createElement('div')}));
+vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({default: (): null => null, hotReloadGuard: {tabs: new Proxy({}, {get: () => ({})})}}));
+vi.mock('@lib/lottie/lottieLoader', () => ({default: {loadLottieWorkers: vi.fn()}}));
+vi.mock('@components/popups/lazyMyQrCode', () => ({default: vi.fn()}));
+vi.mock('@components/popups/sendGiftPicker', () => ({default: vi.fn()}));
+vi.mock('@components/popups/logOut', () => ({default: vi.fn()}));
+vi.mock('@components/buttonMenuToggle', () => ({default: () => document.createElement('button')}));
+vi.mock('@components/sidebarLeft/settingsSearchResults', () => ({default: (): null => null}));
+vi.mock('@components/scrollable2', () => ({default: (props: any) => props.children}));
+vi.mock('@components/transition', () => ({default: () => vi.fn()}));
+vi.mock('@components/solidJsTabs', () => ({}));
+vi.mock('@components/solidJsTabs/tabs', () => ({}));
+vi.mock('@components/solidJsTabs/superTabProvider', () => ({useSuperTab: () => [mocks.tab]}));
+vi.mock('@components/solidJsTabs/promiseCollector', () => ({usePromiseCollector: () => ({collect: (promise: Promise<any>) => mocks.collected.push(promise)})}));
+
+import ListenerSetter from '@helpers/listenerSetter';
+import {getMiddleware} from '@helpers/middleware';
+import I18n from '@lib/langPack';
+import Language from '@components/sidebarLeft/tabs/language';
+import Settings from '@components/sidebarLeft/tabs/settings';
+
+let dispose: VoidFunction;
+
+afterEach(() => {
+  dispose();
+  document.body.replaceChildren();
+  mocks.state.languages = [];
+  mocks.state.appConfig = {};
+  mocks.collected.length = 0;
+});
+
+const english = {_: 'langPackLanguage', lang_code: 'en', name: 'English', native_name: 'English', pFlags: {}};
+
+const show = async(screen: () => any) => {
+  vi.spyOn(I18n, 'getCacheLangPackAndApply').mockResolvedValue({lang_code: 'en'} as any);
+  const [container, header, content, scrollable] = [0, 1, 2, 3].map(() => document.createElement('div'));
+  container.append(header, content);
+  document.body.append(container);
+  mocks.tab = {
+    container, header, content, scrollable,
+    managers: mocks.managers,
+    listenerSetter: new ListenerSetter(),
+    middlewareHelper: getMiddleware(),
+    slider: {}
+  };
+  const root = document.createElement('div');
+  container.append(root);
+  dispose = render(screen, root);
+  await Promise.all(mocks.collected);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return container;
+};
+
+const titles = (container: HTMLElement) => Array.from(container.querySelectorAll('.row-title'), (title) => title.textContent).filter(Boolean);
+
+it('Settings offers no Premium, Business or gift', async() => {
+  const container = await show(() => <Settings />);
+
+  expect(titles(container)).toContain('AccountSettings.Notifications');
+  for(const title of ['Premium.Boarding.Title', 'TelegramBusiness', 'Chat.Menu.SendGift']) {
+    expect(titles(container)).not.toContain(title);
+  }
+});
+
+it('Settings has no Language entry when the server offers no language and no translation', async() => {
+  const container = await show(() => <Settings />);
+
+  expect(titles(container).join()).not.toContain('AccountSettings.Language');
+});
+
+it.each([
+  ['a language', [english], {}],
+  ['translation', [], {translations_manual_enabled: 'enabled'}]
+])('Settings has a Language entry when the server offers %s', async(_, languages, appConfig) => {
+  mocks.state.languages = languages;
+  mocks.state.appConfig = appConfig;
+
+  const container = await show(() => <Settings />);
+
+  expect(titles(container).join()).toContain('AccountSettings.Language');
+});
+
+it('the Language screen lists languages without translation switches while translation is off', async() => {
+  mocks.state.languages = [english];
+
+  const container = await show(() => <Language />);
+
+  expect(titles(container)).toEqual(['English']);
+});
+
+it('the Language screen has the switches and no empty list while translation is on', async() => {
+  mocks.state.appConfig = {translations_manual_enabled: 'enabled', translations_auto_enabled: 'enabled'};
+
+  const container = await show(() => <Language />);
+
+  expect(titles(container)).toEqual(['ShowTranslateButton', 'ShowTranslateChatButton']);
+  expect(container.querySelector('input[type="radio"]')).toBeNull();
+  expect(container.querySelector('form')).toBeNull();
+  expect(container.textContent).not.toContain('Premium');
+});

@@ -6,6 +6,7 @@ import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
+import {hasLanguageScreen, isTranslationOn} from '@lib/languageScreen';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -837,7 +838,26 @@ export class InternalLinkProcessor {
           return showFeatureUnavailableToast();
         }
 
+        // Every section the settings search indexes is addressable — see
+        // @lib/settingsSearch/link. Imported lazily to keep the index out of
+        // the startup bundle.
+        const openSettingsPath = () => {
+          return import('@lib/settingsSearch/navigate').then(async({openSettingsDeepLink}) => {
+            if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft)) {
+              showUnsupportedLinkToast();
+            }
+          }).catch((err) => console.error('settings link failed', path, err));
+        };
+
         switch(path) {
+          // the Language screen follows the server (see @lib/languageScreen)
+          case 'language':
+            return hasLanguageScreen().then((offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
+          case 'language/show-button':
+          case 'language/translate-chats':
+          case 'language/do-not-translate':
+            return isTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();
+
           case '':
             // reuse the open Settings instead of stacking a second one
             return (appSidebarLeft.getTab(AppSettingsTab) || appSidebarLeft.createTab(AppSettingsTab)).open();
@@ -917,8 +937,6 @@ export class InternalLinkProcessor {
           // what these open the server does not have
           case 'edit/birthday':
           case 'edit/channel':
-          case 'send-gift':
-          case 'send-gift/self':
           case 'my-profile/posts/all-stories':
           case 'my-profile/archived-posts':
             return showFeatureUnavailableToast();
@@ -940,14 +958,7 @@ export class InternalLinkProcessor {
             });
 
           default:
-            // Every section the settings search indexes is addressable — see
-            // @lib/settingsSearch/link. Imported lazily to keep the index out of
-            // the startup bundle.
-            return import('@lib/settingsSearch/navigate').then(async({openSettingsDeepLink}) => {
-              if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft)) {
-                showUnsupportedLinkToast();
-              }
-            }).catch((err) => console.error('settings link failed', path, err));
+            return openSettingsPath();
         }
       }
     });

@@ -6,6 +6,8 @@ import type {Middleware} from '@helpers/middleware';
 import type {ConnectedBot} from '@layer';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import {hasLanguageScreen} from '@lib/languageScreen';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 
 /**
  * Sections the search cannot open on its own: wizard steps and detail views that
@@ -82,6 +84,15 @@ const openTab = async(
  * it declares one and nothing otherwise.
  */
 const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
+  // a search result found before the server's answer: it says so instead of opening an empty screen
+  AppLanguageTab: async(slider, middleware) => {
+    if(!await hasLanguageScreen()) {
+      showFeatureUnavailableToast();
+      return;
+    }
+
+    return openTab(slider, hotReloadGuard.tabs.AppLanguageTab, middleware);
+  },
   AppActiveSessionsTab: async(slider, middleware) => {
     const managers = bindManagersToSession(rootScope.managers);
     const authorizations = await managers.appAccountManager.getAuthorizations();
