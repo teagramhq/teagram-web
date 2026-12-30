@@ -244,4 +244,6 @@ test('the profile\'s menu offers no story albums or archive', () => {
 
   const texts = mocks.menu.map((button) => button.text);
   expect(texts).toContain('SavedViewAsMessages');
+  expect(texts).not.toContain('Stories.Albums.CreateAlbum');
+  expect(texts).not.toContain('MyStories.ShowArchive');
 });
