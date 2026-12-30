@@ -329,10 +329,12 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(document.querySelector('.btn-menu.active')).toBeNull();
   });
 
-  test('inserts no place where an edit started under the open menu', async() => {
+  test('closes the open menu when an edit starts, and inserts no place from it', async() => {
     const {input, chat} = mountComposer();
     const {location} = await openAttachMenu(input);
     await startEditing(input, chat);
+    expect(document.querySelector('.btn-menu.active')).toBeNull();
+    // the closed menu stays in the page while it fades out
     const load = vi.spyOn(input as any, 'ensureRichMessageInput');
     simulateClick(location);
 

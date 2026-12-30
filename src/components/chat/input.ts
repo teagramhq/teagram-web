@@ -5913,6 +5913,10 @@ export default class ChatInput {
         // Prepare all asynchronous data before unlocking or replacing the input.
         // A newer edit, cancellation, chat change or teardown invalidates this run.
         if(richMessage) message.rich_message = richMessage;
+        // a menu or a choice from before the edit would now write into it. Closed before the field
+        // takes the caret, which the menu's focus trap would pull back
+        this.attachChoice.clean();
+        if(this.attachMenu?.getAttribute('aria-expanded') === 'true') contextMenuController.close();
         this.setTopInfo({
           type: 'edit',
           callerFunc: f,
@@ -5932,8 +5936,6 @@ export default class ChatInput {
             this.updateMessageInputPlaceholder({key: oldKey, args: oldArgs});
           };
         }
-        // a menu checked, or a choice made, for the field before this edit would now write into it
-        this.attachChoice.clean();
         this.editMsgId = mid;
         this.editMessage = message;
         input = undefined;
