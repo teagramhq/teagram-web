@@ -71,6 +71,12 @@ afterEach(() => {
 const reloadButton = () => [...document.querySelectorAll('button')]
 .find((element) => element.textContent === 'Reload Page');
 
+// One mock a path: two queued for the same one resolve in either order, and the last to resolve wins
+function mockStartChunks(failing: string) {
+  if(failing !== '@/pages/mountAuthFlow') vi.doMock('@/pages/mountAuthFlow', () => ({mountAuthFlow: () => {}}));
+  vi.doMock(failing, () => { throw new TypeError('chunk'); });
+}
+
 // a site locked to one server and a resumed start load the app with no card of their own
 describe('an app that fails to start with no card waiting for it', () => {
   it.each([
@@ -79,8 +85,7 @@ describe('an app that fails to start with no card waiting for it', () => {
   ])('offers a reload when %s does not load', async(path) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     document.body.classList.add('has-auth-pages');
-    vi.doMock('@/pages/mountAuthFlow', () => ({mountAuthFlow: () => {}}));
-    vi.doMock(path, () => { throw new TypeError('chunk'); });
+    mockStartChunks(path);
     const controller = (await import('@components/appNavigationController')).default;
     const reload = vi.spyOn(controller, 'reload').mockImplementation(() => {});
 
@@ -104,8 +109,7 @@ describe('an app that does not get as far as its sign-in card', () => {
       value: {request: async(_name: string, run: () => unknown) => run()}
     });
     document.body.classList.add('has-auth-pages');
-    vi.doMock('@/pages/mountAuthFlow', () => ({mountAuthFlow: () => {}}));
-    vi.doMock(path, () => { throw new TypeError('chunk'); });
+    mockStartChunks(path);
     let connect: () => void;
     connection = new Promise<void>((resolve) => connect = resolve);
 
