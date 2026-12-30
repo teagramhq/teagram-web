@@ -264,6 +264,8 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     // * the app's own lookups are behind once it asks: an account switch can have begun during them
     const dropped = (to: Destination) => {
       if(opening.over || isSessionLeaving(session)) return true;
+      // * not always the chat asked for: the app follows a group to the one that took its place
+      opening.peerId = to.peerId;
       opening.threadId = to.threadId;
       return false;
     };

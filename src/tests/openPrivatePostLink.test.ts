@@ -426,6 +426,32 @@ describe('open private post links', () => {
       expect(toasts()).toEqual([]);
     });
 
+    it('lands in the group that took the discussion group\'s place', async() => {
+      const group = {_: 'channel', id: GROUP_ID};
+      const successor = (GROUP_ID + 1).toPeerId(true);
+      chats.set(CHANNEL_ID, channel);
+      server['messages.getDiscussionMessage'] = answer({chats: [group], message: {peerId: GROUP_ID.toPeerId(true), mid: OFFSET + 7}});
+      const app = mocks.appImManager;
+      let render: () => void;
+      // * the app follows the migration, says where it is about to open, then the chat takes it
+      app.op = vi.fn((options: any) => new Promise<void>((resolve) => {
+        render = resolve;
+        if(options.dropped({peerId: successor, threadId: options.threadId})) return;
+        dispatch('peer_changing', app.chat);
+        Object.assign(app.chat, {peerId: successor, threadId: options.threadId});
+      }));
+      const landed = vi.fn(), ended = vi.fn();
+
+      openPrivatePostLinkOrThrow({...link, comment: '5'}).then(landed, ended);
+      await wait();
+      render();
+      await wait();
+
+      expect(ended).not.toHaveBeenCalled();
+      expect(landed).toHaveBeenCalled();
+      expect(toasts()).toEqual([]);
+    });
+
     it('opens a botforum, which has no chat, without resolving a channel', async() => {
       const user = {_: 'user', id: CHANNEL_ID};
       mocks.managers.appUsersManager.isBotforum.mockResolvedValue(true);
