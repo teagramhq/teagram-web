@@ -166,6 +166,22 @@ test('the sticker menu offers no scheduling', () => {
   expect(texts).not.toContain('Chat.Send.ScheduledMessage');
 });
 
+test('the sticker menu offers no favourites and nothing to take off Recent', () => {
+  createStickersContextMenu({listenTo: document.createElement('div'), chatInput: {chat: {peerId: 2}} as any, verifyRecent: () => true});
+  const texts = mocks.contextMenu.buttons.map((button: any) => button.text);
+  expect(texts).toContain('Context.ViewStickerSet');
+  for(const text of ['AddToFavorites', 'DeleteFromFavorites', 'DeleteFromRecent']) {
+    expect(texts).not.toContain(text);
+  }
+});
+
+test('the GIF menu still saves and removes a GIF', () => {
+  createStickersContextMenu({listenTo: document.createElement('div'), chatInput: {chat: {peerId: 2}} as any, isGif: true});
+  const texts = mocks.contextMenu.buttons.map((button: any) => button.text);
+  expect(texts).toContain('SaveToGIFs');
+  expect(texts).toContain('Message.Context.RemoveGif');
+});
+
 test('a birthday suggestion is not answered: its button says the server does not have the feature', () => {
   featureUnavailable.mockClear();
   const container = document.createElement('div');

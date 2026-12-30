@@ -43,9 +43,6 @@ export class AppStickersManager extends AppManager {
   private sounds: Record<string, MyDocument>;
   private getAnimatedEmojiSoundsPromise: Promise<void>;
 
-  private favedStickers: MyDocument[];
-  private recentStickers: MyDocument[];
-
   private names: Record<string, InputStickerSet.inputStickerSetID>;
 
   private attachedStickers: Map<string, Promise<StickerSet.stickerSet[]>>;
@@ -68,7 +65,6 @@ export class AppStickersManager extends AppManager {
             await this.apiFileManager.downloadMedia({media: doc as Document.document});
           }
         });
-        // this.getFavedStickersStickers();
       }, 1000);
 
       if(!this.getGreetingStickersPromise) {
@@ -77,8 +73,6 @@ export class AppStickersManager extends AppManager {
           this.getGreetingSticker(true);
         }, 5000);
       }
-
-      this.rootScope.addEventListener('app_config', () => this.onStickersUpdated('faved', true));
     });
 
     this.apiUpdatesManager.addMultipleEventsListeners({
@@ -87,10 +81,6 @@ export class AppStickersManager extends AppManager {
         this.saveStickerSet(stickerSet, this.getCacheKey(getStickerSetInputById(stickerSet.set)));
         this.rootScope.dispatchEvent('stickers_installed', stickerSet.set);
       },
-
-      updateRecentStickers: () => this.onStickersUpdated('recent', true),
-
-      updateFavedStickers: () => this.onStickersUpdated('faved', true),
 
       updateMoveStickerSetToTop: (update) => {
         this.rootScope.dispatchEvent('stickers_top', update.stickerset);
@@ -113,10 +103,6 @@ export class AppStickersManager extends AppManager {
       //   if(update.pFlags.emojis) {
 
       //   } else {
-      //     this.favedStickers = undefined;
-      //     this.recentStickers = undefined;
-      //     this.onStickersUpdated('recent', true);
-      //     this.onStickersUpdated('faved', true);
       //   }
       // }
     });
@@ -130,14 +116,6 @@ export class AppStickersManager extends AppManager {
     this.indexes = {};
     this.attachedStickers = new Map();
   };
-
-  private async onStickersUpdated(type: 'faved' | 'recent', overwrite: boolean) {
-    const stickers = await (type === 'faved' ? this.getFavedStickersStickers(overwrite) : this.getRecentStickersStickers(overwrite));
-    this.rootScope.dispatchEvent('stickers_updated', {
-      type,
-      stickers
-    });
-  }
 
   public getGreetingSticker(justPreload = false) {
     if(this.getGreetingStickersTimeout) {
@@ -307,66 +285,6 @@ export class AppStickersManager extends AppManager {
     });
 
     return promise;
-  }
-
-  public async getRecentStickers(overwrite?: boolean): Promise<Modify<MessagesRecentStickers.messagesRecentStickers, {
-    stickers: Document[]
-  }>> {
-    const res = await this.apiManager.invokeApiHashable({
-      method: 'messages.getRecentStickers',
-      processResult: (res) => {
-        assumeType<MessagesRecentStickers.messagesRecentStickers>(res);
-
-        this.recentStickers = res.stickers as MyDocument[];
-        this.saveStickers(res.stickers, {type: 'recentStickers'});
-        return res;
-      },
-      overwrite
-    });
-
-    return res;
-  }
-
-  public getRecentStickersStickers(overwrite?: boolean) {
-    if(overwrite) this.recentStickers = undefined;
-    else if(this.recentStickers) return this.recentStickers;
-    return this.getRecentStickers(overwrite).then(() => this.recentStickers);
-  }
-
-  public async saveRecentSticker(docId: DocId, unsave?: boolean, attached?: boolean) {
-    await this.getRecentStickersStickers();
-
-    const doc = this.appDocsManager.getDoc(docId);
-
-    findAndSplice(this.recentStickers, (_doc) => _doc.id === docId);
-    if(!unsave) {
-      this.recentStickers.unshift(doc);
-
-      const docEmoticon = fixEmoji(doc.stickerEmojiRaw);
-      for(const emoticon in this.getStickersByEmoticonsPromises) {
-        const promise = this.getStickersByEmoticonsPromises[emoticon];
-        promise.then((stickers) => {
-          const _doc = findAndSplice(stickers, (_doc) => _doc.id === doc.id);
-          if(_doc) {
-            stickers.unshift(_doc);
-          } else if(emoticon.includes(docEmoticon)) {
-            stickers.unshift(doc);
-          }
-        });
-      }
-    }
-
-    this.rootScope.dispatchEvent('sticker_updated', {type: 'recent', faved: !unsave, document: doc});
-
-    if(unsave) {
-      this.onStickersUpdated('recent', false);
-    }
-
-    return this.apiManager.invokeApi('messages.saveRecentSticker', {
-      id: getDocumentInput(doc),
-      unsave,
-      attached
-    });
   }
 
   public getAnimatedEmojiSticker(emoji: string, isAnimation?: boolean) {
@@ -582,58 +500,6 @@ export class AppStickersManager extends AppManager {
     return this.getStickersByEmoticon({
       emoticon: '📂⭐️',
       includeServerStickers: true
-    });
-  }
-
-  public getFavedStickers(overwrite?: boolean) {
-    return this.apiManager.invokeApiHashable({
-      method: 'messages.getFavedStickers',
-      processResult: (favedStickers) => {
-        assumeType<MessagesFavedStickers.messagesFavedStickers>(favedStickers);
-        this.saveStickers(favedStickers.stickers, {type: 'favedStickers'});
-        this.favedStickers = favedStickers.stickers as MyDocument[];
-        return favedStickers;
-      },
-      overwrite
-    });
-  }
-
-  public getFavedStickersStickers(overwrite?: boolean) {
-    if(overwrite) this.favedStickers = undefined;
-    else if(this.favedStickers) return this.favedStickers;
-    return this.getFavedStickers(overwrite).then(() => this.favedStickers);
-  }
-
-  public getFavedStickersLimit() {
-    return this.apiManager.getLimit('favedStickers');
-  }
-
-  public async faveSticker(docId: DocId, unfave?: boolean) {
-    if(!this.favedStickers) {
-      await this.getFavedStickersStickers();
-    }
-
-    const limit = await this.getFavedStickersLimit();
-
-    const doc = this.appDocsManager.getDoc(docId);
-    findAndSplice(this.favedStickers, (_doc) => _doc.id === doc.id);
-
-    let limitReached = false;
-    if(!unfave) {
-      this.favedStickers.unshift(doc);
-      const spliced = this.favedStickers.splice(limit, this.favedStickers.length - limit);
-      limitReached = spliced.length > 0;
-    }
-
-    this.rootScope.dispatchEvent('sticker_updated', {type: 'faved', faved: !unfave, document: doc, limitReached});
-
-    return this.apiManager.invokeApi('messages.faveSticker', {
-      id: getDocumentInput(doc),
-      unfave
-    }).then(() => {
-      if(unfave) {
-        this.onStickersUpdated('faved', true);
-      }
     });
   }
 
@@ -904,9 +770,8 @@ export class AppStickersManager extends AppManager {
         },
         processResult: (stickers) => stickers
       }) : undefined,
-      includeOurStickers ? this.preloadStickerSets() : [],
-      includeOurStickers ? this.getRecentStickers() : undefined
-    ]).then(([messagesStickers, installedSets, recentStickers]) => {
+      includeOurStickers ? this.preloadStickerSets() : []
+    ]).then(([messagesStickers, installedSets]) => {
       const foundStickers = messagesStickers ?
         this.saveStickers(
           (messagesStickers as MessagesStickers.messagesStickers).stickers,
@@ -915,7 +780,7 @@ export class AppStickersManager extends AppManager {
         [];
       const cachedStickersAnimated: Document.document[] = [], cachedStickersStatic: Document.document[] = [];
 
-      // console.log('getStickersByEmoticon', messagesStickers, installedSets, recentStickers);
+      // console.log('getStickersByEmoticon', messagesStickers, installedSets);
 
       const iteratePacks = (packs: StickerPack.stickerPack[]) => {
         for(const emoticon of emoticonArray) {
@@ -930,14 +795,6 @@ export class AppStickersManager extends AppManager {
           }
         }
       };
-
-      if(recentStickers) {
-        iteratePacks(recentStickers.packs);
-        const stickers = recentStickers.stickers;
-        [cachedStickersAnimated, cachedStickersStatic].forEach((s) => {
-          s.sort((a, b) => stickers.indexOf(a) - stickers.indexOf(b));
-        });
-      }
 
       for(const set of installedSets) {
         iteratePacks(set.packs);
@@ -992,15 +849,6 @@ export class AppStickersManager extends AppManager {
       emoticon: await this.splitSearchQuery(query),
       includeOurStickers: true
     });
-  }
-
-  public clearRecentStickers() {
-    if(this.recentStickers) {
-      this.recentStickers.length = 0;
-      this.onStickersUpdated('recent', false);
-    }
-
-    return this.apiManager.invokeApi('messages.clearRecentStickers');
   }
 
   public reorderStickerSets(order: StickerSet.stickerSet['id'][], emojis?: boolean, masks?: boolean) {

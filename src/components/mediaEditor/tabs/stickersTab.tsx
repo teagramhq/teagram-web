@@ -31,17 +31,15 @@ export default function StickersTab() {
 
   const normalizePoint = useNormalizePoint();
 
-  const [recentStickers] = createResource(() => managers.appStickersManager.getRecentStickersStickers());
   const [stickerSets] = createResource(() => managers.appStickersManager.getAllStickers());
   const [filteredStickers, setFilteredStickers] = createSignal<Document.document[]>();
 
   const [search, setSearch] = createSignal('');
   const [group, setGroup] = createSignal<EmojiGroup>();
-  const [activeSet, setActiveSet] = createSignal('recent');
+  const [activeSet, setActiveSet] = createSignal<string>();
   const [scrolling, setScrolling] = createSignal(false);
 
   const [intersectionObserver, setIntersectionObserver] = createSignal<IntersectionObserver>();
-  const [recentLabel, setRecentLabel] = createSignal<HTMLDivElement>();
 
   const lazyLoadQueue = new LazyLoadQueue();
   const stickerRenderer = new SuperStickerRenderer({
@@ -210,19 +208,6 @@ export default function StickersTab() {
         role="group"
         aria-label={I18n.format('MediaEditor.StickerSets', true)}
       >
-        <Show when={recentStickers()?.length}>
-          <A11yButton
-            class="media-editor__stickers-recent-button"
-            classList={{
-              'media-editor__stickers-recent-button--active': activeSet() === 'recent'
-            }}
-            aria-label={I18n.format('MediaEditor.RecentlyUsed', true)}
-            aria-pressed={activeSet() === 'recent'}
-            onClick={() => onStickerSetThumbClick('recent')}
-          >
-            <IconTsx icon="recent" aria-hidden={true} />
-          </A11yButton>
-        </Show>
         <For each={stickerSets()?.sets}>{(set) => <StickerSetThumb set={set} />}</For>
       </div>
     </div>;
@@ -250,15 +235,6 @@ export default function StickersTab() {
     onCleanup(() => {
       intersectionObserver()?.disconnect();
     });
-  });
-
-  createEffect(() => {
-    if(intersectionObserver() && recentLabel()) {
-      intersectionObserver().observe(recentLabel());
-      onCleanup(() => {
-        intersectionObserver()?.unobserve(recentLabel());
-      });
-    }
   });
 
   createEffect(async() => {
@@ -307,18 +283,7 @@ export default function StickersTab() {
         />
       </div>
 
-      {/* TODO: Favorties */}
       <Space amount="16px" />
-
-      <Show when={recentStickers()?.length > 0 && !filteredStickers()}>
-        <div ref={setRecentLabel} class="media-editor__label" data-set-id="recent">
-          {i18n('MediaEditor.RecentlyUsed')}
-        </div>
-
-        <div class="media-editor__stickers-grid">
-          <For each={recentStickers()}>{(doc) => <Sticker doc={doc} />}</For>
-        </div>
-      </Show>
 
       <Show when={filteredStickers()}>
         <div class="media-editor__stickers-grid">

@@ -946,18 +946,18 @@ export default class ChatContextMenu {
       return isGif;
     })();
 
-    const verifyFavoriteSticker = async(toAdd: boolean) => {
+    const verifySavedGif = async(toAdd: boolean) => {
+      if(!isGif) {
+        return false;
+      }
+
+      const savedGifs = await this.managers.acknowledged.appGifsManager.getGifs();
+      if(!savedGifs.cached) {
+        return false;
+      }
+
       const doc = ((this.message as Message.message).media as MessageMedia.messageMediaDocument)?.document;
-      if(!(doc as MyDocument)?.sticker && !isGif) {
-        return false;
-      }
-
-      const favedStickers = await (isGif ? this.managers.acknowledged.appGifsManager.getGifs() : this.managers.acknowledged.appStickersManager.getFavedStickersStickers());
-      if(!favedStickers.cached) {
-        return false;
-      }
-
-      const found = (await favedStickers.result).some((_doc) => _doc.id === doc.id);
+      const found = (await savedGifs.result).some((_doc) => _doc.id === doc.id);
       return toAdd ? !found : found;
     };
 
@@ -1115,15 +1115,15 @@ export default class ChatContextMenu {
         return !!(!replies && replyTo?.reply_to_top_id);
       }
     }, {
-      icon: isGif ? 'gifs' : 'favourites',
-      text: isGif ? 'SaveToGIFs' : 'AddToFavorites',
-      onClick: this.onFaveStickerClick.bind(this, false),
-      verify: () => verifyFavoriteSticker(true)
+      icon: 'gifs',
+      text: 'SaveToGIFs',
+      onClick: this.onSaveGifClick.bind(this, false),
+      verify: () => verifySavedGif(true)
     }, {
-      icon: isGif ? 'crossgif' : 'crossstar',
-      text: isGif ? 'Message.Context.RemoveGif' : 'DeleteFromFavorites',
-      onClick: this.onFaveStickerClick.bind(this, true),
-      verify: () => verifyFavoriteSticker(false)
+      icon: 'crossgif',
+      text: 'Message.Context.RemoveGif',
+      onClick: this.onSaveGifClick.bind(this, true),
+      verify: () => verifySavedGif(false)
     }, {
       icon: 'edit',
       text: 'Edit',
@@ -2149,14 +2149,9 @@ export default class ChatContextMenu {
     this.chat.input.initMessageReply(replyTo);
   };
 
-  private onFaveStickerClick = (unfave?: boolean) => {
+  private onSaveGifClick = (unsave?: boolean) => {
     const document = ((this.message as Message.message).media as MessageMedia.messageMediaDocument).document as MyDocument;
-    const docId = document.id;
-    if(document.type === 'gif') {
-      this.managers.appGifsManager.saveGif(docId, unfave);
-    } else {
-      this.managers.appStickersManager.faveSticker(docId, unfave);
-    }
+    this.managers.appGifsManager.saveGif(document.id, unsave);
   };
 
   private onEditClick = async() => {

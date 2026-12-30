@@ -836,23 +836,6 @@ export class AppImManager extends EventListenerBase<{
       });
     });
 
-    rootScope.addEventListener('sticker_updated', ({type, faved, limitReached}) => {
-      if(type === 'faved') {
-        if(faved && limitReached) {
-          this.showLimitReplacedToast('favedStickers', 'LimitReachedFavoriteStickersSubtitle', 'LimitReachedFavoriteStickersSubtitlePremium');
-          return;
-        }
-
-        toastNew({
-          langPackKey: faved ? 'AddedToFavorites' : 'RemovedFromFavorites'
-        });
-      } else if(!faved) {
-        toastNew({
-          langPackKey: 'RemovedFromRecent'
-        });
-      }
-    });
-
     rootScope.addEventListener('gif_updated', ({saved, limitReached}) => {
       if(saved && limitReached) {
         this.showLimitReplacedToast('gifs', 'LimitReachedFavoriteGifsSubtitle', 'LimitReachedFavoriteGifsSubtitlePremium');

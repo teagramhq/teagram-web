@@ -24,8 +24,6 @@ export type ReferenceContext =
   ReferenceContext.referenceContextEffects |
   ReferenceContext.referenceContextStarsTransaction |
   ReferenceContext.referenceContextSavedGifs |
-  ReferenceContext.referenceContextRecentStickers |
-  ReferenceContext.referenceContextFavedStickers |
   ReferenceContext.referenceContextStickerSet |
   ReferenceContext.referenceContextAvailableEffects |
   ReferenceContext.referenceContextStickerSearch |
@@ -123,14 +121,6 @@ export namespace ReferenceContext {
 
   export type referenceContextSavedGifs = {
     type: 'savedGifs'
-  };
-
-  export type referenceContextRecentStickers = {
-    type: 'recentStickers'
-  };
-
-  export type referenceContextFavedStickers = {
-    type: 'favedStickers'
   };
 
   export type referenceContextStickerSet = {
@@ -312,12 +302,6 @@ export class ReferencesStorage extends AppManager {
 
       case 'savedGifs':
         return this.appGifsManager.getGifs(true);
-
-      case 'recentStickers':
-        return this.appStickersManager.getRecentStickers(true);
-
-      case 'favedStickers':
-        return this.appStickersManager.getFavedStickers(true);
 
       case 'stickerSet':
         return this.appStickersManager.getStickerSet(context.input, {overwrite: true});
