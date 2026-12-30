@@ -14218,10 +14218,14 @@ export class AppMessagesManager extends AppManager {
     return historyResult;
   }
 
-  // * for a caller whose own request has run out of patience with the ones under way
-  public forgetPendingHistory() {
-    this.apiManager.forgetSingleProcess('messages.getHistory');
-    this.apiManager.forgetSingleProcess('messages.getReplies');
+  // * for a caller whose own request has run out of patience with the ones under way for a chat. An
+  // * upgraded group's older messages are read from the group it was
+  public forgetPendingHistory(peerId: PeerId) {
+    const peers = [peerId, this.getMigration(peerId)?.prev].filter(Boolean)
+    .map((peerId) => JSON.stringify(this.appPeersManager.getInputPeerById(peerId)));
+    const ofChat = (params: {peer?: InputPeer}) => peers.includes(JSON.stringify(params.peer));
+    this.apiManager.forgetSingleProcess('messages.getHistory', ofChat);
+    this.apiManager.forgetSingleProcess('messages.getReplies', ofChat);
   }
 
   public requestHistory(

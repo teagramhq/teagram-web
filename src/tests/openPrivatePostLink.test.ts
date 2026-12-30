@@ -59,6 +59,9 @@ let wire: ReturnType<typeof vi.fn>;
 let chats: Map<number, any>;
 let held: Set<number>;
 let listeners: Map<string, Set<(...args: any[]) => void>>;
+// * the groups each chat was upgraded from, as the worker knows them
+let upgradedFrom: {[peerId: PeerId]: PeerId};
+const inputPeer = (peerId: PeerId) => ({peer_id: peerId});
 let dispatch: (name: string, ...args: any[]) => void;
 
 function createApiManager() {
@@ -110,8 +113,15 @@ function setUpManagers() {
     appMessagesIdsManager: {generateMessageId: vi.fn(async(id: number) => OFFSET + id)},
     appMessagesManager: {
       getMessageByPeer: vi.fn(async(_peerId: number, mid: number) => held.has(mid) ? {mid} : undefined),
-      requestHistory: vi.fn((options: any, overwrite?: boolean) => single('messages.getHistory', options, overwrite).then(save)),
-      forgetPendingHistory: vi.fn(AppMessagesManager.prototype.forgetPendingHistory?.bind({apiManager} as any)),
+      requestHistory: vi.fn((options: any, overwrite?: boolean) => {
+        const method = options.threadId ? 'messages.getReplies' : 'messages.getHistory';
+        return single(method, {...options, peer: inputPeer(options.peerId)}, overwrite).then(save);
+      }),
+      forgetPendingHistory: vi.fn(AppMessagesManager.prototype.forgetPendingHistory.bind({
+        apiManager,
+        appPeersManager: {getInputPeerById: inputPeer},
+        getMigration: (peerId: PeerId) => upgradedFrom[peerId] ? {prev: upgradedFrom[peerId]} : undefined
+      } as any)),
       getDiscussionMessage: vi.fn((_peerId: PeerId, _mid: number, overwrite?: boolean) => {
         return single('messages.getDiscussionMessage', {}, overwrite).then(save).then((result: any) => result.message);
       })
@@ -192,6 +202,7 @@ describe('open private post links', () => {
     chats = new Map();
     held = new Set();
     waiting = [];
+    upgradedFrom = {};
     server['channels.getChannels'] = fail('PEER_ID_INVALID');
     server['messages.getDialogs'] = answer(page([]));
     server['messages.getHistory'] = answer({});
@@ -966,8 +977,10 @@ describe('open private post links', () => {
       const app = mocks.appImManager;
       chats.set(CHANNEL_ID, channel);
       app.op = vi.fn(async(options: any) => {
+        const peerId = options.peer.id.toPeerId(true);
+        if(options.dropped({peerId})) return;
         dispatch('peer_changing', app.chat);
-        app.chat.peerId = options.peer.id.toPeerId(true);
+        app.chat.peerId = peerId;
         try {
           await render(app.chat.peerId);
         } catch(error) {
@@ -992,6 +1005,42 @@ describe('open private post links', () => {
 
       expect(landed).toHaveBeenCalled();
       expect(toasts()).toEqual(['Error.AnError']);
+    });
+
+    const OTHER_PEER = (GROUP_ID + 2).toPeerId(true);
+    const read = (peerId: PeerId, threadId?: number) =>
+      mocks.managers.appMessagesManager.requestHistory({peerId, threadId, offsetId: POST_MID, limit: 50});
+
+    it.each([
+      ['history', 'messages.getHistory', undefined],
+      ['replies', 'messages.getReplies', OFFSET + 9]
+    ])('leaves the %s of another chat that is under way to be shared', async(_, method, threadId) => {
+      server[method] = (params) => params.peerId === OTHER_PEER ? cut() : Promise.resolve({});
+      read(OTHER_PEER, threadId);
+      await wait();
+
+      click();
+      await wait(1000);
+      read(OTHER_PEER, threadId);
+      await wait();
+
+      expect(wire.mock.calls.filter(([name, params]) => name === method && params.peerId === OTHER_PEER)).toHaveLength(1);
+      expect(toasts()).toEqual([]);
+    });
+
+    it('asks anew for the older messages of an upgraded group too', async() => {
+      const previous = (GROUP_ID + 3).toPeerId(false);
+      upgradedFrom[PEER_ID] = previous;
+      server['messages.getHistory'] = (params) => params.peerId === previous ? cut() : Promise.resolve({});
+      read(previous);
+      await wait();
+
+      click();
+      await wait(1000);
+      read(previous);
+      await wait();
+
+      expect(wire.mock.calls.filter(([, params]) => params.peerId === previous)).toHaveLength(2);
     });
 
     // * an upgraded group's older messages are read from the group it was, which may refuse

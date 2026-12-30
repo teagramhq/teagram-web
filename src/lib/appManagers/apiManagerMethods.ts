@@ -226,8 +226,11 @@ export default abstract class ApiManagerMethods extends AppManager {
   }
 
   // * the next of these requests is sent anew, rather than join one that may be waiting out its retries
-  public forgetSingleProcess(method: keyof MethodDeclMap) {
-    this.apiPromisesSingleProcess[method]?.clear();
+  public forgetSingleProcess<T extends keyof MethodDeclMap>(method: T, verify: (params: MethodDeclMap[T]['req']) => boolean) {
+    const map = this.apiPromisesSingleProcess[method];
+    map?.forEach((_, cacheKey) => {
+      if(verify(JSON.parse(cacheKey))) map.delete(cacheKey);
+    });
   }
 
   public invokeApiCacheable<

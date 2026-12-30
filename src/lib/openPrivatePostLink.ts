@@ -291,11 +291,11 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       // * not always the chat asked for: the app follows a group to the one that took its place
       opening.peerId = to.peerId;
       opening.threadId = to.threadId;
+      // * the chat's render asks for its own history, which must not join a request of an earlier try
+      void managers.appMessagesManager.forgetPendingHistory(to.peerId);
       return false;
     };
     const target = {...options, waitForRender: true, quiet: true, dropped};
-    // * the chat's render asks for its own history, which must not join a request of an earlier try
-    void managers.appMessagesManager.forgetPendingHistory();
     return appImManager.op(target).then(async() => {
       // * a bot's topic has no post to show
       if(opening.over || target.peer?._ === 'user') return;
