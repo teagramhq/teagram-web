@@ -2,7 +2,6 @@ import Button from '@components/buttonTsx';
 import CrossfadeBlock from '@components/crossfadeBlock';
 import {PeerTitleTsx} from '@components/peerTitleTsx';
 import RippleElement from '@components/rippleElement';
-import createBirthdaySuggestions from '@components/sidebarLeft/birthdaySuggestions';
 import createEmailSetupSuggestion from '@components/sidebarLeft/emailSetupSuggestion';
 import createFrozenSuggestion from '@components/sidebarLeft/frozenSuggestion';
 import createNotificationsSuggestion from '@components/sidebarLeft/notificationsSuggestion';
@@ -107,13 +106,10 @@ function BotConnectionReviewSuggestion() {
 
 export function renderPendingSuggestion(toElement: HTMLElement) {
   render(() => {
-    const birthdaySuggestions = createBirthdaySuggestions();
     const suggestions: Record<PendingSuggestionType, PendingSuggestionController> = {
       frozen: createFrozenSuggestion(),
       notifications: createNotificationsSuggestion(),
-      passkey: createPasskeySetupSuggestion(),
-      birthdayContacts: birthdaySuggestions.contacts,
-      birthdaySetup: birthdaySuggestions.setup
+      passkey: createPasskeySetupSuggestion()
     };
     createEmailSetupSuggestion();
 
@@ -126,9 +122,7 @@ export function renderPendingSuggestion(toElement: HTMLElement) {
       const type = selectPendingSuggestion({
         frozen: suggestions.frozen.available(),
         notifications: suggestions.notifications.available(),
-        passkey: suggestions.passkey.available(),
-        birthdayContacts: suggestions.birthdayContacts.available(),
-        birthdaySetup: suggestions.birthdaySetup.available()
+        passkey: suggestions.passkey.available()
       });
 
       return type ? suggestions[type].component : undefined;

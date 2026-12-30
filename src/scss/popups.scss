@@ -1,7 +1,6 @@
 @use "shared" as *;
 
 @use "partials/popups/mediaAttacher";
-@use "partials/popups/createContact";
 @use "partials/popups/peer";
 @use "partials/popups/stickers";
 @use "partials/popups/forward";
@@ -25,7 +24,6 @@
 @use "partials/popups/chatlistInvite";
 @use "partials/popups/boostsViaGifts";
 @use "partials/popups/premium";
-@use "partials/popups/boost";
 @use "partials/popups/giftLink";
 @use "partials/popups/toggleReadDate";
 @use "partials/popups/confirmation";

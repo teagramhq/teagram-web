@@ -383,20 +383,6 @@ function _StoriesList(props: {
 
     createContextMenu({
       buttons: [{
-        icon: 'stories',
-        text: 'SavedStories',
-        onClick: () => {
-          hotReloadGuard.appSidebarLeft.createTab(hotReloadGuard.tabs.AppMyStoriesTab).open(hotReloadGuard.tabs.AppMyStoriesTab.getInitArgs());
-        },
-        verify: () => isSelf
-      }, {
-        icon: 'archive',
-        text: 'ArchivedStories',
-        onClick: () => {
-          hotReloadGuard.appSidebarLeft.createTab(hotReloadGuard.tabs.AppMyStoriesTab).open({...hotReloadGuard.tabs.AppMyStoriesTab.getInitArgs(), isArchive: true});
-        },
-        verify: () => isSelf
-      }, {
         icon: 'message',
         text: 'SendMessage',
         onClick: openChat,

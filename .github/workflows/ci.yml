@@ -84,13 +84,14 @@ jobs:
           MTPROTO_PRIVATE_RSA_PUBLIC_KEY_FILE: ${{ steps.target.outputs.key_file }}
         run: pnpm exec vite build && pnpm run check-bundle
 
-      - name: Test sticker flows, QR codes and photo sending in the popup sandbox
+      - name: Test sticker flows, QR codes, photo sending and the poll footer in the popup sandbox
         run: >-
           pnpm exec playwright test
           e2e/popupSandbox.spec.ts
           e2e/popupSandboxPhotoSend.spec.ts
+          e2e/popupSandboxPollFooter.spec.ts
           --project=chromium
-          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled|code and logo under the deployment CSP|codes that still decode under the logo|sent as photos leave as JPEG on white|half-transparent colours of a PNG on white|held back, and Send tries it again|pasted while Send is still checking|JPEG over the size limit that cannot be resized|JPEG within the size limit goes as it is|JPEG that cannot be decoded is held back|PNG sent as a file goes out with its own bytes|hidden with a spoiler is sent|reserves no Stars|waits for the spoiler preview|to load before it opens|previews fail to load|a group does not allow is not sent|goes into a rich message|a failed spoiler preview keeps|a spoiler whose preview failed|on a dropped paid send is not kept|over the upload limit is compressed|over the upload limit that cannot be compressed|a chat left|does not unlock Send|removed while its preview is being made|a saved GIF whose spoiler preview fails|encode gives back nothing readable|a chat left while a photo is encoded|as it opens, and|chosen while Send is checking|keeps the popup shut|goes to its bot alone|posts nothing|gets nothing from Send|named and typed as a JPEG|second press of Send|closed while Send is checking"
+          --grep "opens and installs a sticker set from a direct share URL|imports a folder pack and opens its shareable sticker set|imports a valid ZIP through the worker and sends its bytes as a ZIP source|does not show the import controls when sticker import is disabled|code and logo under the deployment CSP|codes that still decode under the logo|sent as photos leave as JPEG on white|half-transparent colours of a PNG on white|held back, and Send tries it again|pasted while Send is still checking|JPEG over the size limit that cannot be resized|JPEG within the size limit goes as it is|JPEG that cannot be decoded is held back|PNG sent as a file goes out with its own bytes|hidden with a spoiler is sent|reserves no Stars|waits for the spoiler preview|to load before it opens|previews fail to load|a group does not allow is not sent|goes into a rich message|a failed spoiler preview keeps|a spoiler whose preview failed|on a dropped paid send is not kept|over the upload limit is compressed|over the upload limit that cannot be compressed|a chat left|does not unlock Send|removed while its preview is being made|a saved GIF whose spoiler preview fails|encode gives back nothing readable|a chat left while a photo is encoded|as it opens, and|chosen while Send is checking|keeps the popup shut|goes to its bot alone|posts nothing|gets nothing from Send|named and typed as a JPEG|second press of Send|closed while Send is checking|the label at the bottom of a poll"
 
       - name: Test custom-server discovery in the private build
         run: >-
@@ -497,6 +498,8 @@ jobs:
     timeout-minutes: 30
     env:
       K3S_IMAGE: mirror.gcr.io/rancher/k3s:v1.37.1-k3s1@sha256:8d298cb81ca94e875d31e804e5aa10b56355d1d7d95d7e1ef8a8d9239f15ada0
+      KUBERNETES_VERSION: 1.37.1
+      KUBECONFORM_SCHEMA_LOCATION: ".github/kubeconform-schemas/{{ .NormalizedKubernetesVersion }}-standalone{{ .StrictSuffix }}/{{ .ResourceKind }}{{ .KindSuffix }}.json"
     outputs:
       run_deploy_test: ${{ steps.scope.outputs.run_deploy_test }}
 
@@ -551,9 +554,10 @@ jobs:
       - name: Install kubeconform
         run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
 
+      - name: Test that kubeconform needs a committed schema
+        run: PATH="$(go env GOPATH)/bin:$PATH" bash .github/scripts/test-kubeconform-schemas.sh
+
       - name: Install kubectl for the pinned Kubernetes version
-        env:
-          KUBERNETES_VERSION: 1.37.1
         run: bash .github/scripts/install-kubectl.sh
 
       - name: Install k3d
@@ -562,12 +566,9 @@ jobs:
       - name: Start a throwaway Kubernetes API for client dry-runs
         env:
           K3D_CLUSTER: teagram-web-manifest-check
-          KUBERNETES_VERSION: 1.37.1
         run: bash .github/scripts/start-k3d-cluster.sh
 
       - name: Render and validate production, failover, failover-test, and CI overlays
-        env:
-          KUBERNETES_VERSION: 1.37.1
         run: |
           set -euo pipefail
           source_commit="$(printf '%040d' 1)"
@@ -597,24 +598,28 @@ jobs:
           kubectl kustomize deploy/k8s/overlays/ci >"$ci_manifest"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$ci_manifest"
           prod_manifest="$RUNNER_TEMP/teagram-web-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$prod_manifest"
           failover_manifest="$RUNNER_TEMP/web-failover-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$failover_manifest"
           failover_test_manifest="$RUNNER_TEMP/web-failover-test-prod.yaml"
           "$(go env GOPATH)/bin/kubeconform" \
             -strict \
+            -schema-location "$KUBECONFORM_SCHEMA_LOCATION" \
             -summary \
             -kubernetes-version "$KUBERNETES_VERSION" \
             "$failover_test_manifest"

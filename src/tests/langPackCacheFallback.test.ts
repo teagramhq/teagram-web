@@ -110,7 +110,9 @@ describe('server strings missing from a stored language pack', () => {
   });
 
   test('are all named by the list that is checked for gaps', () => {
-    const serverKeys = Object.keys(lang).filter((key) => key.startsWith('Teagram.Server.'));
+    // * the app words these through `wordString`, which fills them where a stored pack lacks them
+    const worded = ['Teagram.Server.FeatureUnavailable', 'Teagram.Server.UsernameReadOnlyHelp'];
+    const serverKeys = Object.keys(lang).filter((key) => key.startsWith('Teagram.Server.') && !worded.includes(key));
 
     expect(BOOT_SHELL_STRINGS).toEqual(expect.arrayContaining(serverKeys));
   });

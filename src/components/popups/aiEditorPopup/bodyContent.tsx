@@ -1,4 +1,3 @@
-import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
 import {AutoHeight} from '@components/autoHeight';
 import Button from '@components/buttonTsx';
 import SelectedEffect from '@components/chat/selectedEffect';
@@ -210,19 +209,16 @@ export const AiEditorPopupBodyContent = () => {
               onMount(() => {
                 const sendMenu = new SendContextMenu({
                   onSilentClick: () => sendResult({silent: true}),
-                  onScheduleClick: openScheduleAndSend,
-                  onSendWhenOnlineClick: () => sendResult({scheduleDate: SEND_WHEN_ONLINE_TIMESTAMP}),
                   onOpen: canSendResult,
                   openSide: 'top-left',
                   onContextElement: sendButton,
                   middleware: createMiddleware().get(),
-                  canSendWhenOnline,
                   withEffects,
                   effect,
                   onEffect: setEffect
                 });
 
-                sendMenu.setPeerParams({peerId, isPaid: false});
+                sendMenu.setPeerParams({peerId});
               });
             }
 

@@ -1,0 +1,231 @@
+import '@helpers/peerIdPolyfill';
+import {createComponent, render} from 'solid-js/web';
+import ChatTopbar from '@components/chat/topbar';
+import ChatContextMenu from '@components/chat/contextMenu';
+import {ChatType} from '@components/chat/chatType';
+import {SuggestBirthdayBubble} from '@components/chat/bubbles/suggestBirthday';
+import createStickersContextMenu from '@helpers/dom/createStickersContextMenu';
+import internalLinkProcessor from '@lib/internalLinkProcessor';
+import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
+import rootScope from '@lib/rootScope';
+import SendMenu from '@components/chat/sendContextMenu';
+import DialogsSelection from '@components/dialogsSelection';
+import {AppPeersManager} from '@appManagers/appPeersManager';
+
+// * the entries the server cannot serve are not built at all
+
+const featureUnavailable = vi.hoisted(() => vi.fn());
+const mocks = vi.hoisted(() => ({
+  anchors: {} as Record<string, (args: any) => any>,
+  contextMenu: undefined as any,
+  reactionPickers: vi.fn()
+}));
+
+vi.mock('@components/toast', () => ({toast: vi.fn(), toastNew: vi.fn(), hideToast: vi.fn()}));
+vi.mock('@components/featureUnavailableToast', () => ({default: featureUnavailable}));
+vi.mock('@components/buttonMenu', () => ({default: async() => document.createElement('div'), ButtonMenuSync: () => document.createElement('div')}));
+vi.mock('@components/chat/reactionsMenu', () => ({
+  REACTION_CONTAINER_SIZE: 36,
+  ChatReactionsMenu: class {
+    widthContainer = document.createElement('div');
+    constructor() {
+      mocks.reactionPickers();
+    }
+    async init() {}
+  }
+}));
+vi.mock('@helpers/dom/createContextMenu', () => ({
+  default: (options: any) => {
+    mocks.contextMenu = options;
+    return {destroy: (): void => undefined};
+  }
+}));
+vi.mock('@helpers/addAnchorListener', () => ({
+  default: (options: {name: string, callback: (args: any) => any}) => mocks.anchors[options.name] = options.callback,
+  listenForMaskedAnchorAuxClicks: (): void => undefined
+}));
+vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@components/sidebarRight', () => ({default: {}}));
+vi.mock('@components/lottieAnimation', () => ({default: (): null => null}));
+vi.mock('@lib/solidjs/hotReloadGuard', () => ({useHotReloadGuard: () => ({})}));
+
+// * jsdom has no media queries, and one is asked as the header's imports load
+vi.mock('@environment/standalone', () => ({default: false}));
+vi.mock('@lib/appImManager', () => ({AppImManager: class {}, APP_TABS: {}, default: {}}));
+// * the real one starts the workers as it is imported
+vi.mock('@lib/apiManagerProxy', () => ({default: {}}));
+
+const headerMenu = () => {
+  const topbar = Object.assign(Object.create(ChatTopbar.prototype), {
+    chat: {canManageAutoDelete: vi.fn()},
+    listenerSetter: {add: () => () => {}},
+    menuButtons: [],
+    attachClickEvent: vi.fn(),
+    // * instance fields the menu binds as it is built
+    onCallClick: vi.fn(),
+    verifyCallButton: vi.fn(),
+    verifyVideoChatButton: vi.fn(),
+    verifyRtmpButton: vi.fn(),
+    onJoinGroupCallClick: vi.fn(),
+    onToggleFeeClick: vi.fn()
+  });
+  topbar.constructUtils();
+  return topbar.menuButtons.map((button: any) => button.text ?? button.options?.text);
+};
+
+describe('the chat header menu', () => {
+  test.each([
+    'DisableSharing',
+    'Chat.Menu.SendGift',
+    'ReportChat',
+    'PeerInfo.Action.LiveStream',
+    'PeerInfo.Action.VoiceChat',
+    'BoostChannel',
+    'BoostGroup'
+  ])('has no %s', (text) => {
+    expect(headerMenu()).not.toContain(text);
+  });
+
+  test('keeps mute, block, clearing and deleting', () => {
+    expect(headerMenu()).toEqual(expect.arrayContaining([
+      'ChatList.Context.Mute',
+      'BlockUser',
+      'ClearHistory',
+      'Delete'
+    ]));
+  });
+});
+
+test('the send menu offers no scheduling, only Send Without Sound and removing an effect', () => {
+  const buttons = (SendMenu.prototype as any).createButtons.call({options: {}});
+  expect(buttons.map((button: any) => button.text)).toEqual(['Chat.Send.WithoutSound', 'Effect.Remove']);
+});
+
+test('a selection of chats cannot be archived', () => {
+  const items = (DialogsSelection.prototype as any).getMenuItems.call({});
+  expect(items.map((item: any) => item.action)).not.toContain('archive');
+});
+
+describe('pinning', () => {
+  const manager = Object.assign(new AppPeersManager(), {
+    appChatsManager: {hasRights: (chatId: ChatId) => +chatId === 10}
+  } as any);
+
+  test('is not offered in a private chat or Saved Messages', () => {
+    expect(manager.canPinMessage((5 as UserId).toPeerId(false))).toBe(false);
+  });
+
+  test('is still offered in a group or channel to those who may', () => {
+    expect(manager.canPinMessage((10 as ChatId).toPeerId(true))).toBe(true);
+    expect(manager.canPinMessage((11 as ChatId).toPeerId(true))).toBe(false);
+  });
+});
+
+describe('the message menu', () => {
+  const self = (1 as UserId).toPeerId(false);
+  const friend = (2 as UserId).toPeerId(false);
+
+  const buildMenu = async(peerId: PeerId, reactions?: {pFlags: {reactions_as_tags?: true}, results: []}) => {
+    rootScope.myId = self;
+    mocks.reactionPickers.mockClear();
+    const message = {_: 'message', mid: 7, peerId, pFlags: {}, reactions};
+    const menu = Object.assign(Object.create(ChatContextMenu.prototype), {
+      message,
+      chat: {type: ChatType.Chat, selection: {isSelecting: false}},
+      middleware: {get: () => () => true},
+      managers: {appMessagesManager: {getGroupsFirstMessage: async() => message}},
+      cleanup: (): void => undefined,
+      setButtons(this: any) {
+        this.buttons = [];
+      },
+      filterButtons: async() => [{}]
+    });
+    await menu.init();
+    return mocks.reactionPickers.mock.calls.length;
+  };
+
+  test('has no tags in Saved Messages', async() => {
+    expect(await buildMenu(self)).toBe(0);
+    expect(await buildMenu(self, {pFlags: {reactions_as_tags: true}, results: []})).toBe(0);
+  });
+
+  test('keeps the reaction picker for a Saved Messages message with ordinary reactions', async() => {
+    expect(await buildMenu(self, {pFlags: {}, results: []})).toBe(1);
+  });
+
+  test('keeps the reaction picker in other chats', async() => {
+    expect(await buildMenu(friend)).toBe(1);
+  });
+});
+
+test('the sticker menu offers no scheduling', () => {
+  createStickersContextMenu({listenTo: document.createElement('div'), chatInput: {chat: {peerId: 2}} as any});
+  const texts = mocks.contextMenu.buttons.map((button: any) => button.text);
+  expect(texts).toContain('Chat.Send.WithoutSound');
+  expect(texts).not.toContain('Chat.Send.ScheduledMessage');
+});
+
+test('a birthday suggestion is not answered: its button says the server does not have the feature', () => {
+  featureUnavailable.mockClear();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const dispose = render(() => createComponent(SuggestBirthdayBubble, {birthday: {_: 'birthday', day: 1, month: 2}, title: document.createElement('div'), outgoing: false}), container);
+
+  container.querySelector<HTMLElement>('.bubble-service-button').click();
+
+  expect(featureUnavailable).toHaveBeenCalled();
+  dispose();
+  container.remove();
+});
+
+describe('a link to something the server does not have says so, and asks the server nothing', () => {
+  const asked = vi.fn();
+  const manager = (name: string): any => new Proxy({}, {get: (_, method: string) => () => {
+    asked(`${name}.${method}`);
+    return Promise.resolve({});
+  }});
+
+  beforeAll(() => {
+    internalLinkProcessor.construct({apiManager: {getConfig: async() => ({})}} as any);
+    (internalLinkProcessor as any).managers = new Proxy({}, {get: (_, name: string) => manager(name)});
+  });
+
+  beforeEach(() => {
+    featureUnavailable.mockClear();
+    asked.mockClear();
+  });
+
+  const expectUnavailable = () => {
+    expect(featureUnavailable).toHaveBeenCalled();
+    expect(asked).not.toHaveBeenCalled();
+  };
+
+  test.each([
+    'BOOST',
+    'VOICE_CHAT',
+    'CONFERENCE_CALL',
+    'ADD_LIST',
+    'UNIQUE_STAR_GIFT',
+    'STAR_GIFT_COLLECTION',
+    'STORY_ALBUM'
+  ] as const)('%s', async(type) => {
+    const link = {_: INTERNAL_LINK_TYPE[type], domain: 'somewhere', slug: 'abcdefghijklmnop', id: '1'};
+    await Promise.resolve(internalLinkProcessor.processInternalLink(link as any)).catch((): void => undefined);
+    expectUnavailable();
+  });
+
+  test.each([
+    ['new', 'contact'],
+    ['contacts', 'new'],
+    ['settings', 'send-gift'],
+    ['settings', 'send-gift/self'],
+    ['settings', 'edit/birthday'],
+    ['settings', 'edit/channel'],
+    ['settings', 'my-profile/posts/all-stories'],
+    ['settings', 'my-profile/archived-posts']
+  ])('tg://%s/%s', async(name, path) => {
+    const args = {pathnameParams: path.split('/'), uriParams: {}};
+    await Promise.resolve(mocks.anchors[name](args)).catch((): void => undefined);
+    expectUnavailable();
+  });
+});

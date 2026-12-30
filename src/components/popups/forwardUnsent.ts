@@ -4,7 +4,7 @@
  * popup is part of the app's startup bytes. It imports types alone, so that loading it adds no preload list
  * to them.
  */
-import type {InputMedia, Message, User} from '@layer';
+import type {InputMedia, Message} from '@layer';
 import type {LocalTextWithOptionalEntities} from '@types';
 import type InputFieldAnimated from '@components/inputFieldAnimated';
 import type AppSelectPeers from '@components/appSelectPeers';
@@ -154,25 +154,11 @@ export async function describePostLink(
     {type: 3 as const, channelId: BigInt(fromPeerId.toChatId()), messageId};
 }
 
-/** Whose the send menu's choices are, and whether sending there costs Stars */
-export function getSendMenuPeer(peerIds: PeerId[], myId: PeerId, prices: Map<PeerId, number>) {
+/** Whose the send menu's choices are */
+export function getSendMenuPeer(peerIds: PeerId[], myId: PeerId) {
   const allSelf = peerIds.length > 0 && peerIds.every((p) => p === myId);
   const peerId = allSelf ? myId : (peerIds.find((p) => p !== myId) ?? myId);
-  const isPaid = prices ? peerIds.some((p) => (prices.get(p) || 0) > 0) : false;
-  return {peerId, isPaid};
-}
-
-/** Whether "Send When Online" has one user to wait for, whose coming online can be seen */
-export async function canWaitForOnline(peerIds: PeerId[], myId: PeerId, managers: AppManagers) {
-  if(peerIds.length !== 1) return false;
-  const peerId = peerIds[0];
-  if(peerId === myId || !peerId.isUser()) return false;
-  if(!(await managers.appUsersManager.isUserOnlineVisible(peerId.toUserId()))) {
-    return false;
-  }
-  const user = await managers.appUsersManager.getUser(peerId.toUserId()) as User.user;
-  if(user?.pFlags?.bot) return false;
-  return user?.status?._ !== 'userStatusOnline';
+  return {peerId};
 }
 
 /**

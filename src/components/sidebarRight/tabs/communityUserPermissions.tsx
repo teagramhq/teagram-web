@@ -241,32 +241,36 @@ const CommunityUserPermissions: Component = () => {
         }
 
         const toggle = toggleDisability([dismissButton], true);
+        const callback = saveCallback;
         try {
-          await confirmationPopup({
-            titleLangKey: 'Community.RemoveAdmin',
-            descriptionLangKey: 'Community.RemoveAdminConfirm',
-            button: {
-              langKey: 'Channel.Admin.Dismiss',
-              isDanger: true
-            }
-          });
-          const updatedParticipant = await tab.managers.appChatsManager.editAdmin(
-            communityId,
-            participant || participantId,
-            {_: 'chatAdminRights', pFlags: {}},
-            '',
-            true
-          );
-          await onUpdated?.(updatedParticipant || {
-            _: 'channelParticipant',
-            user_id: userId,
-            date: Math.floor(Date.now() / 1000)
-          });
-          solidState.dispose();
-          tab.close();
+          // * the shared save shows a refusal, and closes the tab on success
+          saveCallback = async() => {
+            await confirmationPopup({
+              titleLangKey: 'Community.RemoveAdmin',
+              descriptionLangKey: 'Community.RemoveAdminConfirm',
+              button: {
+                langKey: 'Channel.Admin.Dismiss',
+                isDanger: true
+              }
+            });
+            const updatedParticipant = await tab.managers.appChatsManager.editAdmin(
+              communityId,
+              participant || participantId,
+              {_: 'chatAdminRights', pFlags: {}},
+              '',
+              true
+            );
+            await onUpdated?.(updatedParticipant || {
+              _: 'channelParticipant',
+              user_id: userId,
+              date: Math.floor(Date.now() / 1000)
+            });
+          };
+          await solidState.save();
         } catch(error) {
+          saveCallback = callback;
           toggle();
-          throw error;
+          console.error('dismiss admin error', error);
         }
       }, {listenerSetter: tab.listenerSetter});
       tab.scrollable.append(wrapSolidComponent(() => (

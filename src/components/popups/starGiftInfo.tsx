@@ -11,7 +11,7 @@ import wrapRichText from '@lib/richTextProcessor/wrapRichText';
 import {MyStarGift} from '@appManagers/appGiftsManager';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import numberThousandSplitter from '@helpers/number/numberThousandSplitter';
-import showSendGiftPopup from '@components/popups/sendGift';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import Table, {TableButton, TableButtonWithTooltip, TablePeer, TableRow} from '@components/table';
 import {NULL_PEER_ID, STARS_CURRENCY, TON_CURRENCY} from '@appManagers/constants';
 import rootScope from '@lib/rootScope';
@@ -603,13 +603,8 @@ export default function showStarGiftInfoPopup(options: {
         return
       }
 
-      showSendGiftPopup({
-        peerId: rootScope.myId,
-        resaleParams: {
-          giftId: (gift as StarGift.starGiftUnique).gift_id,
-          filter: attribute
-        }
-      })
+      // * the other gifts with it are on sale in a popup the server cannot fill
+      showFeatureUnavailableToast();
     }
 
     let loading = false;
@@ -804,19 +799,10 @@ export default function showStarGiftInfoPopup(options: {
       if(fromId !== NULL_PEER_ID) {
         rows.push([
           'StarGiftFromShort',
-          <>
-            <TablePeer
-              peerId={fromId}
-              onClick={() => openPeer(fromId)}
-            />
-            <TableButton
-              text="StarGiftSendInline"
-              onClick={() => {
-                context.hide();
-                showSendGiftPopup({peerId: fromId});
-              }}
-            />
-          </>
+          <TablePeer
+            peerId={fromId}
+            onClick={() => openPeer(fromId)}
+          />
         ]);
       }
 
@@ -1040,11 +1026,6 @@ export default function showStarGiftInfoPopup(options: {
 
     let stickerContainer!: HTMLDivElement;
     onMount(() => {
-      if(isEditableUniqueGift) {
-        // ! preload options for resale floor price
-        context.managers.appGiftsManager.getStarGiftOptions().catch(() => {})
-      }
-
       wrapSticker({
         doc: sticker,
         div: stickerContainer,
@@ -1312,7 +1293,11 @@ export default function showStarGiftInfoPopup(options: {
     const managers = bindManagersToSession(rootScope.managers);
     const raw = myGift.raw;
     const [value, canManageGifts] = await Promise.all([
-      raw._ === 'starGiftUnique' ? rootScope.managers.appGiftsManager.getGiftValue(raw.slug) : Promise.resolve(null),
+      raw._ === 'starGiftUnique' ? rootScope.managers.appGiftsManager.getGiftValue(raw.slug).catch((err: unknown): null => {
+        // * a server without gift values: the gift opens without one
+        if((err as {type?: string})?.type !== 'INPUT_METHOD_INVALID') throw err;
+        return null;
+      }) : Promise.resolve(null),
       myGift.ownerId !== undefined ? getCanManagePeerGifts(myGift.ownerId) : Promise.resolve(false)
     ]);
     if(cancelled) {

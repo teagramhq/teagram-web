@@ -413,19 +413,15 @@ test('opens the composer for a chat tapped after Send failed', async() => {
   expect(mocks.initMessagesForward).toHaveBeenCalledOnce();
 });
 
-test('does not send silently or later what is tapped after such a send failed', async() => {
+test('does not send silently what is tapped after such a send failed', async() => {
   const popup = await openPopup();
   mocks.sendMenu.onSilentClick();
   popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
   await expect(popup.send(42)).resolves.toBe(false);
-  mocks.sendMenu.onSendWhenOnlineClick();
-  popup.sendOther.mockRejectedValueOnce({type: 'OFFLINE'});
-  await expect(popup.send(42)).resolves.toBe(false);
-
   await popup.send(43);
 
-  const options = popup.sendOther.mock.calls.map(([options]: any[]) => [!!options.silent, !!options.scheduleDate]);
-  expect(options).toEqual([[true, false], [false, true], [false, false]]);
+  const options = popup.sendOther.mock.calls.map(([options]: any[]) => !!options.silent);
+  expect(options).toEqual([true, false]);
 });
 
 test('attaches nothing once the account switched while the chat was opening', async() => {
@@ -560,21 +556,6 @@ test.each([true, false])('leaves the forward with one composer when the picker c
 });
 
 test.each([
-  ['a user whose coming online can be seen', [42], true, {status: {_: 'userStatusOffline'}}, true],
-  ['one who is online', [42], true, {status: {_: 'userStatusOnline'}}, false],
-  ['a bot', [42], true, {pFlags: {bot: true}}, false],
-  ['one who hides it', [42], false, {}, false],
-  ['two users', [42, 43], true, {}, false],
-  ['a group', [-42], true, {}, false]
-])('offers "Send When Online" only for %s', async(_name, picked, visible, user, offered) => {
-  const popup = await openPopup();
-  popup.popup.selector.getSelected = () => picked as PeerId[];
-  Object.assign(rootScope.managers, {appUsersManager: {isUserOnlineVisible: async() => visible, getUser: async() => user}});
-
-  await expect(mocks.sendMenu.canSendWhenOnline()).resolves.toBe(offered);
-});
-
-test.each([
   ['taken over by another chat', (input: any) => input.chat.peerId = 43],
   ['given a newer helper', (input: any) => input.helperType = 'reply'],
   ['left for another account', () => setCurrentAccount(2)]
@@ -603,17 +584,14 @@ test.each([
 });
 
 test.each([
-  ['nobody picked', [], {peerId: 100, isPaid: false}],
-  ['only Saved Messages', [100], {peerId: 100, isPaid: false}],
-  ['Saved Messages and a free chat', [100, 42], {peerId: 42, isPaid: false}],
-  ['a paid chat after a free one', [42, 43], {peerId: 42, isPaid: true}]
+  ['nobody picked', [], {peerId: 100}],
+  ['only Saved Messages', [100], {peerId: 100}],
+  ['Saved Messages and another chat', [100, 42], {peerId: 42}]
 ])('sets the send menu for %s', async(_name, picked, params) => {
   const popup = await openPopup();
   const myId = rootScope.myId;
   rootScope.myId = 100 as PeerId;
   popup.popup.selector.getSelected = () => picked as PeerId[];
-  Object.assign(popup.popup.selector, {starsAmountByPeer: new Map([[43, 5]])});
-
   popup.change();
 
   expect(mocks.sendMenuPeer).toEqual(params);

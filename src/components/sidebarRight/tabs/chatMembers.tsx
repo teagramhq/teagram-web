@@ -43,7 +43,8 @@ const ChatMembers: Component = () => {
     }, {listenerSetter: tab.listenerSetter});
 
     const participantsCount = (chat as Chat.chat).participants_count;
-    const canHideMembers = !isBroadcast &&
+    // * a basic group would turn into a supergroup first, which the server cannot do
+    const canHideMembers = chat._ === 'channel' && !isBroadcast &&
       participantsCount >= ((await tab.managers.apiManager.getAppConfig()).hidden_members_group_size_min || 0) &&
       hasRights(chat, 'just_admin');
 

@@ -4139,6 +4139,8 @@
 "InviteLink.Sticker.TimeLeft" = "expires in %@";
 "LastSeen.HoursAgo_one" = "last seen %d hour ago";
 "LastSeen.HoursAgo_other" = "last seen %d hours ago";
+"Teagram.BasicGroup.MakeAdmin" = "Saving makes this member an administrator of the group.";
+"Teagram.BasicGroup.IsAdmin" = "This member is an administrator of the group.";
 "Teagram.Chat.PeerChangeFailed" = "%@ couldn't be opened. Reopen it to try again.";
 "Teagram.Chat.PeerChangeFailedUnnamed" = "This chat couldn't be opened. Reopen it to try again.";
 "Teagram.Media.PhotoPreparationFailed" = "%@ couldn't be prepared. Remove it or press Send to try again.";
@@ -4149,6 +4151,8 @@
 "Teagram.Story.ReactionNotSent" = "Reaction not sent. Try again.";
 "Teagram.DeleteGroupForEveryone" = "This deletes the group **%1$s** for all members.";
 "Teagram.LeftNotCleared" = "You left, but the history wasn't cleared.";
+"Teagram.BlockFailed" = "Couldn't block this user. Try again.";
+"Teagram.BlockedNotDeleted" = "You blocked this user, but the chat wasn't deleted.";
 "Teagram.Invite.Title" = "Invite friends";
 "Teagram.Invite.Title.SearchKeywords" = "invite, link, friends, sign up";
 "Teagram.Invite.About" = "Invite people you know to create an account on %s. Each invite link works once.";
@@ -4279,6 +4283,8 @@
 "Teagram.Registration.Network" = "Unable to create your account. Try again.";
 "Teagram.Registration.PasswordNetwork" = "Unable to set your password. Try again.";
 "Teagram.Registration.ConfigNetwork" = "Unable to check whether account creation is available.";
+"Teagram.Server.FeatureUnavailable" = "This feature isn't available on this server.";
+"Teagram.Server.UsernameReadOnlyHelp" = "Changing your username isn't available on this server.";
 "Teagram.Terms.Title" = "Terms of service";
 "Teagram.Terms.Accept" = "Accept";
 "Teagram.Terms.Declined" = "No account was created. Accept the terms to create one.";

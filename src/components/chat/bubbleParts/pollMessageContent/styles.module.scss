@@ -64,23 +64,6 @@
       z-index: 1;
     }
 
-    &AttachImg {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      border-radius: inherit;
-    }
-
-    &AttachBtn {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      transform: translate(-50%, -50%);
-      color: inherit;
-
-      @include hoverable;
-    }
-
     &Dim {
       position: absolute;
       inset: 0;
@@ -181,18 +164,6 @@
   &SpacerLast {
     flex-shrink: 0;
     width: 0.5rem;
-  }
-
-  &.isAddOption.isIncoming {
-    color: #939fa9;
-  }
-
-  &.isAddOption.isOutgoing {
-    color: var(--secondary-text-color);
-
-    :global(.night) & {
-      color: inherit;
-    }
   }
 }
 
@@ -377,8 +348,10 @@
     position: absolute;
   }
 
-  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter),
-  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter-active) {
+  // the accepted results are there at once; a label on its way out still has to fade, even one that had not
+  // finished coming in
+  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter:not(.fade-2-exit-active)),
+  &[data-poll-footer-branch='view_votes'][data-poll-vote-status='accepted'] > :global(.fade-2-enter-active:not(.fade-2-exit-active)) {
     opacity: 1;
   }
 
@@ -454,46 +427,6 @@
 
   &.outgoing &Wrapper {
     border-color: var(--message-out-background-color);
-  }
-}
-
-.addOptionPlus {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 1.5rem;
-}
-
-.emojiDropdownButton {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  padding: 0.25rem;
-  color: inherit;
-
-  @include hoverable;
-}
-
-.inputField {
-  &Internals {
-    position: relative;
-    width: 100%;
-    pointer-events: initial;
-  }
-
-  &Input {
-    background-color: unset;
-    // prevent the input collapsing when removing contenteditable
-    min-height: calc(1em * var(--line-height));
-  }
-
-  &Placeholder {
-    inset-inline-start: 0;
-    top: 0;
-
-    color: inherit;
   }
 }
 

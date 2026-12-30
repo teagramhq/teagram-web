@@ -3,7 +3,8 @@ import {attachContextMenuListener} from '@helpers/dom/attachContextMenuListener'
 import cancelEvent from '@helpers/dom/cancelEvent';
 import ListenerSetter from '@helpers/listenerSetter';
 import {getMiddleware, Middleware, MiddlewareHelper} from '@helpers/middleware';
-import {Reaction} from '@layer';
+import {AvailableEffect, Reaction} from '@layer';
+import {logger} from '@lib/logger';
 import rootScope from '@lib/rootScope';
 import {ButtonMenuItemOptionsVerifiable, ButtonMenuSync} from '@components/buttonMenu';
 import ChatContextMenu from '@components/chat/contextMenu';
@@ -14,6 +15,8 @@ import {getOverlayRoot} from '@helpers/appWindow';
 import {positionMenuTrigger} from '@helpers/positionMenu';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
+
+const log = logger('SendMenu');
 
 /**
  * A send button's menu lives in the overlay root like every other menu, placed against the button:
@@ -29,20 +32,20 @@ export function mountSendMenu(element: HTMLElement, trigger: HTMLElement, direct
 }
 
 export default class SendMenu {
-  private type: 'schedule' | 'reminder';
-  private isPaid: boolean;
+  private isSelf: boolean;
+  private peerId: PeerId;
+  private element: HTMLElement;
   private middlewareHelper: MiddlewareHelper;
+  // * the menu being built or open
+  private openingHelper: MiddlewareHelper;
 
   constructor(private options: {
     onSilentClick: () => void,
-    onScheduleClick: () => void,
-    onSendWhenOnlineClick?: () => void,
     middleware: Middleware,
     openSide: ButtonMenuDirection,
     onContextElement: HTMLElement,
     onOpen?: () => boolean,
     onToggle?: (open: boolean) => void,
-    canSendWhenOnline?: () => boolean | Promise<boolean>,
     withEffects?: () => boolean,
     // * no room past the menu's end: the effects bar keeps over the menu, with no bubble at the button
     effectsWithinMenu?: () => boolean,
@@ -53,9 +56,15 @@ export default class SendMenu {
     this.createMenu();
   }
 
-  public setPeerParams(params: {peerId: PeerId, isPaid: boolean}) {
-    this.type = params.peerId === rootScope.myId ? 'reminder' : 'schedule';
-    this.isPaid = params.isPaid;
+  public setPeerParams(params: {peerId: PeerId}) {
+    // * a menu belongs to the chat it was opened in
+    if(this.peerId !== params.peerId) {
+      this.openingHelper?.destroy();
+      if(this.element.classList.contains('active')) contextMenuController.close();
+    }
+
+    this.peerId = params.peerId;
+    this.isSelf = params.peerId === rootScope.myId;
   }
 
   private createButtons(): ButtonMenuItemOptionsVerifiable[] {
@@ -63,22 +72,7 @@ export default class SendMenu {
       icon: 'mute',
       text: 'Chat.Send.WithoutSound',
       onClick: this.options.onSilentClick,
-      verify: () => this.type === 'schedule'
-    }, {
-      icon: 'schedule',
-      text: 'Chat.Send.ScheduledMessage',
-      onClick: this.options.onScheduleClick,
-      verify: () => this.type === 'schedule' && !this.isPaid
-    }, {
-      icon: 'schedule',
-      text: 'Chat.Send.SetReminder',
-      onClick: this.options.onScheduleClick,
-      verify: () => this.type === 'reminder'
-    }, {
-      icon: 'online',
-      text: 'Schedule.SendWhenOnline',
-      onClick: this.options.onSendWhenOnlineClick,
-      verify: async() => this.type === 'schedule' && (await this.options.canSendWhenOnline?.()) && !this.isPaid
+      verify: () => !this.isSelf
     }, {
       icon: 'crossround',
       text: 'Effect.Remove',
@@ -99,7 +93,7 @@ export default class SendMenu {
 
     this.createButtons();
     const buttons = this.createButtons();
-    const element = ButtonMenuSync({buttons, listenerSetter});
+    const element = this.element = ButtonMenuSync({buttons, listenerSetter});
     element.classList.add('menu-send', this.options.openSide);
 
     attachContextMenuListener({
@@ -111,48 +105,18 @@ export default class SendMenu {
         }
 
         cancelEvent(e);
-        await Promise.all(buttons.map(async(button) => {
-          const result = await verifyMenuItem(button);
-          button.element.classList.toggle('hide', !result);
-        }));
-
-        const middlewareHelper = getMiddleware();
+        this.openingHelper?.destroy();
+        const middlewareHelper = this.openingHelper = getMiddleware();
         const middleware = middlewareHelper.get();
 
-        const reactionsMenuPosition = 'horizontal';
-        let reactionsMenu: ChatReactionsMenu;
-        if(this.options.withEffects?.()) {
-          reactionsMenu = new ChatReactionsMenu({
-            managers,
-            type: reactionsMenuPosition,
-            middleware,
-            onFinish: async(reaction) => {
-              contextMenuController.close();
-              reaction = await reaction;
-              if(!reaction) {
-                return;
-              }
-
-              const stickerDocId = (reaction as Reaction.reactionCustomEmoji).document_id;
-              if(!rootScope.premium && !reactionsMenu.freeCustomEmoji.has(stickerDocId)) {
-                hotReloadGuard.showPremiumPopup({feature: 'premium_stickers'});
-                return;
-              }
-
-              const availableEffects = await managers.appReactionsManager.getAvailableEffects();
-              const availableEffect = availableEffects.find((effect) => effect.effect_sticker_id === stickerDocId);
-              this.options.onEffect(availableEffect.id);
-            },
-            isEffects: true
-          });
-
-          await reactionsMenu.init();
-
-          // const menuPadding = ChatContextMenu.getReactionsMenuPadding(reactionsMenuPosition);
-        }
-
-        // * the owner went away while the menu was being built
-        if(!menuMiddleware()) {
+        const shown = await Promise.all(buttons.map(async(button) => {
+          const result = await verifyMenuItem(button);
+          button.element.classList.toggle('hide', !result);
+          return result;
+        }));
+        // * the chat changed or the owner went away meanwhile, or there is nothing to offer
+        // * (Saved Messages): no empty menu
+        if(!middleware() || !menuMiddleware() || !shown.some(Boolean)) {
           middlewareHelper.destroy();
           return;
         }
@@ -160,8 +124,9 @@ export default class SendMenu {
         const trigger = this.options.onContextElement;
         element.classList.toggle('effects-within-menu', !!this.options.effectsWithinMenu?.());
         mountSendMenu(element, trigger, this.options.openSide, menuMiddleware);
-        const reactionsCallbacks = reactionsMenu && ChatContextMenu.appendReactionsMenu({element: element, reactionsMenu, reactionsMenuPosition});
 
+        // * there is none until the strip is in; the menu may close first
+        let reactionsCallbacks: ReturnType<typeof ChatContextMenu.appendReactionsMenu> = undefined;
         this.options.onToggle?.(true);
         contextMenuController.openBtnMenu(element, () => {
           this.options.onToggle?.(false);
@@ -174,7 +139,60 @@ export default class SendMenu {
           }, 400);
         }, trigger);
 
-        reactionsCallbacks?.onAfterInit();
+        // * the effects strip joins the open menu once the server has answered, which sending without
+        // * sound does not wait for
+        if(!this.options.withEffects?.()) {
+          return;
+        }
+
+        let effects: AvailableEffect[];
+        try {
+          effects = await managers.appReactionsManager.getAvailableEffects();
+        } catch(err) {
+          log.error('the effects were not loaded', err);
+          return;
+        }
+
+        // * no strip on a server that has no effects, nor on a menu closed meanwhile
+        if(!effects.length || !middleware()) {
+          return;
+        }
+
+        const reactionsMenuPosition = 'horizontal';
+        const reactionsMenu = new ChatReactionsMenu({
+          managers,
+          type: reactionsMenuPosition,
+          middleware,
+          onFinish: async(reaction) => {
+            contextMenuController.close();
+            reaction = await reaction;
+            if(!reaction) {
+              return;
+            }
+
+            const stickerDocId = (reaction as Reaction.reactionCustomEmoji).document_id;
+            if(!rootScope.premium && !reactionsMenu.freeCustomEmoji.has(stickerDocId)) {
+              hotReloadGuard.showPremiumPopup({feature: 'premium_stickers'});
+              return;
+            }
+
+            const availableEffects = await managers.appReactionsManager.getAvailableEffects();
+            const availableEffect = availableEffects.find((effect) => effect.effect_sticker_id === stickerDocId);
+            this.options.onEffect(availableEffect.id);
+          },
+          isEffects: true
+        });
+
+        await reactionsMenu.init();
+        if(!middleware()) {
+          return;
+        }
+
+        // * the items move into a wrapper beside the strip, which takes the focus from the one holding it
+        const focused = element.ownerDocument.activeElement as HTMLElement;
+        reactionsCallbacks = ChatContextMenu.appendReactionsMenu({element: element, reactionsMenu, reactionsMenuPosition});
+        if(element.contains(focused)) focused.focus();
+        reactionsCallbacks.onAfterInit();
       },
       listenerSetter
     });

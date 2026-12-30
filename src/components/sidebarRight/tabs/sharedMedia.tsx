@@ -18,7 +18,6 @@ import wrapPeerTitle from '@components/wrappers/peerTitle';
 import ButtonMenuToggle, {createButtonMenuVisibility} from '@components/buttonMenuToggle';
 import {useIsFrozen} from '@stores/appState';
 import {profileStarGiftsButtonMenu} from '@components/stargifts/profileList';
-import {profileStoriesButtonMenu} from '@components/stories/profileList';
 import namedPromises from '@helpers/namedPromises';
 import hasRights from '@lib/appManagers/utils/chats/hasRights';
 import {ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
@@ -509,18 +508,6 @@ const SharedMedia: Component = () => {
       onClick: () => toggleMediaFilter('videos'),
       verify: () => lastMediaTabType === 'media'
     },
-    ...profileStoriesButtonMenu({
-      peerId: tab.peerId,
-      slider: tab.slider,
-      verify: () => lastMediaTabType === 'stories',
-      canEdit: () => {
-        if(tab.peerId === rootScope.myId) return true;
-        if(tab.peerId.isAnyChat()) {
-          return tab.managers.appChatsManager.hasRights(tab.peerId.toChatId(), 'edit_stories');
-        }
-        return false;
-      }
-    }),
     ...profileStarGiftsButtonMenu({
       get store() { return tab.searchSuper.stargiftsStore },
       get actions() { return tab.searchSuper.stargiftsActions },

@@ -175,7 +175,8 @@ export class AppPeersManager extends AppManager {
   }
 
   public canPinMessage(peerId: PeerId) {
-    return peerId.isUser() || this.appChatsManager.hasRights(peerId.toChatId(), 'pin_messages');
+    // * the server pins in groups and channels only
+    return !peerId.isUser() && this.appChatsManager.hasRights(peerId.toChatId(), 'pin_messages');
   }
 
   public getPeerPhoto(peerId: PeerId) {

@@ -180,7 +180,6 @@ export const createStoriesStore = (props: {
   archive?: boolean,
   manualLoad?: boolean,
   onLoad?: (fullLoad: boolean) => void,
-  initialAlbumId?: number,
   singleStory?: boolean,
   /** the found stories, in the order found: a peer once for each story */
   search?: StoriesSearch
@@ -278,7 +277,7 @@ export const createStoriesStore = (props: {
     },
     getNearestStory,
     getNearestStories,
-    albumId: props.initialAlbumId as number | undefined,
+    albumId: undefined as number | undefined,
     loaded: false,
     canEdit: false,
     foundCount: 0,
@@ -391,24 +390,20 @@ export const createStoriesStore = (props: {
           const offsetId = peer?.stories.length && !reload ? peer.stories[peer.stories.length - 1].id : 0;
           const loadCount = 30;
           let promise: ReturnType<AppStoriesManager['getPinnedStories']> | ReturnType<AppStoriesManager['getStoriesArchive']> | ReturnType<AppStoriesManager['getAlbumStories']>;
-          let albumsPromise: ReturnType<AppStoriesManager['getAlbums']>;
           if(state.albumId !== undefined) {
             promise = rootScope.managers.appStoriesManager.getAlbumStories(peerId, state.albumId, loadCount, offsetId);
-            albumsPromise = !offsetId ? rootScope.managers.appStoriesManager.getAlbums(peerId) : undefined;
           } else if(pinned) {
             promise = rootScope.managers.appStoriesManager.getPinnedStories(peerId, loadCount, offsetId);
-            albumsPromise = !offsetId ? rootScope.managers.appStoriesManager.getAlbums(peerId) : undefined;
           } else {
             promise = rootScope.managers.appStoriesManager.getStoriesArchive(peerId, loadCount, offsetId);
           }
-          return Promise.all([promise, albumsPromise]).then(([{count, stories: storyItems}, albums]) => {
+          return promise.then(({count, stories: storyItems}) => {
             if(!offsetId && !reload) {
               const peer: StoriesContextPeerState = {
                 index: 0,
                 peerId,
                 stories: storyItems,
-                count,
-                albums
+                count
               };
 
               addPeers([peer]);

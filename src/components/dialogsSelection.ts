@@ -9,7 +9,6 @@ import {
   MENU_ITEMS_MUTE,
   MENU_ITEMS_PIN
 } from '@components/dialogsSelectionBase';
-import {FOLDER_ID_ALL, FOLDER_ID_ARCHIVE} from '@appManagers/constants';
 import type {DialogsSelectionActions} from '@appManagers/utils/dialogs/dialogsSelectionActions';
 import {i18n, LangPackKey} from '@lib/langPack';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
@@ -27,8 +26,6 @@ const MENU_ITEMS: DialogsSelectionMenuItem<DialogsSelectionAction>[] = [
   {action: 'read', direction: false, icon: 'unread', text: 'MarkAsUnread'},
   ...MENU_ITEMS_PIN,
   ...MENU_ITEMS_MUTE,
-  {action: 'archive', direction: true, icon: 'archive', text: 'Archive'},
-  {action: 'archive', direction: false, icon: 'unarchive', text: 'Unarchive'},
   MENU_ITEM_DELETE
 ];
 
@@ -95,11 +92,6 @@ export default class DialogsSelection extends DialogsSelectionBase<DialogsSelect
 
       case 'mute': {
         appMessagesManager.toggleDialogsMute({dialogs: peerIds.map((peerId) => ({peerId})), mute: direction});
-        break;
-      }
-
-      case 'archive': {
-        appMessagesManager.editPeerFolders(peerIds, direction ? FOLDER_ID_ARCHIVE : FOLDER_ID_ALL);
         break;
       }
 
