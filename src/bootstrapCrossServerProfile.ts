@@ -19,11 +19,12 @@ type Dependencies = {
   importApp: () => Promise<unknown>,
   // a card stands by, unseen, to say that the app or its first card did not load
   standBy: (host: string) => Promise<void>,
+  openedLinkSinceStartup: () => boolean,
   // the card with the linked server fixed in it; resolves to the function that checks it. "refused"
   // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
   startLinkedSelection: (
     host: string,
-    onSelected: (host: string) => Promise<void>,
+    onSelected: (host: string) => Promise<boolean | void>,
     refused?: OwnServerKeyError
   ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
@@ -51,6 +52,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
     createButton: dependencies.createButton,
     addError: dependencies.addError,
     setPolicy: dependencies.setServerSelectionPolicy,
+    openedLink: dependencies.openedLinkSinceStartup,
     async restore() {
       try {
         const profile = await dependencies.resolveServerProfile(host);

@@ -405,7 +405,8 @@ describe('a tab opened for a linked server', () => {
       rejectPendingPrivateUsernameInviteHandoff: async() => {},
       importApp,
       startLinkedSelection: card.linked,
-      standBy: card.standBy
+      standBy: card.standBy,
+      openedLinkSinceStartup: () => false
     });
     return {importApp, showPanel, capture};
   }

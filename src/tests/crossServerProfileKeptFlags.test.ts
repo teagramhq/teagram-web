@@ -49,6 +49,7 @@ async function bootProfileWindow() {
     setServerSelectionAction: vi.fn(),
     createAppAction: vi.fn(() => ({})) as any,
     standBy: vi.fn(async() => undefined),
+    openedLinkSinceStartup: () => false,
     startPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
     rejectPendingPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
     importApp,

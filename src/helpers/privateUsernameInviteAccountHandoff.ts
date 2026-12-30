@@ -53,7 +53,8 @@ function parseAccountProfileContext(value: unknown): PrivateUsernameInviteAccoun
   return {host, id: value.id, ...(pin ? {pin} : {})};
 }
 
-export async function startPrivateUsernameInviteHandoff() {
+// `openedLink` tells of a link opened in this tab since it started, an invite or any other
+export async function startPrivateUsernameInviteHandoff(openedLink?: () => boolean) {
   if(!privateInviteHandoffPending) return false;
   try {
     const {capturePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
@@ -61,9 +62,9 @@ export async function startPrivateUsernameInviteHandoff() {
     // * an accepted invite keeps its slot reserved from here on: the handoff has cleared the window name it came in with
     return await capturePrivateUsernameInviteAccountHandoff((fragment) => {
       reserveInviteSlot();
-      // one opened in this tab while the sender kept this one is newer, and stays. The handover is still
-      // acknowledged: a rejected one has the sender close this tab
-      if(!getPrivateUsernameInviteCaptureCount()) capturePrivateUsernameInviteFragment(fragment);
+      // a link opened in this tab while the sender kept this invite is newer, and this one is left. The
+      // handover is still acknowledged: a rejected one has the sender close this tab
+      if(!getPrivateUsernameInviteCaptureCount() && !openedLink?.()) capturePrivateUsernameInviteFragment(fragment);
     }, window, activeHost);
   } catch(error) {
     console.error('could not start private username invite handoff', error);

@@ -242,8 +242,11 @@ export async function routeHostedStartupFragment(
 export type CrossServerProfileBootDeps = CrossServerBootPanel & {
   setPolicy: () => void,
   restore: (host: string) => Promise<boolean>,
+  // a link was opened in this tab since it started
+  openedLink: () => boolean,
   startSelection: (
-    onSelected: (host: string) => Promise<void>
+    // `false` when the server could not be switched to
+    onSelected: (host: string) => Promise<boolean | void>
   ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
 
@@ -264,6 +267,9 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
       deps.addError(card, error instanceof Error ? error.message : 'Browser storage is unavailable.');
       return;
     }
+    // A reload would lose that link, an invite being held in memory only, and the next page would
+    // take the older invite a sender still holds. So the tab goes on in this document
+    if(deps.openedLink()) return deps.restore(selectedHost);
     location.reload();
   });
   // the sender of an invite keeps it, and this tab, for as long as its server can be tried again

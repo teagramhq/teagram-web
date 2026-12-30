@@ -3,8 +3,10 @@ import {OwnServerKeyError} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {decodeV1InviteSecret} from '@/lib/fragmentLink';
 import {createInviteTab} from './helpers/inviteTab';
+import {chatLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
+  getRuntimeServerId: vi.fn(),
   resolveServerProfile: vi.fn(),
   toast: vi.fn(),
   toastNew: vi.fn()
@@ -19,7 +21,7 @@ vi.mock('@config/serverContext', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverContext')>(),
   getActiveServerHost: () => 'web.teagram.io',
   getActiveServerPin: () => ({host: 'web.teagram.io', endpoint: 'wss://web.teagram.io/apiws', dc_id: 2, key_fingerprint: 'a'.repeat(64)}),
-  getRuntimeServerId: () => 'default'
+  getRuntimeServerId: mocks.getRuntimeServerId
 }));
 vi.mock('@lib/accounts/accountController', () => ({default: {getTotalAccounts: async() => 1}}));
 vi.mock('@lib/apiManagerProxy', () => ({default: {hasSomeonePremium: async() => true}}));
@@ -84,6 +86,7 @@ beforeAll(async() => {
 
 beforeEach(() => {
   account = createInviteTab();
+  mocks.getRuntimeServerId.mockReturnValue('default');
   sockets.length = 0;
   vi.stubGlobal('open', account.open);
   vi.stubGlobal('WebSocket', OpeningSocket);
@@ -126,6 +129,22 @@ async function start() {
 
 const inviteSent = () => expect.objectContaining({type: 'invite-secret'});
 
+// the app, as its registration form takes the invite. `taken` answers what it got
+function appTakingTheInvite() {
+  const taken = vi.fn(async() => (await import('@/pages/privateUsernameInvite')).takePrivateUsernameV1InviteFragment());
+  vi.doMock('../index', () => (taken(), {}));
+  return taken;
+}
+
+// a link the visitor opens in this tab. An invite is handed to the capture itself: its listeners on the
+// window stay those of the first document a test file starts
+async function openLink(fragment: string) {
+  const capture = await import('@helpers/capturePrivateUsernameInvite');
+  if(capture.capturePrivateUsernameInviteFragment(fragment)) return;
+  location.hash = fragment;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
 describe('the account tab for an invite, with an unlisted key of Teagram\'s server', () => {
   it('leaves the invite with its sender, and opens nothing until a listed key passes on "Try again"', async() => {
     const importApp = vi.fn();
@@ -156,6 +175,86 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
     expect(account.tab.close).not.toHaveBeenCalled();
     expect(mocks.toast).not.toHaveBeenCalled();
     expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
+  it('registers nothing with the invite after a chat link is opened, which stays pending', async() => {
+    const taken = appTakingTheInvite();
+    mocks.resolveServerProfile
+    .mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64)))
+    .mockResolvedValue(profile(OWN, 'default'));
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    await start();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+    await openLink(chatLink());
+    button('Try again').click();
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    await sent.done;
+
+    expect(await taken.mock.results[0].value).toBeUndefined();
+    expect(location.hash).toBe(chatLink());
+    // acknowledged, as a rejected invite has its sender close this tab
+    expect(account.tab.postMessage).toHaveBeenCalledExactlyOnceWith(inviteSent(), expect.any(String));
+    expect(account.tab.close).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+});
+
+describe('a linked tab whose invite waits for "Try again"', () => {
+  const newer = inviteLink(OTHER);
+  const id = 'custom-' + 'a'.repeat(64);
+
+  // the tab, on its card after a check that failed. `transferred` is what the invite's sender is told
+  async function blockedLinkedTab() {
+    mocks.getRuntimeServerId.mockReturnValue(id);
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER, id));
+    const {preparePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+    const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET, window, {targetHost: OTHER});
+    const transferred = handoff.transferTo(new URL('/?__tg_cross_server_profile=1', location.origin));
+    sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: OTHER, ready: false}));
+    account.arrive('/?__tg_cross_server_profile=1');
+    await start();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+    return {transferred};
+  }
+
+  it('offers "Try again" when the server does not answer the switch in this document', async() => {
+    const taken = appTakingTheInvite();
+    await blockedLinkedTab();
+    await openLink(newer);
+    mocks.resolveServerProfile.mockResolvedValueOnce(profile(OTHER, id)).mockRejectedValueOnce(new Error('offline'));
+
+    button('Try again').click();
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
+    expect(taken).not.toHaveBeenCalled();
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+
+    button('Try again').click();
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBe(newer);
+  });
+
+  it.each([
+    ['an invite', newer, newer],
+    ['a chat link', chatLink(OTHER), undefined]
+  ])('switches in this document after %s for its server is opened', async(_name, link, registered) => {
+    const taken = appTakingTheInvite();
+    const {transferred} = await blockedLinkedTab();
+
+    await openLink(link);
+    button('Try again').click();
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+
+    expect(await taken.mock.results[0].value).toBe(registered);
+    // the older invite is retired, so no later start of this tab asks its sender again
+    expect(await transferred).toBe(true);
+    expect(window.name).toBe('');
+    expect(account.tab.close).not.toHaveBeenCalled();
+    const kept = JSON.stringify([{...sessionStorage}, {...localStorage}, location.href]);
+    expect(kept).not.toContain(newer.slice(3));
+    expect(kept).not.toContain('b'.repeat(64));
   });
 });
 

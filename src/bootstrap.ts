@@ -75,7 +75,7 @@ function hasDeferredPrivateUsernameInviteAccountHandoff() {
 
 async function startPrivateUsernameInviteHandoff() {
   const {startPrivateUsernameInviteHandoff: start} = await import('@helpers/privateUsernameInviteAccountHandoff');
-  return start();
+  return start(openedLinkSinceStartup);
 }
 
 async function rejectPendingPrivateUsernameInviteHandoff(
@@ -281,11 +281,12 @@ let capturesAtStart: number;
 const noteOpenedLink = () => {
   linkOpened ||= location.hash.startsWith('#~');
 };
+const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
 function getServerCard() {
   return serverCard ||= import('./bootstrapServerCard').then(({createServerCard}) => createServerCard({
     startupCaptures,
-    openedLinkSinceStartup: () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart,
+    openedLinkSinceStartup,
     setServerSelectionPolicy,
     probeWebSocket,
     unregisterServiceWorkers,
@@ -505,6 +506,7 @@ async function boot() {
       startPrivateUsernameInviteHandoff,
       rejectPendingPrivateUsernameInviteHandoff,
       standBy: standByServerCard,
+      openedLinkSinceStartup,
       importApp: importFixedApp,
       startLinkedSelection: async(...args) => (await getServerCard()).linked(...args)
     })) return;
