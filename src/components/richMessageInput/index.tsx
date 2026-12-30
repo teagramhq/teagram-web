@@ -149,7 +149,10 @@ export class RichMessageInputController {
         restoreFocus = false;
       }, {listenerSetter: this.listenerSetter, cancelMouseDown: true});
     }
+    // the editor mounts editable: a lock put on the plain field holds
+    const locked = this.input.contentEditable === 'false';
     this.editor = createEditor(this.input, this.editorOptions());
+    if(locked) this.editor.setEditable(false);
     this.toolbar = new EditorToolbar({
       getEditor: () => this.editor,
       expandButton: this.expandButton,
@@ -468,7 +471,8 @@ export class RichMessageInputController {
         this.options.canWriteRich?.() ?? true,
         this.options.canSendRich?.() ?? true
       ]);
-    } catch{
+    } catch(error) {
+      if((error as ApiError)?.type !== 'MIDDLEWARE') console.error('Failed to read the rich message posting state', error);
       return;
     }
     if(this.destroyed || generation !== this.richAvailableGeneration) return;

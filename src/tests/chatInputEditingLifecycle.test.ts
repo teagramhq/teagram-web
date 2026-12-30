@@ -66,7 +66,8 @@ function setup(partial = false) {
     inputState: {set: vi.fn()},
     setCurrentHover: vi.fn(),
     saveDraftDebounced: vi.fn(),
-    clearInput: vi.fn()
+    clearInput: vi.fn(),
+    attachChoice: {clean: vi.fn()}
   };
   const input = host as unknown as ChatInput;
   Object.defineProperty(host, 'messageInputEditor', {get: () => host.richMessageInput?.editor});

@@ -600,7 +600,7 @@ test('a forward preview that loads late leaves alone an edit begun meanwhile', a
   const {host} = setup();
   let load: () => void;
   const loaded = new Promise<void>((resolve) => load = resolve);
-  Object.assign(host, {managers: {appMessagesManager: {}}, messageEditingGeneration: 0, restoreInputLock: undefined});
+  Object.assign(host, {managers: {appMessagesManager: {}}, messageEditingGeneration: 0, restoreInputLock: undefined, attachChoice: {clean: vi.fn()}});
   withForwardPreview(host, async() => {
     await loaded;
     return {fromId: rootScope.myId, pFlags: {}};
