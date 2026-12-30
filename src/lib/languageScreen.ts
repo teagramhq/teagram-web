@@ -6,7 +6,7 @@ import {useAppConfig} from '@stores/appState';
 
 export const getWebLanguages = () => rootScope.managers.apiManager.invokeApiCacheable('langpack.getLanguages', {lang_pack: 'web'});
 
-export const isTranslationOn = () => useAppConfig().translations_manual_enabled === 'enabled';
+export const isTranslationOn = () => useAppConfig()?.translations_manual_enabled === 'enabled';
 
 /** A list that could not be asked for says nothing about the server, so the entry stays. */
 export const hasLanguageScreen = async() => {
