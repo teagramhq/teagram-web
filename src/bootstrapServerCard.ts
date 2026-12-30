@@ -464,15 +464,28 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
     const older = getCapturedPrivateUsernameInvite();
     whenRead(location.hash, forTeagram, () => {
-      // with none held there is nothing to drop, and a tab's other pending invite stays marked
-      if(older !== undefined && card && !card.view.gone && getCapturedPrivateUsernameInvite() === older) {
+      // with none held there is nothing to drop, and a tab's other pending invite stays marked. Behind the
+      // passcode lock no form has taken it yet
+      if(older !== undefined && card && !card.view.replaced && getCapturedPrivateUsernameInvite() === older) {
         dropPrivateUsernameInvite(older);
       }
     });
   }
 
   subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, (held) => linkOpened(true, held)));
-  window.addEventListener('hashchange', () => readAddressLink());
+  // a navigation fires `popstate` and then `hashchange`, one the app intercepts only the first
+  let popped: string;
+  window.addEventListener('popstate', () => {
+    // another server's app refuses its own, and clears its copy of the address (`refuseOpenedLinks`)
+    if(appHost && appHost !== DEFAULT_SERVER_HOST) return;
+    popped = location.hash;
+    readAddressLink();
+  });
+  window.addEventListener('hashchange', () => {
+    const read = popped === location.hash;
+    popped = undefined;
+    if(!read) readAddressLink();
+  });
 
   // What no handler took: a link opened while the card's chunk or its strings loaded. One for
   // Teagram's server is acted on only when it is newer than startup, and is otherwise its app's

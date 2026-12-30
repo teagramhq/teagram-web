@@ -129,17 +129,17 @@ beforeEach(() => {
   mocks.writeServerPin.mockResolvedValue(undefined);
 });
 
-const hashListeners: EventListener[] = [];
+const linkListeners: [string, EventListener][] = [];
 const addEventListener = window.addEventListener.bind(window);
 beforeEach(() => {
   vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: any, options?: any) => {
-    if(type === 'hashchange') hashListeners.push(listener);
+    if(type === 'hashchange' || type === 'popstate') linkListeners.push([type, listener]);
     addEventListener(type, listener, options);
   });
 });
 
 afterEach(() => {
-  hashListeners.splice(0).forEach((listener) => window.removeEventListener('hashchange', listener));
+  linkListeners.splice(0).forEach(([type, listener]) => window.removeEventListener(type, listener));
   delete (navigator as any).serviceWorker;
   document.body.replaceChildren();
   document.body.classList.remove('has-auth-pages');
@@ -1159,6 +1159,16 @@ describe('a link newer than an invite, opened after the app loaded and before it
     expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
   });
 
+  it('leaves the app no invite after a chat link the app intercepts, which fires `popstate` alone', async() => {
+    const {capture, invites} = await loading((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
+
+    (location as any).hash = chatLink();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+  });
+
   it('leaves the app no first invite once one for another server replaced it and was dismissed', async() => {
     const {capture, invites, dependencies} = await loading((capture) => capture.capturePrivateUsernameInviteFragment(INVITE));
     const other = inviteLink('third.example');
@@ -2045,6 +2055,26 @@ describe('a link opened while the server field is idle', () => {
     await vi.waitFor(() => expect(showPanel).toHaveBeenCalledWith('Open link on another server', expect.any(String)));
     expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+  });
+
+  it('connects once for a navigation, which fires both `popstate` and `hashchange`', async() => {
+    mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+    const {card} = await setup();
+    await card.own(OWN);
+    const attempted = async(times: number) => {
+      await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(times));
+      await vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
+    };
+    await attempted(1);
+    (location as any).hash = chatLink();
+
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    // `hashchange` comes a task later, by when the attempt may have failed already
+    await attempted(2);
+    window.dispatchEvent(new Event('hashchange'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
   });
 
   it('routes a link after the saved server did not answer, but not one for that server', async() => {

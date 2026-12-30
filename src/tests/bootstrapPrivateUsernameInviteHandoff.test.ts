@@ -116,8 +116,7 @@ describe('bootstrap private username invite account handoff', () => {
       pin: profilePin
     }));
     const captureBootstrap = await import('@helpers/privateUsernameInviteAccountHandoff');
-    expect(captureBootstrap.hasPrivateUsernameInviteAccountHandoff()).toBe(true);
-    expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext()).toEqual({
+    expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext(transferId)).toEqual({
       host: 'chat.example',
       id: profileId,
       pin: profilePin

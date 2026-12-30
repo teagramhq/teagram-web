@@ -408,6 +408,10 @@ export function createBootSignInCard(text: BootText, handlers: BootCardHandlers)
     get gone() {
       return removed || lockedAway;
     },
+    // replaced for good: one behind the lock still waits for the app's card
+    get replaced() {
+      return removed;
+    },
     get username() {
       return username.input.value;
     },

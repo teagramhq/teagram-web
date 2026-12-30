@@ -98,6 +98,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.doUnmock('../index');
+  vi.doUnmock('@lib/reservedInviteAccountProfile');
   vi.resetModules();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -264,6 +265,37 @@ describe('a chat link opened after an invite, before the app is in', () => {
     expect(location.hash).toBe(chatLink());
     expect(account.tab.close).not.toHaveBeenCalled();
     await sent.done;
+  });
+});
+
+describe('an account tab that "Try again" brought to the app\'s passcode lock', () => {
+  it('drops the invite it was handed for a chat link opened on the lock', async() => {
+    // the app, with its invite module, up to its lock
+    vi.doMock('../index', async() => {
+      await import('@/pages/privateUsernameInvite');
+      const lock = document.createElement('div');
+      lock.classList.add('passcode-lock-screen');
+      document.body.append(lock);
+      return {};
+    });
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OWN, 'default'));
+    await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    await start();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+    button('Try again').click();
+    await vi.waitFor(() => expect(document.querySelector('.passcode-lock-screen')).not.toBeNull());
+    const capture = await import('@helpers/capturePrivateUsernameInvite');
+    await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeDefined());
+    await vi.waitFor(() => expect(card()).toBeNull());
+    await openLink(chatLink());
+
+    // what registration would take once unlocked
+    const invites = await import('@/pages/privateUsernameInvite');
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(invites.takePrivateUsernameV1InviteFragment()).toBeUndefined();
+    expect(location.hash).toBe(chatLink());
   });
 });
 
@@ -467,5 +499,61 @@ describe.each(tabs)('%s that has taken its invite', (_name, send) => {
 
     await expectFixedCard();
     expect(document.querySelector<HTMLElement>('#app-pages').dataset.unclaimed).toBe('false');
+  });
+});
+
+// Last in the file: after a mock in its imports, vitest keeps the handoff module from one test to the next,
+// and it reads the window's name only as it loads
+describe('an account tab opened a newer invite while the chunk of its handoff is on its way', () => {
+  const newer = inviteLink();
+
+  async function openWhileHeld() {
+    const taken = appTakingTheInvite();
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN, 'default'));
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2');
+    // the handoff's chunk waits for this module of its own, which holds no state a later test could read
+    let arrive: () => void;
+    const held = new Promise<void>((resolve) => { arrive = resolve; });
+    const asked = vi.fn();
+    vi.doMock('@lib/reservedInviteAccountProfile', async(importOriginal) => {
+      asked();
+      await held;
+      return importOriginal();
+    });
+    const started = start();
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+
+    await openLink(newer);
+
+    expect(window.name).toBe('');
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    return {taken, sent, started, arrive};
+  }
+
+  it('is not handed the older one by an immediate reload', async() => {
+    const {taken} = await openWhileHeld();
+    // the reloaded tab starts as any tab does, on a site with no deployment configuration
+    vi.stubGlobal('fetch', vi.fn(async() => new Response('', {status: 404})));
+
+    await start();
+
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBeUndefined();
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+    expect(account.tab.close).not.toHaveBeenCalled();
+  });
+
+  it('still confirms its server once the chunk is there, and registers with the newer one', async() => {
+    const {taken, sent, started, arrive} = await openWhileHeld();
+
+    arrive();
+    await started;
+
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBe(newer);
+    expect(document.querySelector('.server-picker')).toBeNull();
+    await sent.done;
+    expect(account.tab.close).not.toHaveBeenCalled();
   });
 });

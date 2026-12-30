@@ -491,16 +491,18 @@ export async function bootWithoutTarget(deferredPrivateInviteAccountHandoff: boo
 
 async function boot() {
   if(hasPrivateUsernameInviteAccountHandoff()) {
+    // the profile is told apart by this, which a newer link takes off the window, also while the
+    // chunk below is on its way
+    const transferId = window.name.slice(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX.length);
+    leaveOlderInviteForNewerLink();
     const {takePrivateUsernameInviteAccountProfileContext} = await import('@helpers/privateUsernameInviteAccountHandoff');
-    const profile = takePrivateUsernameInviteAccountProfileContext();
+    const profile = takePrivateUsernameInviteAccountProfileContext(transferId);
     if(!profile) {
       await rejectPendingPrivateUsernameInviteHandoff('server-identity-unavailable');
       const {card} = showPanel('Could not verify the invite server');
       addError(card, 'The account tab could not confirm which server to use.');
       return;
     }
-    // not before this: the profile is told apart by the transfer name
-    leaveOlderInviteForNewerLink();
     await bootReservedInviteAccountProfile(profile, true);
     return;
   }
