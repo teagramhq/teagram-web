@@ -447,6 +447,8 @@ describe('a tab opened for a linked server', () => {
     mocks.resolveServerProfile.mockRejectedValueOnce(new OwnServerKeyError('b'.repeat(64))).mockResolvedValue(profile(OWN));
     const {bootReservedInviteAccountProfile} = await import('../bootstrapPrivateUsernameInviteAccount');
     const handoff = await import('@helpers/privateUsernameInviteAccountHandoff');
+    // loaded now: the handoff would otherwise load it inside a test's wait
+    await import('@helpers/privateUsernameInviteHandoff');
     await bootReservedInviteAccountProfile({host: OWN, id: 'default', pin: profile(OWN).pin}, false, {
       pageHost: OWN,
       pinMatches: () => true,
@@ -487,6 +489,8 @@ describe('a tab opened for a linked server', () => {
     press('Try again');
 
     await vi.waitFor(() => expect(importApp).toHaveBeenCalledOnce());
+    // the app's modules load cold, which takes a busy machine longer than any fixed wait
+    await importApp.mock.results[0].value;
     await settle();
     expect(registered).toBe(newer);
     expect(tab.capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
