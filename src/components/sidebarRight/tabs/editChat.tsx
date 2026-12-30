@@ -518,7 +518,7 @@ function EditChatForm(props: {
         </Portal>
       </Show>
 
-      <Section noDelimiter caption="PeerInfo.SetAboutDescription">
+      <Section noDelimiter caption={isBroadcast() ? 'Channel.DescriptionHolderDescrpiton' : 'PeerInfo.SetAboutDescription'}>
         <div class="input-wrapper">
           <InputFieldTsx
             label={isBroadcast() ? 'EnterChannelName' : 'CreateGroup.NameHolder'}
@@ -573,7 +573,6 @@ function EditChatForm(props: {
             }}>
               <Row.Icon icon="link_filled" />
               <Row.Title>{i18n('InviteLinks')}</Row.Title>
-              <Row.Subtitle>1</Row.Subtitle>
             </Row>
           </Show>
 
